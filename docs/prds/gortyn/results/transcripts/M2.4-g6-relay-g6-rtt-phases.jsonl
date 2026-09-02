@@ -1,0 +1,2 @@
+{"mark":"start","unix":1788210304.932,"iso":"2026-08-31T21:05:04.932Z","mono_ms":3.002,"note":"ssh -o BatchMode=yes odin-dev cat"}
+{"mark":"end","unix":1788210366.059,"iso":"2026-08-31T21:06:06.059Z","mono_ms":61129.611,"note":"keystrokes 600 echoed 600"}

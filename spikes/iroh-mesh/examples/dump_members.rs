@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Structural dump of an installed `SignedSnapshot` artifact — the
 //! COMPOSER'S view. Deliberately verification-free (the same discipline as
 //! `compose-request --installed`), so it reads the v2 artifact the gortyn/1.1

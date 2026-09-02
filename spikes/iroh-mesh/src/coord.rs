@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! H9 — the untrusted signed-state cache (coord-cache stand-in).
 //!
 //! It holds NO signing key. It only stores and serves the phone-root-signed

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! The P-256 DeviceCert (ADR 0011 Nebula field model) — **without `mesh_ip`**.
 //!
 //! Per the plan's locked decision + ADR 0015: the cert binds the

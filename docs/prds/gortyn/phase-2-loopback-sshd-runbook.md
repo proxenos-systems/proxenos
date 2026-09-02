@@ -32,7 +32,9 @@ dividend holds against a compromised `proxd`, not against root on the box
    the box with a wedge history).
 2. **The bridge is proven on that seat BEFORE its sshd moves** (§2). A flip
    on a seat whose bridge does not work is a stranded box.
-3. **The dead-man is armed before `arm`, never after** (§5).
+3. **The dead-man is armed before `arm`, never after** (§5). The scripts
+   enforce this ordering: `deadman` publishes a completed generation and
+   `arm` refuses unless that exact generation is ready.
 4. **The GATE is off-box.** `verify` on the box is the local half; only
    `scan-ssh-exposure.sh --expect-loopback` from another machine can prove
    the port does not answer, and it fails closed on any inconclusive leg.
@@ -50,8 +52,24 @@ scanner reports them `n/a-windows`.
 - `[mesh] serve_ssh = true` in the seat's `config.toml`, daemon restarted,
   and the `proxenos/ssh/1` ALPN bound in its startup log.
 - The seat has host keys. A box that has never run sshd has none, and every
-  dialer refuses pre-splice on an empty `.pub` set — `arm` runs `ssh-keygen
-  -A` for exactly this reason (thor's case).
+  dialer refuses pre-splice on an empty `.pub` set. The macOS `arm` runs
+  `ssh-keygen -A` for exactly this reason (thor's case); verify the keys on a
+  Linux seat as a precondition because its `arm` reuses the system sshd.
+- Every intended dialer's public key is in the TARGET's `authorized_keys`.
+  The phase mediates transport, never credentials (decision 1; phase 3 owns
+  keys): a stream the grant admits still faces OpenSSH's publickey layer, and
+  at gortyn/2.4 S5 fulla and frigg carried only thor's key, so odin-dev's
+  dial was admitted by the bridge and refused by sshd. On an Ignition-managed
+  box (frigg) the file is `~/.ssh/authorized_keys.d/ignition`, not
+  `~/.ssh/authorized_keys` — check which one sshd reads before adding a key.
+- `PerSourcePenaltyExemptList 127.0.0.0/8,::1` in an `sshd_config.d` drop-in.
+  The splice collapses every mesh peer onto loopback, so OpenSSH ≥ 9.8's
+  default per-source penalties count all of them as ONE source: ~20 rapid
+  no-auth dials (the pre-flip proof's banner probes) tripped the penalty and
+  blocked the whole bridge on odin at dial #24. A persistent `sshd -D`
+  listener (thor's launchd-run loopback listener) re-reads its config only on
+  `kill -HUP`; a socket-activated or `systemctl restart`ed one picks the
+  drop-in up on restart.
 - An out-of-band path to the box is OPEN and TESTED, not merely believed to
   exist: odin's KVM console logged in, fulla's Screen Sharing connected,
   frigg physically reachable. "I can ssh in" is not an out-of-band path.
@@ -79,6 +97,8 @@ Failure map (the exit is 255 in every case; the reason is in stderr):
 | `no_grant_set` / not admitted | the grant set did not install on the TARGET |
 | "no pins" | `ssh_host_keys_dir` is empty — §1's host keys |
 | `unavailable` | socket discovery: `enable` was run without `--state-dir` on a selfhost seat |
+| `Permission denied (publickey)` AFTER the bridge line | the grant admitted the stream; the dialer's key is not in the target's `authorized_keys` (§1) — a credential gap, not a grant gap |
+| no banner, after ~20 rapid dials that did get one | OpenSSH per-source penalties on the collapsed loopback source — the `PerSourcePenaltyExemptList` drop-in (§1), then `kill -HUP` a persistent `-D` listener |
 
 Only after this passes on that seat does anything below run.
 
@@ -105,11 +125,23 @@ never the path you invoke.)
 
 The script detects this and records what it decided in
 `/etc/ssh/sshd_config.d/.loopback-state`; `--owner service|socket` overrides.
+An empty, unknown, transitional, or transport-error answer from `systemctl
+is-active` is inconclusive and the script refuses before publishing flip
+state. `--owner` is an explicit operator override after inspecting the unit;
+it is not an automatic fallback from a failed systemd query.
 
 ```sh
 sudo ./loopback-sshd-linux.sh deadman --deadman-minutes 15   # FIRST (§5)
 sudo ./loopback-sshd-linux.sh arm
 ```
+
+`deadman` and `arm` are a transaction. `deadman` creates a fresh generation;
+`arm` copies it into `.loopback-state` before changing the listener. A second
+`deadman` or `arm` refuses while any earlier flip state remains — use `revert`
+first. A partially cleaned legacy boot unit, transient timer, or unsuffixed
+durable copy (on macOS also the fixed PID file) blocks a new generation. This prevents an old
+legacy marker, timer, or boot unit from authorizing or rolling back a later
+flip.
 
 `arm` writes `/etc/ssh/sshd_config.d/10-proxenos-loopback.conf`
 (`ListenAddress 127.0.0.1` + `::1`), runs `restorecon -F` on it (SELinux is
@@ -118,17 +150,24 @@ enforcing on both seats and an unlabelled drop-in is silently unread), checks
 `/etc/systemd/system/<unit>.d/10-proxenos-loopback.conf` instead, with an
 empty `ListenStream=` before the two loopback values.
 
-```sh
-ss -ltnH 'sport = :22'                     # loopback rows only
-sudo ./loopback-sshd-linux.sh verify       # marks + cancels the dead-man
-```
-
-From ANOTHER box, in a NEW terminal (never the held session):
+From ANOTHER box, in a NEW terminal (never the held LAN session), enter
+through the mesh alias and run `verify` inside that connection:
 
 ```sh
+ssh -t <seat-mesh-alias> \
+  'cd /absolute/path/to/proxenos && ss -ltnH "sport = :22"; sudo --preserve-env=SSH_CONNECTION tools/gortyn-m24/loopback-sshd-linux.sh verify'
 nc -z <seat-lan-addr> 22 && echo STILL OPEN || echo refused
-ssh <seat-mesh-alias> true                 # must still work
 ```
+
+`-t` because odin's sudo prompts for a password (frigg's `core` is NOPASSWD);
+`sudo -n` cannot be used there. `--preserve-env` is permitted under `%wheel
+ALL=(ALL) ALL` (an `ALL` command implies SETENV).
+
+`verify` requires its `SSH_CONNECTION` server address to be loopback before
+it cancels the dead-man. That excludes cancellation from the still-held LAN
+session, but it is **not proof of mesh transport**: a console user can also
+run `ssh 127.0.0.1` and produce the same value. The off-box mesh dial above
+and the fleet scanner in §6 remain the mesh and exposure proofs.
 
 ## §4 macOS seats (thor, fulla)
 
@@ -149,13 +188,26 @@ under `/Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist`
 ```sh
 sudo ./loopback-sshd-macos.sh deadman --deadman-minutes 15   # FIRST (§5)
 sudo ./loopback-sshd-macos.sh arm
-sudo ./loopback-sshd-macos.sh verify
+ssh <seat-mesh-alias> \
+  'cd /absolute/path/to/proxenos && sudo --preserve-env=SSH_CONNECTION tools/gortyn-m24/loopback-sshd-macos.sh verify'
 ```
 
-`arm` records whether Remote Login was **on** (fulla) or **off** (thor)
+`deadman` and `arm` use the same generation transaction as Linux. `arm`
+records whether Remote Login was **on** (fulla) or **off** (thor)
 before it ran, because `revert` has to put the box back the way it was: a
 revert that guesses either strands a seat or re-opens one that was always
 closed. It refuses outright if it cannot read that state.
+
+On rollback of an originally-on seat, `enable` must succeed, the persistent
+launchd disabled map must show `com.openssh.sshd => enabled` (macOS 13+;
+`=> false` on 12 and earlier) — checked AFTER the listener is bootstrapped, so
+a wording the script does not know keeps the guards but never withholds
+sshd — and the system
+job must be loaded before state or dead-man guards are cleared. `bootstrap`
+may fail only when an independent `launchctl print` proves the EALREADY
+end-state. A failure after the loopback job has been removed can leave the
+seat without network SSH but with all recovery guards intact; use Screen
+Sharing rather than deleting those guards.
 
 **fulla is the dangerous one.** `launchctl bootout system/com.openssh.sshd`
 kills in-flight sessions — LAN and mesh alike — so fulla's flip is ONE
@@ -180,29 +232,87 @@ finding on the seat; do not grant it as part of the flip.
 
 ## §5 The dead-man
 
-`arm` without a dead-man is how a seat is stranded. `deadman` arms **two
-independent revert paths**, both gated on the verified marker, so a
-successfully verified seat survives either firing:
+`arm` without a dead-man is how a seat is stranded, so both scripts now
+refuse it. `deadman` arms **two independent revert paths** for one fresh
+generation. Both callbacks carry that generation and consult its atomic
+decision, so a successfully verified seat survives either firing and a late
+callback from an older flip is a successful no-op:
 
 | path | fires when | Fedora | macOS |
 |---|---|---|---|
-| timer | the operator loses the session | `systemd-run --on-active=15min` | a detached `nohup sh -c 'sleep 900; …'` |
-| boot | the box reboots while flipped (which cancels the timer) | `proxenos-loopback-deadman-boot.service` | `systems.proxenos.sshd-loopback-deadman` LaunchDaemon |
+| timer | the operator loses the session | `systemd-run --on-active=15min` with a generation-suffixed unit | a detached `nohup sh -c 'sleep 900; …'` with a generation-specific PID file |
+| boot | the box reboots while flipped (which cancels the timer) | a generation-suffixed `proxenos-loopback-deadman-boot-*.service` | a generation-suffixed `systems.proxenos.sshd-loopback-deadman.*` LaunchDaemon |
 
-The marker is `/etc/ssh/sshd_config.d/.loopback-verified` (Fedora) or
-`/var/db/proxenos-loopback-sshd/.loopback-verified` (macOS). Only a `verify`
-whose listening set is actually loopback-only writes it, and writing it
-cancels both paths. A `verify` that finds a wildcard listener exits nonzero
-and leaves the dead-man armed — deliberately.
+The macOS boot plist is installed but deliberately **not** bootstrapped in
+the current boot: it is `RunAtLoad`, so bootstrapping it during `deadman`
+would fire rollback immediately, before `arm`. Launchd discovers it on the
+next boot. Timer and boot callbacks identify their source; the boot callback
+removes its plist without booting its own running job out halfway through
+cleanup.
 
-Both paths execute a DURABLE copy the `deadman` verb installs at
-`/usr/local/sbin/proxenos-loopback-sshd`, which the scripts print and
-`cancel` removes. That is deliberate and load-bearing: the copy each script
-makes of itself to run from (`/run/proxenos-loopback-sshd.*` or `$TMPDIR/…`
-— bash reads its input by byte offset, so it must not run from a file that
-could be edited under it) is deleted when that invocation exits, and `/run`
-is a tmpfs the reboot the boot path exists for would empty anyway. A
-dead-man pointing there does nothing at all.
+For a new generation, the verification/revert arbiter is an atomic decision
+file at
+`/etc/ssh/sshd_config.d/.loopback-decisions/<generation>` (Fedora) or
+`/var/db/proxenos-loopback-sshd/decisions/<generation>` (macOS). `verify`
+and the revert callback each prepare a complete file and race one atomic
+hard link into that absent path; exactly one outcome, `verified` or
+`reverting`, wins. The decision survives a process crash. A later callback
+resumes `reverting` or honors `verified`, and the small tombstone remains so
+a verifier paused before the decision cannot wake after rollback and mark a
+removed flip verified. The old `.loopback-verified` path is read only for
+rollback compatibility with the four already-flipped seats.
+
+`arm` first races callbacks for a separate, immutable
+`.arming-<generation>` ownership path containing its process ID, a nonce,
+the current boot identity, and that PID's process-start identity.
+A callback that wins before `arm` records `reverting` there; otherwise it
+waits while the arm owner is alive, so it cannot restore the old listener
+while `arm` later installs a new one. After the listener transition, `arm`
+publishes a separate immutable `.armed-<generation>` completion marker. It
+never unlinks and reuses the ownership pathname: doing so would let a callback
+act on a stale `arming` observation and remove a terminal `verified` decision
+published at that pathname in the meantime. If `arm` crashes, a callback
+detects the dead owner, leaves its ownership record intact, and claims
+`reverting` at the terminal path to resume rollback. A reboot or a reused PID
+does not count as the old owner: both the boot and process-start identities
+must still match before a callback waits. The owner, completion, and terminal
+files are small audit tombstones;
+active dead-man and flip artifacts are still removed by cancellation/revert.
+
+The read-only absence check before `deadman` is followed by an atomic
+generation creation claim. Thus two concurrent `deadman` processes cannot
+each orphan their own timer and boot callback. READY is published only after
+the durable copy and both rollback paths are revalidated. `arm` repeats that
+validation immediately before it owns or mutates the flip: Linux requires an
+active generation timer and enabled boot unit; macOS requires the boot plist
+and a live timer whose generation handshake, PID, boot identity, and
+process-start identity all match. Removing any one path makes `arm` refuse.
+
+Only a `verify` whose listening set is loopback-only, whose state generation
+matches the completed dead-man generation, and whose own SSH connection
+terminates at that loopback listener may claim `verified`; it then cancels
+that generation's two paths. A wildcard listener, a direct shell, mismatched
+state, or a `reverting` winner exits nonzero and leaves rollback in control.
+Requiring cancellation through the loopback listener is not the off-box mesh
+proof (§6).
+
+Both paths execute a DURABLE copy the `deadman` verb installs at a
+generation-suffixed `/usr/local/sbin/proxenos-loopback-sshd-*` path, which
+the scripts print and generation-matched cancellation removes. The suffix is
+load-bearing: a surviving timer from the pre-generation scripts invokes the
+old unsuffixed path with plain `revert`; reusing that path would let it run
+the new script without a generation and roll back a later flip. The copy each
+script makes of itself to run from (`/run/proxenos-loopback-sshd.*` or
+`$TMPDIR/…` — bash reads its input by byte offset, so it must not run from a
+file that could be edited under it) is also unsuitable: it is deleted when
+that invocation exits, and `/run` is a tmpfs the boot path's reboot would
+empty. A dead-man pointing there does nothing at all.
+
+All command overrides and concurrency barriers in the scripts are hermetic
+self-test controls, not operator interfaces. They are accepted only together
+with `--dry-run` and a canonical dedicated child of `/tmp`; every barrier
+path must remain inside that child. Prefixed dry runs intentionally write
+fixtures, so `/`, relative paths, `..`, and symlink escapes are refused.
 
 Escalation when a dead-man does not fire: odin's KVM, fulla's Screen
 Sharing, frigg's keyboard. Every one of them was TESTED in §1.
@@ -218,7 +328,7 @@ tools/fleet/scan-ssh-exposure.sh --expect-loopback \
   > docs/prds/gortyn/results/transcripts/M2.4-g2-scan-gate.txt
 ```
 
-Exit 0 iff every non-Windows seat classifies `loopback` AND no seat's
+Exit 0 iff every non-Windows seat classifies `loopback` AND no non-Windows seat's
 external leg is `open`. An **inconclusive** leg (`unresolved`, `error`)
 FAILS: "could not tell" must never read as "not exposed".
 
@@ -269,26 +379,75 @@ Two preconditions the scanner cannot fix for you:
 sudo ./loopback-sshd-<os>.sh revert
 ```
 
-removes every artifact of the flip (the drop-in or the plist, the marker,
-the state file), restores the previous service state, restarts sshd, and
-cancels the dead-man. It is idempotent and safe to run on a box that was
-never armed. Run it from the held LAN session, the KVM, or Screen Sharing —
-whichever still answers.
+removes every active artifact of the flip (the drop-in or the plist, the
+state file, and the dead-man resources), restores the previous service
+state, restarts sshd, and cancels the dead-man. It retains only the immutable
+generation ownership, completion, and decision tombstones which close the
+transaction races. It is idempotent and safe to run on a box that was never
+armed. Run it from the
+held LAN session, the KVM, or Screen Sharing — whichever still answers.
 
-If the script itself is gone (a wiped `/run`, a botched copy), the flip is
-four files and two commands; undo it by hand:
+The four seats already flipped by gortyn/2.4 carry the pre-generation state
+layout. Linux has `owner=`, `socket_unit=`, `service_unit=`, and `port=` in
+`.loopback-state`; macOS has `remote_login_was=`, `port=`, and `armed=` in
+`state.env`, plus the fixed `deadman.pid` and fixed dead-man unit/plist paths.
+`revert` intentionally recognizes and cleans exactly that legacy layout, so
+updating the script does not take rollback away from odin, frigg, thor, or
+fulla. New `arm`/`verify` operations require the generation layout.
+
+**Until the §10 rehearsal has run, an EMERGENCY revert on one of those four
+seats uses the pre-generation script that actually flipped them**, which
+reads their layout natively:
 
 ```sh
-# Fedora
-sudo rm -f /etc/ssh/sshd_config.d/10-proxenos-loopback.conf \
-           /etc/systemd/system/*.socket.d/10-proxenos-loopback.conf
-sudo systemctl daemon-reload && sudo systemctl restart sshd.service
-# macOS
+git show 1fa31ac:tools/gortyn-m24/loopback-sshd-linux.sh > /tmp/loopback-sshd-linux.sh   # or -macos.sh
+sudo bash /tmp/loopback-sshd-linux.sh revert
+```
+
+That copy is valid only while the seat still carries the legacy layout — once
+a generation has been armed there, only the current script understands it.
+
+Legacy callbacks have no generation decision. Their marker and state are
+therefore retained until cancellation is proved: Linux stops and observes
+both the old timer and an already-fired service as non-active; macOS stops
+the recorded PID, observes the old launchd job as absent, and proves the
+process table contains neither the fixed durable command nor its plain-revert
+temporary self-copy. A live PID whose command no longer matches is ambiguous,
+not assumed to be harmless reuse. An inconclusive or failed cancellation keeps
+every legacy guard and blocks a new generation.
+
+If the checkout script is unavailable, treat emergency listener restoration
+and transaction cleanup as separate operations. First read the state file;
+do not source it. Restore only the listener, using the recorded owner and unit:
+
+```sh
+# Fedora: inspect owner=, socket_unit=, and service_unit= first.
+sudo sed -n '/^owner=/p;/^socket_unit=/p;/^service_unit=/p' \
+  /etc/ssh/sshd_config.d/.loopback-state
+# owner=service:
+sudo rm -f /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+sudo sshd -t && sudo systemctl restart RECORDED_SERVICE_UNIT
+# owner=socket:
+sudo rm -f /etc/systemd/system/RECORDED_SOCKET_UNIT.d/10-proxenos-loopback.conf
+sudo systemctl daemon-reload && sudo systemctl restart RECORDED_SOCKET_UNIT
+
+# macOS: inspect remote_login_was= first.
+sudo sed -n '/^remote_login_was=/p' /var/db/proxenos-loopback-sshd/state.env
 sudo launchctl bootout system/systems.proxenos.sshd-loopback
 sudo rm -f /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
-sudo launchctl enable system/com.openssh.sshd     # ONLY if it was on before
+# ONLY when the recorded value was on:
+sudo launchctl enable system/com.openssh.sshd
 sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist
+sudo launchctl print-disabled system
+sudo launchctl print system/com.openssh.sshd
 ```
+
+`RECORDED_*` means the literal validated value printed above. Once access is
+restored, recover the checkout and run its `revert` to arbitrate and remove
+the generation timer, boot unit/plist, durable copy, readiness/creation
+state, and legacy resources. Do not wildcard those transaction artifacts
+away: an unproved callback may already be running, and the retained
+ownership/completion/decision tombstones are not active listener artifacts.
 
 ## §8 Client appendix
 
@@ -362,3 +521,17 @@ join samples to audit rows by order, and the extra row refuses the run
 - **Making this permanent.** The flip is an operator action on a house
   fleet, not a product feature: nothing in `proxd` performs, requires, or
   checks it. The G2 gate is evidence about this fleet's posture.
+
+## §10 Phase-3 kickoff handoff
+
+The fail-safe scripts were revised during the gortyn/2.4 close review using
+only their hermetic self-tests. **No real box or live-fleet operation ran in
+that review round.** Before the next flip, phase-3 kickoff must rehearse the
+modified scripts on fulla, including generation-bound `deadman` → `arm` →
+loopback-session `verify`, a stale-callback no-op, and rollback of fulla's
+legacy `remote_login_was=on` state. Keep Screen Sharing connected throughout;
+the rehearsal does not replace §6's off-box gate. Rehearse odin too: the
+Linux callback path has never been observed firing on a Fedora seat (both
+real timers were cancelled within seconds and no boot unit ever ran, so the
+durable copy's execution under SELinux enforcing is untested); odin's KVM is
+the safety net. Until both rehearsals, §7's emergency-revert note applies.

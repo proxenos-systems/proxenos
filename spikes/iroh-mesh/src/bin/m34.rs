@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m34 — the byzantion/3.4 recorded run: **the recorded cross-node call**
 //! (PRD §3.4; the capstone — its close IS the phase close).
 //!
@@ -1092,7 +1094,7 @@ fn mint_arm_envelope(
 
 fn query_op() -> a2a_request::Op {
     a2a_request::Op::QueryAudit(proxenos_proto::ipc::QueryAuditLogRequest {
-        since_sequence: 0,
+        since_sequence: Some(0),
         limit: 10,
         event_kind_filter: "mesh.snapshot_installed".to_string(),
     })

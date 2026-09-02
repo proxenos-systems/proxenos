@@ -91,11 +91,21 @@ export function latestSequence(spec, { ssh = null, env } = {}) {
   let since = spec.sinceSeq ?? null;
   let last = since ?? 0;
   for (;;) {
-    const page = fetchRows({ ...spec, sinceSeq: since }, { ssh, env });
+    const page = selectRows(
+      fetchRows({ ...spec, sinceSeq: since }, { ssh, env }),
+      { kind: spec.kind, minRows: 0, testClient: spec.testClient },
+    );
+    assert(
+      page.length <= spec.limit,
+      `query-audit returned ${page.length} rows, more than its requested --limit ${spec.limit}`,
+    );
     if (page.length === 0) return last;
+    if (since != null && page[0].sequence <= since) {
+      throw new Error(
+        `query-audit pagination did not advance past --since ${since} (first sequence ${page[0].sequence})`,
+      );
+    }
     const newest = page[page.length - 1].sequence;
-    // A server that ignored `--since` would page forever; stop instead.
-    if (since != null && newest <= since) return last;
     last = newest;
     if (page.length < spec.limit) return last;
     since = last;
@@ -104,11 +114,13 @@ export function latestSequence(spec, { ssh = null, env } = {}) {
 
 /** The rows in sequence order, decoded, refused when the client cannot decode the kind. */
 export function selectRows(entries, { kind, sinceIso = null, minRows = 1, testClient }) {
+  const sinceMs = sinceIso == null ? null : Date.parse(assertIso(sinceIso, "--since-iso"));
   const rows = [];
   for (const e of entries) {
-    if (e == null || typeof e !== "object" || typeof e.sequence !== "number" || typeof e.timestamp !== "string") {
+    if (e == null || typeof e !== "object" || !Number.isSafeInteger(e.sequence) || e.sequence < 0) {
       throw new Error(`malformed audit entry: ${JSON.stringify(e)}`);
     }
+    const timestampMs = Date.parse(assertIso(e.timestamp, `entry ${e.sequence} timestamp`));
     if (e.event_kind !== kind) throw new Error(`entry ${e.sequence} is ${e.event_kind}, not ${kind}`);
     if (e.payload == null || typeof e.payload !== "object") {
       throw new Error(`entry ${e.sequence} has no decoded payload`);
@@ -119,7 +131,7 @@ export function selectRows(entries, { kind, sinceIso = null, minRows = 1, testCl
           "a gortyn/2.4 C1 build is required on this seat",
       );
     }
-    if (sinceIso != null && Date.parse(e.timestamp) < Date.parse(sinceIso)) continue;
+    if (sinceMs != null && timestampMs < sinceMs) continue;
     rows.push(e);
   }
   for (let i = 1; i < rows.length; i++) {
@@ -250,11 +262,44 @@ process.stdout.write(JSON.stringify(rows.filter(r => r.sequence > since).slice(0
     assert.equal(latestSequence({ ...spec, limit: 2 }), 6, "a limit below the row count must page to the newest");
     assert.equal(latestSequence({ ...spec, limit: 4 }), 6, "a limit that straddles the row count must page");
     assert.equal(latestSequence({ ...spec, limit: 10 }), 6, "a single short page ends it");
-    // A client that ignores --since answers a full page forever; stop.
+    // A client that ignores --since answers a full page forever. Returning
+    // the previous bookmark would silently accept an incomplete traversal.
     const stuck = join(bin, "stuck-test-client");
     writeFileSync(stuck, `#!/usr/bin/env bash\nprintf '%s\\n' '${JSON.stringify(canned)}'\n`);
     chmodSync(stuck, 0o755);
-    assert.equal(latestSequence({ testClient: stuck, stateDir: "/tmp/state", kind: "ssh.stream_closed", limit: 2 }), 11);
+    assert.throws(
+      () => latestSequence({ testClient: stuck, stateDir: "/tmp/state", kind: "ssh.stream_closed", limit: 2 }),
+      /pagination did not advance past --since 11/,
+    );
+    checks++;
+
+    // Timestamp filtering is a bound only after every row carries the audit
+    // chain's strict RFC 3339 UTC shape. An invalid timestamp used to parse
+    // as NaN and survive both sides of the comparison.
+    assert.throws(
+      () => selectRows([{ ...canned[0], timestamp: "not-a-timestamp" }], {
+        kind: "ssh.stream_closed", sinceIso: "2026-08-27T10:00:00Z", testClient: fake,
+      }),
+      /entry 10 timestamp must be an RFC 3339 UTC timestamp ending in Z/,
+    );
+    assert.throws(
+      () => selectRows(canned, { kind: "ssh.stream_closed", sinceIso: "yesterday", testClient: fake }),
+      /--since-iso must be an RFC 3339 UTC timestamp ending in Z/,
+    );
+    assert.throws(
+      () => selectRows([{ ...canned[0], timestamp: "2026-02-31T10:00:00Z" }], {
+        kind: "ssh.stream_closed", testClient: fake,
+      }),
+      /entry 10 timestamp is not a real timestamp/,
+    );
+    const highPrecision = "2024-02-29T10:00:00.123456789Z";
+    assert.equal(
+      selectRows([{ ...canned[0], timestamp: highPrecision }], {
+        kind: "ssh.stream_closed", testClient: fake,
+      })[0].timestamp,
+      highPrecision,
+      "valid leap days and sub-millisecond precision remain intact",
+    );
     checks++;
 
     // The remote path: a fake `ssh` on PATH records the target + the one-word command.

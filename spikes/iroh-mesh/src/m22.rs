@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m22 — byzantion/2.2 automated-distribution live run: the offline
 //! aggregation library.
 //!

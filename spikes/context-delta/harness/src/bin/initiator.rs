@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! initiator — the client-facing side of the spike delta protocol
 //! (milestone 3): a loopback OpenAI-compatible listener whose delta layer is
 //! TRANSPARENT to the client (the client sends full bodies as always; the

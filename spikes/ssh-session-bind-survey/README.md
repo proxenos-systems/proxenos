@@ -15,8 +15,9 @@ Everything here is throwaway.
 ## Quarantine
 
 Scripts only — nothing Rust, no `Cargo.toml`, so the root workspace, the
-acceptance gate, `cargo deny`, and the CI license sweep (which walks `crates`,
-`app/src-tauri`, `ios`) never see it. The rig builds its own world: a
+acceptance gate, and `cargo deny` never see it, and the CI license sweep (which
+walks `crates`, `app/src-tauri`, `ios`, `spikes` for `.rs`) finds nothing here
+to check. The rig builds its own world: a
 dedicated `ssh-agent` holding a freshly generated key, and an unprivileged
 loopback `sshd` that accepts it. **The operator's real agent, real keys, and
 real hosts are never involved** — the survey measures client behaviour, which

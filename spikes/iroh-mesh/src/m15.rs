@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m15 verification core — the Mac-side check of the ACTUAL phone-exported
 //! artifacts with the production crate under `Production` policy (this
 //! replaces on-device self-verify: the consuming-side check is the claim

@@ -1087,6 +1087,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn version_history_rows_are_semver_ordered() {
+        let versioning = read_workspace_doc("docs/versioning.md");
+        let versions: Vec<(u32, u32, u32)> = versioning
+            .lines()
+            .filter_map(|line| {
+                let version = line.strip_prefix("| `")?.split('`').next()?;
+                let mut parts = version.split(['.', '–']);
+                Some((
+                    parts.next()?.parse().ok()?,
+                    parts.next()?.parse().ok()?,
+                    parts.next()?.parse().ok()?,
+                ))
+            })
+            .collect();
+        assert!(versions.len() > 20, "found too few version-history rows");
+        for pair in versions.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "docs/versioning.md rows are out of SemVer order: {:?} precedes {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
     /// Cargo.lock is meta-stable around the two coexisting `windows`-crate
     /// generations (the Tauri stack pins the 0.61 family, iroh's netwatch the
     /// 0.62 one): `wmi`'s over-wide `>=0.59, <0.63` reqs let ANY

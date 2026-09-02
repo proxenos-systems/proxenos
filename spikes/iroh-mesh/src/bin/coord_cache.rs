@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! coord-cache — the untrusted signed-state cache (H9). Holds NO signing key; it
 //! only redistributes phone-root-signed {authorized certs, revocation list}. The
 //! H9 scenario drives the provision -> dial -> admit and revoke -> refuse flows

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! H4 plumbing: the metric fields every connectivity run emits. Values are
 //! trivial locally (direct, sub-ms); the hardware milestone (M-fleet) flips the
 //! measured values without touching this shape. "Plumbing present" = these fields

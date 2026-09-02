@@ -1,0 +1,35 @@
+# A1 — serve_ssh = true on mac-dev / odin-dev / frigg — 2026-08-30T03:34:00Z
+## mac-dev
+8:[mesh]
+17:lan_discovery = false
+19:serve_ssh = true
+21:[[mesh.coordinators]]
+healthz 200
+[2m2026-08-30T03:34:07.547906Z[0m [32m INFO[0m [2mgrants[0m[2m:[0m grant plane resolved [3mposture[0m[2m=[0m"off" [3mseat[0m[2m=[0m"" [3msubject[0m[2m=[0m"656beaca-4a21-4808-9da1-ead65b06bdec" [3msta
+[2m2026-08-30T03:34:07.586106Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m mesh_started [3mpolicy[0m[2m=[0mProduction [3mepoch[0m[2m=[0m20 [3mmembers[0m[2m=[0m9 [3mendpoint_id[0m[2m=[0m7f48a6fe066e29a65b021
+[2m2026-08-30T03:34:07.588908Z[0m [32m INFO[0m [2mgrants[0m[2m:[0m grant_set_installed [3mseq[0m[2m=[0m2 [3missued_at[0m[2m=[0m1788045908 [3mrecords[0m[2m=[0m4 [3mdropped_unverifiable[0m[2m=[0m0 
+peers [{"d":"6060a0f4","presence":"up"},{"d":"9b412944","presence":"up"}]
+## odin-dev dustin@odin.idealsolenoid.com
+hostname contains invalid characters
+## frigg core@frigg.idealsolenoid.com
+hostname contains invalid characters
+## odin-dev
+8:[mesh]
+9:serve_ssh = true
+10:serve_inference = true
+13:[[mesh.coordinators]]
+healthz 200
+[2m2026-08-30T03:35:07.177062Z[0m [32m INFO[0m [2mgrants[0m[2m:[0m grant plane resolved [3mposture[0m[2m=[0m"off" [3mseat[0m[2m=[0m"" [3msubject[0m[2m=[0m"6cf85aeb-3efc-4d99-abde-8
+[2m2026-08-30T03:35:07.205153Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m mesh_started [3mpolicy[0m[2m=[0mProduction [3mepoch[0m[2m=[0m20 [3mmembers[0m[2m=[0m9 [3mendpoint_id[0m[2m=[0m7
+[2m2026-08-30T03:35:07.206804Z[0m [32m INFO[0m [2mgrants[0m[2m:[0m grant_set_installed [3mseq[0m[2m=[0m2 [3missued_at[0m[2m=[0m1788045908 [3mrecords[0m[2m=[0m4 [3mdropped_unverifi
+## frigg
+18:[mesh]
+19:serve_ssh = true
+20:serve_inference = true
+23:[[mesh.coordinators]]
+healthz 200
+[2m2026-08-30T03:35:18.326515Z[0m [32m INFO[0m [2mgrants[0m[2m:[0m grant plane resolved [3mposture[0m[2m=[0m"off" [3mseat[0m[2m=[0m"" [3msubject[0m[2m=[0m"423fc371-d92a-4403-907d-e
+[2m2026-08-30T03:35:18.354259Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m mesh_started [3mpolicy[0m[2m=[0mProduction [3mepoch[0m[2m=[0m20 [3mmembers[0m[2m=[0m9 [3mendpoint_id[0m[2m=[0ma
+[2m2026-08-30T03:35:18.361353Z[0m [32m INFO[0m [2mgrants[0m[2m:[0m grant_set_installed [3mseq[0m[2m=[0m2 [3missued_at[0m[2m=[0m1788045908 [3mrecords[0m[2m=[0m4 [3mdropped_unverifi
+## mac-dev peers after all three restarts
+[{"d":"6060a0f4","presence":"up","path_kind":"direct"},{"d":"9b412944","presence":"up","path_kind":"direct"},{"d":"c41d6486","presence":"up","path_kind":"direct"}]

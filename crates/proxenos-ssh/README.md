@@ -87,8 +87,8 @@ The test-client's: `--socket` ▸ `--state-dir` ▸
 (Unix); `--pipe` ▸ `proxenos_ipc::default_pipe_name()` (Windows). The
 globals are accepted before or after the subcommand, and `enable` writes
 the ones it was invoked with into BOTH hook lines, so
-`proxenos-ssh --state-dir X enable` yields an include that reads
-`ProxyCommand "…/proxenos-ssh" --state-dir "X" dial "%h"` — the selfhost
+`proxenos-ssh --state-dir /absolute/X enable` yields an include that reads
+`ProxyCommand "…/proxenos-ssh" --state-dir "/absolute/X" dial "%h"` — the selfhost
 seats (state under `~/.proxenos/selfhost/state`) need exactly this, and
 regenerating with `--force` must repeat the same flags.
 `proxenos-store` is linked for that one derivation; it brings sqlx along.

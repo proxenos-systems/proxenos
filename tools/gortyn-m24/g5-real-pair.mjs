@@ -25,8 +25,8 @@
 // connection, so "wait N seconds" NEVER yields `cold`; only the dialer's
 // proxd restarting drops the cache. `--restart-cmd` is the operator's
 // verb for THIS seat (`launchctl kickstart -k …` / `systemctl --user
-// restart …`); the settle time (tag 98: enabled, the peer `connected`) is
-// recorded per boot, separately from the dial. The gap series (a dial
+// restart …`); the settle time (tag 98: enabled, the peer `up` on the
+// cohort's path) is recorded per boot, separately from the dial. The gap series (a dial
 // after N idle seconds) is RECORDED, not asserted — it documents the
 // always-warm cache.
 //
@@ -53,10 +53,12 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -75,6 +77,7 @@ import {
   shellWord,
   sleep,
   stats,
+  stripAnsi,
   withinMs,
 
 } from "./common.mjs";
@@ -124,9 +127,9 @@ export function parseConfig(options) {
 }
 
 /** One `proxenos-ssh dial`, timed spawn → first stdout byte, then torn down. */
-async function dialOnce(cfg) {
+async function dialOnce(cfg, spawnChild = spawn) {
   const t0 = performance.now();
-  const child = spawn(cfg.client, ["--state-dir", cfg.stateDir, "dial", `${cfg.peer}.mesh`], {
+  const child = spawnChild(cfg.client, ["--state-dir", cfg.stateDir, "dial", `${cfg.peer}.mesh`], {
     stdio: ["pipe", "pipe", "pipe"],
   });
   let firstByteMs = null;
@@ -193,9 +196,15 @@ function sshTrue(cfg) {
   };
 }
 
-/** After a restart: tag 98 enabled with an epoch AND the peer `up`. */
+/** After a restart: tag 98 enabled with an epoch AND the peer `up` on the cohort's path. */
 const settle = (cfg) =>
-  settleOnTag98({ testClient: cfg.testClient, stateDir: cfg.stateDir, peer: cfg.peer, timeoutS: cfg.settleTimeoutS });
+  settleOnTag98({
+    testClient: cfg.testClient,
+    stateDir: cfg.stateDir,
+    peer: cfg.peer,
+    timeoutS: cfg.settleTimeoutS,
+    expectPath: cfg.expectPath,
+  });
 
 const lastSequence = (cfg) =>
   latestSequence({ testClient: cfg.testClient, stateDir: cfg.stateDir, kind: KIND, limit: 10000 });
@@ -213,18 +222,40 @@ function logText(cfg) {
   return r.stdout;
 }
 
-/** The tracing lines for this peer, oldest first, parsed. */
+/**
+ * The tracing lines for this peer, oldest first, parsed. Stripped of ANSI
+ * BEFORE the filter and kept stripped: `log_line` lands in the committed
+ * `<tag>-g5-log-lines.txt`, which must never carry escape bytes.
+ */
 export function dialedLogLines(text, peer) {
   return text
     .split("\n")
+    .map(stripAnsi)
     .filter((line) => line.includes("ssh_stream_closed_dialed"))
     .map((line) => ({ line, fields: parseTracingFields(line) }))
     .filter(({ fields }) => fields.peer_device_uuid === peer);
 }
 
 /**
- * The join: samples in dial order ↔ rows in sequence order ↔ the last N
- * log lines. Every disagreement is a refusal — a cohort that is not
+ * Return only lines appended after the pre-run snapshot. A rotation,
+ * truncation, or rewritten prefix makes order attribution ambiguous, so the
+ * collection refuses instead of substituting an indistinguishable old tail.
+ */
+export function appendedDialedLogLines(before, after) {
+  if (after.length < before.length) {
+    throw new Error(`the dialing-seat log shrank during collection (${before.length} matching line(s) before, ${after.length} after)`);
+  }
+  for (let i = 0; i < before.length; i++) {
+    if (after[i].line !== before[i].line) {
+      throw new Error(`the dialing-seat log prefix changed during collection at matching line ${i + 1}`);
+    }
+  }
+  return after.slice(before.length);
+}
+
+/**
+ * The join: samples in dial order ↔ rows in sequence order ↔ the lines
+ * appended after the pre-run snapshot. Every disagreement is a refusal — a cohort that is not
  * cold-then-warm, a row whose bytes do not match its sample's shape, a
  * path that is not the expected one, a log line whose bytes differ.
  */
@@ -235,15 +266,14 @@ export function joinEvidence(samples, rows, lines, expectPath) {
         "another session to that seat ran during the collection (a ControlMaster, an open shell?)",
     );
   }
-  if (lines.length < rows.length) {
-    throw new Error(`${lines.length} ssh_stream_closed_dialed line(s) for the peer in the log, need ${rows.length}`);
+  if (lines.length !== rows.length) {
+    throw new Error(`${lines.length} new ssh_stream_closed_dialed line(s) for the peer but ${rows.length} row(s) were harvested`);
   }
-  const tail = lines.slice(lines.length - rows.length);
   const joined = [];
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
     const p = rows[i].payload;
-    const f = tail[i].fields;
+    const f = lines[i].fields;
     const where = `sample #${i + 1} (boot ${s.boot}, ${s.kind}) vs row seq ${rows[i].sequence}`;
     if (s.kind === "ssh") {
       if (!(p.bytes_up > 0)) throw new Error(`${where}: an ssh session sent nothing (bytes_up ${p.bytes_up}) — the order join is off`);
@@ -275,7 +305,7 @@ export function joinEvidence(samples, rows, lines, expectPath) {
       duration_ms: p.duration_ms,
       clean: p.clean,
       dial_us: dialUs,
-      log_line: tail[i].line,
+      log_line: lines[i].line,
     });
   }
   return joined;
@@ -318,6 +348,7 @@ export async function collect(cfg) {
   mkdirSync(cfg.outDir, { recursive: true });
   const started = nowIso();
   const seq0 = lastSequence(cfg);
+  const logBefore = dialedLogLines(logText(cfg), cfg.peer);
   const samples = [];
   const settleMs = [];
   for (let boot = 1; boot <= cfg.boots; boot++) {
@@ -326,8 +357,8 @@ export async function collect(cfg) {
     settleMs.push(await settle(cfg));
     for (let i = 0; i <= cfg.warm; i++) {
       const d = await dialOnce(cfg);
-      if (!d.banner) {
-        throw new Error(`boot ${boot} dial #${i + 1}: no sshd banner from the proxy (${d.timed_out ? "timed out" : `exit ${d.exit_code ?? d.exit_signal}`}: ${d.stderr})`);
+      if (d.timed_out || !d.banner) {
+        throw new Error(`boot ${boot} dial #${i + 1}: no sshd banner before the deadline (${d.timed_out ? "timed out" : `exit ${d.exit_code ?? d.exit_signal}`}: ${d.stderr})`);
       }
       samples.push({ boot, i: i + 1, kind: "dial", expected_dial_kind: i === 0 ? "cold" : "warm", ...d });
     }
@@ -340,7 +371,9 @@ export async function collect(cfg) {
       for (const gap of cfg.gaps) {
         await sleep(gap * 1000);
         const d = await dialOnce(cfg);
-        if (!d.banner) throw new Error(`gap ${gap} s dial: no sshd banner from the proxy (${d.stderr})`);
+        if (d.timed_out || !d.banner) {
+          throw new Error(`gap ${gap} s dial: no sshd banner before the deadline (${d.timed_out ? "timed out" : d.stderr})`);
+        }
         samples.push({ boot, i: null, kind: "gap", gap_s: gap, expected_dial_kind: null, ...d });
       }
     }
@@ -350,7 +383,8 @@ export async function collect(cfg) {
   // give the daemon a moment before reading the chain.
   await sleep(1000);
   const rows = harvestDialed(cfg, seq0);
-  const lines = dialedLogLines(logText(cfg), cfg.peer);
+  const logAfter = dialedLogLines(logText(cfg), cfg.peer);
+  const lines = appendedDialedLogLines(logBefore, logAfter);
   if (lines.length === 0) {
     throw new Error(`no ssh_stream_closed_dialed lines for the peer in ${cfg.log ?? "the --log-cmd output"}: is the daemon logging at info and is this the dialing seat's log?`);
   }
@@ -370,11 +404,17 @@ function writeSim(dir, peer) {
   mkdirSync(bin);
   mkdirSync(state);
   writeFileSync(join(state, "seq"), "100\n");
+  writeFileSync(join(state, "client-calls"), "0\n");
   writeFileSync(join(state, "rows.jsonl"), "");
   writeFileSync(join(state, "log.txt"), "");
   const lib = `
 STATE="${state}"
 PEER="${peer}"
+kv() { # key value — one log-field template, painted or plain
+  if [ "\${SIM_LOG_ANSI:-}" = 1 ]; then printf '\\033[3m%s\\033[0m\\033[2m=\\033[0m%s' "$1" "$2"; else printf '%s=%s' "$1" "$2"; fi
+}
+kv_ts() { if [ "\${SIM_LOG_ANSI:-}" = 1 ]; then printf '\\033[2m%s\\033[0m' "$1"; else printf '%s' "$1"; fi; }
+kv_lvl() { if [ "\${SIM_LOG_ANSI:-}" = 1 ]; then printf '\\033[32m INFO\\033[0m \\033[2mgrants\\033[0m\\033[2m:\\033[0m'; else printf ' INFO grants:'; fi; }
 append_row() { # bytes_up bytes_down
   local seq kind path
   seq=$(( $(cat "$STATE/seq") + 1 )); printf '%s\\n' "$seq" >"$STATE/seq"
@@ -383,8 +423,16 @@ append_row() { # bytes_up bytes_down
   printf '{"id":"r%s","sequence":%s,"timestamp":"%s","event_kind":"ssh.stream_closed","actor_user":null,"payload":{"peer_device_uuid":"%s","direction":"dialed","target_service":"ssh","bytes_up":%s,"bytes_down":%s,"duration_ms":5,"path_kind":"%s","clean":false,"dial_kind":"%s"}}\\n' \\
     "$seq" "$seq" "$(date -u +%FT%TZ)" "$PEER" "$1" "$2" "$path" "$kind" >>"$STATE/rows.jsonl"
   logdown="$2"; if [ "\${SIM_LOG_LIE:-}" = 1 ]; then logdown=$(( $2 + 1 )); fi
-  printf '%s  INFO grants: ssh_stream_closed_dialed peer_device_uuid=%s target_service=ssh bytes_up=%s bytes_down=%s duration_ms=5 path_kind=%s dial_kind="%s" dial_us=%s clean=false\\n' \\
-    "$(date -u +%FT%TZ)" "$PEER" "$1" "$logdown" "$path" "$kind" "$(( 1000 + seq ))" >>"$STATE/log.txt"
+  if [ "\${SIM_REWRITE_LOG:-}" = 1 ] && [ ! -e "$STATE/log-rewritten" ]; then
+    sed '1s/bytes_down=[0-9][0-9]*/bytes_down=999/' "$STATE/log.txt" >"$STATE/log.tmp"
+    mv "$STATE/log.tmp" "$STATE/log.txt"
+    : >"$STATE/log-rewritten"
+  fi
+  # SIM_LOG_ANSI=1 paints the line the way tracing_subscriber's fmt does:
+  # italic key, dimmed equals sign, coloured level: a real proxd log's shape.
+  printf '%s %s ssh_stream_closed_dialed %s %s %s %s %s %s %s %s\\n' \\
+    "$(kv_ts "$(date -u +%FT%TZ)")" "$(kv_lvl)" "$(kv peer_device_uuid "$PEER")" "$(kv target_service ssh)" "$(kv bytes_up "$1")" "$(kv bytes_down "$logdown")" \\
+    "$(kv duration_ms 5)" "$(kv path_kind "$path")" "$(kv dial_kind "\\"$kind\\"")" "$(kv dial_us "$(( 1000 + seq ))")" >>"$STATE/log.txt"
   # A served row for a DIFFERENT peer, interleaved, must be ignored by the harvest filter.
   seq=$(( seq + 1 )); printf '%s\\n' "$seq" >"$STATE/seq"
   printf '{"id":"s%s","sequence":%s,"timestamp":"%s","event_kind":"ssh.stream_closed","actor_user":null,"payload":{"peer_device_uuid":"ffffffff-ffff-4fff-8fff-ffffffffffff","direction":"served","target_service":"ssh","bytes_up":1,"bytes_down":1,"duration_ms":1,"path_kind":"direct","clean":true,"dial_kind":""}}\\n' \\
@@ -396,15 +444,16 @@ append_row() { # bytes_up bytes_down
     writeFileSync(join(bin, name), `#!/usr/bin/env bash\nset -eu\n. "${join(bin, "lib.sh")}"\n${body}`);
     chmodSync(join(bin, name), 0o755);
   };
-  // The client: the banner, a row, then block until stdin closes.
-  shim("fake-proxenos-ssh", `printf 'SSH-2.0-sim\\r\\n'\nappend_row 0 14\nif [ "\${SIM_EXTRA_ROW:-}" = 1 ]; then append_row 0 14; fi\ncat >/dev/null\nexit 0\n`);
+  // The client normally prints its banner before blocking. A selected call
+  // blocks first so EOF at the timeout releases a deterministic late banner.
+  shim("fake-proxenos-ssh", `calls=0\n[ ! -e "$STATE/client-calls" ] || calls=$(cat "$STATE/client-calls")\ncalls=$((calls + 1)); printf '%s\\n' "$calls" >"$STATE/client-calls"\nlate=0; [ "\${SIM_LATE_BANNER_CALL:-0}" = "$calls" ] && late=1\n[ "$late" = 0 ] || cat >/dev/null\nprintf 'SSH-2.0-sim\\r\\n'\nappend_row 0 14\nif [ "\${SIM_EXTRA_ROW:-}" = 1 ]; then append_row 0 14; fi\n[ "$late" = 1 ] || cat >/dev/null\nexit 0\n`);
   // ssh <alias> true: a whole session's worth of bytes.
   shim("ssh", `append_row 1200 1500\nexit 0\n`);
   // The test-client: tag 98, and query-audit over the rows file.
   shim(
     "fake-test-client",
     `case "$*" in
-  *"fleet status"*) printf '{"enabled":true,"device_uuid":"11111111-1111-4111-8111-111111111111","installed_epoch":20,"members":[],"peers":[{"device_uuid":"%s","presence":"%s"}],"coordinator":null}\\n' "$PEER" "\${SIM_PRESENCE:-up}" ;;
+  *"fleet status"*) printf '{"enabled":true,"device_uuid":"11111111-1111-4111-8111-111111111111","installed_epoch":20,"members":[],"peers":[{"device_uuid":"%s","presence":"%s","path_kind":"%s"}],"coordinator":null}\\n' "$PEER" "\${SIM_PRESENCE:-up}" "\${SIM_PEER_PATH:-direct}" ;;
   *query-audit*)
     since=""; while [ $# -gt 0 ]; do case "$1" in --since) since="$2"; shift 2 ;; *) shift ;; esac; done
     node -e '
@@ -466,15 +515,122 @@ async function runSelfTest() {
       assert.equal(readJson(join(out, "sim-g5.json")).leg, "g5-real-pair");
       checks++;
 
+      // Pin the post-exit macrotask drain directly. Some child-process
+      // schedules deliver `exit` first and the already-read banner in the
+      // next event-loop turn; a shell fixture cannot order those two Node
+      // events deterministically.
+      {
+        const spawnExitBeforeBanner = () => {
+          const child = new EventEmitter();
+          child.stdin = new PassThrough();
+          child.stdout = new PassThrough();
+          child.stderr = new PassThrough();
+          child.exitCode = null;
+          child.signalCode = null;
+          child.kill = () => {
+            throw new Error("the exited fixture child must not be killed");
+          };
+          setImmediate(() => {
+            child.exitCode = 0;
+            child.emit("exit", 0, null);
+            setImmediate(() => child.stdout.write("SSH-2.0-late-event\r\n"));
+          });
+          return child;
+        };
+        const lateEvent = await dialOnce(
+          {
+            client: "unused-fixture-client",
+            stateDir: "/tmp/unused-fixture-state",
+            peer,
+            dialTimeoutS: 1,
+          },
+          spawnExitBeforeBanner,
+        );
+        assert.equal(lateEvent.banner, true, "the banner delivered after exit is retained");
+        assert.ok(Number.isFinite(lateEvent.spawn_to_first_byte_ms), "the late first-byte time is retained");
+        checks++;
+      }
+
+      // The deadline, not the later teardown grace, decides whether a boot
+      // dial produced a banner. EOF releases this one during the grace.
+      writeFileSync(join(state, "client-calls"), "0\n");
+      process.env.SIM_LATE_BANNER_CALL = "1";
+      await assert.rejects(
+        collect(parseConfig({
+          ...base,
+          tag: "sim-late-boot",
+          boots: "1",
+          warm: "0",
+          "client-warm": "0",
+          gaps: "",
+          "dial-timeout-s": "1",
+        })),
+        /boot 1 dial #1:.*timed out/,
+      );
+      delete process.env.SIM_LATE_BANNER_CALL;
+      checks++;
+
+      // Pin the separate post-idle-gap acceptance branch with the same seam:
+      // call one is the valid cold boot and call two is late after the gap.
+      writeFileSync(join(state, "client-calls"), "0\n");
+      process.env.SIM_LATE_BANNER_CALL = "2";
+      await assert.rejects(
+        collect(parseConfig({
+          ...base,
+          tag: "sim-late-gap",
+          boots: "1",
+          warm: "0",
+          "client-warm": "0",
+          gaps: "1",
+          "dial-timeout-s": "1",
+        })),
+        /gap 1 s dial:.*timed out/,
+      );
+      delete process.env.SIM_LATE_BANNER_CALL;
+      checks++;
+
       // The cohort rule: a restart that does not drop the cache leaves the
       // first dial `warm`, and the run is REFUSED rather than mis-recorded.
       await assert.rejects(collect(parseConfig({ ...base, "restart-cmd": "true", tag: "sim2" })), /cohort rule violated .*expected "cold"/);
       checks++;
 
-      // The path expectation: rows that say direct under --expect-path relay refuse.
+      // The path expectation: rows that say direct under --expect-path relay
+      // refuse. Tag 98 (advisory, last-sampled) says relay so the settle
+      // passes; the door's own row says direct — the disagreement the row
+      // check exists for.
       process.env.SIM_PATH_KIND = "direct";
+      process.env.SIM_PEER_PATH = "relay";
       await assert.rejects(collect(parseConfig({ ...base, "expect-path": "relay", tag: "sim3" })), /path_kind is "direct", expected "relay"/);
       delete process.env.SIM_PATH_KIND;
+      delete process.env.SIM_PEER_PATH;
+      checks++;
+
+      // proxd paints its log sinks (finding 7): a coloured log parses to the
+      // same fields, a coloured run joins, and the stored lines are clean.
+      {
+        const plain = `2026-09-01T00:00:00Z  INFO grants: ssh_stream_closed_dialed peer_device_uuid=${peer} target_service=ssh bytes_up=1200 bytes_down=1500 duration_ms=5 path_kind=direct dial_kind="cold" dial_us=17129 clean=false`;
+        const paint = (k, v) => `\x1b[3m${k}\x1b[0m\x1b[2m=\x1b[0m${v}`;
+        const coloured = `\x1b[2m2026-09-01T00:00:00Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mgrants\x1b[0m\x1b[2m:\x1b[0m ssh_stream_closed_dialed ${paint("peer_device_uuid", peer)} ${paint("target_service", "ssh")} ${paint("bytes_up", 1200)} ${paint("bytes_down", 1500)} ${paint("duration_ms", 5)} ${paint("path_kind", "direct")} ${paint("dial_kind", '"cold"')} ${paint("dial_us", 17129)} ${paint("clean", "false")}`;
+        assert.deepEqual(parseTracingFields(coloured), parseTracingFields(plain));
+        assert.equal(parseTracingFields(coloured).peer_device_uuid, peer);
+        assert.equal(parseTracingFields(coloured).dial_kind, "cold");
+        process.env.SIM_LOG_ANSI = "1";
+        const ansi = await collect(parseConfig({ ...base, tag: "sim-ansi" }));
+        delete process.env.SIM_LOG_ANSI;
+        assert.equal(ansi.samples.length, 13);
+        assert.ok(ansi.samples.every((s) => Number.isFinite(s.dial_us)), "every joined sample carries dial_us");
+        assert.ok(readFileSync(join(state, "log.txt"), "utf8").includes("\x1b[3m"), "the fixture log actually carried ANSI");
+        assert.ok(!readFileSync(join(out, "sim-ansi-g5-log-lines.txt"), "utf8").includes("\x1b"), "the stored log lines are clean");
+        checks++;
+      }
+
+      // Rewriting an old matching line during the run must refuse. The old
+      // tail join ignored the changed prefix and consumed only the new tail,
+      // allowing an indistinguishable stale line to remain attributable.
+      process.env.SIM_REWRITE_LOG = "1";
+      await assert.rejects(collect(parseConfig({ ...base, tag: "sim-prefix-changed" })), /log prefix changed during collection/);
+      delete process.env.SIM_REWRITE_LOG;
+      rmSync(join(state, "log-rewritten"), { force: true });
       checks++;
 
       // A log with no lines for the peer is a refusal (wrong path or level).
@@ -507,6 +663,28 @@ async function runSelfTest() {
         rmSync(join(state, "marker"), { force: true }); // the refused run never consumed its restart
         checks++;
       }
+
+      // Presence alone is not ready (the S3 race): the peer is `up` but tag 98
+      // still reads `relay` for a direct cohort, and the settle must keep
+      // waiting — the timeout names both the presence and the path it saw.
+      process.env.SIM_PEER_PATH = "relay";
+      await assert.rejects(
+        collect(parseConfig({ ...base, tag: "sim-relay-path", "settle-timeout-s": "1" })),
+        /did not settle within 1 s .*last seen "up" on tag 98 with path "relay"; ready means "up" on "direct"/,
+      );
+      delete process.env.SIM_PEER_PATH;
+      rmSync(join(state, "marker"), { force: true }); // the refused run never consumed its restart
+      checks++;
+
+      // The settle takes only the two path words a cohort can expect — no
+      // presence-only fallback for a caller that forgets the argument.
+      for (const bad of ["mixed", undefined]) {
+        await assert.rejects(
+          settleOnTag98({ testClient: base["test-client"], stateDir: base["state-dir"], peer, timeoutS: 1, expectPath: bad }),
+          /expectPath must be direct\|relay/,
+        );
+      }
+      checks++;
 
       // Option validation.
       assert.throws(() => parseConfig({ ...base, "expect-path": "mixed" }), /direct\|relay/);

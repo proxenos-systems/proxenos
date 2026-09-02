@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m24 — byzantion/2.4 capstone: the durable-root graduation run — the
 //! composition constants and the ceremony-request composer.
 //!

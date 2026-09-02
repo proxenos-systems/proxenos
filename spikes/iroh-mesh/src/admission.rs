@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! H1 enforcement: the `EndpointHooks::after_handshake` implementation that
 //! admits a peer iff its `EndpointId` is in the validated `AuthorizedSet`, and
 //! otherwise **rejects before any application stream** (`AfterHandshakeOutcome::

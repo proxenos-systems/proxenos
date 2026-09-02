@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m44 — byzantion/4.4 capstone: the fleet serves the flagship — the
 //! composition constants and the inference-arm pure cores.
 //!

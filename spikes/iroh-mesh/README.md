@@ -19,7 +19,8 @@ the root workspace, so:
 
 - the main acceptance gate (`cargo build/clippy/test --workspace`) and root `cargo deny`
   never touch it — **iroh stays out of the root dependency graph** until the spike graduates;
-- the CI `license` sweep (`find crates app/src-tauri`) never sees it;
+- the CI `license` sweep DOES walk `spikes/` (since the gortyn/2.4 close): every
+  `.rs` here carries the SPDX + PBC header like any authored source;
 - it has its own `Cargo.lock`.
 
 Build/run it explicitly with `--manifest-path spikes/iroh-mesh/Cargo.toml` (or `cd` in first).

@@ -10,15 +10,16 @@
 # This script performs that flip on ONE box and can always undo it.
 #
 #   loopback-sshd-linux.sh arm      # write the drop-in, restart, (dead-man first!)
-#   loopback-sshd-linux.sh verify   # loopback-only? then mark verified + cancel the dead-man
+#   loopback-sshd-linux.sh verify   # loopback-only? claim verified + cancel the dead-man
 #   loopback-sshd-linux.sh revert   # remove the drop-in, restart, unmark
 #   loopback-sshd-linux.sh deadman  # arm a revert timer AND a boot-time revert
 #   loopback-sshd-linux.sh cancel   # cancel both (what `verify` does on success)
 #   loopback-sshd-linux.sh status   # what is installed, what is listening
 #   loopback-sshd-linux.sh --self-test   # hermetic; touches no box
 #
-# Options: [--port N] [--owner service|socket] [--deadman-minutes N]
-#          [--prefix DIR] [--dry-run] [--listen-cmd CMD] [--unit-state-cmd CMD]
+# Operator options: [--port N] [--owner service|socket]
+#                   [--deadman-minutes N] [--dry-run]
+# `--prefix` and command/barrier controls are hermetic self-test seams only.
 #
 # WHERE THE BIND LIVES. Under plain `sshd.service`, `ListenAddress` in
 # sshd_config decides. Under socket activation (`sshd.socket` / `ssh.socket`)
@@ -27,11 +28,12 @@
 # the wrong one leaves the box wide open while every local check says
 # "loopback". `arm` detects the owner and records it; `--owner` overrides.
 #
-# THE DEAD-MAN. `arm` without `deadman` first is how a seat is stranded. The
-# dead-man is two independent revert paths, both gated on the verified
-# marker: a transient `systemd-run --on-active` timer (the operator lost the
-# session) and a boot-time unit (the box rebooted while flipped). `verify`
-# removes both, and only after the listening set is actually loopback-only.
+# THE DEAD-MAN. `arm` refuses unless `deadman` completed first. Each flip has
+# a fresh generation shared by its state, decision, timer, and boot unit, so
+# a stale legacy marker cannot disarm it and a late callback cannot revert a
+# newer flip. `verify` removes both paths only after the listening set is
+# loopback-only and this command arrived through that listener. The latter
+# excludes the held LAN session; the off-box scanner remains the mesh proof.
 #
 # NEVER EDIT A RUNNING SCRIPT: bash reads its input by byte offset, so an
 # in-flight edit corrupts the run. This script copies itself into /run and
@@ -52,6 +54,19 @@ dry_run=0
 self_test=0
 listen_cmd=""
 unit_state_cmd=""
+unit_enabled_cmd=""
+boot_id_cmd=""
+process_start_cmd=""
+callback_generation=""
+decision_ready_file=""
+decision_release_file=""
+arm_ready_file=""
+arm_release_file=""
+arming_wait_file=""
+arming_max_polls=""
+deadman_ready_file=""
+deadman_release_file=""
+arming_nonce=""
 
 usage() {
   sed -n '5,32p' "$0" >&2
@@ -70,6 +85,21 @@ while [[ $# -gt 0 ]]; do
     --dry-run) dry_run=1; shift ;;
     --listen-cmd) listen_cmd="${2:?}"; shift 2 ;;
     --unit-state-cmd) unit_state_cmd="${2:?}"; shift 2 ;;
+    --unit-enabled-cmd) unit_enabled_cmd="${2:?}"; shift 2 ;;
+    --boot-id-cmd) boot_id_cmd="${2:?}"; shift 2 ;;
+    --process-start-cmd) process_start_cmd="${2:?}"; shift 2 ;;
+    # Private to the durable dead-man copy. A generation-bound callback can
+    # never roll back a later flip, even if an old timer fires late.
+    --generation) callback_generation="${2:?}"; shift 2 ;;
+    # Hermetic concurrency seam; accepted only with a rerouted dry-run root.
+    --decision-ready-file) decision_ready_file="${2:?}"; shift 2 ;;
+    --decision-release-file) decision_release_file="${2:?}"; shift 2 ;;
+    --arm-ready-file) arm_ready_file="${2:?}"; shift 2 ;;
+    --arm-release-file) arm_release_file="${2:?}"; shift 2 ;;
+    --arming-wait-file) arming_wait_file="${2:?}"; shift 2 ;;
+    --arming-max-polls) arming_max_polls="${2:?}"; shift 2 ;;
+    --deadman-ready-file) deadman_ready_file="${2:?}"; shift 2 ;;
+    --deadman-release-file) deadman_release_file="${2:?}"; shift 2 ;;
     --self-test) self_test=1; shift ;;
     -h|--help) usage ;;
     *) echo "error: unknown argument: $1" >&2; usage ;;
@@ -88,6 +118,99 @@ if ! [[ "$deadman_minutes" =~ ^[0-9]{1,4}$ ]] || ((10#$deadman_minutes < 1)); th
 fi
 deadman_minutes=$((10#$deadman_minutes))
 case "${owner_override:-service}" in service|socket) ;; *) echo "error: --owner is service|socket" >&2; exit 2 ;; esac
+if [[ -n "$callback_generation" && ! "$callback_generation" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "error: invalid internal dead-man generation" >&2
+  exit 2
+fi
+if [[ -n "$callback_generation" && "$verb" != "revert" ]]; then
+  echo "error: --generation is private to dead-man revert callbacks" >&2
+  exit 2
+fi
+if [[ -n "$prefix" ]]; then
+  # Fixture mode performs real writes, so an operator-controlled TMPDIR is
+  # not an authority boundary. Only a dedicated child of the system /tmp is
+  # accepted; its canonical form also covers macOS's /tmp -> /private/tmp.
+  temp_root="$(cd /tmp && pwd -P)"
+  if [[ "$dry_run" != 1 || "$prefix" != /* || ! -d "$prefix" ]]; then
+    echo "error: --prefix requires --dry-run and an existing absolute test directory" >&2
+    exit 2
+  fi
+  prefix="$(cd "$prefix" && pwd -P)"
+  case "$prefix" in
+    /|"$temp_root")
+      echo "error: --prefix must be a dedicated child of the temporary directory" >&2
+      exit 2 ;;
+    "$temp_root"/*) ;;
+    *)
+      echo "error: --prefix must resolve beneath $temp_root" >&2
+      exit 2 ;;
+  esac
+fi
+if [[ -n "$listen_cmd" || -n "$unit_state_cmd" || -n "$unit_enabled_cmd" ||
+      -n "$boot_id_cmd" || -n "$process_start_cmd" ]]; then
+  if [[ "$dry_run" != 1 || -z "$prefix" ]]; then
+    echo "error: command seams are private to --prefix DIR --dry-run tests" >&2
+    exit 2
+  fi
+fi
+test_path_is_safe() {
+  local path="$1" parent resolved
+  [[ -n "$prefix" && "$path" == "$prefix"/* && "$path" != *'/../'* &&
+     "$path" != */.. && "$path" != *'/./'* && ! -L "$path" ]] || return 1
+  parent="$(dirname "$path")"
+  while [[ ! -d "$parent" ]]; do
+    [[ "$parent" != "/" && "$parent" != "." ]] || return 1
+    [[ ! -L "$parent" ]] || return 1
+    parent="$(dirname "$parent")"
+  done
+  resolved="$(cd "$parent" && pwd -P)" || return 1
+  [[ "$resolved" == "$prefix" || "$resolved" == "$prefix"/* ]]
+}
+if [[ -n "$decision_ready_file" || -n "$decision_release_file" ]]; then
+  if [[ -z "$decision_ready_file" || -z "$decision_release_file" || "$dry_run" != 1 || -z "$prefix" ]]; then
+    echo "error: decision barrier is private to --prefix DIR --dry-run tests" >&2
+    exit 2
+  fi
+  if ! test_path_is_safe "$decision_ready_file" || ! test_path_is_safe "$decision_release_file"; then
+    echo "error: decision barrier paths must stay beneath --prefix" >&2
+    exit 2
+  fi
+fi
+if [[ -n "$arm_ready_file" || -n "$arm_release_file" ]]; then
+  if [[ -z "$arm_ready_file" || -z "$arm_release_file" || "$dry_run" != 1 || -z "$prefix" || "$verb" != "arm" ]]; then
+    echo "error: arm barrier is private to --prefix DIR --dry-run arm tests" >&2
+    exit 2
+  fi
+  if ! test_path_is_safe "$arm_ready_file" || ! test_path_is_safe "$arm_release_file"; then
+    echo "error: arm barrier paths must stay beneath --prefix" >&2
+    exit 2
+  fi
+fi
+if [[ -n "$arming_wait_file" && ( "$dry_run" != 1 || -z "$prefix" ) ]]; then
+  echo "error: arming wait seam is private to --prefix DIR --dry-run tests" >&2
+  exit 2
+fi
+if [[ -n "$arming_wait_file" ]] && ! test_path_is_safe "$arming_wait_file"; then
+  echo "error: arming wait path must stay beneath --prefix" >&2
+  exit 2
+fi
+if [[ -n "$arming_max_polls" ]]; then
+  if [[ "$dry_run" != 1 || -z "$prefix" || ! "$arming_max_polls" =~ ^[1-9][0-9]*$ ]]; then
+    echo "error: arming poll limit is private to --prefix DIR --dry-run tests" >&2
+    exit 2
+  fi
+fi
+if [[ -n "$deadman_ready_file" || -n "$deadman_release_file" ]]; then
+  if [[ -z "$deadman_ready_file" || -z "$deadman_release_file" || "$dry_run" != 1 ||
+        -z "$prefix" || "$verb" != "deadman" ]]; then
+    echo "error: dead-man barrier is private to --prefix DIR --dry-run deadman tests" >&2
+    exit 2
+  fi
+  if ! test_path_is_safe "$deadman_ready_file" || ! test_path_is_safe "$deadman_release_file"; then
+    echo "error: dead-man barrier paths must stay beneath --prefix" >&2
+    exit 2
+  fi
+fi
 
 # ---- self-copy: never run from a file that may be edited under us ----
 if [[ "$self_test" == 0 && "$dry_run" == 0 && -z "${PROXENOS_LOOPBACK_SELF_COPY:-}" ]]; then
@@ -98,8 +221,10 @@ if [[ "$self_test" == 0 && "$dry_run" == 0 && -z "${PROXENOS_LOOPBACK_SELF_COPY:
   chmod 0700 "$copy"
   PROXENOS_LOOPBACK_SELF_COPY="$copy" exec "$copy" "${orig_args[@]}"
 fi
-# shellcheck disable=SC2064  # the path is fixed at trap time, deliberately
-[[ -z "${PROXENOS_LOOPBACK_SELF_COPY:-}" ]] || trap "rm -f '${PROXENOS_LOOPBACK_SELF_COPY}'" EXIT
+cleanup_self_copy() {
+  [[ -z "${PROXENOS_LOOPBACK_SELF_COPY:-}" ]] || rm -f -- "$PROXENOS_LOOPBACK_SELF_COPY"
+}
+[[ -z "${PROXENOS_LOOPBACK_SELF_COPY:-}" ]] || trap cleanup_self_copy EXIT
 # The trap is safe ONLY because the dead-man does not reference this copy:
 # `deadman` installs its own DURABLE copy (below) and registers the units
 # against that. Pointing the units at the /run copy made the whole dead-man a
@@ -109,13 +234,20 @@ fi
 # ---- paths (every one reroutable under --prefix for the self-test) ----
 p() { printf '%s%s\n' "$prefix" "$1"; }
 DROPIN="$(p /etc/ssh/sshd_config.d/10-proxenos-loopback.conf)"
+# Legacy-only verification marker retained for rollback of the four seats
+# flipped by the pre-generation scripts. New flips use DECISION_DIR.
 MARKER="$(p /etc/ssh/sshd_config.d/.loopback-verified)"
 STATE="$(p /etc/ssh/sshd_config.d/.loopback-state)"
-BOOT_UNIT="$(p /etc/systemd/system/proxenos-loopback-deadman-boot.service)"
-# Where the dead-man's two paths find this script: a real filesystem, not
-# the tmpfs the self-copy lives on. `cancel` removes it.
-DURABLE="$(p /usr/local/sbin/proxenos-loopback-sshd)"
-DEADMAN_UNIT="proxenos-loopback-deadman"
+DEADMAN_STATE="$(p /etc/ssh/sshd_config.d/.loopback-deadman-state)"
+DEADMAN_READY="$(p /etc/ssh/sshd_config.d/.loopback-deadman-ready)"
+DEADMAN_CLAIM="$(p /etc/ssh/sshd_config.d/.loopback-deadman-claim)"
+DECISION_DIR="$(p /etc/ssh/sshd_config.d/.loopback-decisions)"
+LEGACY_BOOT_UNIT="$(p /etc/systemd/system/proxenos-loopback-deadman-boot.service)"
+# The original scripts used this shared durable path. New generations use a
+# suffixed copy, so a surviving legacy timer cannot execute a newly installed
+# script without a generation and roll back the wrong flip.
+LEGACY_DURABLE="$(p /usr/local/sbin/proxenos-loopback-sshd)"
+LEGACY_DEADMAN_UNIT="proxenos-loopback-deadman"
 
 run() {
   if [[ "$dry_run" == 1 ]]; then printf 'WOULD RUN: %s\n' "$*"; return 0; fi
@@ -124,7 +256,7 @@ run() {
 # Best-effort teardown: a unit that was never loaded, or a timer that already
 # fired and removed itself, exits nonzero — and under `set -euo pipefail` that
 # aborted `revert` after it had restarted sshd, and `verify` after it had
-# written the marker. Cancelling something that is not there is success.
+# claimed the verified decision. Cancelling something absent is success.
 run_ok() { run "$@" || true; }
 # A bare `--dry-run` is a TRUE preview: it writes nothing. Under `--prefix`
 # (a rerouted throwaway root, which is what the self-test uses) the writes do
@@ -139,6 +271,21 @@ write_file() {
   printf '%s' "$content" >"$path"
   printf 'WROTE %s\n' "$path"
 }
+# State which controls rollback is replaced atomically. A dead-man reading a
+# half-written generation could otherwise mistake its own flip for a stale
+# callback and leave a partially armed seat in place.
+write_control_file() {
+  local path="$1" content="$2" tmp
+  if previewing; then printf 'WOULD WRITE: %s\n' "$path"; return 0; fi
+  mkdir -p "$(dirname "$path")"
+  tmp="$(mktemp "${path}.tmp.XXXXXX")"
+  if ! printf '%s' "$content" >"$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv "$tmp" "$path"
+  printf 'WROTE %s\n' "$path"
+}
 remove_file() {
   if previewing; then printf 'WOULD REMOVE: %s\n' "$1"; return 0; fi
   [[ -e "$1" ]] || return 0
@@ -146,10 +293,292 @@ remove_file() {
   printf 'REMOVED %s\n' "$1"
 }
 
+field_count() {
+  awk -F= -v key="$2" '$1 == key { n++ } END { print n + 0 }' "$1"
+}
+
+read_field() {
+  local file="$1" key="$2"
+  [[ -f "$file" && "$(field_count "$file" "$key")" == 1 ]] || return 1
+  awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print }' "$file"
+}
+
+read_generation() {
+  local value
+  value="$(read_field "$1" generation)" || return 1
+  [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  printf '%s\n' "$value"
+}
+
+new_generation() {
+  # This is a race discriminator, not a secret. PID + Bash's per-process
+  # random value distinguishes invocations within the same UTC second.
+  printf '%s-%s-%s\n' "$(date -u +%Y%m%dT%H%M%SZ)" "$$" "$RANDOM"
+}
+
+deadman_unit() { printf 'proxenos-loopback-deadman-%s\n' "$1"; }
+boot_unit_name() { printf 'proxenos-loopback-deadman-boot-%s.service\n' "$1"; }
+boot_unit_path() { p "/etc/systemd/system/$(boot_unit_name "$1")"; }
+durable_path() { p "/usr/local/sbin/proxenos-loopback-sshd-$1"; }
+decision_path() { printf '%s/%s\n' "$DECISION_DIR" "$1"; }
+arming_path() { printf '%s/.arming-%s\n' "$DECISION_DIR" "$1"; }
+armed_path() { printf '%s/.armed-%s\n' "$DECISION_DIR" "$1"; }
+
+identity_value() {
+  local value="$1"
+  [[ -n "$value" && "$value" != *$'\n'* && "$value" != *'='* ]] || return 1
+  printf '%s\n' "$value"
+}
+
+boot_identity() {
+  local value
+  if [[ -n "$boot_id_cmd" ]]; then value="$(bash -c "$boot_id_cmd")" || return 1
+  else value="$(cat /proc/sys/kernel/random/boot_id)" || return 1; fi
+  identity_value "$value"
+}
+
+process_start_identity() {
+  local pid="$1" value
+  if [[ -n "$process_start_cmd" ]]; then
+    value="$(bash -c "$process_start_cmd" -- "$pid")" || return 1
+  else
+    value="$(awk '{ line=$0; sub(/^.*[)] /, "", line); n=split(line, f, / +/); if (n >= 20) print f[20] }' "/proc/$pid/stat" 2>/dev/null)" || return 1
+  fi
+  identity_value "$value"
+}
+
+owner_is_live() {
+  local file="$1" pid recorded_boot recorded_start current_boot current_start
+  pid="$(read_field "$file" pid 2>/dev/null || true)"
+  recorded_boot="$(read_field "$file" owner_boot 2>/dev/null || true)"
+  recorded_start="$(read_field "$file" owner_start 2>/dev/null || true)"
+  [[ "$pid" =~ ^[0-9]+$ && -n "$recorded_boot" && -n "$recorded_start" ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  current_boot="$(boot_identity 2>/dev/null || true)"
+  current_start="$(process_start_identity "$pid" 2>/dev/null || true)"
+  [[ -n "$current_boot" && -n "$current_start" &&
+     "$current_boot" == "$recorded_boot" && "$current_start" == "$recorded_start" ]]
+}
+
+ready_generation() {
+  local pending ready
+  pending="$(read_generation "$DEADMAN_STATE")" || return 1
+  ready="$(read_generation "$DEADMAN_READY")" || return 1
+  [[ "$pending" == "$ready" ]] || return 1
+  printf '%s\n' "$pending"
+}
+
+loopback_connection() {
+  local client_addr client_port server_addr server_port extra
+  IFS=' ' read -r client_addr client_port server_addr server_port extra <<<"${SSH_CONNECTION:-}"
+  [[ -n "$client_addr" && -n "$client_port" && -n "$server_addr" && -n "$server_port" && -z "${extra:-}" ]] || return 1
+  [[ "$server_port" == "$port" ]] || return 1
+  [[ "$server_addr" == "::1" || "$server_addr" == 127.* || "$server_addr" == ::ffff:127.* ]]
+}
+
+decision_barrier() {
+  local attempts=0
+  [[ -n "$decision_ready_file" ]] || return 0
+  : >"$decision_ready_file"
+  while [[ ! -e "$decision_release_file" ]]; do
+    attempts=$((attempts + 1))
+    if ((attempts > 500)); then
+      echo "error: timed out at hermetic decision barrier" >&2
+      return 1
+    fi
+    sleep 0.01
+  done
+}
+
+decision_outcome() {
+  local path
+  path="$(decision_path "$1")"
+  read_field "$path" outcome
+}
+
+wait_for_arming() {
+  local generation="$1" wanted="$2" owner complete outcome tmp polls=0
+  owner="$(arming_path "$generation")"
+  complete="$(armed_path "$generation")"
+  while true; do
+    if [[ -e "$complete" ]]; then
+      [[ "$(read_generation "$complete" 2>/dev/null || true)" == "$generation" &&
+         "$(read_field "$complete" outcome 2>/dev/null || true)" == "armed" &&
+         "$(read_field "$complete" port 2>/dev/null || true)" == "$port" &&
+         "$(read_generation "$owner" 2>/dev/null || true)" == "$generation" &&
+         "$(read_field "$owner" outcome 2>/dev/null || true)" == "arming" ]] || return 1
+      return 0
+    fi
+    if [[ ! -e "$owner" ]]; then
+      [[ "$wanted" == "reverting" ]] || return 1
+      mkdir -p "$DECISION_DIR"
+      tmp="$(mktemp "$DECISION_DIR/.prearm-revert.XXXXXX")"
+      printf 'generation=%s\noutcome=reverting\npid=%s\nat=%s\nport=%s\n' \
+        "$generation" "$$" "$(date -u +%FT%TZ)" "$port" >"$tmp"
+      if ln "$tmp" "$owner" 2>/dev/null; then :; fi
+      rm -f "$tmp"
+      continue
+    fi
+    [[ "$(read_generation "$owner" 2>/dev/null || true)" == "$generation" ]] || return 1
+    outcome="$(read_field "$owner" outcome 2>/dev/null || true)"
+    if [[ "$outcome" == "reverting" ]]; then
+      [[ "$wanted" == "reverting" ]]
+      return
+    fi
+    [[ "$outcome" == "arming" ]] || return 1
+    if ! owner_is_live "$owner"; then
+      # The owner died. Its immutable ownership record stays in place: a
+      # callback may publish the terminal revert without ever unlinking a
+      # pathname at which a verifier could have just published `verified`.
+      [[ "$wanted" == "reverting" ]]
+      return
+    fi
+    [[ -z "$arming_wait_file" ]] || : >"$arming_wait_file"
+    polls=$((polls + 1))
+    if [[ -n "$arming_max_polls" && "$polls" -ge "$arming_max_polls" ]]; then return 1; fi
+    sleep 0.01
+  done
+}
+
+claim_arming() {
+  local generation="$1" path tmp nonce owner_boot owner_start
+  if previewing; then return 0; fi
+  path="$(arming_path "$generation")"
+  mkdir -p "$DECISION_DIR"
+  owner_boot="$(boot_identity)" || {
+    echo "error: cannot identify the current boot; refusing an unbounded arming claim" >&2
+    return 1
+  }
+  owner_start="$(process_start_identity "$$")" || {
+    echo "error: cannot identify the arming process start; refusing an unbounded arming claim" >&2
+    return 1
+  }
+  nonce="$(new_generation)-$RANDOM"
+  tmp="$(mktemp "$DECISION_DIR/.arming.XXXXXX")"
+  printf 'generation=%s\noutcome=arming\npid=%s\nowner_boot=%s\nowner_start=%s\nnonce=%s\nat=%s\nport=%s\n' \
+    "$generation" "$$" "$owner_boot" "$owner_start" "$nonce" "$(date -u +%FT%TZ)" "$port" >"$tmp"
+  if ! ln "$tmp" "$path" 2>/dev/null; then
+    rm -f "$tmp"
+    echo "error: this dead-man generation is already owned or decided" >&2
+    return 1
+  fi
+  rm -f "$tmp"
+  if [[ -e "$(decision_path "$generation")" || -e "$(armed_path "$generation")" ]]; then
+    echo "error: this dead-man generation already has a terminal or completed decision" >&2
+    return 1
+  fi
+  arming_nonce="$nonce"
+}
+
+release_arming() {
+  local generation="$1" path complete tmp
+  if previewing; then return 0; fi
+  path="$(arming_path "$generation")"
+  complete="$(armed_path "$generation")"
+  if [[ "$(read_field "$path" outcome 2>/dev/null || true)" != "arming" ||
+        "$(read_field "$path" pid 2>/dev/null || true)" != "$$" ||
+        "$(read_field "$path" nonce 2>/dev/null || true)" != "$arming_nonce" ]]; then
+    echo "error: arm lost ownership of its generation decision" >&2
+    return 1
+  fi
+  if [[ -e "$(decision_path "$generation")" ]]; then
+    echo "error: a terminal decision appeared while arm still owned the generation" >&2
+    return 1
+  fi
+  tmp="$(mktemp "$DECISION_DIR/.armed.XXXXXX")"
+  printf 'generation=%s\noutcome=armed\nat=%s\nport=%s\n' \
+    "$generation" "$(date -u +%FT%TZ)" "$port" >"$tmp"
+  if ! ln "$tmp" "$complete" 2>/dev/null; then
+    rm -f "$tmp"
+    echo "error: arm completion for this generation already exists" >&2
+    return 1
+  fi
+  rm -f "$tmp"
+  printf 'WROTE %s\n' "$complete"
+}
+
+arm_barrier() {
+  local attempts=0
+  [[ -n "$arm_ready_file" ]] || return 0
+  : >"$arm_ready_file"
+  while [[ ! -e "$arm_release_file" ]]; do
+    attempts=$((attempts + 1))
+    if ((attempts > 500)); then
+      echo "error: timed out at hermetic arm barrier" >&2
+      return 1
+    fi
+    sleep 0.01
+  done
+}
+
+# `ln` is the compare-and-swap: verified and reverting contenders prepare
+# complete files, then exactly one hard-links its value into the generation's
+# absent decision path. The winner is durable across a crash; later callbacks
+# resume `reverting` or honor `verified` rather than reopening the race.
+claim_decision() {
+  local generation="$1" wanted="$2" path tmp outcome
+  path="$(decision_path "$generation")"
+  wait_for_arming "$generation" "$wanted" || return 4
+  if [[ ! -e "$path" ]]; then
+    # The race seam sits AFTER the existence check so the self-test races
+    # the hard link itself, not the check: a check-then-write here must
+    # turn its contention cases red (re-review C1-3).
+    decision_barrier || return 4
+    mkdir -p "$DECISION_DIR"
+    tmp="$(mktemp "$DECISION_DIR/.claim.XXXXXX")"
+    printf 'generation=%s\noutcome=%s\nat=%s\nport=%s\n' \
+      "$generation" "$wanted" "$(date -u +%FT%TZ)" "$port" >"$tmp"
+    if ln "$tmp" "$path" 2>/dev/null; then :; fi
+    rm -f "$tmp"
+  fi
+  if [[ "$(read_generation "$path" 2>/dev/null || true)" != "$generation" ]]; then return 4; fi
+  outcome="$(decision_outcome "$generation" 2>/dev/null || true)"
+  case "$outcome" in
+    "$wanted") return 0 ;;
+    verified) return 3 ;;
+    reverting) return 2 ;;
+    *) return 4 ;;
+  esac
+}
+
 # `systemctl is-active <unit>` for each candidate, or the seam's answer.
+# Only stable, named states are evidence. An empty answer, `unknown`, a
+# transition, or a status/output mismatch is a control-plane failure, not an
+# inactive unit that permits us to guess the bind owner.
 unit_state() {
-  if [[ -n "$unit_state_cmd" ]]; then bash -c "$unit_state_cmd" -- "$1"; return; fi
-  systemctl is-active "$1" 2>/dev/null || true
+  local unit="$1" output rc
+  if [[ -n "$unit_state_cmd" ]]; then
+    if output="$(bash -c "$unit_state_cmd" -- "$unit")"; then rc=0; else rc=$?; fi
+  elif [[ "$dry_run" == 1 && -n "$prefix" ]]; then
+    case "$unit" in proxenos-loopback-deadman-*.timer) output=active; rc=0 ;; *) output=inactive; rc=3 ;; esac
+  else
+    if output="$(systemctl is-active "$unit" 2>/dev/null)"; then rc=0; else rc=$?; fi
+  fi
+  output="$(printf '%s\n' "$output" | awk 'NF { value=$0 } END { gsub(/^[[:space:]]+|[[:space:]]+$/, "", value); print value }')"
+  case "$output:$rc" in
+    active:0) printf 'active\n' ;;
+    inactive:0|inactive:3|failed:0|failed:3) printf '%s\n' "$output" ;;
+    *)
+      echo "error: systemd state for $unit is inconclusive (status=$rc, output='${output:-<empty>}')" >&2
+      return 1 ;;
+  esac
+}
+
+unit_enabled() {
+  local unit="$1" output rc
+  if [[ -n "$unit_enabled_cmd" ]]; then
+    if output="$(bash -c "$unit_enabled_cmd" -- "$unit")"; then rc=0; else rc=$?; fi
+  elif [[ "$dry_run" == 1 && -n "$prefix" ]]; then
+    output=enabled; rc=0
+  else
+    if output="$(systemctl is-enabled "$unit" 2>/dev/null)"; then rc=0; else rc=$?; fi
+  fi
+  output="$(printf '%s\n' "$output" | awk 'NF { value=$0 } END { gsub(/^[[:space:]]+|[[:space:]]+$/, "", value); print value }')"
+  [[ "$rc" == 0 && "$output" == enabled ]] || {
+    echo "error: systemd enablement for $unit is inconclusive (status=$rc, output='${output:-<empty>}')" >&2
+    return 1
+  }
+  printf 'enabled\n'
 }
 
 # Which unit owns the listening socket. Distros disagree on the names
@@ -163,19 +592,72 @@ OWNER=""
 # would never reach the caller — which left `systemctl restart` with an empty
 # argument after the drop-in had already been written (caught by the self-test).
 detect_owner() {
-  local u
+  local u state inconclusive=0
   SOCKET_UNIT=""
   SERVICE_UNIT=""
   for u in sshd.socket ssh.socket; do
-    if [[ "$(unit_state "$u")" == "active" ]]; then SOCKET_UNIT="$u"; break; fi
+    if state="$(unit_state "$u")"; then
+      if [[ "$state" == "active" ]]; then SOCKET_UNIT="$u"; break; fi
+    else inconclusive=1; fi
   done
   for u in sshd.service ssh.service; do
-    if [[ "$(unit_state "$u")" == "active" ]]; then SERVICE_UNIT="$u"; break; fi
+    if state="$(unit_state "$u")"; then
+      if [[ "$state" == "active" ]]; then SERVICE_UNIT="$u"; break; fi
+    else inconclusive=1; fi
   done
+  if [[ "$inconclusive" == 1 && -z "$owner_override" ]]; then
+    echo "error: cannot determine the systemd listener owner; use --owner only after inspecting it manually" >&2
+    return 1
+  fi
   [[ -n "$SERVICE_UNIT" ]] || SERVICE_UNIT="sshd.service"
   if [[ -n "$owner_override" ]]; then OWNER="$owner_override"
   elif [[ -n "$SOCKET_UNIT" ]]; then OWNER="socket"
   else OWNER="service"; fi
+}
+
+validate_deadman_resources() {
+  local generation="$1" timer_unit boot_name boot_path self state
+  timer_unit="$(deadman_unit "$generation").timer"
+  boot_name="$(boot_unit_name "$generation")"
+  boot_path="$(boot_unit_path "$generation")"
+  self="$(durable_path "$generation")"
+  [[ "$(read_generation "$DEADMAN_CLAIM" 2>/dev/null || true)" == "$generation" ]] || {
+    echo "error: dead-man creation claim is missing for generation $generation" >&2
+    return 1
+  }
+  [[ -x "$self" ]] || { echo "error: dead-man durable copy is missing for generation $generation" >&2; return 1; }
+  [[ -f "$boot_path" ]] || { echo "error: dead-man boot unit is missing for generation $generation" >&2; return 1; }
+  state="$(unit_state "$timer_unit")" || return 1
+  [[ "$state" == active ]] || { echo "error: dead-man timer is not active for generation $generation" >&2; return 1; }
+  unit_enabled "$boot_name" >/dev/null || return 1
+}
+
+deadman_barrier() {
+  local attempts=0
+  [[ -n "$deadman_ready_file" ]] || return 0
+  : >"$deadman_ready_file"
+  while [[ ! -e "$deadman_release_file" ]]; do
+    attempts=$((attempts + 1))
+    if ((attempts > 500)); then
+      echo "error: timed out at hermetic dead-man barrier" >&2
+      return 1
+    fi
+    sleep 0.01
+  done
+}
+
+claim_deadman_creation() {
+  local generation="$1" tmp
+  if previewing; then return 0; fi
+  mkdir -p "$(dirname "$DEADMAN_CLAIM")"
+  tmp="$(mktemp "${DEADMAN_CLAIM}.tmp.XXXXXX")"
+  printf 'generation=%s\npid=%s\nat=%s\n' "$generation" "$$" "$(date -u +%FT%TZ)" >"$tmp"
+  if ! ln "$tmp" "$DEADMAN_CLAIM" 2>/dev/null; then
+    rm -f "$tmp"
+    echo "error: another dead-man creation already owns this seat" >&2
+    return 1
+  fi
+  rm -f "$tmp"
 }
 
 # The listening set, classified BY ADDRESS — the same rule as
@@ -204,16 +686,47 @@ socket_dropin() {
 }
 
 do_arm() {
+  local generation deadman_port
+  if [[ -e "$STATE" ]]; then
+    echo "error: a flip state already exists; revert it before arming another generation" >&2
+    return 1
+  fi
+  if previewing; then
+    generation="dry-run-preview"
+    deadman_port="$port"
+  else
+    generation="$(ready_generation)" || {
+      echo "error: no complete dead-man generation; run deadman before arm" >&2
+      return 1
+    }
+    deadman_port="$(read_field "$DEADMAN_STATE" port)" || {
+      echo "error: dead-man state has no unique port" >&2
+      return 1
+    }
+  fi
+  if [[ "$deadman_port" != "$port" ]]; then
+    echo "error: dead-man protects port $deadman_port, not requested port $port" >&2
+    return 1
+  fi
+  if [[ -e "$MARKER" ]]; then
+    echo "error: stale verified marker present; run revert before arming" >&2
+    return 1
+  fi
+  if ! previewing; then validate_deadman_resources "$generation"; fi
+  # Owner discovery is a prerequisite, not an owned mutation. Publishing an
+  # arming claim before an inconclusive systemd query would poison the ready
+  # generation and prevent a corrected retry.
   detect_owner
   local owner="$OWNER"
-  if [[ -e "$MARKER" ]]; then
-    echo "note: a verified marker is already present; arming again" >&2
-  fi
-  write_file "$STATE" "owner=$owner
+  claim_arming "$generation"
+  write_control_file "$STATE" "generation=$generation
+owner=$owner
 socket_unit=${SOCKET_UNIT:-}
 service_unit=${SERVICE_UNIT}
 port=$port
+armed=$(date -u +%FT%TZ)
 "
+  arm_barrier
   if [[ "$owner" == "socket" ]]; then
     # systemd owns the bind: ListenStream must be CLEARED before it is set,
     # or the drop-in only appends to the wildcard the vendor unit declares.
@@ -234,22 +747,108 @@ ListenAddress ::1
     run sshd -t
     run systemctl restart "$SERVICE_UNIT"
   fi
+  release_arming "$generation"
   printf 'ARMED (%s owns the bind); now run: verify\n' "$owner"
 }
 
 do_revert() {
-  local owner="service"
+  local owner state_generation="" state_port cleanup_generation="" decision_rc
+
   if [[ -e "$STATE" ]]; then
-    # shellcheck disable=SC1090
-    owner="$(awk -F= '$1 == "owner" { print $2 }' "$STATE")"
-    SOCKET_UNIT="$(awk -F= '$1 == "socket_unit" { print $2 }' "$STATE")"
-    SERVICE_UNIT="$(awk -F= '$1 == "service_unit" { print $2 }' "$STATE")"
+    state_generation="$(read_generation "$STATE" 2>/dev/null || true)"
+    if [[ "$(field_count "$STATE" generation)" != 0 && -z "$state_generation" ]]; then
+      echo "error: malformed rollback generation; refusing to treat it as legacy state" >&2
+      return 1
+    fi
   fi
-  [[ -n "$SERVICE_UNIT" ]] || SERVICE_UNIT="sshd.service"
+  if [[ -n "$callback_generation" ]]; then
+    if [[ -e "$STATE" ]]; then
+      if [[ -z "$state_generation" || "$state_generation" != "$callback_generation" ]]; then
+        printf 'stale dead-man generation %s ignored\n' "$callback_generation"
+        return 0
+      fi
+    elif [[ "$(read_generation "$DEADMAN_STATE" 2>/dev/null || true)" != "$callback_generation" ]]; then
+      printf 'stale dead-man generation %s ignored\n' "$callback_generation"
+      return 0
+    fi
+    if claim_decision "$callback_generation" reverting; then
+      decision_rc=0
+    else
+      decision_rc=$?
+    fi
+    if [[ "$decision_rc" == 3 ]]; then
+      cleanup_generation_resources "$callback_generation"
+      printf 'dead-man generation %s is verified; callback cancelled\n' "$callback_generation"
+      return 0
+    elif [[ "$decision_rc" != 0 ]]; then
+      echo "error: dead-man decision is malformed or belongs to another outcome" >&2
+      return 1
+    fi
+    cleanup_generation="$callback_generation"
+  elif [[ -n "$state_generation" ]]; then
+    cleanup_generation="$state_generation"
+  elif [[ -n "$(read_generation "$DEADMAN_STATE" 2>/dev/null || true)" ]]; then
+    cleanup_generation="$(read_generation "$DEADMAN_STATE")"
+  elif [[ -n "$(read_generation "$DEADMAN_CLAIM" 2>/dev/null || true)" ]]; then
+    cleanup_generation="$(read_generation "$DEADMAN_CLAIM")"
+  fi
+
+  if [[ -z "$callback_generation" && -n "$cleanup_generation" ]]; then
+    if claim_decision "$cleanup_generation" reverting; then
+      decision_rc=0
+    else
+      decision_rc=$?
+    fi
+    # An explicit operator revert is allowed after verification, but no
+    # malformed or cross-generation decision may be guessed through.
+    if [[ "$decision_rc" != 0 && "$decision_rc" != 3 ]]; then
+      echo "error: generation decision is malformed; refusing rollback without a trustworthy state" >&2
+      return 1
+    fi
+  fi
+
+  if [[ ! -e "$STATE" ]]; then
+    if [[ ( -e "$DEADMAN_STATE" || -e "$DEADMAN_CLAIM" ) && -z "$cleanup_generation" ]]; then
+      echo "error: malformed dead-man state or creation claim; its resources require manual recovery" >&2
+      return 1
+    fi
+    if [[ -e "$DROPIN" || -e "$(p /etc/systemd/system/sshd.socket.d/10-proxenos-loopback.conf)" || -e "$(p /etc/systemd/system/ssh.socket.d/10-proxenos-loopback.conf)" ]]; then
+      echo "error: loopback artifact exists without rollback state; recover it by hand" >&2
+      return 1
+    fi
+    if [[ -n "$cleanup_generation" ]]; then cleanup_generation_resources "$cleanup_generation"
+    else cleanup_legacy_resources; fi
+    remove_file "$MARKER"
+    printf 'REVERTED (no flip state was present)\n'
+    return 0
+  fi
+
+  owner="$(read_field "$STATE" owner)" || {
+    echo "error: rollback state has no unique owner; refusing to guess" >&2
+    return 1
+  }
+  SOCKET_UNIT="$(read_field "$STATE" socket_unit)" || {
+    echo "error: rollback state has no unique socket_unit; refusing to guess" >&2
+    return 1
+  }
+  SERVICE_UNIT="$(read_field "$STATE" service_unit)" || {
+    echo "error: rollback state has no unique service_unit; refusing to guess" >&2
+    return 1
+  }
+  state_port="$(read_field "$STATE" port)" || {
+    echo "error: rollback state has no unique port; refusing to guess" >&2
+    return 1
+  }
+  if [[ "$owner" != "service" && "$owner" != "socket" ]] ||
+     [[ -n "$SOCKET_UNIT" && ! "$SOCKET_UNIT" =~ ^[A-Za-z0-9_.@-]+$ ]] ||
+     [[ -z "$SERVICE_UNIT" || ! "$SERVICE_UNIT" =~ ^[A-Za-z0-9_.@-]+$ ]] ||
+     ! [[ "$state_port" =~ ^[0-9]{1,5}$ ]] || ((10#$state_port < 1 || 10#$state_port > 65535)) ||
+     [[ "$owner" == "socket" && -z "$SOCKET_UNIT" ]]; then
+    echo "error: malformed rollback state; refusing to guess how to restore sshd" >&2
+    return 1
+  fi
   remove_file "$DROPIN"
   remove_file "$(socket_dropin)"
-  remove_file "$MARKER"
-  remove_file "$STATE"
   if [[ "$owner" == "socket" ]]; then
     run systemctl daemon-reload
     run systemctl restart "${SOCKET_UNIT:-sshd.socket}"
@@ -257,12 +856,34 @@ do_revert() {
     run sshd -t
     run systemctl restart "$SERVICE_UNIT"
   fi
-  do_cancel
+  if [[ -n "$cleanup_generation" ]]; then cleanup_generation_resources "$cleanup_generation"
+  else cleanup_legacy_resources; fi
+  # The legacy marker and rollback state are also guards against an old,
+  # generation-less callback authorizing a later flip. Keep both until its
+  # timer and already-fired service have been proved quiescent.
+  remove_file "$MARKER"
+  remove_file "$STATE"
   printf 'REVERTED (the LAN listener is back)\n'
 }
 
 do_verify() {
-  local class rows
+  local class rows generation state_port decision_rc
+  generation="$(ready_generation)" || {
+    echo "error: no complete current dead-man generation; refusing to verify" >&2
+    return 1
+  }
+  if [[ "$(read_generation "$STATE" 2>/dev/null || true)" != "$generation" ]]; then
+    echo "error: flip state and dead-man generation do not match" >&2
+    return 1
+  fi
+  state_port="$(read_field "$STATE" port)" || {
+    echo "error: flip state has no unique port" >&2
+    return 1
+  }
+  if [[ "$state_port" != "$port" ]]; then
+    echo "error: flip state is for port $state_port, not requested port $port" >&2
+    return 1
+  fi
   rows="$(listen_rows)"
   class="$(printf '%s\n' "$rows" | classify)"
   printf 'on-node class: %s\n' "$class"
@@ -270,66 +891,185 @@ do_verify() {
     printf 'NOT loopback-only — leaving the dead-man armed. Fix or revert.\n' >&2
     return 1
   fi
-  write_file "$MARKER" "verified $(date -u +%FT%TZ) port=$port
-"
-  do_cancel
+  if ! loopback_connection; then
+    printf 'Loopback bind verified, but this command did not arrive through the loopback listener; leaving the dead-man armed.\n' >&2
+    printf 'Reconnect through the mesh alias (or ssh 127.0.0.1 from the console) and verify again.\n' >&2
+    return 1
+  fi
+  if claim_decision "$generation" verified; then
+    decision_rc=0
+  else
+    decision_rc=$?
+  fi
+  if [[ "$decision_rc" != 0 ]]; then
+    printf 'A revert callback already claimed this generation; leaving its rollback in control.\n' >&2
+    return 1
+  fi
+  cleanup_generation_resources "$generation"
   printf 'VERIFIED loopback-only; the dead-man is cancelled.\n'
-  printf 'The GATE is off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback\n'
+  printf 'This proves only that cancellation ran through the loopback listener, not the mesh path.\n'
+  printf 'The GATE and mesh proof are off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback\n'
 }
 
 do_deadman() {
   # Two independent paths, both undone by `verify`: a timer for a lost
   # session, a boot unit for a reboot while flipped. Both are gated on the
-  # marker, so a verified seat survives either firing.
+  # generation decision, so a verified seat survives either firing.
   # Install the durable copy FIRST: both paths below execute it, and the
   # /run copy this process runs from is deleted when it exits.
-  local self="$DURABLE"
-  if previewing; then
-    printf 'WOULD WRITE: %s\n' "$DURABLE"
-  else
-    mkdir -p "$(dirname "$DURABLE")"
-    cat "${PROXENOS_LOOPBACK_SELF_COPY:-$0}" >"$DURABLE"
-    chmod 0700 "$DURABLE"
-    printf 'WROTE %s\n' "$DURABLE"
+  local self generation timer_unit boot_name boot_path legacy_unit legacy_state
+  if [[ -e "$STATE" || -e "$DEADMAN_STATE" || -e "$DEADMAN_READY" || -e "$DEADMAN_CLAIM" || -e "$MARKER" ||
+        -e "$DROPIN" || -e "$(p /etc/systemd/system/sshd.socket.d/10-proxenos-loopback.conf)" ||
+        -e "$(p /etc/systemd/system/ssh.socket.d/10-proxenos-loopback.conf)" || -e "$LEGACY_BOOT_UNIT" ||
+        -e "$LEGACY_DURABLE" ]]; then
+    echo "error: prior flip/dead-man artifacts exist; run revert before arming a new generation" >&2
+    return 1
   fi
-  run systemd-run --unit "$DEADMAN_UNIT" --on-active "${deadman_minutes}min" \
-    /bin/sh -c "[ -e '$MARKER' ] || '$self' revert"
-  write_file "$BOOT_UNIT" "[Unit]
+  # A timer may already have fired into its fixed `.service`, and a partial
+  # legacy cleanup may have removed every pathname while leaving either unit
+  # live. Positive state for BOTH units is therefore part of admission. An
+  # empty/unknown/error answer must not become permission to reuse the seat.
+  if previewing; then
+    printf 'WOULD CHECK: legacy dead-man timer and service are quiescent\n'
+  else
+    for legacy_unit in "${LEGACY_DEADMAN_UNIT}.timer" "${LEGACY_DEADMAN_UNIT}.service"; do
+      legacy_state="$(unit_state "$legacy_unit")" || {
+        echo "error: cannot prove legacy dead-man unit $legacy_unit is quiescent; run revert before arming a new generation" >&2
+        return 1
+      }
+      [[ "$legacy_state" == inactive || "$legacy_state" == failed ]] || {
+        echo "error: legacy dead-man unit $legacy_unit is still $legacy_state; run revert before arming a new generation" >&2
+        return 1
+      }
+    done
+  fi
+  generation="$(new_generation)"
+  # The absence preflight is necessarily racy. Both contenders may pass it;
+  # only this hard-link claim is the mutation authority for the generation.
+  deadman_barrier
+  claim_deadman_creation "$generation"
+  self="$(durable_path "$generation")"
+  timer_unit="$(deadman_unit "$generation")"
+  boot_name="$(boot_unit_name "$generation")"
+  boot_path="$(boot_unit_path "$generation")"
+  write_control_file "$DEADMAN_STATE" "generation=$generation
+port=$port
+created=$(date -u +%FT%TZ)
+"
+  if previewing; then
+    printf 'WOULD WRITE: %s\n' "$self"
+  else
+    mkdir -p "$(dirname "$self")"
+    cat "${PROXENOS_LOOPBACK_SELF_COPY:-$0}" >"$self"
+    chmod 0700 "$self"
+    printf 'WROTE %s\n' "$self"
+  fi
+  run systemd-run --unit "$timer_unit" --on-active "${deadman_minutes}min" \
+    "$self" --port "$port" --generation "$generation" revert
+  write_file "$boot_path" "[Unit]
 Description=Proxenos loopback-sshd dead-man (revert an unverified flip at boot)
 After=network.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c \"[ -e '$MARKER' ] || '$self' revert\"
+ExecStart=$self --port $port --generation $generation revert
 
 [Install]
 WantedBy=multi-user.target
 "
   run systemctl daemon-reload
-  run systemctl enable proxenos-loopback-deadman-boot.service
+  run systemctl enable "$boot_name"
+  if ! previewing; then validate_deadman_resources "$generation"; fi
+  write_control_file "$DEADMAN_READY" "generation=$generation
+ready=$(date -u +%FT%TZ)
+"
   printf 'DEAD-MAN armed: revert in %s min unless verified, and again at boot.\n' "$deadman_minutes"
-  printf 'Both paths execute %s (installed above); `cancel` removes it.\n' "$self"
+  printf 'Generation %s is complete; both paths execute %s.\n' "$generation" "$self"
 }
 
-do_cancel() {
-  run_ok systemctl stop "${DEADMAN_UNIT}.timer"
-  run_ok systemctl reset-failed "$DEADMAN_UNIT"
-  if [[ -e "$BOOT_UNIT" ]]; then
-    run_ok systemctl disable proxenos-loopback-deadman-boot.service
-    remove_file "$BOOT_UNIT"
+cleanup_generation_resources() {
+  local generation="$1" timer_unit boot_name boot_path
+  timer_unit="$(deadman_unit "$generation")"
+  boot_name="$(boot_unit_name "$generation")"
+  boot_path="$(boot_unit_path "$generation")"
+  run_ok systemctl stop "${timer_unit}.timer"
+  run_ok systemctl reset-failed "$timer_unit"
+  if [[ -e "$boot_path" ]]; then
+    run_ok systemctl disable "$boot_name"
+    remove_file "$boot_path"
     run_ok systemctl daemon-reload
   fi
-  remove_file "$DURABLE"
+  if [[ "$(read_generation "$DEADMAN_READY" 2>/dev/null || true)" == "$generation" ]]; then remove_file "$DEADMAN_READY"; fi
+  if [[ "$(read_generation "$DEADMAN_STATE" 2>/dev/null || true)" == "$generation" ]]; then
+    remove_file "$DEADMAN_STATE"
+  fi
+  if [[ "$(read_generation "$DEADMAN_CLAIM" 2>/dev/null || true)" == "$generation" ]]; then
+    remove_file "$DEADMAN_CLAIM"
+  fi
+  remove_file "$(durable_path "$generation")"
   printf 'dead-man cancelled\n'
 }
 
+cleanup_legacy_resources() {
+  local state unit
+  run_ok systemctl stop "${LEGACY_DEADMAN_UNIT}.timer" "${LEGACY_DEADMAN_UNIT}.service"
+  for unit in "${LEGACY_DEADMAN_UNIT}.timer" "${LEGACY_DEADMAN_UNIT}.service"; do
+    state="$(unit_state "$unit")" || {
+      echo "error: cannot prove legacy dead-man unit $unit is stopped; keeping its guards" >&2
+      return 1
+    }
+    [[ "$state" == inactive || "$state" == failed ]] || {
+      echo "error: legacy dead-man unit $unit is still $state; keeping its guards" >&2
+      return 1
+    }
+  done
+  if [[ -e "$LEGACY_BOOT_UNIT" ]]; then
+    run systemctl disable proxenos-loopback-deadman-boot.service
+    remove_file "$LEGACY_BOOT_UNIT"
+    run systemctl daemon-reload
+  fi
+  run_ok systemctl reset-failed "$LEGACY_DEADMAN_UNIT"
+  remove_file "$LEGACY_DURABLE"
+  printf 'legacy dead-man cancelled\n'
+}
+
+do_public_cancel() {
+  local state_generation
+  if ! loopback_connection; then
+    echo "error: cancel must arrive through the loopback listener" >&2
+    return 1
+  fi
+  state_generation="$(read_generation "$STATE" 2>/dev/null || true)"
+  if [[ -n "$state_generation" ]]; then
+    [[ "$(decision_outcome "$state_generation" 2>/dev/null || true)" == "verified" ]] || {
+      echo "error: only a verified current generation may be cancelled" >&2
+      return 1
+    }
+    cleanup_generation_resources "$state_generation"
+  elif [[ -e "$STATE" && -e "$MARKER" ]]; then
+    # The four seats flipped by the original scripts have no generation.
+    cleanup_legacy_resources
+  else
+    echo "error: no verified flip state to cancel" >&2
+    return 1
+  fi
+}
+
 do_status() {
+  local state_generation verified="no"
   detect_owner
+  state_generation="$(read_generation "$STATE" 2>/dev/null || true)"
+  if [[ -n "$state_generation" && "$(decision_outcome "$state_generation" 2>/dev/null || true)" == "verified" ]]; then
+    verified="yes"
+  elif [[ -z "$state_generation" && -e "$MARKER" ]]; then
+    verified="yes (legacy)"
+  fi
   printf 'bind owner:   %s (socket=%s service=%s)\n' "$OWNER" "${SOCKET_UNIT:-none}" "$SERVICE_UNIT"
   printf 'drop-in:      %s\n' "$([[ -e "$DROPIN" ]] && echo present || echo absent)"
   printf 'socket drop-in: %s\n' "$([[ -e "$(socket_dropin)" ]] && echo present || echo absent)"
-  printf 'verified:     %s\n' "$([[ -e "$MARKER" ]] && echo yes || echo no)"
-  printf 'boot dead-man: %s\n' "$([[ -e "$BOOT_UNIT" ]] && echo armed || echo absent)"
+  printf 'generation:   %s\n' "$(read_generation "$STATE" 2>/dev/null || echo legacy-or-none)"
+  printf 'verified:     %s\n' "$verified"
+  printf 'dead-man:     %s\n' "$([[ -e "$DEADMAN_READY" ]] && echo armed || echo absent)"
   printf 'on-node class: %s\n' "$(listen_rows | classify)"
 }
 
@@ -337,15 +1077,47 @@ do_status() {
 if [[ "$self_test" == 1 ]]; then
   fail=0
   checks=0
+  # The self-test runs from mesh sessions too (odin, 2026-09-02): a
+  # caller's loopback SSH_CONNECTION let the direct-local verify case pass
+  # for the wrong reason. Every case sets the value it needs; none inherits.
+  unset SSH_CONNECTION
+  skipped=0
   chk() {
     checks=$((checks + 1))
     if [[ "$2" == "$3" ]]; then printf 'PASS  %s\n' "$1"
     else printf 'FAIL  %s: got %q, want %q\n' "$1" "$2" "$3" >&2; fail=1; fi
   }
-  stage="$(mktemp -d "${TMPDIR:-/tmp}/loopback-linux-self-test.XXXXXX")"
-  trap 'rm -rf "$stage"' EXIT
+  stage="$(mktemp -d /tmp/loopback-linux-self-test.XXXXXX)"
+  stage="$(cd "$stage" && pwd -P)"
+  # bash 3.2 (macOS) reports a `set -u` abort as exit 0 once an EXIT trap
+  # has run, so an aborted self-test would read as passed; the summary
+  # line is the sentinel and its absence is exit 70 on every bash.
+  self_test_done=0
+  self_test_exit() {
+    rm -rf "$stage"
+    if [[ $self_test_done != 1 ]]; then
+      printf 'loopback-sshd-linux self-test ABORTED before its summary\n' >&2
+      exit 70
+    fi
+  }
+  trap self_test_exit EXIT
+  # A private child deliberately exits after installing the sentinel. The
+  # parent below proves that an early abort cannot be mistaken for success.
+  if [[ "${PROXENOS_LOOPBACK_SELF_TEST_ABORT:-0}" == 1 ]]; then
+    exit 71
+  fi
+  abort_out="$stage/abort.out"
+  if PROXENOS_LOOPBACK_SELF_TEST_ABORT=1 "$0" --self-test >"$abort_out" 2>&1; then
+    abort_status=0
+  else
+    abort_status=$?
+  fi
+  chk 'an aborted self-test exits through the sentinel' "$abort_status" 70
+  chk 'an aborted self-test prints the sentinel line' \
+    "$(grep -Fxc 'loopback-sshd-linux self-test ABORTED before its summary' "$abort_out" || true)" 1
   me="$0"
-  base=("$me" --prefix "$stage" --dry-run)
+  identity_args=(--boot-id-cmd 'echo fixture-boot' --process-start-cmd 'printf "start-%s\n" "$1"')
+  base=("$me" --prefix "$stage" --dry-run "${identity_args[@]}")
 
   # (1) the classifier, over canned `ss -ltnH` rows.
   chk 'classify loopback' "$(printf 'LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\n' | classify)" loopback
@@ -356,8 +1128,144 @@ if [[ "$self_test" == 1 ]]; then
   chk 'classify worst-wins' "$(printf 'LISTEN 0 128 127.0.0.1:22 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n' | classify)" wildcard
   chk 'classify empty' "$(printf '' | classify)" none
 
-  # (2) service-owned arm writes the sshd_config drop-in, NOT a socket one.
-  none_active='echo inactive'
+  # (2) `arm` is mechanically impossible before both dead-man paths are
+  # complete. This is the mistake the dead-man exists to survive.
+  none_active='case "$1" in proxenos-loopback-deadman-*.timer) echo active ;; *) echo inactive ;; esac'
+  if "${base[@]}" --unit-state-cmd "$none_active" arm >"$stage/arm-without-deadman.out" 2>&1; then
+    chk 'arm without a complete dead-man is refused' passed refused
+  else
+    chk 'arm without a complete dead-man is refused' ok ok
+  fi
+  chk 'a refused arm writes no drop-in' \
+    "$([[ -e "$stage/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo yes || echo no)" no
+
+  mkdir -p "$stage/etc/ssh/sshd_config.d"
+  printf 'verified legacy marker fixture\n' >"$stage/etc/ssh/sshd_config.d/.loopback-verified"
+  if "${base[@]}" deadman >"$stage/deadman-stale-marker.out" 2>&1; then
+    chk 'a stale marker cannot disarm a new dead-man' passed refused
+  else
+    chk 'a stale marker cannot disarm a new dead-man' ok ok
+  fi
+  rm -f "$stage/etc/ssh/sshd_config.d/.loopback-verified"
+
+  mkdir -p "$stage/usr/local/sbin"
+  : >"$stage/usr/local/sbin/proxenos-loopback-sshd"
+  if "${base[@]}" deadman >"$stage/deadman-legacy-durable.out" 2>&1; then
+    chk 'a leftover legacy durable copy blocks a new generation' passed refused
+  else
+    chk 'a leftover legacy durable copy blocks a new generation' ok ok
+  fi
+  rm -f "$stage/usr/local/sbin/proxenos-loopback-sshd"
+  legacy_timer_active='case "$1" in proxenos-loopback-deadman.timer|proxenos-loopback-deadman-*.timer) echo active ;; *) echo inactive ;; esac'
+  if "${base[@]}" --unit-state-cmd "$legacy_timer_active" deadman >"$stage/deadman-legacy-timer.out" 2>&1; then
+    chk 'a surviving legacy transient timer blocks a new generation' passed refused
+  else
+    chk 'a surviving legacy transient timer blocks a new generation' ok ok
+  fi
+  legacy_service_stage="$stage/legacy-service-admission"
+  mkdir -p "$legacy_service_stage"
+  legacy_service_base=("$me" --prefix "$legacy_service_stage" --dry-run "${identity_args[@]}")
+  legacy_service_active='case "$1" in proxenos-loopback-deadman.service|proxenos-loopback-deadman-*.timer) echo active ;; *) echo inactive ;; esac'
+  if "${legacy_service_base[@]}" --unit-state-cmd "$legacy_service_active" deadman >"$legacy_service_stage/deadman.out" 2>&1; then
+    chk 'an already-fired legacy callback service blocks a new generation' passed refused
+  else
+    chk 'an already-fired legacy callback service blocks a new generation' ok ok
+  fi
+  for legacy_probe in timer service; do
+    legacy_inconclusive_stage="$stage/legacy-${legacy_probe}-inconclusive"
+    mkdir -p "$legacy_inconclusive_stage"
+    legacy_inconclusive_base=("$me" --prefix "$legacy_inconclusive_stage" --dry-run "${identity_args[@]}")
+    legacy_inconclusive="case \"\$1\" in proxenos-loopback-deadman.${legacy_probe}) exit 5 ;; proxenos-loopback-deadman-*.timer) echo active ;; *) echo inactive ;; esac"
+    if "${legacy_inconclusive_base[@]}" --unit-state-cmd "$legacy_inconclusive" deadman \
+        >"$legacy_inconclusive_stage/deadman.out" 2>&1; then
+      chk "an inconclusive legacy $legacy_probe query blocks a new generation" passed refused
+    else
+      chk "an inconclusive legacy $legacy_probe query blocks a new generation" ok ok
+    fi
+  done
+
+  "${base[@]}" deadman >"$stage/deadman.out" 2>&1
+  generation="$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-deadman-state")"
+  ready="$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-deadman-ready")"
+  boot="$stage/etc/systemd/system/$(boot_unit_name "$generation")"
+  durable="$stage/usr/local/sbin/proxenos-loopback-sshd-$generation"
+  chk 'deadman publishes one complete generation' "$ready" "$generation"
+  chk 'deadman arms a generation-specific transient timer' \
+    "$(grep -c "WOULD RUN: systemd-run --unit $(deadman_unit "$generation") --on-active 15min" "$stage/deadman.out")" 1
+  chk 'deadman writes a generation-specific boot unit' "$([[ -f "$boot" ]] && echo yes || echo no)" yes
+  chk 'the timer passes its generation to the durable copy' \
+    "$(grep -c "$durable --port 22 --generation $generation revert" "$stage/deadman.out")" 1
+  chk 'the boot unit passes its generation to the durable copy' \
+    "$(grep -c "ExecStart=$durable --port 22 --generation $generation revert" "$boot")" 1
+  chk 'deadman installs a durable copy' "$([[ -f "$durable" ]] && echo yes || echo no)" yes
+  chk 'deadman does not reuse the legacy unscoped callback path' \
+    "$([[ -e "$stage/usr/local/sbin/proxenos-loopback-sshd" ]] && echo yes || echo no)" no
+  chk 'no dead-man path references the /run self-copy' \
+    "$(grep -c 'proxenos-loopback-sshd\.[A-Za-z0-9]\{6\}' "$stage/deadman.out" "$boot" \
+       | awk -F: '{s+=$2} END {print s}')" 0
+  quoted_copy="$stage/self-copy-with-'quote"
+  : >"$quoted_copy"
+  mkdir -p "$stage/cleanup-probe"
+  PROXENOS_LOOPBACK_SELF_COPY="$quoted_copy" "$0" --prefix "$stage/cleanup-probe" --dry-run \
+    "${identity_args[@]}" --unit-state-cmd 'echo inactive' --listen-cmd 'true' status >/dev/null
+  chk 'self-copy cleanup treats an apostrophe as path data' \
+    "$([[ -e "$quoted_copy" ]] && echo present || echo removed)" removed
+
+  # Test-only command strings must never be usable against the real root.
+  # In particular, a canned loopback row on `verify` could otherwise cancel
+  # a live dead-man while arbitrary `bash -c` runs as root.
+  for seam in --listen-cmd --unit-state-cmd --unit-enabled-cmd --boot-id-cmd --process-start-cmd; do
+    if "$0" --dry-run "$seam" true status >/dev/null 2>&1; then
+      chk "$seam without --prefix is refused" passed refused
+    else
+      chk "$seam without --prefix is refused" ok ok
+    fi
+  done
+  if "$0" --dry-run --owner service --listen-cmd true --unit-state-cmd 'echo inactive' \
+      --unit-enabled-cmd 'echo enabled' --boot-id-cmd 'echo fixture-boot' \
+      --process-start-cmd 'echo fixture-start' status >/dev/null 2>&1; then
+    chk 'the complete command-seam surface is refused without a test prefix' passed refused
+  else
+    chk 'the complete command-seam surface is refused without a test prefix' ok ok
+  fi
+  if "$0" --prefix "$stage" status >/dev/null 2>&1; then
+    chk '--prefix without --dry-run is refused' passed refused
+  else
+    chk '--prefix without --dry-run is refused' ok ok
+  fi
+  if "$0" --prefix / --dry-run status >/dev/null 2>&1; then
+    chk 'root is refused as a test prefix' passed refused
+  else
+    chk 'root is refused as a test prefix' ok ok
+  fi
+  if "${base[@]}" --decision-ready-file "$stage/../outside.ready" \
+      --decision-release-file "$stage/../outside.release" status >/dev/null 2>&1; then
+    chk 'a barrier path cannot escape its test prefix' passed refused
+  else
+    chk 'a barrier path cannot escape its test prefix' ok ok
+  fi
+  if "${base[@]}" --arm-ready-file "$stage/../outside.arm" \
+      --arm-release-file "$stage/inside.arm" arm >/dev/null 2>&1; then
+    chk 'an arm barrier cannot escape its test prefix' passed refused
+  else
+    chk 'an arm barrier cannot escape its test prefix' ok ok
+  fi
+  if "${base[@]}" --deadman-ready-file "$stage/../outside.deadman" \
+      --deadman-release-file "$stage/inside.deadman" deadman >/dev/null 2>&1; then
+    chk 'a deadman barrier cannot escape its test prefix' passed refused
+  else
+    chk 'a deadman barrier cannot escape its test prefix' ok ok
+  fi
+  ln -s "$(dirname "$stage")" "$stage/escape-link"
+  if "${base[@]}" --arming-wait-file "$stage/escape-link/outside" status >/dev/null 2>&1; then
+    chk 'a barrier path cannot escape through a symlink' passed refused
+  else
+    chk 'a barrier path cannot escape through a symlink' ok ok
+  fi
+  rm -f "$stage/escape-link"
+
+  # (3) service-owned arm writes the sshd_config drop-in, NOT a socket one,
+  # and carries the completed dead-man generation into rollback state.
   "${base[@]}" --unit-state-cmd "$none_active" arm >"$stage/arm.out" 2>&1
   chk 'service arm writes the sshd_config drop-in' \
     "$([[ -f "$stage/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo yes || echo no)" yes
@@ -367,12 +1275,85 @@ if [[ "$self_test" == 1 ]]; then
     "$(find "$stage/etc/systemd" -name '10-proxenos-loopback.conf' 2>/dev/null | wc -l | tr -d ' ')" 0
   chk 'service arm restarts the service' \
     "$(grep -c 'WOULD RUN: systemctl restart sshd.service' "$stage/arm.out")" 1
+  chk 'arm binds rollback state to the dead-man generation' \
+    "$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-state")" "$generation"
 
-  # (3) socket-owned arm writes the SOCKET drop-in and clears ListenStream —
+  # A late callback from any other generation exits successfully without
+  # touching the current drop-in. The success result matters: systemd must
+  # not retry a callback which has correctly identified itself as stale.
+  if "${base[@]}" --generation stale-generation revert >"$stage/stale-revert.out" 2>&1; then
+    chk 'a stale dead-man callback is a successful no-op' ok ok
+  else
+    chk 'a stale dead-man callback is a successful no-op' failed ok
+  fi
+  chk 'a stale callback leaves the current flip installed' \
+    "$([[ -f "$stage/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo yes || echo no)" yes
+
+  "${base[@]}" revert >"$stage/revert-service.out" 2>&1
+  chk 'service revert restarts sshd' \
+    "$(grep -c 'WOULD RUN: systemctl restart sshd.service' "$stage/revert-service.out")" 1
+
+  # READY text is not enough: arm re-proves the timer, enabled boot unit,
+  # and durable callback before publishing state or changing the listener.
+  "${base[@]}" deadman >"$stage/deadman-missing-resource.out" 2>&1
+  missing_generation="$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-deadman-state")"
+  rm -f "$stage/etc/systemd/system/$(boot_unit_name "$missing_generation")"
+  if "${base[@]}" --unit-state-cmd "$none_active" arm >"$stage/arm-missing-resource.out" 2>&1; then
+    chk 'arm refuses a vanished boot rollback path' passed refused
+  else
+    chk 'arm refuses a vanished boot rollback path' ok ok
+  fi
+  chk 'resource refusal precedes flip-state publication' \
+    "$([[ -e "$stage/etc/ssh/sshd_config.d/.loopback-state" ]] && echo wrote || echo clean)" clean
+  "${base[@]}" revert >/dev/null 2>&1
+
+  "${base[@]}" deadman >"$stage/deadman-owner-error.out" 2>&1
+  owner_error='case "$1" in proxenos-loopback-deadman-*.timer) echo active ;; *) exit 5 ;; esac'
+  if "${base[@]}" --unit-state-cmd "$owner_error" arm >"$stage/arm-owner-error.out" 2>&1; then
+    chk 'arm refuses an inconclusive systemd owner probe' passed refused
+  else
+    chk 'arm refuses an inconclusive systemd owner probe' ok ok
+  fi
+  chk 'owner-probe refusal writes no state or drop-in' \
+    "$([[ -e "$stage/etc/ssh/sshd_config.d/.loopback-state" || -e "$stage/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo wrote || echo clean)" clean
+  owner_generation="$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-deadman-state")"
+  chk 'owner-probe refusal leaves no arming claim' \
+    "$([[ -e "$stage/etc/ssh/sshd_config.d/.loopback-decisions/.arming-$owner_generation" ]] && echo wrote || echo clean)" clean
+  "${base[@]}" revert >/dev/null 2>&1
+
+  "${base[@]}" deadman >/dev/null 2>&1
+  disabled_boot='echo disabled; exit 1'
+  if "${base[@]}" --unit-state-cmd "$none_active" --unit-enabled-cmd "$disabled_boot" arm \
+      >"$stage/arm-disabled-boot.out" 2>&1; then
+    chk 'arm refuses a boot rollback unit that is not enabled' passed refused
+  else
+    chk 'arm refuses a boot rollback unit that is not enabled' ok ok
+  fi
+  "${base[@]}" revert >/dev/null 2>&1
+
+  "${base[@]}" deadman >/dev/null 2>&1
+  if "${base[@]}" --unit-state-cmd 'echo inactive' arm >"$stage/arm-inactive-timer.out" 2>&1; then
+    chk 'arm refuses an inactive timer rollback path' passed refused
+  else
+    chk 'arm refuses an inactive timer rollback path' ok ok
+  fi
+  "${base[@]}" revert >/dev/null 2>&1
+
+  "${base[@]}" deadman >/dev/null 2>&1
+  missing_durable_generation="$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-deadman-state")"
+  rm -f "$stage/usr/local/sbin/proxenos-loopback-sshd-$missing_durable_generation"
+  if "${base[@]}" --unit-state-cmd "$none_active" arm >"$stage/arm-missing-durable.out" 2>&1; then
+    chk 'arm refuses a vanished durable rollback callback' passed refused
+  else
+    chk 'arm refuses a vanished durable rollback callback' ok ok
+  fi
+  "${base[@]}" revert >/dev/null 2>&1
+
+  # (4) socket-owned arm writes the SOCKET drop-in and clears ListenStream —
   # under socket activation sshd_config's ListenAddress is dead, and a
   # drop-in that only appends leaves the wildcard bind in place.
-  rm -rf "${stage:?}/etc"
-  socket_active='[ "$1" = sshd.socket ] && echo active || echo inactive'
+  socket_active='case "$1" in sshd.socket|proxenos-loopback-deadman-*.timer) echo active ;; *) echo inactive ;; esac'
+  "${base[@]}" deadman >"$stage/deadman-socket.out" 2>&1
   "${base[@]}" --unit-state-cmd "$socket_active" arm >"$stage/arm-socket.out" 2>&1
   sock="$stage/etc/systemd/system/sshd.socket.d/10-proxenos-loopback.conf"
   chk 'socket arm writes the socket drop-in' "$([[ -f "$sock" ]] && echo yes || echo no)" yes
@@ -384,79 +1365,345 @@ if [[ "$self_test" == 1 ]]; then
   chk 'arm records the owner it detected' \
     "$(awk -F= '$1 == "owner" { print $2 }' "$stage/etc/ssh/sshd_config.d/.loopback-state")" socket
 
-  # (4) verify: a wildcard listener is NOT marked and exits nonzero (the
-  # dead-man must stay armed); a loopback one marks and cancels.
+  generation="$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-state")"
+  decision="$stage/etc/ssh/sshd_config.d/.loopback-decisions/$generation"
+  owner_claim="$stage/etc/ssh/sshd_config.d/.loopback-decisions/.arming-$generation"
+  armed_claim="$stage/etc/ssh/sshd_config.d/.loopback-decisions/.armed-$generation"
+  chk 'arm retains immutable generation ownership' "$(read_field "$owner_claim" outcome)" arming
+  chk 'arm publishes completion without reusing the terminal path' "$(read_field "$armed_claim" outcome)" armed
+
+  # (5) verify: a wildcard listener is NOT marked. A loopback bind reached
+  # from a direct shell is also insufficient to cancel: the command itself
+  # must have arrived at this sshd through a loopback connection. A console
+  # `ssh 127.0.0.1` satisfies this too, so this is deliberately not called a
+  # mesh proof; that proof remains the off-box gate.
   wild='printf "LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\n" "$1"'
   lo='printf "LISTEN 0 128 127.0.0.1:%s 0.0.0.0:*\n" "$1"'
-  if "${base[@]}" --listen-cmd "$wild" verify >"$stage/verify-bad.out" 2>&1; then
+  if SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "${base[@]}" --listen-cmd "$wild" verify >"$stage/verify-bad.out" 2>&1; then
     chk 'verify refuses a wildcard listener' passed refused
   else
     chk 'verify refuses a wildcard listener' ok ok
   fi
-  chk 'a refused verify writes no marker' \
-    "$([[ -f "$stage/etc/ssh/sshd_config.d/.loopback-verified" ]] && echo yes || echo no)" no
-  "${base[@]}" --listen-cmd "$lo" verify >"$stage/verify-ok.out" 2>&1
-  chk 'verify marks a loopback listener' \
-    "$([[ -f "$stage/etc/ssh/sshd_config.d/.loopback-verified" ]] && echo yes || echo no)" yes
-  chk 'verify cancels the dead-man' "$(grep -c 'dead-man cancelled' "$stage/verify-ok.out")" 1
-
-  # (5) the dead-man: both paths, both gated on the marker.
-  "${base[@]}" deadman >"$stage/deadman.out" 2>&1
-  chk 'deadman arms a transient timer' \
-    "$(grep -c 'WOULD RUN: systemd-run --unit proxenos-loopback-deadman --on-active 15min' "$stage/deadman.out")" 1
-  chk 'deadman writes the boot unit' \
-    "$([[ -f "$stage/etc/systemd/system/proxenos-loopback-deadman-boot.service" ]] && echo yes || echo no)" yes
-  chk 'both dead-man paths are gated on the marker' \
-    "$(grep -c "$stage/etc/ssh/sshd_config.d/.loopback-verified" "$stage/deadman.out" "$stage/etc/systemd/system/proxenos-loopback-deadman-boot.service" | awk -F: '{s+=$2} END {print (s >= 2 ? "yes" : "no")}')" yes
-
-  # (5b) the dead-man's two paths must execute the DURABLE copy: the /run
-  # copy this process runs from is deleted when it exits, and /run is a
-  # tmpfs a reboot empties — pointing the units there made the dead-man a
-  # silent no-op, the exact failure it exists to prevent.
-  durable="$stage/usr/local/sbin/proxenos-loopback-sshd"
-  chk 'deadman installs a durable copy' "$([[ -f "$durable" ]] && echo yes || echo no)" yes
-  chk 'the timer executes the durable copy' "$(grep -c "$durable' revert" "$stage/deadman.out")" 1
-  chk 'the boot unit executes the durable copy' \
-    "$(grep -c "$durable' revert" "$stage/etc/systemd/system/proxenos-loopback-deadman-boot.service")" 1
-  chk 'no dead-man path references the /run self-copy' \
-    "$(grep -c 'proxenos-loopback-sshd\.[A-Za-z0-9]\{6\}' "$stage/deadman.out" "$stage/etc/systemd/system/proxenos-loopback-deadman-boot.service" \
-       | awk -F: '{s+=$2} END {print s}')" 0
-
-  # (6) revert removes every artifact of the flip.
-  "${base[@]}" revert >"$stage/revert.out" 2>&1
-  left="$(find "$stage/etc" -name '*proxenos-loopback*' -o -name '.loopback-*' 2>/dev/null | wc -l | tr -d ' ')"
-  chk 'revert leaves nothing behind' "$left" 0
-  chk 'revert restarts sshd' "$(grep -c 'WOULD RUN: systemctl restart' "$stage/revert.out")" 1
-
-  # Cancelling what is not armed — which is where `revert` has just left the
-  # stage — is success, not an abort: a unit that is not loaded exits
-  # nonzero, and under `set -euo pipefail` that aborted `revert` after sshd
-  # had been restarted and `verify` after the marker had been written.
-  if "${base[@]}" cancel >"$stage/cancel-cold.out" 2>&1; then
-    chk 'cancel on a never-armed box succeeds' ok ok
+  chk 'a refused verify writes no terminal decision' \
+    "$([[ -f "$decision" ]] && echo yes || echo no)" no
+  if "${base[@]}" --listen-cmd "$lo" verify >"$stage/verify-direct.out" 2>&1; then
+    chk 'a direct-local verify cannot cancel the dead-man' passed refused
   else
-    chk 'cancel on a never-armed box succeeds' aborted ok
+    chk 'a direct-local verify cannot cancel the dead-man' ok ok
+  fi
+  chk 'direct-local refusal leaves the generation ready' \
+    "$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-deadman-ready")" "$generation"
+
+  # A mismatched readiness sentinel cannot verify or cancel a different
+  # generation. Restore it after exercising the refusal.
+  printf 'generation=other-generation\nready=fixture\n' >"$stage/etc/ssh/sshd_config.d/.loopback-deadman-ready"
+  if SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "${base[@]}" --listen-cmd "$lo" verify >"$stage/verify-mismatch.out" 2>&1; then
+    chk 'verify refuses mismatched generation state' passed refused
+  else
+    chk 'verify refuses mismatched generation state' ok ok
+  fi
+  printf 'generation=%s\nready=fixture\n' "$generation" >"$stage/etc/ssh/sshd_config.d/.loopback-deadman-ready"
+
+  SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "${base[@]}" --listen-cmd "$lo" verify >"$stage/verify-ok.out" 2>&1
+  chk 'verify marks a loopback listener' \
+    "$([[ -f "$decision" ]] && echo yes || echo no)" yes
+  chk 'the decision names the verified generation' \
+    "$(read_generation "$decision")" "$generation"
+  chk 'the decision records the verified outcome' "$(read_field "$decision" outcome)" verified
+  chk 'verify cancels the dead-man' "$(grep -c 'dead-man cancelled' "$stage/verify-ok.out")" 1
+  chk 'verify removes the ready sentinel' \
+    "$([[ -e "$stage/etc/ssh/sshd_config.d/.loopback-deadman-ready" ]] && echo yes || echo no)" no
+  if SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "${base[@]}" cancel >"$stage/cancel-verified.out" 2>&1; then
+    chk 'public cancel recognizes a verified generation decision' ok ok
+  else
+    chk 'public cancel recognizes a verified generation decision' refused ok
   fi
 
-  # (6b) a BARE --dry-run is a true preview: it must write NOTHING. Run
+  # A callback racing just after the verified decision observes the matching
+  # generation and does not undo the verified flip.
+  "${base[@]}" --generation "$generation" revert >"$stage/verified-callback.out" 2>&1
+  chk 'a verified callback leaves the current flip installed' \
+    "$([[ -f "$sock" ]] && echo yes || echo no)" yes
+
+  # (6) explicit revert removes every artifact of the current flip.
+  "${base[@]}" revert >"$stage/revert.out" 2>&1
+  left="$(find "$stage/etc" \( -name '*proxenos-loopback*' -o -name '.loopback-*' \) 2>/dev/null \
+    | awk '!/[.]loopback-decisions/' | wc -l | tr -d ' ')"
+  chk 'revert leaves no active flip artifact behind' "$left" 0
+  chk 'revert restarts sshd' "$(grep -c 'WOULD RUN: systemctl restart' "$stage/revert.out")" 1
+  chk 'revert retains the immutable decision tombstone' "$(read_field "$decision" outcome)" verified
+
+  # (6a) Deterministic same-generation races. Each contender reaches the
+  # atomic hard-link decision through a test-only barrier; this exercises
+  # both schedules without timing luck.
+  setup_linux_race() { # root generation
+    local root="$1" race_generation="$2"
+    mkdir -p "$root/etc/ssh/sshd_config.d/.loopback-decisions"
+    printf 'generation=%s\nport=22\ncreated=fixture\n' "$race_generation" \
+      >"$root/etc/ssh/sshd_config.d/.loopback-deadman-state"
+    printf 'generation=%s\nready=fixture\n' "$race_generation" \
+      >"$root/etc/ssh/sshd_config.d/.loopback-deadman-ready"
+    printf 'generation=%s\nowner=service\nsocket_unit=\nservice_unit=sshd.service\nport=22\narmed=fixture\n' "$race_generation" \
+      >"$root/etc/ssh/sshd_config.d/.loopback-state"
+    printf 'ListenAddress 127.0.0.1\nListenAddress ::1\n' \
+      >"$root/etc/ssh/sshd_config.d/10-proxenos-loopback.conf"
+    printf 'generation=%s\noutcome=arming\npid=999999999\nnonce=fixture\nat=fixture\nport=22\n' "$race_generation" \
+      >"$root/etc/ssh/sshd_config.d/.loopback-decisions/.arming-$race_generation"
+    printf 'generation=%s\noutcome=armed\nat=fixture\nport=22\n' "$race_generation" \
+      >"$root/etc/ssh/sshd_config.d/.loopback-decisions/.armed-$race_generation"
+  }
+  fixture_wait() { # path
+    local attempts=0
+    while [[ ! -e "$1" ]]; do
+      attempts=$((attempts + 1))
+      ((attempts <= 500)) || return 1
+      sleep 0.01
+    done
+  }
+
+  # Two creators can pass the read-only absence preflight together. Their
+  # hard-link creation claim admits exactly one before either writes state.
+  deadman_race="$stage/race-two-deadmen"
+  mkdir -p "$deadman_race"
+  "$0" --prefix "$deadman_race" --dry-run "${identity_args[@]}" \
+    --deadman-ready-file "$deadman_race/one.ready" --deadman-release-file "$deadman_race/one.release" \
+    deadman >"$deadman_race/one.out" 2>&1 &
+  deadman_one_pid=$!
+  "$0" --prefix "$deadman_race" --dry-run "${identity_args[@]}" \
+    --deadman-ready-file "$deadman_race/two.ready" --deadman-release-file "$deadman_race/two.release" \
+    deadman >"$deadman_race/two.out" 2>&1 &
+  deadman_two_pid=$!
+  fixture_wait "$deadman_race/one.ready"
+  fixture_wait "$deadman_race/two.ready"
+  : >"$deadman_race/one.release"
+  : >"$deadman_race/two.release"
+  deadman_successes=0
+  if wait "$deadman_one_pid"; then deadman_successes=$((deadman_successes + 1)); fi
+  if wait "$deadman_two_pid"; then deadman_successes=$((deadman_successes + 1)); fi
+  chk 'two concurrent deadman calls admit exactly one creator' "$deadman_successes" 1
+  chk 'the deadman race leaves one durable callback' \
+    "$(find "$deadman_race/usr/local/sbin" -type f 2>/dev/null | wc -l | tr -d ' ')" 1
+  chk 'the deadman race leaves one boot rollback unit' \
+    "$(find "$deadman_race/etc/systemd/system" -type f 2>/dev/null | wc -l | tr -d ' ')" 1
+
+  # A live numeric PID is not ownership after reboot or PID reuse. Both the
+  # boot discriminator and process-start identity must still match.
+  setup_linux_identity_mismatch() { # root generation owner_boot owner_start
+    local root="$1" mismatch_generation="$2" mismatch_boot="$3" mismatch_start="$4"
+    mkdir -p "$root/etc/ssh/sshd_config.d/.loopback-decisions"
+    printf 'generation=%s\nport=22\ncreated=fixture\n' "$mismatch_generation" >"$root/etc/ssh/sshd_config.d/.loopback-deadman-state"
+    printf 'generation=%s\nready=fixture\n' "$mismatch_generation" >"$root/etc/ssh/sshd_config.d/.loopback-deadman-ready"
+    printf 'generation=%s\nowner=service\nsocket_unit=\nservice_unit=sshd.service\nport=22\narmed=fixture\n' "$mismatch_generation" >"$root/etc/ssh/sshd_config.d/.loopback-state"
+    printf 'fixture drop-in\n' >"$root/etc/ssh/sshd_config.d/10-proxenos-loopback.conf"
+    printf 'generation=%s\noutcome=arming\npid=%s\nowner_boot=%s\nowner_start=%s\nnonce=fixture\nat=fixture\nport=22\n' \
+      "$mismatch_generation" "$$" "$mismatch_boot" "$mismatch_start" \
+      >"$root/etc/ssh/sshd_config.d/.loopback-decisions/.arming-$mismatch_generation"
+  }
+  for mismatch_kind in boot start; do
+    mismatch_root="$stage/identity-mismatch-$mismatch_kind"
+    mismatch_generation="identity-$mismatch_kind"
+    if [[ "$mismatch_kind" == boot ]]; then mismatch_boot=previous-boot; mismatch_start="start-$$"
+    else mismatch_boot=fixture-boot; mismatch_start=previous-process; fi
+    setup_linux_identity_mismatch "$mismatch_root" "$mismatch_generation" "$mismatch_boot" "$mismatch_start"
+    if "$0" --prefix "$mismatch_root" --dry-run "${identity_args[@]}" --arming-max-polls 1 \
+        --generation "$mismatch_generation" revert >"$mismatch_root/revert.out" 2>&1; then
+      chk "a live PID with mismatched $mismatch_kind identity cannot retain arming ownership" ok ok
+    else
+      chk "a live PID with mismatched $mismatch_kind identity cannot retain arming ownership" refused ok
+    fi
+    chk "$mismatch_kind identity mismatch restores the listener" \
+      "$([[ -e "$mismatch_root/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo stranded || echo restored)" restored
+  done
+
+  race_callback="$stage/race-callback-wins"
+  race_generation=callback-wins
+  setup_linux_race "$race_callback" "$race_generation"
+  SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' \
+    "$0" --prefix "$race_callback" --dry-run "${identity_args[@]}" --listen-cmd "$lo" \
+      --decision-ready-file "$race_callback/verify.ready" \
+      --decision-release-file "$race_callback/verify.release" verify \
+      >"$race_callback/verify.out" 2>&1 &
+  verifier_pid=$!
+  fixture_wait "$race_callback/verify.ready"
+  "$0" --prefix "$race_callback" --dry-run "${identity_args[@]}" --generation "$race_generation" revert \
+    >"$race_callback/revert.out" 2>&1
+  : >"$race_callback/verify.release"
+  if wait "$verifier_pid"; then
+    chk 'callback-wins race refuses the losing verify' passed refused
+  else
+    chk 'callback-wins race refuses the losing verify' ok ok
+  fi
+  race_decision="$race_callback/etc/ssh/sshd_config.d/.loopback-decisions/$race_generation"
+  chk 'callback-wins race records one reverting decision' "$(read_field "$race_decision" outcome)" reverting
+  chk 'callback-wins race restores the listener' \
+    "$([[ -e "$race_callback/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo present || echo removed)" removed
+
+  race_verify="$stage/race-verify-wins"
+  race_generation=verify-wins
+  setup_linux_race "$race_verify" "$race_generation"
+  "$0" --prefix "$race_verify" --dry-run "${identity_args[@]}" --generation "$race_generation" \
+    --decision-ready-file "$race_verify/revert.ready" \
+    --decision-release-file "$race_verify/revert.release" revert \
+    >"$race_verify/revert.out" 2>&1 &
+  reverter_pid=$!
+  fixture_wait "$race_verify/revert.ready"
+  SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' \
+    "$0" --prefix "$race_verify" --dry-run "${identity_args[@]}" --listen-cmd "$lo" verify \
+    >"$race_verify/verify.out" 2>&1
+  : >"$race_verify/revert.release"
+  if wait "$reverter_pid"; then
+    chk 'verify-wins race makes the callback a successful no-op' ok ok
+  else
+    chk 'verify-wins race makes the callback a successful no-op' failed ok
+  fi
+  race_decision="$race_verify/etc/ssh/sshd_config.d/.loopback-decisions/$race_generation"
+  chk 'verify-wins race records one verified decision' "$(read_field "$race_decision" outcome)" verified
+  chk 'verify-wins race leaves the listener installed' \
+    "$([[ -e "$race_verify/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo present || echo removed)" present
+
+  race_arm="$stage/race-arm-callback"
+  race_generation=arm-callback
+  mkdir -p "$race_arm/etc/ssh/sshd_config.d" "$race_arm/etc/systemd/system" "$race_arm/usr/local/sbin"
+  printf 'generation=%s\nport=22\ncreated=fixture\n' "$race_generation" \
+    >"$race_arm/etc/ssh/sshd_config.d/.loopback-deadman-state"
+  printf 'generation=%s\nready=fixture\n' "$race_generation" \
+    >"$race_arm/etc/ssh/sshd_config.d/.loopback-deadman-ready"
+  printf 'generation=%s\npid=%s\nat=fixture\n' "$race_generation" "$$" \
+    >"$race_arm/etc/ssh/sshd_config.d/.loopback-deadman-claim"
+  : >"$race_arm/usr/local/sbin/proxenos-loopback-sshd-$race_generation"
+  chmod 0700 "$race_arm/usr/local/sbin/proxenos-loopback-sshd-$race_generation"
+  printf '[Service]\nExecStart=%s --generation %s revert\n' \
+    "$race_arm/usr/local/sbin/proxenos-loopback-sshd-$race_generation" "$race_generation" \
+    >"$race_arm/etc/systemd/system/proxenos-loopback-deadman-boot-$race_generation.service"
+  "$0" --prefix "$race_arm" --dry-run "${identity_args[@]}" --unit-state-cmd "$none_active" \
+    --arm-ready-file "$race_arm/arm.ready" --arm-release-file "$race_arm/arm.release" arm \
+    >"$race_arm/arm.out" 2>&1 &
+  armer_pid=$!
+  fixture_wait "$race_arm/arm.ready"
+  "$0" --prefix "$race_arm" --dry-run "${identity_args[@]}" --generation "$race_generation" \
+    --arming-wait-file "$race_arm/callback.waiting" revert \
+    >"$race_arm/revert.out" 2>&1 &
+  reverter_pid=$!
+  fixture_wait "$race_arm/callback.waiting"
+  chk 'callback waits while the arm owner is alive' \
+    "$([[ -e "$race_arm/etc/ssh/sshd_config.d/.loopback-state" && ! -e "$race_arm/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo waiting || echo raced)" waiting
+  : >"$race_arm/arm.release"
+  wait "$armer_pid"
+  wait "$reverter_pid"
+  race_decision="$race_arm/etc/ssh/sshd_config.d/.loopback-decisions/$race_generation"
+  chk 'arm-callback race finishes with the reverting decision' "$(read_field "$race_decision" outcome)" reverting
+  chk 'arm-callback race cannot strand a post-revert drop-in' \
+    "$([[ -e "$race_arm/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo stranded || echo restored)" restored
+
+  # An arm process can die after publishing STATE. Its immutable nonterminal
+  # ownership must not disable the dead-man: the callback leaves that claim
+  # untouched, atomically claims reverting elsewhere, and resumes rollback.
+  crashed_arm="$stage/crashed-arm-callback"
+  race_generation=crashed-arm
+  mkdir -p "$crashed_arm/etc/ssh/sshd_config.d/.loopback-decisions"
+  printf 'generation=%s\nport=22\ncreated=fixture\n' "$race_generation" \
+    >"$crashed_arm/etc/ssh/sshd_config.d/.loopback-deadman-state"
+  printf 'generation=%s\nready=fixture\n' "$race_generation" \
+    >"$crashed_arm/etc/ssh/sshd_config.d/.loopback-deadman-ready"
+  printf 'generation=%s\nowner=service\nsocket_unit=\nservice_unit=sshd.service\nport=22\narmed=fixture\n' "$race_generation" \
+    >"$crashed_arm/etc/ssh/sshd_config.d/.loopback-state"
+  printf 'fixture loopback drop-in\n' \
+    >"$crashed_arm/etc/ssh/sshd_config.d/10-proxenos-loopback.conf"
+  race_decision="$crashed_arm/etc/ssh/sshd_config.d/.loopback-decisions/$race_generation"
+  printf 'generation=%s\noutcome=arming\npid=999999999\nnonce=fixture\nat=fixture\nport=22\n' "$race_generation" \
+    >"$crashed_arm/etc/ssh/sshd_config.d/.loopback-decisions/.arming-$race_generation"
+  if "$0" --prefix "$crashed_arm" --dry-run "${identity_args[@]}" --generation "$race_generation" revert \
+      >"$crashed_arm/revert.out" 2>&1; then
+    chk 'a callback recovers a dead arm owner' ok ok
+  else
+    chk 'a callback recovers a dead arm owner' failed ok
+  fi
+  chk 'dead-owner recovery claims the reverting decision' "$(read_field "$race_decision" outcome)" reverting
+  chk 'dead-owner recovery never unlinks the ownership pathname' \
+    "$(read_field "$crashed_arm/etc/ssh/sshd_config.d/.loopback-decisions/.arming-$race_generation" outcome)" arming
+  chk 'dead-owner recovery restores the listener' \
+    "$([[ -e "$crashed_arm/etc/ssh/sshd_config.d/10-proxenos-loopback.conf" ]] && echo stranded || echo restored)" restored
+
+  # Public cancel is not an escape hatch around verify.
+  if SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22' "${base[@]}" cancel >"$stage/cancel-cold.out" 2>&1; then
+    chk 'cancel on a never-armed box is refused' passed refused
+  else
+    chk 'cancel on a never-armed box is refused' ok ok
+  fi
+
+  # (6b) Exact backward-compatibility fixture: this is the state layout and
+  # fixed boot-unit path written to odin/frigg by the pre-generation script.
+  mkdir -p "$stage/etc/ssh/sshd_config.d" "$stage/etc/systemd/system" "$stage/usr/local/sbin"
+  printf 'owner=service\nsocket_unit=\nservice_unit=sshd.service\nport=22\n' \
+    >"$stage/etc/ssh/sshd_config.d/.loopback-state"
+  printf 'ListenAddress 127.0.0.1\nListenAddress ::1\n' \
+    >"$stage/etc/ssh/sshd_config.d/10-proxenos-loopback.conf"
+  printf 'verified 2026-08-30T00:00:00Z port=22\n' \
+    >"$stage/etc/ssh/sshd_config.d/.loopback-verified"
+  printf '[Unit]\nDescription=legacy fixture\n' \
+    >"$stage/etc/systemd/system/proxenos-loopback-deadman-boot.service"
+  : >"$stage/usr/local/sbin/proxenos-loopback-sshd"
+  "${base[@]}" revert >"$stage/revert-legacy.out" 2>&1
+  chk 'legacy state restores its recorded service' \
+    "$(grep -c 'WOULD RUN: systemctl restart sshd.service' "$stage/revert-legacy.out")" 1
+  chk 'legacy revert disables the fixed boot unit' \
+    "$(grep -c 'WOULD RUN: systemctl disable proxenos-loopback-deadman-boot.service' "$stage/revert-legacy.out")" 1
+  chk 'legacy revert removes the old durable copy' \
+    "$([[ -e "$stage/usr/local/sbin/proxenos-loopback-sshd" ]] && echo yes || echo no)" no
+  chk 'legacy revert removes the old unscoped marker' \
+    "$([[ -e "$stage/etc/ssh/sshd_config.d/.loopback-verified" ]] && echo yes || echo no)" no
+
+  legacy_busy="$stage/legacy-active-service"
+  mkdir -p "$legacy_busy/etc/ssh/sshd_config.d" "$legacy_busy/etc/systemd/system" "$legacy_busy/usr/local/sbin"
+  printf 'owner=service\nsocket_unit=\nservice_unit=sshd.service\nport=22\n' >"$legacy_busy/etc/ssh/sshd_config.d/.loopback-state"
+  printf 'fixture drop-in\n' >"$legacy_busy/etc/ssh/sshd_config.d/10-proxenos-loopback.conf"
+  printf 'verified fixture\n' >"$legacy_busy/etc/ssh/sshd_config.d/.loopback-verified"
+  printf '[Service]\n' >"$legacy_busy/etc/systemd/system/proxenos-loopback-deadman-boot.service"
+  : >"$legacy_busy/usr/local/sbin/proxenos-loopback-sshd"
+  legacy_service_busy='case "$1" in proxenos-loopback-deadman.service) echo active ;; *) echo inactive ;; esac'
+  if "$0" --prefix "$legacy_busy" --dry-run "${identity_args[@]}" --unit-state-cmd "$legacy_service_busy" \
+      revert >"$legacy_busy/revert.out" 2>&1; then
+    chk 'legacy revert refuses an already-fired callback service that remains active' passed refused
+  else
+    chk 'legacy revert refuses an already-fired callback service that remains active' ok ok
+  fi
+  chk 'failed legacy cancellation retains state and marker guards' \
+    "$([[ -e "$legacy_busy/etc/ssh/sshd_config.d/.loopback-state" && -e "$legacy_busy/etc/ssh/sshd_config.d/.loopback-verified" ]] && echo kept || echo lost)" kept
+  chk 'failed legacy cancellation retains callback artifacts' \
+    "$([[ -e "$legacy_busy/etc/systemd/system/proxenos-loopback-deadman-boot.service" && -e "$legacy_busy/usr/local/sbin/proxenos-loopback-sshd" ]] && echo kept || echo lost)" kept
+
+  # (7) a BARE --dry-run is a true preview: it must write NOTHING. Run
   # without --prefix, unprivileged, so a broken guard cannot plant a file —
   # it can only fail loudly on /etc (EACCES), which is what this asserts.
-  real_dropin=/etc/ssh/sshd_config.d/10-proxenos-loopback.conf
-  if [[ -e "$real_dropin" ]]; then
-    skipped=$((skipped + 1))
-    printf 'SKIP  bare --dry-run writes nothing (this box already has %s)\n' "$real_dropin"
-  else
-    if "$0" --dry-run --unit-state-cmd 'echo inactive' arm >"$stage/preview.out" 2>&1; then
-      chk 'a bare --dry-run arm succeeds without writing' \
+  # The decision and the post-run check are in-process; the child runs bare
+  # on purpose, so the path it would write is a parameter here rather than
+  # something the child could be told to reroute.
+  bare_dry_run_case() { # real_dropin
+    local real_dropin="$1"
+    if [[ -e "$real_dropin" ]]; then
+      skipped=$((skipped + 1))
+      printf 'SKIP  bare --dry-run writes nothing (this box already has %s)\n' "$real_dropin"
+      return 0
+    fi
+    if "$0" --dry-run deadman >"$stage/preview.out" 2>&1; then
+      chk 'a bare --dry-run succeeds without writing' \
         "$([[ -e "$real_dropin" ]] && echo wrote || echo clean)" clean
-      chk 'a bare --dry-run arm says what it WOULD write' \
-        "$(grep -c "WOULD WRITE: $real_dropin" "$stage/preview.out")" 1
-      chk 'a bare --dry-run arm runs no privileged command' \
+      chk 'a bare --dry-run says what it WOULD write' \
+        "$([[ "$(grep -c '^WOULD WRITE:' "$stage/preview.out")" -gt 0 ]] && echo yes || echo no)" yes
+      chk 'a bare --dry-run runs no privileged command' \
         "$(grep -c '^WROTE ' "$stage/preview.out" || true)" 0
     else
-      chk 'a bare --dry-run arm succeeds without writing' "aborted: $(tail -1 "$stage/preview.out")" clean
+      chk 'a bare --dry-run succeeds without writing' "aborted: $(tail -1 "$stage/preview.out")" clean
     fi
-  fi
+  }
+  bare_dry_run_case /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+  # An ARMED box takes the skip branch, which no unarmed box ever reaches —
+  # and which aborted under `set -u` on odin after its flip (M2.4 finding 9):
+  # a planted drop-in simulates one, outside the $stage/etc that (6) counts.
+  mkdir -p "$stage/armed-box" && : >"$stage/armed-box/10-proxenos-loopback.conf"
+  before=$skipped
+  bare_dry_run_case "$stage/armed-box/10-proxenos-loopback.conf"
+  chk 'an already-armed box skips the bare dry-run, counted' "$((skipped - before))" 1
 
   # (7) input validation: what reaches a config file and a unit is a number.
   for bad in '22;true' 70000 0 abc; do
@@ -471,8 +1718,14 @@ if [[ "$self_test" == 1 ]]; then
   else
     chk 'two verbs are refused' ok ok
   fi
+  if "${base[@]}" --generation fixture cancel >/dev/null 2>&1; then
+    chk 'callback generation is refused on a public verb' passed refused
+  else
+    chk 'callback generation is refused on a public verb' ok ok
+  fi
 
-  printf '\nloopback-sshd-linux self-test: %d checks, %s\n' "$checks" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
+  printf '\nloopback-sshd-linux self-test: %d checks (%d skipped), %s\n' "$checks" "$skipped" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
+  self_test_done=1
   exit "$fail"
 fi
 
@@ -482,6 +1735,6 @@ case "$verb" in
   verify) do_verify ;;
   revert) do_revert ;;
   deadman) do_deadman ;;
-  cancel) do_cancel ;;
+  cancel) do_public_cancel ;;
   status) do_status ;;
 esac

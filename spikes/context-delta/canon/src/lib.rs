@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! proxenos-context-canon — canonical semantic transcript form + BLAKE3
 //! msg/chain hashing for the context-delta spike
 //! (`docs/spikes/context-delta-transport.md`).

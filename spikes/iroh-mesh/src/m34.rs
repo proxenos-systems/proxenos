@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m34 — byzantion/3.4 capstone: the recorded cross-node call — the
 //! composition constants and the V2-AWARE ceremony-export verify.
 //!

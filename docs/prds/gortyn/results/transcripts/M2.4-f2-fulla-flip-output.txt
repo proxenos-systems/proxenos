@@ -1,0 +1,28 @@
+proxenos@Fulla ~ % sudo ~/fulla-preflight-sudo.sh
+Password:
+SSHD_T_OK
+374a8920d11a0c2349437dc4dc4ca6d919d0fe1b6cca454914c7acca2f55ba2e  /etc/ssh/sshd_config.d/101-proxenos-bridge-penalties.conf
+expect 374a8920d11a0c2349437dc4dc4ca6d919d0fe1b6cca454914c7acca2f55ba2e (thor/odin/frigg)
+Remote Login: On
+Firewall stealth mode is off
+FULLA_PREFLIGHT_DONE
+proxenos@Fulla ~ % sudo ~/loopback-sshd-macos.sh deadman --deadman-minutes 15
+Password:
+WROTE /usr/local/sbin/proxenos-loopback-sshd
+WROTE /var/db/proxenos-loopback-sshd/deadman.pid
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.plist
+DEAD-MAN armed: revert in 15 min unless verified, and again at boot.
+Both paths execute /usr/local/sbin/proxenos-loopback-sshd (installed above); `cancel` removes it.
+proxenos@Fulla ~ % sudo ~/loopback-sshd-macos.sh arm
+WROTE /var/db/proxenos-loopback-sshd/state.env
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+ARMED (Remote Login was on); now run: verify
+proxenos@Fulla ~ % sudo ~/loopback-sshd-macos.sh verify
+on-node class: loopback
+WROTE /var/db/proxenos-loopback-sshd/.loopback-verified
+Boot-out failed: 3: No such process
+REMOVED /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.plist
+REMOVED /usr/local/sbin/proxenos-loopback-sshd
+dead-man cancelled
+VERIFIED loopback-only; the dead-man is cancelled.
+The GATE is off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback

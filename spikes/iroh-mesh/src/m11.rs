@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! byzantion/1.1 — the mesh-phase ENTRY-gate scenarios (M1.1): a proxd-frame
 //! round-trip through the self-hosted, access-controlled `RelayMode::Custom`
 //! relay, with relay-side refusal + revocation-disconnect evidence, recorded

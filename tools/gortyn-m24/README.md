@@ -14,11 +14,11 @@ self-test on the seat before pointing a collector at the fleet.**
 | script | what it does |
 |---|---|
 | `common.mjs` | option parsing, one-line probes, nearest-rank stats, `runArgv` — shared by the five below |
-| `harvest-audit-rows.mjs` | one audit kind's rows off a seat into JSONL, locally or over `ssh`; REFUSES a `raw_payload_bytes` stub (a pre-C1 test-client cannot read this evidence) |
+| `harvest-audit-rows.mjs` | one audit kind's rows off a seat into JSONL, locally or over `ssh`; REFUSES a `raw_payload_bytes` stub, malformed timestamp or non-advancing page (a pre-C1 test-client cannot read this evidence) |
 | `fleet-sidecar.mjs` | one fleet session's provenance: each seat's kernel / OpenSSH / `proxd` build / node, PROBED not typed, plus the tools' tree identity |
 | `g5-real-pair.mjs` | G5 — cold and warm dials on the real pair, per proxd boot; joins each sample to its audit row AND its `dial_us` tracing line |
-| `g1-client-matrix.mjs` | G1 — `ssh` / `scp` / `sftp` / `rsync` through the bridge, sha256 both ends |
-| `g6-real-pair.mjs` | G6 — keystroke RTT + the fixed/marginal byte model, direct and through fsn1; the TARGET's served row is the path proof |
+| `g1-client-matrix.mjs` | G1 — `ssh true`, `ssh cat`, `scp`, `sftp`, `rsync`, then cleanup through the bridge; transfer bytes checked by sha256 at both ends and the matrix's dial-side audit rows required |
+| `g6-real-pair.mjs` | G6 — keystroke RTT + the fixed/marginal byte model, direct and through fsn1; the TARGET's served row is the path proof; target audit prefers the origin-bound a2a read and retains SSH as a fallback |
 | `m24-evidence.mjs` | the ONE derivation: reads the transcripts, recomputes every number, builds the record |
 | `assemble-m24-record.mjs` | collection time — writes `M2.4.jsonl` + a digest from that derivation |
 | `validate-m24-evidence.mjs` | standing — re-derives and compares to the committed record, field by field |
@@ -68,11 +68,32 @@ run out of order measures a fleet that is not the one the record describes.
   join samples to audit rows by ORDER; an open shell or a ControlMaster adds
   a row and the join refuses the run rather than shifting it. Check
   `ssh -O check <alias>` and close anything held.
+- **G6 target audit prefers `--target-peer-audit`.** It runs `peer audit
+  --device <peer-uuid>` through the dialing seat's local test client and
+  refuses unless both the response and every row name that target as their
+  origin. This path does not create an SSH stream merely to read the target's
+  SSH rows. It is hermetically covered but **unexecuted on the fleet** in this
+  round: outbound peer audit refuses `NoCapabilityKey` unless the dialing
+  daemon loaded its private capability key (and the local session must hold
+  `SystemMetadata`), and the committed G6 sessions did not prove that key
+  prerequisite. The fleet-proven fallback remains
+  `--target-ssh TARGET --target-test-client PATH --target-state-dir DIR`.
+  When that alias itself uses the bridge, it must be an already-held
+  ControlPersist master kept open through the final harvest (or be an
+  out-of-band path); otherwise the pre-run audit read creates a third
+  `ssh.stream_closed` row and the exact-two join refuses. Both committed G6
+  legs used this older path, now retired as the primary transport but retained
+  as the fallback. The relay leg's held harvest master warmed the SSH cache,
+  which is why its control row is `warm`.
 - **The dialing seat's log must carry the tracing line.** `dial_us` rides
   `ssh_stream_closed_dialed` on stdout, never the audit row:
   - macOS (`tracing_subscriber::fmt()` writes stdout, the LaunchAgent
     captures it): `--log ~/.proxenos/selfhost/logs/proxd.out.log`
-  - Linux: `--log-cmd 'journalctl --user -u proxenos-dogfood -o cat --since "1 hour ago"'`
+  - Linux: `--log-cmd 'journalctl --user -u proxenos-dogfood -o cat --since "2026-09-01T18:00:00Z"'`
+    — an ABSOLUTE stamp taken once before the run, never a relative window:
+    the collector snapshots the matching lines before each attempt and
+    requires that prefix unchanged afterwards, so a sliding `"1 hour ago"`
+    that ages an old line out mid-run refuses at matching line 1.
   Zero matching lines is a refusal — the path or the log level is wrong.
   Verify one line exists BEFORE the first cohort; a whole cohort collected
   against the wrong log is an hour lost.
@@ -82,11 +103,35 @@ run out of order measures a fleet that is not the one the record describes.
   verb (`launchctl kickstart -k gui/$(id -u)/systems.proxenos.dogfood` /
   `systemctl --user restart proxenos-dogfood`). The gap series is recorded to
   document exactly that.
-- **VS Code Remote-SSH is a manual step**, not a leg: open a folder on the
-  target, run a terminal, then copy the Remote-SSH output channel's
-  **ProxyCommand lines only** into `<tag>-vscode.txt` — no addresses, no
-  hostnames (the M2.2 seat-name precedent). Its absence reads as "VS Code:
-  not run" in the record; it never reads as a pass.
+- **The settle after a restart waits for the cohort's path, not just
+  presence.** Tag 98 reports the peer `up` while the fresh connection is still
+  on the relay and upgrades to direct some 11–15 s later; `settleOnTag98`
+  keeps waiting until `path_kind` equals `--expect-path`, so the recorded
+  `settle_ms` includes that upgrade (the S3 sessions wrapped every restart in
+  an external `up direct` wait instead, and their `settle_ms` is the residual).
+- **G1 is a closed six-step contract:** `ssh true`, the `ssh cat` byte round
+  trip, `scp` up/down, `sftp` put/get, `rsync` up/down, then remote cleanup,
+  in exactly that order. The four transfer steps move the declared payload
+  size; every exercised step must exit zero. An absent rsync is retained as
+  `skipped`, but the evaluated G1 row is unmet and the collector exits 1 — a
+  missing required client is not a successful matrix.
+- **Every new G1 collection requires its audit read-back:** `--test-client`,
+  `--state-dir` and the target's canonical `--peer-uuid`. An empty matching
+  harvest is a refusal. The derivation validates every retained raw row and
+  recomputes the count, path/dial-kind summaries and byte totals; a completed
+  passing matrix has exactly eight dialed rows. The immutable
+  `M2.4-g1-frigg-odin` artifact is the sole M2.4-only `audit: null`
+  grandfather and is disclosed as such in the record and narrative; it is
+  not a permitted shape for a future run.
+- **VS Code Remote-SSH is the manual fifth client**, not a collector leg.
+  The LAN and CGNAT directions require `<tag>-vscode.txt` to contain
+  `Authenticated to <uuid>.mesh (via proxy)`: OpenSSH prints that only when
+  the ProxyCommand carried the authenticated connection. The derivation
+  requires one unique UUID in those proof lines and binds it to the unique
+  peer UUID in the matrix's audit rows. A literal `ProxyCommand` debug line
+  is not required (Remote-SSH may elide it). VS Code on the optional frigg
+  directions remains `not run` when no proof file exists; an optional file,
+  when present, must satisfy the same binding.
 
 ## Assembling and checking the record
 
@@ -101,13 +146,20 @@ The assembler prints a digest (one line per number) — the narrative
 hand from it. The record carries a `derivation` block naming the ratified
 brackets, the declared usage profile and any deferrals, so the validator
 re-derives under exactly the parameters the record was written with. Moving a
-bracket is a visible edit to that block **and** to the criterion's `expected`
-prose — a human ratification at the close, never a silent rerun.
+bracket is a visible edit to that block, to the criterion's `expected` prose
+**and** to the standing literal in `validate-m24-evidence.mjs`
+(`STANDING_RECORD`, which wins on disagreement) — three edits, a human
+ratification at the close, never a silent rerun.
 
 `--defer 'ID=reason'` is the honest escape for a criterion the milestone did
-not evaluate: its files are never read, the row keeps its real `expected`
-text, and `pass` is `null` with `status: "deferred (reason)"`. The close
-expects **zero** deferred rows.
+not evaluate: its reader is not invoked, the row keeps its real `expected`
+text, and `pass` is `null` with `status: "deferred (reason)"`. A file shared
+with an evaluated criterion can still be read. The close expects **zero**
+deferred rows. E21's raw member and grant-header continuity depends on E20,
+so deferring E20 also requires deferring E21; the derivation refuses an
+E20-only deferral before reading evidence. G4 separately shares E21's
+mac-dev `grant.set_installed` row, so excluding every E20/E21-prefixed file
+also requires deferring G4.
 
 An **assert** and a **failed criterion** are different things:
 

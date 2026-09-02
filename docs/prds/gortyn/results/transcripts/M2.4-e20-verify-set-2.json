@@ -1,0 +1,52 @@
+{
+  "dropped_duplicate_ids": [],
+  "dropped_unverifiable": 0,
+  "issued_at_unix": 1788045908,
+  "record_count": 4,
+  "records": [
+    {
+      "class": "inference-egress",
+      "expires_at_unix": 1793229563,
+      "grant_id": "offload-hosted-fallback-mac-dev-2",
+      "human_in_loop": false,
+      "not_before_unix": 1788045563,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": 500
+    },
+    {
+      "class": "ssh-admission",
+      "expires_at_unix": 1793229563,
+      "grant_id": "ssh-frigg-from-mac-dev",
+      "human_in_loop": false,
+      "not_before_unix": 1788045563,
+      "seat_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+      "subject_user": "423fc371-d92a-4403-907d-e4a02d2050b1",
+      "use_count": null
+    },
+    {
+      "class": "ssh-admission",
+      "expires_at_unix": 1793229563,
+      "grant_id": "ssh-mac-dev-from-odin-dev",
+      "human_in_loop": false,
+      "not_before_unix": 1788045563,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": null
+    },
+    {
+      "class": "ssh-admission",
+      "expires_at_unix": 1793229563,
+      "grant_id": "ssh-odin-dev-from-mac-dev",
+      "human_in_loop": false,
+      "not_before_unix": 1788045563,
+      "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+      "use_count": null
+    }
+  ],
+  "refresh_interval_secs": null,
+  "scope_device_uuid": null,
+  "seq": 2,
+  "verified": true
+}

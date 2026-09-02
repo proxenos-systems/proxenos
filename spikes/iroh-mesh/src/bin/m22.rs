@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m22 — the byzantion/2.2 recorded run: **automated membership distribution
 //! through the fsn1 agora, live** (PRD §2.2; the nine falsifiable criteria).
 //!

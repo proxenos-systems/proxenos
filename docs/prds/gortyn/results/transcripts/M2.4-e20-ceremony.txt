@@ -1,0 +1,161 @@
+# M2.4-e20 — the epoch-20 / grant-seq-2 ceremony (validity refresh + fulla joins + ssh-admission seq 2)
+# 2026-08-29 UTC · operator: Dustin Douglas · driver: Claude Fable 5 session (gortyn/2.4 fleet session S2)
+# Runbook: docs/prds/gortyn/phase-1-grant-ceremony-runbook.md (NORMATIVE); deltas: the S2 runsheet (plan develop-a-plan-for-wiggly-scone)
+# Tools: tools/gortyn-m24 @ d2c3fd9460f6e9b7309dc9331f39a5fa32ae3d1e (main, clean); every live seat on the attested d2c3fd9 bundle
+t0=2026-08-29T23:19:23Z
+
+## §1 Preconditions
+- Seat refresh BEFORE any ceremony step (ordinary selfhost lane; restarts precede the ceremony, the no-restart
+  rule binds the install step): mac-dev e698b7d→d2c3fd9 (attested), odin-dev 47e747a→d2c3fd9, frigg
+  47e747a→d2c3fd9; lkg NOT promoted anywhere (mac-dev f6e9108, odin-dev 47e747a, frigg 47e747a). fulla installed
+  fresh at d2c3fd9 as user proxenos from the same attested tarball (attestation verified on thor and odin;
+  handed to fulla over the home LAN; sha256 fa2b84d1… equal on all three hosts; fulla holds no gh by CI posture,
+  so its .origin reads local-file-unattested) with SELFHOST_BACKENDS empty, PROXD_SIGN_ID=- (ad-hoc), [mesh]
+  hand-written (relay fsn1, the agora coordinator, lan_discovery=false, serve_ssh=true, verifier_policy absent
+  = Production), root-pub.sec1 (9ed016bec53df028) + snapshot-19.bin; first mesh boot minted transport.key and
+  logged mesh_started policy=Production epoch=19 members=8 endpoint_id=74f0eaf5… (a non-member: its own tag 98
+  read every peer gone, device_uuid null). Seat kit evidence: seat-updates-S2.md, install-fulla.log,
+  fulla-mesh-boot.log, tag98-B5-fulla.json.
+- fleet status (tag 98) before, on the compose host: installed_epoch 19, 8 members, every not_after
+  2026-09-17T23:49:32Z; peers odin-dev + frigg presence up (path direct); coordinator connected
+  (M2.4-e20-tag98-before-mac-dev.json). The peer presence vocabulary observed live is up|gone — not "connected"
+  (the S3 collector finding, tools/gortyn-m24/common.mjs:232).
+- Archives byte-identical to the live files (snapshot-19.bin, grant-set-1.bin: shasum -c + cmp); root fingerprint
+  9ed016bec53df028 on the seat.
+- Subject uuids (user.created actor_user, oldest-first query): mac-dev 656beaca-4a21-4808-9da1-ead65b06bdec
+  (dustin), odin-dev 6cf85aeb-3efc-4d99-abde-856d3fdbe4de (dustin), frigg 423fc371-d92a-4403-907d-e4a02d2050b1
+  (core), fulla 4c637342-4c06-443f-a73c-6dae1b89ad93 (proxenos — its seq-3 subject).
+- [grants] posture absent (= off) on every seat; Bitwarden vault unlocked; ~/grant-evidence/2.4 staged; audit
+  bookmarks per seat and kind recorded after the last restart (bookmarks-e20.txt).
+- Restart discipline: every seat harvested BEFORE any restart (a restart re-installs the on-disk set and appends a
+  fresh grant.set_installed row with revoked_grant_ids []); fulla's kickstart came only after its harvest.
+- thor gained sshd host keys (sudo ssh-keygen -A, operator-typed; b6-thor-hostkeys.txt) — no listener.
+- fulla's transport secret: a byte copy at thor ~/m24-artifacts/fulla.secret (0600) for the composer.
+
+## §2 Phone preflight
+- Proxenos Root on the real device: the build used at epoch 19 (fa1cd24 — the only later phone changes,
+  253f2c0, are loss-path hardening + non-ASCII escaping, none on this ceremony's path). Root fingerprint
+  9ed016bec53df028; signed-artifacts newest row epoch 19 / seq 1. No loss-path or reconciliation prompt at import.
+
+## §3 Compose (Mac, spike composer @ d2c3fd9)
+- Manifest grants-seq2.json (regenerated at compose so not_before = now): ssh-odin-dev-from-mac-dev (seat
+  odin-dev, subject 6cf85aeb…, dialer mac-dev), ssh-frigg-from-mac-dev (seat frigg, subject 423fc371…, dialer
+  mac-dev), ssh-mac-dev-from-odin-dev (seat mac-dev, subject 656beaca…, dialer odin-dev) — each target_services
+  ["ssh"], 60 d (5,184,000 s), uncounted, human_in_loop false; offload-hosted-fallback-mac-dev-2 = the seq-1
+  egress record's subject/seat/binding verbatim under a NEW id (anthropic / api.anthropic.com /
+  claude-haiku-4-5 / ANY request class), 60 d, use_count 500. No refresh_interval_secs. The seq-1 id is omitted
+  (revocation by omission; a widening in time is omit + new id, never an edit).
+- Dry run first (scratch --artifacts dir, discarded): the composer accepted the manifest and preserved fulla's
+  endpoint (dryrun-compose.txt).
+- Command: mesh-root compose-request --installed ~/m24-artifacts/snapshot-19.bin --existing ×8 (the epoch-18
+  aliases) --new fulla --artifacts ~/m24-artifacts --relay fsn1 --grants grants-seq2.json --installed-grants
+  ~/m24-artifacts/grant-set-1.bin --out request-20.json. t0 = 2026-08-29T23:19:23Z (t0-20.txt; the compose
+  command's timestamp).
+- Composer output (compose-20.txt): version 5, installed_epoch 19, 8 existing / 1 new — fulla:
+  endpoint_id=74f0eaf5… (existing — preserved) == fulla's mesh_started line; capability_pubkey=4795435b…
+  (generated) → copied to fulla <state_dir>/mesh/capability.key (0600) at 23:19 before AirDrop; grants: replace —
+  4 records, installed_seq floor 1, 0 in-place narrowings, 1 installed id not carried forward; fresh
+  ceremony_id 85adfff1-3b3c-4449-9cfe-0a202d80ceab. request-20.json sha256 1f3e2a58… (artifact-hashes-20.txt).
+- Errata / refusals encountered: none.
+
+## §4 Phone: approve + sign
+- AirDrop request-20.json → phone. Import rendered (M2.4-e20-phone-approval-{1..4}.png, reviewed by the driver
+  against the EXPECT/ABORT list BEFORE the operator signed): Baseline: epoch 19, 8 members — will sign epoch 20;
+  New machine — keys match no current member: Will enroll as …9da529b81d41 · india-queen-paris-summer, endpoint
+  74f0eaf5…, petname fulla; 8 unchanged; Grant set: seq 1 → 2; No declared refresh cadence; Complete for: the
+  whole fleet (every seat); No longer authorized — revoked by this ceremony (1): offload-hosted-fallback-mac-dev
+  (the 30-day seq-1 record); Newly authorized (4): offload-hosted-fallback-mac-dev-2 (60 d, LONG-LIVED — over
+  half the inference-egress ceiling (90 days) — expected; subject 656beaca… with no NEW-user badge; ANY request
+  class), ssh-frigg-from-mac-dev (seat frigg …0258acbb48f4 · venus-white-robin-seven; subject 423fc371… NEW user
+  identifier — expected first appearance; Unbounded; dialer mac-dev …028ea98c47c9 · jersey-stairway-georgia-
+  oregon; target service ssh), ssh-mac-dev-from-odin-dev (seat mac-dev; dialer odin-dev …357baef8e1da ·
+  georgia-high-cola-sweet), ssh-odin-dev-from-mac-dev (seat odin-dev; subject 6cf85aeb… NEW user identifier —
+  expected). No CHANGED rows; no revoke-everything toggle; approve button "Approve & sign epoch 20 · grant set
+  seq 2 — 4 added, 1 REVOKED".
+- Restore/loss-path gate: did not fire (the epoch-19 save wrote the witness).
+- Face ID sign → exported snapshot-20.bin + grant-set-2.bin (+ root-pub.sec1, byte-identical to the seat's) →
+  AirDrop back to ~/Downloads. issued_at_unix 1788045908 (2026-08-29T23:25:08Z). No keychain retry.
+
+## §5 Offline verify (before ANY install)
+- verify_snapshot snapshot-20.bin <seat root-pub> production: verified true, epoch 20, member_count 9
+  (M2.4-e20-verify-snapshot-20.txt).
+- verify_grant_set grant-set-2.bin <seat root-pub> 47a22b92…: verified true, seq 2, scope_device_uuid null
+  (fleet-wide), record_count 4, dropped_unverifiable 0, dropped_duplicate_ids [], refresh_interval_secs null,
+  windows 5,184,000 s ×4, use_count 500 only on the egress record; ids == the manifest
+  (M2.4-e20-verify-set-2.json). As at epoch 19 the tool echoes record headers, not binding dimensions —
+  bindings confirmed on the approval surface and the Grants pane read-back.
+- dump_members join (dump-epoch19.json × M2.4-e20-dump-epoch20.json on endpoint_id): 8 carried members with
+  identical endpoint_id AND capability_pubkey; exactly one new member — fulla, device_uuid
+  9b412944-0cff-47cc-a1d8-9da529b81d41 (suffix matches the phone's display), endpoint 74f0eaf5…,
+  capability_pubkey 4795435b… == the composer's fulla.capability.pub; revoked_device_uuids [];
+  format_version 3 (members-join-20.json).
+- sha256: snapshot-20.bin 997f32d4… · grant-set-2.bin cab68b4b… (artifact-hashes-20.txt). Both archived to
+  ~/m24-artifacts/; aliases-epoch20.sh = the epoch-18 eight + FULLA.
+
+## §6 Per-seat install + read-back (atomic cp-beside + mv; snapshot first, then the set; NO restarts except fulla's)
+- mac-dev (compose host; t_end): files dropped 23:26:38Z. Rows within one poll tick: grant.set_installed
+  seq=2 records_verified=4 dropped_unverifiable=0 revoked_grant_ids=[offload-hosted-fallback-mac-dev] source=file
+  @ 2026-08-29T23:26:40.570587Z (audit sequence 34340) ← t_end; mesh.snapshot_installed epoch=20 members=9
+  source=file @ 23:26:40.572Z. Harvested immediately (M2.4-e20-{set,snapshot}-installed-mac-dev.jsonl).
+- COORDINATOR PROPAGATION (the epoch-19 pattern, again): mac-dev's install re-fed the agora — fsn1
+  snapshot_installed source=publish epoch=20 members=9 @ 23:26:42.73Z; odin-dev and frigg RAM-installed epoch 20
+  source=coordinator @ 23:26:42.97Z / 23:26:42.98Z (+2.4 s), BEFORE their file drops; fulla — now a member —
+  received epoch 20 by push @ 23:27:15.4Z (+34.9 s), before its own drop.
+- odin-dev: files dropped 23:27:34Z (already at 20 in RAM; the snapshot drop was already-current);
+  grant_set_installed seq=2 records=4 revoked=1 seat=c41d6486… source=file @ 23:27:37.25Z (+56.7 s after
+  t_end). Harvested.
+- frigg: files dropped 23:27:54Z; grant_set_installed seq=2 … revoked=1 seat=6060a0f4… @ 23:27:56.38Z (+75.8 s).
+  Harvested.
+- fsn1 (agora): boot-file refresh only — scp + install -o proxenos -g proxenos -m 0600 + systemctl RELOAD @
+  23:28:18Z: "SIGHUP: boot snapshot already current epoch=20" (RAM already at 20 from the re-feed; the boot file
+  now durably matches) + "epoch floors cleared forgotten=1". No grant set on fsn1, by design (fsn1-reload.log).
+- fulla (the deviation recorded in the runsheet, correction 13): snapshot-20.bin dropped 23:29:12Z (already-current
+  — installed by push at 23:27:15Z, which bound its endpoint id); then grant-set-1.bin (the fleet's real seq-1
+  artifact, so the seq-2 diff on this seat names the same revocation every other seat recorded) @ 23:29:21Z →
+  grant_set_installed seq=1 records=1 revoked=0 seat=9b412944… @ 23:29:25.33Z (no grant.set_aging advisory
+  observed); then grant-set-2.bin @ 23:29:30Z → seq=2 records=4 revoked=1 @ 23:29:35.33Z (+174.8 s after t_end).
+  Harvested (the set file holds seq [1, 2]); THEN launchctl kickstart -k @ 23:30:16Z so capability.key is read:
+  "capability key loaded capability_pub=4795435b… key_binding_words=lima-eleven-east-yellow-river-india-four",
+  snapshot_installed epoch=20 members=9 source=file, mesh_started policy=Production epoch=20 members=9
+  endpoint_id=74f0eaf5…, and the expected post-harvest boot row grant_set_installed seq=2 revoked=0. fulla's own
+  tag 98 after: installed_epoch 20, 9 members, device_uuid 9b412944…, mac-dev up (direct), odin-dev + frigg up
+  (path relay at first read — a fresh connection; not an E20 criterion), relay fsn1 gated=false tier_expiry
+  2026-09-05T23:30:18Z, coordinator connected (M2.4-e20-tag98-after-fulla.json).
+- Stopped seats, files dropped 23:30:47Z, hashes equal (stopped-seats-drops.txt; read-back deferred to next start):
+  mac ~/m24-fleet/mac/state/mesh/ · odin ~/m24/state/mesh/ · mjolnir C:\Users\dustin\m74\state\mesh\.
+- tag 98 after on the compose host (M2.4-e20-tag98-after-mac-dev.json): installed_epoch 20, 9 members, every
+  not_after 2026-09-28T23:25:08Z (30 d from signing — the validity refresh; the epoch-19 value was
+  2026-09-17T23:49:32Z); exactly one uuid absent from the before read = 9b412944… (fulla); peers odin-dev,
+  frigg, fulla all presence up, path direct from mac-dev.
+- Grants pane read-back (tag 99, the control-plane app rebuilt at d2c3fd9 on the compose host; read at
+  ~23:39Z, "14m before this read" of the 23:25:08Z signing; M2.4-e20-grants-pane-seq2.png): Installed set —
+  Sequence 2, Effective limit 90d ("the signer declared no cadence, so this is entirely this machine's setting"),
+  Refresh cadence none declared, Scope fleet-wide, Format version 1. Records (4, signed order): the egress
+  re-carry (inference-egress, this seat, this owner, in window ends in 59d, limit 500, decoded), ssh-frigg-from-
+  mac-dev (another seat 6060a0f4, another owner 423fc371, uncounted), ssh-mac-dev-from-odin-dev (this seat, this
+  owner, uncounted), ssh-odin-dev-from-mac-dev (another seat c41d6486, another owner 6cf85aeb, uncounted).
+  Decoded binding constraints render every dimension: the egress card anthropic / api.anthropic.com /
+  claude-haiku-4-5, request classes "any — resolved against this machine's live model class table at request
+  time"; each ssh-admission card "Machines that may connect in" = the dialer uuid(s) as composed
+  (47a22b92-… for the two mac-dev-dialed records, c41d6486-… for the odin-dev-dialed one) and "Services they
+  may reach: ssh"; the spent-count deferral copy ("How many have been spent is not available to this read").
+  PANE ERRATUM (new): the Records table truncates grant ids to 8 characters ("offload-", "ssh-frig", "ssh-mac-",
+  "ssh-odin") — ambiguous once several ids share a prefix; the binding cards repeat the truncation. The
+  "No enforcement point is wired" erratum recorded at epoch 19 is no longer visible in this read.
+
+## §7 Durability + phone backup
+- Every proxd seat dir (4 live + 3 stopped) holds both artifacts; the archive holds both + the verify JSON +
+  hashes; fsn1's boot file at epoch 20.
+- Phone backup (the iOS device backup) taken AFTER fleet convergence, at epoch 20 / grant seq 2 — operator-confirmed 2026-08-29T23:54:47Z.
+
+## M8 metric — the compose → install wall clock (recorded, never gated)
+- ONE clock, ONE machine (mac-dev is the compose host and a seat): t0 2026-08-29T23:19:23Z (compose) → t_end
+  2026-08-29T23:26:40.57Z (mac-dev's own grant.set_installed seq=2 row) = 7 min 17.6 s ≈ 7.3 min — a JOIN
+  ceremony, against the M1.1-d baseline of 17.3 min without a join (which also absorbed the restore-gate
+  reconciliation).
+- Included in the span (honest accounting): AirDrop both directions, the operator reading every approval row
+  on-device, the operator PAUSING before signing while the driver reviewed the four approval screenshots
+  (≈2 min), Face ID, export, the offline verify (§5, BEFORE any install), and the first seat's poll tick.
+- Other seats' spread, recorded separately (never mixed into the metric): odin-dev seq 2 +56.7 s, frigg +75.8 s,
+  fulla +174.8 s (its two-step drop) after t_end; snapshot RAM-convergence by coordinator push +2.4 s fleet-wide
+  (fulla +34.9 s); fsn1 +2.2 s.

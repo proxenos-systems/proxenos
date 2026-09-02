@@ -10,17 +10,30 @@
 //! `tests/cli_help.rs` precedent) — without this file that e2e would
 //! self-skip under the workspace gate.
 
+use std::path::Path;
 use std::process::Command;
 
 fn run(args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_proxenos-ssh"))
-        .args(args)
-        .output()
-        .expect("spawn proxenos-ssh");
+    output(Command::new(env!("CARGO_BIN_EXE_proxenos-ssh")).args(args))
+}
+
+fn output(command: &mut Command) -> (i32, String, String) {
+    let out = command.output().expect("spawn proxenos-ssh");
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn run_with_home(home: &Path, args: &[&str]) -> (i32, String, String) {
+    output(
+        Command::new(env!("CARGO_BIN_EXE_proxenos-ssh"))
+            .args(args)
+            // Both variables are set because ssh_dir deliberately supports
+            // Unix HOME and the Windows USERPROFILE fallback.
+            .env("HOME", home)
+            .env("USERPROFILE", home),
     )
 }
 
@@ -89,4 +102,51 @@ fn an_unreachable_daemon_is_loud_on_both_doors() {
         assert!(stderr.starts_with("proxenos-ssh: "), "{sub}: {stderr}");
         assert!(stderr.contains(&needle), "{sub}: {stderr}");
     }
+}
+
+#[test]
+fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("selfhost-state");
+    let state = state.to_str().unwrap();
+
+    let (code, _, stderr) = run_with_home(dir.path(), &["--state-dir", state, "enable"]);
+    assert_eq!(code, 0, "initial enable: {stderr}");
+    assert!(stderr.is_empty(), "initial enable: {stderr}");
+
+    // A forced rewrite that keeps the SAME flags is silent. A byte-identical
+    // include short-circuits before the comparison, so the include is made
+    // to differ (a moved binary is the real case: a bundle update) while
+    // its flags stay; the warning names a flag change and must not cry wolf
+    // (the `before == after` guard; a mutant that drops it survived the sweep).
+    let include = dir.path().join(".ssh/config.d/proxenos");
+    let mut hand_edited = std::fs::read_to_string(&include).unwrap();
+    hand_edited.push_str("# a local note the operator added\n");
+    std::fs::write(&include, hand_edited).unwrap();
+    let (code, _, stderr) = run_with_home(dir.path(), &["--state-dir", state, "enable", "--force"]);
+    assert_eq!(code, 0, "forced enable, same flags: {stderr}");
+    assert!(stderr.is_empty(), "forced enable, same flags: {stderr}");
+
+    let (code, _, stderr) = run_with_home(dir.path(), &["enable", "--force"]);
+    assert_eq!(code, 0, "forced enable: {stderr}");
+    assert!(
+        stderr.contains("regenerated with DIFFERENT daemon flags"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("--state-dir"), "{stderr}");
+    // The warning renders both flag strings with `{:?}`, which escapes a
+    // Windows path's backslashes; match the rendering, not the raw path.
+    let rendered = format!("{state:?}");
+    assert!(stderr.contains(rendered.trim_matches('"')), "{stderr}");
+
+    // The second classification: an include this build cannot read (a
+    // foreign file at that path) is replaced under a warning that says so,
+    // never treated as "no flags" and dropped in silence.
+    std::fs::write(dir.path().join(".ssh/config.d/proxenos"), "Host foreign\n").unwrap();
+    let (code, _, stderr) = run_with_home(dir.path(), &["enable", "--force"]);
+    assert_eq!(code, 0, "forced enable over a foreign include: {stderr}");
+    assert!(
+        stderr.contains("could not be read for the daemon flags"),
+        "{stderr}"
+    );
 }

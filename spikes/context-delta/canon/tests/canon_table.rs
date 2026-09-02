@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Deterministic table-driven cases for the canonical form's normalization
 //! rules (the proptest siblings live in `canon_proptest.rs` — both kinds per
 //! the house convention for non-trivial invariants).

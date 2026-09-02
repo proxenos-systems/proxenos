@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! The committed domain-separation vectors — the cross-implementation
 //! conformance contract (the `proxenos-mesh-cert` vectors precedent). The
 //! wire inputs are defined HERE; `tests/vectors/vectors.json` commits the

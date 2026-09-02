@@ -64,7 +64,7 @@ Assigned:
 |---|---|---|---|
 | Α (alpha) | 1st — single-machine platform | **Argos** (Ἄργος) | retro-mapped; `v1.0/` labels stand |
 | Β (beta) | 2nd — mesh | **Byzantion** (Βυζάντιον) | phases 1–10 closed (`0.22.0`) |
-| Γ (gamma) | 3rd — the factor-grant plane + fleet SSH | **Gortyn** (Γόρτυς — the Gortyn Law Code) | ACTIVE — track opened 2026-08-08, `gortyn/phase-1` open |
+| Γ (gamma) | 3rd — the factor-grant plane + fleet SSH | **Gortyn** (Γόρτυς — the Gortyn Law Code) | ACTIVE — track opened 2026-08-08; phases 1–2 closed (`0.24.0` / `0.25.0`), `gortyn/phase-3` open |
 
 Sketch — the remaining 21 letters (non-binding). Ordering is by the **Greek**
 initial; note that Η/Υ/Ῥ names transliterate into Latin script with a leading

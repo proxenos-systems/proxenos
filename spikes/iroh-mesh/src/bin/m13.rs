@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! m13 — the byzantion/1.3 recorded live run: **daemon-side teardown on the
 //! graduated code, with clean attribution**.
 //!

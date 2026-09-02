@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! The `MeshTransport` seam (built in the spike, exercised on both sides) with
 //! `IrohTransport` behind it. The reversibility proof is the composition: a
 //! `MeshStream` is exactly `wire::AsyncReadWriteUnpin`, so `FramedConn::from_stream`

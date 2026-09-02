@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! replay — the scripted-conversation driver + fault injector (milestones
 //! 3–4; `analyze` is the corpus-analysis half of the PRD's replay bin).
 //!

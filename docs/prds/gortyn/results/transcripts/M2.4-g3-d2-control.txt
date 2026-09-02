@@ -1,0 +1,34 @@
+# gortyn/2.4 S4 T0 - D2 pf negative control (com.apple/g3 anchor bite proof), 2026-08-31T20:24:00Z
+# rule: block drop out quick proto udp from any to 1.1.1.1 port 53 ; dig must time out under it, answer after flush
+No ALTQ support in kernel
+== load anchor ==
+pfctl: Use of -f option, could result in flushing of rules
+present in the main ruleset added by the system at startup.
+See /etc/pf.conf for further details.
+
+No ALTQ support in kernel
+ALTQ related functions disabled
+No ALTQ support in kernel
+ALTQ related functions disabled
+pf enabled
+== anchor rules ==
+No ALTQ support in kernel
+ALTQ related functions disabled
+block drop out quick inet proto udp from any to 1.1.1.1 port = 53
+== dig under block (MUST time out) ==
+; <<>> DiG 9.10.6 <<>> @1.1.1.1 +time=1 +tries=1 example.com
+; (1 server found)
+;; global options: +cmd
+;; connection timed out; no servers could be reached
+dig_exit=0
+== flush ==
+No ALTQ support in kernel
+ALTQ related functions disabled
+rules cleared
+nat cleared
+dummynet cleared
+0 tables deleted.
+== dig after flush (MUST answer) ==
+104.20.23.154
+172.66.147.243
+dig_exit=0

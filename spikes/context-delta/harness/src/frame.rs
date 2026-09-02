@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! The spike ALPN's frame layer (milestone 3): 4-byte big-endian length +
 //! 1-byte tag + payload, one bi-stream per turn.
 //!

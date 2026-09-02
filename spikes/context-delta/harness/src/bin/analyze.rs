@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! M2 offline corpus analysis (the analysis half of the PRD's replay bin —
 //! the driver/fault-injector half is milestones 3–4).
 //!

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! Verify a `SignedSnapshot` artifact OFFLINE against a pinned root — the
 //! strict-verifier view (v3-only; v1/v2 refuse loudly by name), the same
 //! edge every seat's install gate and the agora boot path run. The

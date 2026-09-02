@@ -2,8 +2,9 @@
 
 > **Status:** OPEN — track opened 2026-08-08. Phases 1–3 authored, vetted
 > against the tree, and landed (recast from the 2026-07-29 / 2026-08-06
-> drafts); none closed. `gortyn/phase-1` is the producer both SSH phases
-> consume; phases 2 and 3 are parallel-capable once the phase-1 spike holds.
+> drafts); phases 1–2 CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on
+> 2026-09-01), phase 3 open. `gortyn/phase-1` is the producer both SSH phases
+> consume; phase 2 consumed it on the real fleet; phase 3 is next.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
 > to ten) — phase-3 is NOT the generation close. Stated intent: gortyn stays
@@ -61,7 +62,7 @@ or in parallel.
 
 ## Phase plan
 
-### gortyn/phase-1 — Capability grant model — **OPEN** ([PRD](phase-1-capability-grant-model.md))
+### gortyn/phase-1 — Capability grant model — **CLOSED (`0.24.0`)** ([PRD](phase-1-capability-grant-model.md))
 
 The one grant grammar every enforcement point checks: factor-signed grant
 records as the next parallel `LABEL||payload` artifact family, distributed as
@@ -86,7 +87,7 @@ immediately before the golden vectors are cut. The resulting independent
 [A3 cut review](phase-1-a3-cut-review.md) records the exhaustive polarity audit,
 splice evidence and freeze findings.
 
-### gortyn/phase-2 — SSH stream bridge over mesh — **OPEN** ([PRD](phase-2-ssh-stream-bridge.md))
+### gortyn/phase-2 — SSH stream bridge over mesh — **CLOSED (`0.25.0`)** ([PRD](phase-2-ssh-stream-bridge.md))
 
 `ProxyCommand` dial-and-splice over a fresh bidi stream on `proxenos/ssh/1`
 to a loopback-only stock sshd on the target seat. proxd never terminates SSH;

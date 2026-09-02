@@ -1,0 +1,38 @@
+2026-09-01T19:53:50Z
+## deadman
+WROTE /usr/local/sbin/proxenos-loopback-sshd
+Running timer as unit: proxenos-loopback-deadman.timer
+Will run service as unit: proxenos-loopback-deadman.service
+WROTE /etc/systemd/system/proxenos-loopback-deadman-boot.service
+Created symlink '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot.service' → '/etc/systemd/system/proxenos-loopback-deadman-boot.service'.
+DEAD-MAN armed: revert in 15 min unless verified, and again at boot.
+Both paths execute /usr/local/sbin/proxenos-loopback-sshd (installed above); `cancel` removes it.
+rc=0
+## arm
+WROTE /etc/ssh/sshd_config.d/.loopback-state
+WROTE /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+ARMED (service owns the bind); now run: verify
+rc=0
+## ss
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+## verify
+on-node class: loopback
+WROTE /etc/ssh/sshd_config.d/.loopback-verified
+Failed to reset failed state of unit proxenos-loopback-deadman.service: Unit proxenos-loopback-deadman.service not loaded.
+Removed '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot.service'.
+REMOVED /etc/systemd/system/proxenos-loopback-deadman-boot.service
+REMOVED /usr/local/sbin/proxenos-loopback-sshd
+dead-man cancelled
+VERIFIED loopback-only; the dead-man is cancelled.
+The GATE is off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback
+rc=0
+## status
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      present
+socket drop-in: absent
+verified:     yes
+boot dead-man: absent
+on-node class: loopback
+2026-09-01T19:53:56Z
+F3_DONE

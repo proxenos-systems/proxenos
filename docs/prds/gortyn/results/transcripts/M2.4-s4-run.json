@@ -1,0 +1,64 @@
+{
+  "leg": "s4-tethered",
+  "started": "2026-08-31T20:24:00Z",
+  "ended": "2026-08-31T21:06:54Z",
+  "tools": {
+    "head": "e02e0a54560f768ecf6c9934ce644ac1184967a6",
+    "tree_clean": true,
+    "dirty": []
+  },
+  "seats": {
+    "thor": {
+      "os": "macos",
+      "probed": "local",
+      "kernel": "Darwin 25.6.0",
+      "ssh": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+      "proxd_current": "/Users/dustin/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "v26.7.0"
+    },
+    "odin": {
+      "os": "linux",
+      "probed": "ssh",
+      "kernel": "Linux 7.1.7-200.fc44.x86_64",
+      "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026",
+      "proxd_current": "/home/dustin/.proxenos/selfhost/bin/proxd-d2c3fd9",
+      "node": "v22.23.2"
+    }
+  },
+  "evidence_files": [
+    "M2.4-g1-cgnat-g1.json",
+    "M2.4-g1-cgnat-served-mac-dev.jsonl",
+    "M2.4-g1-cgnat-vscode.txt",
+    "M2.4-g3-a-context.json",
+    "M2.4-g3-a-phases.jsonl",
+    "M2.4-g3-a-rows.jsonl",
+    "M2.4-g3-a-samples.jsonl",
+    "M2.4-g3-a.json",
+    "M2.4-g3-b-context.json",
+    "M2.4-g3-b-phases.jsonl",
+    "M2.4-g3-b-rows.jsonl",
+    "M2.4-g3-b-samples.jsonl",
+    "M2.4-g3-b.json",
+    "M2.4-g3-d2-control.txt",
+    "M2.4-g5-relay-odin-g5-log-lines.txt",
+    "M2.4-g5-relay-odin-g5-rows.jsonl",
+    "M2.4-g5-relay-odin-g5.json",
+    "M2.4-g5-relay-thor-g5-log-lines.txt",
+    "M2.4-g5-relay-thor-g5-rows.jsonl",
+    "M2.4-g5-relay-thor-g5.json",
+    "M2.4-g6-relay-g6-rows.jsonl",
+    "M2.4-g6-relay-g6-rtt-phases.jsonl",
+    "M2.4-g6-relay-g6-rtt-samples.jsonl",
+    "M2.4-g6-relay-g6.json"
+  ],
+  "notes": [
+    "T5 (G6 relay) target harvest rode a ControlPersist ssh alias (odin-harvest, ControlMaster auto + ControlPersist 15m): both harvest execs mux over ONE session whose served row lands after the exactly-2 join window; consequence: no --restart-cmd, so the g6 relay control dial records warm (cold-relay is the T4 G5 number); validated by a direct-path dry-run pre-window",
+    "tether: iPhone 17 Pro, T-Mobile, USB (en9); WireGuard (Heimdall) auto-connected via on-demand at the first Wi-Fi drop and its network service was disabled for the whole window (re-enabled at T6); tunnel absence verified per measured run",
+    "relay geography: every relay number rides fsn1 (Hetzner Falkenstein, eu-fsn1) dialed from a US fleet; the steady-state relay column (G6 relay RTT p50 304 ms, G5 relay warm p50 ~350 ms) is geography-dominated and US relays are planned before a wider preview; G3-b mechanism stall is NOT (transit ~0.33 s of 15.6 s)",
+    "FINDING G3.flip_stall_mechanism_b: max_inter_echo_gap 15631 ms / first_echo_after_flip 15591 ms - over the [target 5 s] bracket 3x (mechanism A: 1485 ms); zero echoes lost, survived true, migration proven by the served row path_kind mixed; bracket ruling is the 2.4 close",
+    "FINDING G1 CGNAT: all 8 odin->mac-dev sessions rode the relay (path_kinds {relay:8}) - no hole-punch through the T-Mobile CGNAT; the matrix itself all_passed with zero skips",
+    "declared G6 cost profile: 200 sessions/mo x fixed (6304 B) + 400k keystrokes/mo x marginal (97.7 B) = 40.3 MB/mo relay-carried, ~0.0002% of the fsn1 20 TB allowance (ADR 0028); assemble-m24-record.mjs computes the normative figure at close",
+    "relay cohorts used PLAIN restarts (launchctl kickstart / systemctl --user restart proxenos-dogfood) - the S3 direct-wait wrappers deliberately NOT used; the pf block (com.apple/g3, v4+v6) was the path control, D2 negative control passed pre-window",
+    "odin rpm-ostree deployment (20260831, 333 upgrades) left STAGED through the window by decision - no reboot occurred; any console recovery would pick the 8/11 image or cancel first"
+  ]
+}

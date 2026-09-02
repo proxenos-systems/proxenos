@@ -148,7 +148,7 @@ Linux/macOS seats to loopback-only (P2-16) and re-runs this with
 tools/fleet/scan-ssh-exposure.sh                    # the table, from FLEET_SEATS
 tools/fleet/scan-ssh-exposure.sh --json             # the same, machine-readable
 tools/fleet/scan-ssh-exposure.sh --port 2222        # a non-default sshd port
-tools/fleet/scan-ssh-exposure.sh --expect-loopback  # 2.4 gate mode (exit 1 on any exposure)
+tools/fleet/scan-ssh-exposure.sh --expect-loopback  # 2.4 gate mode (exit 1 on any non-Windows exposure)
 tools/fleet/scan-ssh-exposure.sh --self-test        # hermetic; touches no fleet box
 ```
 
@@ -158,12 +158,14 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
 
 - **Two legs.** *External:* the seat's ssh target is resolved through
   `ssh -G` first — it may carry `user@`, and it is usually a `~/.ssh/config`
-  alias that DNS cannot resolve at all — then python3 `create_connection` to
+  alias that DNS cannot resolve at all — then python3 connects to
   every resolved address, **v4 AND v6** (the M1.4 IPv6-escape lesson: a
   v4-only probe misses a v6 listener entirely). In `--expect-loopback` mode an
   **inconclusive** leg (`unresolved`/`error`) fails the gate: "could not tell"
   must never read as "not exposed". Only a refused connection classifies
   `closed`; timeouts, routing failures, and permission errors classify `error`.
+  A malformed probe result also becomes `error`, and `absent` for both
+  families fails the gate because no address family was actually tested.
   `nmap -Pn` enriches into the staging dir
   when installed, and is never required (odin has no nmap). *On-node:*
   over `ssh`, Linux `ss -ltnH 'sport = :<port>'` / macOS `netstat -an -p tcp`
@@ -177,7 +179,9 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
 - **A seat marked `local`** (the operator's own box) runs the on-node leg
   **in place** — no ssh to self, so a Mac with Remote Login off still
   classifies, and an empty table there is a definite `none`. The external
-  leg still probes the seat's address like any other.
+  leg still probes the seat's address like any other. The local short
+  hostname must match the declared seat name before that table is trusted,
+  just as a remote session must name the seat it claims to represent.
 - **A seat marked `via=<ssh-target>`** (gortyn/2.4 P2-16) keeps its LAN
   target for the external leg — that is the `:22` the flip must close —
   and rides the `via` target (a mesh alias, `Host odin-dev` /
@@ -195,10 +199,11 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   the output (`n/a-windows`). `Get-NetTCPConnection -LocalPort 22 -State
   Listen` over [`win-pwsh`](#win-pwsh--run-powershell-on-a-windows-fleet-box-mjolnir)
   is the on-node equivalent when someone wants it; 2.3 does not drive it.
-- **An empty on-node result over ssh is reported as
-  `no-listener-or-unreachable`**, not guessed at — the external leg is what
-  disambiguates the two. A failed local, remote, or canned on-node command is
-  `error`, never `none`; it therefore fails `--expect-loopback`.
+- **An empty result from a successful, hostname-bound on-node session is
+  `none`.** An SSH or in-place command failure is `error`, never `none`; it
+  therefore fails `--expect-loopback`. The canned command seam is private to
+  recursive `--self-test` children and cannot replace a collection's on-node
+  observation.
 - **No `fleet-lock.sh` wrap**, deliberately: the on-node leg is a single `ss` /
   `netstat`, and this README's own rule is *never wrap light commands*. Queueing
   a two-second scan behind a 40-minute gate would be worse than the contention
@@ -210,16 +215,19 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   where the box has a routable address — that a wildcard bind answers
   off-loopback while a loopback bind does not), the `local` seat
   classifying those same real listeners in place (wildcard, loopback, a
-  closed port as `none`, and a FAILING in-place `ss`/`netstat` — shadowed on
-  `PATH` by a stub — as `error`), the seat driver end to end with a canned
+  closed port as `none`, a wrong local hostname failing the gate, and a
+  FAILING in-place `ss`/`netstat` — shadowed on `PATH` by a stub — as
+  `error`), the seat driver end to end with a self-test-only canned
   on-node command (a failing canned command as `error`, a positive AND a
   negative `--expect-loopback` control, an inconclusive probe failing the
-  gate, a `<uuid>.mesh` target without `via=` failing it), the `via=` marker
+  gate, malformed/addressless external results failing it, a
+  `<uuid>.mesh` target without `via=` failing it), the `via=` marker
   (a fake `ssh` on `PATH` records that the on-node leg dialed the via target
   while the external leg probed the LAN target and the gate passed; the via
   target absent from the report; an unreachable via target failing the
   gate), the `--fleet-env` seam (a comment-only seat file refused, a
-  one-seat file read), and input validation (`--port` outside 1..65535 or
+  one-seat file read), the canned seam refused outside its parent self-test,
+  and input validation (`--port` outside 1..65535 or
   non-numeric refused; a seat name outside `[A-Za-z0-9._-]` refused — the
   port reaches a remote shell and the name reaches the report; `local` with
   `via=`, an empty or shell-active via value, and an unknown marker

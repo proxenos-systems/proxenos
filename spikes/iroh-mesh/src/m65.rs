@@ -249,6 +249,13 @@ pub fn fold_offline(obs: &[PeerObs]) -> OfflineFold {
 /// the SEAT'S OWN capability key, so the app can render the seat-side words
 /// for the rotation-approval comparison). Still nothing about the fetcher:
 /// tag 98 is a local read and the field describes the answering seat itself.
+///
+/// Re-pinned at the gortyn/2.4 close: `QueryMeshStatusResponse` gained
+/// `bound_addrs` at 90b58b1 (gortyn/2.2 C5 — the transport's bound sockets,
+/// so the loopback-exposure scan can read where THIS seat listens). Again a
+/// local read describing the answering seat; nothing about the fetcher. The
+/// drift test had been red since that commit: the spike is outside the main
+/// gate, and nothing built it until this close.
 pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>> {
     BTreeMap::from([
         (
@@ -263,6 +270,7 @@ pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>
                 "peers",
                 "coordinator",
                 "local_capability_pubkey",
+                "bound_addrs",
             ],
         ),
         (

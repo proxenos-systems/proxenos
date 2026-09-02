@@ -77,10 +77,29 @@ export function positiveInteger(value, minimum, name) {
 
 /** RFC 3339 with the `Z` suffix — the audit chain's own timestamp shape. */
 export function assertIso(value, name) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)) {
+  const match = typeof value === "string"
+    ? /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?Z$/.exec(value)
+    : null;
+  if (match == null) {
     throw new Error(`${name} must be an RFC 3339 UTC timestamp ending in Z (got ${JSON.stringify(value)})`);
   }
-  if (Number.isNaN(Date.parse(value))) throw new Error(`${name} is not a real timestamp: ${value}`);
+  const millis = Date.parse(value);
+  if (Number.isNaN(millis)) throw new Error(`${name} is not a real timestamp: ${value}`);
+  const parsed = new Date(millis);
+  const parsedComponents = [
+    parsed.getUTCFullYear(),
+    parsed.getUTCMonth() + 1,
+    parsed.getUTCDate(),
+    parsed.getUTCHours(),
+    parsed.getUTCMinutes(),
+    parsed.getUTCSeconds(),
+  ];
+  // V8 normalizes some impossible calendar text (February 31 and hour 24)
+  // instead of rejecting it. Compare only calendar components so valid RFC
+  // 3339 fractional precision beyond JavaScript's milliseconds stays intact.
+  if (parsedComponents.some((component, i) => component !== Number(match[i + 1]))) {
+    throw new Error(`${name} is not a real timestamp: ${value}`);
+  }
   return value;
 }
 
@@ -100,8 +119,16 @@ export const r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
 
 /**
  * A finished `argv[0] argv[1..]` run: `{status, stdout, stderr}`; a spawn
- * failure (binary missing) throws. Callers decide what a nonzero status
- * means — for a probe it is a refusal, for `ssh … true` it is the sample.
+ * failure (binary missing, a timeout) throws. Callers decide what a nonzero
+ * status means — for a probe it is a refusal, for `ssh … true` it is the
+ * sample.
+ *
+ * A child that exits while its stdin is still being written surfaces as
+ * EPIPE with the exit status and both output pipes intact: that is the
+ * child's own outcome, not a spawn failure, and it is returned. An OpenSSH
+ * refusal against a 1 MiB `input` is exactly this shape, and throwing it
+ * away as `spawnSync ssh EPIPE` lost the refusal's stderr and the whole
+ * client matrix with it (M2.4 finding 6).
  */
 export function runArgv(argv, { timeoutMs = 120_000, env, cwd, input, encoding = "utf8" } = {}) {
   const r = spawnSync(argv[0], argv.slice(1), {
@@ -112,7 +139,8 @@ export function runArgv(argv, { timeoutMs = 120_000, env, cwd, input, encoding =
     input,
     maxBuffer: 64 * 1024 * 1024,
   });
-  if (r.error != null) throw new Error(`${argv[0]}: ${r.error.message}`);
+  const diedMidWrite = r.error?.code === "EPIPE" && (r.status != null || r.signal != null);
+  if (r.error != null && !diedMidWrite) throw new Error(`${argv[0]}: ${r.error.message}`);
   const empty = encoding === "buffer" ? Buffer.alloc(0) : "";
   return { status: r.status, signal: r.signal, stdout: r.stdout ?? empty, stderr: r.stderr ?? empty };
 }
@@ -135,11 +163,25 @@ export function shellWord(value, name) {
 }
 
 /**
+ * Strip CSI escape sequences (`ESC [ … <letter>`). proxd's
+ * `tracing_subscriber::fmt()` sinks are coloured whether or not the sink
+ * is a tty: a field renders as `ESC[3m<key>ESC[0mESC[2m=ESC[0m<value>`,
+ * so an unstripped line has no `key=` for the field regex to find. The S3
+ * and S4 sessions stripped through `--log-cmd` wrappers; the parser now
+ * strips itself (M2.4 finding 7 — the daemon-side fix is a follow-up).
+ */
+export function stripAnsi(s) {
+  return s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+}
+
+/**
  * The `key=value` fields of a tracing line. `%`-formatted fields print
  * bare (`path_kind=direct`), str fields print Debug-quoted
  * (`dial_kind="cold"`); both forms are accepted and the quotes stripped.
+ * ANSI paint is stripped first (see `stripAnsi`).
  */
 export function parseTracingFields(line) {
+  line = stripAnsi(line);
   const fields = {};
   const re = /([A-Za-z_][A-Za-z0-9_]*)=("(?:[^"\\]|\\.)*"|\S+)/g;
   let m;
@@ -205,7 +247,8 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Wait until this seat's tag-98 read says the mesh is up, a snapshot is
- * installed, and `peer` is `up`; returns the settle time in ms.
+ * installed, and `peer` is `up` on `expectPath`; returns the settle time in
+ * ms.
  *
  * `presence` on tag 98 is `up | degraded | gone` (proto/ipc.proto, an
  * append-only vocabulary) — never `connected`, which is a field of
@@ -214,14 +257,27 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * a path in trouble; the wait keeps going and the timeout names the word it
  * last saw, so a stuck fleet reads as itself and not as a slow settle.
  *
+ * Presence alone is not ready. After a restart the mesh re-establishes
+ * through the relay and upgrades to direct some 11–15 s later (the S3
+ * fleet sessions), so a direct cohort that dialed on `up` alone measured a
+ * relay path and refused the join at the row check. `expectPath` is the
+ * cohort's `--expect-path` and is REQUIRED — a caller that forgets it goes
+ * red on its own happy path rather than silently settling on presence.
+ * Tag 98's `path_kind` is `direct | relay | mixed | unknown` or null when
+ * never sampled; only an exact match is ready.
+ *
  * Both real-pair collectors restart the dialer's proxd and must agree on what
  * "ready" means — g5 required an installed epoch and g6 did not, so the same
  * fleet could settle under one and not the other and the committed evidence
  * would carry two definitions of a ready fleet.
  */
-export async function settleOnTag98({ testClient, stateDir, peer, timeoutS }) {
+export async function settleOnTag98({ testClient, stateDir, peer, timeoutS, expectPath }) {
+  if (!["direct", "relay"].includes(expectPath)) {
+    throw new Error(`settleOnTag98: expectPath must be direct|relay (got ${JSON.stringify(expectPath)})`);
+  }
   const t0 = performance.now();
   let seen = "absent";
+  let seenPath = "absent";
   for (;;) {
     let status = null;
     const r = runArgv([testClient, "--state-dir", stateDir, "fleet", "status"], { timeoutMs: 15_000 });
@@ -234,15 +290,19 @@ export async function settleOnTag98({ testClient, stateDir, peer, timeoutS }) {
     }
     const match = (status?.peers ?? []).find((p) => p.device_uuid === peer);
     seen = match == null ? "absent" : String(match.presence);
+    seenPath = match == null ? "absent" : String(match.path_kind ?? "unsampled");
     const ready =
       status != null &&
       status.enabled === true &&
       Number.isInteger(status.installed_epoch) &&
       status.installed_epoch > 0 &&
-      seen === "up";
+      seen === "up" &&
+      match.path_kind === expectPath;
     if (ready) return r3(performance.now() - t0);
     if (performance.now() - t0 > timeoutS * 1000) {
-      throw new Error(`the dialer did not settle within ${timeoutS} s of the restart (peer ${peer} last seen "${seen}" on tag 98; ready means "up")`);
+      throw new Error(
+        `the dialer did not settle within ${timeoutS} s of the restart (peer ${peer} last seen "${seen}" on tag 98 with path "${seenPath}"; ready means "up" on "${expectPath}")`,
+      );
     }
     await sleep(500);
   }

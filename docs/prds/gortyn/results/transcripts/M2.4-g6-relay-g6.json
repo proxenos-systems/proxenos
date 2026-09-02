@@ -1,0 +1,63 @@
+{
+  "leg": "g6-real-pair-relay",
+  "tag": "M2.4-g6-relay",
+  "gate": "G6, the real pair: RTT + the fixed/marginal byte model, both ends' rows",
+  "alias": "odin-dev",
+  "peer_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+  "own_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+  "expect_path": "relay",
+  "path_kind": "relay",
+  "served_path_kinds": [
+    "relay",
+    "relay"
+  ],
+  "relay": "managed",
+  "started": "2026-08-31T21:04:56.613Z",
+  "ended": "2026-08-31T21:06:06.066Z",
+  "restart_settle_ms": null,
+  "interval_ms": 100,
+  "keystrokes": 600,
+  "echoed": 600,
+  "echoes_lost": 0,
+  "rtt": {
+    "median_ms": 304.485,
+    "p95_ms": 551.761,
+    "max_ms": 3455.06,
+    "n": 600
+  },
+  "max_inter_echo_gap_ms": 345.078,
+  "control_dial_kind": "warm",
+  "dial_kind": "warm",
+  "control_clean": false,
+  "clean": false,
+  "served_clean": [
+    true,
+    true
+  ],
+  "zero_input_control_bytes_up": 2962,
+  "zero_input_control_bytes_down": 3342,
+  "sampled_session_bytes_up": 32630,
+  "sampled_session_bytes_down": 32282,
+  "marginal_bytes_per_keystroke_up": 49.447,
+  "marginal_bytes_per_keystroke_down": 48.233,
+  "stream_duration_ms": 60797,
+  "control_row_seq": 68069,
+  "sampled_row_seq": 68124,
+  "served_row_seqs": [
+    17717,
+    17719
+  ],
+  "probe_runtime": "node 26.7.0",
+  "raw_samples_file": "M2.4-g6-relay-g6-rtt-samples.jsonl",
+  "raw_phases_file": "M2.4-g6-relay-g6-rtt-phases.jsonl",
+  "raw_rows_file": "M2.4-g6-relay-g6-rows.jsonl",
+  "cost_model": {
+    "formula": "relay-carried SSH bytes per session ≈ zero-input control bytes up+down + keystrokes × (marginal_bytes_per_keystroke_up + marginal_bytes_per_keystroke_down); the per-seat monthly figure = sessions/month × fixed + keystrokes/month × marginal under a DECLARED usage profile, against the provider allowance (ADR 0028, H3c) — computed by assemble-m24-record.mjs, an extrapolation: no metering exists"
+  },
+  "notes": [
+    "the SERVED rows on the target are the path proof (their path_kind is read at the target's open and close); the dialed rows record the dialer's view",
+    "with --restart-cmd the control is the boot's cold dial (under the pf block: a cold RELAY dial, recorded here, not gated)",
+    "bytes are the door's own tallies at both ends (they must agree); the probe counts keystrokes only",
+    "no RTT is asserted — the asserts are survived, nothing lost, exactly two paired rows per end, the expected path on every row, sampled bytes not below control"
+  ]
+}

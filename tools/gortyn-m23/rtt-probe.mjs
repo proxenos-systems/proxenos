@@ -280,20 +280,29 @@ async function runProbe(o, interruption) {
   let firstEchoAfterFlip = null;
   let childExit = null;
   let stdinClosed = false;
+  let childExitedBeforeStdinClosed = false;
   const actionRuns = [];
 
   const closeStdin = () => {
     if (!stdinClosed) {
+      // Node can publish the process status before it dispatches our `exit`
+      // listener. Snapshot both status fields before declaring EOF so that
+      // an already-dead child cannot win that event-loop race and look like
+      // it exited in response to our close.
+      childExitedBeforeStdinClosed ||=
+        child.exitCode != null || child.signalCode != null;
       stdinClosed = true;
       child.stdin.end();
     }
   };
   const exited = new Promise((resolve) => {
     child.on("exit", (code, signal) => {
+      childExitedBeforeStdinClosed ||= !stdinClosed;
       childExit = { code, signal };
       resolve();
     });
     child.on("error", (e) => {
+      childExitedBeforeStdinClosed ||= !stdinClosed;
       childExit = { code: null, signal: null, error: String(e) };
       resolve();
     });
@@ -434,7 +443,9 @@ async function runProbe(o, interruption) {
   rows.sort((a, b) => a.i - b.i);
   if (o.out) writeFileSync(o.out, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
 
-  const aliveAtEnd = childExit == null || (stdinClosed && (childExit.code === 0 || childExit.signal === "SIGTERM"));
+  const aliveAtEnd =
+    !childExitedBeforeStdinClosed &&
+    (childExit == null || childExit.code === 0 || childExit.signal === "SIGTERM");
   const flipResult = actionRuns.find((run) => run.result.mark === "flip")?.result;
   const restoreResult = actionRuns.find((run) => run.result.mark === "restore")?.result;
   const flipSucceeded = o.flipCmd == null || flipResult?.code === 0;
@@ -563,6 +574,18 @@ async function selfTest() {
     samples: 8,
     graceMs: 200,
   });
+  // A command that cleanly exits after echoing one line did not survive an
+  // eight-sample session. Its clean status used to be mistaken for the
+  // expected EOF-driven exit because both were observed after stdin closed.
+  const earlyChildExit = await probe({
+    ...parseArgs(["--self-test"]),
+    cmd: "IFS= read -r line; printf '%s\\n' \"$line\"",
+    // 200 ms, not 50: the fixture needs the child to exit inside one
+    // interval, and a loaded box misses 50 ms (fail-closed, never open).
+    interval: 200,
+    samples: 8,
+    graceMs: 200,
+  });
   const flippedPath = `${process.env.TMPDIR || "/tmp"}/rtt-probe-flipped-${process.pid}`;
   const restoredPath = `${process.env.TMPDIR || "/tmp"}/rtt-probe-restored-${process.pid}`;
   const interruptedFlippedPath = `${process.env.TMPDIR || "/tmp"}/rtt-probe-interrupted-flipped-${process.pid}`;
@@ -679,6 +702,14 @@ async function selfTest() {
   }
   if (droppedEchoes.echoes_lost === 0 || droppedEchoes.survived) {
     failures.push("a path that dropped echoes was reported as survived");
+  }
+  if (
+    earlyChildExit.exit?.code !== 0 ||
+    earlyChildExit.keystrokes >= 8 ||
+    earlyChildExit.echoed !== earlyChildExit.keystrokes ||
+    earlyChildExit.survived
+  ) {
+    failures.push("a child that exited cleanly before stdin closed was reported as surviving the requested session");
   }
   if (!existsSync(flippedPath) || !existsSync(restoredPath)) {
     failures.push("a probe that ended before restore-at did not run the paired restoration");

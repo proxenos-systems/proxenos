@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
 //! The node's RAM stores (milestone 3): transcript entries keyed by chain
 //! head, and blob bytes keyed by content hash. Both LRU + TTL.
 //!
