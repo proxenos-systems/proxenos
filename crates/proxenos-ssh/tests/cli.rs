@@ -114,6 +114,19 @@ fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
     assert_eq!(code, 0, "initial enable: {stderr}");
     assert!(stderr.is_empty(), "initial enable: {stderr}");
 
+    // A forced rewrite that keeps the SAME flags is silent. A byte-identical
+    // include short-circuits before the comparison, so the include is made
+    // to differ (a moved binary is the real case: a bundle update) while
+    // its flags stay; the warning names a flag change and must not cry wolf
+    // (the `before == after` guard; a mutant that drops it survived the sweep).
+    let include = dir.path().join(".ssh/config.d/proxenos");
+    let mut hand_edited = std::fs::read_to_string(&include).unwrap();
+    hand_edited.push_str("# a local note the operator added\n");
+    std::fs::write(&include, hand_edited).unwrap();
+    let (code, _, stderr) = run_with_home(dir.path(), &["--state-dir", state, "enable", "--force"]);
+    assert_eq!(code, 0, "forced enable, same flags: {stderr}");
+    assert!(stderr.is_empty(), "forced enable, same flags: {stderr}");
+
     let (code, _, stderr) = run_with_home(dir.path(), &["enable", "--force"]);
     assert_eq!(code, 0, "forced enable: {stderr}");
     assert!(
