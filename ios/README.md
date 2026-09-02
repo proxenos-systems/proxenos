@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Proxenos Systems PBC -->
+
 # `ios/` — Proxenos Root (the phone-held root of trust) and its Rust FFI
 
 Three pieces, one build order:
