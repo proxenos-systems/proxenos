@@ -43,7 +43,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseOptions, readJson, requireOptions, stats } from "./common.mjs";
-import { CRITERIA_IDS, SIDECARS, deriveRecord, writeSyntheticFixture } from "./m24-evidence.mjs";
+import { CRITERIA_IDS, SIDECARS, deriveRecord, expectedScanText, writeSyntheticFixture } from "./m24-evidence.mjs";
 import { workTreePaths } from "../gortyn-m23/evidence-boundary.mjs";
 
 const NAME = "validate-m24-evidence";
@@ -261,6 +261,16 @@ function runSelfTest() {
       edit(fixture.cfg, `${tag}-g1.json`, mutate);
       return fixture;
     };
+    const g2Case = (mutate) => {
+      const fixture = build();
+      let scan;
+      edit(fixture.cfg, "M2.4-g2-scan-gate.json", (value) => {
+        mutate(value);
+        scan = value;
+      });
+      writeFileSync(join(fixture.cfg.transcripts, "M2.4-g2-scan-gate.txt"), expectedScanText(scan));
+      return fixture;
+    };
     const relayShapeCase = (mutate) => {
       const fixture = build();
       let retainedSeqs;
@@ -343,6 +353,23 @@ function runSelfTest() {
     const line = runValidation(clean.cfg);
     assert.match(line, /16 criteria \(16 evaluated, 0 deferred, 0 unmet: 0 proposed bracket\(s\) retained as findings, 0 hard; verdict PASS\)/);
     assert.match(line, /byte-equal to the committed record/);
+    checks++;
+
+    // G2 is the standing port-22 gate over a fixed fleet, not an arbitrary
+    // internally consistent scan. Rewrite both JSON and its rendered text so
+    // each refusal is driven by the fleet contract itself.
+    for (const [mutate, error] of [
+      [(scan) => { scan.seats.pop(); }, /exact standing six-seat roster/],
+      [(scan) => { scan.port = 2222; }, /specifically the SSH port-22 scan/],
+      [(scan) => { scan.seats.find((seat) => seat.name === "odin").name = "loki"; }, /exact standing six-seat roster and OS mapping/],
+      [(scan) => { scan.seats.find((seat) => seat.name === "odin").os = "macos"; }, /exact standing six-seat roster and OS mapping/],
+      [(scan) => { scan.seats.find((seat) => seat.name === "mjolnir").external_v4 = "banana"; }, /mjolnir external_v4 must be open\|closed\|absent\|unresolved\|error/],
+      [(scan) => { scan.seats.find((seat) => seat.name === "odin").on_node_class = "banana"; }, /odin on_node_class must be loopback\|wildcard\|lan\|none\|no-listener-or-unreachable\|error/],
+      [(scan) => { scan.seats.find((seat) => seat.name === "odin").on_node_class = "n\/a-windows"; }, /n\/a-windows belongs only to Windows/],
+      [(scan) => { scan.seats.find((seat) => seat.name === "mjolnir").on_node_class = "loopback"; }, /mjolnir is the Windows carve-out/],
+    ]) {
+      assert.throws(() => deriveOnly(g2Case(mutate).cfg), error);
+    }
     checks++;
 
     // G1 is exactly six ordered steps with closed evidence fields. These are

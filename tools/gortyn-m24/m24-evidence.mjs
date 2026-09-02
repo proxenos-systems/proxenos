@@ -461,20 +461,47 @@ function g1Sentence(tag, leg) {
 }
 
 // ---- G2: the fleet gate scan ----
+const G2_FLEET = {
+  thor: "macos",
+  odin: "linux",
+  frigg: "linux",
+  fulla: "macos",
+  mjolnir: "windows",
+  baldur: "windows",
+};
+const G2_EXTERNAL_STATES = new Set(["open", "closed", "absent", "unresolved", "error"]);
+const G2_ON_NODE_STATES = new Set(["loopback", "wildcard", "lan", "none", "no-listener-or-unreachable", "error"]);
+
 function deriveG2(ctx) {
   const scan = ctx.json("M2.4-g2-scan-gate.json");
   const text = ctx.text("M2.4-g2-scan-gate.txt");
   assert.equal(scan.probe, "ssh-exposure", "G2: probe");
+  assert.equal(scan.port, 22, "G2: the fleet gate is specifically the SSH port-22 scan");
   assert.equal(scan.mode, "gate", "G2: the committed scan must be a --expect-loopback GATE run, not a record run");
-  assert(Array.isArray(scan.seats) && scan.seats.length >= 1, "G2: no seats");
-  assert.equal(new Set(scan.seats.map((s) => s.name)).size, scan.seats.length, "G2: seat names are unique");
+  assert(Array.isArray(scan.seats), "G2: seats is not a list");
+  assert.equal(scan.seats.length, Object.keys(G2_FLEET).length, "G2: the exact standing six-seat roster");
+  assert.deepEqual(
+    Object.fromEntries(scan.seats.map(({ name, os }) => [name, os])),
+    G2_FLEET,
+    "G2: the exact standing six-seat roster and OS mapping",
+  );
   assert.equal(text, expectedScanText(scan), "G2: the class-only scan text matches its JSON");
   const findings = [];
   for (const s of scan.seats) {
+    for (const [family, state] of [["v4", s.external_v4], ["v6", s.external_v6]]) {
+      assert(
+        G2_EXTERNAL_STATES.has(state),
+        `G2: ${s.name} external_${family} must be open|closed|absent|unresolved|error`,
+      );
+    }
     if (s.os === "windows") {
       assert.equal(s.on_node_class, "n/a-windows", `G2: ${s.name} is the Windows carve-out`);
       continue;
     }
+    assert(
+      G2_ON_NODE_STATES.has(s.on_node_class),
+      `G2: ${s.name} on_node_class must be loopback|wildcard|lan|none|no-listener-or-unreachable|error; n/a-windows belongs only to Windows`,
+    );
     if (s.on_node_class !== "loopback") findings.push(`${s.name} classifies '${s.on_node_class}'`);
     for (const [family, state] of [["v4", s.external_v4], ["v6", s.external_v6]]) {
       if (state === "open") findings.push(`${s.name} answers externally (${family}=open)`);
@@ -1557,6 +1584,7 @@ export function writeSyntheticFixture(dir, writeFile) {
       { name: "frigg", os: "linux", external_v4: "closed", external_v6: "absent", on_node_class: "loopback" },
       { name: "fulla", os: "macos", external_v4: "closed", external_v6: "absent", on_node_class: "loopback" },
       { name: "mjolnir", os: "windows", external_v4: "open", external_v6: "absent", on_node_class: "n/a-windows" },
+      { name: "baldur", os: "windows", external_v4: "open", external_v6: "absent", on_node_class: "n/a-windows" },
     ],
   };
   json("M2.4-g2-scan-gate.json", scan);
