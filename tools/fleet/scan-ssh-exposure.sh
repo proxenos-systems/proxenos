@@ -127,7 +127,23 @@ signal_exit() {
   cleanup
   exit "$status"
 }
-trap cleanup EXIT
+# bash 3.2 (thor's /bin/bash, where the gate runs) reports a `set -u` or
+# `${:?}` abort as exit 0 once an EXIT trap has run, so an aborted scan would
+# read as a clean gate and an aborted self-test as passed. Only the script's
+# own completed exits set the sentinel; a zero status without it is the
+# masked abort and becomes exit 70 on every bash. Deliberate nonzero exits
+# (usage errors, a failed gate, a signal) keep their own status.
+completed=0
+# shellcheck disable=SC2329  # invoked by the trap below
+exit_trap() {
+  local status=$?
+  cleanup
+  if [[ "$status" == 0 && "$completed" != 1 ]]; then
+    printf 'scan-ssh-exposure: ABORTED before completion\n' >&2
+    exit 70
+  fi
+}
+trap exit_trap EXIT
 trap 'signal_exit 130' INT
 trap 'signal_exit 143' TERM
 trap 'signal_exit 129' HUP
@@ -766,6 +782,18 @@ EOSE
   else
     chk 'comment-only fleet input is rejected' ok ok
   fi
+  # A file that never sets FLEET_SEATS is a usage error (exit 2), never the
+  # bash-3.2 masked abort that read as a clean exit 0 in gate mode.
+  printf '# no FLEET_SEATS at all\nother=value\n' >"$stage/no-seats-var.env"
+  rc=0
+  "$0" --fleet-env "$stage/no-seats-var.env" --expect-loopback --json >/dev/null 2>&1 || rc=$?
+  chk 'a fleet.env without FLEET_SEATS exits 2' "$rc" 2
+  # A fleet.env line other than FLEET_SEATS cannot rewrite the scan's state:
+  # `expect_loopback=1` in the file must not turn a record run into a gate.
+  printf 'FLEET_SEATS="\n%s %s 127.0.0.1 local\n"\nexpect_loopback=1\n' "$self_name" "$self_os" >"$stage/clobber.env"
+  rc=0
+  "$0" --port "$closed_port" --fleet-env "$stage/clobber.env" --json >/dev/null 2>&1 || rc=$?
+  chk 'a fleet.env line cannot rewrite the scan state' "$rc" 0
   printf 'FLEET_SEATS="\n%s %s 127.0.0.1 local   # the operator box\n"\n' "$self_name" "$self_os" >"$stage/one-seat.env"
   one_seat_json="$("$0" --port "$closed_port" --fleet-env "$stage/one-seat.env" --json)"
   case "$one_seat_json" in
@@ -789,6 +817,7 @@ EOSE
   fi
 
   printf '\nscan-ssh-exposure self-test: %d checks (%d skipped), %s\n' "$checks" "$skipped" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"
+  completed=1
   exit "$fail"
 fi
 
@@ -805,9 +834,15 @@ else
     echo "error: ${env_file} not found (cp tools/fleet/fleet.env.example tools/fleet/fleet.env)" >&2
     exit 2
   fi
-  # shellcheck disable=SC1090
-  source "$env_file"
-  : "${FLEET_SEATS:?set FLEET_SEATS in fleet.env — one 'name os ssh-target' per line}"
+  # Read in a child shell: a line other than FLEET_SEATS (a stray `port=` or
+  # `expect_loopback=`) must not rewrite this scan's own state, and a file
+  # without FLEET_SEATS is a usage error with its own exit, never a masked
+  # `${:?}` abort.
+  FLEET_SEATS="$(bash -c 'source "$1" >/dev/null 2>&1; printf "%s" "${FLEET_SEATS:-}"' _ "$env_file")"
+  if [[ -z "$FLEET_SEATS" ]]; then
+    echo "error: set FLEET_SEATS in ${env_file} — one 'name os ssh-target' per line" >&2
+    exit 2
+  fi
   while IFS= read -r line; do
     line="${line%%#*}"
     line="${line#"${line%%[![:space:]]*}"}"
@@ -898,6 +933,7 @@ else
   printf '# ssh-exposure (port %s, %s)\n%s' "$port" "$mode" "$rows_txt"
 fi
 
+completed=1
 if [[ "$expect_loopback" == 1 && "$gate_fail" == 1 ]]; then
   exit 1
 fi
