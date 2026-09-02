@@ -1,6 +1,6 @@
 # future/0081 — the byzantion/phase-3 PRD still carries R42's inverted envelope sentence
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** trivial
 > **Blocking:** Nothing. The code, its doc comment, and the same PRD's own later
@@ -9,6 +9,11 @@
 > **First flagged:** repo-correctness hardening M12/R42 (2026-08-19) — the code
 > half was fixed by Group D; this PRD instance was found in the integration pass.
 > **Owner:** founder
+> **Resolved:** signing-key rotation (2026-09-02) — errata blockquote added
+> beside the sentence in `docs/prds/byzantion/phase-3-cross-machine-identity.md`,
+> in the shape `docs/prds/v1.0/phase-3-network-policy.md` uses for its own
+> transposed lattice block. The PRD body is unedited: the record of what the
+> phase believed stands, with the correction beside it.
 
 ## The sentence
 

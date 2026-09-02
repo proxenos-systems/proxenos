@@ -389,6 +389,20 @@ hermetic, iroh-free).**
 > holds `Option<CapabilityKey>` behind `capability_key()` (3.2's mint
 > source).
 
+> **Errata (`docs/future/0081`).** The refinement sentence above says
+> `verify_envelope` "takes the presenting peer's TLS-verified `EndpointId`".
+> It does not, and never did: the parameter is `local_endpoint_id` — the
+> **verifying seat's OWN** TLS-bound id, which clause 4 resolves the payload's
+> audience device against. This document states it correctly further down
+> ("the serving gate passes its OWN endpoint id to `verify_envelope`"), and
+> both production call sites (`daemon/src/a2a.rs`, `daemon/src/inference.rs`)
+> pass `self.local_endpoint_id`. Passing the peer's id instead would collapse
+> audience-binding into "the audience is whoever presents it" — cross-seat
+> replay. Only the parameter name and prose were ever inverted; the code has
+> always implemented this contract. Corrected at the function's doc comment by
+> repo-correctness hardening R42; left in place here because editing a closed
+> phase's PRD body rewrites the record of what that phase believed.
+
 *What lands where:* `proxenos-mesh-cert` gains the envelope module (payload +
 wrapper protos, mint/verify, the Ed25519 dep — the crate stays always-built and
 iroh-free); `crates/proxenos-mesh-cert/tests/vectors/` gains the envelope
