@@ -678,7 +678,13 @@ system_sshd_persistently_enabled() {
     return 0
   fi
   output="$(launchctl_call print-disabled system)" || return 1
-  [[ "$output" == *'"com.openssh.sshd" => false'* ]]
+  # macOS 13+ prints `"com.openssh.sshd" => enabled|disabled`; 12 and
+  # earlier print `=> false|true`. thor and fulla run 26: the old literal
+  # alone read every Ventura-or-later map as "still disabled" (C2-1).
+  case "$output" in
+    *'"com.openssh.sshd" => false'*|*'"com.openssh.sshd" => enabled'*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 restore_system_sshd() {
@@ -686,10 +692,11 @@ restore_system_sshd() {
     echo "error: failed to persistently enable Remote Login; keeping rollback state and dead-man guards" >&2
     return 1
   }
-  system_sshd_persistently_enabled || {
-    echo "error: Remote Login still reads disabled after enable; keeping rollback state and dead-man guards" >&2
-    return 1
-  }
+  # The listener comes back BEFORE the persistence proof: by now the
+  # loopback sshd is gone, so a proof that trips on launchd's wording must
+  # keep the guards, never withhold the system sshd (a proof-first order
+  # refused fulla's every revert path after removing the loopback listener
+  # — a stranded box; re-review C2-1).
   if ! launchctl_call bootstrap system /System/Library/LaunchDaemons/ssh.plist; then
     # A loaded job makes bootstrap return EALREADY. Any other failure is
     # accepted only when the desired loaded state is independently visible.
@@ -698,6 +705,10 @@ restore_system_sshd() {
       return 1
     }
   fi
+  system_sshd_persistently_enabled || {
+    echo "error: Remote Login still reads disabled after enable (the listener is bootstrapped); keeping rollback state and dead-man guards" >&2
+    return 1
+  }
   launchctl_job_loaded com.openssh.sshd || {
     echo "error: system sshd is not loaded after restore; keeping rollback state and dead-man guards" >&2
     return 1
@@ -2018,7 +2029,11 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
   }
   restore_enable_bad="$stage/restore-enable-failure"
   setup_restore_failure "$restore_enable_bad"
-  enable_fails='case "$1 $2" in "print system/systems.proxenos.sshd-loopback") printf "Could not find service\n" >&2; exit 113 ;; "enable system/com.openssh.sshd") exit 9 ;; *) exit 0 ;; esac'
+  # Every seam below answers the legacy dead-man job as absent — otherwise
+  # revert refuses on that guard and never reaches the restore it is meant
+  # to exercise (re-review C2-3) — and logs each launchctl call.
+  seam_log() { printf "printf '%%s\\n' \"\$*\" >>'%s/launchctl.log'; " "$1"; }
+  enable_fails="$(seam_log "$restore_enable_bad")"'case "$1 $2" in "print system/systems.proxenos.sshd-loopback") printf "Could not find service\n" >&2; exit 113 ;; "print system/systems.proxenos.sshd-loopback-deadman"*) printf "Could not find service\n" >&2; exit 113 ;; "enable system/com.openssh.sshd") exit 9 ;; *) exit 0 ;; esac'
   if "$0" --prefix "$restore_enable_bad" --dry-run "${identity_args[@]}" --launchctl-cmd "$enable_fails" \
       revert >"$restore_enable_bad/revert.out" 2>&1; then
     chk 'Remote Login enable failure refuses rollback completion' passed refused
@@ -2030,7 +2045,7 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
 
   restore_disabled="$stage/restore-still-disabled"
   setup_restore_failure "$restore_disabled"
-  stays_disabled='case "$1 $2" in "print system/systems.proxenos.sshd-loopback") printf "Could not find service\n" >&2; exit 113 ;; "print-disabled system") printf "\"com.openssh.sshd\" => true\n" ;; *) exit 0 ;; esac'
+  stays_disabled="$(seam_log "$restore_disabled")"'case "$1 $2" in "print system/systems.proxenos.sshd-loopback") printf "Could not find service\n" >&2; exit 113 ;; "print system/systems.proxenos.sshd-loopback-deadman"*) printf "Could not find service\n" >&2; exit 113 ;; "print-disabled system") printf "\"com.openssh.sshd\" => true\n" ;; *) exit 0 ;; esac'
   if "$0" --prefix "$restore_disabled" --dry-run "${identity_args[@]}" --launchctl-cmd "$stays_disabled" \
       revert >"$restore_disabled/revert.out" 2>&1; then
     chk 'a successful enable with disabled persistent state is refused' passed refused
@@ -2039,10 +2054,35 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
   fi
   chk 'persistent-state failure retains rollback state' \
     "$([[ -e "$restore_disabled/var/db/proxenos-loopback-sshd/state.env" ]] && echo kept || echo lost)" kept
+  chk 'the listener is bootstrapped before the persistence proof can refuse' \
+    "$(grep -c '^bootstrap system /System/Library/LaunchDaemons/ssh.plist$' "$restore_disabled/launchctl.log")" 1
+
+  # macOS 13+ spells the map `=> disabled` / `=> enabled`; the refusal and
+  # the success must both read that spelling (thor and fulla run 26).
+  restore_ventura_disabled="$stage/restore-ventura-disabled"
+  setup_restore_failure "$restore_ventura_disabled"
+  ventura_disabled="$(seam_log "$restore_ventura_disabled")"'case "$1 $2" in "print system/systems.proxenos.sshd-loopback") printf "Could not find service\n" >&2; exit 113 ;; "print system/systems.proxenos.sshd-loopback-deadman"*) printf "Could not find service\n" >&2; exit 113 ;; "print-disabled system") printf "\"com.openssh.sshd\" => disabled\n" ;; *) exit 0 ;; esac'
+  if "$0" --prefix "$restore_ventura_disabled" --dry-run "${identity_args[@]}" --launchctl-cmd "$ventura_disabled" \
+      revert >"$restore_ventura_disabled/revert.out" 2>&1; then
+    chk 'a Ventura-spelled disabled map is refused' passed refused
+  else
+    chk 'a Ventura-spelled disabled map is refused' ok ok
+  fi
+  restore_ventura_enabled="$stage/restore-ventura-enabled"
+  setup_restore_failure "$restore_ventura_enabled"
+  ventura_enabled="$(seam_log "$restore_ventura_enabled")"'case "$1 $2" in "print system/systems.proxenos.sshd-loopback") printf "Could not find service\n" >&2; exit 113 ;; "print system/systems.proxenos.sshd-loopback-deadman"*) printf "Could not find service\n" >&2; exit 113 ;; "print-disabled system") printf "\"com.openssh.sshd\" => enabled\n" ;; *) exit 0 ;; esac'
+  if "$0" --prefix "$restore_ventura_enabled" --dry-run "${identity_args[@]}" --launchctl-cmd "$ventura_enabled" \
+      revert >"$restore_ventura_enabled/revert.out" 2>&1; then
+    chk 'a Ventura-spelled enabled map completes the revert' ok ok
+  else
+    chk 'a Ventura-spelled enabled map completes the revert' refused completed
+  fi
+  chk 'the completed Ventura revert clears the rollback state' \
+    "$([[ -e "$restore_ventura_enabled/var/db/proxenos-loopback-sshd/state.env" ]] && echo kept || echo cleared)" cleared
 
   restore_unloaded="$stage/restore-unloaded"
   setup_restore_failure "$restore_unloaded"
-  bootstrap_unloaded='case "$1 $2" in "print system/systems.proxenos.sshd-loopback") printf "Could not find service\n" >&2; exit 113 ;; "print-disabled system") printf "\"com.openssh.sshd\" => false\n" ;; "bootstrap system") exit 5 ;; "print system/com.openssh.sshd") printf "Could not find service\n" >&2; exit 113 ;; *) exit 0 ;; esac'
+  bootstrap_unloaded="$(seam_log "$restore_unloaded")"'case "$1 $2" in "print system/systems.proxenos.sshd-loopback") printf "Could not find service\n" >&2; exit 113 ;; "print system/systems.proxenos.sshd-loopback-deadman"*) printf "Could not find service\n" >&2; exit 113 ;; "print-disabled system") printf "\"com.openssh.sshd\" => false\n" ;; "bootstrap system") exit 5 ;; "print system/com.openssh.sshd") printf "Could not find service\n" >&2; exit 113 ;; *) exit 0 ;; esac'
   if "$0" --prefix "$restore_unloaded" --dry-run "${identity_args[@]}" --launchctl-cmd "$bootstrap_unloaded" \
       revert >"$restore_unloaded/revert.out" 2>&1; then
     chk 'bootstrap failure without a loaded system sshd is refused' passed refused

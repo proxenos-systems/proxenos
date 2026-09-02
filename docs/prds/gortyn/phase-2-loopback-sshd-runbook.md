@@ -195,7 +195,10 @@ revert that guesses either strands a seat or re-opens one that was always
 closed. It refuses outright if it cannot read that state.
 
 On rollback of an originally-on seat, `enable` must succeed, the persistent
-launchd disabled map must show `com.openssh.sshd => false`, and the system
+launchd disabled map must show `com.openssh.sshd => enabled` (macOS 13+;
+`=> false` on 12 and earlier) — checked AFTER the listener is bootstrapped, so
+a wording the script does not know keeps the guards but never withholds
+sshd — and the system
 job must be loaded before state or dead-man guards are cleared. `bootstrap`
 may fail only when an independent `launchctl print` proves the EALREADY
 end-state. A failure after the loopback job has been removed can leave the
