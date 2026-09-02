@@ -529,10 +529,12 @@ function runSelfTest() {
     // internally consistent scan. Rewrite both JSON and its rendered text so
     // each refusal is driven by the fleet contract itself.
     for (const [mutate, error] of [
+      [(scan) => { scan.alternate_mode = "gate"; }, /G2: scan: fields/],
       [(scan) => { scan.seats.pop(); }, /exact standing six-seat roster/],
       [(scan) => { scan.port = 2222; }, /specifically the SSH port-22 scan/],
       [(scan) => { scan.seats.find((seat) => seat.name === "odin").name = "loki"; }, /exact standing six-seat roster and OS mapping/],
       [(scan) => { scan.seats.find((seat) => seat.name === "odin").os = "macos"; }, /exact standing six-seat roster and OS mapping/],
+      [(scan) => { scan.seats.find((seat) => seat.name === "odin").alternate_class = "loopback"; }, /G2: seat odin: fields/],
       [(scan) => { scan.seats.find((seat) => seat.name === "mjolnir").external_v4 = "banana"; }, /mjolnir external_v4 must be open\|closed\|absent\|unresolved\|error/],
       [(scan) => { scan.seats.find((seat) => seat.name === "odin").on_node_class = "banana"; }, /odin on_node_class must be loopback\|wildcard\|lan\|none\|no-listener-or-unreachable\|error/],
       [(scan) => { scan.seats.find((seat) => seat.name === "odin").on_node_class = "n\/a-windows"; }, /n\/a-windows belongs only to Windows/],
@@ -540,6 +542,17 @@ function runSelfTest() {
     ]) {
       assert.throws(() => deriveOnly(g2Case(mutate).cfg), error);
     }
+    // `absent` is meaningful for one address family only when the other was
+    // actually tested. A coherent absent/absent hand edit used to satisfy the
+    // loopback predicate even though the external leg reached no address.
+    const addressless = g2Case((scan) => {
+      const odin = scan.seats.find((seat) => seat.name === "odin");
+      odin.external_v4 = "absent";
+      odin.external_v6 = "absent";
+    });
+    const addresslessRecord = deriveOnly(addressless.cfg).record;
+    assert.equal(addresslessRecord.criteria.find((c) => c.id === "G2.loopback_only_fleet_gate").pass, false);
+    assert.equal(addresslessRecord.verdict, "FAIL");
     checks++;
 
     // Every G3 layer has a closed collector schema. Extra fields cannot hide

@@ -472,10 +472,13 @@ const G2_FLEET = {
 };
 const G2_EXTERNAL_STATES = new Set(["open", "closed", "absent", "unresolved", "error"]);
 const G2_ON_NODE_STATES = new Set(["loopback", "wildcard", "lan", "none", "no-listener-or-unreachable", "error"]);
+const G2_SCAN_FIELDS = ["mode", "port", "probe", "seats"];
+const G2_SEAT_FIELDS = ["external_v4", "external_v6", "name", "on_node_class", "os"];
 
 function deriveG2(ctx) {
   const scan = ctx.json("M2.4-g2-scan-gate.json");
   const text = ctx.text("M2.4-g2-scan-gate.txt");
+  assertExactFields(scan, G2_SCAN_FIELDS, "G2: scan");
   assert.equal(scan.probe, "ssh-exposure", "G2: probe");
   assert.equal(scan.port, 22, "G2: the fleet gate is specifically the SSH port-22 scan");
   assert.equal(scan.mode, "gate", "G2: the committed scan must be a --expect-loopback GATE run, not a record run");
@@ -489,6 +492,7 @@ function deriveG2(ctx) {
   assert.equal(text, expectedScanText(scan), "G2: the class-only scan text matches its JSON");
   const findings = [];
   for (const s of scan.seats) {
+    assertExactFields(s, G2_SEAT_FIELDS, `G2: seat ${s?.name ?? "<unnamed>"}`);
     for (const [family, state] of [["v4", s.external_v4], ["v6", s.external_v6]]) {
       assert(
         G2_EXTERNAL_STATES.has(state),
@@ -504,6 +508,9 @@ function deriveG2(ctx) {
       `G2: ${s.name} on_node_class must be loopback|wildcard|lan|none|no-listener-or-unreachable|error; n/a-windows belongs only to Windows`,
     );
     if (s.on_node_class !== "loopback") findings.push(`${s.name} classifies '${s.on_node_class}'`);
+    if (s.external_v4 === "absent" && s.external_v6 === "absent") {
+      findings.push(`${s.name} resolves no external address family (inconclusive — fails closed)`);
+    }
     for (const [family, state] of [["v4", s.external_v4], ["v6", s.external_v6]]) {
       if (state === "open") findings.push(`${s.name} answers externally (${family}=open)`);
       else if (state === "unresolved" || state === "error") findings.push(`${s.name} external ${family}=${state} (inconclusive — fails closed)`);

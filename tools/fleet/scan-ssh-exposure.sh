@@ -25,7 +25,7 @@
 # Two legs per seat:
 #   external — the seat's ssh target resolved through `ssh -G` (it may be a
 #     `user@host`, or a ~/.ssh/config alias DNS knows nothing about), then
-#     python3 `socket.create_connection` to EVERY resolved address, v4 AND
+#     python3 connects to EVERY resolved address, v4 AND
 #     v6 (the byzantion/1 M1.4 IPv6-escape lesson: a v4-only probe misses a
 #     v6 listener entirely). `open` | `closed` | `absent` | `unresolved`
 #     per family; in gate mode an inconclusive leg FAILS, because "could not
@@ -58,8 +58,8 @@
 # blanket "take the lock for anything that runs ON a shared box" line.
 #
 # Exit: 0 in record mode (2.3). With --expect-loopback (2.4 gate mode): 0
-# iff every non-Windows seat classifies loopback AND no seat's external leg
-# is open; 1 otherwise.
+# iff every non-Windows seat classifies loopback AND no non-Windows seat's
+# external leg is open; 1 otherwise. Windows is the stated target carve-out.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -75,14 +75,14 @@ on_node_cmd=""
 usage() {
   cat >&2 <<'EOF'
 usage: scan-ssh-exposure.sh [--port N] [--json] [--expect-loopback]
-                            [--seat 'name os target']... [--self-test]
+                            [--seat 'name os target [local] [via=T]']... [--self-test]
   --port N              the sshd port to probe (default 22; 1..65535)
   --json                emit the class-only report as JSON
-  --expect-loopback     2.4 gate mode: nonzero unless every seat is loopback-only
+  --expect-loopback     2.4 gate mode: nonzero unless every non-Windows seat is loopback-only
   --seat 'n os tgt [local] [via=T]'  add a seat inline (repeatable); else FLEET_SEATS from fleet.env
                         `via=T`: ssh target for the ON-NODE leg (a mesh alias after the flip)
   --fleet-env FILE      read FLEET_SEATS from FILE instead of fleet.env — the self-test seam
-  --on-node-cmd CMD     run CMD (with name + os appended) instead of ssh — the self-test seam
+  --on-node-cmd CMD     private recursive seam used only by --self-test
   --self-test           hermetic checks (canned ss/netstat, real local listeners); touches no fleet box
 EOF
   exit 2
@@ -117,7 +117,37 @@ cleanup() {
   [[ -z "$helper_pid" ]] || kill "$helper_pid" 2>/dev/null || true
   rm -rf "$stage"
 }
-trap cleanup EXIT INT TERM HUP
+# A signal handler that only cleans up returns to the interrupted scan. Near
+# the final row that could still emit a complete-looking report and exit 0.
+# Give each signal its conventional nonzero status after removing staging;
+# EXIT keeps the ordinary-success and EPIPE cleanup path.
+signal_exit() {
+  local status="$1"
+  trap - EXIT INT TERM HUP
+  cleanup
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'signal_exit 130' INT
+trap 'signal_exit 143' TERM
+trap 'signal_exit 129' HUP
+
+# `--on-node-cmd` exists only so this file's parent self-test can drive a
+# recursive scanner process. Requiring its short-lived private file prevents
+# an ordinary gate invocation from replacing the on-node observation with a
+# canned answer. This is an evidence-integrity guard, not a privilege boundary:
+# an operator who can edit or execute this script can already run arbitrary
+# commands as themselves.
+if [[ -n "$on_node_cmd" ]]; then
+  capability_file="${_PROXENOS_SCAN_SELF_TEST_CAPABILITY_FILE:-}"
+  capability_token="${_PROXENOS_SCAN_SELF_TEST_CAPABILITY_TOKEN:-}"
+  if [[ -z "$capability_file" || -z "$capability_token" || ! -f "$capability_file" ||
+        -L "$capability_file" || ! -r "$capability_file" ||
+        "$(<"$capability_file")" != "$capability_token" ]]; then
+    echo "error: --on-node-cmd is private to scan-ssh-exposure.sh --self-test" >&2
+    exit 2
+  fi
+fi
 
 # ---- the on-node classifier: raw ss/netstat text on stdin -> one class word ----
 # loopback | wildcard | lan | none. The raw text never leaves this function.
@@ -215,8 +245,22 @@ on_node_filter() {
 }
 scan_seat() {
   local name="$1" os="$2" target="$3" marker="${4:-}" via="${5:-}" raw addr via_host on_node_status=0 definite=0
+  local external_v4 external_v6 external_extra
   addr="$(resolve_target "$target")"
   SEAT_EXTERNAL="$(external_probe "$addr" 2>>"$stage/errors" || echo "v4=error v6=error")"
+  read -r external_v4 external_v6 external_extra <<< "$SEAT_EXTERNAL"
+  external_v4="${external_v4#v4=}"
+  external_v6="${external_v6#v6=}"
+  if [[ "$SEAT_EXTERNAL" != "v4=$external_v4 v6=$external_v6" || -n "$external_extra" ]] ||
+     ! [[ "$external_v4" =~ ^(open|closed|absent|unresolved|error)$ ]] ||
+     ! [[ "$external_v6" =~ ^(open|closed|absent|unresolved|error)$ ]]; then
+    echo "error: seat '$name' external probe returned malformed output" >>"$stage/errors"
+    external_v4=error
+    external_v6=error
+    SEAT_EXTERNAL="v4=error v6=error"
+  fi
+  SEAT_EXTERNAL_V4="$external_v4"
+  SEAT_EXTERNAL_V6="$external_v6"
   if command -v nmap >/dev/null 2>&1; then
     nmap -Pn -p"$port" "$addr" >"$stage/nmap-$name.txt" 2>&1 || true
   fi
@@ -233,14 +277,26 @@ scan_seat() {
       on_node_status=$?
     fi
   elif [[ "$marker" == "local" ]]; then
-    if bash -c "$(on_node_cmd_for "$os")" >"$stage/on-node.unfiltered" 2>>"$stage/errors"; then
-      if on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
-        :
+    if via_host="$(hostname 2>>"$stage/errors")"; then
+      via_host="${via_host%%.*}"
+    else
+      on_node_status=$?
+    fi
+    if [[ "$on_node_status" -eq 0 &&
+          "$(printf '%s' "$via_host" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" ]]; then
+      echo "error: local seat '$name' is running on '$via_host' — the on-node leg reached a different box" >>"$stage/errors"
+      on_node_status=1
+    fi
+    if [[ "$on_node_status" -eq 0 ]]; then
+      if bash -c "$(on_node_cmd_for "$os")" >"$stage/on-node.unfiltered" 2>>"$stage/errors"; then
+        if on_node_filter "$os" <"$stage/on-node.unfiltered" >"$stage/on-node.raw"; then
+          :
+        else
+          on_node_status=$?
+        fi
       else
         on_node_status=$?
       fi
-    else
-      on_node_status=$?
     fi
   else
     # ONE remote ladder for both the plain target and a `via` alias. The
@@ -307,11 +363,23 @@ if [[ "$self_test" == 1 ]]; then
   fail=0
   checks=0
   skipped=0
+  capability_file="$stage/on-node-cmd.capability"
+  capability_token="$$-$RANDOM-$RANDOM"
+  (umask 077; printf '%s\n' "$capability_token" >"$capability_file")
+  export _PROXENOS_SCAN_SELF_TEST_CAPABILITY_FILE="$capability_file"
+  export _PROXENOS_SCAN_SELF_TEST_CAPABILITY_TOKEN="$capability_token"
   chk() {
     checks=$((checks + 1))
     if [[ "$2" == "$3" ]]; then printf 'PASS  %s\n' "$1"
     else printf 'FAIL  %s: got %q, want %q\n' "$1" "$2" "$3" >&2; fail=1; fi
   }
+
+  if (unset _PROXENOS_SCAN_SELF_TEST_CAPABILITY_FILE _PROXENOS_SCAN_SELF_TEST_CAPABILITY_TOKEN
+      "$0" --seat 'seat-a linux 127.0.0.1' --on-node-cmd : --json >/dev/null 2>&1); then
+    chk '--on-node-cmd is refused outside the parent self-test' accepted refused
+  else
+    chk '--on-node-cmd is refused outside the parent self-test' ok ok
+  fi
 
   # (1) the classifier, BOTH OS formats, from one host's canned output.
   lo_ss='LISTEN 0 128 127.0.0.1:22 0.0.0.0:*'
@@ -392,10 +460,25 @@ print('' if ip.startswith('127.') else ip)
   # the helper's real listeners classify through this box's own ss/netstat,
   # and an empty table on a closed port is a definite `none`.
   self_os="$([[ "$(uname -s)" == Darwin ]] && echo macos || echo linux)"
-  local_class() { "$0" --port "$1" --seat "seat-l $self_os 127.0.0.1 local" --json | sed -n 's/.*"on_node_class":"\([^"]*\)".*/\1/p'; }
+  self_name="$(hostname)"
+  self_name="${self_name%%.*}"
+  local_class() { "$0" --port "$1" --seat "$self_name $self_os 127.0.0.1 local" --json | sed -n 's/.*"on_node_class":"\([^"]*\)".*/\1/p'; }
   chk 'local seat: wildcard listener classifies in place' "$(local_class "$wild_port")" wildcard
   chk 'local seat: loopback listener classifies in place' "$(local_class "$lo_port")" loopback
   chk 'local seat: a closed port is a definite none'      "$(local_class "$closed_port")" none
+  mkdir -p "$stage/fake-external-closed"
+  cat >"$stage/fake-external-closed/python3" <<'EOSCLOSED'
+#!/usr/bin/env bash
+printf 'v4=closed v6=absent\n'
+EOSCLOSED
+  chmod +x "$stage/fake-external-closed/python3"
+  if PATH="$stage/fake-external-closed:$PATH" "$0" --port "$lo_port" \
+      --seat "definitely-not-$self_name $self_os 127.0.0.1 local" \
+      --expect-loopback >/dev/null 2>&1; then
+    chk 'local seat: a name for another box fails the gate' passed failed
+  else
+    chk 'local seat: a name for another box fails the gate' ok ok
+  fi
   port="$saved_port"
   kill "$helper_pid" 2>/dev/null || true
   wait "$helper_pid" 2>/dev/null || true
@@ -405,6 +488,41 @@ print('' if ip.startswith('127.') else ip)
   # to resolve comes back as its real hostname (an alias is not a DNS name).
   chk 'resolve strips user@' "$(resolve_target 'someone@127.0.0.1')" '127.0.0.1'
   chk 'resolve passes a literal through' "$(resolve_target '127.0.0.1')" '127.0.0.1'
+
+  # TERM must never resume into a complete-looking report. A minimal PATH
+  # deliberately omits nmap so the old cleanup-only handler can reach the
+  # final print after the slow external child returns; otherwise a post-cleanup
+  # nmap redirection would fail for an unrelated reason and mask the bug.
+  mkdir -p "$stage/signal-bin" "$stage/signal-tmp"
+  for signal_tool in bash dirname mktemp rm ssh awk; do
+    ln -s "$(command -v "$signal_tool")" "$stage/signal-bin/$signal_tool"
+  done
+  cat >"$stage/signal-bin/python3" <<'EOSSLOW'
+#!/bin/bash
+printf 'ready\n' >"${FAKE_EXTERNAL_READY:?}"
+/bin/sleep 1
+printf 'v4=closed v6=absent\n'
+EOSSLOW
+  chmod +x "$stage/signal-bin/python3"
+  signal_ready="$stage/signal-ready"
+  signal_output="$stage/signal-output"
+  FAKE_EXTERNAL_READY="$signal_ready" PATH="$stage/signal-bin" TMPDIR="$stage/signal-tmp" \
+    "$0" --seat 'seat-s windows 127.0.0.1' --json >"$signal_output" 2>/dev/null &
+  signal_pid=$!
+  for _ in $(seq 1 200); do [[ -s "$signal_ready" ]] && break; sleep 0.01; done
+  if [[ -s "$signal_ready" ]]; then
+    kill -TERM "$signal_pid"
+    signal_status=0
+    wait "$signal_pid" || signal_status=$?
+    chk 'TERM exits with its conventional nonzero status' "$signal_status" 143
+    chk 'TERM cannot emit a completed report' "$(<"$signal_output")" ''
+    signal_leftovers="$(find "$stage/signal-tmp" -mindepth 1 -maxdepth 1 -name 'proxenos-ssh-scan.*' -print)"
+    chk 'TERM removes the child staging directory' "$signal_leftovers" ''
+  else
+    kill -TERM "$signal_pid" 2>/dev/null || true
+    wait "$signal_pid" 2>/dev/null || true
+    chk 'TERM test child reached its controlled probe' missing ready
+  fi
 
   # (3) the seat driver end to end, with canned on-node output and a
   # known-CLOSED port, so no real ssh and no real sshd are involved.
@@ -436,13 +554,13 @@ print('' if ip.startswith('127.') else ip)
     chmod +x "$stage/shim/$tool"
   done
   failed_in_place_json="$(PATH="$stage/shim:$PATH" "$0" --port "$closed_port" \
-    --seat "seat-g $self_os 127.0.0.1 local" --json)"
+    --seat "$self_name $self_os 127.0.0.1 local" --json)"
   case "$failed_in_place_json" in
     *'"on_node_class":"error"'*) chk 'local seat: a failing in-place command stays inconclusive' ok ok ;;
     *) chk 'local seat: a failing in-place command stays inconclusive' "$failed_in_place_json" '…"on_node_class":"error"…' ;;
   esac
   if PATH="$stage/shim:$PATH" "$0" --port "$closed_port" \
-      --seat "seat-g $self_os 127.0.0.1 local" --expect-loopback >/dev/null 2>&1; then
+      --seat "$self_name $self_os 127.0.0.1 local" --expect-loopback >/dev/null 2>&1; then
     chk '--expect-loopback fails a local in-place error' passed failed
   else
     chk '--expect-loopback fails a local in-place error' ok ok
@@ -467,6 +585,42 @@ print('' if ip.startswith('127.') else ip)
     chk '--expect-loopback fails an inconclusive probe' passed failed
   else
     chk '--expect-loopback fails an inconclusive probe' ok ok
+  fi
+
+  # A probe implementation failure must not mint arbitrary state words or a
+  # partial line into JSON, and the gate must not infer safety from the
+  # absence of the substrings "open"/"error". Shadow only python3 in the
+  # recursive child; the parent already exercised the real socket probe.
+  mkdir -p "$stage/fake-python"
+  cat >"$stage/fake-python/python3" <<'EOSPY'
+#!/usr/bin/env bash
+printf '%s\n' "${FAKE_EXTERNAL_RESULT:?}"
+EOSPY
+  chmod +x "$stage/fake-python/python3"
+  for malformed_external in 'v4=closed v6=banana' 'v4=closed v6=absent extra'; do
+    malformed_json="$(FAKE_EXTERNAL_RESULT="$malformed_external" PATH="$stage/fake-python:$PATH" \
+      "$0" --port "$closed_port" --seat 'seat-e linux 127.0.0.1' \
+      --on-node-cmd "$lo_canned" --json)"
+    case "$malformed_json" in
+      *'"external_v4":"error"'*'"external_v6":"error"'*)
+        chk "malformed external result '$malformed_external' becomes error" ok ok ;;
+      *) chk "malformed external result '$malformed_external' becomes error" \
+           "$malformed_json" '…"external_v4":"error"…"external_v6":"error"…' ;;
+    esac
+    if FAKE_EXTERNAL_RESULT="$malformed_external" PATH="$stage/fake-python:$PATH" \
+        "$0" --port "$closed_port" --seat 'seat-e linux 127.0.0.1' \
+        --on-node-cmd "$lo_canned" --expect-loopback >/dev/null 2>&1; then
+      chk "malformed external result '$malformed_external' fails the gate" passed failed
+    else
+      chk "malformed external result '$malformed_external' fails the gate" ok ok
+    fi
+  done
+  if FAKE_EXTERNAL_RESULT='v4=absent v6=absent' PATH="$stage/fake-python:$PATH" \
+      "$0" --port "$closed_port" --seat 'seat-e linux 127.0.0.1' \
+      --on-node-cmd "$lo_canned" --expect-loopback >/dev/null 2>&1; then
+    chk 'an external result with no resolved family fails the gate' passed failed
+  else
+    chk 'an external result with no resolved family fails the gate' ok ok
   fi
 
   # The negative control: a wildcard seat FAILS it.
@@ -612,11 +766,11 @@ EOSE
   else
     chk 'comment-only fleet input is rejected' ok ok
   fi
-  printf 'FLEET_SEATS="\nseat-l %s 127.0.0.1 local   # the operator box\n"\n' "$self_os" >"$stage/one-seat.env"
+  printf 'FLEET_SEATS="\n%s %s 127.0.0.1 local   # the operator box\n"\n' "$self_name" "$self_os" >"$stage/one-seat.env"
   one_seat_json="$("$0" --port "$closed_port" --fleet-env "$stage/one-seat.env" --json)"
   case "$one_seat_json" in
-    *'"name":"seat-l"'*'"on_node_class":"none"'*) chk '--fleet-env reads a seat file' ok ok ;;
-    *) chk '--fleet-env reads a seat file' "$one_seat_json" '…"name":"seat-l"…"on_node_class":"none"…' ;;
+    *"\"name\":\"$self_name\""*'"on_node_class":"none"'*) chk '--fleet-env reads a seat file' ok ok ;;
+    *) chk '--fleet-env reads a seat file' "$one_seat_json" "…\"name\":\"$self_name\"…\"on_node_class\":\"none\"…" ;;
   esac
 
   # (4) input validation: what reaches a remote shell or the JSON report is
@@ -713,23 +867,24 @@ for spec in "${seats[@]}"; do
   fi
   scan_seat "$name" "$os" "$target" "$marker" "$via"
   rows_txt+="$(printf '%-14s %-8s external[%s]  on-node[%s]' "$name" "$os" "$SEAT_EXTERNAL" "$SEAT_CLASS")"$'\n'
-  # SEAT_EXTERNAL is "v4=<state> v6=<state>" — split into class-only fields.
-  ev4="${SEAT_EXTERNAL%% *}"
-  ev6="${SEAT_EXTERNAL##* }"
   rows_json+="$(printf '  {"name":"%s","os":"%s","external_v4":"%s","external_v6":"%s","on_node_class":"%s"}' \
-    "$name" "$os" "${ev4#v4=}" "${ev6#v6=}" "$SEAT_CLASS")"$',\n'
+    "$name" "$os" "$SEAT_EXTERNAL_V4" "$SEAT_EXTERNAL_V6" "$SEAT_CLASS")"$',\n'
   if [[ "$expect_loopback" == 1 && "$os" != "windows" ]]; then
     if [[ "$SEAT_CLASS" != "loopback" ]]; then
       echo "GATE: seat $name classifies '$SEAT_CLASS', expected loopback" >&2
       gate_fail=1
     fi
-    if [[ "$SEAT_EXTERNAL" == *"=open"* ]]; then
+    if [[ "$SEAT_EXTERNAL_V4" == "open" || "$SEAT_EXTERNAL_V6" == "open" ]]; then
       echo "GATE: seat $name answers on port $port from off the box ($SEAT_EXTERNAL)" >&2
       gate_fail=1
-    elif [[ "$SEAT_EXTERNAL" == *unresolved* || "$SEAT_EXTERNAL" == *error* ]]; then
+    elif [[ "$SEAT_EXTERNAL_V4" == "unresolved" || "$SEAT_EXTERNAL_V6" == "unresolved" ||
+            "$SEAT_EXTERNAL_V4" == "error" || "$SEAT_EXTERNAL_V6" == "error" ]]; then
       # Fail CLOSED: a probe that could not resolve or errored proves nothing,
       # and an inconclusive leg must never read as "not exposed".
       echo "GATE: seat $name external probe was inconclusive ($SEAT_EXTERNAL)" >&2
+      gate_fail=1
+    elif [[ "$SEAT_EXTERNAL_V4" == "absent" && "$SEAT_EXTERNAL_V6" == "absent" ]]; then
+      echo "GATE: seat $name external probe resolved no address family ($SEAT_EXTERNAL)" >&2
       gate_fail=1
     fi
   fi
