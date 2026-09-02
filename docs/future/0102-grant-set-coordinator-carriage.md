@@ -11,9 +11,9 @@
 > G4's delivery phase: the target's install and served-close audit appends were
 > 0.527 ms apart (install after the wake, close after the teardown — G4(a)
 > RATIFIED ≤ 250 ms, instrument-qualified), while the pre-delivery drop stamp to
-> the close append is 3,420.101 ms, one poll tick. Carriage is the planned way
-> to remove hand-carried distribution; lowering the shared poll interval is also
-> a latency lever. Revocation today means a file on every grant-consuming seat.
+> the close append is 3,420.101 ms, one poll tick. Carriage takes the courier
+> out of that phase; the shared poll interval is the other lever. Revocation
+> today means a file on every grant-consuming seat.
 > The
 > threat-model review settled the posture: a deployment config, default
 > OFF, file-only at launch, sanctioned ON for a SELF-HOSTED coordinator

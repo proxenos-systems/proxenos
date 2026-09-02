@@ -30,14 +30,17 @@ to see.
 Ask any vendor: *"Who in your architecture **could** read a session if policy
 allowed it?"*
 
-In the honest architecture our answer is no terminating intermediary. After
-an honest first pin, the pin adds a narrower compromise dividend: a
-later-compromised target-side proxd can splice the stream to an impostor sshd,
-but the dialer's host-key check fails.
-The dialer-side proxd is an explicit local trust boundary because it controls
-both the ProxyCommand stream and tag 103's pin response; compromising it can
-substitute both. In a terminating-agent model, compromising the target agent
-itself owns the endpoint.
+Our answer is **nobody off your own machines**. There is no intermediary,
+and no party off the two endpoints: the only components that could are the
+two daemons on the endpoints themselves — ours on the machine that already
+runs your `ssh`, and ours beside the `sshd` it fronts — the same trust you
+already place in that `ssh` and that `sshd`. After an honest first pin, not
+even our own target-side component going bad can read or redirect the
+session: it can splice the stream to an impostor `sshd`, but the pinned
+host-key check fails at your end, before a byte flows. In a terminating-agent
+model that sentence is unwritable, because compromising the node agent *is*
+owning the endpoint. The scope of that claim, stated first by us:
+Qualifications 1.
 
 Discipline: never claim Tailscale reads sessions — recording goes to
 customer-run recorder nodes. The claim is **capability-existence**, which is
@@ -55,18 +58,20 @@ stronger and unrebuttable.
   IdP, zero host configuration, central policy, recording — owning the server
   end follows necessarily. Recording is a knob that exists because termination
   exists.
-- **Our shipped phase-2 inversion** is transport substitution strictly *below*
-  SSH: plaintext visible to exactly the vanilla set `{client, sshd}`;
-  signatures remain with stock SSH and its existing agent; host keys stay
-  meaningful. gortyn/phase-3 plans to mediate signing decisions without replacing
-  SSH's signatures.
+- **Our inversion** is transport substitution strictly *below* SSH: plaintext
+  visible to exactly the vanilla set `{client, sshd}`; host keys meaningful.
+  Today your signatures stay with stock `ssh` and your own agent; next, the
+  agent plane brokers each signing decision without replacing SSH's
+  signatures (gortyn/phase-3).
 - **Blast radius.** Compromise of their control plane or IdP approximates
   fleet-wide SSH access (tailnet lock narrows rogue-node injection, but policy
-  and identity still originate there). Compromise of our coordinator confers
-  no SSH mint or admission authority: it never signs or enforces. It can still
-  withhold membership state and impair availability, and it observes the
-  coordination metadata it necessarily handles; optional future grant-set
-  carriage would additionally disclose the joined access graph (`future/0102`).
+  and identity still originate there). Compromise of our coordinator can
+  delay, deny, and see who talks to whom — it can never grant, because it
+  never signs and never enforces. We say the rest ourselves: a withheld
+  snapshot stalls updates inside the poll bound, an absent coordinator costs
+  availability, and the membership metadata it publishes is metadata it
+  sees; optional grant-set carriage (`future/0102`) would add the joined
+  access graph to that view.
 - **Concede honestly.** Their ACL UX — one policy file, central push, instant
   everywhere — is genuinely better for org-scale management until an
   organization key authority exists (`future/0038`). Their session recording
@@ -76,31 +81,32 @@ stronger and unrebuttable.
 ## Aperture — the same use case, the inverted thesis
 
 Tailscale's AI gateway authenticates by tailnet identity and forwards every
-request. Its default/override provider mode stores and injects a configured
-credential; [passthrough mode](https://tailscale.com/docs/aperture/how-to/use-passthrough-mode)
-forwards each client's credential instead, optionally with a configured
-fallback. Either way the gateway necessarily sees every prompt and response in
-plaintext. Model and MCP access is deny-by-default and
+request through one box. In its default/override mode that box stores and
+injects a configured credential; in [passthrough mode](https://tailscale.com/docs/aperture/how-to/use-passthrough-mode)
+it forwards each client's own credential, with an optional fallback to the
+configured key. Whichever mode is on, the gateway necessarily sees every
+prompt and response in plaintext — it is the box the request transits.
+Revocation there is grant-shaped, to be fair: model and MCP access is
+deny-by-default and
 [revoked by narrowing or removing grants](https://tailscale.com/docs/aperture/how-grants-work),
-not only by removing a user from the tailnet. Proxenos brokers keys locally
-under phone-rooted attenuation with a blind coordinator; revocation is a
-phone-approved grant omission/narrowing or device detach, and no remote gateway
-sits in the traffic path. Aperture is the
-strongest demand validation we could ask for (key sprawl, agent credentials,
-MCP auth injection — a product generally available since 2026-08-26, proving
-the pain) and the architecture our PBC charter exists to oppose. Expect both
-objection scripts: theirs, "who manages policy centrally?" (today per-node
-grants; tomorrow `future/0038`);
-ours, "name the box where your prompts transit in plaintext, and who holds its
-keys."
+not only by removing a user from the tailnet. Proxenos is the same grant
+shape with no box: keys brokered locally under phone-rooted attenuation, a
+blind coordinator, revocation by phone-approved grant omission or narrowing
+or by device detach, and no remote gateway in the traffic path at all.
+Aperture is the strongest demand validation we could ask for (key sprawl,
+agent credentials, MCP auth injection — generally available since 2026-08-26,
+proving the pain) and the architecture our PBC charter exists to oppose.
+Expect both objection scripts: theirs, "who manages policy centrally?" (today
+per-node grants; tomorrow `future/0038`); ours, "name the box where your
+prompts transit in plaintext, and who holds its keys."
 
 ## The honesty line and the concession
 
-**Decision 7's sales line, with the shipped/planned boundary explicit:** if
-session *content* recording is a hard requirement, Proxenos is structurally the
-wrong product and Teleport is the right one. gortyn/phase-2 ships content-blind flow
-audit; per-signature authorization audit with hostname context belongs to the
-still-open phase-3 agent plane.
+**Decision 7, verbatim for sales use:** if session *content* recording is a
+hard requirement, Proxenos is structurally the wrong product and Teleport is
+the right one; what we offer instead is content-blind flow audit today, and
+per-signature auth audit with hostname context when the agent plane lands
+(gortyn/phase-3).
 
 **Not an L3 VPN.** This is a single-protocol bridge, and a user who wants "all
 my devices on one flat network, any TCP/UDP app" is better served by Tailscale
@@ -113,20 +119,28 @@ your pocket.
 
 Unrebuttable because we said them first (threat-model review N8):
 
-1. **After an honest first pin, the pinning dividend holds against a later-
-   compromised target-side proxd, not every proxd and not a root-compromised
-   target.** First connection is trust on first use: an already-compromised
-   target-side proxd can supply and pin an impostor key. After an honest pin, a
-   target compromised at root can still read its sshd host key, and a
-   compromised dialer-side proxd controls both the stream and the pin response,
-   so either can substitute both. The narrower dividend is that a later-
-   compromised target-side transport component alone cannot defeat the
-   previously supplied SSH trust anchor.
+1. **The pinning dividend is scoped to a target-side proxd compromised
+   AFTER an honest first pin — not the first pin itself, not a
+   root-compromised target, and not the daemon on your own dialing machine.**
+   The first pin is silent: your dialing daemon records whatever host keys
+   the target seat's daemon serves over the already mutually-authenticated
+   stream, keyed by that seat's device identity — first connect trusts a
+   named, authenticated seat's own daemon, not the path, and nothing prompts.
+   A target-side daemon already compromised at first contact can therefore
+   pin an impostor key. A target compromised at root reads its real `sshd`
+   host key and passes the pin. And the daemon on your dialing machine serves
+   both the byte stream and the known-hosts answer your `ssh` verifies
+   against, so it can substitute both — it is on your own machine, it holds
+   exactly the trust your `ssh` binary holds, and we name it as a local trust
+   boundary rather than pretend otherwise. What survives all of that: after
+   an honest pin, our own target-side component going bad cannot defeat an
+   anchor it did not supply.
 2. **Delivery.** A courier that withholds a newer grant set extends every
    grant in the installed set for its remaining TTL. Not minting, widening, or
-   extending — but authorization the operator has withdrawn. Coordinator
-   carriage (`future/0102`) removes hand-carried distribution; lowering the
-   shared poll interval is a separate delivery-latency lever.
+   extending — but authorization the operator has withdrawn, still honoured
+   until the file lands. Today the courier is a hand-carried file; coordinator
+   carriage (`future/0102`) takes the courier out, and the shared poll
+   interval is the other lever on how long that window stays open.
 3. **Envelopes.** The no-minting guarantee is scoped to *grants*. Seat-signed
    capability envelopes are a different plane, and the mesh's node-to-node
    ingress is envelope authority: any member seat can read any peer's audit
@@ -138,16 +152,16 @@ Unrebuttable because we said them first (threat-model review N8):
 
 ## What the real fleet showed (gortyn/2.4)
 
-The full stock `ssh`, `scp`, `sftp`, and `rsync` matrix ran through the bridge
-in both directions on the mac-dev/odin-dev pair — including one leg behind
-carrier CGNAT — and to frigg from both dialers. VS Code Remote-SSH ran on the
-two mac-dev/odin-dev directions; fulla had paired SSH bridge proofs. Every
-Linux/macOS seat in the six-seat fleet had sshd bound to loopback only and was
-reachable off-box only over the mesh. A live session survived a Wi-Fi-to-
-cellular flip. In the revocation run the target's install and served-close
-audit appends were 0.527 ms apart on one hash chain — the install row lands
-after the sweep wake and the close row after the teardown, so that spacing
-bounds revoke → teardown (RATIFIED ≤ 250 ms; the instrument qualification is
-in the narrative); the held client separately exited rc 255 on the dialer,
-whose clock is never differenced against the target's. Numbers and the three
-retained findings: `results/M2.4-real-fleet.md`.
+The full stock `ssh`, `scp`, `sftp` and `rsync` matrix ran through the bridge
+in both directions on the mac-dev/odin-dev pair — one leg behind carrier
+CGNAT — and to frigg from both dialers; VS Code Remote-SSH on both
+mac-dev/odin-dev directions; paired bridge proofs to fulla. Every Linux/macOS
+seat in the six-seat fleet had `sshd` bound to loopback only, reachable off
+the box only over the mesh. A live session survived a Wi-Fi-to-cellular flip.
+A revoked grant tore down a held session within a millisecond of the new set
+installing on the target — two consecutive rows on the target's own audit
+chain, install then close, 0.527 ms apart; ratified at ≤ 250 ms, with the
+instrument's qualification stated in the record — and the held client on the
+dialer exited (rc 255) on its own clock, never differenced against the
+target's. Numbers and the three retained findings:
+`results/M2.4-real-fleet.md`.
