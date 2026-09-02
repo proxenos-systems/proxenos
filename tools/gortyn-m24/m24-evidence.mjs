@@ -826,6 +826,13 @@ const G1_TIMED_LEGS = new Set(G1_REQUIRED_LEGS.slice(0, -1));
 const G1_TRANSFER_LEGS = new Set(["ssh-cat-roundtrip", "scp-up-down", "sftp-put-get", "rsync-up-down"]);
 const G1_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const G1_NULL_AUDIT_TAG = "M2.4-g1-frigg-odin";
+// The daemon's last close row and the collector's `ended` stamp race on the
+// last leg: both are millisecond-truncated wall clocks in two processes, and
+// every committed matrix's final close landed in the SAME millisecond as
+// `ended` (0.4–0.7 ms past it in the raw stamps). A row in the next
+// millisecond is the same close; a row seconds later is another session.
+// G6 bounds the identical shape with the same 2 s window.
+const G1_CLOSE_TOLERANCE_MS = 2_000;
 const G1_SPECS = {
   "M2.4-g1-lan": { alias: "odin-dev", vscodeRequired: true },
   "M2.4-g1-cgnat": { alias: "mac-dev", vscodeRequired: true },
@@ -860,7 +867,7 @@ function deriveG1Audit(g1, tag, started, ended, failed, skipped) {
     }
     previousSequence = row.sequence;
     const timestamp = unixMs(row.timestamp, `${tag}: audit row ${i + 1} timestamp`);
-    assert(timestamp >= started && timestamp <= ended, `${tag}: audit row ${i + 1} timestamp is outside the matrix window`);
+    assert(timestamp >= started && timestamp <= ended + G1_CLOSE_TOLERANCE_MS, `${tag}: audit row ${i + 1} timestamp is outside the matrix window`);
     if (previousTimestamp != null) {
       assert(timestamp >= previousTimestamp, `${tag}: audit row timestamps go backwards at row ${i + 1}`);
     }
@@ -932,7 +939,11 @@ function deriveG1(ctx, tag) {
     if (leg.status === "pass") {
       assert.equal(leg.exit_code, 0, `${tag} ${leg.leg}: a passing leg exits 0`);
     } else if (leg.status === "fail") {
-      assert(Number.isSafeInteger(leg.exit_code) && leg.exit_code !== 0, `${tag} ${leg.leg}: a failed leg has a nonzero integer exit code`);
+      // A failed leg is not always a nonzero exit: the sha256-both-ends
+      // check fails a leg whose client exited 0 with different bytes (the
+      // very thing it exists to catch), and a signal-killed client reports
+      // null. The status is the verdict; `detail` says why.
+      assert(leg.exit_code === null || Number.isSafeInteger(leg.exit_code), `${tag} ${leg.leg}: a failed leg has an integer or null exit code`);
     } else {
       assert.equal(leg.leg, "rsync-up-down", `${tag}: only rsync may be skipped`);
       assert.equal(leg.exit_code, null, `${tag} rsync-up-down: a skipped leg has a null exit code`);
@@ -2669,7 +2680,7 @@ function g1Document(tag, alias, { rsync = true, failLeg = null, auditPeer = null
   const legs = ["ssh-true", "ssh-cat-roundtrip", "scp-up-down", "sftp-put-get", "rsync-up-down", "cleanup"].map((leg) => {
     if (leg === "rsync-up-down" && !rsync) return { leg, status: "skipped", exit_code: null, detail: "rsync not installed on this client" };
     const timed = leg === "cleanup" ? {} : { ms: 12 };
-    if (leg === failLeg) return { leg, ...timed, status: "fail", exit_code: 1, detail: "sha mismatch after the round trip" };
+    if (leg === failLeg) return { leg, ...timed, status: "fail", exit_code: 0, detail: "sha mismatch after the round trip" };
     const bytes = G1_TRANSFER_LEGS.has(leg) ? { bytes: 1_048_576 } : {};
     return { leg, ...timed, status: "pass", exit_code: 0, ...bytes, detail: "" };
   });

@@ -1413,7 +1413,7 @@ function runSelfTest() {
       [(g1) => { g1.legs.at(-1).leg = "ssh-true"; }, /the six required legs, in collection order/],
       [(g1) => { g1.legs[0].status = "mystery"; }, /status must be pass\|fail\|skipped/],
       [(g1) => { g1.legs[0].exit_code = 7; }, /a passing leg exits 0/],
-      [(g1) => { g1.legs[0].status = "fail"; }, /a failed leg has a nonzero integer exit code/],
+      [(g1) => { g1.legs[0].status = "fail"; g1.legs[0].exit_code = "1"; }, /a failed leg has an integer or null exit code/],
       [(g1) => { g1.legs[0].status = "skipped"; g1.legs[0].exit_code = null; delete g1.legs[0].ms; }, /only rsync may be skipped/],
       [(g1) => { g1.legs[4].status = "skipped"; g1.legs[4].exit_code = null; delete g1.legs[4].bytes; }, /this outcome has no elapsed-time field/],
       [(g1) => { g1.legs[1].bytes = 0; }, /successful bytes must equal size_bytes/],
@@ -1432,6 +1432,34 @@ function runSelfTest() {
     ]) {
       assert.throws(() => deriveOnly(g1Case(mutate).cfg), error);
     }
+    checks++;
+
+    // The collector's own failure shapes are evidence, not malformed input:
+    // a sha mismatch is `fail` with exit 0 and a signal-killed client is
+    // `fail` with a null exit. Both derive a FAIL row, never a refusal.
+    for (const exitCode of [0, null]) {
+      const shaMismatch = g1Case((g1) => {
+        const leg = g1.legs[1];
+        leg.status = "fail";
+        leg.exit_code = exitCode;
+        leg.detail = "sha mismatch after the round trip";
+        delete leg.bytes;
+        g1.all_passed = false;
+      });
+      const derived = deriveOnly(shaMismatch.cfg).record;
+      const row = derived.criteria.find((c) => c.id === "G1.client_matrix_mac_dev_to_odin_dev");
+      assert.equal(row.pass, false, `a sha-mismatch leg (exit ${exitCode}) is an unmet G1 gate`);
+      assert.equal(derived.verdict, "FAIL", `a sha-mismatch leg (exit ${exitCode}) is a FAIL verdict`);
+    }
+    checks++;
+
+    // The last close row races the collector's `ended` stamp: the next
+    // millisecond is the same close, three seconds later is another session.
+    const lateCloseRow = (deltaMs) => g1Case((g1) => {
+      g1.audit.rows.at(-1).timestamp = new Date(Date.parse(g1.ended) + deltaMs).toISOString();
+    });
+    deriveOnly(lateCloseRow(1).cfg);
+    assert.throws(() => deriveOnly(lateCloseRow(3_000).cfg), /audit row 8 timestamp is outside the matrix window/);
     checks++;
 
     // A missing required client is a valid observation but an unmet hard
