@@ -407,6 +407,16 @@ function runSelfTest() {
       mutate(fixture.cfg);
       return fixture;
     };
+    const g4Case = (mutate) => {
+      const fixture = build();
+      mutate(fixture.cfg);
+      return fixture;
+    };
+    const editG4InstallPair = (cfg, mutate) => {
+      for (const name of ["M2.4-g4-set-installed-mac-dev.jsonl", "M2.4-e21-set-installed-mac-dev.jsonl"]) {
+        editJsonl(cfg, name, (rows) => mutate(rows[0]));
+      }
+    };
     const loseLastG3Sample = (cfg, clearTimestamps) => {
       let rawStats;
       editJsonl(cfg, "M2.4-g3-a-samples.jsonl", (rows) => {
@@ -687,6 +697,159 @@ function runSelfTest() {
     ]) {
       assert.throws(() => deriveOnly(g3Case(mutate).cfg), error);
     }
+    checks++;
+
+    // G4 is a closed five-file causal bundle, not "the newest row" from two
+    // open-ended harvests. Each mutation reaches the derivation directly, so
+    // the new shape/cardinality guard—not record byte comparison—is what
+    // discriminates it.
+    for (const [mutate, error] of [
+      [(cfg) => edit(cfg, "M2.4-g4-context.json", (context) => { context.alternate_t_drop = context.t_drop; }), /G4: context: fields/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.alternate_id = row.id; }), /G4: install row: fields/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.alternate_seq = row.payload.seq; }), /G4: install payload: fields/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].alternate_id = rows[3].id; }), /G4: close row 4: fields/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].payload.alternate_clean = false; }), /G4: close row 4 payload: fields/],
+      [(cfg) => edit(cfg, "M2.4-g4-tag98-held.json", (tag98) => { tag98.alternate_epoch = tag98.installed_epoch; }), /tag98: fields/],
+      [(cfg) => edit(cfg, "M2.4-g4-tag98-held.json", (tag98) => { tag98.peers[0].alternate_presence = tag98.peers[0].presence; }), /peer 1: fields/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-set-installed-mac-dev.jsonl", (rows) => { rows.push({ ...rows[0] }); }), /set harvest contains exactly one row/],
+      [(cfg) => editJsonl(cfg, "M2.4-e21-set-installed-mac-dev.jsonl", (rows) => {
+        const duplicate = { ...rows[0], sequence: rows[0].sequence + 1, id: "00000000-0000-7000-8000-000000000401" };
+        duplicate.timestamp = new Date(Date.parse(rows[0].timestamp) + 1).toISOString();
+        rows.push(duplicate);
+      }), /E21 mac-dev set harvest contains exactly one row/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-set-installed-mac-dev.jsonl", (rows) => { rows[0].payload.issued_at_unix++; }), /not field-for-field the E21 mac-dev install row/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows.pop(); }), /close harvest contains exactly three dialed rows and one served row/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows.push({ ...rows[3] }); }), /close harvest contains exactly three dialed rows and one served row/],
+      [(cfg) => rmSync(join(cfg.transcripts, "M2.4-g4-tag98-held.json")), /missing transcript: M2\.4-g4-tag98-held\.json/],
+    ]) {
+      assert.throws(() => deriveOnly(g4Case(mutate).cfg), error);
+    }
+    checks++;
+
+    // The install and four close rows bind every actor, identity and payload
+    // field needed to identify this exact held odin→mac stream. A coherent
+    // peer/topology relabel is still the wrong pair and must refuse.
+    for (const [mutate, error] of [
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.id = "not-an-audit-id"; }), /install id/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.seat_device_uuid = "00000003-0000-4000-8000-000000000003"; }), /install target identity is mac-dev/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.records_verified = 4; }), /exact five-record set/],
+      [(cfg) => editG4InstallPair(cfg, (row) => { row.payload.revoked_grant_ids.push("other"); }), /exact revoked grant ids/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[1].payload.direction = "served"; }), /close row directions\/order/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[0].actor_user = "00000007-0000-4000-8000-000000000007"; }), /three dialed rows have different actor_user/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[1].actor_session = rows[0].actor_session; }), /three dialed rows reuse an actor_session/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].actor_session = "00000007-0000-4000-8000-000000000007"; }), /close row 4 actor_session/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[2].payload.target_service = "other"; }), /close row 3 target_service/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[2].payload.path_kind = "relay"; }), /close row 3 path_kind/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].payload.clean = true; }), /close row 4 clean/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].payload.bytes_up++; }), /context bytes_up does not join the served row/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].payload.duration_ms = 1; }), /duration does not reach before t_drop/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[2].sequence = 400; }), /prior close sequence does not precede the install append/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].sequence++; }), /not sequence-adjacent/],
+      [(cfg) => editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => { rows[3].id = "00000000-0000-7000-8000-000000000400"; }), /install and close rows reuse an audit id/],
+      [(cfg) => edit(cfg, "M2.4-g4-context.json", (context) => { context.client_exit_code = 256; }), /exit code is an integer in 1\.\.255/],
+      [(cfg) => edit(cfg, "M2.4-g4-context.json", (context) => { context.client_stderr = "not the bridge close line"; }), /client_stderr is not the bridge close line/],
+    ]) {
+      assert.throws(() => deriveOnly(g4Case(mutate).cfg), error);
+    }
+    const relabelledPeer = g4Case((cfg) => {
+      const replacement = "00000003-0000-4000-8000-000000000003";
+      editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => {
+        for (const row of rows) row.payload.peer_device_uuid = replacement;
+      });
+      edit(cfg, "M2.4-g4-tag98-held.json", (tag98) => {
+        const oldHeld = tag98.peers.find((peer) => peer.path_kind === "direct");
+        Object.assign(oldHeld, { last_transition_at: null, path_kind: null, presence: "gone", relay_url: null, rtt_ms: null });
+        const replacementPeer = tag98.peers.find((peer) => peer.device_uuid === replacement);
+        Object.assign(replacementPeer, {
+          last_transition_at: "2026-09-05T12:20:00.000Z", path_kind: "direct", presence: "up",
+          relay_url: "https://relay.example.invalid/", rtt_ms: 5,
+        });
+      });
+    });
+    assert.throws(
+      () => deriveOnly(relabelledPeer.cfg),
+      /held client identity is odin-dev/,
+      "G4 binds the held stream to the standing odin-dev client identity",
+    );
+    checks++;
+
+    // Fraction-preserving arithmetic catches edits which Date.parse floors
+    // into an apparent tie. A different still-positive spacing remains an
+    // observation; the standing content root pins this record's raw 0.527 ms
+    // while its generated row retains the historical 1.00-ms rendering.
+    const reversedFraction = g4Case((cfg) => {
+      editG4InstallPair(cfg, (row) => { row.timestamp = "2026-09-05T12:25:00.000900Z"; });
+      editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => {
+        rows[3].timestamp = "2026-09-05T12:25:00.000800Z";
+      });
+    });
+    assert.throws(
+      () => deriveOnly(reversedFraction.cfg),
+      /served-close append does not follow the install append/,
+      "G4 exact fractional ordering rejects a reversed sub-millisecond pair",
+    );
+    const changedFraction = g4Case((cfg) => {
+      editJsonl(cfg, "M2.4-g4-served-mac-dev.jsonl", (rows) => {
+        rows[3].timestamp = rows[3].timestamp.replace("101Z", "102Z");
+      });
+    });
+    assert.equal(
+      deriveOnly(changedFraction.cfg).record.criteria.find((criterion) => criterion.id === "G4.revocation_teardown_real_fleet").pass,
+      true,
+    );
+    const baselineG4 = deriveOnly(build().cfg).record.criteria.find((criterion) => criterion.id === "G4.revocation_teardown_real_fleet");
+    assert.match(baselineG4.actual, /install → teardown 1\.00 ms/);
+    checks++;
+
+    // Tag 98 is only corroborating topology. Its endpoint identities and
+    // direct/up state are joined, while RTT/inference metadata cannot be
+    // promoted into an SSH stream identity.
+    for (const [mutate, error] of [
+      [(cfg) => edit(cfg, "M2.4-g4-tag98-held.json", (tag98) => { tag98.peers.pop(); }), /exact eight remote peers/],
+      [(cfg) => edit(cfg, "M2.4-g4-tag98-held.json", (tag98) => {
+        tag98.peers.find((peer) => peer.path_kind === "direct").endpoint_id = "33".repeat(32);
+      }), /held peer member endpoint/],
+      [(cfg) => edit(cfg, "M2.4-g4-tag98-held.json", (tag98) => { tag98.endpoint_id = "33".repeat(32); }), /target member endpoint/],
+      [(cfg) => edit(cfg, "M2.4-g4-tag98-held.json", (tag98) => {
+        tag98.peers.find((peer) => peer.path_kind === "direct").path_kind = "relay";
+      }), /held peer topology is direct/],
+    ]) {
+      assert.throws(() => deriveOnly(g4Case(mutate).cfg), error);
+    }
+    const topologyOnly = g4Case((cfg) => {
+      edit(cfg, "M2.4-g4-tag98-held.json", (tag98) => {
+        const held = tag98.peers.find((peer) => peer.path_kind === "direct");
+        held.advertises_inference = !held.advertises_inference;
+        held.rtt_ms = 999;
+      });
+      const context = readJson(join(cfg.transcripts, "M2.4-g4-context.json"));
+      edit(cfg, "M2.4-g4-context.json", (value) => {
+        value.t_exit = new Date(Date.parse(context.t_drop) - 1).toISOString();
+      });
+    });
+    assert.equal(deriveOnly(topologyOnly.cfg).record.criteria.find((criterion) => criterion.id === "G4.revocation_teardown_real_fleet").pass, true);
+    checks++;
+
+    // Every G4 layer belongs to one fleet session, and every available stamp
+    // lies inside that owner's declared collection window.
+    const splitOwner = g4Case((cfg) => {
+      edit(cfg, "M2.4-s5-run.json", (sidecar) => {
+        sidecar.evidence_files = sidecar.evidence_files.filter((name) => name !== "M2.4-g4-tag98-held.json");
+      });
+      edit(cfg, "M2.4-s4-run.json", (sidecar) => { sidecar.evidence_files.push("M2.4-g4-tag98-held.json"); });
+    });
+    assert.throws(
+      () => deriveOnly(splitOwner.cfg),
+      /G4: its causal files are split across fleet sidecars/,
+      "G4 causal files have one fleet-sidecar owner",
+    );
+    const outsideWindow = g4Case((cfg) => {
+      const context = readJson(join(cfg.transcripts, "M2.4-g4-context.json"));
+      edit(cfg, "M2.4-s5-run.json", (sidecar) => {
+        sidecar.started = new Date(Date.parse(context.t_drop) + 1).toISOString();
+      });
+    });
+    assert.throws(() => deriveOnly(outsideWindow.cfg), /timestamp 1 is outside owning sidecar M2\.4-s5-run\.json's window/);
     checks++;
 
     // G1 is exactly six ordered steps with closed evidence fields. These are

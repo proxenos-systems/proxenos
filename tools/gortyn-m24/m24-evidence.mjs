@@ -188,6 +188,20 @@ const unixMs = (iso, label) => {
   return t;
 };
 
+// Date.parse intentionally supplies the protected record's historical
+// millisecond rendering. G4 also retains six-digit audit fractions, so its
+// append-order proof needs a parser which does not discard the last three
+// digits before ordering the appends and deriving their raw spacing.
+const unixNs = (iso, label) => {
+  assertIso(iso, label);
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(iso);
+  assert(match != null, `${label}: timestamp has no exact UTC fractional form`);
+  const secondsMs = Date.parse(`${match[1]}Z`);
+  assert(Number.isFinite(secondsMs), `${label}: unparseable timestamp ${iso}`);
+  const fractionNs = BigInt((match[2] ?? "").padEnd(9, "0"));
+  return BigInt(secondsMs) * 1_000_000n + fractionNs;
+};
+
 // ---- the reader: every path it hands out is recorded as read ----
 function makeCtx(dir) {
   const files = new Set();
@@ -882,39 +896,298 @@ function g3Sentence(leg, o) {
   );
 }
 
-// ---- G4: revocation → teardown on the real fleet ----
-function deriveG4(ctx, o) {
-  const context = ctx.json("M2.4-g4-context.json");
-  const install = newestRow(ctx.jsonl("M2.4-g4-set-installed-mac-dev.jsonl"), "G4 mac-dev grant.set_installed");
-  const served = newestRow(ctx.jsonl("M2.4-g4-served-mac-dev.jsonl"), "G4 mac-dev served ssh.stream_closed");
+// ---- G4: revocation → close-audit append on the real fleet ----
+const G4_FILES = {
+  context: "M2.4-g4-context.json",
+  install: "M2.4-g4-set-installed-mac-dev.jsonl",
+  close: "M2.4-g4-served-mac-dev.jsonl",
+  heldTopology: "M2.4-g4-tag98-held.json",
+  e21Install: "M2.4-e21-set-installed-mac-dev.jsonl",
+};
+const G4_CONTEXT_FIELDS = ["client_exit_code", "client_stderr", "t_drop", "t_exit"];
+const G4_INSTALL_FIELDS = [
+  "actor_sandbox", "actor_session", "actor_task", "actor_user", "event_kind", "id", "payload", "sequence",
+  "timestamp",
+];
+const G4_INSTALL_PAYLOAD_FIELDS = [
+  "authority_key_hex", "dropped_duplicate_ids", "dropped_unverifiable", "issued_at_unix", "records_verified",
+  "refresh_interval_secs", "revoked_grant_ids", "scope_device_uuid", "seat_device_uuid", "seq", "source",
+];
+const G4_CLOSE_FIELDS = [
+  "actor_sandbox", "actor_session", "actor_task", "actor_user", "event_kind", "id", "payload", "sequence",
+  "timestamp",
+];
+const G4_CLOSE_PAYLOAD_FIELDS = [
+  "bytes_down", "bytes_up", "clean", "dial_kind", "direction", "duration_ms", "path_kind", "peer_device_uuid",
+  "target_service",
+];
+const G4_TAG98_FIELDS = [
+  "coordinator", "device_uuid", "enabled", "endpoint_id", "installed_epoch", "key_binding", "members", "peers",
+  "relays",
+];
+const G4_TAG98_COORDINATOR_FIELDS = ["connections", "served_epoch", "serving"];
+const G4_TAG98_CONNECTION_FIELDS = ["connected", "endpoint_id", "origin"];
+const G4_TAG98_KEY_BINDING_FIELDS = ["installed_words", "live_words", "rotation_pending"];
+const G4_TAG98_MEMBER_FIELDS = [
+  "capability_pubkey", "device_uuid", "endpoint_id", "key_binding_words", "not_after", "user_id",
+];
+const G4_TAG98_PEER_FIELDS = [
+  "advertises_inference", "device_uuid", "endpoint_id", "gone_reason", "last_transition_at", "path_kind", "presence",
+  "relay_url", "rtt_ms",
+];
+const G4_TAG98_RELAYS_FIELDS = [
+  "authorized", "bootstrap", "bootstrap_active", "effective", "selection", "staged_rebind",
+];
+const G4_TAG98_AUTHORIZED_FIELDS = ["name", "region", "roles", "url"];
+const G4_TAG98_EFFECTIVE_FIELDS = ["gate_reason", "gated", "name", "tier", "tier_expiry", "url"];
+// Standing G4 pair, independent of G3's lane mapping: mac-dev is the target
+// whose hash chain carries both appends; odin-dev is the held client.
+const G4_TARGET_UUID = "47a22b92-ecae-4dfc-8e0b-028ea98c47c9";
+const G4_CLIENT_UUID = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+
+function g4Owner(sidecars) {
+  const names = Object.values(G4_FILES);
+  const owners = names.map((file) => {
+    const matches = Object.entries(sidecars).filter(([, sidecar]) => sidecar.evidence_files.includes(file));
+    assert.equal(matches.length, 1, `G4: ${file} must have exactly one fleet-sidecar owner`);
+    return matches[0];
+  });
+  assert.equal(new Set(owners.map(([name]) => name)).size, 1, "G4: its causal files are split across fleet sidecars");
+  return owners[0];
+}
+
+function assertG4Tag98(tag98, install, peerUuid) {
+  const label = G4_FILES.heldTopology;
+  assertExactFields(tag98, G4_TAG98_FIELDS, `${label}: tag98`);
+  assert.equal(tag98.enabled, true, `${label}: mesh enabled`);
+  assert.equal(tag98.installed_epoch, 20, `${label}: snapshot is the pre-revocation epoch`);
+  assert.equal(tag98.device_uuid, install.payload.seat_device_uuid, `${label}: device is the target mac-dev seat`);
+  assert.equal(tag98.device_uuid, G4_TARGET_UUID, `${label}: target identity is mac-dev`);
+  assert(G1_UUID_RE.test(tag98.device_uuid ?? ""), `${label}: device_uuid`);
+  assert(/^[0-9a-f]{64}$/.test(tag98.endpoint_id ?? ""), `${label}: endpoint_id`);
+
+  assertExactFields(tag98.key_binding, G4_TAG98_KEY_BINDING_FIELDS, `${label}: key_binding`);
+  assert(typeof tag98.key_binding.live_words === "string" && tag98.key_binding.live_words !== "", `${label}: live key binding`);
+  assert.equal(tag98.key_binding.installed_words, tag98.key_binding.live_words, `${label}: installed/live key binding`);
+  assert.equal(tag98.key_binding.rotation_pending, false, `${label}: key rotation is not pending`);
+
+  assertExactFields(tag98.coordinator, G4_TAG98_COORDINATOR_FIELDS, `${label}: coordinator`);
+  assert.equal(tag98.coordinator.served_epoch, 20, `${label}: coordinator served epoch`);
+  assert.equal(tag98.coordinator.serving, false, `${label}: coordinator serving`);
+  assert(Array.isArray(tag98.coordinator.connections), `${label}: coordinator connections`);
+  assert.equal(tag98.coordinator.connections.length, 1, `${label}: coordinator connection cardinality`);
+  for (const [i, connection] of tag98.coordinator.connections.entries()) {
+    assertExactFields(connection, G4_TAG98_CONNECTION_FIELDS, `${label}: coordinator connection ${i + 1}`);
+    assert.equal(typeof connection.connected, "boolean", `${label}: coordinator connection ${i + 1} connected`);
+    assert(/^[0-9a-f]{64}$/.test(connection.endpoint_id ?? ""), `${label}: coordinator connection ${i + 1} endpoint_id`);
+    assert.equal(connection.origin, "static", `${label}: coordinator connection ${i + 1} origin`);
+  }
+
+  assert(Array.isArray(tag98.members) && tag98.members.length === 9, `${label}: exact nine-member epoch-20 topology`);
+  for (const [i, member] of tag98.members.entries()) {
+    assertExactFields(member, G4_TAG98_MEMBER_FIELDS, `${label}: member ${i + 1}`);
+    assert(G1_UUID_RE.test(member.device_uuid ?? ""), `${label}: member ${i + 1} device_uuid`);
+    assert(/^[0-9a-f]{64}$/.test(member.endpoint_id ?? ""), `${label}: member ${i + 1} endpoint_id`);
+    assert(/^[0-9a-f]{64}$/.test(member.capability_pubkey ?? ""), `${label}: member ${i + 1} capability_pubkey`);
+    assert(typeof member.key_binding_words === "string" && member.key_binding_words !== "", `${label}: member ${i + 1} key binding`);
+    assert(typeof member.user_id === "string" && member.user_id !== "", `${label}: member ${i + 1} user_id`);
+    assertIso(member.not_after, `${label}: member ${i + 1} not_after`);
+  }
+  assert.equal(new Set(tag98.members.map((member) => member.device_uuid)).size, tag98.members.length, `${label}: duplicate member device_uuid`);
+  const ownMembers = tag98.members.filter((member) => member.device_uuid === tag98.device_uuid);
+  const peerMembers = tag98.members.filter((member) => member.device_uuid === peerUuid);
+  assert.equal(ownMembers.length, 1, `${label}: target membership`);
+  assert.equal(peerMembers.length, 1, `${label}: held peer membership`);
+  assert.equal(ownMembers[0].endpoint_id, tag98.endpoint_id, `${label}: target member endpoint`);
+
+  assert(Array.isArray(tag98.peers) && tag98.peers.length === 8, `${label}: exact eight remote peers`);
+  for (const [i, peer] of tag98.peers.entries()) {
+    assertExactFields(peer, G4_TAG98_PEER_FIELDS, `${label}: peer ${i + 1}`);
+    assert(G1_UUID_RE.test(peer.device_uuid ?? ""), `${label}: peer ${i + 1} device_uuid`);
+    assert(/^[0-9a-f]{64}$/.test(peer.endpoint_id ?? ""), `${label}: peer ${i + 1} endpoint_id`);
+    assert.equal(typeof peer.advertises_inference, "boolean", `${label}: peer ${i + 1} advertises_inference`);
+    assert(peer.gone_reason == null || typeof peer.gone_reason === "string", `${label}: peer ${i + 1} gone_reason`);
+    if (peer.last_transition_at != null) assertIso(peer.last_transition_at, `${label}: peer ${i + 1} last_transition_at`);
+    assert(peer.path_kind == null || ["direct", "relay", "mixed"].includes(peer.path_kind), `${label}: peer ${i + 1} path_kind`);
+    assert(["up", "gone"].includes(peer.presence), `${label}: peer ${i + 1} presence`);
+    assert(peer.relay_url == null || typeof peer.relay_url === "string", `${label}: peer ${i + 1} relay_url`);
+    assert(peer.rtt_ms == null || (typeof peer.rtt_ms === "number" && Number.isFinite(peer.rtt_ms) && peer.rtt_ms >= 0), `${label}: peer ${i + 1} rtt_ms`);
+  }
+  assert.equal(new Set(tag98.peers.map((peer) => peer.device_uuid)).size, tag98.peers.length, `${label}: duplicate peer device_uuid`);
+  assert.deepEqual(
+    tag98.peers.map((peer) => peer.device_uuid).sort(),
+    tag98.members.filter((member) => member.device_uuid !== tag98.device_uuid).map((member) => member.device_uuid).sort(),
+    `${label}: peers are not exactly the remote members`,
+  );
+  const heldPeers = tag98.peers.filter((peer) => peer.device_uuid === peerUuid);
+  assert.equal(heldPeers.length, 1, `${label}: exactly one topology row for the held peer`);
+  assert.equal(heldPeers[0].presence, "up", `${label}: held peer topology is up`);
+  assert.equal(heldPeers[0].path_kind, "direct", `${label}: held peer topology is direct`);
+  assert.equal(heldPeers[0].endpoint_id, peerMembers[0].endpoint_id, `${label}: held peer member endpoint`);
+
+  assertExactFields(tag98.relays, G4_TAG98_RELAYS_FIELDS, `${label}: relays`);
+  assert(Array.isArray(tag98.relays.authorized), `${label}: authorized relays`);
+  assert.equal(tag98.relays.authorized.length, 1, `${label}: authorized relay cardinality`);
+  for (const [i, relay] of tag98.relays.authorized.entries()) {
+    assertExactFields(relay, G4_TAG98_AUTHORIZED_FIELDS, `${label}: authorized relay ${i + 1}`);
+    assert(typeof relay.name === "string" && relay.name !== "", `${label}: authorized relay ${i + 1} name`);
+    assert(typeof relay.region === "string" && relay.region !== "", `${label}: authorized relay ${i + 1} region`);
+    assert(Number.isSafeInteger(relay.roles) && relay.roles >= 0, `${label}: authorized relay ${i + 1} roles`);
+    assert(typeof relay.url === "string" && relay.url !== "", `${label}: authorized relay ${i + 1} url`);
+  }
+  assert.deepEqual(tag98.relays.bootstrap, [], `${label}: bootstrap relays`);
+  assert.equal(tag98.relays.bootstrap_active, false, `${label}: bootstrap_active`);
+  assert(Array.isArray(tag98.relays.effective), `${label}: effective relays`);
+  assert.equal(tag98.relays.effective.length, 1, `${label}: effective relay cardinality`);
+  for (const [i, relay] of tag98.relays.effective.entries()) {
+    assertExactFields(relay, G4_TAG98_EFFECTIVE_FIELDS, `${label}: effective relay ${i + 1}`);
+    assert(relay.gate_reason == null || typeof relay.gate_reason === "string", `${label}: effective relay ${i + 1} gate_reason`);
+    assert.equal(typeof relay.gated, "boolean", `${label}: effective relay ${i + 1} gated`);
+    assert(typeof relay.name === "string" && relay.name !== "", `${label}: effective relay ${i + 1} name`);
+    assert(Number.isSafeInteger(relay.tier) && relay.tier >= 0, `${label}: effective relay ${i + 1} tier`);
+    assertIso(relay.tier_expiry, `${label}: effective relay ${i + 1} tier_expiry`);
+    assert(typeof relay.url === "string" && relay.url !== "", `${label}: effective relay ${i + 1} url`);
+  }
+  assert.equal(tag98.relays.selection, null, `${label}: relay selection`);
+  assert.equal(tag98.relays.staged_rebind, false, `${label}: staged_rebind`);
+  // This row corroborates only that the peer topology was up/direct. Tag 98
+  // carries no SSH stream/session identifier and cannot identify the held
+  // stream or timestamp its teardown.
+  return heldPeers[0];
+}
+
+function deriveG4(ctx, o, sidecars) {
+  const context = ctx.json(G4_FILES.context);
+  const installRows = ctx.jsonl(G4_FILES.install);
+  const e21InstallRows = ctx.jsonl(G4_FILES.e21Install);
+  const closeRows = ctx.jsonl(G4_FILES.close);
+  const heldTopology = ctx.json(G4_FILES.heldTopology);
+  const [sidecarName, owner] = g4Owner(sidecars);
+
+  assertExactFields(context, G4_CONTEXT_FIELDS, "G4: context");
+  assert.equal(installRows.length, 1, "G4: set harvest contains exactly one row");
+  assert.equal(e21InstallRows.length, 1, "G4: E21 mac-dev set harvest contains exactly one row");
+  assert.deepEqual(installRows[0], e21InstallRows[0], "G4: set row is not field-for-field the E21 mac-dev install row");
+  const install = installRows[0];
+  assertExactFields(install, G4_INSTALL_FIELDS, "G4: install row");
+  assertExactFields(install.payload, G4_INSTALL_PAYLOAD_FIELDS, "G4: install payload");
+  assert(G1_UUID_RE.test(install.id ?? ""), "G4: install id");
+  assert(Number.isSafeInteger(install.sequence) && install.sequence >= 0, "G4: install sequence");
+  assertIso(install.timestamp, "G4: install timestamp");
+  for (const field of ["actor_sandbox", "actor_session", "actor_task", "actor_user"]) {
+    assert.equal(install[field], null, `G4: install ${field}`);
+  }
+  assert.equal(install.event_kind, "grant.set_installed", "G4: install event_kind");
   assert.equal(install.payload.seq, 3, "G4: the revoking install is grant seq 3");
+  assert.deepEqual(install.payload.revoked_grant_ids, [o.revokedAtSeq3], "G4: exact revoked grant ids");
+  assert.equal(install.payload.records_verified, 5, "G4: seq 3 verified the exact five-record set");
+  assert.equal(install.payload.dropped_unverifiable, 0, "G4: dropped_unverifiable");
+  assert.deepEqual(install.payload.dropped_duplicate_ids, [], "G4: dropped_duplicate_ids");
+  assert.equal(install.payload.refresh_interval_secs, 0, "G4: refresh_interval_secs");
+  assert.equal(install.payload.scope_device_uuid, "", "G4: scope_device_uuid");
+  assert.equal(install.payload.source, "file", "G4: install source");
+  assert(G1_UUID_RE.test(install.payload.seat_device_uuid ?? ""), "G4: install seat_device_uuid");
+  assert.equal(install.payload.seat_device_uuid, G4_TARGET_UUID, "G4: install target identity is mac-dev");
+  assert(/^[0-9a-f]{130}$/.test(install.payload.authority_key_hex ?? ""), "G4: install authority_key_hex");
+  assert(Number.isSafeInteger(install.payload.issued_at_unix) && install.payload.issued_at_unix > 0, "G4: install issued_at_unix");
+
+  assert.equal(closeRows.length, 4, "G4: close harvest contains exactly three dialed rows and one served row");
+  assert.deepEqual(closeRows.map((row) => row?.payload?.direction), ["dialed", "dialed", "dialed", "served"], "G4: close row directions/order");
+  let priorSequence = null;
+  let priorTimestamp = null;
+  for (const [i, row] of closeRows.entries()) {
+    const label = `G4: close row ${i + 1}`;
+    assertExactFields(row, G4_CLOSE_FIELDS, label);
+    assertExactFields(row.payload, G4_CLOSE_PAYLOAD_FIELDS, `${label} payload`);
+    assert(G1_UUID_RE.test(row.id ?? ""), `${label} id`);
+    assert(Number.isSafeInteger(row.sequence) && row.sequence >= 0, `${label} sequence`);
+    assertIso(row.timestamp, `${label} timestamp`);
+    if (priorSequence != null) assert(row.sequence > priorSequence, `${label} sequence order`);
+    if (priorTimestamp != null) assert(compareIso(row.timestamp, priorTimestamp) > 0, `${label} timestamp order`);
+    priorSequence = row.sequence;
+    priorTimestamp = row.timestamp;
+    assert.equal(row.event_kind, "ssh.stream_closed", `${label} event_kind`);
+    assert.equal(row.actor_sandbox, null, `${label} actor_sandbox`);
+    assert.equal(row.actor_task, null, `${label} actor_task`);
+    assert.equal(row.payload.target_service, "ssh", `${label} target_service`);
+    assert(G1_UUID_RE.test(row.payload.peer_device_uuid ?? ""), `${label} peer_device_uuid`);
+    for (const field of ["bytes_up", "bytes_down", "duration_ms"]) {
+      assert(Number.isSafeInteger(row.payload[field]) && row.payload[field] > 0, `${label} ${field}`);
+    }
+    assert.equal(row.payload.path_kind, "direct", `${label} path_kind`);
+    assert.equal(row.payload.clean, false, `${label} clean`);
+    if (i < 3) {
+      assert(G1_UUID_RE.test(row.actor_session ?? ""), `${label} actor_session`);
+      assert(G1_UUID_RE.test(row.actor_user ?? ""), `${label} actor_user`);
+      assert.equal(row.payload.dial_kind, "warm", `${label} dial_kind`);
+    } else {
+      assert.equal(row.actor_session, null, `${label} actor_session`);
+      assert.equal(row.actor_user, null, `${label} actor_user`);
+      assert.equal(row.payload.dial_kind, "", `${label} dial_kind`);
+    }
+  }
+  assert.equal(new Set(closeRows.map((row) => row.id)).size, closeRows.length, "G4: duplicate close-row id");
+  assert.equal(new Set(closeRows.slice(0, 3).map((row) => row.actor_user)).size, 1, "G4: the three dialed rows have different actor_user values");
+  assert.equal(new Set(closeRows.slice(0, 3).map((row) => row.actor_session)).size, 3, "G4: the three dialed rows reuse an actor_session");
+  assert.equal(new Set(closeRows.map((row) => row.payload.peer_device_uuid)).size, 1, "G4: close rows do not name one peer identity");
+  const served = closeRows[3];
+  assert.equal(served.payload.peer_device_uuid, G4_CLIENT_UUID, "G4: held client identity is odin-dev");
+  assert(closeRows[2].sequence < install.sequence, "G4: the prior close sequence does not precede the install append");
+  assert(compareIso(closeRows[2].timestamp, install.timestamp) < 0, "G4: the prior close timestamp does not precede the install append");
+  assert.equal(served.sequence, install.sequence + 1, "G4: served-close append is not sequence-adjacent to the install append");
+  assert.equal(new Set([install.id, ...closeRows.map((row) => row.id)]).size, 5, "G4: install and close rows reuse an audit id");
+
   assert(
-    install.payload.revoked_grant_ids.includes(o.revokedAtSeq3),
-    `G4: seq 3 does not revoke ${o.revokedAtSeq3}`,
+    Number.isSafeInteger(context.client_exit_code) && context.client_exit_code >= 1 && context.client_exit_code <= 255,
+    "G4: held client exit code is an integer in 1..255",
   );
-  assert.equal(served.event_kind, "ssh.stream_closed", "G4: the served harvest kind");
-  assert.equal(served.payload.direction, "served", "G4: the teardown row is the TARGET's served row");
-  assert.equal(served.payload.clean, false, "G4: a revocation teardown is never a clean close");
-  assert(
-    context.client_exit_code !== 0,
-    "G4: the held client exited 0 — the session was not torn down, so the timings measure nothing",
-  );
-  assert(
-    typeof context.client_stderr === "string" && !/[\r\n]/.test(context.client_stderr),
-    "G4: client_stderr is exactly one line",
-  );
-  const tInstall = unixMs(install.timestamp, "G4 set_installed timestamp");
-  const tClose = unixMs(served.timestamp, "G4 served timestamp");
+  assert(typeof context.client_stderr === "string" && !/[\r\n]/.test(context.client_stderr), "G4: client_stderr is exactly one line");
+  const stderrMatch = /^proxenos-ssh: relay closed: error \(([0-9]+) B up, ([0-9]+) B down\)$/.exec(context.client_stderr);
+  assert(stderrMatch != null, "G4: client_stderr is not the bridge close line");
+  const contextBytesUp = Number(stderrMatch[1]);
+  const contextBytesDown = Number(stderrMatch[2]);
+  assert(Number.isSafeInteger(contextBytesUp), "G4: context bytes_up is not a safe integer");
+  assert(Number.isSafeInteger(contextBytesDown), "G4: context bytes_down is not a safe integer");
+  assert.equal(contextBytesUp, served.payload.bytes_up, "G4: context bytes_up does not join the served row");
+  assert.equal(contextBytesDown, served.payload.bytes_down, "G4: context bytes_down does not join the served row");
+  assertIso(context.t_drop, "G4: t_drop");
+  assertIso(context.t_exit, "G4: t_exit");
+
+  const tInstall = unixMs(install.timestamp, "G4 install append timestamp");
+  const tClose = unixMs(served.timestamp, "G4 served-close append timestamp");
   const tDrop = unixMs(context.t_drop, "G4 t_drop");
-  assert(tClose >= tInstall, "G4: the teardown precedes its own install");
-  assert(tInstall >= tDrop, "G4: the install precedes the file drop that carried it");
-  assertIso(context.t_exit, "G4 t_exit");
+  const tInstallNs = unixNs(install.timestamp, "G4 install append timestamp");
+  const tCloseNs = unixNs(served.timestamp, "G4 served-close append timestamp");
+  const tDropNs = unixNs(context.t_drop, "G4 t_drop");
+  assert(tCloseNs > tInstallNs, "G4: served-close append does not follow the install append");
+  assert(tInstallNs > tDropNs, "G4: install append does not follow the file-drop stamp that carried it");
+  assert(
+    tCloseNs - BigInt(served.payload.duration_ms) * 1_000_000n < tDropNs,
+    "G4: served duration does not reach before t_drop, so the row does not prove a held stream",
+  );
+
+  const peerUuid = served.payload.peer_device_uuid;
+  assertG4Tag98(heldTopology, install, peerUuid);
+  const windowStamps = [context.t_drop, context.t_exit, install.timestamp, ...closeRows.map((row) => row.timestamp)];
+  for (const [i, stamp] of windowStamps.entries()) {
+    assert(
+      compareIso(stamp, owner.started) >= 0 && compareIso(stamp, owner.ended) <= 0,
+      `G4: timestamp ${i + 1} is outside owning sidecar ${sidecarName}'s window`,
+    );
+  }
+
+  // Sequence adjacency and the exact fractional delta prove serialized audit
+  // append order only. Neither event timestamp is the actual teardown time;
+  // t_exit is an odin clock and is deliberately never ordered against them.
   return {
     context,
     install,
     served,
-    installToTeardownMs: tClose - tInstall,
-    deliveryToTeardownMs: tClose - tDrop,
+    installToCloseAppendMs: tClose - tInstall,
+    deliveryToCloseAppendMs: tClose - tDrop,
+    rawAppendSpacingMs: Number(tCloseNs - tInstallNs) / 1e6,
+    deliveryToInstallAppendExactMs: Number(tInstallNs - tDropNs) / 1e6,
+    deliveryToCloseAppendExactMs: Number(tCloseNs - tDropNs) / 1e6,
   };
 }
 
@@ -1461,7 +1734,7 @@ export function deriveRecord(dir, options = {}) {
   const e21 = () => once("e21", () => deriveE21(ctx, o));
   const g2 = () => once("g2", () => deriveG2(ctx));
   const g3 = (m) => once(`g3-${m}`, () => deriveG3(ctx, o, m));
-  const g4 = () => once("g4", () => deriveG4(ctx, o));
+  const g4 = () => once("g4", () => deriveG4(ctx, o, sidecars));
   const g1 = (tag) => once(`g1-${tag}`, () => deriveG1(ctx, tag));
   const g5 = (tag, path) => once(`g5-${tag}`, () => deriveG5(ctx, tag, path));
   const g5direct = () => o.g5Hosts.map((h) => g5(`M2.4-g5-direct-${h}`, "direct"));
@@ -1598,15 +1871,15 @@ export function deriveRecord(dir, options = {}) {
       return {
         actual:
           `the held odin-dev → mac-dev session, torn down by the epoch-21 install (mac-dev is compose host, target and the one clock): ` +
-          `install → teardown ${ms(g.installToTeardownMs)} ms (mac-dev's grant.set_installed seq 3 row → its served ssh.stream_closed row, clean=false; ` +
+          `install → teardown ${ms(g.installToCloseAppendMs)} ms (mac-dev's grant.set_installed seq 3 row → its served ssh.stream_closed row, clean=false; ` +
           `both from mac-dev's hash chain, so ONE clock at the audit timestamp's millisecond resolution). ` +
-          `delivery → teardown ${ms(g.deliveryToTeardownMs)} ms from t_drop (the file drop, also stamped on mac-dev). ` +
+          `delivery → teardown ${ms(g.deliveryToCloseAppendMs)} ms from t_drop (the file drop, also stamped on mac-dev). ` +
           `The held client exited ${g.context.client_exit_code} with one stderr line \`${g.context.client_stderr}\` at ${g.context.t_exit} — ` +
           `stamped on ODIN's clock and therefore recorded, never differenced against a mac-dev stamp (cross-seat). ` +
           `N = 1: a single real-fleet sample ratifies the bracket if it sits inside, and MOVES it otherwise — never a re-collection trigger` +
-          `${g.installToTeardownMs > o.g4TargetMs ? `. FINDING: ${ms(g.installToTeardownMs)} ms exceeds the [target ${o.g4TargetMs}] ms bracket` : ""}`,
-        pass: g.installToTeardownMs <= o.g4TargetMs,
-        bracketOnly: g.installToTeardownMs > o.g4TargetMs,
+          `${g.installToCloseAppendMs > o.g4TargetMs ? `. FINDING: ${ms(g.installToCloseAppendMs)} ms exceeds the [target ${o.g4TargetMs}] ms bracket` : ""}`,
+        pass: g.installToCloseAppendMs <= o.g4TargetMs,
+        bracketOnly: g.installToCloseAppendMs > o.g4TargetMs,
       };
     },
     "G5.cold_dial_direct_real_pair": () => {
@@ -2152,15 +2425,22 @@ export function writeSyntheticFixture(dir, writeFile) {
       epoch: 20, members: 9, authority_key_hex: "ef".repeat(33), source: "file",
     }, T0 + 17 * 60_000 + i)]);
   });
-  const t021 = T0 + 86_400_000;
+  const t021 = T0 + 2 * 3_600_000 + 10 * 60_000;
   w("M2.4-e21-ceremony.txt", `epoch-21 ceremony (synthetic)\nt0=${ISO(t021)}\n`);
   json("M2.4-e21-tag98-after-mac-dev.json", tag98(21, after9));
+  let e21MacInstall;
   seats.forEach((seat, i) => {
-    jsonl(`M2.4-e21-set-installed-${seat}.jsonl`, [auditRow(200 + i, "grant.set_installed", {
-      seq: 3, issued_at_unix: Math.floor(t021 / 1000), records_verified: 4, dropped_unverifiable: 0,
-      dropped_duplicate_ids: [], refresh_interval_secs: null, scope_device_uuid: "", seat_device_uuid: UUID(1),
-      authority_key_hex: "ef".repeat(33), revoked_grant_ids: [DEFAULTS.revokedAtSeq3], source: "file",
-    }, t021 + 15 * 60_000 + i)]);
+    const row = auditRow(seat === "mac-dev" ? 400 : 200 + i, "grant.set_installed", {
+      seq: 3, issued_at_unix: Math.floor(t021 / 1000), records_verified: 5, dropped_unverifiable: 0,
+      dropped_duplicate_ids: [], refresh_interval_secs: 0, scope_device_uuid: "",
+      seat_device_uuid: seat === "mac-dev" ? G4_TARGET_UUID : UUID(1),
+      authority_key_hex: `04${"ef".repeat(64)}`, revoked_grant_ids: [DEFAULTS.revokedAtSeq3], source: "file",
+    }, t021 + 15 * 60_000 + i);
+    if (seat === "mac-dev") {
+      row.timestamp = `${ISO(t021 + 15 * 60_000).slice(0, -1)}574Z`;
+      e21MacInstall = row;
+    }
+    jsonl(`M2.4-e21-set-installed-${seat}.jsonl`, [row]);
   });
 
   // --- G1 ---
@@ -2230,21 +2510,78 @@ export function writeSyntheticFixture(dir, writeFile) {
   }
 
   // --- G4 ---
-  const tDrop = T0 + 3_600_000;
+  const tInstallMs = Date.parse(e21MacInstall.timestamp);
+  const tDrop = tInstallMs - 40;
   json("M2.4-g4-context.json", {
     t_drop: ISO(tDrop), client_exit_code: 255,
     client_stderr: "proxenos-ssh: relay closed: error (6 B up, 6 B down)",
     t_exit: ISO(tDrop + 900),
   });
-  jsonl("M2.4-g4-set-installed-mac-dev.jsonl", [auditRow(400, "grant.set_installed", {
-    seq: 3, issued_at_unix: Math.floor(tDrop / 1000), records_verified: 4, dropped_unverifiable: 0,
-    dropped_duplicate_ids: [], refresh_interval_secs: null, scope_device_uuid: "", seat_device_uuid: UUID(1),
-    authority_key_hex: "ef".repeat(33), revoked_grant_ids: [DEFAULTS.revokedAtSeq3], source: "file",
-  }, tDrop + 40)]);
-  jsonl("M2.4-g4-served-mac-dev.jsonl", [auditRow(401, "ssh.stream_closed", {
-    peer_device_uuid: UUID(2), direction: "served", target_service: "ssh",
-    bytes_up: 6, bytes_down: 6, duration_ms: 4000, path_kind: "direct", clean: false, dial_kind: "",
-  }, tDrop + 140)]);
+  jsonl("M2.4-g4-set-installed-mac-dev.jsonl", [e21MacInstall]);
+  const g4CloseRows = [
+    auditRow(350, "ssh.stream_closed", {
+      peer_device_uuid: G4_CLIENT_UUID, direction: "dialed", target_service: "ssh",
+      bytes_up: 30, bytes_down: 40, duration_ms: 20, path_kind: "direct", clean: false, dial_kind: "warm",
+    }, tDrop - 30_000),
+    auditRow(370, "ssh.stream_closed", {
+      peer_device_uuid: G4_CLIENT_UUID, direction: "dialed", target_service: "ssh",
+      bytes_up: 31, bytes_down: 41, duration_ms: 21, path_kind: "direct", clean: false, dial_kind: "warm",
+    }, tDrop - 20_000),
+    auditRow(390, "ssh.stream_closed", {
+      peer_device_uuid: G4_CLIENT_UUID, direction: "dialed", target_service: "ssh",
+      bytes_up: 32, bytes_down: 42, duration_ms: 22, path_kind: "direct", clean: false, dial_kind: "warm",
+    }, tDrop - 10_000),
+    auditRow(401, "ssh.stream_closed", {
+      peer_device_uuid: G4_CLIENT_UUID, direction: "served", target_service: "ssh",
+      bytes_up: 6, bytes_down: 6, duration_ms: 4000, path_kind: "direct", clean: false, dial_kind: "",
+    }, tInstallMs + 1),
+  ];
+  g4CloseRows.slice(0, 3).forEach((row, i) => { row.actor_session = UUID(4 + i); });
+  g4CloseRows[3].timestamp = `${ISO(tInstallMs + 1).slice(0, -1)}101Z`;
+  jsonl("M2.4-g4-served-mac-dev.jsonl", g4CloseRows);
+  const g4Members = after9.map((member) => ({ ...member }));
+  g4Members[0] = { ...g4Members[0], device_uuid: G4_TARGET_UUID, endpoint_id: "11".repeat(32) };
+  g4Members[1] = { ...g4Members[1], device_uuid: G4_CLIENT_UUID, endpoint_id: "22".repeat(32) };
+  const g4Peers = g4Members.filter((member) => member.device_uuid !== G4_TARGET_UUID).map((member) => {
+    const held = member.device_uuid === G4_CLIENT_UUID;
+    return {
+      advertises_inference: false,
+      device_uuid: member.device_uuid,
+      endpoint_id: member.endpoint_id,
+      gone_reason: null,
+      last_transition_at: held ? ISO(tDrop - 60_000) : null,
+      path_kind: held ? "direct" : null,
+      presence: held ? "up" : "gone",
+      relay_url: held ? "https://relay.example.invalid/" : null,
+      rtt_ms: held ? 5 : null,
+    };
+  });
+  json("M2.4-g4-tag98-held.json", {
+    ...tag98(20, g4Members),
+    device_uuid: G4_TARGET_UUID,
+    endpoint_id: "11".repeat(32),
+    coordinator: {
+      connections: [{ connected: true, endpoint_id: "ab".repeat(32), origin: "static" }],
+      served_epoch: 20,
+      serving: false,
+    },
+    peers: g4Peers,
+    relays: {
+      authorized: [{ name: "fixture", region: "fixture", roles: 1, url: "https://relay.example.invalid" }],
+      bootstrap: [],
+      bootstrap_active: false,
+      effective: [{
+        gate_reason: null,
+        gated: false,
+        name: "fixture",
+        tier: 1,
+        tier_expiry: ISO(tDrop + 86_400_000),
+        url: "https://relay.example.invalid",
+      }],
+      selection: null,
+      staged_rebind: false,
+    },
+  });
 
   // --- G5 ---
   for (const [tag, path] of [["M2.4-g5-direct-thor", "direct"], ["M2.4-g5-direct-odin", "direct"], ["M2.4-g5-relay-thor", "relay"], ["M2.4-g5-relay-odin", "relay"]]) {
@@ -2289,6 +2626,9 @@ export function writeSyntheticFixture(dir, writeFile) {
     for (let i = 0; i < buckets.length; i++) buckets[i] = buckets[i].filter((name) => !group.includes(name));
     buckets[bucketIndex].push(...group);
   }
+  const g4Group = Object.values(G4_FILES);
+  for (let i = 0; i < buckets.length; i++) buckets[i] = buckets[i].filter((name) => !g4Group.includes(name));
+  buckets[2].push(...g4Group);
   SIDECARS.forEach((name, i) => {
     writeFile(join(dir, name), `${JSON.stringify({
       leg: ["s3-lan", "s4-tether", "s5-ceremony-2"][i],
