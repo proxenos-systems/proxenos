@@ -121,5 +121,19 @@ fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
         "{stderr}"
     );
     assert!(stderr.contains("--state-dir"), "{stderr}");
-    assert!(stderr.contains(state), "{stderr}");
+    // The warning renders both flag strings with `{:?}`, which escapes a
+    // Windows path's backslashes; match the rendering, not the raw path.
+    let rendered = format!("{state:?}");
+    assert!(stderr.contains(rendered.trim_matches('"')), "{stderr}");
+
+    // The second classification: an include this build cannot read (a
+    // foreign file at that path) is replaced under a warning that says so,
+    // never treated as "no flags" and dropped in silence.
+    std::fs::write(dir.path().join(".ssh/config.d/proxenos"), "Host foreign\n").unwrap();
+    let (code, _, stderr) = run_with_home(dir.path(), &["enable", "--force"]);
+    assert_eq!(code, 0, "forced enable over a foreign include: {stderr}");
+    assert!(
+        stderr.contains("could not be read for the daemon flags"),
+        "{stderr}"
+    );
 }
