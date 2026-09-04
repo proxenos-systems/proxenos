@@ -1,9 +1,31 @@
 # PRD: gortyn/phase-3 — ssh-agent credential brokering
 
 > **Status: OPEN** — scope authored 2026-07-29, vetted against the tree and
-> landed 2026-08-08. Owner: DD. Peer deliverable to
-> [gortyn/phase-2](phase-2-ssh-stream-bridge.md) (the transport half);
-> consumes the `ssh-signing` grant class from
+> landed 2026-08-08; decision 3 amended 2026-08-09 (the session-bind survey);
+> **re-partitioned 2026-09-04** (planning session, before build). What this
+> PRD called Increment 1 — the sandbox passthrough filter — is now the whole
+> phase, built as gortyn/3.1 (the protocol core, pure), 3.2 (the daemon door
+> on Linux), 3.3 (the VM backends), a fleet-ops window that is not a
+> milestone (the seq-4 ceremony: the fleet's validity refresh due before
+> `2026-10-01T19:26:11Z` plus the first `ssh-signing` grants — one ceremony),
+> then 3.4 (evaluate + close on the real fleet, workspace `0.26.0`).
+> Increment 2 (mesh agent forwarding, ALPN `proxenos/agent/1`, gates G5–G6)
+> and the joint demo phase 2 assigned to "the agent phase" move to
+> [gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (PLANNED); gate numbers
+> travel unchanged. Increment 3 (phone-resident keys, G7–G8) stays as
+> written, gated on the live-factor-channel candidate phase, and is re-homed
+> when that phase is planned. Folded in the same session, as dated
+> annotations under the decisions they touch: the identities ANSWER is
+> filtered (decision 2); a forwarding-marked session-bind taints its
+> connection (decisions 2/6); the destination is a host KEY, never a
+> hostname — the phase-1 as-built correction this text had not absorbed
+> (decision 3, §Audit, G4, §Data inventory); upstream-agent discovery is a
+> config key (decision 5); the engine-plane grant lands at tag 28+, not 27+
+> (§Producer dependency); an approval-surface block; a prior-art subsection;
+> one re-litigation guard (§Considered alternatives). Owner: DD. Peer
+> deliverable to [gortyn/phase-2](phase-2-ssh-stream-bridge.md) (the
+> transport half — CLOSED 2026-09-01 at `0.25.0`, PR #294); the composition
+> of the two is gortyn/phase-4; consumes the `ssh-signing` grant class from
 > [gortyn/phase-1](phase-1-capability-grant-model.md).
 > **Framing:** This is not a new initiative. Credential brokering is a named
 > pillar of the trust model; this PRD is the *interface decision* on committed
@@ -24,8 +46,15 @@ global trust was wrong; proxd generalizes the idea with a policy lattice that
 auto-decides within attenuated scopes and escalates to a human above them.
 Demand evidence: Krypton (loved, orphaned by Akamai acquisition), Secretive
 (Mac SE keys), 1Password agent — all prompt humans; none serve autonomous
-agents. That gap is the differentiator and also the immediate internal need
-(sandboxed sessions want `git push` today).
+agents. *Qualifier (2026-09-04):* the agent platforms that do let an agent
+push today — GitHub Copilot coding agent, OpenAI Codex cloud — do it with a
+platform-held, platform-scoped token, over HTTPS, to GitHub only,
+server-enforced (Copilot may push only to `copilot/*` branches): the
+platform's credential under the platform's policy, never the operator's own
+key under the operator's own per-signature, destination-bound policy, and
+never to an arbitrary SSH destination. Stated precisely, that is the gap —
+the differentiator and also the immediate internal need (sandboxed sessions
+want `git push` today).
 
 ## Locked decisions
 
@@ -40,6 +69,38 @@ agents. That gap is the differentiator and also the immediate internal need
    Refusing the smartcard/PKCS#11 family forecloses the CVE-2023-38408
    pattern (forwarded agent loading provider `.so` → workstation RCE)
    permanently and by construction.
+   - *Identities-answer note (amended 2026-09-04):* permitting
+     `SSH_AGENTC_REQUEST_IDENTITIES` said nothing about its ANSWER. The
+     identities returned to a sandbox are exactly (the keys covered by a
+     grant naming this requester — the union across covering grants) ∩ (what
+     the upstream agent lists at that moment). Every returned key's comment
+     field is rewritten to the key's `SHA256:` fingerprint, so no operator
+     metadata — key comments, file paths, token labels — crosses into the
+     sandbox. An empty answer is a state, not an error. The sandbox cannot
+     request what it cannot see, and the filter is a courtesy to the client,
+     never the authorization: a SIGN_REQUEST naming an unlisted key is
+     refused exactly as any uncovered request is. In this phase the requester
+     is the enforcing seat itself (`Requester::SelfSeat` — the grants that
+     count carry `allow_self_requester`).
+   - *Forwarding-bind note (amended 2026-09-04; amends decision 6 with it):*
+     `session-bind@openssh.com` carries four fields — host key, session
+     identifier, the host key's signature over it, and `is_forwarding` (the
+     survey's own tap records it: `agent-tap.ts`
+     `binds: {hostkey_fp, session_digest, is_forwarding}`). A bind with
+     `is_forwarding` set is REFUSED (`SSH_AGENT_FAILURE` + audit line) AND
+     taints the connection: every later request on it is refused, whatever
+     it is. The taint, not the refusal, is the control, because of how the
+     client behaves: OpenSSH's `ssh` opens a fresh agent connection per
+     forwarded-agent channel and sends the bind with `is_forwarding=1` as
+     that connection's first message (`clientloop.c`,
+     `client_request_agent`), and treats a failed bind as debug-level only —
+     it forwards anyway. A sandbox never re-forwards its brokered agent. A
+     client that omits the bind gains nothing: the destination bound still
+     applies to every signature. The legitimate cross-seat case is phase 4's
+     structurally attributed path (`requester_device_uuids`), never a
+     forwarded channel. The survey recorded no forwarded bind (twelve
+     `is_forwarding: false`), so the taint's test is synthetic — 3.1's table
+     twin.
 3. **Strict to-be-signed validation (signature-oracle defense):**
    SIGN_REQUEST payloads are parsed and must be one of: (a) a well-formed SSH
    userauth blob — session-id, msg 50, user, service `ssh-connection`,
@@ -57,6 +118,29 @@ agents. That gap is the differentiator and also the immediate internal need
      being signed, so it needs no per-connection extension state — and it is
      what the binding's hostname dimension should key on, with session-bind as
      the corroborating second channel.
+   - *Destination note (amended 2026-09-04 — the phase-1 as-built correction,
+     threat-model review G4):* "hostname" in clause (a) and "the binding's
+     hostname dimension" in the amendment above are wrong and were always
+     wrong: `session-bind@openssh.com` carries a host KEY, the hostbound blob
+     carries a host KEY, and neither carries a hostname; the binding's
+     dimension is `dest_hostkey_fingerprints` — "a host key, never a
+     hostname." Read "hostname" as host-key fingerprint throughout this PRD.
+     Two precisions the amendment under-states: (i) the two channels are
+     co-equal proofs, not a primary and a corroborator — a destination is
+     established by EITHER the hostbound blob's host key OR a session-bind
+     whose host-key signature over the session identifier VERIFIED and whose
+     session identifier matches the to-be-signed blob's (an unverified or
+     unmatched bind proves nothing and is no destination); when both are
+     present they must agree — the survey measured zero disagreements, and a
+     disagreement is a refusal + audit line; (ii) the session-bind channel is
+     the common case, not the fallback: git hosting front ends do not
+     negotiate the hostbound method, so a modern client pushing to GitHub
+     sends session-bind to the agent and classic `publickey` on the wire —
+     the shared verify path already says so (`SignKind::Userauth`'s
+     `dest_hostkey_fp` doc). Which channel bound each signature is an audit
+     field. A seat name may be DERIVED at audit time when the daemon's ssh
+     pin store maps the host key to a fleet `device_uuid`, recorded as
+     derived; otherwise absent — a public host is named by its key alone.
 4. **Verdict model:** the phase-1 tri-state — allow (auto, within an
    attenuated `ssh-signing` grant), prompt (human-in-loop per grant policy),
    deny. Out-of-scope is deny, not prompt; prompt is reserved for grants
@@ -70,10 +154,28 @@ agents. That gap is the differentiator and also the immediate internal need
    operator's existing upstream agent (ssh-agent, Secretive, 1Password —
    anything speaking the protocol). proxd's structural incapacity extends to
    this component from day one.
+   - *Upstream-agent discovery (amended 2026-09-04):* proxd runs as a
+     per-user LaunchAgent on macOS and a systemd user service on Linux,
+     where `SSH_AUTH_SOCK` is not in the environment as a rule — a Linux
+     user service carries none, and Secretive / 1Password set their socket
+     path in the operator's shell, not launchd's. The upstream agent is
+     therefore a config-file setting, never an environment assumption: a key
+     in `<state_dir>/config.toml` under the standing precedence rule (flag ▸
+     env ▸ file ▸ default), default = the daemon's own `SSH_AUTH_SOCK` when
+     set; unset ⇒ the door answers `unavailable` (the pin-store precedent:
+     an unset seam refuses, it never guesses). NOT on the app's key-scoped
+     config write surface — a launch default the operator edits by hand,
+     applied at restart. The key's name lands at 3.2. proxd is a client of
+     that socket exactly as `ssh-add` is; it is never an agent of record.
 6. **Per-sandbox sockets, per-connection state:** one socket per sandbox
    (0600, sandbox-scoped uid), session-bind state tracked per connection and
    never shared across sandboxes or connections; no ambient agent visible
    anywhere inside a sandbox beyond its own.
+   - *Amendment (2026-09-04):* per-connection state now includes the
+     forwarding taint and the last VERIFIED session-bind (decision 2's
+     notes; decision 3's destination note); per-sandbox state includes the
+     identities filter's covered-key set. Neither crosses a connection or a
+     sandbox.
 7. **Fence:** this door speaks ssh-agent messages only. General secrets, API
    keys, and tokens continue through the existing credential-brokering
    design; any pressure to widen this endpoint is a signal to write a
@@ -86,26 +188,45 @@ agents. That gap is the differentiator and also the immediate internal need
 ## Producer dependency (gortyn/phase-1)
 
 Full lattice predicates over (key fingerprint × message class × parsed
-context) are the phase-1 grant grammar's job. Increment 1 deliberately
-requires only static per-sandbox grant tables (key allow-list + host/namespace
-allow-list + verdict class) — which under the phase-1 model are **pre-minted
-standing `ssh-signing` grants**, nothing more (the draft's
-"[CONFIRM: subset expressible in current grant machinery]" is discharged by
-phase-1 decision 4). The enforcement site consumes the shared verify path
-from the phase-1 spike; no per-consumer verifier fork.
+context) are the phase-1 grant grammar's job. This phase (the former
+Increment 1) deliberately requires only static per-sandbox grant tables (key
+allow-list + host/namespace allow-list + verdict class) — which under the
+phase-1 model are **pre-minted standing `ssh-signing` grants**, nothing more
+(the draft's `[CONFIRM …]` bracket is discharged by phase-1 decision 4). The
+enforcement site consumes the shared verify path from the phase-1 spike; no
+per-consumer verifier fork.
 
 The engine plane still gates the door itself (Principle 16): socket presence
 is **recipe-declared** and pre-issued by `recipe_launch` exactly like the
 writable-binds axis — a recipe that doesn't declare agent brokering gets no
 socket. The existing `git_ssh_auth` credential-operation discriminant
 (currently consumer-less in the capability vocabulary) is the natural hook;
-the exact grant shape lands at the build session (grant-variant tags 27+,
-append-only).
+the exact grant shape lands at the build session (grant-variant tags **28+**,
+append-only — tag 27 is phase 2's `SshDial`; corrected 2026-09-04).
+
+*Precision (2026-09-04):* the shared verify path already models this
+operation end to end — `ClassOperation::SshSigning { key_fp, requester,
+kind }` with `SignKind::Userauth { user, dest_hostkey_fp }` /
+`SignKind::Sshsig { namespace }` and `Requester::SelfSeat | Peer(uuid)`;
+3.1's verdict adapter fills that shape from the parsed to-be-signed bytes and
+asks `covered`, adding no predicate of its own. Two names, kept distinct: the
+socket *directive* is injected by `resolve_launch` (the `Mount::InferenceSocket`
+precedent — "platform plumbing, never recipe content"); the engine *grant* is
+pre-issued by `recipe_launch` beside `SandboxLifecycle` / `NetworkPolicy` /
+`SandboxExec`. At 3.2 that grant is PRESENCE-ONLY — the phase-1 seat-level
+`ssh-signing` grant is the whole authorization, "nothing more" as written
+above; a per-sandbox attenuable key/destination subset is named here as the
+append-only growth path (effective = the seat's coverage ∩ the recipe's
+declared subset, never widening — the relay-ceiling pattern), not built.
+One duty the phase-1 close scheduled to this increment (ADR 0029 decision
+2): the launch recipe's content hash is persisted in sandbox metadata + audit
+from birth, so a later principal dimension has something to key on.
 
 ## Evidence note — the session-bind survey (2026-08-09)
 
 Measured before the `ssh-signing` binding encoding locks, because the binding's
-hostname dimension is only worth what real clients actually supply. Rig,
+destination dimension (a host key — decision 3's destination note) is only
+worth what real clients actually supply. Rig,
 method, and honest limits: [`spikes/ssh-session-bind-survey/`](../../../spikes/ssh-session-bind-survey/README.md);
 raw evidence in that spike's `results/`. Nine signatures across eight legs, on
 a throwaway agent/key/sshd — the four findings that bear on this PRD:
@@ -114,7 +235,11 @@ a throwaway agent/key/sshd — the four findings that bear on this PRD:
    10.3p1 (`ssh`, `scp`, `sftp`, `rsync`, `git push`, `git clone`) carried
    *both* `session-bind@openssh.com` *and* the
    `publickey-hostbound-v00@openssh.com` method, naming the same host key with
-   zero disagreements.
+   zero disagreements. *Scope note (2026-09-04):* measured against the
+   survey's own loopback OpenSSH sshd. A git hosting front end does not
+   negotiate the hostbound method; against GitHub the expected shape is
+   session-bind + classic `publickey`, and the 3.4 dogfood records which
+   channel bound.
 2. **The hostbound method is the stronger channel** — it is the reason for the
    amendment to locked decision 3. The host key rides inside the signed blob,
    so the parser this PRD already mandates yields the destination directly, with
@@ -127,63 +252,107 @@ a throwaway agent/key/sshd — the four findings that bear on this PRD:
    opens no session, so `git`-namespace signatures carry no host context at
    all. Host-shaped binding is structurally inapplicable there; the namespace
    allow-list is the whole control, as this PRD already assumes.
+5. *(Added 2026-09-04, from the same records.)* **Forwarding intent is on the
+   wire.** Every bind carried `is_forwarding` — twelve of twelve `false`, no
+   leg used `-A` — so the flag is decision 2's refusal signal, and its
+   positive case has no recorded sample: the taint is tested synthetically.
 
 One operational finding, for the phase-2 `proxenos-ssh enable` flow rather than
 this phase: a global `IdentityAgent` in `~/.ssh/config` **silently overrides
 `$SSH_AUTH_SOCK`** — the survey's first run recorded zero traffic for exactly
 that reason. Any host-side brokering flow that assumes the environment variable
 suffices is bypassed with no error. (Inside a sandbox the injected socket is
-unambiguous; this bites the host-side flow only.)
+unambiguous ONLY when no operator ssh config carrying `IdentityAgent` is
+mounted into it — the G1 qualifier below. Phase 2 closed with
+`IdentityAgent: reserved` in its generated stanza; writing it for a
+host-side shell is phase 4's remote-seat case, not this phase's.)
 
-## Increments and gates
+## Milestones and gates (re-partitioned 2026-09-04)
 
-**Increment 1 — sandbox passthrough filter.** Per-backend plumbing, grounded:
+**This phase — the sandbox passthrough filter (the former Increment 1), built
+as four milestones and one fleet-ops window** (labels `gortyn/3.x`, evidence
+`results/M3.x.jsonl` — the phase-2 pattern):
 
-- *Container/youki (Linux):* `agent.sock` beside `daemon.sock` and
+| Milestone | Scope | Gates |
+|---|---|---|
+| **3.1 protocol core** (pure; no daemon) | length-prefixed codec/framing; the to-be-signed parser for classic `publickey`, `publickey-hostbound-v00@openssh.com` and SSHSIG; session-bind parse + host-key-signature verification + session-identifier match + the forwarding taint; the message allow-list; the identities filter (comment → fingerprint); the verdict adapter onto `ClassOperation::SshSigning` through the shared phase-1 verify path; an in-process fake upstream agent; proptest + table-driven twin; the cargo-fuzz corpus stood up; **the security review, here, on the pure crate** | **G2** (whole) |
+| **3.2 daemon door, Linux** | the upstream-agent config key (unset ⇒ `unavailable`); proxd as a client of the operator's upstream agent; the per-sandbox `agent.sock` listener in the control directory; the `Mount` directive (the `InferenceSocket` precedent) injected by `resolve_launch`; the engine-plane grant at tag 28, recipe-declared, pre-issued by `recipe_launch` (presence-only); the recipe content hash persisted at sandbox birth (the ADR 0029 duty); a read-only key→`device_uuid` lookup over the pin store (none exists today); the audit kinds; the youki mount | **G1** (container); **G3** baseline — a PROPOSAL |
+| **3.3 VM backends** | the guest shim; AVF vsock **52003**; Firecracker mux **52007**; base-image rebuilds (the images are SHA-256-sentinelled); AVF first | **G1** (AVF, then Firecracker) |
+| *fleet-ops window* (not a milestone) | the seq-4 ceremony: the validity refresh due before `2026-10-01T19:26:11Z` PLUS the first `ssh-signing` grants — one ceremony; the set re-carries the standing `ssh-admission` records (their windows run to 2026-10-28; re-cut by hand if wanted — `future/0100` is unbuilt); the loopback runbook's §10 flip-script rehearsals on fulla and odin | — |
+| **3.4 evaluate + close** | **G4** on the real fleet with a real OpenSSH ≥ 8.9 client; the dogfood — a sandboxed Claude Code pushing to GitHub through the operator's agent, recording which channel bound; the G1/G3 brackets ratified or retained (the house rule); close text in this header; workspace `0.26.0` | **G1–G4** rulings |
+
+Per-backend plumbing, grounded:
+
+- *Container/youki (Linux, 3.2):* `agent.sock` beside `daemon.sock` and
   `inference.sock` in the per-sandbox control directory (the directory is
   what gets bind-mounted), injected via a `Mount` directive following the
   `InferenceSocket` precedent — platform plumbing, never recipe content.
-- *AVF (macOS):* vsock port **52003** — a new data-plane port, carrying the
-  documented justification the invariant demands: per-signature
+- *AVF (macOS, 3.3):* vsock port **52003** — a new data-plane port, carrying
+  the documented justification the invariant demands: per-signature
   request/response traffic is a data plane like egress (52001) and inference
   (52002), not a host-mediated control operation, and the guest must expose
   it as a filesystem `SSH_AUTH_SOCK` unix socket, which the control-frame
   oneof cannot be.
-- *Firecracker:* mux port **52007** (52003–52006 are the 9p share plane).
+- *Firecracker (3.3):* mux port **52007** (52003–52006 are the 9p share
+  plane — `P9_SHARE_PORT_BASE = 52003`, `MAX_P9_SHARES = 4`; 52007 is
+  unallocated).
 - *HCS/Windows:* deferred (decision 8).
-- *Guest side:* a minimal `proxenos-*` guest shim bridges a guest-local
+- *Guest side (3.3):* a minimal `proxenos-*` guest shim bridges a guest-local
   `SSH_AUTH_SOCK` unix socket to the vsock/mux port — a named deliverable
   (base-image addition; the guest image is SHA-256-validated, so this is an
-  image rebuild).
+  image rebuild). A new binary or a mode of `proxenos-agent-entrypoint`,
+  which already dials vsock and carries selftest modes — 3.3's call.
 
 New deps, flagged per convention: `ssh-agent-lib` + RustCrypto `ssh-key`
 (absent from the lock today; both Apache-2.0/MIT — AGPL-outbound compatible;
-through cargo-deny at wiring).
+through cargo-deny at wiring). Verified still absent 2026-09-04; whether 3.1
+owns its codec outright — the fuzz surface IS the codec — is 3.1's call.
 
 Gates: **G1** unmodified `git clone`/`push` from inside a sandbox with zero
-configuration beyond `SSH_AUTH_SOCK`; **G2** every forbidden message type
+configuration beyond `SSH_AUTH_SOCK` — *qualified (2026-09-04):* holds when
+no operator ssh config carrying `IdentityAgent` is mounted into the sandbox,
+since a global `IdentityAgent` silently overrides `$SSH_AUTH_SOCK` (phase-2
+decision 3's precedence note); the gate's rig mounts no `~/.ssh/config`, and
+the sandbox docs say so. Per backend (container at 3.2; AVF and Firecracker
+at 3.3); ratified on the fleet at 3.4. **G2** every forbidden message type
 refused with FAILURE + audit line, validated by an adversarial corpus over
-the length-prefixed framing — parsing is the attack surface. In-gate: a
+the length-prefixed framing — parsing is the attack surface; *extended
+(2026-09-04):* the corpus also covers the identities filter (an unlisted key
+is unrequestable), the forwarding taint (a forwarding bind, then any
+request), and session-bind verification (a bind whose signature fails, or
+whose session identifier does not match, is no destination). In-gate: a
 proptest + table-driven twin over the framing/TBS parsers (the house
 pattern); deep coverage: a cargo-fuzz corpus as out-of-gate tooling (not in
-the tree today; stood up at the build session). Fuzzing is not optional;
-its *placement* is the only degree of freedom. **G3** p95 added sign latency
-< [target 5] ms local; **G4** auth attempt to a non-granted host from an
-OpenSSH ≥ 8.9 client is denied with a hostname-bearing audit line.
+the tree today; stood up at 3.1). Fuzzing is not optional; its *placement*
+is the only degree of freedom. The whole gate at 3.1. **G3** p95 added sign
+latency < [target 5] ms local — baselined at 3.2 as a PROPOSAL, ratified or
+retained at the 3.4 close, never moved silently. **G4** auth attempt to a
+non-granted host from an OpenSSH ≥ 8.9 client is denied with a
+host-key-fingerprint-bearing audit line (corrected 2026-09-04 from
+"hostname-bearing"; a seat name beside it, marked derived, when the daemon's
+pin store maps that key to a fleet `device_uuid`, else absent) — on the real
+fleet at 3.4, with the dogfood, recording which channel bound the
+destination.
 
-**Increment 2 — mesh agent forwarding.** The agent endpoint as an iroh ALPN
-tenant — **`proxenos/agent/1`** (registry append; directory service string
-`agent`, self-published iff serving): any fleet seat's sandboxes and shells
-reach the credential-holding seat's upstream agent through the same policy
-plane. This replaces `ForwardAgent yes` — whose classic failure is that
-remote root uses your agent silently and without granularity — with
-per-signature policy, attribution, and audit across the mesh. Sequencing
-note: increments 2 and 3 are independent; 2 is unblocked pure-proxd work, 3
-gates on the live factor channel, so their order is decided at the
-checkpoint below. Gates: **G5** `git push` from a remote seat brokered
-against the workstation's agent, p95 added latency < [target 150] ms; **G6**
-revocation (device detach / grant-set omission) takes effect before the next
-sign request, verified by test.
+**Mesh agent forwarding — moved to
+[gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (2026-09-04).** The agent
+endpoint as an iroh ALPN tenant (`proxenos/agent/1`; gates G5–G6, numbers
+unchanged) and the joint demo phase 2 recorded as "Increment 2 — joint demo
+with the agent phase" are phase 4's, verbatim. One statement travels with
+them, implied by the binding's requester dimension but never written here:
+enforcement lives at the KEY-HOLDING seat — the seat whose upstream agent
+signs evaluates `ssh-signing` with `Requester::Peer(<dialer device_uuid>)`
+resolved from the mutually-authenticated connection, never asserted —
+mirroring phase 2's "admission authority lives on the target"; the remote
+seat's own filter is defense in depth, never the authority. Phase 4 inherits
+the phase-1 close's other scheduled duty (`proxenos/agent/1` designed with
+the principal-attestation slot named, or `/2` pre-declared — ADR 0029
+decision 2) and sequences against the live-factor-channel candidate phase,
+its one open decision; nothing in this phase waits on it.
+
+*Re-homing note (2026-09-04):* Increment 3 below stays here verbatim, gated
+as written, until the live-factor-channel phase is planned; G7–G8 and its
+custody row travel with it.
 
 **Increment 3 — phone-resident keys.** The iOS app holds an
 `ecdsa-sha2-nistp256` key in the Secure Enclave; proxd routes sign requests
@@ -231,15 +400,36 @@ through *policy-allowed* egress as an accepted v1.0 trust-boundary non-goal —
 this phase narrows that surface for SSH specifically, because the key never
 enters the sandbox and every signature is destination-checked.
 
+*Amended 2026-09-04:* re-forwarding from inside the sandbox (`ssh -A`
+re-exporting the brokered socket to a further host) — the forwarding taint,
+decision 2. Operator metadata leaking through key comments — the identities
+filter, decision 2. The "100% of transport signatures" figure above is
+against the survey's own OpenSSH sshd; against a git hosting front end the
+hostbound channel is absent by the server's choice and session-bind carries
+the destination — "both channels or neither" is a client fact, "which
+channel" is a per-server fact, and audit records both. Verdict rows are
+fleet-readable (threat-model review N5): a member seat holding a
+`query_audit` envelope reads key and destination fingerprints — public
+material, the posture phase 2 recorded for its flow rows. Prompt-fatigue
+DoS: G8 travels with the re-homed increment 3.
+
 ## Audit
 
 Verdict and refusal events land as registered append-only `AuditPayload`
 kinds with requestor attribution (the standing audit discipline — the
 draft's per-message JSONL schema is recast into kinds + payload fields:
 sandbox, connection, message type, key fingerprint, parsed context
-{kind, user, service, hostkey fp, hostname, namespace, session-bind}, verdict,
-rule/grant id, latencies, error). Kind names and payload shapes land with
-the implementation (the 4-edit registration checklist + CI doc-count
+{kind, user, service, dest host-key fp, bound_by (hostbound | session-bind |
+both | none), seat — derived when the daemon's pin store maps the host key
+to a pinned `device_uuid`, marked derived, else absent — namespace,
+is_forwarding / taint, client capability}, verdict, rule/grant id,
+latencies, error; identities answered / withheld as counts). *Corrected
+2026-09-04:* "hostname" retired per decision 3's destination note. The
+derived seat name needs a read the pin store does not have today — it is
+keyed by `device_uuid` (`pin_or_verify`, `pinned_keys`) over raw key lines;
+a key→uuid lookup that fingerprints the pinned lines is a read-only 3.2
+addition, its name the build session's. Kind names and payload shapes land
+with the implementation (the marker ↔ registry lockstep + CI doc-count
 lockstep). Spike and capstone evidence JSONL stays separate under
 `results/` — evidence files, not the audit stream.
 
@@ -254,65 +444,147 @@ item on demand, do not fold in here. Interim desktop-approval dialog for
 prompt verdicts: rejected (decision 4) — deny-only until the live factor
 channel, one verdict semantics.
 
+**Execution split — the harness sandbox calls into a devcontainer to run git
+(rejected 2026-09-04; a re-litigation guard).** Whatever door invokes the
+devcontainer is authority the harness holds, and it is COARSER than
+per-signature destination-bound mediation; the devcontainer needs the agent
+socket anyway, so nothing leaves the trust boundary — it moves one hop.
+Principle 17 forbids the daemon modelling "a development operation" (no
+daemon path assumes a harness). The topology already composes: a
+devcontainer as an SSH *target* is the ADR 0031 `target_services` seam that
+phase 2's "Forward alignment" recorded, reached over phase 2's bridge with
+this phase's brokered signature. Ref-level policy (force-push, protected
+branches) is byte-invisible to an SSH signature and belongs server-side.
+Git-over-HTTPS with a brokered bearer token is strictly weaker — the token
+enters the sandbox for its TTL. The salvageable half — project-specific
+toolchain images, `devcontainer.json` as a recipe input — is `future/0103`,
+not this phase's scope.
+
+## Prior art (recorded 2026-09-04)
+
+Qubes Split SSH / Split GPG — qrexec `allow` / `ask` / `deny` per VM: the
+tri-state and the per-sandbox scoping, in production since ~2013, minus
+content inspection. Plan 9 `factotum` (Cox, Grosse, Pike, Presotto, Quinlan,
+2002) — the agent that holds keys so processes never do. SPIRE's Workload
+API — a per-workload socket whose caller is attested by which socket it
+connected on: the per-sandbox `agent.sock` is that attribution model.
+BuildKit `RUN --mount=type=ssh` and VS Code devcontainer agent forwarding —
+socket-into-container, passthrough, no policy: the shape without the
+verdict. Debian's `ssh-agent-filter` — a filtering agent proxy for untrusted
+hosts: this phase's shape minus destination binding. `ssh-add -c` confirm
+mode and FIDO2 `-sk` keys (OpenSSH 8.2, a touch per signature) —
+per-signature human gating, host-local, no policy lattice. HashiCorp
+Boundary — a terminology collision, no rename: Boundary's "credential
+brokering" returns credentials to the user and its "credential injection"
+keeps them from the user; Proxenos's "brokering" is Boundary's "injection."
+GitHub Copilot coding agent and OpenAI Codex cloud — agents that push today,
+via platform-side scoped tokens, HTTPS + GitHub only, server-enforced
+(Copilot: `copilot/*` branches only); the Thesis's qualifier.
+
 ## Data inventory
 
 | Stream | What's in it | Where it flows | Where it's stored | Retention (how long; what ends it) |
 |---|---|---|---|---|
-| Agent protocol messages | Identity lists, TBS blobs, signatures — key handles, never private keys | Sandbox ↔ proxd ↔ upstream agent (increment 2: across the mesh inside QUIC) | Not stored — transient, in-memory per connection | Connection lifetime |
-| Verdict audit rows | Parsed context metadata (user, service, hostname, namespace, key fp), verdict, grant id — never TBS payloads or signatures | Local hash-chained audit log | `audit_entries` | Indefinite (append-only chain) |
-| Adversarial parser corpus | Synthetic framing inputs | Developer tooling | Repo (corpus files) | Committed; grows append-only |
+| Agent protocol messages | Identity lists, TBS blobs, signatures — key handles, never private keys | Sandbox ↔ proxd ↔ upstream agent (phase 4: across the mesh inside QUIC) | Not stored — transient, in-memory per connection | Connection lifetime |
+| Verdict audit rows | Parsed context metadata (user, service, dest host-key fp, bound_by, derived seat, namespace, key fp), verdict, grant id — never TBS payloads or signatures | Local hash-chained audit log; **fleet-readable** (threat-model review N5): any member seat holding a `query_audit` capability envelope reads them via the a2a `QueryAudit` door | `audit_entries` | Indefinite (append-only chain) |
+| Adversarial parser corpus | Synthetic framing inputs | Developer tooling | Repo, beside the pure crate's fuzz target | Committed; grows append-only |
+| Upstream-agent socket path | A filesystem path (config) | Read at daemon start | `<state_dir>/config.toml` | Until the operator edits it |
 
 ## Custody table
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| User private keys (incr. 1–2) | The operator's upstream agent (ssh-agent / Secretive / 1Password) | As that agent holds them — proxd never loads them | The upstream agent's owner; proxd sees signatures only |
-| User private key (incr. 3) | Phone Secure Enclave | Hardware-held, non-extractable | FaceID-gated signing only; recovery = re-enroll + rotate |
+| User private keys (this phase; unchanged by phase 4) | The operator's upstream agent (ssh-agent / Secretive / 1Password) | As that agent holds them — proxd never loads them | The upstream agent's owner; proxd sees signatures only |
+| User private key (increment 3 — travels with the re-homing) | Phone Secure Enclave | Hardware-held, non-extractable | FaceID-gated signing only; recovery = re-enroll + rotate |
+| Key comments / operator metadata | The upstream agent's identities answer | Plaintext in proxd memory, per request | Never the sandbox — rewritten to fingerprints before crossing (decision 2) |
 | Signatures / TBS blobs | proxd memory, per connection | Transient plaintext (public-verifiable material) | The brokering daemon during the request |
 | Agent sockets | Per-sandbox control dir / vsock | 0600, sandbox-scoped | The one sandbox; no ambient agent |
 | Upstream agent socket | Operator's host session | Untouched — proxd is a client of it | Operator + proxd |
 
-**Disclosure:** no runtime change at landing (docs only). At ship: the
-recipe-level agent-brokering declaration is documented with the recipe docs;
-the phase close text + release notes disclose the socket's presence and the
+**Approval surface** (added 2026-09-04): unchanged — this phase mints no new
+signed format. The `ssh-signing` v1 binding, its domain label and its
+ceremony rendering are phase 1's, and the seq-4 ceremony renders these
+grants exactly as phase 1 renders them (structured fields, diffed against
+the phone's baseline, petnames phone-side). The engine-plane grant at tag 28
+is an unsigned IPC capability minted by `recipe_launch` on the seat; it
+never reaches a human approver. The upstream-agent config key is an
+operator-edited launch default, not an authorization. Nothing new for an
+approver to see: the template's four questions keep phase 1's answers.
+
+**Disclosure:** no runtime change at landing (docs only). At ship (3.2/3.3):
+the upstream-agent config key is documented beside `[mesh]` in the daemon
+config docs; the recipe-level agent-brokering declaration with the recipe
+docs; the sandbox docs state the identities filter, the forwarding taint (a
+sandboxed `ssh -A` will not work, by design) and the G1 `IdentityAgent`
+qualifier. The 3.4 close text (this header + `results/M3.4-real-fleet.md`)
+and the `0.26.0` release notes disclose the socket's presence and the
 allow-list posture.
 
 ## License split
 
-Increments 1–2 land in the AGPL core as the adoption driver; org-level
+This phase lands in the AGPL core as the adoption driver (phase 4's
+forwarding likewise, recorded there); org-level
 policy distribution and centralized audit are `ee/` candidates (the one-way
 edge rules apply; the zero-knowledge floor stays AGPL).
 
 ## Open decisions (owned)
 
-Crate/module placement (`proxenos-agentd` vs a daemon module) + the exact
-engine-plane grant shape — build session. Final latency targets — after
-first baselines. SSHSIG namespace additions — per-grant, as demanded.
+Crate placement — RESOLVED in shape (2026-09-04): 3.1 is a pure protocol
+crate (no daemon, no I/O beyond an in-process fake upstream; the proptest
+twin and the cargo-fuzz target live with it — a fuzz target needs a crate
+boundary) and the daemon door is a module beside the `ssh` door; the
+crate's name is 3.1's under the `proxenos-*` convention (the draft's
+`proxenos-agentd` spelling was daemon-shaped and is retired). Engine-plane
+grant fields, the config key's name and env spelling — 3.2. Guest shim: a
+new binary vs a mode of `proxenos-agent-entrypoint` — 3.3. Latency targets —
+proposed at 3.2/3.3, ratified or retained at 3.4. SSHSIG namespace additions
+— per-grant, as demanded. The `agent` directory-service string — phase 4's
+(phase 2 answered "none needed" for `ssh`).
 
 ## Checkpoint
 
-Dated keep/scale decision [~4 weeks after increment 1 reaches beta]:
-brokered sign ops, unique keys, deny counts, latency distributions from the
-audit kinds decide the investment order of increments 2 vs 3 (the
-live-factor-channel phase's readiness weighs in). Security review of the
-parser and policy path is a ship-gate for increment 1, not post-hoc — this
-component touches live credential flows and carries fat-tailed estimates;
-product-grade or not at all.
+The "increments 2 vs 3" ordering this section existed to decide is moot
+(2026-09-04): 2 is phase 4, 3 is re-homed. The 3.4 close is the dated
+keep/scale decision: brokered sign ops, unique keys, deny counts by reason
+(uncovered key, unbound destination, forwarding taint, forbidden type),
+latency distributions, and which channel bound each destination — from the
+audit kinds — decide phase 4's sequencing against the live-factor-channel
+phase. Security review of the parser and policy path is a 3.1 ship-gate on
+the pure crate (the surface — the framing and the to-be-signed grammar — is
+all in 3.1), not post-hoc; 3.2 re-reviews only what it adds (the listener,
+the upstream client, the grant). This component touches live credential
+flows and carries fat-tailed estimates; product-grade or not at all.
 
 ## Terminal artifacts
 
-Agent module (or crate — see open decisions); guest vsock shim (base-image
-addition); the `ssh-signing` enforcement site on the shared phase-1 verify
-path; the recipe-declared socket directive + pre-issued engine grant;
-parser proptest + table twin, and the out-of-gate fuzz corpus; the
-security-review checklist; audit kinds; FaceID-when-CI-signs demo script
-(with increment 3); beta metrics extract for the checkpoint.
+By milestone (2026-09-04). 3.1: the pure protocol crate (codec, to-be-signed
+parser, session-bind verifier + taint, allow-list, identities filter,
+verdict adapter on the shared phase-1 verify path), the proptest + table
+twin, the out-of-gate fuzz corpus, the security-review checklist. 3.2: the
+upstream-agent config key + docs, the upstream client, the per-sandbox
+`agent.sock` listener, the `Mount` directive + `resolve_launch` injection,
+the tag-28 grant pre-issued by `recipe_launch`, the recipe-hash persistence,
+the pin-store key→uuid read, the audit kinds, the youki mount. 3.3: the
+guest shim, the AVF 52003 + Firecracker 52007 listeners, the base-image
+rebuilds, the invariants data-plane-port entry. Fleet-ops: the seq-4
+ceremony record. 3.4: `results/M3.4.jsonl` + `M3.4-real-fleet.md`, the
+dogfood transcript, the close text, `0.26.0`. The FaceID-when-CI-signs demo
+script travels with increment 3; the joint demo script is phase 4's.
 
 ## References
 
-draft-miller-ssh-agent; OpenSSH 8.9 release notes (destination constraints,
-session-bind); CVE-2023-38408; SSHSIG PROTOCOL.sshsig; Krypton/Akamai
-postmortem coverage; Secretive; 1Password SSH agent docs;
+draft-miller-ssh-agent; OpenSSH `PROTOCOL.agent` (`session-bind@openssh.com`)
+and `clientloop.c` `client_request_agent`; OpenSSH 8.9 release notes
+(destination constraints, session-bind); OpenSSH 8.2 release notes (FIDO2
+`-sk` keys); CVE-2023-38408; SSHSIG PROTOCOL.sshsig; Krypton/Akamai
+postmortem coverage; Secretive; 1Password SSH agent docs; Qubes Split SSH /
+Split GPG docs; Cox, Grosse, Pike, Presotto, Quinlan, "Security in Plan 9"
+(2002); the SPIFFE Workload API; BuildKit `--mount=type=ssh`; the
+devcontainers specification; Debian `ssh-agent-filter`; HashiCorp Boundary
+credential brokering vs injection; GitHub Copilot coding agent docs; OpenAI
+Codex cloud docs; ADR 0031; the [threat-model review](threat-model-review.md)
+G3/G4/N5; `results/M2.4-real-fleet.md` (the validity-refresh date);
 [gortyn/phase-1](phase-1-capability-grant-model.md);
-[gortyn/phase-2](phase-2-ssh-stream-bridge.md); ADR 0014 (re-pair posture);
-conversation 2026-07-29.
+[gortyn/phase-2](phase-2-ssh-stream-bridge.md);
+[gortyn/phase-4](phase-4-mesh-agent-forwarding.md); ADR 0014 (re-pair
+posture); conversation 2026-07-29; planning session 2026-09-04.

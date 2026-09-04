@@ -3,8 +3,10 @@
 > **Status:** OPEN — track opened 2026-08-08. Phases 1–3 authored, vetted
 > against the tree, and landed (recast from the 2026-07-29 / 2026-08-06
 > drafts); phases 1–2 CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on
-> 2026-09-01), phase 3 open. `gortyn/phase-1` is the producer both SSH phases
-> consume; phase 2 consumed it on the real fleet; phase 3 is next.
+> 2026-09-01), phase 3 open, phase 4 PLANNED (re-partitioned out of phase 3
+> on 2026-09-04: phase 3 is the sandbox door, phase 4 is mesh agent
+> forwarding + the joint demo). `gortyn/phase-1` is the producer both SSH
+> phases consume; phase 2 consumed it on the real fleet; phase 3 is next.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
 > to ten) — phase-3 is NOT the generation close. Stated intent: gortyn stays
@@ -52,13 +54,14 @@ phase-1  capability grant model  (producer: record family, verifier, ledger, reg
    ├──────────────► phase-2  SSH stream bridge   (consumer: ssh-admission class)
    └──────────────► phase-3  ssh-agent brokering (consumer: ssh-signing class)
                         │
-                        └── joint demo = the shared phase-2/3 capstone artifact
+                        └──► phase-4  mesh agent forwarding + the joint demo
+                                      (the shared phase-2/3 capstone artifact)
 ```
 
 Phase-1's increment-0 spike (gates G1–G6) proves one shared verify path across
 all three launch enforcement points before either consumer builds on it.
 Phases 2 and 3 are independent of each other and may proceed in either order
-or in parallel.
+or in parallel. Phase 4 depends on both (re-partitioned 2026-09-04).
 
 ## Phase plan
 
@@ -98,8 +101,20 @@ pinning rides `KnownHostsCommand`; audit is metadata-only by construction.
 
 The universal ssh-agent socket as the credential door: a filtered, audited,
 per-sandbox `SSH_AUTH_SOCK` whose per-signature verdicts are `ssh-signing`
-grant decisions. Increment 1 holds no keys (passthrough to the operator's
-upstream agent); mesh agent forwarding and phone-resident SE keys follow.
+grant decisions. The phase holds no keys (passthrough to the operator's
+upstream agent), built as gortyn/3.1–3.4 (re-partitioned 2026-09-04); mesh
+agent forwarding is phase 4; phone-resident SE keys stay gated on the live
+factor channel.
+
+### gortyn/phase-4 — mesh agent forwarding — **PLANNED** ([PRD](phase-4-mesh-agent-forwarding.md))
+
+Phase 3's former Increment 2, carved out on 2026-09-04: the agent endpoint
+as the iroh ALPN tenant `proxenos/agent/1`, so any seat's sandboxes and
+shells sign through the key-holding seat's upstream agent under the same
+per-signature policy — enforcement at the key-holding seat, `ForwardAgent
+yes` retired — plus the joint demo phase 2 deferred at its close. Not
+scheduled: the entry gate is the phase-3 close and a sequencing decision
+against the live factor channel.
 
 ## Candidate later phases (unnumbered — candidates, not commitments)
 
@@ -108,7 +123,8 @@ upstream agent); mesh agent forwarding and phone-resident SE keys follow.
   and file-based ceremony I/O are load-bearing invariants, so a live channel
   is its own designed phase with its own ADR. Entry gate: the standing-grant
   workflow demonstrably failing the operator (prompt-class demand recorded in
-  audit denials), or phase-3 increment 3 (phone-resident keys) scheduling.
+  audit denials), or scheduling the phone-resident-keys increment (retained
+  in the phase-3 PRD, re-homed with this phase).
 - **`privileged-command` class** — sudo approval-phase enforcement; designed
   first-class in the phase-1 registry, demand-triggered.
 - **Ceremony transport** — the rail is file-based today and AirDrop is only the
