@@ -39,10 +39,10 @@ the table). It always binds `proxenos/presence/1`, and offers
 `proxenos/a2a/1`, `proxenos/inference/1` and `proxenos/coord/1` each IFF its
 handler (respectively `serve_coordinator`) is configured — fail-closed, so an
 unconfigured service is not merely refused but unreachable.
-`proxenos/ssh/1` is **reserved and NOT bound** (gortyn/1.1): the name and the
-`SshHandler` seam exist so the fleet-SSH increment is wiring, but nothing
-offers or accepts on it. The transport secret is file-custodied at
-`<state_dir>/mesh/transport.key` (0600 at creation, refused if
+`proxenos/ssh/1` follows the same rule: offered IFF an `SshHandler` is
+configured — the daemon's `serve_ssh` opt-in (bound at gortyn/2.1;
+reserved-only from gortyn/1.1 until then). The transport secret is
+file-custodied at `<state_dir>/mesh/transport.key` (0600 at creation, refused if
 group/world-accessible, `Zeroizing` in memory, never logged; the at-rest wrap
 rides `future/0036`). Observability is structured tracing on target `mesh`
 plus, since byzantion/2.1, the OPTIONAL `MeshEvent` feed (`MeshConfig::events`)
