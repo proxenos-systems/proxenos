@@ -143,6 +143,10 @@ file-based ceremony I/O as a load-bearing isolation property.
      theater: agent requests are indistinguishable from the human's and
      simply ride the human's grant. Schedule and duties: the phase-1 PRD's
      resolved open-decision entry (the phase-3 increment-2 window).
+   - *Amended 2026-09-04 (gortyn/phase-3 re-partition).* The phase-3
+     increment-2 window named above is now
+     [gortyn/phase-4](../prds/gortyn/phase-4-mesh-agent-forwarding.md);
+     schedule and duties unchanged.
    - *Amended 2026-08-13 (the canonical wire language, operator-ratified).*
      **Unknown TAGS stay accepted; ambiguous ENCODINGS do not.** The append-only
      rule above is about *tags* — which additive facts a v1 verifier may

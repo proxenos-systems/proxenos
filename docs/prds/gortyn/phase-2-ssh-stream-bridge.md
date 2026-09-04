@@ -32,6 +32,10 @@
 > [gortyn/phase-3](phase-3-ssh-agent-brokering.md) (the credential half);
 > consumes the `ssh-admission` grant class from
 > [gortyn/phase-1](phase-1-capability-grant-model.md).
+> *Re-partition note (2026-09-04): the joint demo / Increment 2 this text
+> calls phase 3's is now gortyn/phase-4's
+> ([PRD](phase-4-mesh-agent-forwarding.md)); the body's phase-3 references
+> are left as written.*
 > **Framing:** SSH needs a byte stream to the target and a key to
 > authenticate with. The agent phase is the credential half; this is the
 > transport half; fleet SSH is the composition, and the joint demo is the

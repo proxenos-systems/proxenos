@@ -70,7 +70,8 @@ deep-dives named per entry live in `docs/architecture/`):
   findings — verdict FINDINGS (`results/M2.4.jsonl` + `M2.4-real-fleet.md`).
 
 **Open: gortyn phase 3** (generation Γ — grant plane + fleet SSH;
-open-ended; PRDs in `docs/prds/gortyn/`). Next: 3 — ssh-agent-brokering.
+open-ended; PRDs in `docs/prds/gortyn/`). Next: 3 — ssh-agent-brokering (the
+sandbox door, 3.1–3.4; 4 = mesh agent forwarding + the joint demo, PLANNED).
 Fleet at epoch 21 / grant seq 3 / 9 members; the four Linux/macOS proxd seats
 are loopback-only behind the mesh, while the carved-out Windows seats
 (Mjolnir and Baldur) still answer externally on port 22. Enforcement is off
@@ -128,7 +129,7 @@ Multiple phase tracks share the low phase numbers, so **never write a bare
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
 | `byzantion/phase-N` | mesh product — generation Β (`docs/prds/byzantion/`) | 1 mesh-transport · 2 coordination · 3 identity · 4 routing · 5 discovery · 6 UI · 7 windows-seat · 8 firecracker · 9 writable-workspace · 10 billing (all closed) |
-| `gortyn/phase-N` | grant plane + fleet SSH — generation Γ, open-ended (`docs/prds/gortyn/`) | 1 grant-model · 2 ssh-stream-bridge · 3 ssh-agent-brokering (1–2 closed; 3 open; later phases append) |
+| `gortyn/phase-N` | grant plane + fleet SSH — generation Γ, open-ended (`docs/prds/gortyn/`) | 1 grant-model · 2 ssh-stream-bridge · 3 ssh-agent-brokering · 4 mesh-agent-forwarding (1–2 closed; 3 open; 4 planned; later append) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own
   phase doc: `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used
