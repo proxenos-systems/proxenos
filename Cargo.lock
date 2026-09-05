@@ -5927,6 +5927,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-ssh-agent-broker"
+version = "0.25.0"
+dependencies = [
+ "proptest",
+ "thiserror 2.0.18",
+ "zeroize",
+]
+
+[[package]]
 name = "proxenos-store"
 version = "0.25.0"
 dependencies = [

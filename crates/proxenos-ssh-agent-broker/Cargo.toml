@@ -1,0 +1,22 @@
+[package]
+name = "proxenos-ssh-agent-broker"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+# Inbound frame bodies zeroize on drop: a refused ADD_IDENTITY carries a
+# private key through the connection buffer, and the invariant that inbound
+# bytes carrying secret material are zeroized at the boundary applies to a
+# broker exactly as it applies to the IPC dispatch door.
+zeroize.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -118,6 +118,16 @@ expect = "all-caught"
 timeout = "2h"
 description = "cross-crate probe for ONE mutant: does some other crate's suite kill it? -F/--re selects by the name shown in --list"
 
+[suite.mutants-ssh-agent-broker]
+# The gortyn/3.1 protocol core is the phase's attack surface (PRD gate G2),
+# so its whole-crate sweep is a named one-liner the security review can run
+# without remembering a package parameter.
+cmd = ["cargo", "mutants", "-p", "proxenos-ssh-agent-broker", "--test-tool=nextest"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "4h"
+description = "every mutant of the ssh-agent protocol core (framing, allow-list, to-be-signed grammars, session-bind) is caught by its table/proptest twin"
+
 # --- evidence records -------------------------------------------------------
 # The gortyn milestone records (docs/prds/gortyn/results/M*.jsonl) are prose
 # ABOUT measurements, so nothing in `cargo nextest` can check them. Their
@@ -175,3 +185,7 @@ description = "workspace tests followed by a package mutation sweep"
 # could not hide a genuine m23 regression).
 suites = ["m23-evidence", "m24-evidence"]
 description = "every committed gortyn evidence record still agrees with its own transcripts; no Rust build, so it runs in seconds"
+
+[gate.integrity-ssh-agent-broker]
+suites = ["warm-macos", "workspace-tests", "mutants-ssh-agent-broker"]
+description = "workspace tests followed by the whole-crate mutation sweep of the ssh-agent protocol core"

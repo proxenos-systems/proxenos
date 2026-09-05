@@ -559,6 +559,7 @@ proxenos/
 │   │
 │   ├── proxenos-grants/            # factor-grant classes, bindings, verify path (gortyn)
 │   ├── proxenos-ssh/               # ssh ProxyCommand/KnownHostsCommand client (gortyn)
+│   ├── proxenos-ssh-agent-broker/  # ssh-agent protocol core: framing, allow-list, TBS, session-bind (gortyn)
 │   │
 │   ├── proxenos-mesh-cert/         # DeviceCert, AuthorizedSet, capability envelopes (byzantion)
 │   ├── proxenos-mesh/              # supervisor, fleet inference, embedded coordinator (byzantion)
