@@ -35,6 +35,7 @@ pub mod framing;
 pub mod generators;
 pub mod hostkey;
 pub mod message;
+pub mod session_bind;
 pub mod tbs;
 pub mod wire;
 

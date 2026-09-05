@@ -28,13 +28,14 @@ and nothing else.
 | `wire` | — | RFC 4251 `byte`/`uint32`/`string` reader and writer; trailing bytes refused |
 | `framing` | P3-1 | `uint32 length \|\| type \|\| contents`; the 256 KiB ceiling judged from the header alone; zero/over-ceiling fatal, truncation reported at close; frame bodies zeroize on drop |
 | `fingerprint` | — | `SHA256:` + 43 unpadded base64 over the raw blob — what `ssh-add -l` prints and a grant names |
-| `hostkey` | — | a server host key as both destination channels carry it: five plain algorithms parsed canonically, certificates / FIDO / DSA refused typed, Ed25519 small-order keys refused (signature verification arrives with session-bind) |
+| `hostkey` | — | a server host key as both destination channels carry it: five plain algorithms parsed canonically, certificates / FIDO / DSA refused typed, Ed25519 small-order keys refused; signature verification with two refusal classes (cannot check vs does not verify), Ed25519 strict |
 | `tbs` | P3-3 | the to-be-signed grammars: `SIGN_REQUEST` split, the flags rule, userauth (`publickey` / hostbound) and SSHSIG parsed to the last byte, every OpenSSH check plus two stricter ones |
 | `generators` | feature | structured inputs (`Arbitrary`), encoders, test keys, the mutation layer — the proptest twin's and the fuzz targets' one generator set |
+| `session_bind` | P3-4 | `session-bind@openssh.com`: the four fields, the pinned refusal order, the forwarding taint, at most one verified bind per connection, the last attempt kept for audit; the sign-time destination rule joining bind and blob (`bound_by`) |
 | `message` | P3-2 | the allow-list as a total function over the type byte: 11/13/27 handled, nine defined types and every undefined byte refused by name; the `session-bind@openssh.com` / `query` name sub-list; the reply frames incl. the local `query` answer |
 
-Later gortyn/3.1 commits add the session-bind verifier and its taint, the
-identities filter, the verdict adapter, and the fake upstream.
+Later gortyn/3.1 commits add the identities filter, the verdict adapter, and
+the fake upstream.
 
 ## Deviations from OpenSSH, named
 
@@ -59,6 +60,21 @@ identities filter, the verdict adapter, and the fake upstream.
   key, the blob's public key, a host key): OpenSSH fingerprints a certificate
   as the key it certifies, so a raw-blob hash would silently match no grant;
   the certified key is the growth path.
+  RSA host keys verify only with `rsa-sha2-256/512` signatures; a SHA-1
+  `ssh-rsa` signature is "cannot check", distinct from "does not verify".
+- Session-bind: `is_forwarding` is any nonzero byte, as OpenSSH reads it, and
+  a forwarding bind is refused AND taints the connection — OpenSSH records
+  it and serves the forwarded channel; here a sandbox never re-forwards its
+  brokered agent (PRD decision 2). Any second bind on a bound connection is
+  refused, identical or not, exactly as OpenSSH's "previously bound for
+  authentication attempt". A bind that fails leaves the connection UNBOUND
+  rather than poisoned — OpenSSH's `session_bind_attempted` is deliberately
+  not mirrored, since the identities answer is filtered by grant coverage and
+  `allow_unbound_destination` already governs a never-bound client. A failed
+  bind answers `SSH_AGENT_EXTENSION_FAILURE` (28) as OpenSSH does; a tainted
+  connection answers `SSH_AGENT_FAILURE` (5) to everything. An SSHSIG request
+  on a bound connection is refused — stricter than OpenSSH, which keys on
+  the key's constraints; no real flow reaches it.
 
 ## Testing
 

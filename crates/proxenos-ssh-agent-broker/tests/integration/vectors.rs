@@ -352,3 +352,182 @@ fn every_sign_request_parses_to_the_taps_fields_and_the_headers_fingerprints() {
     // 8.4p1 client is classic; two SSHSIGs (git commit -S, ssh-keygen -Y).
     assert_eq!((userauth, hostbound, sshsig), (9, 8, 2));
 }
+
+// ---- appended to vectors.rs in commit 5 ----
+
+/// Replay each recorded connection through the connection state: the real
+/// bind verifies (five host-key algorithms, real sshd KEX signatures), the
+/// signature that follows resolves to BOTH channels naming the tap's host
+/// key, the forwarded channel taints at its first frame and refuses the rest,
+/// and the pre-8.9 client is unbound.
+#[test]
+fn every_recorded_connection_replays_through_the_connection_state() {
+    use proxenos_ssh_agent_broker::session_bind::{
+        BindOutcome, BindRefusal, BoundBy, ConnectionState, DestinationRefusal,
+    };
+    let mut verified_binds = 0;
+    let mut forwarding_taints = 0;
+    let mut both = 0;
+    let mut unbound = 0;
+    let mut tainted_identities = 0;
+    for leg in legs() {
+        let mut per_conn: BTreeMap<u64, Vec<&RecordedFrame>> = BTreeMap::new();
+        for f in &leg.frames {
+            per_conn.entry(f.conn).or_default().push(f);
+        }
+        for (conn, frames) in per_conn {
+            let tap = &leg.tap[&conn];
+            let mut state = ConnectionState::new();
+            for (frame, rec) in frames.iter().zip(tap) {
+                if !frame.client_to_agent {
+                    continue;
+                }
+                let payload = &frame.bytes[5..];
+                let where_ = format!("{}/{conn}", leg.name);
+                match classify(frame.kind) {
+                    Disposition::Extension => {
+                        let (_, bind_body) = parse_extension(payload).expect("session-bind");
+                        let forwarding = rec["is_forwarding"] == Value::Bool(true);
+                        let outcome = state.apply_bind(bind_body);
+                        if state.tainted() && !forwarding {
+                            // A bind after the taint (the inner hop's) is refused as tainted.
+                            assert_eq!(outcome, Err(BindRefusal::Tainted), "{where_}");
+                        } else if forwarding {
+                            assert_eq!(outcome, Err(BindRefusal::Forwarding), "{where_}");
+                            assert!(state.tainted(), "{where_}");
+                            forwarding_taints += 1;
+                        } else {
+                            assert_eq!(
+                                outcome,
+                                Ok(()),
+                                "{where_}: a real sshd signature must verify"
+                            );
+                            assert_eq!(state.bind_attempt(), Some(BindOutcome::Verified));
+                            let bind = state.verified_bind().expect("recorded");
+                            assert_eq!(
+                                Some(bind.host_key_fp.as_str()),
+                                rec["hostkey_fp"].as_str(),
+                                "{where_}"
+                            );
+                            assert_eq!(
+                                session_digest(&bind.session_id),
+                                rec["session_digest"],
+                                "{where_}"
+                            );
+                            verified_binds += 1;
+                        }
+                    }
+                    Disposition::SignRequest => {
+                        let request = parse_sign_request(payload).expect("splits");
+                        let tbs = parse_tbs(&request).expect("a real TBS parses");
+                        let resolved = state.resolve_destination(&tbs);
+                        if state.tainted() {
+                            assert_eq!(resolved, Err(DestinationRefusal::Tainted), "{where_}");
+                            continue;
+                        }
+                        let dest = resolved.unwrap_or_else(|e| panic!("{where_}: {e}"));
+                        match rec["tbs"]["kind"].as_str() {
+                            Some("userauth")
+                                if rec["session_bind_matches"] == Value::Bool(true) =>
+                            {
+                                // Both channels agree on the tap's host key.
+                                assert_eq!(dest.bound_by, BoundBy::Both, "{where_}");
+                                assert_eq!(rec["hostkey_agreement"], Value::Bool(true), "{where_}");
+                                assert_eq!(
+                                    dest.host_key_fp.as_ref().map(|f| f.as_str()),
+                                    rec["hostkey_fp"].as_str(),
+                                    "{where_}"
+                                );
+                                both += 1;
+                            }
+                            Some("userauth") => {
+                                assert_eq!(dest.bound_by, BoundBy::None, "{where_}");
+                                assert!(dest.host_key_fp.is_none());
+                                unbound += 1;
+                            }
+                            _ => {
+                                assert_eq!(dest.bound_by, BoundBy::None, "{where_}");
+                            }
+                        }
+                    }
+                    Disposition::RequestIdentities => {
+                        // Allowed in any untainted state — the driver answers it from
+                        // the identities filter; on the forwarded channel it arrives
+                        // after the taint and is refused like everything else.
+                        if state.tainted() {
+                            tainted_identities += 1;
+                        }
+                    }
+                    other => panic!("{where_}: {other:?}"),
+                }
+            }
+        }
+    }
+    // Five ssh legs + git-push + the outer hop of ssh -A verified; the
+    // forwarded channel tainted once; seven signatures bound by both channels
+    // (the inner hop's is refused as tainted); one classic 8.4p1 signature
+    // unbound; the inner hop's identities request refused as tainted.
+    assert_eq!(
+        (
+            verified_binds,
+            forwarding_taints,
+            both,
+            unbound,
+            tainted_identities
+        ),
+        (7, 1, 7, 1, 1)
+    );
+}
+
+/// The recorded RSA leg is the only RSA fixture (RSA keygen is seconds in a
+/// debug build): its real `rsa-sha2-512` bind verifies, and the same
+/// signature relabelled pins the other RSA arms — `rsa-sha2-256` is checked
+/// and fails (a SHA-512 signature under SHA-256), `ssh-rsa` (SHA-1) is
+/// "cannot check", an ECDSA name on an RSA key is a mismatch.
+#[test]
+fn the_recorded_rsa_bind_pins_every_rsa_signature_arm() {
+    use proxenos_ssh_agent_broker::hostkey::{HostKey, HostKeyAlgorithm, VerifyError};
+    use proxenos_ssh_agent_broker::session_bind::parse_session_bind;
+    use proxenos_ssh_agent_broker::wire::{Reader, Writer};
+    let leg = legs()
+        .into_iter()
+        .find(|l| l.name == "ssh-rsa-sha2-512")
+        .expect("the RSA leg is committed");
+    let bind_frame = leg
+        .frames
+        .iter()
+        .find(|f| f.client_to_agent && f.kind == 27)
+        .expect("one session-bind");
+    let (_, body) = parse_extension(&bind_frame.bytes[5..]).expect("session-bind");
+    let raw = parse_session_bind(body).expect("four fields");
+    let host = HostKey::parse(raw.host_key_blob).expect("an RSA host key");
+    assert_eq!(host.algorithm(), HostKeyAlgorithm::Rsa);
+    assert_eq!(host.verify(raw.signature, raw.session_id), Ok(()));
+    let mut sig = Reader::new(raw.signature);
+    let name = sig.read_string().expect("name");
+    let data = sig.read_string().expect("data");
+    assert_eq!(name, b"rsa-sha2-512");
+    let relabel = |name: &[u8]| {
+        let mut w = Writer::new();
+        w.put_string(name);
+        w.put_string(data);
+        w.into_bytes()
+    };
+    assert_eq!(
+        host.verify(&relabel(b"rsa-sha2-256"), raw.session_id),
+        Err(VerifyError::Invalid)
+    );
+    assert_eq!(
+        host.verify(&relabel(b"ssh-rsa"), raw.session_id),
+        Err(VerifyError::UnsupportedSignatureAlgorithm)
+    );
+    assert_eq!(
+        host.verify(&relabel(b"ecdsa-sha2-nistp256"), raw.session_id),
+        Err(VerifyError::AlgorithmMismatch)
+    );
+    // And the real signature over another session id does not verify.
+    assert_eq!(
+        host.verify(raw.signature, b"another session"),
+        Err(VerifyError::Invalid)
+    );
+}

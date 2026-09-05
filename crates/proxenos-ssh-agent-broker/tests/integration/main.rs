@@ -8,6 +8,8 @@ mod allow_list_table;
 mod fingerprint_table;
 mod framing_proptest;
 mod framing_table;
+mod session_bind_proptest;
+mod session_bind_table;
 mod tbs_proptest;
 mod tbs_table;
 mod vectors;

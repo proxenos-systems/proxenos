@@ -4,7 +4,7 @@
 //! A server host key as the two destination channels carry it: inside a
 //! `publickey-hostbound-v00@openssh.com` to-be-signed blob, and in a
 //! `session-bind@openssh.com` extension (where its signature over the session
-//! id is what will make the bind a proof).
+//! id is what makes the bind a proof).
 //!
 //! The algorithm is read from the blob here and only the five plain
 //! algorithms a fleet sshd or a git front end presents reach `ssh-key`:
@@ -15,10 +15,13 @@
 //! certified key is the named growth path. FIDO (`sk-*`) and DSA host keys
 //! are refused as unsupported: sshd offers neither.
 //!
-//! Signature verification over a session id — the session-bind proof —
-//! arrives with the session-bind module.
+//! Two refusal classes are kept apart on purpose: "this broker cannot check
+//! that" ([`VerifyError::UnsupportedSignatureAlgorithm`]) and "that is not
+//! this key's signature" ([`VerifyError::Invalid`]). An audit line must tell a
+//! forged or replayed bind from a hash this build does not verify.
 
-use ssh_key::PublicKey;
+use ed25519_dalek::ed25519::signature::Verifier;
+use ssh_key::{Algorithm, EcdsaCurve, HashAlg, PublicKey, Signature};
 
 use crate::fingerprint::Fingerprint;
 use crate::wire::{Reader, WireError};
@@ -87,6 +90,24 @@ pub enum HostKeyError {
     WeakKey,
 }
 
+/// Why a host key's signature was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum VerifyError {
+    /// The signature blob (`string algorithm || string data`) did not parse,
+    /// or its data has the wrong shape for its algorithm.
+    #[error("malformed signature blob")]
+    MalformedSignature,
+    /// The signature names a different key class or curve than the key.
+    #[error("signature algorithm does not match the host key")]
+    AlgorithmMismatch,
+    /// A signature algorithm this broker does not check: `ssh-rsa` (SHA-1).
+    #[error("unsupported signature algorithm")]
+    UnsupportedSignatureAlgorithm,
+    /// The signature is well-formed for this key and does not verify.
+    #[error("signature does not verify")]
+    Invalid,
+}
+
 /// A parsed, canonical, supported host key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostKey {
@@ -143,5 +164,62 @@ impl HostKey {
     /// since only canonical blobs are admitted.
     pub fn to_blob(&self) -> Vec<u8> {
         self.key.to_bytes().expect("an admitted key re-encodes")
+    }
+
+    /// Verify a wire-format signature blob (`string algorithm || string
+    /// data`) over `message`. Ed25519 uses the strict equation, as the mesh
+    /// certificate verifier does: the permissive one admits a forgery for a
+    /// small-order key without any private key.
+    pub fn verify(&self, signature_blob: &[u8], message: &[u8]) -> Result<(), VerifyError> {
+        let mut reader = Reader::new(signature_blob);
+        let name = reader
+            .read_string()
+            .map_err(|_| VerifyError::MalformedSignature)?;
+        let data = reader
+            .read_string()
+            .map_err(|_| VerifyError::MalformedSignature)?;
+        reader
+            .finish()
+            .map_err(|_| VerifyError::MalformedSignature)?;
+        let algorithm = match (name, self.algorithm) {
+            (b"ssh-ed25519", HostKeyAlgorithm::Ed25519) => Algorithm::Ed25519,
+            (b"ecdsa-sha2-nistp256", HostKeyAlgorithm::EcdsaP256) => Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP256,
+            },
+            (b"ecdsa-sha2-nistp384", HostKeyAlgorithm::EcdsaP384) => Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP384,
+            },
+            (b"ecdsa-sha2-nistp521", HostKeyAlgorithm::EcdsaP521) => Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP521,
+            },
+            (b"rsa-sha2-256", HostKeyAlgorithm::Rsa) => Algorithm::Rsa {
+                hash: Some(HashAlg::Sha256),
+            },
+            (b"rsa-sha2-512", HostKeyAlgorithm::Rsa) => Algorithm::Rsa {
+                hash: Some(HashAlg::Sha512),
+            },
+            // SHA-1 over RSA: OpenSSH's own client has not negotiated it since
+            // 8.8, and this broker never accepts it as proof.
+            (b"ssh-rsa", HostKeyAlgorithm::Rsa) => {
+                return Err(VerifyError::UnsupportedSignatureAlgorithm);
+            }
+            _ => return Err(VerifyError::AlgorithmMismatch),
+        };
+        let signature =
+            Signature::new(algorithm, data).map_err(|_| VerifyError::MalformedSignature)?;
+        match self.key.key_data().ed25519() {
+            Some(ed) => {
+                let key = ed25519_dalek::VerifyingKey::from_bytes(ed.as_ref())
+                    .map_err(|_| VerifyError::Invalid)?;
+                let sig = ed25519_dalek::Signature::from_slice(signature.as_bytes())
+                    .map_err(|_| VerifyError::MalformedSignature)?;
+                key.verify_strict(message, &sig)
+                    .map_err(|_| VerifyError::Invalid)
+            }
+            // UFCS: `PublicKey` has an inherent SSHSIG `verify` that would
+            // shadow the trait method; `KeyData` has only the trait.
+            None => Verifier::verify(self.key.key_data(), message, &signature)
+                .map_err(|_| VerifyError::Invalid),
+        }
     }
 }
