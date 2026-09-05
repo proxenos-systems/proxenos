@@ -1,0 +1,10 @@
+{"leg":"git-push","header":true,"recorded":"2026-09-05T19:56:24.755Z","redacted_types":[17,20,22,23,25,26],"ssh":"OpenSSH_10.3p1","host_key_alg":"ssh-ed25519","host_key_fp":"SHA256:vvZv5xljE6cqcgo7wIXFMMOn6qQLBkt1B+TmkvXYs+I","user_key_fp":"SHA256:fjUxSWFMDpm2s2YfyyXwvLqFKOuvpGuvAaaciRDDFLE","sshd_port":22024}
+{"leg":"git-push","conn":1,"event":"connect"}
+{"leg":"git-push","conn":1,"seq":0,"dir":"c2a","type":27,"len":212,"b64":"AAAA0BsAAAAYc2Vzc2lvbi1iaW5kQG9wZW5zc2guY29tAAAAMwAAAAtzc2gtZWQyNTUxOQAAACDEhwtJy6ymLF20l8tJsADyQ6ssYA08Hjl9zYaEfo5eugAAACCaVqLMRS886mfe9030s1xnAe9bMhnMn7rCVqGQ4tU5DgAAAFMAAAALc3NoLWVkMjU1MTkAAABAjAsI4DZIKMAPSP61pQqt5dqVnJhDJ1/xAbRgzuhnrqJDnG3BOfOV9d5SWGlZWX1CwxLK8hrECEC8oubO9feyCgA="}
+{"leg":"git-push","conn":1,"seq":1,"dir":"a2c","type":6,"len":5,"b64":"AAAAAQY="}
+{"leg":"git-push","conn":1,"seq":2,"dir":"c2a","type":11,"len":5,"b64":"AAAAAQs="}
+{"leg":"git-push","conn":1,"seq":3,"dir":"a2c","type":12,"len":81,"b64":"AAAATQwAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACBgql1yPBDLisGTeS9c33/k6G0XuIl2m/MlC1FrjdND3QAAAA1yZWNvcmQtY2xpZW50"}
+{"leg":"git-push","conn":1,"seq":4,"dir":"c2a","type":13,"len":298,"b64":"AAABJg0AAAAzAAAAC3NzaC1lZDI1NTE5AAAAIGCqXXI8EMuKwZN5L1zff+TobRe4iXab8yULUWuN00PdAAAA5gAAACCaVqLMRS886mfe9030s1xnAe9bMhnMn7rCVqGQ4tU5DjIAAAAGZHVzdGluAAAADnNzaC1jb25uZWN0aW9uAAAAI3B1YmxpY2tleS1ob3N0Ym91bmQtdjAwQG9wZW5zc2guY29tAQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgYKpdcjwQy4rBk3kvXN9/5OhtF7iJdpvzJQtRa43TQ90AAAAzAAAAC3NzaC1lZDI1NTE5AAAAIMSHC0nLrKYsXbSXy0mwAPJDqyxgDTweOX3NhoR+jl66AAAAAA=="}
+{"leg":"git-push","conn":1,"seq":5,"dir":"a2c","type":14,"len":92,"b64":"AAAAWA4AAABTAAAAC3NzaC1lZDI1NTE5AAAAQPk/dADHv4HU2ylw/tySlgPZ9W7Xf8IbtPZcMWi3adOWpE2PibRe/nA2pyXaJmXRYB3/57Z0T2dC+hEHv50C+w8="}
+{"leg":"git-push","conn":1,"event":"disconnect","frames":6}
+{"leg":"git-push","event":"stop","connections":1}

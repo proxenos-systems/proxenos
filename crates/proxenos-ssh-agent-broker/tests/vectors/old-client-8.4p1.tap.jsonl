@@ -1,0 +1,14 @@
+{"ts":"2026-09-05T19:56:28.153Z","client":"old-client-8.4p1","event":"tap_start","listen":"/tmp/ssh-agent-record.tsNFK1/tap.sock","upstream":"/tmp/ssh-agent-record.tsNFK1/agent.sock","out":"/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.1/crates/proxenos-ssh-agent-broker/tests/vectors/old-client-8.4p1.tap.jsonl"}
+{"ts":"2026-09-05T19:56:30.482Z","client":"old-client-8.4p1","event":"connect","conn":1}
+{"ts":"2026-09-05T19:56:30.483Z","client":"old-client-8.4p1","event":"request","conn":1,"type":11,"name":"REQUEST_IDENTITIES","body_bytes":1}
+{"ts":"2026-09-05T19:56:30.484Z","client":"old-client-8.4p1","event":"response","conn":1,"type":12,"name":"IDENTITIES_ANSWER","identities":["SHA256:fjUxSWFMDpm2s2YfyyXwvLqFKOuvpGuvAaaciRDDFLE"]}
+{"ts":"2026-09-05T19:56:30.529Z","client":"old-client-8.4p1","event":"sign_request","conn":1,"type":13,"name":"SIGN_REQUEST","key_fp":"SHA256:fjUxSWFMDpm2s2YfyyXwvLqFKOuvpGuvAaaciRDDFLE","key_algorithm":"ssh-ed25519","flags":0,"tbs_bytes":147,"tbs":{"kind":"userauth","method":"publickey","user":"root","service":"ssh-connection","algorithm":"ssh-ed25519","session_digest":"dd9e304c9918669e","server_hostkey_fp":null},"session_bind_seen":false,"session_bind_matches":false,"tbs_carries_hostkey":false,"destination_bound":false,"hostkey_agreement":null,"hostkey_fp":null,"is_forwarding":null}
+{"ts":"2026-09-05T19:56:30.531Z","client":"old-client-8.4p1","event":"response","conn":1,"type":14,"name":"SIGN_RESPONSE","signature_bytes":83}
+{"ts":"2026-09-05T19:56:30.546Z","client":"old-client-8.4p1","event":"disconnect","conn":1,"signs":1,"signs_with_bind":0,"binds":0}
+{"ts":"2026-09-05T19:56:30.595Z","client":"old-client-8.4p1","event":"connect","conn":2}
+{"ts":"2026-09-05T19:56:30.595Z","client":"old-client-8.4p1","event":"request","conn":2,"type":11,"name":"REQUEST_IDENTITIES","body_bytes":1}
+{"ts":"2026-09-05T19:56:30.595Z","client":"old-client-8.4p1","event":"response","conn":2,"type":12,"name":"IDENTITIES_ANSWER","identities":["SHA256:fjUxSWFMDpm2s2YfyyXwvLqFKOuvpGuvAaaciRDDFLE"]}
+{"ts":"2026-09-05T19:56:30.596Z","client":"old-client-8.4p1","event":"sign_request","conn":2,"type":13,"name":"SIGN_REQUEST","key_fp":"SHA256:fjUxSWFMDpm2s2YfyyXwvLqFKOuvpGuvAaaciRDDFLE","key_algorithm":"ssh-ed25519","flags":0,"tbs_bytes":95,"tbs":{"kind":"sshsig","namespace":"git","hash_algorithm":"sha512"},"session_bind_seen":false,"session_bind_matches":false,"tbs_carries_hostkey":false,"destination_bound":false,"hostkey_agreement":null,"hostkey_fp":null,"is_forwarding":null}
+{"ts":"2026-09-05T19:56:30.598Z","client":"old-client-8.4p1","event":"response","conn":2,"type":14,"name":"SIGN_RESPONSE","signature_bytes":83}
+{"ts":"2026-09-05T19:56:30.599Z","client":"old-client-8.4p1","event":"disconnect","conn":2,"signs":1,"signs_with_bind":0,"binds":0}
+{"ts":"2026-09-05T19:56:30.680Z","client":"old-client-8.4p1","event":"tap_stop","signs":2,"signs_with_bind":0,"binds":0,"conns":2}
