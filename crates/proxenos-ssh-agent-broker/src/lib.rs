@@ -30,6 +30,7 @@
 #![deny(missing_docs)]
 
 pub mod framing;
+pub mod message;
 pub mod wire;
 
 /// The largest frame `length` accepted or produced — OpenSSH's `AGENT_MAX_LEN`

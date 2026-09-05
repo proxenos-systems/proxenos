@@ -25,19 +25,27 @@ and nothing else.
 
 | Module | Item | Job |
 |---|---|---|
-| `wire` | — | RFC 4251 `byte`/`uint32`/`string` reader; trailing bytes refused |
+| `wire` | — | RFC 4251 `byte`/`uint32`/`string` reader and writer; trailing bytes refused |
 | `framing` | P3-1 | `uint32 length \|\| type \|\| contents`; the 256 KiB ceiling judged from the header alone; zero/over-ceiling fatal, truncation reported at close; frame bodies zeroize on drop |
+| `message` | P3-2 | the allow-list as a total function over the type byte: 11/13/27 handled, nine defined types and every undefined byte refused by name; the `session-bind@openssh.com` / `query` name sub-list; the reply frames incl. the local `query` answer |
 
-Later gortyn/3.1 commits add the message allow-list, the to-be-signed
+Later gortyn/3.1 commits add the to-be-signed
 grammars, the session-bind verifier and its taint, the identities filter, the
 verdict adapter, the fake upstream, and the generators shared by the proptest
 twin and the fuzz targets.
 
 ## Deviations from OpenSSH, named
 
-- None yet in the framing: the ceiling is OpenSSH's `AGENT_MAX_LEN`, and
-  both header faults close the connection exactly as `process_message`
-  returning -1 does.
+- Framing: none — the ceiling is OpenSSH's `AGENT_MAX_LEN`, and both header
+  faults close the connection exactly as `process_message` returning -1 does.
+- Allow-list: none in the reply bytes — an unknown request type or an
+  unsupported extension name answers `SSH_AGENT_FAILURE` (5) as
+  `process_message` / `process_extension` do; a supported extension that
+  fails answers `SSH_AGENT_EXTENSION_FAILURE` (28) as `send_status_generic`
+  does. What differs is the set: nine defined request types OpenSSH serves
+  are refused here by construction (PRD decision 2), and `query` is answered
+  by the broker, never forwarded upstream. A `query` carrying bytes after
+  its name is refused where OpenSSH would ignore them.
 
 ## Testing
 

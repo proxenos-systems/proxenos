@@ -5,7 +5,8 @@
 //! and its to-be-signed grammars use it: `byte`, `uint32`, `string`.
 //!
 //! Everything in this crate that reads attacker-supplied bytes reads them
-//! through [`Reader`], so there is one place where a short field, an
+//! through [`Reader`] and everything it writes goes through [`Writer`], so
+//! there is one place where a short field, an
 //! over-long `string`, or bytes left over after the last field become a typed
 //! refusal instead of a panic or a silent acceptance. `boolean` is deliberately
 //! not a reader method: the two grammars that carry one disagree about what a
@@ -99,5 +100,40 @@ impl<'a> Reader<'a> {
             0 => Ok(()),
             n => Err(WireError::TrailingBytes(n)),
         }
+    }
+}
+
+/// Builds wire-encoded bytes: the mirror of [`Reader`], for the replies this
+/// broker writes and the messages its test generators build.
+#[derive(Debug, Default)]
+pub struct Writer {
+    out: Vec<u8>,
+}
+
+impl Writer {
+    /// An empty buffer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Append one big-endian `uint32`.
+    pub fn put_u32(&mut self, word: u32) -> &mut Self {
+        self.out.extend_from_slice(&word.to_be_bytes());
+        self
+    }
+
+    /// Append one `string`. Panics on a length the `uint32` prefix cannot
+    /// carry — no agent message can hold one, since the frame ceiling is
+    /// 256 KiB.
+    pub fn put_string(&mut self, bytes: &[u8]) -> &mut Self {
+        let len = u32::try_from(bytes.len()).expect("a wire string is under 4 GiB");
+        self.put_u32(len);
+        self.out.extend_from_slice(bytes);
+        self
+    }
+
+    /// The bytes written so far.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.out
     }
 }
