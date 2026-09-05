@@ -27,12 +27,14 @@ and nothing else.
 |---|---|---|
 | `wire` | — | RFC 4251 `byte`/`uint32`/`string` reader and writer; trailing bytes refused |
 | `framing` | P3-1 | `uint32 length \|\| type \|\| contents`; the 256 KiB ceiling judged from the header alone; zero/over-ceiling fatal, truncation reported at close; frame bodies zeroize on drop |
+| `fingerprint` | — | `SHA256:` + 43 unpadded base64 over the raw blob — what `ssh-add -l` prints and a grant names |
+| `hostkey` | — | a server host key as both destination channels carry it: five plain algorithms parsed canonically, certificates / FIDO / DSA refused typed, Ed25519 small-order keys refused (signature verification arrives with session-bind) |
+| `tbs` | P3-3 | the to-be-signed grammars: `SIGN_REQUEST` split, the flags rule, userauth (`publickey` / hostbound) and SSHSIG parsed to the last byte, every OpenSSH check plus two stricter ones |
+| `generators` | feature | structured inputs (`Arbitrary`), encoders, test keys, the mutation layer — the proptest twin's and the fuzz targets' one generator set |
 | `message` | P3-2 | the allow-list as a total function over the type byte: 11/13/27 handled, nine defined types and every undefined byte refused by name; the `session-bind@openssh.com` / `query` name sub-list; the reply frames incl. the local `query` answer |
 
-Later gortyn/3.1 commits add the to-be-signed
-grammars, the session-bind verifier and its taint, the identities filter, the
-verdict adapter, the fake upstream, and the generators shared by the proptest
-twin and the fuzz targets.
+Later gortyn/3.1 commits add the session-bind verifier and its taint, the
+identities filter, the verdict adapter, and the fake upstream.
 
 ## Deviations from OpenSSH, named
 
@@ -46,6 +48,17 @@ twin and the fuzz targets.
   are refused here by construction (PRD decision 2), and `query` is answered
   by the broker, never forwarded upstream. A `query` carrying bytes after
   its name is refused where OpenSSH would ignore them.
+- To-be-signed: every check OpenSSH's agent makes on a destination-constrained
+  key is made on every key; two are stricter. SSHSIG's `reserved` MUST be
+  empty (`PROTOCOL.sshsig` says ignore it; every producer writes empty; free
+  bytes inside a signed payload are what the grammar exists to refuse). The
+  `flags` word is constrained — an `ssh-rsa` key must ask for `rsa-sha2-256`
+  (2) or `rsa-sha2-512` (4), any other key must send 0 — because OpenSSH's
+  agent answers other values on an RSA key with a SHA-1 `ssh-rsa` signature.
+  Certificates are refused typed wherever a key blob appears (the requested
+  key, the blob's public key, a host key): OpenSSH fingerprints a certificate
+  as the key it certifies, so a raw-blob hash would silently match no grant;
+  the certified key is the growth path.
 
 ## Testing
 

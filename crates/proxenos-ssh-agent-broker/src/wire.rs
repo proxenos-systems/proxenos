@@ -116,6 +116,19 @@ impl Writer {
         Self::default()
     }
 
+    /// Append one `byte`.
+    pub fn put_u8(&mut self, byte: u8) -> &mut Self {
+        self.out.push(byte);
+        self
+    }
+
+    /// Append bytes with no length prefix — a fixed-width field such as the
+    /// SSHSIG magic.
+    pub fn put_raw(&mut self, bytes: &[u8]) -> &mut Self {
+        self.out.extend_from_slice(bytes);
+        self
+    }
+
     /// Append one big-endian `uint32`.
     pub fn put_u32(&mut self, word: u32) -> &mut Self {
         self.out.extend_from_slice(&word.to_be_bytes());

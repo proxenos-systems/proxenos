@@ -29,8 +29,13 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod fingerprint;
 pub mod framing;
+#[cfg(feature = "generators")]
+pub mod generators;
+pub mod hostkey;
 pub mod message;
+pub mod tbs;
 pub mod wire;
 
 /// The largest frame `length` accepted or produced — OpenSSH's `AGENT_MAX_LEN`

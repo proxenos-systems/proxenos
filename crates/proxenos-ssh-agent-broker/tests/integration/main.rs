@@ -5,6 +5,10 @@
 //! security assessment on a single freshly-linked artifact (`docs/future/0024`).
 
 mod allow_list_table;
+mod fingerprint_table;
 mod framing_proptest;
 mod framing_table;
+mod tbs_proptest;
+mod tbs_table;
+mod vectors;
 mod wire_table;

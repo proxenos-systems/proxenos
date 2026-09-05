@@ -108,6 +108,11 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # BSD-3-Clause, deny-vetted. Adds a second dalek stack beside iroh's 3.0-rc in
 # the lock — warn-only under [bans] multiple-versions, same as iroh's own dupes.
 ed25519-dalek = "2"
+# The ssh-agent broker's ONLY cryptography: parsing a host key, verifying its
+# signature over a session id. The wire framing and every grammar are the
+# crate's own (the fuzz surface is the codec). No default features: the five
+# algorithms a fleet sshd or a git front end presents, nothing else.
+ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "std", "ed25519", "p256", "p384", "p521", "rsa"] }
 base64 = "0.22"
 # v1.0/1.5: parse + normalize operator-supplied backend endpoint URLs at
 # register time (the `(node, endpoint_url)` registry natural key).
@@ -136,6 +141,9 @@ idna_adapter = "=1.1.0"
 # byte pass-through (the dispatch forward streams the backend body verbatim).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 proptest = "1"
+# Structured fuzz/proptest inputs (one generator set, two engines). Already in
+# the lock transitively (via zip); a direct edge is graph-neutral.
+arbitrary = { version = "1.4", features = ["derive"] }
 # N7 follow-through (threat-review main findings, dev-only): compile-time
 # negative-impl assertions (`assert_not_impl_any!`) beside the `compile_fail`
 # doctests they harden — rustdoc enforces a fence's pinned error code only
