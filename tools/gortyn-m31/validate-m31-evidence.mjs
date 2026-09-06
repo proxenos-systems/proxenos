@@ -21,7 +21,8 @@
 //   `assert_invariants` in generators.rs, in that form;
 // - every panoptest run id in the record well-formed, every cited test file
 //   present under tests/integration/;
-// - every criterion `evaluated` with `pass` true (G2 has no deferred row).
+// - all nine G2 criteria present exactly once, `evaluated` with `pass` true
+//   (G2 has no deferred row; deleting a criterion must not hide it).
 //
 //   node tools/gortyn-m31/validate-m31-evidence.mjs               # the repo's evidence
 //   node tools/gortyn-m31/validate-m31-evidence.mjs --self-test   # hermetic
@@ -47,6 +48,12 @@ const DEFAULTS = {
 };
 const RUN_ID = /^\d{8}-\d{6}Z-\d+-\d{6}$/;
 const TARGETS = ["framing", "tbs", "session_bind"];
+// G2 is evaluated as a whole: omission of a criterion cannot erase its duty.
+const CRITERIA = [
+  "G2.forbidden-types", "G2.framing-corpus", "G2.identities-filter",
+  "G2.forwarding-taint", "G2.session-bind", "G2.in-gate-twins",
+  "G2.fuzz-lane", "G2.explores", "G2.review",
+];
 
 function parseArgs(argv) {
   const opts = { ...DEFAULTS, selfTest: false };
@@ -78,15 +85,17 @@ export function validate(opts) {
     if (!RUN_ID.test(tok) && !/…/.test(tok)) fail(`malformed panoptest run id: ${tok}`);
   }
 
-  // Criteria: evaluated, passing, unique ids.
+  // Criteria: the complete G2 duty set, evaluated, passing, unique ids.
   const seen = new Set();
   for (const c of criteria) {
     for (const k of ["id", "expected", "actual", "pass", "status"]) if (!(k in c)) fail(`criterion ${c.id ?? "?"} lacks ${k}`);
     if (seen.has(c.id)) fail(`duplicate criterion id ${c.id}`);
+    if (!CRITERIA.includes(c.id)) fail(`unknown criterion id ${c.id}`);
     seen.add(c.id);
     if (c.status !== "evaluated") fail(`criterion ${c.id} status is ${c.status}, not evaluated`);
     if (c.pass !== true) fail(`criterion ${c.id} pass is ${c.pass}`);
   }
+  for (const id of CRITERIA) if (!seen.has(id)) fail(`missing required criterion ${id}`);
 
   // Explores: transcript ↔ record ↔ criterion prose.
   const explores = Array.isArray(d.explores) ? d.explores : (fail("derivation.explores missing"), []);
@@ -158,12 +167,18 @@ function selfTest() {
     { target: "tbs", run_id: "20260906-064435Z-84191-000000", transcript: "M3.1-explore-tbs.txt", runs: 200, cov: 20, seconds: 600 },
     { target: "session_bind", run_id: "20260906-065436Z-84191-000000", transcript: "M3.1-explore-session_bind.txt", runs: 300, cov: 30, seconds: 600 },
   ];
+  const criteria = () => CRITERIA.map((id) => ({
+    id, expected: "e", pass: true, status: "evaluated",
+    actual: id === "G2.explores" ? explores.map((e) => `${e.target}: ${e.runs} runs, cov ${e.cov}`).join("; ") : "measured",
+  }));
   const record = (over = {}) => JSON.stringify({
     hypothesis: "M3.1", run_id: "x", host: "h", pin: "p",
     derivation: { explores, explore_criterion: "G2.explores", seed_counts: { framing: 2, tbs: 2, session_bind: 2 }, invariants: ["I0", "I1", "I2", "I3", "I4"], pins: ["driver_table"], ...over.derivation },
-    criteria: over.criteria ?? [{ id: "G2.explores", expected: "e", actual: explores.map((e) => `${e.target}: ${e.runs} runs, cov ${e.cov}`).join("; "), pass: true, status: "evaluated" }],
+    criteria: over.criteria ?? criteria(),
   }) + "\n";
   const base = () => {
+    // Each mutation starts from the same clean fixture, including the corpus.
+    for (const name of readdirSync(root)) rmSync(join(root, name), { recursive: true, force: true });
     w("record.jsonl", record());
     for (const e of explores) w(`t/${e.transcript}`, transcript(e.target, e.run_id, e.runs, e.cov));
     for (const t of TARGETS) { w(`c/${t}/a`, "a"); w(`c/${t}/b`, "bb"); }
@@ -177,6 +192,12 @@ function selfTest() {
     base();
     const p0 = run();
     if (p0.length) throw new Error(`self-test: the clean fixture failed: ${JSON.stringify(p0)}`);
+    for (const id of CRITERIA) {
+      base(); w("record.jsonl", record({ criteria: criteria().filter((c) => c.id !== id) }));
+      expectFail(`criterion ${id} deleted`, `missing required criterion ${id}`);
+    }
+    base(); w("record.jsonl", record({ criteria: [] })); expectFail("all criteria deleted", "missing required criterion");
+    base(); w("record.jsonl", record({ criteria: criteria().map((c, i) => i === 0 ? { ...c, id: "G2.replacement" } : c) })); expectFail("a required criterion replaced", "unknown criterion id G2.replacement");
     base(); w("t/M3.1-explore-tbs.txt", transcript("tbs", explores[1].run_id, 201, 20)); expectFail("a runs number edited in the transcript", "transcript says 201 runs");
     base(); w("t/M3.1-explore-tbs.txt", transcript("tbs", explores[1].run_id, 200, 21)); expectFail("a cov number edited in the transcript", "DONE cov 21");
     base(); w("t/M3.1-explore-tbs.txt", transcript("tbs", "20260906-000000Z-1-000000", 200, 20)); expectFail("a transcript under another run id", "does not name run");
@@ -187,7 +208,7 @@ function selfTest() {
     base(); w("record.jsonl", record({ derivation: { pins: ["no_such_table"] } })); expectFail("a cited test file that does not exist", "no_such_table.rs is not under");
     base(); w("record.jsonl", record({ criteria: [{ id: "G2.explores", expected: "e", actual: explores.map((e) => `${e.target}: ${e.runs} runs, cov ${e.cov}`).join("; "), pass: false, status: "evaluated" }] })); expectFail("a failing criterion", "pass is false");
     base(); w("record.jsonl", record().replace("20260906-064435Z-84191-000000", "20260906-064435Z-84191-00000")); expectFail("a malformed run id", "malformed");
-    console.log("self-test: the clean fixture passes and 10 mutations are refused");
+    console.log("self-test: the clean fixture passes and 21 mutations are refused");
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
