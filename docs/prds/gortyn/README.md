@@ -104,7 +104,11 @@ per-sandbox `SSH_AUTH_SOCK` whose per-signature verdicts are `ssh-signing`
 grant decisions. The phase holds no keys (passthrough to the operator's
 upstream agent), built as gortyn/3.1–3.4 (re-partitioned 2026-09-04); mesh
 agent forwarding is phase 4; phone-resident SE keys stay gated on the live
-factor channel.
+factor channel. The protocol core carries its own code-complete
+[code security review](phase-3-code-security-review.md) (2026-09-06, run on
+PR #299 before the merge that freezes the reason/detail vocabularies and the
+driver API): forty adjudicated clusters over the crate and its fuzz package,
+thirty-two addressed across seven commits, three handed to gortyn/3.2.
 
 ### gortyn/phase-4 — mesh agent forwarding — **PLANNED** ([PRD](phase-4-mesh-agent-forwarding.md))
 

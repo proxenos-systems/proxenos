@@ -1,0 +1,363 @@
+# gortyn/3.1 code security review — 2026-09-06
+
+> **Status:** recorded, **40 adjudicated clusters, 32 addressed** across seven
+> commits on `gortyn/3.1-protocol-core` (PR #299). A multi-agent security
+> review of the ssh-agent protocol core code-complete — the new crate
+> `proxenos-ssh-agent-broker` and its `fuzz/` package, ten commits
+> `e67e9ea..d7b5043` against `main` — run **before the merge**, because the
+> merge freezes the reason/detail vocabularies and the driver API the
+> gortyn/3.2 daemon door is built against. Twelve finder lenses, each
+> candidate handed to an adversarial refuter and an exploit-scenario builder:
+> 27 confirmed, 11 disputed, 2 refuted. One finding is a secret-exposure
+> defect (C01); the largest class is tests that are green but structurally
+> unable to see their own property.
+>
+> **Read with:**
+> [`phase-3-ssh-agent-brokering.md`](phase-3-ssh-agent-brokering.md) (the PRD
+> the crate implements; its decision-2 forwarding note is one of this round's
+> corrections) · [`phase-1-code-security-review.md`](phase-1-code-security-review.md)
+> (the precedent this document follows, and the discipline it establishes:
+> a fix does not close without a test proved red on the pre-fix code) ·
+> [`threat-model-review.md`](threat-model-review.md) (design-level, the grant
+> plane) · `crates/proxenos-ssh-agent-broker/README.md` (the module map and
+> the named OpenSSH deviations) · `docs/future/0104`–`0109` (the limitations
+> filed before this round, excluded from it by the brief).
+
+## What the review covered
+
+The whole of `crates/proxenos-ssh-agent-broker` — twelve source files, ~4,200
+lines including the 1,128-line `generators.rs` fixture — plus everything the
+crate's correctness rests on rather than only what the diff touches:
+
+| Surface | What was in scope |
+|---|---|
+| `src/**` | the driver, the three to-be-signed grammars, session-bind, the identities filter, the frame decoder, host-key parse/verify, the allow-list, the verdict types, the RFC 4251 reader/writer, fingerprints |
+| `fuzz/**` | three targets, the committed seed corpus, `fuzz/Cargo.toml` and its lock |
+| the lane | `scripts/fuzz.sh`, `panoptest.toml`, the CI `fuzz` job, `fuzz-explore.yml` |
+| the prose | the crate README, `docs/future/0105`, the phase-3 PRD's locked decisions |
+
+The oracle for every byte-level claim was OpenSSH's `ssh-agent.c` at tag
+`V_10_3_P1` and at master, cloned read-only under the session scratchpad and
+read rather than recalled — the same rule the crate itself follows.
+
+## Reachability ground truth
+
+**The crate has zero production consumers at this commit**, and the supply
+lens established that in both directions: no workspace `Cargo.toml` depends
+on it; `cargo tree --edges normal -p proxenos-ssh-agent-broker` contains no
+tokio, iroh, `proxenos-kernel`, `proxenos-daemon` or `proxenos-mesh` — only
+`proxenos-grants` and, through it, `proxenos-mesh-cert`; and the `generators`
+feature that carries the fixtures has no `default` and is reachable only
+through the crate's own dev-dependency self-edge.
+
+So nothing found here is runtime-exploitable today, and the review was scoped
+by what the merge makes expensive to change instead:
+
+- **The reason/detail vocabularies** become append-only at the merge — the
+  audit rows gortyn/3.2 writes carry them. 34 reasons / 42 details after this
+  round.
+- **The driver API shape** is what the daemon door is written against. A
+  defect there costs an edit today and a migration at 3.2.
+- **Secret custody**, because the buffer carries a refused `ADD_IDENTITY`'s
+  private key whether or not anything is wired: C01 is a defect in the crate
+  as it stands, not a prediction about 3.2.
+
+The adjudicators were instructed on that distinction, and it is why several
+clusters are graded on what the merge freezes rather than on today's
+exploitability.
+
+## Findings
+
+Forty clusters from 52 raw candidates. `Sev` is the **adjudicated** severity;
+where a refuter corrected the finder's grade, the finder's is in parentheses.
+Adjudicated: **5 medium · 17 low · 18 note** (as first reported: 9 medium ·
+20 low · 11 note). By kind: 13 hardening · 13 test-gap · 8 doc-drift ·
+3 defect · 3 question.
+
+| Id | Sev | Finding | Disposition | Commit | Pinned by |
+|---|---|---|---|---|---|
+| C01 | medium | Derived `Debug` on `FrameDecoder`/`Connection`/every pending prints the raw inbound buffer — a pipelined `ADD_IDENTITY`'s private key | fixed: manual redacting `Debug` | `b8ca47a` | `driver_table` Debug row + the decoder's own |
+| C02 | low | Deleting the hand-out zeroize survives the whole suite | fixed: in-crate pins | `b8ca47a` | `framing`'s private `tests` module |
+| C03 | low | `Vec::drain` compaction leaves a stale image of live bytes in spare capacity | fixed: `copy_within` + zeroize before truncate | `b8ca47a` | `framing` compaction rows |
+| C04 | note | `AnswerOverCeiling`'s doc says the overflow cannot happen from a one-frame answer; the fingerprint rewrite makes it | fixed: doc + a row | `d2b77de` | `identities_table` 2048-key row |
+| C05 | note | `finish()` is clean when a partial frame sits behind an undrained complete one | refuted (documented decoder contract); precondition restated on `Connection::finish` | `0d9f4f0` | `framing_table::finish_is_clean_…` |
+| C06 | medium | `names_key`'s `rsa-sha2-256` / `ssh-rsa` arms untested; a `starts_with` weakening also survives | fixed: rows | `d2b77de` | `tbs_table` RSA-name rows |
+| C07 | note (low) | A non-canonical RSA user-key blob is fingerprinted as the sandbox chose | not a finding: raw-blob fingerprinting is the documented fail-closed design | — | — |
+| C08 | note (medium) | Key-construction failures audited as `bind_signature_invalid` | not a finding: the RSA half is `docs/future/0106`; the off-curve half is closed by C09 | (`4af4d7c`) | — |
+| C09 | low | ECDSA host keys admitted compressed or off-curve; the canonical re-encode guard cannot see it | fixed: point judged at parse | `4af4d7c` | `tbs_table::ecdsa_host_key_points_…` |
+| C10 | low (medium) | PRD decision 2 says a forwarding bind answers `SSH_AGENT_FAILURE` (5); the crate answers 28 | fixed: PRD corrected in place, dated | `f179163` | `driver_table` `[0,0,0,1,28]` + vectors |
+| C11 | low (medium) | Six stricter-than-OpenSSH refusals named in neither the README's list nor `future/0105`'s set | fixed: 0105 (7)–(12) + README | `f179163` | the tables that already pin each refusal |
+| C12 | low | "Coverage read fresh at `answer()`" is a settled decision the suite cannot discriminate | fixed: two coverages, one withheld | `d2b77de` | `driver_table` coverage-at-answer row |
+| C13 | medium | The forwarded `SIGN_REQUEST` bytes are never compared to the client's frame | fixed: byte-identity row + a fake that records the type byte written | `d2b77de` | `driver_table` forward-identity row |
+| C14 | medium | Record completeness on the three upstream exits is unpinned | fixed: every-exit row | `d2b77de` | `driver_table` upstream-exit rows |
+| C15 | low | `Record.advisory` is never asserted and is `false` on every `Reply` step | fixed: the posture stamped on every record | `0d9f4f0` | `driver_table` every-row-kind row |
+| C16 | note (medium) | An abandoned in-flight effect is silent — no reply owed to the sandbox, no record to the daemon | refuted at medium (the `grant.allowed` row precedes `allow()`); fixed anyway with a `Drop` poison | `0d9f4f0` | three abandon + three resolve rows |
+| C17 | medium | The frozen vocabularies are pinned only as literal lists checked against themselves | fixed: `TbsError::as_str`, the lists pinned as the enums' union | `409d3d8` | `every_as_str_string_is_read_from_its_enum_…` |
+| C18 | low | A destination-refused SIGN row records `key_covered = true` for a key no grant covers | fixed: coverage read once, before step 3 | `0d9f4f0` | `driver_table` covered/uncovered pair |
+| C19 | note (low) | The API does not structurally prevent the daemon naming a destination the crate did not prove | not a finding: the hostbound blob's host key is a co-equal proof (PRD decision 3, grants' own contract) | — | — |
+| C20 | note | `SignContext.tainted` can never be `true` through the driver | fixed: the field's doc says so | `0d9f4f0` | — (doc) |
+| C21 | note (low) | `user`/`namespace` bounded by length but not by the grant plane's renderable-scalar rule | 3.2 handoff: no row-writer exists yet; the scenario's two sinks do not | — | — |
+| C22 | note | The bound session id and the forwarded `SIGN_REQUEST` live in plain `Vec`s | fixed: both `Zeroizing` | `b8ca47a` | the types; `session_bind_table`/`_proptest` |
+| C23 | low | The session-bind fuzz target's I1 is a Rig tautology — `allow`/`relay` execute on no committed seed | fixed: every seed driven twice, the script allowing every sign | `67f81ec` | `fuzz_seeds_table` two rigs |
+| C24 | low | `replay` consults the seed-count line before the exit status, so a crash reads as an INSTRUMENT fault | fixed: status first | `67f81ec` | `fuzz-sh-table` crash/build-error rows |
+| C25 | low | The script's seed count and libFuzzer's disagree on zero-length files, symlinks and dot-directories | fixed: libFuzzer's own rules | `67f81ec` | `fuzz-sh-table` counting rows |
+| C26 | note (low) | The cargo-fuzz pin can go stale behind a warm rust-cache | **refuted** (rust-cache hashes every `CARGO*` env into its key); the residual hygiene taken | `67f81ec` | `fuzz-sh-table` unpinned row |
+| C27 | note | The framing target decodes no body over ~4 KiB under explore | **refuted**: no lane doc claims otherwise; the only size-dependent branch is the header compare | — | — |
+| C28 | note | `explore` accepts 0 seconds (libFuzzer: unbounded) and values above the suite cap | fixed: bounded 1..1500 | `67f81ec` | `fuzz-sh-table` explore rows |
+| C29 | low | Bound-session equality: a prefix comparison survives | fixed: prefix + extended rows | `d2b77de` | `session_bind_table` |
+| C30 | low | Blob-public-key equality: a prefix comparison survives | fixed: prefix + extended rows | `d2b77de` | `tbs_table` `PublicKeyMismatch` rows |
+| C31 | low | The identities effect's upstream-fault arms are never driven; the type-12 check can be deleted | fixed: the fault rows | `d2b77de` | `driver_table` identities-fault rows |
+| C32 | note | `verify_strict` → `verify` survives the suite | **known survivor**, recorded, no fix — see below | — | — |
+| C33 | low | The docs call `V_10_3_P1` a byte-for-byte oracle for `query`; 10.3's own source sends the spurious SUCCESS | fixed: the bytes are master's, stated as such | `f179163` | — (doc) |
+| C34 | note (low) | Type 9 (`REMOVE_ALL_RSA_IDENTITIES`) is served by OpenSSH as remove-all but classified `Unknown(9)` here | fixed: the tenth `ForbiddenKind` | `409d3d8` | `ssh_add_delete_all_sends_19_then_9_…` |
+| C35 | note | The PR body claims 42 detail strings; the tree held 41 | fixed: the tree now says 42 | `409d3d8` | the union pin's cardinalities |
+| C36 | note | The README module table files the 128-byte bound and the `HostKeyError` split under `verdict` | fixed: re-homed | `f179163` | — (doc) |
+| C37 | low | The `libfuzzer-sys` license expression is misquoted (NCSA is conjunctive) | fixed: the comment quotes what `cargo metadata` declares, and preflight checks it | `67f81ec` | `fuzz-sh-table` license row |
+| C38 | note | The fuzz package relies on feature unification for `arbitrary`'s `derive` | refuted as a defect, taken as hygiene: the feature is named | `67f81ec` | preflight `--locked` |
+| C39 | note | `SigningVerdict::Refuse { reason: String }` vs the typed `DenyReason`, with no parser between them | 3.2 handoff: widen `SigningVerdict`, never add a `DenyReason::parse` | — | — |
+| C40 | low | Three plane postures, two states in `Coverage`/`Record`; `off` — the posture 3.2–3.4 runs under — has no representation | 3.2 handoff | — | — |
+
+### The medium five
+
+**C01 — the containers print what the frame redacts.** `Frame` has had a
+hand-written redacting `Debug` since the crate was written, pinned by a test;
+`FrameDecoder` derived `Debug` over its `Zeroizing<Vec<u8>>`, and `Connection`,
+`Step` and all four pendings derive `Debug` over the decoder through a `&mut`,
+so every one of them transitively printed the buffer. The sandbox authors
+every inbound byte, so pipelining a partial `ADD_IDENTITY` behind a legal
+request is entirely within its power, and a `tracing::debug!(?step)` in the
+3.2 door would have written the private key into the operator's log — the one
+place the zeroize discipline exists to keep it out of. Reproduced with a
+scratch program before it was fixed: `format!("{step:?}")` contained the
+marker's bytes. The fix is a manual `Debug` on the decoder showing
+`buffered`, `consumed` and `fatal` and never a byte, which every derived
+`Debug` above it inherits.
+
+**C06, C13, C14, C17 — four green tests that could not see their property.**
+The pattern is the same in each: the code is correct against the oracle and
+the most plausible weakening of it survives the entire suite. `names_key`'s
+`rsa-sha2-256` and `ssh-rsa` alternatives were exercised by nothing (every
+RSA fixture used `rsa-sha2-512`), so dropping either arm was invisible — and
+would have refused a real client that negotiated `rsa-sha2-256`. The
+forwarded `SIGN_REQUEST` was never compared byte-for-byte to the client's
+frame, and the fake upstream pushed type 13 unconditionally, so a driver that
+forwarded under the wrong type passed. Only one of the four upstream exits
+asserted the record's fingerprint and coverage bit. And the reason/detail
+vocabularies were pinned as literal lists checked against themselves, so a
+renamed or swapped `as_str` arm passed green — the vocabulary that becomes
+append-only at this merge was the least discriminated thing in the crate. All
+four are now pinned as the enums' union, with the cardinalities the close
+text cites.
+
+### Proof
+
+Every fix carries a test proved red on the pre-fix code — the repo's standing
+rule, and here the round's own subject matter. Where the mutation is
+splice-shaped it was run through panoptest's `discriminate` suite; the run ids
+are verbatim in the commit bodies and repeated here:
+
+| Commit | Clusters | Discriminating runs |
+|---|---|---|
+| `b8ca47a` | C01, C02, C03, C22 | `20260906-174945Z-35773-000000` (derived `Debug` spliced back, both pins red) · `20260906-175002Z-36008-000000` (hand-out zeroize deleted) |
+| `4af4d7c` | C09 | `20260906-175504Z-37301-000000` (point check spliced out) |
+| `0d9f4f0` | C16, C18, C15 (+ C20, C05 docs) | `20260906-180304Z-40212-000000` (coverage read moved back after step 3) · `20260906-180307Z-40419-000000` (posture stamp removed) · `20260906-180310Z-40638-000000` (`Drop` poison removed) |
+| `409d3d8` | C34, C17, C35 | `20260906-180846Z-42231-000000` (two `TbsError` strings swapped, `already_bound` renamed) · `20260906-180849Z-42431-000000` (the type-9 `classify` arm removed) |
+| `d2b77de` | C06, C12, C13, C14, C29, C30, C31, C04 | `20260906-181713Z-44008-000000` (forward type byte swapped) · `…-181716Z-44228-000000` (`key_fp` dropped on the exits) · `…-181719Z-44476-000000` (type-12 check deleted) · `…-181724Z-44932-000000` (`rsa-sha2-256` alternative dropped) · `…-181727Z-45159-000000` (pkalg by prefix) · `…-181729Z-45382-000000` (bound session id by prefix) · `…-181732Z-45603-000000` (blob public key by prefix) · `…-181825Z-46195-000000` (keys captured at `next()`) · `…-181829Z-46436-000000` (posture captured) |
+| `67f81ec` | C23, C24, C25, C28, C26, C37, C38 | `20260906-183613Z-52080-000000` (the C23 crate mutation, 2 of 2 rows red) · gate `20260906-183640Z-52487-000000` (all five `fuzz-replay` members MET after revert) |
+| `f179163` | C10, C11, C33, C36 | docs only — `tracker.mjs lint` clean, rustdoc `-D warnings` green |
+
+Two proofs are not panoptest-shaped and were observed by hand. The new
+`scripts/fuzz-sh-table.sh` — 23 rows over the script's own logic, driven
+against a fake `cargo`/`rustup` — was run against each pre-fix shape spliced
+back one at a time: the old `find -type f` count reddens three rows, the
+greps-before-status reddens the crash-on-probe and build-error rows, no time
+bounds reddens five explore rows, the dropped pin check reddens one, the
+dropped license grep reddens one. And C23's mutation (the coverage pre-check
+`if !covered && !coverage.advisory` → `if false`) was additionally observed to
+crash the **real** fuzz replay: `scripts/fuzz.sh replay session_bind` failed on
+the first seed at I1's `key_covered` clause, with an artifact, reported as
+"exited 1" under the new ordering rather than as a seed-count instrument
+fault — the two fixes discriminating each other.
+
+## What holds
+
+Beside the forty clusters the finders recorded **191 checked-and-holds
+statements** — properties verified against the tree and against the oracle
+and deliberately not reported. They are the review's coverage record, and
+they are what makes the finding list legible: by lens, docs 25 ·
+discriminance 22 · session_bind 18 · fuzz 18 · supply 16 · framing 15 ·
+tbs 14 · secrets 14 · driver 13 · verdict 13 · consumer 12 · identities 11.
+The load-bearing ones:
+
+**The reply bytes are the oracle's.** Unknown request type → 5
+(`process_message`'s default arm), unsupported extension *name* → 5, a
+supported extension that fails → 28, and `query` answered locally in ONE
+frame — checked at both `V_10_3_P1` and master, and the one place they differ
+(10.3's own `process_extension` sends a trailing SUCCESS, master's `replied`
+flag does not) is C33's doc correction, not a behaviour change.
+
+**The ceiling and the header discipline.** `declared(header) > MAX_FRAME_LEN`
+matches `msg_len > AGENT_MAX_LEN` with the same inclusive boundary; nothing is
+allocated from the claimed length before the body arrives (a 4 GiB claim
+leaves `buffered() == 4`); both header faults are sticky across `push`,
+`next_frame` and `finish`, and `push` refuses to append after a fault, so a
+driver that ignores the error cannot grow the buffer.
+
+**No I/O, no logging, anywhere.** A grep for `tracing`/`log::`/`println!`/
+`eprintln!`/`dbg!`/`std::{io,fs,net,env}` over `src/` and the fuzz targets
+returns zero hits, and the crate has no `tracing` or `log` dependency — which
+is what bounded C01 to a future-consumer hazard rather than a live leak.
+
+**Taint order is observable.** `tainted` is judged before `classify`, pinned
+against a tainted connection carrying type 17, type 200, an unsupported
+extension and a malformed SIGN — all four read `tainted`.
+
+**Destination resolution matches the PRD.** Hostbound-alone resolves to
+`Hostbound`; a verified bind with a matching session id resolves to the bind;
+both present must agree; the session-id mismatch is judged first; SSHSIG is
+never a destination and is refused on a bound connection. `sign_kind()` fills
+`dest_hostkey_fp` only from the resolved destination, never from
+`hostbound_fp` — the discipline C19 asked to make structural.
+
+**One outstanding effect, enforced by the borrow.** The exact loop shape 3.2
+will write compiles, and a second `next()` while a pending is alive does not —
+pinned by the `compile_fail,E0499` doctest and its positive twin. Forwarding
+on a deny is structurally resisted: `deny` returns only `(failure(), Record)`
+and the request payload is private, so the daemon has no upstream bytes to
+write without re-framing the sandbox's raw input itself.
+
+## Not findings, and what 3.2 inherits
+
+Six clusters were recorded without a code change, each for a stated reason:
+
+- **C07** — a non-canonical RSA user-key blob hashes to a fingerprint no
+  grant carries. That is the documented design (`fingerprint.rs` commits to
+  hashing the blob exactly as the wire carried it, and names this
+  consequence: fail-closed by construction, never by a special case), and the
+  reviewer conceded no gain under enforcement.
+- **C08** — the RSA half is `docs/future/0106` verbatim, already filed with
+  its measurement, its trigger and its fix shape, and excluded from this round
+  by the brief; the off-curve ECDSA half is closed by C09's parse-time check.
+- **C19** — refuted on the PRD's own text: a
+  `publickey-hostbound-v00@openssh.com` blob's host key and a verified
+  `session-bind` are **co-equal** cryptographic
+  proofs of a destination, so a daemon filling `dest = hostbound_fp` would be
+  naming the one host at which that signature could ever verify. The crate's
+  stricter ordering discipline stays documentary.
+- **C27** — refuted: no lane document claims explore produces ceiling-sized
+  bodies, and the decoder has exactly one size-dependent branch, which four
+  bytes reach.
+- **C26** — refuted on how `Swatinem/rust-cache` builds its key (it hashes
+  every environment variable whose name starts with `CARGO`, so the pin was
+  never absent from the key). The residual hygiene the refuter named was taken
+  anyway: one home for both pins, and preflight refuses a cargo-fuzz that is
+  not the pinned version rather than merely a missing binary.
+- **C38** — refuted as a defect (feature unification is not a correctness
+  hazard here); the feature is named explicitly as hygiene.
+
+Three become gortyn/3.2's, recorded here so they are not rediscovered:
+
+1. **C21 — a renderable-scalar rule for `user`/`namespace`.** `text()` admits
+   any non-empty, NUL-free UTF-8 string of at most 128 bytes; a grant's
+   `users`/`namespaces` members are additionally refused by
+   `grant_v1_string_has_allowed_scalars` (C0/C1 controls, U+2028/9, format
+   and default-ignorable characters). So the crate can carry text no grant
+   could ever equal. It is a handoff and not a finding because the scenario's
+   sinks do not exist: today's `grant.denied` row carries no sandbox text at
+   all, the Grants pane is the tag-99 installed-set read and not an audit
+   renderer, and the `agent.*` kinds are 3.2's. The rule belongs at the door
+   that first writes one of those rows.
+2. **C39 — the deny door's type.** `signing_verdict` yields
+   `Refuse { reason: String }`; the crate's only deny door takes a typed
+   `DenyReason` with no parser between them. The right fix is to widen
+   `SigningVerdict` to carry the typed reason (the string stays derivable).
+   The failure mode to foreclose is the other one: a `DenyReason::parse` added
+   to satisfy the existing door would un-freeze the vocabulary this round just
+   pinned.
+3. **C40 — the third posture.** `Coverage`/`Record` model enforcing vs
+   `audit`; the plane has `off`/`audit`/`on`, and `off` is the posture
+   gortyn/3.2's G1 and the 3.4 dogfood actually run under. The only in-API
+   fit is `advisory: true`, which records `off` as `audit` in every row that
+   3.4's counts will read. Whether that is a three-state on `Coverage`/`Record`
+   or an `off` bypass outside both the crate and the door is 3.2's decision,
+   but it is cheaper before the API freezes than as a column reinterpretation
+   after.
+
+## The known survivor
+
+**C32 — `verify_strict` → `verify` survives the suite, and no test can kill
+it.** The Ed25519 bind path uses `verify_strict` (the mesh-cert precedent).
+The two equations differ in exactly two refusals: `R` must decompress, and
+neither `R` nor `A` may be small-order. A small-order `A` is already refused
+at `HostKey::parse` by the identical predicate, pinned by three tables, so the
+only reachable difference is a small-order `R` — which cannot be produced
+against a full-order key without the private key. The mutation therefore
+survives, and no test that could be written without forging an Ed25519
+signature would kill it. Recorded as a **named, understood survivor** rather
+than left as an assumed pin: the settled decision stands, and a future reader
+who runs a mutation sweep over `hostkey.rs` should expect this one row and
+find this paragraph.
+
+## Standing caveats
+
+1. **Pass 2 did not run, and the fixed tree has had no finder sweep.** The
+   session hit its agent limit after pass 1. In the gortyn/1.1 precedent pass 2
+   — a deliberately different lens over the branch's own security-fix commits
+   — was where the round's single candidate came from. Here the fixes are
+   1,824 insertions and 337 deletions across 32 files (`366830c..f179163`),
+   including a rewritten fuzz target and a new 118-line shell table, and
+   **no finder has looked at them**. The repo's
+   own rule applies with full force: re-review the fix diff, not just the
+   finding.
+2. **The completeness critic did not run.** Nothing asked what the twelve-lens
+   split missed, which seams between lenses went unowned, or whether any
+   artifact the review itself produced is now trusted. Coverage of the seams
+   is unassessed.
+3. **There was no external pass.** A brief for a non-integrated reviewer was
+   written (`.claude/codex-brief-299.md`, self-contained down to the oracle
+   paths and the "do not re-report" list) and Codex `exec` refused it twice —
+   "flagged for possible cybersecurity risk", exit 1. It was not retried; the
+   in-house workflow carried the round alone. Every finding here comes from
+   agents sharing one model family, one context and one set of priors.
+4. **`docs/future/0104`–`0109` were excluded by the brief and remain open** —
+   in particular 0106 (RSA host-key verification confined to 2048–4096-bit
+   moduli, fail-closed, with a 3.4 dogfood trigger), which C08 rediscovered
+   independently and which this round therefore did not re-examine.
+5. **Three items are gortyn/3.2's before its first audit row is written** —
+   C21, C39, C40 above. C40 in particular is cheapest before the API freeze
+   this merge performs.
+
+## Method
+
+Run 2026-09-06 as an in-house multi-agent workflow, Claude Fable 5.1
+orchestrating: **finders per lens → an adversarial refuter and an
+exploit-scenario builder per candidate → adjudication into clusters.** A
+candidate stood only where the refuter failed to refute it *and* the exploit
+builder wrote the concrete chain; where the two split, the cluster is recorded
+as disputed carrying both texts, and the disposition column above says which
+way it was taken. **98 agents were planned; 85 ran.**
+
+- **Pass 1 — twelve lenses, all completed:** framing · tbs · session_bind ·
+  identities · driver · verdict · secrets · fuzz · discriminance · docs ·
+  supply · consumer. 52 raw candidates clustered to 40. Adjudication: 27
+  confirmed, 11 disputed, 2 refuted.
+- **Pass 2 — did not run** (0 raw, 0 clusters), nor the completeness critic:
+  the session reached its agent limit. See caveat 1.
+- **The discriminance lens** is the one this repo adds to a conventional
+  security review, and it earned its place: seven of the round's clusters are
+  a correct check whose most plausible weakening survives the whole suite,
+  including the vocabulary pin the merge freezes.
+- **The oracle** was read, never recalled: `ssh-agent.c` at `V_10_3_P1` and at
+  master, cloned read-only, with `authfd.c`, `sshsig.c`, `sshconnect2.c` and
+  `PROTOCOL.agent` beside it. Two findings (C10, C33) are places where a
+  document and the oracle disagreed and the code was right; a third (C34) is
+  where the refusal was right and its name was not.
+- **Every fix carries a test proved red on the pre-fix code**, by panoptest
+  `discriminate` where the mutation is splice-shaped and by hand where it is
+  not — the run ids and the hand-observed table rows are in the Proof section
+  and verbatim in the commit bodies.
+
+The cluster ids, severities and dispositions in this document were re-derived
+from the adjudication record rather than taken from any single agent's
+summary; the commit mapping and the run ids were re-read from the commits
+themselves.
