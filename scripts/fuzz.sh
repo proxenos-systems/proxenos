@@ -36,8 +36,9 @@
 # The seed count is computed with libFuzzer's own rules (FuzzerIO.cpp
 # GetSizedFilesFromDir + ListFilesInDirRecursive): files AND symlinks,
 # recursively, zero-length files dropped, dot-DIRECTORIES skipped (dot-files
-# kept) — so a committed 0-byte seed, a `.gitkeep`, or a symlinked seed
-# never turns a clean replay into a seed-count fault.
+# kept). Symlinks are terminal entries, including links to directories;
+# stat follows the link for its size, without traversing its children.
+# Count entries rather than newline-delimited names.
 #
 # FUZZ_DIR is overridable from the environment for scripts/fuzz-sh-table.sh
 # (the table over this script's own logic, driven by a fake cargo on PATH);
@@ -75,8 +76,30 @@ check_target() {
 
 # libFuzzer's count of a corpus directory (see the header).
 seed_count() {
-  find -L "$1" -mindepth 1 -type d -name '.*' -prune -o -type f -size +0c -print 2>/dev/null \
-    | wc -l | tr -d ' '
+  python3 - "$1" <<'PY'
+import os
+import sys
+
+pending = [sys.argv[1]]
+count = 0
+try:
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.is_symlink() or entry.is_file(follow_symlinks=False):
+                    # FileSize returns zero if stat fails (dangling/cyclic
+                    # links included); a directory symlink has its own size.
+                    try:
+                        count += entry.stat().st_size > 0
+                    except OSError:
+                        pass
+                elif entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."):
+                    pending.append(entry.path)
+except OSError as error:
+    print(error, file=sys.stderr)
+    sys.exit(1)
+print(count)
+PY
 }
 
 preflight() {
@@ -111,7 +134,8 @@ replay() {
   preflight
   local dir="$FUZZ_DIR/corpus/$target"
   local n
-  n=$(seed_count "$dir")
+  n=$(seed_count "$dir") \
+    || instrument "could not enumerate corpus $dir" "check the directory and python3 on PATH"
   [ "$n" -gt 0 ] || instrument "empty corpus $dir" "the seed corpus is committed; restore it (git checkout -- $dir)"
   local log
   log="$(mktemp)"

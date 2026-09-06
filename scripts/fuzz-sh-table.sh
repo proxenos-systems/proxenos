@@ -100,6 +100,36 @@ rm -rf "$T/fuzz/corpus/framing"; mkdir -p "$T/fuzz/corpus/framing"; : >"$T/fuzz/
 row replay-only-a-zero-byte-seed-is-empty 3 '^INSTRUMENT: empty corpus' '' -- replay framing
 corpus
 
+# Directory symlinks are terminal entries in libFuzzer's POSIX traversal:
+# stat follows them for size, but their children are never enumerated. A
+# parent cycle is therefore one entry, not an instruction to recurse.
+mkdir -p "$T/external"
+printf 'seed1' >"$T/external/one"
+printf 'seed2' >"$T/external/two"
+for shape in directory-link parent-cycle newline-name dot-file leading-dash dangling-link self-link; do
+  rm -rf "$T/fuzz/corpus/framing"
+  mkdir -p "$T/fuzz/corpus/framing"
+  expected=1
+  case "$shape" in
+    directory-link) ln -s "$T/external" "$T/fuzz/corpus/framing/link" ;;
+    parent-cycle) ln -s . "$T/fuzz/corpus/framing/loop" ;;
+    newline-name) printf 'seed1' >"$T/fuzz/corpus/framing/"$'one\ntwo' ;;
+    dot-file) printf 'seed1' >"$T/fuzz/corpus/framing/.seed" ;;
+    leading-dash) printf 'seed1' >"$T/fuzz/corpus/framing/-seed" ;;
+    dangling-link) ln -s absent "$T/fuzz/corpus/framing/link"; expected=0 ;;
+    self-link) ln -s link "$T/fuzz/corpus/framing/link"; expected=0 ;;
+  esac
+  if [ "$expected" -eq 1 ]; then
+    FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
+      row "replay-counts-$shape" 0 '^replay: framing — 1 seed\(s\) replayed clean' 'INSTRUMENT' -- replay framing
+  else
+    row "replay-does-not-count-$shape" 3 '^INSTRUMENT: empty corpus' '' -- replay framing
+  fi
+done
+rm -rf "$T/fuzz/corpus/framing"
+row replay-corpus-traversal-failure-is-instrument 3 '^INSTRUMENT: could not enumerate corpus' '' -- replay framing
+corpus
+
 # explore: the time bounds (C28) and usage
 for t in 0 000 1501 1800 99999999999999999999 60x -5 ''; do
   row "explore-refuses-time-[$t]" 2 '^usage:' '' -- explore tbs "$t"
