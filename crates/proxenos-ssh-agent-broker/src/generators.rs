@@ -17,8 +17,20 @@
 use arbitrary::Arbitrary;
 use ssh_key::{Algorithm, EcdsaCurve, PrivateKey};
 
+use proxenos_grants::binding::BINDING_MAX_STRING_BYTES;
+
 use crate::tbs::{Tbs, UserauthMethod};
 use crate::wire::Writer;
+
+/// Clamp a string to `BINDING_MAX_STRING_BYTES` on a char boundary, falling
+/// back to `fallback` when nothing is left — what a grant field can equal, so
+/// a well-formed generated blob is one the parser admits.
+fn clamp_text(mut s: String, fallback: &str) -> String {
+    while s.len() > BINDING_MAX_STRING_BYTES {
+        s.pop();
+    }
+    if s.is_empty() { fallback.to_owned() } else { s }
+}
 
 /// The host-key algorithms a test can generate. RSA is deliberately absent:
 /// generating an RSA key takes seconds in a debug build, so RSA is exercised
@@ -201,14 +213,11 @@ impl UserauthSpec {
         sid
     }
 
-    /// The user as encoded: NULs dropped, `u` if that leaves nothing.
+    /// The user as encoded: NULs dropped, clamped to the grant string bound
+    /// (128 bytes, on a char boundary) so a well-formed blob parses, `u` if
+    /// that leaves nothing.
     pub fn user(&self) -> String {
-        let user: String = self.user.chars().filter(|c| *c != '\0').collect();
-        if user.is_empty() {
-            "u".to_owned()
-        } else {
-            user
-        }
+        clamp_text(self.user.chars().filter(|c| *c != '\0').collect(), "u")
     }
 
     /// Encode with `key` as the requested key and `host_key` as the server
@@ -246,10 +255,13 @@ pub struct SshsigSpec {
 }
 
 impl SshsigSpec {
-    /// The namespace as encoded.
+    /// The namespace as encoded: NULs dropped, clamped to the grant string
+    /// bound (128 bytes), `git` if that leaves nothing.
     pub fn namespace(&self) -> String {
-        let ns: String = self.namespace.chars().filter(|c| *c != '\0').collect();
-        if ns.is_empty() { "git".to_owned() } else { ns }
+        clamp_text(
+            self.namespace.chars().filter(|c| *c != '\0').collect(),
+            "git",
+        )
     }
 
     /// The digest as encoded: exactly 32 or 64 bytes.

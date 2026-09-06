@@ -15,4 +15,5 @@ mod session_bind_table;
 mod tbs_proptest;
 mod tbs_table;
 mod vectors;
+mod verdict_table;
 mod wire_table;

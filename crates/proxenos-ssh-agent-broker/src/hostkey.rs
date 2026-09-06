@@ -90,6 +90,21 @@ pub enum HostKeyError {
     WeakKey,
 }
 
+impl HostKeyError {
+    /// The audit-facing name. Four classes, not one: a certificate, an
+    /// unsupported plain algorithm (FIDO, DSA), a key whose bytes are not
+    /// canonical, and a small-order (weak) key — the last a forgery signal
+    /// that must never be audited as a merely-unsupported host key.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Certificate => "hostkey_certificate_unsupported",
+            Self::UnsupportedAlgorithm => "unsupported_hostkey_algorithm",
+            Self::Malformed(_) | Self::InvalidKey => "hostkey_invalid",
+            Self::WeakKey => "hostkey_weak",
+        }
+    }
+}
+
 /// Why a host key's signature was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum VerifyError {

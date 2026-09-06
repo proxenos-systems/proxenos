@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# The grant plane's operation and verdict vocabulary. The verdict adapter
+# hands the daemon door a `proxenos_grants::SignKind` and imports
+# `binding::BINDING_MAX_STRING_BYTES`; a crate-local mirror would be a second
+# definition of what an ssh-signing operation means (ADR 0029 D3). Pure and
+# offline — no tokio, no daemon type rides in on it.
+proxenos-grants.workspace = true
 # OpenSSH `SHA256:` fingerprints over raw key blobs — our own two lines, so
 # the fingerprint never depends on a re-encoding.
 base64.workspace = true

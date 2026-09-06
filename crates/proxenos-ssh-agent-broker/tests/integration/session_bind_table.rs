@@ -543,6 +543,8 @@ fn reason_strings_are_distinct_snake_case() {
         BindRefusal::SessionIdTooLong { len: 129 }.as_str(),
         BindRefusal::HostKey(HostKeyError::Certificate).as_str(),
         BindRefusal::HostKey(HostKeyError::UnsupportedAlgorithm).as_str(),
+        BindRefusal::HostKey(HostKeyError::InvalidKey).as_str(),
+        BindRefusal::HostKey(HostKeyError::WeakKey).as_str(),
         BindRefusal::Signature(VerifyError::Invalid).as_str(),
         BindRefusal::Signature(VerifyError::MalformedSignature).as_str(),
         BindRefusal::AlreadyBound.as_str(),
@@ -569,5 +571,53 @@ fn reason_strings_are_distinct_snake_case() {
         (BoundBy::None, "none"),
     ] {
         assert_eq!(by.as_str(), s);
+    }
+}
+
+/// The host-key refusal splits four ways (P3-6): a certificate, an
+/// unsupported plain algorithm, a non-canonical key, and a small-order
+/// (weak) key — the last a forgery signal that must NOT collapse into
+/// "unsupported". `Malformed` and `InvalidKey` share `hostkey_invalid`
+/// (both "the bytes are not a canonical key"); `WeakKey` and `Certificate`
+/// stand alone. The bind refusal delegates to `HostKeyError::as_str`.
+#[test]
+fn the_host_key_refusal_reason_splits_four_ways() {
+    assert_eq!(
+        HostKeyError::Certificate.as_str(),
+        "hostkey_certificate_unsupported"
+    );
+    assert_eq!(
+        HostKeyError::UnsupportedAlgorithm.as_str(),
+        "unsupported_hostkey_algorithm"
+    );
+    assert_eq!(HostKeyError::InvalidKey.as_str(), "hostkey_invalid");
+    assert_eq!(
+        HostKeyError::Malformed(WireError::TrailingBytes(1)).as_str(),
+        "hostkey_invalid"
+    );
+    assert_eq!(HostKeyError::WeakKey.as_str(), "hostkey_weak");
+    // The four strings are three distinct values (Malformed/InvalidKey share).
+    let all = [
+        HostKeyError::Certificate.as_str(),
+        HostKeyError::UnsupportedAlgorithm.as_str(),
+        HostKeyError::InvalidKey.as_str(),
+        HostKeyError::WeakKey.as_str(),
+    ];
+    assert_eq!(
+        all.iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        4
+    );
+    // The bind refusal delegates: same string through either door.
+    for e in [
+        HostKeyError::Certificate,
+        HostKeyError::UnsupportedAlgorithm,
+        HostKeyError::InvalidKey,
+        HostKeyError::WeakKey,
+        HostKeyError::Malformed(WireError::TrailingBytes(1)),
+    ] {
+        assert_eq!(BindRefusal::HostKey(e).as_str(), e.as_str());
     }
 }

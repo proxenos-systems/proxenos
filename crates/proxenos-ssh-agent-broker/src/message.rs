@@ -14,14 +14,19 @@
 //! protocol does not define. The refusal never looks inside the payload: a
 //! forbidden frame's bytes are dropped — and zeroized — unread.
 //!
-//! Reply codes follow OpenSSH's agent byte for byte (PRD decision 1): an
-//! unknown request type or an unsupported extension *name* is
-//! `SSH_AGENT_FAILURE` (5), as `process_message` and `process_extension`
-//! answer and as draft-miller-ssh-agent requires; a supported extension that
-//! *fails* — a session-bind that does not verify — is
-//! `SSH_AGENT_EXTENSION_FAILURE` (28), as `send_status_generic` answers.
-//! `query` is answered here, never forwarded upstream: the sandbox learns the
-//! broker's capabilities, not the operator's agent's.
+//! Reply codes follow OpenSSH ≥ 10.3 byte for byte (PRD decision 1; `query`
+//! and code 28 landed in 10.3, and ≤ 10.2 answers 5 to both): an unknown
+//! request type or an unsupported extension *name* is `SSH_AGENT_FAILURE`
+//! (5), as `process_message` and `process_extension` answer and as
+//! draft-miller-ssh-agent requires; a supported extension that *fails* — a
+//! session-bind that does not verify — is `SSH_AGENT_EXTENSION_FAILURE` (28),
+//! as `send_status_generic` answers. `query` is answered here, never
+//! forwarded upstream: the sandbox learns the broker's capabilities, not the
+//! operator's agent's. The installed 10.3p1 appends a spurious
+//! `SSH_AGENT_SUCCESS` after its `query` reply (fixed upstream with a
+//! `replied` flag); the broker sends ONE frame, and the oracle is
+//! `ssh-agent.c` (`V_10_3_P1`/master), never a recording of the installed
+//! agent.
 
 use crate::framing::encode_frame;
 use crate::wire::{Reader, WireError, Writer};
@@ -238,9 +243,12 @@ pub fn extension_failure() -> Vec<u8> {
 }
 
 /// The `query` answer, framed: `EXTENSION_RESPONSE || string "query" ||
-/// string "session-bind@openssh.com"` — consecutive strings with no count
-/// word, exactly the bytes OpenSSH's `process_ext_query` emits. `query`
-/// itself is not listed, as OpenSSH does not list it.
+/// string "session-bind@openssh.com"` — the first string echoes the
+/// extension type, the rest are the supported names, consecutive with no
+/// count word, exactly the bytes OpenSSH's `process_ext_query` emits.
+/// `query` itself is not listed, as OpenSSH does not list it. This one frame
+/// is the whole answer: the installed 10.3p1 follows it with a spurious
+/// `SSH_AGENT_SUCCESS` (fixed upstream), which the broker does not mirror.
 pub fn query_response() -> Vec<u8> {
     let mut body = Writer::new();
     body.put_string(QUERY_EXTENSION);

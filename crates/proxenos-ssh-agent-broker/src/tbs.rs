@@ -28,12 +28,20 @@
 //! must ask for `rsa-sha2-256` (2) or `rsa-sha2-512` (4), every other key
 //! must send 0 — because OpenSSH's agent answers any other value on an RSA
 //! key with a SHA-1 `ssh-rsa` signature over sandbox-shaped bytes, and no
-//! modern client sends one.
+//! modern client sends one. A third stricter check: the userauth `user` and
+//! the SSHSIG `namespace` are refused above
+//! [`proxenos_grants::binding::BINDING_MAX_STRING_BYTES`] (128 bytes) — a
+//! grant cannot name a longer one, so the bound refuses nothing a grant
+//! could authorize by name, only what `any_user` would admit blind, and
+//! every audit row 3.2 writes from a parsed context is bounded where it
+//! enters (`docs/future/0105`).
 //!
 //! Certificates are refused typed at both places a key blob appears (the
 //! request's key and the blob's public key): OpenSSH fingerprints a
 //! certificate as the key it certifies, so hashing the certificate blob would
 //! silently match no grant. The certified key is the growth path.
+
+use proxenos_grants::binding::BINDING_MAX_STRING_BYTES;
 
 use crate::hostkey::{HostKey, HostKeyError};
 use crate::wire::{Reader, WireError};
@@ -176,6 +184,16 @@ pub enum TbsError {
     /// The user name is empty, not UTF-8, or contains a NUL.
     #[error("invalid user name")]
     InvalidUser,
+    /// The user name exceeds `BINDING_MAX_STRING_BYTES` — longer than any
+    /// grant could name.
+    #[error(
+        "user name of {len} byte(s) exceeds the {} cap",
+        BINDING_MAX_STRING_BYTES
+    )]
+    UserTooLong {
+        /// The refused length.
+        len: usize,
+    },
     /// The service is not `ssh-connection`.
     #[error("service is not ssh-connection")]
     ServiceNotSshConnection,
@@ -203,6 +221,15 @@ pub enum TbsError {
     /// SSHSIG: the namespace is empty, not UTF-8, or contains a NUL.
     #[error("invalid SSHSIG namespace")]
     InvalidNamespace,
+    /// SSHSIG: the namespace exceeds `BINDING_MAX_STRING_BYTES`.
+    #[error(
+        "SSHSIG namespace of {len} byte(s) exceeds the {} cap",
+        BINDING_MAX_STRING_BYTES
+    )]
+    NamespaceTooLong {
+        /// The refused length.
+        len: usize,
+    },
     /// SSHSIG: the reserved field is not empty.
     #[error("SSHSIG reserved field carries {len} byte(s)")]
     ReservedNotEmpty {
@@ -232,13 +259,27 @@ fn key_algorithm_name(blob: &[u8]) -> Result<&[u8], TbsError> {
     Ok(name)
 }
 
-/// A non-empty UTF-8 string without NUL — what OpenSSH's `cstring` reads
-/// admit, narrowed to what a grant field can equal.
-fn text(bytes: &[u8]) -> Option<&str> {
-    if bytes.is_empty() || bytes.contains(&0) {
-        return None;
+/// Why [`text`] refused: too long for any grant to name, or otherwise not a
+/// grant-shaped string. Kept apart so the caller can name `*TooLong`.
+enum TextError {
+    /// Longer than `BINDING_MAX_STRING_BYTES`.
+    TooLong(usize),
+    /// Empty, not UTF-8, or contains a NUL.
+    Invalid,
+}
+
+/// A non-empty UTF-8 string without NUL and within
+/// [`BINDING_MAX_STRING_BYTES`] — what OpenSSH's `cstring` reads admit,
+/// narrowed to what a grant field can equal. The length bound is checked
+/// first, so an over-long field is named as such however else it is shaped.
+fn text(bytes: &[u8]) -> Result<&str, TextError> {
+    if bytes.len() > BINDING_MAX_STRING_BYTES {
+        return Err(TextError::TooLong(bytes.len()));
     }
-    core::str::from_utf8(bytes).ok()
+    if bytes.is_empty() || bytes.contains(&0) {
+        return Err(TextError::Invalid);
+    }
+    core::str::from_utf8(bytes).map_err(|_| TextError::Invalid)
 }
 
 /// Judge a `SIGN_REQUEST`: the key's admissibility, the flags rule, and the
@@ -279,7 +320,10 @@ fn parse_userauth<'a>(request: &SignRequest<'a>, key_name: &[u8]) -> Result<Tbs<
     if msg != USERAUTH_REQUEST {
         return Err(TbsError::NotUserauthRequest { msg });
     }
-    let user = text(reader.read_string().map_err(TbsError::Wire)?).ok_or(TbsError::InvalidUser)?;
+    let user = text(reader.read_string().map_err(TbsError::Wire)?).map_err(|e| match e {
+        TextError::TooLong(len) => TbsError::UserTooLong { len },
+        TextError::Invalid => TbsError::InvalidUser,
+    })?;
     let service = reader.read_string().map_err(TbsError::Wire)?;
     if service != b"ssh-connection" {
         return Err(TbsError::ServiceNotSshConnection);
@@ -294,7 +338,7 @@ fn parse_userauth<'a>(request: &SignRequest<'a>, key_name: &[u8]) -> Result<Tbs<
         return Err(TbsError::SignatureFlagNotOne { byte: sig_follows });
     }
     let algorithm_bytes = reader.read_string().map_err(TbsError::Wire)?;
-    let algorithm = text(algorithm_bytes).ok_or(TbsError::InvalidAlgorithm)?;
+    let algorithm = text(algorithm_bytes).map_err(|_| TbsError::InvalidAlgorithm)?;
     // OpenSSH's `sshkey_type_from_name(pkalg) != expected_key->type`: the
     // three RSA signature names all name an RSA key; every other key is named
     // by exactly its own algorithm string.
@@ -335,8 +379,10 @@ fn parse_userauth<'a>(request: &SignRequest<'a>, key_name: &[u8]) -> Result<Tbs<
 
 fn parse_sshsig(after_magic: &[u8]) -> Result<Tbs<'_>, TbsError> {
     let mut reader = Reader::new(after_magic);
-    let namespace =
-        text(reader.read_string().map_err(TbsError::Wire)?).ok_or(TbsError::InvalidNamespace)?;
+    let namespace = text(reader.read_string().map_err(TbsError::Wire)?).map_err(|e| match e {
+        TextError::TooLong(len) => TbsError::NamespaceTooLong { len },
+        TextError::Invalid => TbsError::InvalidNamespace,
+    })?;
     let reserved = reader.read_string().map_err(TbsError::Wire)?;
     if !reserved.is_empty() {
         return Err(TbsError::ReservedNotEmpty {

@@ -38,6 +38,7 @@ pub mod identities;
 pub mod message;
 pub mod session_bind;
 pub mod tbs;
+pub mod verdict;
 pub mod wire;
 
 /// The largest frame `length` accepted or produced — OpenSSH's `AGENT_MAX_LEN`
