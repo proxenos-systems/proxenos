@@ -972,6 +972,73 @@ fn answer_filters_with_the_coverage_passed_at_answer_not_at_next() {
 }
 
 #[test]
+fn every_identities_answer_failure_records_the_posture_passed_at_answer() {
+    use proxenos_ssh_agent_broker::framing::FrameDecoder;
+    use proxenos_ssh_agent_broker::identities::Coverage;
+    use proxenos_ssh_agent_broker::message::{failure, reply};
+    use proxenos_ssh_agent_broker::wire::Writer;
+
+    let key = TestKey::from_seed(KeyAlgorithm::EcdsaP256, [0x38; 32]).public_blob();
+    let fp = Fingerprint::of_blob(&key);
+    let mut large = Writer::new();
+    large.put_u32(2048);
+    for _ in 0..2048 {
+        large.put_string(&key);
+        large.put_string(b"");
+    }
+    let cases = [
+        (failure(), "not_identities_answer"),
+        (
+            encode_frame(reply::IDENTITIES_ANSWER, &[]).unwrap(),
+            "identities_malformed",
+        ),
+        (
+            encode_frame(reply::IDENTITIES_ANSWER, &2049u32.to_be_bytes()).unwrap(),
+            "too_many_identities",
+        ),
+        (
+            encode_frame(reply::IDENTITIES_ANSWER, &large.into_bytes()).unwrap(),
+            "answer_over_ceiling",
+        ),
+    ];
+    for advisory_at_answer in [false, true] {
+        let at_next = Coverage {
+            keys: std::slice::from_ref(&fp),
+            advisory: !advisory_at_answer,
+        };
+        let at_answer = Coverage {
+            keys: std::slice::from_ref(&fp),
+            advisory: advisory_at_answer,
+        };
+        for (bytes, detail) in &cases {
+            let mut dec = FrameDecoder::new();
+            dec.push(bytes).unwrap();
+            let upstream = dec.next_frame().unwrap().unwrap();
+            let mut conn = Connection::new();
+            conn.push(&request_identities()).unwrap();
+            let (reply, record) = match conn.next(&at_next).unwrap().unwrap() {
+                Step::Identities(p) => p.answer(&upstream, &at_answer),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(reply, failure());
+            assert_eq!(
+                record.outcome,
+                Outcome::Refused {
+                    reason: "upstream_failed",
+                    detail: Some(detail)
+                }
+            );
+            assert_eq!(
+                record.advisory, advisory_at_answer,
+                "{detail}: posture changed during the await"
+            );
+            assert!(conn.next(&at_answer).unwrap().is_none());
+            conn.finish().unwrap();
+        }
+    }
+}
+
+#[test]
 fn an_allowed_sign_forwards_the_clients_frame_byte_identically() {
     use proxenos_ssh_agent_broker::generators::UserKeyBlob;
     use proxenos_ssh_agent_broker::identities::Coverage;

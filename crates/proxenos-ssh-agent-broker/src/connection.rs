@@ -443,6 +443,9 @@ impl IdentitiesPending<'_> {
     /// one that does not parse, is an upstream failure.
     pub fn answer(mut self, reply_frame: &Frame, coverage: &Coverage<'_>) -> (Vec<u8>, Record) {
         self.conn.take();
+        // Every answer exit uses the fresh posture, including failures before
+        // filtering and a filtered answer that would exceed the frame ceiling.
+        self.advisory = coverage.advisory;
         if reply_frame.kind() != reply::IDENTITIES_ANSWER {
             return self.failed(UpstreamFailure::NotIdentitiesAnswer);
         }
