@@ -199,6 +199,16 @@ pub enum ExtensionRefusal {
     },
 }
 
+impl ExtensionRefusal {
+    /// The append-only detail string for a refused EXTENSION request.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Malformed(_) => "extension_malformed",
+            Self::UnsupportedName { .. } => "unsupported_name",
+        }
+    }
+}
+
 /// Read an EXTENSION payload's name and return the bytes that follow it,
 /// which are the extension's own to parse. `query` carries nothing, so bytes
 /// after its name are refused rather than ignored.
@@ -234,6 +244,13 @@ pub fn failure() -> Vec<u8> {
 /// `SSH_AGENT_SUCCESS`, framed — the answer to a verified session-bind.
 pub fn success() -> Vec<u8> {
     framed_status(reply::SUCCESS)
+}
+
+/// `SSH_AGENTC_REQUEST_IDENTITIES`, framed — what the daemon writes upstream
+/// to fetch the operator's agent's keys before filtering them. The whole
+/// frame is `00 00 00 01 0b`.
+pub fn request_identities() -> Vec<u8> {
+    encode_frame(kind::REQUEST_IDENTITIES, &[]).expect("a one-byte request is under the ceiling")
 }
 
 /// `SSH_AGENT_EXTENSION_FAILURE`, framed — the answer to a supported

@@ -29,6 +29,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod connection;
 pub mod fingerprint;
 pub mod framing;
 #[cfg(feature = "generators")]

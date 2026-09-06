@@ -38,6 +38,8 @@ arbitrary = { workspace = true, optional = true }
 proptest.workspace = true
 # Test-only: the recorded golden frames are JSONL.
 serde_json.workspace = true
+# Compile-time Send/Sync pins on the driver's borrow-guarded pending types.
+static_assertions.workspace = true
 
 [features]
 # Structured inputs, encoders, test keys and the mutation layer shared by the

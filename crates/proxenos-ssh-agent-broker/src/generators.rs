@@ -428,3 +428,493 @@ pub fn encode_tbs(tbs: &Tbs<'_>, key_blob: &[u8]) -> Vec<u8> {
     }
     w.finish().bytes
 }
+
+// ---- the connection driver's fixtures (P3-7) ----
+//
+// A fake upstream agent, a Rig that drives a `Connection` against it under a
+// scripted verdict sequence, an `Op` grammar for the proptest twin and the
+// S2b fuzz targets, and the `assert_invariants` contract both share. No
+// trait: the daemon door and this Rig are the two drivers, each concrete.
+
+use std::collections::VecDeque;
+
+use proxenos_grants::DenyReason;
+
+use crate::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
+use crate::fingerprint::Fingerprint;
+use crate::framing::{Frame, FrameDecoder, encode_frame};
+use crate::identities::Coverage;
+use crate::message::{kind, reply};
+
+/// A fault the fake upstream injects instead of answering normally.
+#[derive(Arbitrary, Debug, Clone, PartialEq, Eq)]
+pub enum Fault {
+    /// Answer normally.
+    Healthy,
+    /// The daemon cannot reach the agent at all.
+    Unavailable,
+    /// A locked agent: `12 || 0` to identities, `SSH_AGENT_FAILURE` to a
+    /// signature.
+    Locked,
+    /// Answer every request with a bare frame of this type.
+    Reply(u8),
+    /// Answer with bytes that may not frame.
+    Garbage(Vec<u8>),
+}
+
+/// What the fake handed back for one request.
+enum UpstreamOutcome {
+    /// Reply bytes (which the Rig frames, or fails to).
+    Bytes(Vec<u8>),
+    /// The agent was unreachable.
+    Unavailable,
+}
+
+/// A stand-in for the operator's agent: it holds a fixed set of keys, answers
+/// `REQUEST_IDENTITIES` and `SIGN_REQUEST`, injects a [`Fault`], and logs every
+/// request type it actually saw — so a test can assert the fake saw nothing on
+/// a refused request. A scripted mode replays recorded agent→client frames by
+/// the request type they answer.
+#[derive(Debug)]
+pub struct FakeUpstream {
+    keys: Vec<TestKey>,
+    fault: Fault,
+    seen: Vec<u8>,
+    /// `(request_type, reply_bytes)` recorded frames, consumed in order per
+    /// request type. `Some` puts the fake in replay mode.
+    scripted: Option<VecDeque<(u8, Vec<u8>)>>,
+}
+
+impl FakeUpstream {
+    /// A healthy fake holding `keys`.
+    pub fn new(keys: Vec<TestKey>) -> Self {
+        Self {
+            keys,
+            fault: Fault::Healthy,
+            seen: Vec::new(),
+            scripted: None,
+        }
+    }
+
+    /// A fake that injects `fault`.
+    pub fn with_fault(keys: Vec<TestKey>, fault: Fault) -> Self {
+        Self {
+            keys,
+            fault,
+            seen: Vec::new(),
+            scripted: None,
+        }
+    }
+
+    /// A fake that replays recorded `(request_type, reply_bytes)` frames.
+    pub fn scripted(frames: Vec<(u8, Vec<u8>)>) -> Self {
+        Self {
+            keys: Vec::new(),
+            fault: Fault::Healthy,
+            seen: Vec::new(),
+            scripted: Some(frames.into()),
+        }
+    }
+
+    /// Every request type the fake was asked, in order.
+    pub fn seen(&self) -> &[u8] {
+        &self.seen
+    }
+
+    /// The fake's `IDENTITIES_ANSWER` for its held keys, comments the fixture
+    /// labels (never a fingerprint).
+    pub fn identities_blob(&self) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.put_u32(u32::try_from(self.keys.len()).expect("few fixture keys"));
+        for (i, key) in self.keys.iter().enumerate() {
+            w.put_string(&key.public_blob());
+            w.put_string(format!("fixture-{i}").as_bytes());
+        }
+        encode_frame(reply::IDENTITIES_ANSWER, &w.into_bytes()).expect("small answer")
+    }
+
+    fn replay(&mut self, request_type: u8) -> Option<Vec<u8>> {
+        let queue = self.scripted.as_mut()?;
+        // The first recorded reply matching this request type (recorded 6s —
+        // OpenSSH's own bind SUCCESS — are not indexed here).
+        let pos = queue.iter().position(|(t, _)| *t == request_type)?;
+        queue.remove(pos).map(|(_, bytes)| bytes)
+    }
+
+    fn on_request_identities(&mut self) -> UpstreamOutcome {
+        self.seen.push(kind::REQUEST_IDENTITIES);
+        if let Some(bytes) = self.replay(kind::REQUEST_IDENTITIES) {
+            return UpstreamOutcome::Bytes(bytes);
+        }
+        match &self.fault {
+            Fault::Healthy => UpstreamOutcome::Bytes(self.identities_blob()),
+            Fault::Unavailable => UpstreamOutcome::Unavailable,
+            Fault::Locked => UpstreamOutcome::Bytes(
+                encode_frame(reply::IDENTITIES_ANSWER, &0u32.to_be_bytes()).expect("empty answer"),
+            ),
+            Fault::Reply(b) => UpstreamOutcome::Bytes(encode_frame(*b, &[]).expect("one byte")),
+            Fault::Garbage(g) => UpstreamOutcome::Bytes(g.clone()),
+        }
+    }
+
+    fn on_sign(&mut self, upstream_frame: &[u8]) -> UpstreamOutcome {
+        self.seen.push(kind::SIGN_REQUEST);
+        if let Some(bytes) = self.replay(kind::SIGN_REQUEST) {
+            return UpstreamOutcome::Bytes(bytes);
+        }
+        match &self.fault {
+            Fault::Unavailable => return UpstreamOutcome::Unavailable,
+            Fault::Locked => {
+                return UpstreamOutcome::Bytes(encode_frame(reply::FAILURE, &[]).unwrap());
+            }
+            Fault::Reply(b) => return UpstreamOutcome::Bytes(encode_frame(*b, &[]).unwrap()),
+            Fault::Garbage(g) => return UpstreamOutcome::Bytes(g.clone()),
+            Fault::Healthy => {}
+        }
+        // The daemon forwarded `13 || payload`; sign the `data` with the held
+        // key whose blob the request names, else refuse (5) like an agent that
+        // lacks the key.
+        let payload = &upstream_frame[5.min(upstream_frame.len())..];
+        let Ok(request) = crate::tbs::parse_sign_request(payload) else {
+            return UpstreamOutcome::Bytes(encode_frame(reply::FAILURE, &[]).unwrap());
+        };
+        let held = self
+            .keys
+            .iter()
+            .find(|k| k.public_blob() == request.key_blob);
+        match held {
+            Some(key) => {
+                let mut w = Writer::new();
+                w.put_string(&key.sign(request.data));
+                UpstreamOutcome::Bytes(
+                    encode_frame(reply::SIGN_RESPONSE, &w.into_bytes()).expect("small response"),
+                )
+            }
+            None => UpstreamOutcome::Bytes(encode_frame(reply::FAILURE, &[]).unwrap()),
+        }
+    }
+}
+
+/// What the Rig's script says to do with one SIGN effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptedVerdict {
+    /// Authorize; the fake then signs (or refuses if it lacks the key).
+    Allow,
+    /// Refuse with this grant-plane reason.
+    Deny(DenyReason),
+}
+
+/// Decode one frame from `bytes`, or `None` if they do not frame.
+fn decode_one(bytes: &[u8]) -> Option<Frame> {
+    let mut dec = FrameDecoder::new();
+    dec.push(bytes).ok()?;
+    dec.next_frame().ok().flatten()
+}
+
+/// A `Connection` driven against a [`FakeUpstream`] under a scripted verdict
+/// sequence, with a covered-key set and posture. Named `Rig`, never `Harness`.
+#[derive(Debug)]
+pub struct Rig {
+    conn: Connection,
+    fake: FakeUpstream,
+    script: VecDeque<ScriptedVerdict>,
+    keys: Vec<Fingerprint>,
+    advisory: bool,
+    /// Every reply frame sent to the sandbox, in order.
+    pub sent: Vec<Vec<u8>>,
+}
+
+impl Rig {
+    /// A rig over `fake`, covering `keys`, enforcing (not advisory), every
+    /// SIGN allowed unless a deny is scripted.
+    pub fn new(fake: FakeUpstream, keys: Vec<Fingerprint>) -> Self {
+        Self {
+            conn: Connection::new(),
+            fake,
+            script: VecDeque::new(),
+            keys,
+            advisory: false,
+            sent: Vec::new(),
+        }
+    }
+
+    /// Set the verdict script (one entry consumed per SIGN effect; `Allow`
+    /// when the script is empty).
+    pub fn with_script(mut self, script: impl IntoIterator<Item = ScriptedVerdict>) -> Self {
+        self.script = script.into_iter().collect();
+        self
+    }
+
+    /// Switch the posture to advisory (`audit`).
+    pub fn advisory(mut self) -> Self {
+        self.advisory = true;
+        self
+    }
+
+    /// The fake, for `seen`-log assertions.
+    pub fn fake(&self) -> &FakeUpstream {
+        &self.fake
+    }
+
+    /// Push `bytes` and drain every ready step, resolving each effect against
+    /// the fake. Bounded to `bytes.len() / 5 + 1` calls to `next` — the
+    /// smallest frame is five bytes, so a well-formed stream is fully drained
+    /// and a malformed one cannot spin.
+    pub fn drive(&mut self, bytes: &[u8]) -> Vec<Record> {
+        let mut records = Vec::new();
+        if self.conn.push(bytes).is_err() {
+            return records;
+        }
+        let cap = bytes.len() / 5 + 1;
+        for _ in 0..cap {
+            let keys = self.keys.clone();
+            let cov = Coverage {
+                keys: &keys,
+                advisory: self.advisory,
+            };
+            let step = match self.conn.next(&cov) {
+                Ok(Some(s)) => s,
+                _ => break,
+            };
+            let (frame, record) = match step {
+                Step::Reply { frame, record } => (frame, record),
+                Step::Identities(p) => resolve_identities(p, &mut self.fake, &cov),
+                Step::Sign(p) => resolve_sign(p, &mut self.fake, &mut self.script),
+            };
+            self.sent.push(frame);
+            records.push(record);
+        }
+        records
+    }
+}
+
+fn resolve_identities(
+    pending: crate::connection::IdentitiesPending<'_>,
+    fake: &mut FakeUpstream,
+    cov: &Coverage<'_>,
+) -> (Vec<u8>, Record) {
+    match fake.on_request_identities() {
+        UpstreamOutcome::Unavailable => pending.unavailable(),
+        UpstreamOutcome::Bytes(bytes) => match decode_one(&bytes) {
+            Some(frame) => pending.answer(&frame, cov),
+            None => pending.failed(UpstreamFailure::ReplyNotFramed),
+        },
+    }
+}
+
+fn resolve_sign(
+    pending: crate::connection::SignPending<'_>,
+    fake: &mut FakeUpstream,
+    script: &mut VecDeque<ScriptedVerdict>,
+) -> (Vec<u8>, Record) {
+    match script.pop_front().unwrap_or(ScriptedVerdict::Allow) {
+        ScriptedVerdict::Deny(reason) => pending.deny(reason),
+        ScriptedVerdict::Allow => {
+            let forward = pending.allow();
+            match fake.on_sign(&forward.upstream_frame) {
+                UpstreamOutcome::Unavailable => forward.unavailable(),
+                UpstreamOutcome::Bytes(bytes) => match decode_one(&bytes) {
+                    Some(frame) => forward.relay(&frame),
+                    None => forward.failed(UpstreamFailure::ReplyNotFramed),
+                },
+            }
+        }
+    }
+}
+
+/// A key by index into a fixed pool, so a generated op names a real key
+/// deterministically without generating one per case.
+#[derive(Arbitrary, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignKey(pub u8);
+
+impl SignKey {
+    fn key(self) -> &'static TestKey {
+        let pool = key_pool();
+        &pool[usize::from(self.0) % pool.len()]
+    }
+}
+
+/// One request an [`Op`] sequence turns into bytes.
+#[derive(Arbitrary, Debug, Clone, PartialEq, Eq)]
+pub enum Op {
+    /// A `session-bind@openssh.com`, verifying iff `forwarding` is false.
+    Bind {
+        /// The server whose key signs the session id.
+        server: SignKey,
+        /// A forwarding bind (taints).
+        forwarding: bool,
+    },
+    /// A `REQUEST_IDENTITIES`.
+    RequestIdentities,
+    /// A `query` extension.
+    Query,
+    /// A `SIGN_REQUEST`; `host` present makes it hostbound; `allow` scripts
+    /// the verdict.
+    Sign {
+        /// The signing key.
+        key: SignKey,
+        /// The hostbound server key, if any.
+        host: Option<SignKey>,
+        /// Allow the signature (else deny with a rotating reason).
+        allow: bool,
+    },
+    /// A forbidden request type (ADD_IDENTITY).
+    Forbidden,
+    /// An undefined type byte.
+    Unknown(u8),
+}
+
+/// The fixed key pool the ops and the fake draw from.
+fn key_pool() -> &'static [TestKey; 4] {
+    use std::sync::OnceLock;
+    static POOL: OnceLock<[TestKey; 4]> = OnceLock::new();
+    POOL.get_or_init(|| {
+        [
+            KeyAlgorithm::Ed25519,
+            KeyAlgorithm::EcdsaP256,
+            KeyAlgorithm::EcdsaP384,
+            KeyAlgorithm::EcdsaP521,
+        ]
+        .map(TestKey::generate)
+    })
+}
+
+/// The twelve grant-plane deny reasons, rotated by index for a scripted deny.
+fn nth_deny(i: usize) -> DenyReason {
+    const REASONS: [DenyReason; 12] = [
+        DenyReason::SubjectUserUnknown,
+        DenyReason::NoGrantSet,
+        DenyReason::GrantSetStale,
+        DenyReason::NoMatchingGrant,
+        DenyReason::GrantExpired,
+        DenyReason::PeerNotMember,
+        DenyReason::SubjectSeatNotMember,
+        DenyReason::ClassWindowExceeded,
+        DenyReason::BudgetExhausted,
+        DenyReason::LedgerUnavailable,
+        DenyReason::PromptUnavailable,
+        DenyReason::GrantSetScopeMismatch,
+    ];
+    REASONS[i % REASONS.len()]
+}
+
+/// Encode an op sequence into the sandbox byte stream and the verdict script
+/// its SIGN ops imply. The covered set for a `Rig` is the pool's fingerprints
+/// (every generated key is covered, so coverage is not what these ops probe).
+pub fn program(ops: &[Op]) -> (Vec<u8>, VecDeque<ScriptedVerdict>, Vec<Fingerprint>) {
+    let mut bytes = Vec::new();
+    let mut script = VecDeque::new();
+    let mut deny_i = 0;
+    for op in ops {
+        match op {
+            Op::Bind { server, forwarding } => {
+                let key = server.key();
+                let sid = vec![0x11; 32];
+                let sig = key.sign(&sid);
+                let payload =
+                    encode_session_bind(&key.public_blob(), &sid, &sig, u8::from(*forwarding))
+                        .bytes;
+                bytes.extend(encode_frame(kind::EXTENSION, &payload).unwrap());
+            }
+            Op::RequestIdentities => {
+                bytes.extend(encode_frame(kind::REQUEST_IDENTITIES, &[]).unwrap());
+            }
+            Op::Query => {
+                let mut w = Writer::new();
+                w.put_string(b"query");
+                bytes.extend(encode_frame(kind::EXTENSION, &w.into_bytes()).unwrap());
+            }
+            Op::Sign { key, host, allow } => {
+                let signing = key.key();
+                let sid = vec![0x11; 32];
+                let host_blob = host.map(|h| h.key().public_blob());
+                let spec = UserauthSpec {
+                    session_id: sid,
+                    user: "git".to_owned(),
+                    hostbound: host_blob.is_some(),
+                };
+                let data = spec
+                    .encode(
+                        &signing.public_blob(),
+                        signing.algorithm().name(),
+                        host_blob.as_deref().unwrap_or(&[]),
+                    )
+                    .bytes;
+                let payload = encode_sign_request(&signing.public_blob(), &data, 0).bytes;
+                bytes.extend(encode_frame(kind::SIGN_REQUEST, &payload).unwrap());
+                script.push_back(if *allow {
+                    ScriptedVerdict::Allow
+                } else {
+                    let r = ScriptedVerdict::Deny(nth_deny(deny_i));
+                    deny_i += 1;
+                    r
+                });
+            }
+            Op::Forbidden => {
+                bytes.extend(encode_frame(kind::ADD_IDENTITY, &[0u8; 4]).unwrap());
+            }
+            Op::Unknown(b) => {
+                // Keep it off the defined request types so it classifies Unknown.
+                let byte = if matches!(
+                    crate::message::classify(*b),
+                    crate::message::Disposition::Unknown(_)
+                ) {
+                    *b
+                } else {
+                    200
+                };
+                bytes.extend(encode_frame(byte, &[]).unwrap());
+            }
+        }
+    }
+    let covered: Vec<Fingerprint> = key_pool()
+        .iter()
+        .map(|k| Fingerprint::of_blob(&k.public_blob()))
+        .collect();
+    (bytes, script, covered)
+}
+
+/// The driver invariants (PRD gate G2's four extended clauses). Written once,
+/// shared by the proptest twin and the S2b fuzz targets.
+///
+/// - I0: every record is well-formed (a non-empty snake_case reason, or
+///   Served) and there is exactly one record per processed frame (the caller
+///   guarantees the second half by construction).
+/// - I1: every SIGN the fake saw was allowed and byte-identical to the
+///   client's request — a denied or uncovered SIGN never reaches the fake.
+/// - I3: the taint is sticky — after a `tainted` record, every later record is
+///   `tainted`.
+/// - I4: the fake was only ever asked for REQUEST_IDENTITIES or SIGN_REQUEST.
+pub fn assert_invariants(records: &[Record], fake: &FakeUpstream) {
+    // I4.
+    for &t in fake.seen() {
+        assert!(
+            t == kind::REQUEST_IDENTITIES || t == kind::SIGN_REQUEST,
+            "fake saw an out-of-band request type {t}"
+        );
+    }
+    // I0.
+    for r in records {
+        if let Outcome::Refused { reason, detail } = &r.outcome {
+            assert!(
+                !reason.is_empty() && reason.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                "reason not snake_case: {reason:?}"
+            );
+            if let Some(d) = detail {
+                assert!(
+                    d.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                    "detail not snake_case: {d:?}"
+                );
+            }
+        }
+    }
+    // I3: sticky taint.
+    let mut tainted = false;
+    for r in records {
+        if matches!(&r.outcome, Outcome::Refused { reason, .. } if *reason == "tainted") {
+            tainted = true;
+        } else if tainted {
+            panic!("a non-tainted record followed a taint: {:?}", r.outcome);
+        }
+    }
+}

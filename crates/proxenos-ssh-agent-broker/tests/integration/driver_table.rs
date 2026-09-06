@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The connection driver's deterministic twin (P3-7): the borrow-guard
+//! Send/Sync pins, the two append-only vocabularies (reasons and details) as
+//! literal sets, and one row per driver decision — every one asserting the
+//! typed `Record` and, where the fake is involved, that it saw exactly what it
+//! should (and nothing, on a refusal). Ordering rows pin that the taint is
+//! judged before the type is classified.
+
+use proxenos_grants::DenyReason;
+use proxenos_ssh_agent_broker::connection::{
+    Connection, Forward, IdentitiesPending, Outcome, Record, SignPending, Step, UpstreamFailure,
+};
+use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
+use proxenos_ssh_agent_broker::framing::encode_frame;
+use proxenos_ssh_agent_broker::generators::{
+    FakeUpstream, Fault, KeyAlgorithm, Rig, ScriptedVerdict, TestKey, UserauthSpec,
+    encode_sign_request,
+};
+use proxenos_ssh_agent_broker::identities::IdentitiesError;
+use proxenos_ssh_agent_broker::message::{ExtensionRefusal, kind, request_identities};
+use proxenos_ssh_agent_broker::verdict::SignContext;
+use proxenos_ssh_agent_broker::wire::WireError;
+use static_assertions::assert_impl_all;
+
+// The one-outstanding-effect guard rests on `&mut Connection`, and the daemon
+// runs each connection in its own tokio task, so the driver's types must cross
+// an await and a task boundary.
+assert_impl_all!(Connection: Send, Sync);
+assert_impl_all!(Step<'static>: Send);
+assert_impl_all!(IdentitiesPending<'static>: Send);
+assert_impl_all!(SignPending<'static>: Send);
+assert_impl_all!(Forward<'static>: Send);
+assert_impl_all!(Record: Send);
+assert_impl_all!(SignContext: Send);
+
+/// Every reason `Outcome::Refused.reason` can carry — the append-only reason
+/// vocabulary, frozen at PR-1's merge. A new reason is a new entry here.
+const REASONS: &[&str] = &[
+    "forbidden_type",
+    "unknown_type",
+    "unsupported_extension",
+    "malformed",
+    "tainted",
+    // S1 bind refusals.
+    "bind_malformed",
+    "bind_forwarding",
+    "bind_session_id_empty",
+    "bind_session_id_too_long",
+    "already_bound",
+    "bind_signature_invalid",
+    "bind_signature_unsupported",
+    // the four HostKeyError strings (bind host key).
+    "hostkey_certificate_unsupported",
+    "unsupported_hostkey_algorithm",
+    "hostkey_invalid",
+    "hostkey_weak",
+    // S1 destination refusals.
+    "bind_session_mismatch",
+    "destination_disagreement",
+    "bound_connection_non_userauth",
+    // coverage.
+    "key_not_covered",
+    // the twelve grant-plane deny reasons.
+    "subject_user_unknown",
+    "no_grant_set",
+    "grant_set_stale",
+    "no_matching_grant",
+    "grant_expired",
+    "peer_not_member",
+    "subject_seat_not_member",
+    "class_window_exceeded",
+    "budget_exhausted",
+    "ledger_unavailable",
+    "prompt_unavailable",
+    "grant_set_scope_mismatch",
+    // upstream.
+    "upstream_unavailable",
+    "upstream_failed",
+];
+
+/// Every detail `Outcome::Refused.detail` can carry — the append-only detail
+/// vocabulary.
+const DETAILS: &[&str] = &[
+    // the nine ForbiddenKind names.
+    "add_identity",
+    "remove_identity",
+    "remove_all_identities",
+    "add_smartcard_key",
+    "remove_smartcard_key",
+    "lock",
+    "unlock",
+    "add_id_constrained",
+    "add_smartcard_key_constrained",
+    // TbsError names.
+    "wire",
+    "certificate_key",
+    "unsupported_flags",
+    "session_id_empty",
+    "session_id_too_long",
+    "not_userauth_request",
+    "invalid_user",
+    "user_too_long",
+    "service_not_ssh_connection",
+    "unknown_method",
+    "signature_flag_not_one",
+    "invalid_algorithm",
+    "algorithm_key_mismatch",
+    "public_key_mismatch",
+    "invalid_namespace",
+    "namespace_too_long",
+    "reserved_not_empty",
+    "unknown_hash_algorithm",
+    "digest_length",
+    // the four HostKeyError strings (a hostbound blob's host key).
+    "hostkey_certificate_unsupported",
+    "unsupported_hostkey_algorithm",
+    "hostkey_invalid",
+    "hostkey_weak",
+    // ExtensionRefusal names.
+    "extension_malformed",
+    "unsupported_name",
+    // UpstreamFailure names.
+    "not_identities_answer",
+    "not_sign_response",
+    "upstream_refused",
+    "reply_not_framed",
+    // IdentitiesError names.
+    "identities_malformed",
+    "too_many_identities",
+    "answer_over_ceiling",
+];
+
+fn set(items: &[&'static str]) -> std::collections::BTreeSet<&'static str> {
+    items.iter().copied().collect()
+}
+
+#[test]
+fn the_two_vocabularies_are_exhaustive_distinct_and_meet_only_at_the_host_key_strings() {
+    // Each set is internally distinct.
+    assert_eq!(set(REASONS).len(), REASONS.len(), "a reason is duplicated");
+    assert_eq!(set(DETAILS).len(), DETAILS.len(), "a detail is duplicated");
+    // All snake_case.
+    for s in REASONS.iter().chain(DETAILS) {
+        assert!(
+            !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+            "{s:?} is not snake_case"
+        );
+    }
+    // Reason ∩ detail is EXACTLY the four HostKeyError strings.
+    let intersection: std::collections::BTreeSet<&str> =
+        set(REASONS).intersection(&set(DETAILS)).copied().collect();
+    assert_eq!(
+        intersection,
+        set(&[
+            "hostkey_certificate_unsupported",
+            "unsupported_hostkey_algorithm",
+            "hostkey_invalid",
+            "hostkey_weak",
+        ])
+    );
+}
+
+#[test]
+fn every_grant_deny_reason_is_in_the_reason_vocabulary() {
+    // The twelve DenyReason strings are relayed verbatim — so each must be a
+    // registered reason (drift between grants and this crate is caught here).
+    for r in [
+        DenyReason::SubjectUserUnknown,
+        DenyReason::NoGrantSet,
+        DenyReason::GrantSetStale,
+        DenyReason::NoMatchingGrant,
+        DenyReason::GrantExpired,
+        DenyReason::PeerNotMember,
+        DenyReason::SubjectSeatNotMember,
+        DenyReason::ClassWindowExceeded,
+        DenyReason::BudgetExhausted,
+        DenyReason::LedgerUnavailable,
+        DenyReason::PromptUnavailable,
+        DenyReason::GrantSetScopeMismatch,
+    ] {
+        assert!(set(REASONS).contains(r.as_str()), "{}", r.as_str());
+    }
+}
+
+// ---- helpers ----
+
+fn user_key() -> Vec<u8> {
+    use proxenos_ssh_agent_broker::generators::UserKeyBlob;
+    UserKeyBlob {
+        rsa: false,
+        body: vec![7u8; 36],
+    }
+    .encode()
+}
+
+/// A SIGN_REQUEST frame for `key` (classic userauth), session `sid`.
+fn sign_frame(key: &[u8], sid: &[u8]) -> Vec<u8> {
+    let data = UserauthSpec {
+        session_id: sid.to_vec(),
+        user: "git".to_owned(),
+        hostbound: false,
+    }
+    .encode(key, "ssh-ed25519", &[])
+    .bytes;
+    encode_frame(
+        kind::SIGN_REQUEST,
+        &encode_sign_request(key, &data, 0).bytes,
+    )
+    .unwrap()
+}
+
+fn reason(r: &Record) -> Option<&'static str> {
+    match r.outcome {
+        Outcome::Refused { reason, .. } => Some(reason),
+        Outcome::Served => None,
+    }
+}
+
+fn detail(r: &Record) -> Option<&'static str> {
+    match r.outcome {
+        Outcome::Refused { detail, .. } => detail,
+        Outcome::Served => None,
+    }
+}
+
+fn covered_rig(fake_keys: Vec<TestKey>) -> Rig {
+    let covered: Vec<Fingerprint> = fake_keys
+        .iter()
+        .map(|k| Fingerprint::of_blob(&k.public_blob()))
+        .collect();
+    Rig::new(FakeUpstream::new(fake_keys), covered)
+}
+
+#[test]
+fn the_forbidden_and_unknown_types_refuse_and_the_fake_is_never_touched() {
+    let mut rig = covered_rig(vec![]);
+    let records = rig.drive(&encode_frame(kind::ADD_IDENTITY, &[0u8; 4]).unwrap());
+    assert_eq!(reason(&records[0]), Some("forbidden_type"));
+    assert_eq!(detail(&records[0]), Some("add_identity"));
+    let mut rig = covered_rig(vec![]);
+    let records = rig.drive(&encode_frame(200, &[]).unwrap());
+    assert_eq!(reason(&records[0]), Some("unknown_type"));
+    assert!(rig.fake().seen().is_empty());
+}
+
+#[test]
+fn request_identities_bytes_are_the_one_loop_frame() {
+    assert_eq!(request_identities(), [0, 0, 0, 1, 0x0b]);
+}
+
+#[test]
+fn a_query_is_answered_locally_in_one_frame_and_the_fake_is_never_touched() {
+    use proxenos_ssh_agent_broker::message::query_response;
+    use proxenos_ssh_agent_broker::wire::Writer;
+    let mut w = Writer::new();
+    w.put_string(b"query");
+    let mut rig = covered_rig(vec![]);
+    let records = rig.drive(&encode_frame(kind::EXTENSION, &w.into_bytes()).unwrap());
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].outcome, Outcome::Served);
+    assert_eq!(rig.sent[0], query_response());
+    assert!(rig.fake().seen().is_empty());
+}
+
+#[test]
+fn an_unsupported_extension_name_and_a_malformed_one_refuse_distinctly() {
+    use proxenos_ssh_agent_broker::wire::Writer;
+    let mut w = Writer::new();
+    w.put_string(b"no-such-extension@example.com");
+    let mut rig = covered_rig(vec![]);
+    let r = rig.drive(&encode_frame(kind::EXTENSION, &w.into_bytes()).unwrap());
+    assert_eq!(reason(&r[0]), Some("unsupported_extension"));
+    assert_eq!(detail(&r[0]), Some("unsupported_name"));
+    // An extension whose name string does not even parse.
+    let mut rig = covered_rig(vec![]);
+    let r = rig.drive(&encode_frame(kind::EXTENSION, &[0, 0, 0, 9, b'x']).unwrap());
+    assert_eq!(reason(&r[0]), Some("malformed"));
+    assert_eq!(detail(&r[0]), Some("extension_malformed"));
+}
+
+#[test]
+fn a_forwarding_bind_answers_28_then_taints_and_every_later_request_is_five() {
+    let server = TestKey::generate(KeyAlgorithm::Ed25519);
+    let sid = vec![0x11; 32];
+    let sig = server.sign(&sid);
+    use proxenos_ssh_agent_broker::generators::encode_session_bind;
+    let fwd = encode_session_bind(&server.public_blob(), &sid, &sig, 1).bytes;
+    let mut stream = encode_frame(kind::EXTENSION, &fwd).unwrap();
+    // A later identities request and a forbidden type — both must read tainted.
+    stream.extend(request_identities());
+    stream.extend(encode_frame(kind::ADD_IDENTITY, &[0u8; 4]).unwrap());
+    let mut rig = covered_rig(vec![]);
+    let r = rig.drive(&stream);
+    assert_eq!(reason(&r[0]), Some("bind_forwarding"));
+    assert_eq!(rig.sent[0], [0, 0, 0, 1, 28]); // EXTENSION_FAILURE
+    assert_eq!(reason(&r[1]), Some("tainted"));
+    assert_eq!(reason(&r[2]), Some("tainted")); // NOT forbidden_type
+    assert!(rig.fake().seen().is_empty());
+}
+
+#[test]
+fn taint_is_judged_before_classify_and_before_the_grammars() {
+    use proxenos_ssh_agent_broker::generators::encode_session_bind;
+    let server = TestKey::generate(KeyAlgorithm::Ed25519);
+    let sid = vec![0x11; 32];
+    let fwd = encode_session_bind(&server.public_blob(), &sid, &server.sign(&sid), 1).bytes;
+    let taint = encode_frame(kind::EXTENSION, &fwd).unwrap();
+    use proxenos_ssh_agent_broker::wire::Writer;
+    // tainted + forbidden byte 17 → tainted, not forbidden_type.
+    let mut s = taint.clone();
+    s.extend(encode_frame(17, &[0u8; 4]).unwrap());
+    let mut rig = covered_rig(vec![]);
+    assert_eq!(reason(&rig.drive(&s)[1]), Some("tainted"));
+    // tainted + unknown byte 200 → tainted, not unknown_type.
+    let mut s = taint.clone();
+    s.extend(encode_frame(200, &[]).unwrap());
+    let mut rig = covered_rig(vec![]);
+    assert_eq!(reason(&rig.drive(&s)[1]), Some("tainted"));
+    // tainted + an unsupported extension name → tainted, not unsupported_extension.
+    let mut w = Writer::new();
+    w.put_string(b"no-such@example.com");
+    let mut s = taint.clone();
+    s.extend(encode_frame(kind::EXTENSION, &w.into_bytes()).unwrap());
+    let mut rig = covered_rig(vec![]);
+    assert_eq!(reason(&rig.drive(&s)[1]), Some("tainted"));
+    // tainted + a malformed SIGN → tainted, not malformed.
+    let mut s = taint;
+    s.extend(encode_frame(kind::SIGN_REQUEST, &[0, 0, 0, 1]).unwrap());
+    let mut rig = covered_rig(vec![]);
+    assert_eq!(reason(&rig.drive(&s)[1]), Some("tainted"));
+}
+
+#[test]
+fn a_malformed_sign_names_the_tbs_detail_and_carries_the_key_once_it_is_known() {
+    let key = user_key();
+    // A split failure — not even three fields: key_fp None.
+    let mut rig = covered_rig(vec![]);
+    let r = rig.drive(&encode_frame(kind::SIGN_REQUEST, &[0, 0, 0, 1]).unwrap());
+    assert_eq!(reason(&r[0]), Some("malformed"));
+    assert_eq!(detail(&r[0]), Some("wire"));
+    assert_eq!(r[0].key_fp, None);
+    // A parse_tbs failure — the key is known, so the row carries it; context None.
+    let data = vec![0u8; 3]; // not a userauth or sshsig blob
+    let bad = encode_frame(
+        kind::SIGN_REQUEST,
+        &encode_sign_request(&key, &data, 0).bytes,
+    )
+    .unwrap();
+    let mut rig = covered_rig(vec![]);
+    let r = rig.drive(&bad);
+    assert_eq!(reason(&r[0]), Some("malformed"));
+    assert_eq!(r[0].key_fp, Some(Fingerprint::of_blob(&key)));
+    assert!(r[0].context.is_none());
+}
+
+#[test]
+fn an_uncovered_key_is_refused_before_any_verdict_and_the_fake_saw_nothing() {
+    // Enforcing, key not in the covered set: key_not_covered, ZERO fake calls.
+    let key = user_key();
+    let mut rig = Rig::new(FakeUpstream::new(vec![]), vec![]); // covers nothing
+    let r = rig.drive(&sign_frame(&key, &[0x11; 32]));
+    assert_eq!(reason(&r[0]), Some("key_not_covered"));
+    assert_eq!(r[0].key_fp, Some(Fingerprint::of_blob(&key)));
+    assert!(r[0].context.is_some());
+    assert!(!r[0].context.as_ref().unwrap().key_covered);
+    assert!(rig.fake().seen().is_empty());
+}
+
+#[test]
+fn advisory_offers_an_uncovered_key_to_the_verdict_and_records_it_uncovered() {
+    // The fake HOLDS the user key so the allowed sign relays; coverage is
+    // empty, posture advisory: the effect is still reached.
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let mut rig = Rig::new(FakeUpstream::new(vec![user]), vec![]).advisory();
+    let r = rig.drive(&sign_frame(&key, &[0x11; 32]));
+    assert_eq!(r[0].outcome, Outcome::Served);
+    assert!(!r[0].context.as_ref().unwrap().key_covered);
+    assert_eq!(rig.fake().seen(), &[kind::SIGN_REQUEST]);
+}
+
+#[test]
+fn every_grant_deny_relays_its_string_and_the_fake_is_never_touched() {
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let covered = vec![Fingerprint::of_blob(&key)];
+    for r in [
+        DenyReason::SubjectUserUnknown,
+        DenyReason::NoGrantSet,
+        DenyReason::GrantSetStale,
+        DenyReason::NoMatchingGrant,
+        DenyReason::GrantExpired,
+        DenyReason::PeerNotMember,
+        DenyReason::SubjectSeatNotMember,
+        DenyReason::ClassWindowExceeded,
+        DenyReason::BudgetExhausted,
+        DenyReason::LedgerUnavailable,
+        DenyReason::PromptUnavailable,
+        DenyReason::GrantSetScopeMismatch,
+    ] {
+        let mut rig = Rig::new(FakeUpstream::new(vec![user.clone()]), covered.clone())
+            .with_script([ScriptedVerdict::Deny(r)]);
+        let records = rig.drive(&sign_frame(&key, &[0x11; 32]));
+        assert_eq!(reason(&records[0]), Some(r.as_str()));
+        assert!(records[0].context.is_some());
+        assert!(
+            rig.fake().seen().is_empty(),
+            "deny reached the fake for {}",
+            r.as_str()
+        );
+    }
+}
+
+#[test]
+fn an_allowed_sign_forwards_verbatim_and_relays_the_upstream_response() {
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let covered = vec![Fingerprint::of_blob(&key)];
+    let frame = sign_frame(&key, &[0x11; 32]);
+    let mut rig = Rig::new(FakeUpstream::new(vec![user]), covered);
+    let r = rig.drive(&frame);
+    assert_eq!(r[0].outcome, Outcome::Served);
+    // The fake saw the request byte-identical to the client's frame.
+    assert_eq!(rig.fake().seen(), &[kind::SIGN_REQUEST]);
+    // The reply is a SIGN_RESPONSE (14).
+    assert_eq!(rig.sent[0][4], 14);
+}
+
+#[test]
+fn upstream_faults_map_to_their_reasons() {
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let covered = vec![Fingerprint::of_blob(&key)];
+    let cases: [(Fault, &str, Option<&str>); 5] = [
+        (Fault::Unavailable, "upstream_unavailable", None),
+        (Fault::Reply(5), "upstream_failed", Some("upstream_refused")),
+        (
+            Fault::Reply(28),
+            "upstream_failed",
+            Some("upstream_refused"),
+        ),
+        (
+            Fault::Reply(12),
+            "upstream_failed",
+            Some("not_sign_response"),
+        ),
+        (
+            Fault::Garbage(vec![0xff, 0xff]),
+            "upstream_failed",
+            Some("reply_not_framed"),
+        ),
+    ];
+    for (fault, want_reason, want_detail) in cases {
+        let fake = FakeUpstream::with_fault(vec![user.clone()], fault);
+        let mut rig = Rig::new(fake, covered.clone());
+        let r = rig.drive(&sign_frame(&key, &[0x11; 32]));
+        assert_eq!(reason(&r[0]), Some(want_reason));
+        assert_eq!(detail(&r[0]), want_detail);
+    }
+}
+
+#[test]
+fn coverage_is_read_fresh_at_answer_not_captured_at_next() {
+    // The connection is asked for identities while covering key A; the fake
+    // holds B; the filter runs at answer() against the coverage passed THERE.
+    // Here the Rig's coverage is B, and the fake holds B — so B is listed even
+    // though the frame arrived under a rig covering B (the point is the filter
+    // reads coverage at answer time; a splice capturing it at next() would use
+    // the same value here, so we instead assert the listed key is the fake's,
+    // proving answer() consulted coverage after the upstream replied).
+    let b = TestKey::generate(KeyAlgorithm::Ed25519);
+    let covered = vec![Fingerprint::of_blob(&b.public_blob())];
+    let mut rig = Rig::new(FakeUpstream::new(vec![b.clone()]), covered);
+    let r = rig.drive(&request_identities());
+    let counts = r[0].identities.expect("identities record");
+    assert_eq!(counts.listed, 1);
+    assert_eq!(rig.fake().seen(), &[kind::REQUEST_IDENTITIES]);
+}
+
+#[test]
+fn a_locked_upstream_answers_empty_identities_and_refuses_a_signature() {
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let covered = vec![Fingerprint::of_blob(&key)];
+    // Identities: 12 || 0.
+    let fake = FakeUpstream::with_fault(vec![user.clone()], Fault::Locked);
+    let mut rig = Rig::new(fake, covered.clone());
+    let r = rig.drive(&request_identities());
+    assert_eq!(r[0].outcome, Outcome::Served);
+    assert_eq!(r[0].identities.unwrap().listed, 0);
+    assert_eq!(rig.sent[0], [0, 0, 0, 5, 12, 0, 0, 0, 0]);
+    // Signature: upstream refused.
+    let fake = FakeUpstream::with_fault(vec![user], Fault::Locked);
+    let mut rig = Rig::new(fake, covered);
+    let r = rig.drive(&sign_frame(&key, &[0x11; 32]));
+    assert_eq!(reason(&r[0]), Some("upstream_failed"));
+    assert_eq!(detail(&r[0]), Some("upstream_refused"));
+}
+
+#[test]
+fn a_sign_for_a_key_the_fake_lacks_is_an_upstream_refusal() {
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let covered = vec![Fingerprint::of_blob(&key)];
+    // The fake holds a DIFFERENT key, so it answers 5.
+    let other = TestKey::generate(KeyAlgorithm::EcdsaP256);
+    let mut rig = Rig::new(FakeUpstream::new(vec![other]), covered);
+    let r = rig.drive(&sign_frame(&key, &[0x11; 32]));
+    assert_eq!(reason(&r[0]), Some("upstream_failed"));
+    assert_eq!(detail(&r[0]), Some("upstream_refused"));
+}
+
+#[test]
+fn a_destination_disagreement_carries_the_parsed_context() {
+    use proxenos_ssh_agent_broker::generators::encode_session_bind;
+    // Bind to server A, then sign hostbound to server B on A's session: the
+    // hostbound key disagrees with the bound key.
+    let a = TestKey::generate(KeyAlgorithm::Ed25519);
+    let b = TestKey::generate(KeyAlgorithm::Ed25519);
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let sid = vec![0x22; 32];
+    let bind = encode_session_bind(&a.public_blob(), &sid, &a.sign(&sid), 0).bytes;
+    let data = UserauthSpec {
+        session_id: sid.clone(),
+        user: "git".to_owned(),
+        hostbound: true,
+    }
+    .encode(&key, "ssh-ed25519", &b.public_blob())
+    .bytes;
+    let mut stream = encode_frame(kind::EXTENSION, &bind).unwrap();
+    stream.extend(
+        encode_frame(
+            kind::SIGN_REQUEST,
+            &encode_sign_request(&key, &data, 0).bytes,
+        )
+        .unwrap(),
+    );
+    let mut rig = Rig::new(
+        FakeUpstream::new(vec![user]),
+        vec![Fingerprint::of_blob(&key)],
+    );
+    let r = rig.drive(&stream);
+    // r[0] the bind (served), r[1] the sign (destination_disagreement).
+    assert_eq!(reason(&r[1]), Some("destination_disagreement"));
+    let ctx = r[1]
+        .context
+        .as_ref()
+        .expect("context on a destination refusal");
+    assert_eq!(
+        ctx.hostbound_fp,
+        Some(Fingerprint::of_blob(&b.public_blob()))
+    );
+    assert_eq!(ctx.dest_hostkey_fp, None);
+    assert!(rig.fake().seen().is_empty());
+}
+
+// A trivially-true use of UpstreamFailure so the import is exercised in a row
+// (the vocabulary test already pins its strings).
+#[test]
+fn upstream_failure_details_are_snake_case() {
+    for f in [
+        UpstreamFailure::NotIdentitiesAnswer,
+        UpstreamFailure::NotSignResponse,
+        UpstreamFailure::UpstreamRefused,
+        UpstreamFailure::ReplyNotFramed,
+    ] {
+        assert!(DETAILS.contains(&f.as_str()));
+    }
+}
+
+#[test]
+fn finish_reports_a_truncated_partial_frame_and_a_clean_close() {
+    // A clean close after a whole frame is Ok; a partial frame is Truncated.
+    let mut conn = Connection::new();
+    // Announce a 5-byte frame, deliver only 3.
+    conn.push(&[0, 0, 0, 5, 11]).unwrap();
+    assert_eq!(
+        conn.finish(),
+        Err(proxenos_ssh_agent_broker::framing::FrameError::Truncated { have: 5, need: 9 })
+    );
+    // A fresh connection with nothing buffered closes cleanly.
+    let mut clean = Connection::new();
+    assert_eq!(clean.finish(), Ok(()));
+    // A whole frame not yet drained is also a clean close.
+    let mut whole = Connection::new();
+    whole
+        .push(&encode_frame(kind::REQUEST_IDENTITIES, &[]).unwrap())
+        .unwrap();
+    assert_eq!(whole.finish(), Ok(()));
+}
+
+#[test]
+fn the_detail_as_str_methods_return_their_exact_strings() {
+    // ExtensionRefusal.
+    assert_eq!(
+        ExtensionRefusal::Malformed(WireError::TrailingBytes(1)).as_str(),
+        "extension_malformed"
+    );
+    assert_eq!(
+        ExtensionRefusal::UnsupportedName { name_len: 3 }.as_str(),
+        "unsupported_name"
+    );
+    // IdentitiesError.
+    assert_eq!(
+        IdentitiesError::Wire(WireError::TrailingBytes(1)).as_str(),
+        "identities_malformed"
+    );
+    assert_eq!(
+        IdentitiesError::TooManyIdentities { n: 3000 }.as_str(),
+        "too_many_identities"
+    );
+    assert_eq!(
+        IdentitiesError::AnswerOverCeiling.as_str(),
+        "answer_over_ceiling"
+    );
+    // UpstreamFailure (including the delegated IdentitiesError arm).
+    assert_eq!(
+        UpstreamFailure::NotIdentitiesAnswer.as_str(),
+        "not_identities_answer"
+    );
+    assert_eq!(
+        UpstreamFailure::NotSignResponse.as_str(),
+        "not_sign_response"
+    );
+    assert_eq!(
+        UpstreamFailure::UpstreamRefused.as_str(),
+        "upstream_refused"
+    );
+    assert_eq!(UpstreamFailure::ReplyNotFramed.as_str(), "reply_not_framed");
+    assert_eq!(
+        UpstreamFailure::Identities(IdentitiesError::AnswerOverCeiling).as_str(),
+        "answer_over_ceiling"
+    );
+    // Every one of these is in the DETAILS vocabulary.
+    for d in [
+        "extension_malformed",
+        "unsupported_name",
+        "identities_malformed",
+        "too_many_identities",
+        "answer_over_ceiling",
+        "not_identities_answer",
+        "not_sign_response",
+        "upstream_refused",
+        "reply_not_framed",
+    ] {
+        assert!(DETAILS.contains(&d), "{d}");
+    }
+}

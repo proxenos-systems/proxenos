@@ -619,3 +619,139 @@ fn every_recorded_identities_answer_filters_to_the_recorded_blob_with_the_finger
     }
     assert_eq!(answers, 11);
 }
+
+// ---- the driver end-to-end (P3-7) ----
+
+/// Every recorded leg replayed through the full connection driver against a
+/// fake scripted BY REQUEST TYPE from that leg's agent→client frames (the
+/// recorded 12 answers the 11, the 14 answers the 13; the recorded 6s are
+/// OpenSSH's own bind acks and are the DRIVER's to produce, so they are not
+/// scripted). The driver verifies each bind itself, filters the identities to
+/// the recorded blob with the fingerprint for a comment, and relays the
+/// signature verbatim. The forwarded channel taints at its first frame and the
+/// fake is never touched on it.
+#[test]
+fn every_leg_replays_end_to_end_through_the_driver() {
+    use proxenos_ssh_agent_broker::generators::{FakeUpstream, Rig};
+    let mut forwarded_conns = 0;
+    let mut signed_conns = 0;
+    for leg in legs() {
+        let user_fp = Fingerprint::parse(leg.header["user_key_fp"].as_str().unwrap())
+            .expect("the header's user fp is grant-shaped");
+        let mut per_conn: BTreeMap<u64, Vec<&RecordedFrame>> = BTreeMap::new();
+        for f in &leg.frames {
+            per_conn.entry(f.conn).or_default().push(f);
+        }
+        for (conn, frames) in per_conn {
+            let where_ = format!("{}/{conn}", leg.name);
+            // The client's stream, and the fake's script from the a2c frames.
+            let client: Vec<u8> = frames
+                .iter()
+                .filter(|f| f.client_to_agent)
+                .flat_map(|f| f.bytes.clone())
+                .collect();
+            if client.is_empty() {
+                continue; // conn 2 of ssh-A: the client's empty probe.
+            }
+            let script: Vec<(u8, Vec<u8>)> = frames
+                .iter()
+                .filter(|f| !f.client_to_agent)
+                .filter_map(|f| match f.kind {
+                    12 => Some((11u8, f.bytes.clone())),
+                    14 => Some((13u8, f.bytes.clone())),
+                    _ => None, // 6 (bind ack) is the driver's to produce.
+                })
+                .collect();
+            let mut rig = Rig::new(FakeUpstream::scripted(script), vec![user_fp.clone()]);
+            let records = rig.drive(&client);
+
+            // Is this the forwarded channel (a forwarding bind first)?
+            let forwarding_first = frames
+                .iter()
+                .find(|f| f.client_to_agent && f.kind == 27)
+                .map(|f| {
+                    let (_, body) = parse_extension(&f.bytes[5..]).unwrap();
+                    proxenos_ssh_agent_broker::session_bind::parse_session_bind(body)
+                        .unwrap()
+                        .is_forwarding
+                        != 0
+                })
+                .unwrap_or(false);
+
+            if forwarding_first {
+                forwarded_conns += 1;
+                // 28 to the forwarding bind, then FAILURE to everything.
+                assert_eq!(
+                    records[0].outcome,
+                    proxenos_ssh_agent_broker::connection::Outcome::Refused {
+                        reason: "bind_forwarding",
+                        detail: None,
+                    },
+                    "{where_}"
+                );
+                assert_eq!(rig.sent[0], [0, 0, 0, 1, 28], "{where_}");
+                for (rec, sent) in records[1..].iter().zip(&rig.sent[1..]) {
+                    assert!(
+                        matches!(
+                            rec.outcome,
+                            proxenos_ssh_agent_broker::connection::Outcome::Refused {
+                                reason: "tainted",
+                                ..
+                            }
+                        ),
+                        "{where_}: {:?}",
+                        rec.outcome
+                    );
+                    assert_eq!(*sent, [0, 0, 0, 1, 5], "{where_}");
+                }
+                // Nothing reached the fake on a tainted connection.
+                assert!(rig.fake().seen().is_empty(), "{where_}");
+                continue;
+            }
+
+            // A normal connection: each bind served, identities filtered, sign
+            // relayed.
+            let mut saw_sign = false;
+            for (frame, rec) in frames.iter().filter(|f| f.client_to_agent).zip(&records) {
+                match frame.kind {
+                    27 => assert_eq!(
+                        rec.outcome,
+                        proxenos_ssh_agent_broker::connection::Outcome::Served,
+                        "{where_} bind"
+                    ),
+                    11 => {
+                        assert_eq!(rec.identities.expect("counts").listed, 1, "{where_}");
+                    }
+                    13 => {
+                        assert_eq!(
+                            rec.outcome,
+                            proxenos_ssh_agent_broker::connection::Outcome::Served,
+                            "{where_} sign"
+                        );
+                        saw_sign = true;
+                    }
+                    other => panic!("{where_}: unexpected client frame {other}"),
+                }
+            }
+            if saw_sign {
+                signed_conns += 1;
+                // The relayed sign response is the recorded 14, verbatim.
+                let recorded_14 = frames
+                    .iter()
+                    .find(|f| !f.client_to_agent && f.kind == 14)
+                    .expect("a recorded sign response");
+                assert_eq!(*rig.sent.last().unwrap(), recorded_14.bytes, "{where_}");
+                // The fake saw exactly the identities and sign requests.
+                assert_eq!(
+                    rig.fake().seen(),
+                    &[11u8, 13u8],
+                    "{where_}: fake request log"
+                );
+            }
+        }
+    }
+    // The one forwarded channel; ten signing connections (five ssh legs +
+    // git-push + git-sshsig + the two 8.4p1 hops + ssh-A conn 1).
+    assert_eq!(forwarded_conns, 1);
+    assert_eq!(signed_conns, 10);
+}

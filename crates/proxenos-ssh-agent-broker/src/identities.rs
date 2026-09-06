@@ -111,6 +111,19 @@ pub enum IdentitiesError {
     AnswerOverCeiling,
 }
 
+impl IdentitiesError {
+    /// The append-only detail string, relayed by
+    /// [`crate::connection::UpstreamFailure`] when an upstream answer cannot
+    /// be filtered.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Wire(_) => "identities_malformed",
+            Self::TooManyIdentities { .. } => "too_many_identities",
+            Self::AnswerOverCeiling => "answer_over_ceiling",
+        }
+    }
+}
+
 /// How the upstream's list was partitioned. `listed + withheld +
 /// withheld_certificates` is the upstream's count; `would_withhold ≤ listed`
 /// and is nonzero only under `advisory`.
