@@ -1509,3 +1509,121 @@ jobs:
       - uses: actions/checkout@v5
       - name: hook self-test
         run: python3 .claude/hooks/prose-grep-warn.py --test
+
+  fuzz:
+    # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
+    # every committed seed replayed once through each of the three targets
+    # under the pinned nightly, plus stable rustfmt + nightly clippy on the
+    # workspace-excluded fuzz package (which `cargo fmt --all` and `cargo
+    # clippy --workspace` skip, so the gate never sees it). gate.sh never runs
+    # this — a second toolchain and an ASan build — so this job is where a
+    # re-recording without a re-extraction, a stale fuzz lock, or a seed that
+    # now crashes turns red. panoptest's `fuzz-replay` gate wraps the same
+    # three replays locally; panoptest is a private-repo tool, so CI calls
+    # scripts/fuzz.sh directly — the script's one `INSTRUMENT:` line + exit 3
+    # is the instrument verdict either way, and a libFuzzer artifact path in
+    # the output is a real finding.
+    #
+    # Behind its OWN change filter — the first in this file. preflight's skip
+    # is a merge-tree-equality check, not a path filter, and a cold ASan
+    # build on a hosted runner is minutes a docs PR should not pay. The
+    # filter is git, not a third-party action: on pull_request the checkout
+    # is refs/pull/N/merge (parents: the base tip, the PR head), so
+    # HEAD^1..HEAD is exactly the PR's changes against its base; on push it is
+    # `github.event.before`..HEAD, the whole push. Anything the filter cannot
+    # resolve RUNS — it skips only when it can prove no relevant path changed.
+    #
+    # ASan is cargo-fuzz's default on x86_64 Linux and was verified on this
+    # job's first run. Should ASan on the hosted image ever prove trouble, the
+    # documented fallback is `--sanitizer none` (scripts/fuzz.sh would grow one
+    # passthrough): the replays would lose memory-error detection, not the
+    # crash/panic detection the seeds pin.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Pinned like the nightly: an unpinned `cargo install` is a surprise red
+      # on whichever day cargo-fuzz next changes its CLI or its libFuzzer.
+      CARGO_FUZZ_VERSION: "0.13.2"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2 # pull_request: the merge commit + both parents
+      - id: filter
+        name: Change filter (the fuzz lane's paths)
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths='^(crates/proxenos-ssh-agent-broker/|scripts/fuzz\.sh$|panoptest\.toml$|\.github/workflows/ci\.yml$)'
+          decide() { echo "run=$1 — $2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
+          case "${{ github.event_name }}" in
+            pull_request)
+              [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] || decide true "HEAD is not the 2-parent merge checkout"
+              base="$(git rev-parse HEAD^1)" ;;
+            push)
+              base="${{ github.event.before }}"
+              case "$base" in ''|0000000000000000000000000000000000000000) decide true "no before-sha (a new ref)" ;; esac
+              git fetch -q --no-tags --depth=1 origin "$base" || decide true "before-sha $base is not fetchable" ;;
+            *) decide true "event ${{ github.event_name }}" ;;
+          esac
+          changed="$(git diff --name-only "$base" HEAD)"
+          echo "changed since $base:"; echo "$changed"
+          if echo "$changed" | grep -qE "$paths"; then decide true "a fuzz-lane path changed"; fi
+          decide false "no fuzz-lane path changed"
+      - name: Rust toolchain (rust-toolchain.toml)
+        # The pinned stable, for its rustfmt (the minimal nightly ships none)
+        # and so rust-cache's toolchain fingerprint is deterministic.
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+      - id: nightly
+        name: The pinned nightly (its date's one home is scripts/fuzz.sh)
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          nightly="$(sed -n 's/^NIGHTLY=//p' scripts/fuzz.sh)"
+          [ -n "$nightly" ] || { echo "::error::no NIGHTLY= line in scripts/fuzz.sh"; exit 1; }
+          rustup toolchain install "$nightly" --profile minimal --component clippy
+          rustup run "$nightly" rustc -vV
+          echo "nightly=$nightly" >>"$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        # The fuzz package is workspace-excluded and builds into its own
+        # target/ (nightly + ASan): cache THAT, keyed on the nightly, never the
+        # workspace's. cargo-fuzz rides in ~/.cargo/bin, which the action
+        # caches too — the install below runs only on a miss.
+        if: steps.filter.outputs.run == 'true'
+        with:
+          workspaces: crates/proxenos-ssh-agent-broker/fuzz -> target
+          key: fuzz-${{ steps.nightly.outputs.nightly }}
+      - name: cargo-fuzz
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          command -v cargo-fuzz >/dev/null || cargo install cargo-fuzz --locked --version "$CARGO_FUZZ_VERSION"
+          cargo fuzz --version
+      - name: fuzz package — stable rustfmt + nightly clippy
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          cargo fmt --manifest-path crates/proxenos-ssh-agent-broker/fuzz/Cargo.toml -- --check
+          cargo +${{ steps.nightly.outputs.nightly }} clippy --manifest-path crates/proxenos-ssh-agent-broker/fuzz/Cargo.toml --all-targets -- -D warnings
+      - name: replay framing
+        if: steps.filter.outputs.run == 'true'
+        run: scripts/fuzz.sh replay framing
+      - name: replay tbs
+        if: steps.filter.outputs.run == 'true'
+        run: scripts/fuzz.sh replay tbs
+      - name: replay session_bind
+        if: steps.filter.outputs.run == 'true'
+        run: scripts/fuzz.sh replay session_bind
+      - name: Upload crash artifacts
+        # A replay that crashes leaves libFuzzer's artifact under
+        # fuzz/artifacts/<target>/ (gitignored); reproduce it locally in a
+        # fresh process, `cargo fuzz tmin` it, minimize into corpus/ with a
+        # twin *_table row (the crate README's "Fuzzing").
+        if: failure() && steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ github.run_id }}
+          path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
+          if-no-files-found: ignore

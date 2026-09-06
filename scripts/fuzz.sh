@@ -2,7 +2,9 @@
 # The cargo-fuzz lane for the ssh-agent protocol core (gortyn/3.1, P3-8):
 # crates/proxenos-ssh-agent-broker/fuzz — three libFuzzer targets (framing,
 # tbs, session_bind), a committed seed corpus, an author-side instrument like
-# the panoptest mutation sweeps (never in gate.sh; a CI job of its own is S3's).
+# the panoptest mutation sweeps (never in gate.sh). CI: ci.yml's `fuzz` job
+# replays the seeds behind the lane's own path filter; fuzz-explore.yml runs
+# the explores weekly and on dispatch — both through this script.
 #
 #   scripts/fuzz.sh preflight              the toolchain, cargo-fuzz, the lock
 #   scripts/fuzz.sh replay <target>        every committed seed once (-runs=0)

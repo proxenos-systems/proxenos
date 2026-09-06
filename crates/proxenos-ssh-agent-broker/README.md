@@ -145,3 +145,9 @@ what they wrote. Under panoptest 0.4.2 an instrument fault (the nightly not
 installed, a stale lock, an empty corpus) reads VIOLATED on the named member,
 never `instrument_error` (`docs/future/0108`).
 
+CI runs the same script: the `fuzz` job in `.github/workflows/ci.yml` replays
+the three seed corpora (plus stable rustfmt and nightly clippy on the fuzz
+package) behind the lane's own change filter, and
+`.github/workflows/fuzz-explore.yml` explores each target for 600 s weekly
+and on dispatch, uploading `fuzz/artifacts/` when a run finds something.
+
