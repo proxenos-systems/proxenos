@@ -1551,22 +1551,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          paths='^(crates/proxenos-ssh-agent-broker/|scripts/fuzz(-sh-table)?\.sh$|panoptest\.toml$|\.github/workflows/ci\.yml$)'
+          # Include the broker's local dependency graph and inherited Cargo
+          # settings. Ask git about pathspecs: parsing name-only output loses
+          # quoted filenames, and an early grep exit can SIGPIPE its producer.
+          paths=(crates/proxenos-ssh-agent-broker crates/proxenos-grants crates/proxenos-mesh-cert
+                 Cargo.toml Cargo.lock rust-toolchain.toml .cargo
+                 scripts/fuzz.sh scripts/fuzz-sh-table.sh scripts/fuzz-ci-table.py panoptest.toml
+                 .github/workflows/ci.yml .github/workflows/fuzz-explore.yml)
           decide() { echo "run=$1 — $2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
           case "${{ github.event_name }}" in
             pull_request)
               [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] || decide true "HEAD is not the 2-parent merge checkout"
-              base="$(git rev-parse HEAD^1)" ;;
+              base="$(git rev-parse HEAD^1)" || decide true "merge parent is not resolvable" ;;
             push)
               base="${{ github.event.before }}"
               case "$base" in ''|0000000000000000000000000000000000000000) decide true "no before-sha (a new ref)" ;; esac
               git fetch -q --no-tags --depth=1 origin "$base" || decide true "before-sha $base is not fetchable" ;;
             *) decide true "event ${{ github.event_name }}" ;;
           esac
-          changed="$(git diff --name-only "$base" HEAD)"
-          echo "changed since $base:"; echo "$changed"
-          if echo "$changed" | grep -qE "$paths"; then decide true "a fuzz-lane path changed"; fi
-          decide false "no fuzz-lane path changed"
+          if git diff --quiet "$base" HEAD -- "${paths[@]}"; then
+            decide false "no fuzz-lane path changed"
+          else
+            status=$?
+            [ "$status" -eq 1 ] && decide true "a fuzz-lane path changed"
+            decide true "git diff failed with status $status"
+          fi
       - name: Rust toolchain (rust-toolchain.toml)
         # The pinned stable, for its rustfmt (the minimal nightly ships none)
         # and so rust-cache's toolchain fingerprint is deterministic.
