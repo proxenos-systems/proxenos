@@ -583,7 +583,14 @@ impl FakeUpstream {
     }
 
     fn on_sign(&mut self, upstream_frame: &[u8]) -> UpstreamOutcome {
-        self.seen.push(kind::SIGN_REQUEST);
+        // The type byte the driver actually wrote, not the one it meant to:
+        // a forward under the wrong type is what I4 (and the byte-identity
+        // row) must see.
+        let forwarded_kind = upstream_frame.get(4).copied().unwrap_or(0);
+        self.seen.push(forwarded_kind);
+        if forwarded_kind != kind::SIGN_REQUEST {
+            return UpstreamOutcome::Bytes(encode_frame(reply::FAILURE, &[]).unwrap());
+        }
         if let Some(bytes) = self.replay(kind::SIGN_REQUEST) {
             return UpstreamOutcome::Bytes(bytes);
         }

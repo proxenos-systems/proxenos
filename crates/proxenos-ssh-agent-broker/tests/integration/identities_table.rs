@@ -343,6 +343,49 @@ fn advisory_lists_every_plain_key_and_counts_what_enforcement_would_withhold() {
 }
 
 #[test]
+fn an_in_ceiling_upstream_answer_can_re_encode_over_the_ceiling() {
+    // 2048 P-256-shaped blobs (104 bytes each) with empty comments: the
+    // upstream answer is under the ceiling, the rewrite (a 50-byte fingerprint
+    // per pair) is not — a legitimate operator state, refused typed.
+    let mut blob = Writer::new();
+    blob.put_string(b"ecdsa-sha2-nistp256");
+    blob.put_string(b"nistp256");
+    blob.put_string(&[0x04; 65]);
+    let blob = blob.into_bytes();
+    let blobs: Vec<Vec<u8>> = (0..2048u32)
+        .map(|i| {
+            let mut b = blob.clone();
+            let n = b.len();
+            b[n - 4..].copy_from_slice(&i.to_be_bytes());
+            b
+        })
+        .collect();
+    let list: Vec<Identity<'_>> = blobs
+        .iter()
+        .map(|b| Identity {
+            blob: b,
+            comment: b"",
+        })
+        .collect();
+    let inbound = encode_identities_answer(&list).expect("arrives in one frame");
+    assert!(inbound.len() <= MAX_FRAME_LEN + 4, "{}", inbound.len());
+    let mut dec = FrameDecoder::new();
+    dec.push(&inbound).unwrap();
+    let frame = dec.next_frame().unwrap().expect("one frame");
+    let parsed = parse_identities_answer(frame.payload()).expect("parses");
+    assert_eq!(parsed.len(), 2048);
+    let all: Vec<Fingerprint> = blobs.iter().map(|b| Fingerprint::of_blob(b)).collect();
+    assert_eq!(
+        filter(&parsed, &enforcing(&all)),
+        Err(IdentitiesError::AnswerOverCeiling)
+    );
+    assert_eq!(
+        filter(&parsed, &advisory(&[])),
+        Err(IdentitiesError::AnswerOverCeiling)
+    );
+}
+
+#[test]
 fn an_answer_the_ceiling_cannot_carry_is_refused_typed_never_a_panic() {
     // Three covered 100 KiB blobs re-encode past 256 KiB.
     let big: Vec<Vec<u8>> = (0..3u8).map(|i| vec![i; 100 * 1024]).collect();

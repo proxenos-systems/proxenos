@@ -241,6 +241,76 @@ fn the_flags_rule_binds_the_hash_to_the_key_type() {
 }
 
 #[test]
+fn every_rsa_signature_name_names_an_rsa_key_and_nothing_names_by_prefix() {
+    // OpenSSH: `sshkey_type_from_name(pkalg) == KEY_RSA` for all three names,
+    // whatever hash the flags ask for; every other key is named by exactly
+    // its own string — a cross-curve ECDSA name (which OpenSSH's KEY_ECDSA
+    // collapse would admit) and a certificate name over a plain key are
+    // both refused here.
+    let rsa = key_blob(b"ssh-rsa");
+    for (pkalg, flags) in [
+        (&b"rsa-sha2-256"[..], FLAG_RSA_SHA2_256),
+        (&b"rsa-sha2-512"[..], FLAG_RSA_SHA2_512),
+        (&b"ssh-rsa"[..], FLAG_RSA_SHA2_256),
+        (&b"ssh-rsa"[..], FLAG_RSA_SHA2_512),
+    ] {
+        let data = Userauth {
+            algorithm: pkalg,
+            ..Userauth::classic(&rsa)
+        }
+        .encode();
+        assert!(
+            judge(&rsa, &data, flags).is_ok(),
+            "{} / {flags}",
+            String::from_utf8_lossy(pkalg)
+        );
+    }
+    let p256 = key_blob(b"ecdsa-sha2-nistp256");
+    let ed = key_blob(b"ssh-ed25519");
+    for (key, pkalg) in [
+        (&p256, &b"ecdsa-sha2-nistp384"[..]),
+        (&ed, &b"ssh-ed25519-cert-v01@openssh.com"[..]),
+        (&ed, &b"ssh-ed25519x"[..]),
+        (&ed, &b"ssh-ed2551"[..]),
+        (&ed, &b"rsa-sha2-256"[..]),
+    ] {
+        let data = Userauth {
+            algorithm: pkalg,
+            ..Userauth::classic(key)
+        }
+        .encode();
+        assert_eq!(
+            judge(key, &data, 0),
+            Err(TbsError::AlgorithmKeyMismatch),
+            "{}",
+            String::from_utf8_lossy(pkalg)
+        );
+    }
+}
+
+#[test]
+fn the_blob_public_key_is_the_requested_key_whole_never_a_prefix_or_extension() {
+    let key = key_blob(b"ssh-ed25519");
+    let prefix = &key[..key.len() - 1];
+    let extended = [key.as_slice(), b"x"].concat();
+    for (what, public_key) in [
+        ("a strict prefix", prefix),
+        ("extended by a byte", &extended),
+    ] {
+        let data = Userauth {
+            public_key,
+            ..Userauth::classic(&key)
+        }
+        .encode();
+        assert_eq!(
+            judge(&key, &data, 0),
+            Err(TbsError::PublicKeyMismatch),
+            "{what}"
+        );
+    }
+}
+
+#[test]
 fn certificates_are_refused_wherever_a_key_blob_appears() {
     let cert = key_blob(b"ssh-ed25519-cert-v01@openssh.com");
     let plain = key_blob(b"ssh-ed25519");

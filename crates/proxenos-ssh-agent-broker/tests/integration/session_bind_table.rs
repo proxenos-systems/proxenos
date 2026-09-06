@@ -505,6 +505,22 @@ fn the_bound_session_must_match_and_the_channels_must_agree() {
         resolve(&state, &userauth(&late, Some(&server.blob()))),
         Err(DestinationRefusal::BindSessionMismatch)
     );
+    // A strict prefix of the bound id (16 of its 32 bytes) and the bound id
+    // extended by a byte, both hostbound to the same server so only the
+    // length can refuse them: the comparison is whole-id equality.
+    assert_eq!(
+        resolve(
+            &state,
+            &userauth(&server.session_id[..16], Some(&server.blob()))
+        ),
+        Err(DestinationRefusal::BindSessionMismatch)
+    );
+    let mut extended = server.session_id.clone();
+    extended.push(0);
+    assert_eq!(
+        resolve(&state, &userauth(&extended, Some(&server.blob()))),
+        Err(DestinationRefusal::BindSessionMismatch)
+    );
     // The right session but a hostbound key naming another server.
     assert_eq!(
         resolve(&state, &userauth(&server.session_id, Some(&other.blob()))),

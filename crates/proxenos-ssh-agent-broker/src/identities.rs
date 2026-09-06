@@ -103,10 +103,13 @@ pub enum IdentitiesError {
         /// The refused count.
         n: u32,
     },
-    /// The filtered answer would not fit in one frame. Cannot happen for an
-    /// answer that itself arrived in one frame — the fingerprint comment is
-    /// 50 bytes, and the upstream's comment may be shorter — but the encoder
-    /// is total, not trusting.
+    /// The filtered answer would not fit in one frame. Reachable from an
+    /// answer that itself arrived in one frame: every listed comment is
+    /// rewritten to the 50-byte fingerprint, so an upstream near the ceiling
+    /// with shorter comments re-encodes past it (2048 P-256 keys with empty
+    /// comments arrive in 229 KiB and would leave in 324 KiB). A legitimate
+    /// operator state, refused typed — the sandbox gets FAILURE for the whole
+    /// list — never a panic.
     #[error("the filtered identities answer exceeds the frame ceiling")]
     AnswerOverCeiling,
 }

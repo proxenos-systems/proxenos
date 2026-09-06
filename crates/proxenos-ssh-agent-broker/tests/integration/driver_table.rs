@@ -718,22 +718,166 @@ fn upstream_faults_map_to_their_reasons() {
     }
 }
 
+/// One upstream `IDENTITIES_ANSWER` frame listing `keys`.
+fn identities_frame(keys: &[TestKey]) -> proxenos_ssh_agent_broker::framing::Frame {
+    let mut dec = proxenos_ssh_agent_broker::framing::FrameDecoder::new();
+    dec.push(&FakeUpstream::new(keys.to_vec()).identities_blob())
+        .unwrap();
+    dec.next_frame().unwrap().expect("one frame")
+}
+
 #[test]
-fn coverage_is_read_fresh_at_answer_not_captured_at_next() {
-    // The connection is asked for identities while covering key A; the fake
-    // holds B; the filter runs at answer() against the coverage passed THERE.
-    // Here the Rig's coverage is B, and the fake holds B — so B is listed even
-    // though the frame arrived under a rig covering B (the point is the filter
-    // reads coverage at answer time; a splice capturing it at next() would use
-    // the same value here, so we instead assert the listed key is the fake's,
-    // proving answer() consulted coverage after the upstream replied).
-    let b = TestKey::generate(KeyAlgorithm::Ed25519);
-    let covered = vec![Fingerprint::of_blob(&b.public_blob())];
-    let mut rig = Rig::new(FakeUpstream::new(vec![b.clone()]), covered);
-    let r = rig.drive(&request_identities());
-    let counts = r[0].identities.expect("identities record");
-    assert_eq!(counts.listed, 1);
-    assert_eq!(rig.fake().seen(), &[kind::REQUEST_IDENTITIES]);
+fn answer_filters_with_the_coverage_passed_at_answer_not_at_next() {
+    use proxenos_ssh_agent_broker::identities::{Coverage, parse_identities_answer};
+    // The effect is yielded under an ADVISORY coverage naming A; the upstream
+    // lists A and B; the answer is filtered under an ENFORCING coverage
+    // naming B. Only a filter that reads both the keys and the posture at
+    // answer() lists B alone, withholds A, and records enforcing — a capture
+    // of either at next() lists A, or lists both.
+    let a = TestKey::generate(KeyAlgorithm::Ed25519);
+    let b = TestKey::generate(KeyAlgorithm::EcdsaP256);
+    let (blob_a, blob_b) = (a.public_blob(), b.public_blob());
+    let (fp_a, fp_b) = (Fingerprint::of_blob(&blob_a), Fingerprint::of_blob(&blob_b));
+    let at_next = Coverage {
+        keys: std::slice::from_ref(&fp_a),
+        advisory: true,
+    };
+    let at_answer = Coverage {
+        keys: std::slice::from_ref(&fp_b),
+        advisory: false,
+    };
+    let mut conn = Connection::new();
+    conn.push(&request_identities()).unwrap();
+    let (frame, record) = match conn.next(&at_next).unwrap().expect("the effect") {
+        Step::Identities(p) => p.answer(&identities_frame(&[a, b]), &at_answer),
+        other => panic!("{other:?}"),
+    };
+    let listed = parse_identities_answer(&frame[5..]).expect("the filtered answer");
+    let listed: Vec<&[u8]> = listed.iter().map(|i| i.blob).collect();
+    assert_eq!(listed, [blob_b.as_slice()]);
+    let counts = record.identities.expect("identities record");
+    assert_eq!(
+        (counts.listed, counts.withheld, counts.would_withhold),
+        (1, 1, 0)
+    );
+    assert!(!record.advisory, "the posture handed to answer()");
+}
+
+#[test]
+fn an_allowed_sign_forwards_the_clients_frame_byte_identically() {
+    use proxenos_ssh_agent_broker::generators::UserKeyBlob;
+    use proxenos_ssh_agent_broker::identities::Coverage;
+    // One non-RSA row and two RSA rows, so the trailing flags word is
+    // nonzero in the bytes compared: the forwarded frame IS the client's.
+    let rsa = UserKeyBlob {
+        rsa: true,
+        body: vec![9u8; 40],
+    }
+    .encode();
+    let ed = user_key();
+    for (key, pkalg, flags) in [
+        (&ed, "ssh-ed25519", 0u32),
+        (&rsa, "rsa-sha2-256", 2),
+        (&rsa, "rsa-sha2-512", 4),
+    ] {
+        let data = UserauthSpec {
+            session_id: vec![0x11; 32],
+            user: "git".to_owned(),
+            hostbound: false,
+        }
+        .encode(key, pkalg, &[])
+        .bytes;
+        let frame = encode_frame(
+            kind::SIGN_REQUEST,
+            &encode_sign_request(key, &data, flags).bytes,
+        )
+        .unwrap();
+        let covered = vec![Fingerprint::of_blob(key)];
+        let cov = Coverage {
+            keys: &covered,
+            advisory: false,
+        };
+        let mut conn = Connection::new();
+        conn.push(&frame).unwrap();
+        let forward = match conn.next(&cov).unwrap().expect("the effect") {
+            Step::Sign(p) => p.allow(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(*forward.upstream_frame, frame, "{pkalg} / {flags}");
+        drop(forward.unavailable());
+    }
+}
+
+#[test]
+fn every_upstream_exit_row_carries_the_fingerprint_and_context() {
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let fp = Fingerprint::of_blob(&key);
+    let covered = vec![fp.clone()];
+    let cases: [(Fault, Option<&str>); 4] = [
+        (Fault::Healthy, None),                             // Forward::relay
+        (Fault::Unavailable, Some("upstream_unavailable")), // Forward::unavailable
+        (Fault::Reply(5), Some("upstream_failed")),         // RelayPending::failed (refused)
+        (Fault::Reply(12), Some("upstream_failed")), // RelayPending::failed (not a sign response)
+    ];
+    for (fault, want) in cases {
+        let fake = FakeUpstream::with_fault(vec![user.clone()], fault.clone());
+        let mut rig = Rig::new(fake, covered.clone());
+        let r = rig.drive(&sign_frame(&key, &[0x11; 32]));
+        assert_eq!(reason(&r[0]), want, "{fault:?}");
+        assert_eq!(r[0].key_fp, Some(fp.clone()), "{fault:?}: key_fp");
+        let ctx = r[0]
+            .context
+            .as_ref()
+            .expect("context on every upstream exit");
+        assert!(ctx.key_covered, "{fault:?}");
+        assert_eq!(ctx.key_fp, fp, "{fault:?}");
+    }
+}
+
+#[test]
+fn identities_upstream_faults_map_to_their_reasons() {
+    use proxenos_ssh_agent_broker::message::failure;
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let covered = vec![Fingerprint::of_blob(&user.public_blob())];
+    let cases: [(Fault, &str, Option<&str>); 6] = [
+        (Fault::Unavailable, "upstream_unavailable", None),
+        (
+            Fault::Reply(5),
+            "upstream_failed",
+            Some("not_identities_answer"),
+        ),
+        (
+            Fault::Reply(14),
+            "upstream_failed",
+            Some("not_identities_answer"),
+        ),
+        (
+            Fault::Reply(28),
+            "upstream_failed",
+            Some("not_identities_answer"),
+        ),
+        (
+            Fault::Garbage(vec![0xff, 0xff]),
+            "upstream_failed",
+            Some("reply_not_framed"),
+        ),
+        (
+            Fault::Garbage(vec![0, 0, 0, 3, 12, 0, 0]),
+            "upstream_failed",
+            Some("identities_malformed"),
+        ),
+    ];
+    for (fault, want_reason, want_detail) in cases {
+        let fake = FakeUpstream::with_fault(vec![user.clone()], fault.clone());
+        let mut rig = Rig::new(fake, covered.clone());
+        let r = rig.drive(&request_identities());
+        assert_eq!(reason(&r[0]), Some(want_reason), "{fault:?}");
+        assert_eq!(detail(&r[0]), want_detail, "{fault:?}");
+        assert_eq!(rig.sent[0], failure(), "{fault:?}");
+        assert!(r[0].identities.is_none(), "{fault:?}");
+        assert_eq!(rig.fake().seen(), &[kind::REQUEST_IDENTITIES], "{fault:?}");
+    }
 }
 
 #[test]
