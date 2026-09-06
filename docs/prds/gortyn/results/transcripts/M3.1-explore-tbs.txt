@@ -1,0 +1,9 @@
+# panoptest run 20260906-185531Z-56994-000000 — scripts/fuzz.sh explore tbs 600 — HEAD f179163 — finished 2026-09-06T19:05:33Z — verdict met
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 198109620
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
+INFO: seed corpus: files: 11 min: 158b max: 649b total: 3485b rss: 42Mb
+#12	INITED cov: 1224 ft: 1539 corp: 7/2448b exec/s: 0 rss: 44Mb
+#36304706	REDUCE cov: 1889 ft: 4375 corp: 662/106Kb lim: 4096 exec/s: 60710 rss: 628Mb L: 24/3575 MS: 3 ChangeBinInt-EraseBytes-PersAutoDict- DE: "\014\000\000\000"-
+#36455416	DONE   cov: 1889 ft: 4375 corp: 662/106Kb lim: 4096 exec/s: 60657 rss: 628Mb
+Done 36455416 runs in 601 second(s)

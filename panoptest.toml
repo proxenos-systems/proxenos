@@ -204,6 +204,20 @@ expect = "pass"
 timeout = "5m"
 description = "the committed M2.4 real-fleet record re-derives byte-equal from its transcripts. The record landed at the 2.4 close (PR-4b) with its transcripts; a red here means the committed prose no longer says what the files say"
 
+[suite.m31-evidence]
+cmd = ["node", "tools/gortyn-m31/validate-m31-evidence.mjs"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the committed M3.1 G2 record re-derives from its files: the three explore transcripts (run id, `Done N runs`, DONE cov, no finding), the seed counts from fuzz/corpus/, I0–I4 documented on assert_invariants, every cited test file present, every criterion evaluated and passing"
+
+[suite.m31-selftest]
+cmd = ["node", "tools/gortyn-m31/validate-m31-evidence.mjs", "--self-test"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the M3.1 validator's hermetic self-test: a synthetic fixture passes, then ten mutations (an edited runs/cov number, a transcript under another run id, a finding in a transcript, prose disagreeing with the derivation, an uncleaned corpus file, an undocumented invariant, a missing test file, a failing criterion, a malformed run id) are each refused"
+
 [suite.m24-selftests]
 cmd = ["sh", "-c", "set -e; for s in harvest-audit-rows fleet-sidecar g1-client-matrix g5-real-pair g6-real-pair assemble-m24-record validate-m24-evidence; do node tools/gortyn-m24/$s.mjs --self-test; done; bash tools/gortyn-m24/loopback-sshd-linux.sh --self-test; bash tools/gortyn-m24/loopback-sshd-macos.sh --self-test"]
 parser = "generic"
@@ -235,8 +249,9 @@ description = "workspace tests followed by a package mutation sweep"
 [gate.evidence]
 # m24-evidence joined at PR-4b, in the same change that landed the record it
 # checks (it was held out while the record did not exist, so a known red
-# could not hide a genuine m23 regression).
-suites = ["m23-evidence", "m24-evidence"]
+# could not hide a genuine m23 regression); m31-evidence joined the same way
+# at the gortyn/3.1 G2 record.
+suites = ["m23-evidence", "m24-evidence", "m31-evidence"]
 description = "every committed gortyn evidence record still agrees with its own transcripts; no Rust build, so it runs in seconds"
 
 [gate.integrity-ssh-agent-broker]
