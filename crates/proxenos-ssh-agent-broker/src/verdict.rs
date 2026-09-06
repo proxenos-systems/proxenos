@@ -57,10 +57,11 @@ pub struct SignContext {
     /// The signing key's `SHA256:` fingerprint — what the grant covers, and
     /// the first field the daemon's door takes.
     pub key_fp: Fingerprint,
-    /// Whether a grant covered [`Self::key_fp`]. Set by the driver's coverage
-    /// pre-check; `true` until then, so a context built for a covered key
-    /// needs no correction. Recorded, never a substitute for the plane's
-    /// verdict.
+    /// Whether a grant covered [`Self::key_fp`]. `false` from
+    /// [`Self::from_tbs`]; the driver sets it from its coverage read before
+    /// any refusal can carry the context, so a destination-refusal row never
+    /// says "covered" of a key no grant names. Recorded, never a substitute
+    /// for the plane's verdict.
     pub key_covered: bool,
     /// Userauth or SSHSIG.
     pub kind: SignKindTag,
@@ -85,7 +86,11 @@ pub struct SignContext {
     /// "the client bound", "its bind was refused because X" and "it never
     /// bound" apart.
     pub bind_attempt: Option<BindOutcome>,
-    /// Whether the connection was tainted when this request arrived.
+    /// Whether the connection was tainted when this request arrived. Always
+    /// `false` in a context the driver built: [`crate::connection::Connection`]
+    /// answers a tainted connection before any request is parsed (the row's
+    /// reason is `tainted`, with no context). Set only through the direct
+    /// [`crate::session_bind::ConnectionState::resolve_destination`] API.
     pub tainted: bool,
 }
 
@@ -122,7 +127,7 @@ impl SignContext {
         };
         Self {
             key_fp,
-            key_covered: true,
+            key_covered: false,
             kind,
             method,
             user,

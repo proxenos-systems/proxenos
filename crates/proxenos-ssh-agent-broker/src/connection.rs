@@ -17,10 +17,19 @@
 //! any client that is not (the `compile_fail` fence below).
 //!
 //! Every step also carries a [`Record`]: the request byte, the [`Outcome`],
-//! and — once the request has been split far enough to know them — the signing
-//! key's fingerprint, the parsed [`SignContext`] (present on refusals too, as
-//! the PRD's audit section asks), and the identities counts. The daemon writes
-//! its `agent.*` rows from the record; this crate stores nothing.
+//! the posture the request was judged under, and — once the request has been
+//! split far enough to know them — the signing key's fingerprint, the parsed
+//! [`SignContext`] (present on refusals too, as the PRD's audit section asks),
+//! and the identities counts. The daemon writes its `agent.*` rows from the
+//! record; this crate stores nothing.
+//!
+//! An effect is resolved exactly once. A pending dropped unresolved has
+//! consumed its frame: the sandbox is owed a reply that can no longer land in
+//! request order and the daemon a record that was never built, so the
+//! connection poisons itself — every later [`Connection::next`] (and
+//! [`Connection::finish`]) answers [`FrameError::EffectAbandoned`], and the
+//! daemon closes the socket. The `?` on an upstream write or read inside the
+//! daemon's per-connection task is the path that gets here.
 //!
 //! Driver order, every frame (`docs/prds/gortyn/phase-3-ssh-agent-brokering.md`
 //! decision 2): a tainted connection answers `SSH_AGENT_FAILURE` to everything
@@ -81,8 +90,12 @@ pub struct Record {
     pub context: Option<SignContext>,
     /// The identities partition, on a served REQUEST_IDENTITIES.
     pub identities: Option<IdentitiesCounts>,
-    /// Whether the connection's posture was advisory (`audit`) — the coverage
-    /// decisions record rather than enforce under it.
+    /// Whether the posture this request was judged under was advisory
+    /// (`audit`) — the coverage decisions record rather than enforce under it.
+    /// Stamped on EVERY record from the `Coverage` handed to
+    /// [`Connection::next`] (an identities answer takes the posture handed to
+    /// [`IdentitiesPending::answer`]), so one connection's rows agree about
+    /// the daemon's posture whatever each request was refused for.
     pub advisory: bool,
 }
 
@@ -151,6 +164,8 @@ impl UpstreamFailure {
 pub struct Connection {
     decoder: FrameDecoder,
     state: ConnectionState,
+    /// A pending was dropped unresolved; see the module doc.
+    abandoned: bool,
 }
 
 impl Connection {
@@ -166,8 +181,15 @@ impl Connection {
     }
 
     /// The sandbox closed: a partial frame left behind is
-    /// [`FrameError::Truncated`], a clean boundary is `Ok`.
+    /// [`FrameError::Truncated`], a clean boundary is `Ok`. Drain first —
+    /// call it once [`Self::next`] has answered `Ok(None)`: the judgement is
+    /// of the front of the buffer, so a complete frame not yet drained hides
+    /// a partial one behind it (the decoder's contract, restated here because
+    /// the daemon calls this on EOF).
     pub fn finish(&mut self) -> Result<(), FrameError> {
+        if self.abandoned {
+            return Err(FrameError::EffectAbandoned);
+        }
         self.decoder.finish()
     }
 
@@ -200,10 +222,19 @@ impl Connection {
     /// assert!(conn.next(&coverage).unwrap().is_none());
     /// ```
     pub fn next(&mut self, coverage: &Coverage<'_>) -> Result<Option<Step<'_>>, FrameError> {
+        if self.abandoned {
+            return Err(FrameError::EffectAbandoned);
+        }
         let Some(frame) = self.decoder.next_frame()? else {
             return Ok(None);
         };
-        Ok(Some(self.dispatch(frame, coverage)))
+        let mut step = self.dispatch(frame, coverage);
+        // The posture rides on every record, not only the coverage decisions,
+        // so one connection's rows never disagree about it.
+        if let Step::Reply { record, .. } = &mut step {
+            record.advisory = coverage.advisory;
+        }
+        Ok(Some(step))
     }
 
     fn dispatch<'c>(&'c mut self, frame: Frame, coverage: &Coverage<'_>) -> Step<'c> {
@@ -228,7 +259,7 @@ impl Connection {
             },
             Disposition::Extension => self.dispatch_extension(frame),
             Disposition::RequestIdentities => Step::Identities(IdentitiesPending {
-                conn: self,
+                conn: Some(self),
                 advisory: coverage.advisory,
             }),
             Disposition::SignRequest => self.dispatch_sign(frame, coverage),
@@ -285,6 +316,9 @@ impl Connection {
             }
         };
         let key_fp = Fingerprint::of_blob(request.key_blob);
+        // Read once, before any refusal can carry a context: a destination
+        // refusal's row must not say "covered" of a key no grant names.
+        let covered = coverage.covers(&key_fp);
         // 2. Parse the to-be-signed grammar. From here the key is known, so a
         // refusal row carries the fingerprint.
         let tbs = match parse_tbs(&request) {
@@ -304,6 +338,7 @@ impl Connection {
             self.state.tainted(),
             self.state.bind_attempt(),
         );
+        context.key_covered = covered;
         // 3. Resolve the destination against the connection.
         let dest = match self.state.resolve_destination(&tbs) {
             Ok(d) => d,
@@ -325,25 +360,43 @@ impl Connection {
         // sandbox was never shown — and recorded but still offered under
         // advisory, so `audit` posture never refuses here (the daemon's
         // verdict door collapses the same way).
-        let covered = coverage.covers(&key_fp);
-        context.key_covered = covered;
         if !covered && !coverage.advisory {
             let mut record = Record::refused(kind, "key_not_covered", None);
             record.key_fp = Some(key_fp);
             record.context = Some(context);
-            record.advisory = false;
             return Step::Reply {
                 frame: failure(),
                 record,
             };
         }
         Step::Sign(SignPending {
-            conn: self,
+            conn: Some(self),
             frame,
-            key_fp,
-            context,
-            advisory: coverage.advisory,
+            record: Some(SignRecord {
+                key_fp,
+                context,
+                advisory: coverage.advisory,
+            }),
         })
+    }
+}
+
+/// What a sign row carries once the request is admitted: taken out of the
+/// pending by exactly one terminal, which is what lets `Drop` tell a resolved
+/// pending from an abandoned one.
+#[derive(Debug)]
+struct SignRecord {
+    key_fp: Fingerprint,
+    context: SignContext,
+    advisory: bool,
+}
+
+impl SignRecord {
+    fn into_record(self, mut record: Record) -> Record {
+        record.key_fp = Some(self.key_fp);
+        record.context = Some(self.context);
+        record.advisory = self.advisory;
+        record
     }
 }
 
@@ -363,15 +416,22 @@ pub enum Step<'c> {
     Sign(SignPending<'c>),
 }
 
-/// A REQUEST_IDENTITIES awaiting the upstream's answer.
+/// A REQUEST_IDENTITIES awaiting the upstream's answer. Resolve it exactly
+/// once; dropped unresolved, it poisons the connection (the module doc).
 #[derive(Debug)]
 pub struct IdentitiesPending<'c> {
-    #[allow(
-        dead_code,
-        reason = "the &mut borrow is the one-outstanding-effect guard, not read"
-    )]
-    conn: &'c mut Connection,
+    /// The one-outstanding-effect guard; taken by the terminal that resolves
+    /// the pending, so a drop that still holds it is an abandonment.
+    conn: Option<&'c mut Connection>,
     advisory: bool,
+}
+
+impl Drop for IdentitiesPending<'_> {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            conn.abandoned = true;
+        }
+    }
 }
 
 impl IdentitiesPending<'_> {
@@ -379,7 +439,8 @@ impl IdentitiesPending<'_> {
     /// after the await) and hand the sandbox the covered keys with their
     /// fingerprints for comments. A reply that is not an IDENTITIES_ANSWER, or
     /// one that does not parse, is an upstream failure.
-    pub fn answer(self, reply_frame: &Frame, coverage: &Coverage<'_>) -> (Vec<u8>, Record) {
+    pub fn answer(mut self, reply_frame: &Frame, coverage: &Coverage<'_>) -> (Vec<u8>, Record) {
+        self.conn.take();
         if reply_frame.kind() != reply::IDENTITIES_ANSWER {
             return self.failed(UpstreamFailure::NotIdentitiesAnswer);
         }
@@ -399,14 +460,16 @@ impl IdentitiesPending<'_> {
     }
 
     /// The daemon could not reach the operator's agent.
-    pub fn unavailable(self) -> (Vec<u8>, Record) {
+    pub fn unavailable(mut self) -> (Vec<u8>, Record) {
+        self.conn.take();
         let mut record = Record::refused(kind::REQUEST_IDENTITIES, "upstream_unavailable", None);
         record.advisory = self.advisory;
         (failure(), record)
     }
 
     /// The daemon reached the agent but its reply was unusable.
-    pub fn failed(self, failure_kind: UpstreamFailure) -> (Vec<u8>, Record) {
+    pub fn failed(mut self, failure_kind: UpstreamFailure) -> (Vec<u8>, Record) {
+        self.conn.take();
         let mut record = Record::refused(
             kind::REQUEST_IDENTITIES,
             "upstream_failed",
@@ -418,26 +481,45 @@ impl IdentitiesPending<'_> {
 }
 
 /// A SIGN_REQUEST admitted to the coverage pre-check, awaiting the grant
-/// plane's verdict.
+/// plane's verdict. Resolve it exactly once — [`Self::allow`] or
+/// [`Self::deny`]; dropped unresolved, it poisons the connection (the module
+/// doc).
 #[derive(Debug)]
 pub struct SignPending<'c> {
-    conn: &'c mut Connection,
+    /// The one-outstanding-effect guard; taken by the terminal that resolves
+    /// the pending (or handed on to the [`Forward`]).
+    conn: Option<&'c mut Connection>,
     frame: Frame,
-    key_fp: Fingerprint,
-    context: SignContext,
-    advisory: bool,
+    /// Whole until a terminal takes it.
+    record: Option<SignRecord>,
+}
+
+impl Drop for SignPending<'_> {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            conn.abandoned = true;
+        }
+    }
 }
 
 impl<'c> SignPending<'c> {
     /// The parsed context — the daemon reads `context().key_fp` and
     /// `context().sign_kind()` to build the grant operation.
     pub fn context(&self) -> &SignContext {
-        &self.context
+        &self.record.as_ref().expect("whole until resolved").context
+    }
+
+    fn take(&mut self) -> (&'c mut Connection, SignRecord) {
+        let conn = self.conn.take().expect("resolved once");
+        let record = self.record.take().expect("resolved once");
+        (conn, record)
     }
 
     /// The grant plane authorized the signature: forward the original request
-    /// upstream byte-identically.
-    pub fn allow(self) -> Forward<'c> {
+    /// upstream byte-identically. The effect stays outstanding until the
+    /// [`Forward`] is resolved.
+    pub fn allow(mut self) -> Forward<'c> {
+        let (conn, record) = self.take();
         let upstream_frame = Zeroizing::new(
             encode_frame(kind::SIGN_REQUEST, self.frame.payload())
                 .expect("the request framed once, so it frames again"),
@@ -445,10 +527,8 @@ impl<'c> SignPending<'c> {
         Forward {
             upstream_frame,
             pending: RelayPending {
-                conn: self.conn,
-                key_fp: self.key_fp,
-                context: self.context,
-                advisory: self.advisory,
+                conn: Some(conn),
+                record: Some(record),
             },
         }
     }
@@ -456,12 +536,10 @@ impl<'c> SignPending<'c> {
     /// The grant plane refused: the sandbox gets `SSH_AGENT_FAILURE` and the
     /// row carries the plane's reason and the parsed context. The upstream is
     /// never contacted.
-    pub fn deny(self, reason: DenyReason) -> (Vec<u8>, Record) {
-        let mut record = Record::refused(kind::SIGN_REQUEST, reason.as_str(), None);
-        record.key_fp = Some(self.key_fp);
-        record.context = Some(self.context);
-        record.advisory = self.advisory;
-        (failure(), record)
+    pub fn deny(mut self, reason: DenyReason) -> (Vec<u8>, Record) {
+        let (_, record) = self.take();
+        let row = Record::refused(kind::SIGN_REQUEST, reason.as_str(), None);
+        (failure(), record.into_record(row))
     }
 }
 
@@ -485,11 +563,8 @@ impl Forward<'_> {
             reply::SIGN_RESPONSE => {
                 let out = encode_frame(reply::SIGN_RESPONSE, reply_frame.payload())
                     .expect("a reply that framed re-frames");
-                let mut record = Record::served(kind::SIGN_REQUEST);
-                record.key_fp = Some(self.pending.key_fp);
-                record.context = Some(self.pending.context);
-                record.advisory = self.pending.advisory;
-                (out, record)
+                let record = self.pending.take();
+                (out, record.into_record(Record::served(kind::SIGN_REQUEST)))
             }
             reply::FAILURE | reply::EXTENSION_FAILURE => {
                 self.pending.failed(UpstreamFailure::UpstreamRefused)
@@ -500,11 +575,9 @@ impl Forward<'_> {
 
     /// The daemon could not reach the operator's agent.
     pub fn unavailable(self) -> (Vec<u8>, Record) {
-        let mut record = Record::refused(kind::SIGN_REQUEST, "upstream_unavailable", None);
-        record.key_fp = Some(self.pending.key_fp);
-        record.context = Some(self.pending.context);
-        record.advisory = self.pending.advisory;
-        (failure(), record)
+        let record = self.pending.take();
+        let row = Record::refused(kind::SIGN_REQUEST, "upstream_unavailable", None);
+        (failure(), record.into_record(row))
     }
 
     /// The daemon reached the agent but its reply was unusable.
@@ -514,30 +587,36 @@ impl Forward<'_> {
 }
 
 /// The record-carrying half of a [`Forward`], kept after the upstream frame is
-/// handed out.
+/// handed out. Dropped unresolved, it poisons the connection like the
+/// pendings it continues.
 #[derive(Debug)]
 struct RelayPending<'c> {
-    #[allow(
-        dead_code,
-        reason = "the borrow is the one-outstanding-effect guard, not read"
-    )]
-    conn: &'c mut Connection,
-    key_fp: Fingerprint,
-    context: SignContext,
-    advisory: bool,
+    conn: Option<&'c mut Connection>,
+    record: Option<SignRecord>,
+}
+
+impl Drop for RelayPending<'_> {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            conn.abandoned = true;
+        }
+    }
 }
 
 impl RelayPending<'_> {
+    fn take(mut self) -> SignRecord {
+        self.conn.take();
+        self.record.take().expect("resolved once")
+    }
+
     fn failed(self, failure_kind: UpstreamFailure) -> (Vec<u8>, Record) {
-        let mut record = Record::refused(
+        let record = self.take();
+        let row = Record::refused(
             kind::SIGN_REQUEST,
             "upstream_failed",
             Some(failure_kind.as_str()),
         );
-        record.key_fp = Some(self.key_fp);
-        record.context = Some(self.context);
-        record.advisory = self.advisory;
-        (failure(), record)
+        (failure(), record.into_record(row))
     }
 }
 

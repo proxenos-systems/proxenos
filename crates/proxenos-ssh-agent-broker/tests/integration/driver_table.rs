@@ -557,6 +557,197 @@ fn a_destination_disagreement_carries_the_parsed_context() {
     assert!(rig.fake().seen().is_empty());
 }
 
+/// A verified bind to `a` followed by a hostbound sign to `b` on `a`'s
+/// session — the destination-disagreement stream, for `key`.
+fn disagreement_stream(a: &TestKey, b: &TestKey, key: &[u8]) -> Vec<u8> {
+    use proxenos_ssh_agent_broker::generators::encode_session_bind;
+    let sid = vec![0x22; 32];
+    let bind = encode_session_bind(&a.public_blob(), &sid, &a.sign(&sid), 0).bytes;
+    let data = UserauthSpec {
+        session_id: sid,
+        user: "git".to_owned(),
+        hostbound: true,
+    }
+    .encode(key, "ssh-ed25519", &b.public_blob())
+    .bytes;
+    let mut stream = encode_frame(kind::EXTENSION, &bind).unwrap();
+    stream.extend(
+        encode_frame(
+            kind::SIGN_REQUEST,
+            &encode_sign_request(key, &data, 0).bytes,
+        )
+        .unwrap(),
+    );
+    stream
+}
+
+#[test]
+fn a_destination_refusal_records_whether_a_grant_covered_the_key() {
+    // The coverage bit is read before step 3, so a destination refusal's row
+    // never says "covered" of a key no grant names — and says so of one that
+    // is.
+    let a = TestKey::generate(KeyAlgorithm::Ed25519);
+    let b = TestKey::generate(KeyAlgorithm::Ed25519);
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let stream = disagreement_stream(&a, &b, &key);
+    for (covered, want) in [(vec![], false), (vec![Fingerprint::of_blob(&key)], true)] {
+        let mut rig = Rig::new(FakeUpstream::new(vec![user.clone()]), covered);
+        let r = rig.drive(&stream);
+        assert_eq!(reason(&r[1]), Some("destination_disagreement"));
+        let ctx = r[1]
+            .context
+            .as_ref()
+            .expect("context on a destination refusal");
+        assert_eq!(ctx.key_covered, want, "covered = {want}");
+        assert!(rig.fake().seen().is_empty());
+    }
+}
+
+#[test]
+fn every_record_on_a_connection_carries_its_posture() {
+    use proxenos_ssh_agent_broker::generators::encode_session_bind;
+    use proxenos_ssh_agent_broker::wire::Writer;
+    // One stream, every kind of row: a served bind, a query, an identities
+    // answer, a sign the script denies, a malformed sign, an unknown type, a
+    // forbidden type, and (last) a forwarding bind then a tainted request.
+    let server = TestKey::generate(KeyAlgorithm::Ed25519);
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let sid = vec![0x11; 32];
+    let mut stream = encode_frame(
+        kind::EXTENSION,
+        &encode_session_bind(&server.public_blob(), &sid, &server.sign(&sid), 0).bytes,
+    )
+    .unwrap();
+    let mut q = Writer::new();
+    q.put_string(b"query");
+    stream.extend(encode_frame(kind::EXTENSION, &q.into_bytes()).unwrap());
+    stream.extend(request_identities());
+    stream.extend(sign_frame(&key, &sid));
+    stream.extend(encode_frame(kind::SIGN_REQUEST, &[0, 0, 0, 1]).unwrap());
+    stream.extend(encode_frame(200, &[]).unwrap());
+    stream.extend(encode_frame(kind::ADD_IDENTITY, &[0u8; 4]).unwrap());
+    let fwd = encode_session_bind(&server.public_blob(), &sid, &server.sign(&sid), 1).bytes;
+    stream.extend(encode_frame(kind::EXTENSION, &fwd).unwrap());
+    stream.extend(request_identities());
+    for advisory in [false, true] {
+        let mut rig = Rig::new(
+            FakeUpstream::new(vec![user.clone()]),
+            vec![Fingerprint::of_blob(&key)],
+        )
+        .with_script([ScriptedVerdict::Deny(DenyReason::NoMatchingGrant)]);
+        if advisory {
+            rig = rig.advisory();
+        }
+        let r = rig.drive(&stream);
+        assert_eq!(r.len(), 9);
+        let reasons: Vec<_> = r.iter().map(reason).collect();
+        assert_eq!(
+            reasons,
+            [
+                None,
+                None,
+                None,
+                Some("no_matching_grant"),
+                Some("malformed"),
+                Some("unknown_type"),
+                Some("forbidden_type"),
+                Some("bind_forwarding"),
+                Some("tainted"),
+            ]
+        );
+        for rec in &r {
+            assert_eq!(
+                rec.advisory, advisory,
+                "posture {advisory} on request {} ({:?})",
+                rec.request, rec.outcome
+            );
+        }
+    }
+}
+
+#[test]
+fn an_abandoned_effect_poisons_the_connection_and_a_resolved_one_does_not() {
+    use proxenos_ssh_agent_broker::framing::FrameError;
+    use proxenos_ssh_agent_broker::identities::Coverage;
+    use proxenos_ssh_agent_broker::wire::Writer;
+    let user = TestKey::generate(KeyAlgorithm::Ed25519);
+    let key = user.public_blob();
+    let covered = vec![Fingerprint::of_blob(&key)];
+    let cov = Coverage {
+        keys: &covered,
+        advisory: false,
+    };
+    let mut q = Writer::new();
+    q.put_string(b"query");
+    let query = encode_frame(kind::EXTENSION, &q.into_bytes()).unwrap();
+    let sign = sign_frame(&key, &[0x11; 32]);
+    // Each pending, dropped: the next call and the close both refuse.
+    let mut sign_then_query = sign.clone();
+    sign_then_query.extend(&query);
+    let mut ident_then_query = request_identities();
+    ident_then_query.extend(&query);
+    type DropStep = for<'a> fn(Step<'a>);
+    type ResolveStep = for<'a> fn(Step<'a>) -> Record;
+    let abandon: [(&str, &[u8], DropStep); 3] = [
+        ("a SignPending", &sign_then_query, |s| match s {
+            Step::Sign(p) => drop(p),
+            other => panic!("{other:?}"),
+        }),
+        ("a Forward", &sign_then_query, |s| match s {
+            Step::Sign(p) => drop(p.allow()),
+            other => panic!("{other:?}"),
+        }),
+        ("an IdentitiesPending", &ident_then_query, |s| match s {
+            Step::Identities(p) => drop(p),
+            other => panic!("{other:?}"),
+        }),
+    ];
+    for (what, stream, drop_it) in abandon {
+        let mut conn = Connection::new();
+        conn.push(stream).unwrap();
+        drop_it(conn.next(&cov).unwrap().expect("the effect"));
+        assert_eq!(
+            conn.next(&cov).map(|s| s.is_some()),
+            Err(FrameError::EffectAbandoned),
+            "{what} dropped"
+        );
+        assert_eq!(
+            conn.finish(),
+            Err(FrameError::EffectAbandoned),
+            "{what} dropped"
+        );
+    }
+    // Resolved — by deny, by an unavailable upstream after allow, by an
+    // unavailable upstream for identities — the pipelined query is served.
+    let resolve: [(&str, &[u8], ResolveStep); 3] = [
+        ("deny", &sign_then_query, |s| match s {
+            Step::Sign(p) => p.deny(DenyReason::NoMatchingGrant).1,
+            other => panic!("{other:?}"),
+        }),
+        ("allow then unavailable", &sign_then_query, |s| match s {
+            Step::Sign(p) => p.allow().unavailable().1,
+            other => panic!("{other:?}"),
+        }),
+        ("identities unavailable", &ident_then_query, |s| match s {
+            Step::Identities(p) => p.unavailable().1,
+            other => panic!("{other:?}"),
+        }),
+    ];
+    for (what, stream, resolve_it) in resolve {
+        let mut conn = Connection::new();
+        conn.push(stream).unwrap();
+        let record = resolve_it(conn.next(&cov).unwrap().expect("the effect"));
+        assert!(reason(&record).is_some(), "{what}");
+        match conn.next(&cov).unwrap().expect("the query") {
+            Step::Reply { record, .. } => assert_eq!(record.outcome, Outcome::Served, "{what}"),
+            other => panic!("{what}: {other:?}"),
+        }
+        assert_eq!(conn.finish(), Ok(()), "{what}");
+    }
+}
+
 // A trivially-true use of UpstreamFailure so the import is exercised in a row
 // (the vocabulary test already pins its strings).
 #[test]
@@ -588,17 +779,23 @@ fn debug_of_a_connection_and_its_steps_never_prints_the_buffer() {
         keys: &[],
         advisory: false,
     };
-    let step = conn.next(&coverage).unwrap().expect("the identities step");
-    let shown = format!("{step:?}");
-    assert!(shown.starts_with("Identities("), "{shown}");
-    assert!(!shown.contains(MARKER_DEC), "{shown}");
-    assert!(!shown.contains("PRIVATE"), "{shown}");
-    assert!(shown.contains("buffered: 20"), "{shown}"); // the partial frame's 20 bytes
-    let Step::Identities(pending) = step else {
-        unreachable!()
-    };
-    assert!(!format!("{pending:?}").contains(MARKER_DEC));
-    drop(pending.unavailable());
+    // (A block: the step's borrow — and its conditional drop, since a pending
+    // has a destructor — ends here, before the connection is formatted.)
+    {
+        let step = conn.next(&coverage).unwrap().expect("the identities step");
+        let shown = format!("{step:?}");
+        assert!(shown.starts_with("Identities("), "{shown}");
+        assert!(!shown.contains(MARKER_DEC), "{shown}");
+        assert!(!shown.contains("PRIVATE"), "{shown}");
+        assert!(shown.contains("buffered: 20"), "{shown}"); // the partial frame's 20 bytes
+        match step {
+            Step::Identities(pending) => {
+                assert!(!format!("{pending:?}").contains(MARKER_DEC));
+                drop(pending.unavailable());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
     let shown = format!("{conn:?}");
     assert!(!shown.contains(MARKER_DEC), "{shown}");
     assert!(

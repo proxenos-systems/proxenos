@@ -40,8 +40,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::MAX_FRAME_LEN;
 
-/// Why the decoder refused. The first two are judged from a header alone and
-/// kill the connection; the third is only reported when the peer closes.
+/// Why the decoder refused — or, for the last variant, why the connection
+/// that owns it will not go on. The first two are judged from a header alone
+/// and kill the connection; the third is only reported when the peer closes;
+/// the fourth is never the decoder's, only [`crate::connection::Connection`]'s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {
     /// A header announced `length = 0`, which leaves no room for a type byte.
@@ -62,6 +64,12 @@ pub enum FrameError {
         /// was incomplete.
         need: usize,
     },
+    /// An effect the connection yielded was dropped unresolved: the frame it
+    /// stood for is consumed, the sandbox is owed a reply that can no longer
+    /// land in request order, and the daemon a record that was never built.
+    /// The connection is closing; nothing more is served on it.
+    #[error("an in-flight effect was dropped unresolved; the connection is closing")]
+    EffectAbandoned,
 }
 
 /// Why [`encode_frame`] refused.
