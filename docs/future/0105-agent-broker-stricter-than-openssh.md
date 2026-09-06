@@ -35,9 +35,10 @@
 > OpenSSH's `ssh-agent.c` (`V_10_3_P1`) does not make: (7) bytes after a
 > `SIGN_REQUEST`'s `flags` word are refused (`process_sign_request2` never
 > checks what remains); (8) the to-be-signed session id is capped at 128
-> bytes, which OpenSSH applies to the BIND id only — a difference in the
-> reason's name alone, since an over-cap id can match no bind and refuses
-> as a destination mismatch anyway; (9) the userauth `user` must be
+> bytes, which OpenSSH applies to the BIND id only — on a bound connection
+> an over-cap id also fails destination resolution, but on an unbound
+> connection this cap independently refuses it, including when a hostbound
+> blob alone proves the destination; (9) the userauth `user` must be
 > non-empty UTF-8 with no NUL (`sshbuf_get_cstring` tolerates a terminal
 > NUL and any bytes); (10) the blob's `pkalg` must equal the requested
 > key's algorithm name byte for byte — OpenSSH compares key TYPES, so there
@@ -68,7 +69,7 @@
 | 5 | `query` has no body | ignore trailing bytes | OpenSSH-identical; a client sending them is not OpenSSH |
 | 6 | SSHSIG refused on a bound connection | resolve to "no destination" | identical to OpenSSH for unconstrained keys; loses one defense-in-depth arm no flow exercises |
 | 7 | `SIGN_REQUEST` parsed to its last byte | ignore bytes after `flags` | a request the operator's key signs carries bytes nothing parsed; nothing legitimate produces them |
-| 8 | to-be-signed session id ≤ 128 | check emptiness only, as OpenSSH | none in outcome — the request refuses as a destination mismatch instead; the audit reason gets vaguer |
+| 8 | to-be-signed session id ≤ 128 | check emptiness only, as OpenSSH | over-cap requests on unbound connections reach the grant check, with a hostbound destination or no destination; bound connections still refuse a session-id mismatch |
 | 9 | `user` non-empty UTF-8, no NUL | accept OpenSSH's cstring | an empty or NUL-terminated user reaches the grant match and the audit row; `any_user` admits it blind |
 | 10 | `pkalg` byte-equal to the key's name | compare key types, as OpenSSH | an ECDSA key signs a blob naming another curve — a signature the server would refuse, over bytes the sandbox chose |
 | 11 | session-bind parsed to its last byte | ignore bytes after `is_forwarding` | a bind the broker verified carries bytes it never read; OpenSSH-identical; a client sending them is not OpenSSH |

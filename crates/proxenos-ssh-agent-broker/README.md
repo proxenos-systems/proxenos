@@ -86,8 +86,10 @@ only production, consumer; the crate performs no I/O and holds no key.
   the requested key's algorithm name byte for byte — OpenSSH compares key
   TYPES, so there an ECDSA key signs a blob naming another curve. The
   to-be-signed session id is capped at 128 bytes, which OpenSSH applies to
-  the BIND session id only: a difference in the reason's name, never the
-  outcome, since an over-cap id can match no bind. Certificates are refused typed wherever a key blob appears (the requested
+  the BIND session id only. On a bound connection an over-cap id also fails
+  destination resolution; on an unbound connection this cap independently
+  refuses it, including when a hostbound blob alone proves the destination.
+  Certificates are refused typed wherever a key blob appears (the requested
   key, the blob's public key, a host key): OpenSSH fingerprints a certificate
   as the key it certifies, so a raw-blob hash would silently match no grant;
   the certified key is the growth path.
@@ -180,4 +182,3 @@ the three seed corpora (plus stable rustfmt and nightly clippy on the fuzz
 package) behind the lane's own change filter, and
 `.github/workflows/fuzz-explore.yml` explores each target for 600 s weekly
 and on dispatch, uploading `fuzz/artifacts/` when a run finds something.
-

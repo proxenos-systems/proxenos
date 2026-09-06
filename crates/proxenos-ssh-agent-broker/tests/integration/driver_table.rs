@@ -1039,6 +1039,80 @@ fn every_identities_answer_failure_records_the_posture_passed_at_answer() {
 }
 
 #[test]
+fn the_session_id_cap_also_refuses_unbound_and_hostbound_only_requests() {
+    use proxenos_ssh_agent_broker::identities::Coverage;
+    use proxenos_ssh_agent_broker::message::failure;
+    use proxenos_ssh_agent_broker::wire::Writer;
+
+    let key = TestKey::from_seed(KeyAlgorithm::Ed25519, [0x32; 32]).public_blob();
+    let server = TestKey::from_seed(KeyAlgorithm::Ed25519, [0x33; 32]).public_blob();
+    let fp = Fingerprint::of_blob(&key);
+    let coverage = Coverage {
+        keys: std::slice::from_ref(&fp),
+        advisory: false,
+    };
+    for hostbound in [false, true] {
+        for len in [128, 129] {
+            // Write the raw grammar: UserauthSpec intentionally clamps SIDs.
+            let mut data = Writer::new();
+            data.put_string(&vec![0x11; len]);
+            data.put_u8(50);
+            data.put_string(b"git");
+            data.put_string(b"ssh-connection");
+            data.put_string(if hostbound {
+                b"publickey-hostbound-v00@openssh.com"
+            } else {
+                b"publickey"
+            });
+            data.put_u8(1);
+            data.put_string(b"ssh-ed25519");
+            data.put_string(&key);
+            if hostbound {
+                data.put_string(&server);
+            }
+            let bytes = encode_frame(
+                kind::SIGN_REQUEST,
+                &encode_sign_request(&key, &data.into_bytes(), 0).bytes,
+            )
+            .unwrap();
+            let mut conn = Connection::new(); // no session-bind in either case
+            conn.push(&bytes).unwrap();
+            match conn.next(&coverage).unwrap().unwrap() {
+                Step::Sign(p) if len == 128 => {
+                    let ctx = p.context();
+                    assert_eq!(
+                        ctx.dest_hostkey_fp,
+                        hostbound.then(|| Fingerprint::of_blob(&server))
+                    );
+                    assert_eq!(
+                        ctx.bound_by,
+                        Some(if hostbound {
+                            BoundBy::Hostbound
+                        } else {
+                            BoundBy::None
+                        })
+                    );
+                    p.deny(DenyReason::NoMatchingGrant);
+                }
+                Step::Reply { frame, record } if len == 129 => {
+                    assert_eq!(frame, failure());
+                    assert_eq!(
+                        record.outcome,
+                        Outcome::Refused {
+                            reason: "malformed",
+                            detail: Some("session_id_too_long")
+                        }
+                    );
+                    assert_eq!(record.key_fp, Some(fp.clone()));
+                }
+                other => panic!("SID {len}, hostbound={hostbound}: {other:?}"),
+            }
+            conn.finish().unwrap();
+        }
+    }
+}
+
+#[test]
 fn an_allowed_sign_forwards_the_clients_frame_byte_identically() {
     use proxenos_ssh_agent_broker::generators::UserKeyBlob;
     use proxenos_ssh_agent_broker::identities::Coverage;

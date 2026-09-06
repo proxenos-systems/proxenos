@@ -55,10 +55,11 @@ use crate::wire::{Reader, WireError};
 /// The longest session id accepted — the value of OpenSSH's
 /// `AGENT_MAX_SID_LEN`, which OpenSSH applies to the session-BIND id only
 /// (`parse_userauth_request` checks the to-be-signed id for emptiness
-/// alone). Capping the to-be-signed id too is stricter in the reason's name,
-/// never the outcome: the two ids must be equal for a bind to prove the
-/// destination, so an over-cap id could match no bind and would refuse
-/// anyway (`docs/future/0105`).
+/// alone). On a bound connection an over-cap id could match no bind and
+/// would also fail destination resolution. On an unbound connection this
+/// cap independently prevents the request reaching the grant check, whether
+/// the hostbound blob alone proves a destination or the request has none
+/// (`docs/future/0105`).
 pub const MAX_SESSION_ID_LEN: usize = 128;
 
 /// `SSH_MSG_USERAUTH_REQUEST`.
