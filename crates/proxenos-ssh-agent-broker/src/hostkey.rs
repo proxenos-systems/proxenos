@@ -21,6 +21,7 @@
 //! forged or replayed bind from a hash this build does not verify.
 
 use ed25519_dalek::ed25519::signature::Verifier;
+use ssh_key::public::EcdsaPublicKey;
 use ssh_key::{Algorithm, EcdsaCurve, HashAlg, PublicKey, Signature};
 
 use crate::fingerprint::Fingerprint;
@@ -78,10 +79,14 @@ pub enum HostKeyError {
     /// An algorithm this broker does not verify (FIDO, DSA, unknown).
     #[error("unsupported host key algorithm")]
     UnsupportedAlgorithm,
-    /// The algorithm is supported but the key bytes did not parse as one, or
-    /// did not re-encode to the same bytes (a non-canonical mpint, a wrong
-    /// point size). Refused so the fingerprint is always over a canonical
-    /// blob.
+    /// The algorithm is supported but the key bytes did not parse as one, did
+    /// not re-encode to the same bytes (a non-canonical mpint, a wrong point
+    /// size), or — for ECDSA — are not an uncompressed SEC1 point on the
+    /// curve. Refused so the fingerprint is always over a canonical blob:
+    /// OpenSSH's `get_ec` admits only `POINT_CONVERSION_UNCOMPRESSED` and
+    /// `sshkey_ec_validate_public` refuses an off-curve point, so a compressed
+    /// re-encoding of a real host key would verify here yet hash to a
+    /// fingerprint no `ssh-keygen -lf` prints and no grant names.
     #[error("host key bytes do not parse canonically")]
     InvalidKey,
     /// An Ed25519 key of small order — a point for which a signature can be
@@ -123,6 +128,22 @@ pub enum VerifyError {
     Invalid,
 }
 
+/// The SEC1 point check `ssh-key` defers to signature time, made at parse:
+/// the uncompressed tag with both coordinates present (`sec1` accepts the
+/// compressed tags too and stores whatever bytes it was given), and a point
+/// the curve arithmetic admits (the verifying-key constructor refuses one off
+/// the curve or at infinity).
+fn ec_point_is_uncompressed_and_on_curve(ec: &EcdsaPublicKey) -> bool {
+    const UNCOMPRESSED: u8 = 0x04;
+    let point = ec.as_sec1_bytes();
+    let (coordinate, on_curve) = match ec {
+        EcdsaPublicKey::NistP256(_) => (32, p256::ecdsa::VerifyingKey::try_from(ec).is_ok()),
+        EcdsaPublicKey::NistP384(_) => (48, p384::ecdsa::VerifyingKey::try_from(ec).is_ok()),
+        EcdsaPublicKey::NistP521(_) => (66, p521::ecdsa::VerifyingKey::try_from(ec).is_ok()),
+    };
+    point.len() == 1 + 2 * coordinate && point[0] == UNCOMPRESSED && on_curve
+}
+
 /// A parsed, canonical, supported host key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostKey {
@@ -148,6 +169,11 @@ impl HostKey {
         // unambiguous: the raw blob IS the canonical blob.
         let canonical = key.to_bytes().map_err(|_| HostKeyError::InvalidKey)?;
         if canonical != blob {
+            return Err(HostKeyError::InvalidKey);
+        }
+        if let Some(ec) = key.key_data().ecdsa()
+            && !ec_point_is_uncompressed_and_on_curve(ec)
+        {
             return Err(HostKeyError::InvalidKey);
         }
         if let Some(ed) = key.key_data().ed25519()

@@ -463,6 +463,67 @@ fn a_small_order_ed25519_host_key_is_weak_and_a_truncated_one_invalid() {
     );
 }
 
+/// A real ECDSA host key's blob split into its SEC1 point and everything
+/// before it, so a row can re-encode the point and put the blob back together.
+fn ec_blob_parts(alg: KeyAlgorithm) -> (Vec<u8>, Vec<u8>) {
+    let blob = TestKey::generate(alg).public_blob();
+    let name_len = 4 + u32::from_be_bytes(blob[..4].try_into().unwrap()) as usize;
+    let curve_len =
+        4 + u32::from_be_bytes(blob[name_len..name_len + 4].try_into().unwrap()) as usize;
+    let point_at = name_len + curve_len + 4;
+    (blob[..point_at - 4].to_vec(), blob[point_at..].to_vec())
+}
+
+#[test]
+fn ecdsa_host_key_points_are_validated_at_parse_for_every_curve() {
+    use proxenos_ssh_agent_broker::hostkey::HostKey;
+    let key = key_blob(b"ssh-ed25519");
+    for alg in [
+        KeyAlgorithm::EcdsaP256,
+        KeyAlgorithm::EcdsaP384,
+        KeyAlgorithm::EcdsaP521,
+    ] {
+        let (prefix, point) = ec_blob_parts(alg);
+        let coordinate = (point.len() - 1) / 2;
+        assert_eq!(point[0], 0x04, "{alg:?}: a generated key is uncompressed");
+        let rebuild = |p: &[u8]| {
+            let mut b = prefix.clone();
+            b.extend_from_slice(&string(p));
+            b
+        };
+        // The same point, compressed: what OpenSSH's `get_ec` refuses, and
+        // what would otherwise verify under a fingerprint no grant carries.
+        let mut compressed = vec![0x02 | (point[point.len() - 1] & 1)];
+        compressed.extend_from_slice(&point[1..=coordinate]);
+        // Off the curve: the y coordinate damaged.
+        let mut off = point.clone();
+        off[point.len() - 1] ^= 1;
+        // The right tag and length with no point behind them.
+        let zero = vec![0u8; point.len()];
+        for (what, bad) in [
+            ("compressed", compressed),
+            ("off-curve", off),
+            ("all-zero", zero),
+        ] {
+            let blob = rebuild(&bad);
+            assert_eq!(
+                HostKey::parse(&blob),
+                Err(HostKeyError::InvalidKey),
+                "{alg:?}: {what}"
+            );
+            // The same refusal through the hostbound to-be-signed path.
+            let data = Userauth::hostbound(&key, &blob).encode();
+            assert_eq!(
+                judge(&key, &data, 0),
+                Err(TbsError::HostKey(HostKeyError::InvalidKey)),
+                "{alg:?}: {what} via the hostbound blob"
+            );
+        }
+        // And the real key still parses.
+        assert!(HostKey::parse(&rebuild(&point)).is_ok(), "{alg:?}");
+    }
+}
+
 #[test]
 fn each_sshsig_rule_refuses_by_name() {
     let key = key_blob(b"ssh-ed25519");

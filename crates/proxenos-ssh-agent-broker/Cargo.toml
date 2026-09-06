@@ -25,6 +25,13 @@ sha2.workspace = true
 # the permissive equation admits a forgery for a small-order key.
 ssh-key.workspace = true
 ed25519-dalek.workspace = true
+# An ECDSA host key's point is validated at parse — on the curve, and the
+# uncompressed SEC1 encoding OpenSSH's `get_ec` alone admits — by building the
+# curve crate's verifying key, which ssh-key defers to signature time. Already
+# in the graph through ssh-key's curve features.
+p256.workspace = true
+p384.workspace = true
+p521.workspace = true
 thiserror.workspace = true
 # Inbound frame bodies zeroize on drop: a refused ADD_IDENTITY carries a
 # private key through the connection buffer, and the invariant that inbound

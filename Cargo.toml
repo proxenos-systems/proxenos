@@ -102,6 +102,14 @@ async-trait = "0.1"
 # provides `OsRng` for software-root key generation (the phone Secure Enclave
 # replaces it on iOS — H6, deferred).
 p256 = "0.13"
+# gortyn/3.1 (review C09): the ssh-agent broker validates an ECDSA host key's
+# point at parse — on the curve, uncompressed — through each curve crate's
+# `VerifyingKey`; all three are already in the graph via ssh-key's `p256` /
+# `p384` / `p521` features, so a direct edge compiles no new code — the
+# feature set is ssh-key's own (`ecdsa`, no `ecdh`), so no package joins the
+# lock.
+p384 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+p521 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 # byzantion/3.1 (the phase-3 PRD's named dep rider): Ed25519 for the signed
 # capability envelope in proxenos-mesh-cert — the crate is always-built and
