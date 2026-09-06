@@ -137,10 +137,11 @@ there. Check `panoptest list` names the suites you expect before trusting a run.
 does not repeat it — and its panoptest registrations:
 
 ```
-scripts/fuzz.sh preflight                       # nightly, cargo-fuzz, the committed fuzz/Cargo.lock
+scripts/fuzz.sh preflight                       # nightly, the PINNED cargo-fuzz, the committed fuzz/Cargo.lock
 scripts/fuzz.sh replay <target>                 # every committed seed once (-runs=0)
 scripts/fuzz.sh explore <target> <seconds>      # libFuzzer from the corpus
-panoptest check fuzz-replay                     # preflight + the three replays, one gate record
+scripts/fuzz-sh-table.sh                        # the script's own table, against a fake cargo
+panoptest check fuzz-replay                     # table + preflight + the three replays, one gate record
 panoptest run fuzz-explore --param target=tbs --param time=600
 ```
 
@@ -148,8 +149,10 @@ Rules that keep the evidence honest:
 
 - **An `INSTRUMENT:` line is not a red.** The script prints one
   `INSTRUMENT: <what> — <fix>` line and exits 3 when it cannot measure (the
-  nightly not installed, `cargo-fuzz` missing, the lock missing or stale, an
-  empty corpus, libFuzzer not reporting `seed corpus: files: N`). panoptest
+  nightly not installed, `cargo-fuzz` missing or not the pinned version, the
+  lock missing or stale, an empty corpus, libFuzzer not reporting
+  `seed corpus: files: N` on a run that exited 0 — a nonzero exit is judged
+  first and passed through as libFuzzer's own). panoptest
   0.4.2's generic parser records that as VIOLATED — never `instrument_error`
   (`docs/future/0108`) — so read the **member name** in the gate record:
   a VIOLATED `fuzz-preflight` is a missing instrument; a VIOLATED
@@ -167,8 +170,8 @@ Rules that keep the evidence honest:
   (`TestKey::from_seed`), so an artifact replays byte-for-byte.
 - **CI replays the seeds, never explores on a PR.** ci.yml's `fuzz` job runs
   the three replays (and rustfmt + nightly clippy on the fuzz package) only
-  when the crate, `scripts/fuzz.sh`, `panoptest.toml` or ci.yml itself
-  changed; `fuzz-explore.yml` explores weekly and on `workflow_dispatch`
+  when the crate, `scripts/fuzz.sh`, `scripts/fuzz-sh-table.sh`,
+  `panoptest.toml` or ci.yml itself changed; `fuzz-explore.yml` explores weekly and on `workflow_dispatch`
   (inputs: target, seconds), uploading `fuzz/artifacts/` on a finding.
 - **Regenerate the fuzz lock on a dep-graph change or the phase-close version
   bump** (`cargo +<nightly> generate-lockfile --manifest-path

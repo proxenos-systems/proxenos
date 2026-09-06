@@ -11,12 +11,15 @@
 //! recorded seeds with a twin case — so the expected set is a SUBSET of what
 //! is committed, and the "drives clean" rows run over everything committed.
 //!
-//! The `session_bind` rows mirror the fuzz target exactly: a healthy fake
-//! holding the seeded pool, the covered set = the pool ∪ the recorded user
-//! key, and a script denying EVERY sign — so the forwarded channel's seed
-//! (`ssh-A-forwarded` connection 3) must record `bind_forwarding` then only
-//! `tainted` FAILUREs, every other stream's bind must verify, and the fake
-//! must never see a type 13.
+//! The `session_bind` rows mirror the fuzz target's raw half exactly: a
+//! healthy fake holding the seeded pool, a script ALLOWING every sign, and
+//! two covered sets — the pool ∪ the recorded user key (a recorded sign
+//! reaches the fake, which lacks the key and refuses: the forward and relay
+//! arms run on every seed) and the pool only (the same sign refuses
+//! `key_not_covered` before any verdict and the fake sees no type 13). The
+//! forwarded channel's seed (`ssh-A-forwarded` connection 3) must record
+//! `bind_forwarding` then only `tainted` FAILUREs under both; every other
+//! stream's bind must verify.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -24,7 +27,7 @@ use std::path::PathBuf;
 use proxenos_ssh_agent_broker::connection::Outcome;
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use proxenos_ssh_agent_broker::generators::{
-    DenyReason, FakeUpstream, Rig, ScriptedVerdict, assert_invariants, encode_tbs, pool_keys,
+    FakeUpstream, Rig, ScriptedVerdict, assert_invariants, encode_tbs, pool_keys,
 };
 use proxenos_ssh_agent_broker::message::{extension_failure, failure, kind, success};
 use proxenos_ssh_agent_broker::session_bind::BindOutcome;
@@ -139,21 +142,33 @@ fn recorded_user_fp(legs: &[Leg]) -> Fingerprint {
     Fingerprint::parse(fps[0]).expect("grant-shaped")
 }
 
-/// The fuzz target's raw half, exactly: the pool fake, the pool ∪ the
-/// recorded user key covered, every sign denied.
-fn drive_as_the_raw_half(bytes: &[u8], user_fp: &Fingerprint) -> (Rig, Vec<Record>) {
+/// The fuzz target's raw half, exactly: the pool fake, every sign allowed,
+/// the pool covered — plus the recorded user key when `cover_recorded`.
+fn drive_as_the_raw_half(
+    bytes: &[u8],
+    user_fp: &Fingerprint,
+    cover_recorded: bool,
+) -> (Rig, Vec<Record>) {
     let mut covered: Vec<Fingerprint> = pool_keys()
         .iter()
         .map(|k| Fingerprint::of_blob(&k.public_blob()))
         .collect();
-    covered.push(user_fp.clone());
-    let denies = std::iter::repeat_n(
-        ScriptedVerdict::Deny(DenyReason::NoMatchingGrant),
-        bytes.len() / 5 + 1,
-    );
-    let mut rig = Rig::new(FakeUpstream::new(pool_keys()), covered).with_script(denies);
+    if cover_recorded {
+        covered.push(user_fp.clone());
+    }
+    let allows = std::iter::repeat_n(ScriptedVerdict::Allow, bytes.len() / 5 + 1);
+    let mut rig = Rig::new(FakeUpstream::new(pool_keys()), covered).with_script(allows);
     let records = rig.drive(bytes);
     (rig, records)
+}
+
+/// How many type-13s the fake logged.
+fn fake_signs(rig: &Rig) -> usize {
+    rig.fake()
+        .seen()
+        .iter()
+        .filter(|&&t| t == kind::SIGN_REQUEST)
+        .count()
 }
 
 use proxenos_ssh_agent_broker::connection::Record;
@@ -218,14 +233,10 @@ fn the_forwarded_channel_seed_taints_and_every_other_seed_binds_or_never_binds()
     let legs = legs();
     let user_fp = recorded_user_fp(&legs);
     let mut forwarded = Vec::new();
-    for s in expected_session_bind(&legs) {
-        let (rig, records) = drive_as_the_raw_half(&s.bytes, &user_fp);
+    let streams = expected_session_bind(&legs);
+    for (s, cover_recorded) in streams.iter().flat_map(|s| [(s, true), (s, false)]) {
+        let (rig, records) = drive_as_the_raw_half(&s.bytes, &user_fp, cover_recorded);
         assert_invariants(&records, &rig);
-        assert!(
-            !rig.fake().seen().contains(&kind::SIGN_REQUEST),
-            "{}: the fake saw a sign the script denied",
-            s.name
-        );
         let first_forwarding = matches!(
             records.first().map(|r| &r.outcome),
             Some(Outcome::Refused {
@@ -234,7 +245,9 @@ fn the_forwarded_channel_seed_taints_and_every_other_seed_binds_or_never_binds()
             })
         );
         if first_forwarding {
-            forwarded.push(s.name.clone());
+            if cover_recorded {
+                forwarded.push(s.name.clone());
+            }
             // 28 to the forwarding bind, then FAILURE + `tainted` to everything.
             assert_eq!(rig.sent[0], extension_failure(), "{}", s.name);
             assert!(
@@ -265,8 +278,10 @@ fn the_forwarded_channel_seed_taints_and_every_other_seed_binds_or_never_binds()
             continue;
         }
         // A normal stream: every bind verifies (6), the identities answer is
-        // served, and the one sign is denied by the script with its context
-        // carrying the bind's verdict and the recorded destination.
+        // served, and the one sign — allowed by the script — either reaches
+        // the fake and comes back refused (the fake lacks the recorded key)
+        // or, uncovered, refuses before any verdict; its context carries the
+        // bind's verdict and the recorded destination either way.
         let mut signs = 0;
         for (rec, sent) in records.iter().zip(&rig.sent) {
             match rec.request {
@@ -279,21 +294,25 @@ fn the_forwarded_channel_seed_taints_and_every_other_seed_binds_or_never_binds()
                 }
                 kind::SIGN_REQUEST => {
                     signs += 1;
-                    assert_eq!(
-                        rec.outcome,
+                    let want = if cover_recorded {
                         Outcome::Refused {
-                            reason: DenyReason::NoMatchingGrant.as_str(),
+                            reason: "upstream_failed",
+                            detail: Some("upstream_refused"),
+                        }
+                    } else {
+                        Outcome::Refused {
+                            reason: "key_not_covered",
                             detail: None,
-                        },
-                        "{}: the scripted deny",
-                        s.name
-                    );
+                        }
+                    };
+                    assert_eq!(rec.outcome, want, "{} (covered={cover_recorded})", s.name);
                     assert_eq!(*sent, failure(), "{}", s.name);
                     assert_eq!(rec.key_fp.as_ref(), Some(&user_fp), "{}", s.name);
                     let ctx = rec
                         .context
                         .as_ref()
-                        .expect("a denied sign carries its context");
+                        .expect("a refused sign carries its context");
+                    assert_eq!(ctx.key_covered, cover_recorded, "{}", s.name);
                     if s.starts_with_bind {
                         assert_eq!(ctx.bind_attempt, Some(BindOutcome::Verified), "{}", s.name);
                         assert_eq!(ctx.dest_hostkey_fp, s.host_key_fp, "{}", s.name);
@@ -307,6 +326,13 @@ fn the_forwarded_channel_seed_taints_and_every_other_seed_binds_or_never_binds()
             }
         }
         assert_eq!(signs, 1, "{}: one sign per recorded connection", s.name);
+        // The fake saw the one sign iff the recorded key was covered.
+        assert_eq!(
+            fake_signs(&rig),
+            usize::from(cover_recorded),
+            "{} (covered={cover_recorded}): the fake's sign count",
+            s.name
+        );
     }
     // The README's leg table: exactly one forwarded channel, ssh-A conn 3.
     assert_eq!(forwarded, ["ssh-A-forwarded.c3"]);
@@ -316,11 +342,36 @@ fn the_forwarded_channel_seed_taints_and_every_other_seed_binds_or_never_binds()
 fn every_committed_session_bind_seed_drives_clean() {
     let user_fp = recorded_user_fp(&legs());
     for (name, bytes) in committed("session_bind") {
-        let (rig, records) = drive_as_the_raw_half(&bytes, &user_fp);
+        let (rig, records) = drive_as_the_raw_half(&bytes, &user_fp, true);
         assert_invariants(&records, &rig);
-        assert!(
-            !rig.fake().seen().contains(&kind::SIGN_REQUEST),
-            "{name}: the fake saw a sign the script denied"
+        // The pool-only rig: a sign reaches the fake only for a key the pool
+        // holds — a minimized finding committed later may carry one, the
+        // recorded streams do not.
+        let (rig, records) = drive_as_the_raw_half(&bytes, &user_fp, false);
+        assert_invariants(&records, &rig);
+        let pool: Vec<Fingerprint> = pool_keys()
+            .iter()
+            .map(|k| Fingerprint::of_blob(&k.public_blob()))
+            .collect();
+        let pool_key_round_trips = records
+            .iter()
+            .filter(|r| {
+                r.request == kind::SIGN_REQUEST
+                    && matches!(
+                        &r.outcome,
+                        Outcome::Served
+                            | Outcome::Refused {
+                                reason: "upstream_unavailable" | "upstream_failed",
+                                ..
+                            }
+                    )
+                    && r.key_fp.as_ref().is_some_and(|fp| pool.contains(fp))
+            })
+            .count();
+        assert_eq!(
+            fake_signs(&rig),
+            pool_key_round_trips,
+            "{name}: a key no grant covers reached the fake"
         );
     }
 }

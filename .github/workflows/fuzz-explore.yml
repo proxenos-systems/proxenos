@@ -37,7 +37,7 @@ on:
         options: [all, framing, tbs, session_bind]
         default: all
       seconds:
-        description: 'libFuzzer -max_total_time per target, seconds'
+        description: 'libFuzzer -max_total_time per target, seconds (1..1500; the script refuses 0 = unbounded)'
         type: string
         default: '600'
 
@@ -49,8 +49,6 @@ permissions:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
-  # Pinned like the nightly (ci.yml's `fuzz` job carries the same pin).
-  CARGO_FUZZ_VERSION: "0.13.2"
 
 # A manual dispatch overlapping the schedule queues rather than cancelling a
 # run mid-explore; a killed explore proves nothing.
@@ -79,21 +77,26 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
       - id: nightly
-        name: The pinned nightly (its date's one home is scripts/fuzz.sh)
+        name: The pins (nightly date + cargo-fuzz version; their one home is scripts/fuzz.sh)
         run: |
           set -euo pipefail
           nightly="$(sed -n 's/^NIGHTLY=//p' scripts/fuzz.sh)"
-          [ -n "$nightly" ] || { echo "::error::no NIGHTLY= line in scripts/fuzz.sh"; exit 1; }
+          cargo_fuzz="$(sed -n 's/^CARGO_FUZZ=//p' scripts/fuzz.sh)"
+          [ -n "$nightly" ] && [ -n "$cargo_fuzz" ] || { echo "::error::no NIGHTLY= / CARGO_FUZZ= line in scripts/fuzz.sh"; exit 1; }
           rustup toolchain install "$nightly" --profile minimal
           rustup run "$nightly" rustc -vV
           echo "nightly=$nightly" >>"$GITHUB_OUTPUT"
+          echo "cargo_fuzz=$cargo_fuzz" >>"$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
+        # Keyed on both pins (ci.yml's `fuzz` job reasoning): a cargo-fuzz
+        # bump misses the cache, and the install checks the version.
         with:
           workspaces: crates/proxenos-ssh-agent-broker/fuzz -> target
-          key: fuzz-${{ steps.nightly.outputs.nightly }}
-      - name: cargo-fuzz
+          key: fuzz-${{ steps.nightly.outputs.nightly }}-cargo-fuzz-${{ steps.nightly.outputs.cargo_fuzz }}
+      - name: cargo-fuzz (the pinned version)
         run: |
-          command -v cargo-fuzz >/dev/null || cargo install cargo-fuzz --locked --version "$CARGO_FUZZ_VERSION"
+          pin="${{ steps.nightly.outputs.cargo_fuzz }}"
+          cargo fuzz --version 2>/dev/null | grep -qx "cargo-fuzz $pin" || cargo install cargo-fuzz --locked --version "$pin"
           cargo fuzz --version
       - name: explore ${{ matrix.target }}
         run: scripts/fuzz.sh explore ${{ matrix.target }} ${{ inputs.seconds || '600' }}

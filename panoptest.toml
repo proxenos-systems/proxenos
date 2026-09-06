@@ -138,12 +138,19 @@ description = "every mutant of the ssh-agent protocol core (framing, allow-list,
 # (docs/future/0108). In the `fuzz-replay` gate the failing MEMBER's name is
 # what tells them apart: `fuzz-preflight` fails first, before any target runs.
 
+[suite.fuzz-sh-table]
+cmd = ["scripts/fuzz-sh-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the table over scripts/fuzz.sh's own logic against a fake cargo on PATH: the exit status judged before the seed-count line, libFuzzer's seed-count rules (symlinks in, zero-length and dot-directories out), the cargo-fuzz pin, the libfuzzer-sys license quote, the explore time bounds 1..1500"
+
 [suite.fuzz-preflight]
 cmd = ["scripts/fuzz.sh", "preflight"]
 parser = "generic"
 expect = "pass"
 timeout = "5m"
-description = "the fuzz lane's instrument check: the pinned nightly, cargo-fuzz, and the committed fuzz/Cargo.lock under `cargo metadata --locked` — an INSTRUMENT: line + exit 3 on any miss"
+description = "the fuzz lane's instrument check: the pinned nightly, the PINNED cargo-fuzz version, the committed fuzz/Cargo.lock under `cargo metadata --locked`, and the manifest's libfuzzer-sys license comment quoting what the lock declares — an INSTRUMENT: line + exit 3 on any miss"
 
 [suite.fuzz-replay-framing]
 cmd = ["scripts/fuzz.sh", "replay", "framing"]
@@ -164,7 +171,7 @@ cmd = ["scripts/fuzz.sh", "replay", "session_bind"]
 parser = "generic"
 expect = "pass"
 timeout = "20m"
-description = "every committed session_bind seed (each recorded client→agent connection stream, the forwarded channel included) through the `session_bind` target once — the driver invariants I0–I4 on every seed; the seed count is checked"
+description = "every committed session_bind seed (each recorded client→agent connection stream, the forwarded channel included) through the `session_bind` target once — the driver invariants I0–I4 on every seed under two allow-everything rigs (the recorded key covered: the forward/relay arms run; the pool only: the sign refuses `key_not_covered` and the fake sees no 13); the seed count is checked"
 
 [suite.fuzz-explore]
 cmd = ["scripts/fuzz.sh", "explore", "{target}", "{time}"]
@@ -172,7 +179,7 @@ params = ["target", "time"]
 parser = "generic"
 expect = "pass"
 timeout = "30m"
-description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind) for {time} seconds from the committed corpus; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
+description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind) for {time} seconds (1..1500) from the committed corpus; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
 
 # --- evidence records -------------------------------------------------------
 # The gortyn milestone records (docs/prds/gortyn/results/M*.jsonl) are prose
@@ -238,8 +245,9 @@ description = "workspace tests followed by the whole-crate mutation sweep of the
 
 [gate.fuzz-replay]
 # One command, one parent record (the mutants-ssh-agent-broker precedent):
-# preflight first, then the three replays. The failing member's NAME is the
-# evidence — a VIOLATED `fuzz-preflight` is a missing instrument, a VIOLATED
-# `fuzz-replay-<target>` with an artifact path in its output is a crash.
-suites = ["fuzz-preflight", "fuzz-replay-framing", "fuzz-replay-tbs", "fuzz-replay-session-bind"]
+# the script's own table first, then preflight, then the three replays. The
+# failing member's NAME is the evidence — a VIOLATED `fuzz-sh-table` is the
+# instrument's logic, a VIOLATED `fuzz-preflight` a missing instrument, a
+# VIOLATED `fuzz-replay-<target>` with an artifact path in its output a crash.
+suites = ["fuzz-sh-table", "fuzz-preflight", "fuzz-replay-framing", "fuzz-replay-tbs", "fuzz-replay-session-bind"]
 description = "the ssh-agent protocol core's committed seed corpus replays clean through all three cargo-fuzz targets under the pinned nightly"

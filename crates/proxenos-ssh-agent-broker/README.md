@@ -122,20 +122,30 @@ meaningful: `framing` (raw bytes through `FrameDecoder`, chunked and whole),
 `tbs` (a `SIGN_REQUEST` payload through the splitter and the to-be-signed
 grammars; `Unstructured` through the generators and a `Mutation`), and
 `session_bind` (a whole client connection through the `Rig` against the fake
-upstream with the driver invariants I0–I4 asserted; `Unstructured` through
-the `Op` grammar). The seed corpus under `fuzz/corpus/<target>/` is extracted
+upstream with the driver invariants I0–I4 asserted — twice, with every sign
+allowed: the recorded key covered so the forward and relay arms run against
+a fake that lacks it, then the pool only so the sign refuses
+`key_not_covered` and the fake sees no 13; `Unstructured` through the `Op`
+grammar). The seed corpus under `fuzz/corpus/<target>/` is extracted
 from `tests/vectors/` — every recorded frame, the eleven recorded
 `SIGN_REQUEST`s, every client→agent connection stream — and pinned by
 `fuzz_seeds_table` (nextest): a re-recording without a re-extraction fails
-the gate. Everything runs through `scripts/fuzz.sh`, the one home of the
-pinned nightly date:
+the gate. Everything runs through `scripts/fuzz.sh`, the one home of the two
+pins (the nightly date and the cargo-fuzz version, which preflight enforces):
 
 ```sh
-scripts/fuzz.sh preflight                 # toolchain, cargo-fuzz, the lock
+scripts/fuzz.sh preflight                 # nightly, the pinned cargo-fuzz, the lock
 scripts/fuzz.sh replay session_bind       # every committed seed once
-scripts/fuzz.sh explore tbs 600           # libFuzzer for 600 s
-panoptest check fuzz-replay               # all three replays as one gate record
+scripts/fuzz.sh explore tbs 600           # libFuzzer for 600 s (1..1500)
+scripts/fuzz-sh-table.sh                  # the script's own table (a fake cargo)
+panoptest check fuzz-replay               # table + preflight + the three replays
 ```
+
+`replay` judges libFuzzer's exit status before it looks for the seed-count
+line (a crash on the empty-input probe is a crash, never a count fault) and
+counts seeds the way libFuzzer does — symlinks in, zero-length files and
+dot-directories out — so a committed 0-byte seed or a `.gitkeep` never turns
+a clean replay red.
 
 A finding lands in `fuzz/artifacts/<target>/` (gitignored): reproduce it with
 `cargo +<nightly> fuzz run --fuzz-dir crates/proxenos-ssh-agent-broker/fuzz

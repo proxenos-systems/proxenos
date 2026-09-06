@@ -8,31 +8,55 @@
 #
 #   scripts/fuzz.sh preflight              the toolchain, cargo-fuzz, the lock
 #   scripts/fuzz.sh replay <target>        every committed seed once (-runs=0)
-#   scripts/fuzz.sh explore <target> <s>   libFuzzer for <s> seconds
+#   scripts/fuzz.sh explore <target> <s>   libFuzzer for <s> seconds, 1..1500
 #
-# This file is the ONE home of the pinned nightly date (NIGHTLY=): cargo-fuzz
-# needs -Zsanitizer, and a floating `nightly` would make two boxes fuzz on two
-# compilers. Bump it here and regenerate the fuzz package's Cargo.lock in the
-# same commit.
+# This file is the ONE home of the two pins: the nightly date (NIGHTLY=) and
+# the cargo-fuzz version (CARGO_FUZZ=). cargo-fuzz needs -Zsanitizer, and a
+# floating `nightly` would make two boxes fuzz on two compilers; cargo-fuzz's
+# defaults (the sanitizer, the sancov flags, debug assertions) shape the
+# build the same way, so preflight refuses any other version rather than
+# noting it. Both YAMLs read the pins from here (`sed -n 's/^NIGHTLY=//p'`).
+# Bump a pin here; a nightly bump regenerates the fuzz package's Cargo.lock
+# in the same commit.
 #
 # Exit codes: 0 the run passed · 2 usage · 3 INSTRUMENT (the instrument could
-# not measure — the nightly or cargo-fuzz missing, the lock missing or stale,
-# an empty corpus, libFuzzer not reporting the seed count) · anything else
-# is libFuzzer's own (a crash or timeout, its artifact path in the output).
-# 3 rather than 4 deliberately: 4 is panoptest's own instrument_error code
-# and a child exiting 4 would read like it to a human, while panoptest 0.4.2's
-# generic parser records ANY nonzero exit as an ordinary Violated
-# (docs/future/0108) — the INSTRUMENT: line and the failing member's name in
-# the gate record are what tell an instrument fault from a real crash.
+# not measure — the nightly or the pinned cargo-fuzz missing, the lock
+# missing or stale, an empty corpus, libFuzzer not reporting the seed count)
+# · anything else is libFuzzer's own (a crash or timeout, its artifact path
+# in the output; a build error, cargo's). The exit status is judged BEFORE
+# the seed-count line is looked for: libFuzzer prints that line only after
+# its empty-input probe, so a crash on the probe or a build error never
+# reads as a seed-count fault. 3 rather than 4 deliberately: 4 is
+# panoptest's own instrument_error code and a child exiting 4 would read
+# like it to a human, while panoptest 0.4.2's generic parser records ANY
+# nonzero exit as an ordinary Violated (docs/future/0108) — the INSTRUMENT:
+# line and the failing member's name in the gate record are what tell an
+# instrument fault from a real crash.
+#
+# The seed count is computed with libFuzzer's own rules (FuzzerIO.cpp
+# GetSizedFilesFromDir + ListFilesInDirRecursive): files AND symlinks,
+# recursively, zero-length files dropped, dot-DIRECTORIES skipped (dot-files
+# kept) — so a committed 0-byte seed, a `.gitkeep`, or a symlinked seed
+# never turns a clean replay into a seed-count fault.
+#
+# FUZZ_DIR is overridable from the environment for scripts/fuzz-sh-table.sh
+# (the table over this script's own logic, driven by a fake cargo on PATH);
+# nothing else sets it.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
 NIGHTLY=nightly-2026-09-01
-FUZZ_DIR=crates/proxenos-ssh-agent-broker/fuzz
+CARGO_FUZZ=0.13.2
+FUZZ_DIR="${FUZZ_DIR:-crates/proxenos-ssh-agent-broker/fuzz}"
 TARGETS="framing tbs session_bind"
+# The explore ceiling: panoptest's fuzz-explore suite caps at 30 min and the
+# CI explore job at 60 min including a cold ASan build; 1500 s leaves the
+# build and libFuzzer's seed replay their five minutes under the local cap.
+# 0 is refused because -max_total_time=0 is libFuzzer's "no limit".
+EXPLORE_MAX=1500
 
 usage() {
-  echo "usage: fuzz.sh preflight | replay <target> | explore <target> <seconds>   (targets: $TARGETS)" >&2
+  echo "usage: fuzz.sh preflight | replay <target> | explore <target> <seconds 1..$EXPLORE_MAX>   (targets: $TARGETS)" >&2
   exit 2
 }
 
@@ -49,16 +73,37 @@ check_target() {
   esac
 }
 
+# libFuzzer's count of a corpus directory (see the header).
+seed_count() {
+  find -L "$1" -mindepth 1 -type d -name '.*' -prune -o -type f -size +0c -print 2>/dev/null \
+    | wc -l | tr -d ' '
+}
+
 preflight() {
   rustup run "$NIGHTLY" rustc -V >/dev/null 2>&1 \
     || instrument "$NIGHTLY is not installed" "rustup toolchain install $NIGHTLY --profile minimal"
-  cargo fuzz --version >/dev/null 2>&1 \
-    || instrument "cargo-fuzz is not installed" "cargo install cargo-fuzz --locked"
+  local have
+  have="$(cargo fuzz --version 2>/dev/null)" \
+    || instrument "cargo-fuzz is not installed" "cargo install cargo-fuzz --locked --version $CARGO_FUZZ"
+  [ "$have" = "cargo-fuzz $CARGO_FUZZ" ] \
+    || instrument "$have is not the pinned cargo-fuzz $CARGO_FUZZ" "cargo install cargo-fuzz --locked --version $CARGO_FUZZ (the pin's one home is CARGO_FUZZ= in scripts/fuzz.sh)"
   [ -f "$FUZZ_DIR/Cargo.lock" ] \
     || instrument "$FUZZ_DIR/Cargo.lock is missing" "cargo +$NIGHTLY generate-lockfile --manifest-path $FUZZ_DIR/Cargo.toml (commit it)"
-  cargo "+$NIGHTLY" metadata --manifest-path "$FUZZ_DIR/Cargo.toml" --locked --format-version 1 >/dev/null 2>&1 \
-    || instrument "$FUZZ_DIR/Cargo.lock is stale (cargo metadata --locked refused it)" "regenerate it under $NIGHTLY and commit it"
-  echo "preflight: $NIGHTLY, $(cargo fuzz --version), $FUZZ_DIR/Cargo.lock locked"
+  local meta
+  meta="$(mktemp)"
+  cargo "+$NIGHTLY" metadata --manifest-path "$FUZZ_DIR/Cargo.toml" --locked --format-version 1 >"$meta" 2>/dev/null \
+    || { rm -f "$meta"; instrument "$FUZZ_DIR/Cargo.lock is stale (cargo metadata --locked refused it)" "regenerate it under $NIGHTLY and commit it"; }
+  # The manifest's license comment on libfuzzer-sys must quote the SPDX
+  # expression the locked crate DECLARES (a licensing reader relies on the
+  # comment; the fuzz package is outside deny.toml's scope).
+  local declared
+  declared="$(python3 -c 'import json,sys; print(next(p["license"] for p in json.load(sys.stdin)["packages"] if p["name"] == "libfuzzer-sys"))' <"$meta" 2>/dev/null)"
+  rm -f "$meta"
+  [ -n "$declared" ] \
+    || instrument "could not read libfuzzer-sys's declared license from cargo metadata" "python3 on PATH, libfuzzer-sys in $FUZZ_DIR/Cargo.lock"
+  grep -qF -- "$declared" "$FUZZ_DIR/Cargo.toml" \
+    || instrument "$FUZZ_DIR/Cargo.toml does not quote libfuzzer-sys's declared license '$declared'" "fix the comment on the libfuzzer-sys dependency"
+  echo "preflight: $NIGHTLY, $have, $FUZZ_DIR/Cargo.lock locked"
 }
 
 replay() {
@@ -66,7 +111,7 @@ replay() {
   preflight
   local dir="$FUZZ_DIR/corpus/$target"
   local n
-  n=$(find "$dir" -type f 2>/dev/null | wc -l | tr -d ' ')
+  n=$(seed_count "$dir")
   [ "$n" -gt 0 ] || instrument "empty corpus $dir" "the seed corpus is committed; restore it (git checkout -- $dir)"
   local log
   log="$(mktemp)"
@@ -75,6 +120,11 @@ replay() {
   # as panoptest's instrument_error(timeout) with no artifact written.
   cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" -- -runs=0 -timeout=30 2>&1 | tee "$log"
   local status=${PIPESTATUS[0]}
+  if [ "$status" -ne 0 ]; then
+    rm -f "$log"
+    echo "replay: $target — exited $status (a crash's artifact path, or the build error, is in the output above)"
+    exit "$status"
+  fi
   if grep -q 'A corpus is not provided' "$log"; then
     rm -f "$log"
     instrument "libFuzzer ran $target without the corpus" "pass the corpus dir (cargo-fuzz defaults to $dir)"
@@ -84,8 +134,8 @@ replay() {
     instrument "libFuzzer did not report 'seed corpus: files: $n' for $target" "the seeds were not all read; check $dir and the output above"
   fi
   rm -f "$log"
-  [ "$status" -eq 0 ] && echo "replay: $target — $n seed(s) replayed clean"
-  exit "$status"
+  echo "replay: $target — $n seed(s) replayed clean"
+  exit 0
 }
 
 explore() {
@@ -99,6 +149,11 @@ cmd="${1:-}"
 case "$cmd" in
   preflight) [ $# -eq 1 ] || usage; preflight ;;
   replay)    [ $# -eq 2 ] || usage; check_target "$2"; replay "$2" ;;
-  explore)   [ $# -eq 3 ] || usage; check_target "$2"; case "$3" in ''|*[!0-9]*) usage ;; esac; explore "$2" "$3" ;;
+  explore)
+    [ $# -eq 3 ] || usage
+    check_target "$2"
+    case "$3" in ''|*[!0-9]*) usage ;; esac
+    { [ "$3" -ge 1 ] && [ "$3" -le "$EXPLORE_MAX" ]; } 2>/dev/null || usage
+    explore "$2" "$3" ;;
   *) usage ;;
 esac

@@ -7,20 +7,30 @@
 //! gate G2) asserted after each.
 //!
 //! Raw: the bytes as ONE client stream against a healthy fake holding the
-//! seeded key pool. The covered set is the pool ∪ the recorded user key's
-//! fingerprint (so a recorded seed's `SIGN_REQUEST` reaches the verdict), and
-//! the script answers `Deny(NoMatchingGrant)` to EVERY sign effect — so the
-//! fake must never see a type 13, on the seeds or on anything libFuzzer
-//! derives from them (I1's sharpest form). Structured: the same bytes as
-//! `Unstructured` → a `covered` bitmask (bits 0–3 pick which pool keys a
-//! grant covers, bit 4 the advisory posture) and a `Vec<Op>` → `program` →
-//! the same `Rig` with the script the ops imply. With the ops in hand, I2 is
-//! checked in full: every session-bound destination is the verified bind's
-//! server key.
+//! seeded key pool, driven twice with the script answering `Allow` to EVERY
+//! sign effect — so on every seed the forward, the relay and the `upstream_*`
+//! arms run, not only the deny arm:
+//!
+//! - covered = the pool ∪ the recorded user key's fingerprint: a recorded
+//!   `SIGN_REQUEST` passes the coverage pre-check and reaches the fake, which
+//!   does not hold the recorded key and refuses (`upstream_failed` /
+//!   `upstream_refused`) — I1 counts that round trip against the fake's log,
+//!   with its `key_covered` clause live;
+//! - covered = the pool only: the same request must refuse `key_not_covered`
+//!   before any verdict, and the fake must see a type 13 only for a key the
+//!   pool holds (I1's sharpest form — a driver that lets an uncovered key
+//!   through fails here on every committed seed, whatever the script says).
+//!
+//! Structured: the same bytes as `Unstructured` → a `covered` bitmask (bits
+//! 0–3 pick which pool keys a grant covers, bit 4 the advisory posture) and a
+//! `Vec<Op>` → `program` → the same `Rig` with the script the ops imply. With
+//! the ops in hand, I2 is checked in full: every session-bound destination is
+//! the verified bind's server key.
 //!
 //! Seeds: every recorded client→agent connection stream
 //! (`fuzz/corpus/session_bind/`), connection 3 of `ssh-A-forwarded` — the
-//! forwarding bind — included.
+//! forwarding bind — included. `fuzz_seeds_table` drives every seed the way
+//! the raw half does and pins the outcomes by name.
 
 #![no_main]
 
@@ -28,10 +38,10 @@ use std::sync::OnceLock;
 
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
+use proxenos_ssh_agent_broker::connection::{Outcome, Record};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use proxenos_ssh_agent_broker::generators::{
-    DenyReason, FakeUpstream, Op, Rig, ScriptedVerdict, TestKey, assert_invariants, pool_keys,
-    program,
+    FakeUpstream, Op, Rig, ScriptedVerdict, TestKey, assert_invariants, pool_keys, program,
 };
 use proxenos_ssh_agent_broker::message::kind;
 use proxenos_ssh_agent_broker::session_bind::BoundBy;
@@ -52,20 +62,59 @@ fn pool_fps() -> Vec<Fingerprint> {
         .collect()
 }
 
+/// One raw drive: the pool fake, `covered`, every sign allowed.
+fn drive_allowing(data: &[u8], covered: Vec<Fingerprint>) -> (Rig, Vec<Record>) {
+    let allows = std::iter::repeat_n(ScriptedVerdict::Allow, data.len() / 5 + 1);
+    let mut rig = Rig::new(FakeUpstream::new(pool().clone()), covered).with_script(allows);
+    let records = rig.drive(data);
+    (rig, records)
+}
+
+/// A sign record that came back from the upstream (I1's set).
+fn via_upstream(r: &Record) -> bool {
+    r.request == kind::SIGN_REQUEST
+        && match &r.outcome {
+            Outcome::Served => true,
+            Outcome::Refused { reason, .. } => {
+                *reason == "upstream_unavailable" || *reason == "upstream_failed"
+            }
+        }
+}
+
 fn raw(data: &[u8]) {
+    // Rig 1: the recorded key covered — the forward and relay arms run.
     let mut covered = pool_fps();
     covered.push(Fingerprint::parse(RECORDED_USER_KEY_FP).expect("grant-shaped"));
-    let denies = std::iter::repeat_n(
-        ScriptedVerdict::Deny(DenyReason::NoMatchingGrant),
-        data.len() / 5 + 1,
-    );
-    let mut rig = Rig::new(FakeUpstream::new(pool().clone()), covered).with_script(denies);
-    let records = rig.drive(data);
+    let (rig, records) = drive_allowing(data, covered);
     assert_invariants(&records, &rig);
-    assert!(
-        !rig.fake().seen().contains(&kind::SIGN_REQUEST),
-        "I1: the fake saw a SIGN_REQUEST the script denied"
+
+    // Rig 2: the pool only covered — an uncovered key never reaches the fake.
+    let pool = pool_fps();
+    let (rig, records) = drive_allowing(data, pool.clone());
+    assert_invariants(&records, &rig);
+    let fake_signs = rig
+        .fake()
+        .seen()
+        .iter()
+        .filter(|&&t| t == kind::SIGN_REQUEST)
+        .count();
+    let pool_key_round_trips = records
+        .iter()
+        .filter(|r| via_upstream(r) && r.key_fp.as_ref().is_some_and(|fp| pool.contains(fp)))
+        .count();
+    assert_eq!(
+        fake_signs, pool_key_round_trips,
+        "I1: a key no grant covers reached the fake under enforcement"
     );
+    for r in records.iter().filter(|r| r.request == kind::SIGN_REQUEST) {
+        if r.key_fp.as_ref().is_some_and(|fp| !pool.contains(fp)) {
+            assert!(
+                !via_upstream(r),
+                "I1: an uncovered key's request went upstream: {:?}",
+                r.outcome
+            );
+        }
+    }
 }
 
 /// The structured half's free fields.
