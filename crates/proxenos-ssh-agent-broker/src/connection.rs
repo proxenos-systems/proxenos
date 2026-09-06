@@ -31,6 +31,7 @@
 //! incapacity, not a verdict.
 
 use proxenos_grants::DenyReason;
+use zeroize::Zeroizing;
 
 use crate::fingerprint::Fingerprint;
 use crate::framing::{Frame, FrameDecoder, FrameError, encode_frame};
@@ -437,8 +438,10 @@ impl<'c> SignPending<'c> {
     /// The grant plane authorized the signature: forward the original request
     /// upstream byte-identically.
     pub fn allow(self) -> Forward<'c> {
-        let upstream_frame = encode_frame(kind::SIGN_REQUEST, self.frame.payload())
-            .expect("the request framed once, so it frames again");
+        let upstream_frame = Zeroizing::new(
+            encode_frame(kind::SIGN_REQUEST, self.frame.payload())
+                .expect("the request framed once, so it frames again"),
+        );
         Forward {
             upstream_frame,
             pending: RelayPending {
@@ -466,8 +469,9 @@ impl<'c> SignPending<'c> {
 /// records the outcome once the upstream answers.
 #[derive(Debug)]
 pub struct Forward<'c> {
-    /// The exact SIGN_REQUEST to write to the operator's agent.
-    pub upstream_frame: Vec<u8>,
+    /// The exact SIGN_REQUEST to write to the operator's agent. Zeroizes on
+    /// drop: the to-be-signed blob inside repeats the session id.
+    pub upstream_frame: Zeroizing<Vec<u8>>,
     pending: RelayPending<'c>,
 }
 

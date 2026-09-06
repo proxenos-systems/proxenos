@@ -45,6 +45,10 @@
 //! real flow reaches it (`ssh-keygen -Y sign` opens a fresh, unbound
 //! connection).
 
+use core::fmt;
+
+use zeroize::Zeroizing;
+
 use crate::fingerprint::Fingerprint;
 use crate::hostkey::{HostKey, HostKeyError, VerifyError};
 use crate::message::reply;
@@ -144,12 +148,24 @@ impl BindRefusal {
 }
 
 /// A bind whose host-key signature over the session id verified.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedBind {
     /// The bound host key's fingerprint — the destination.
     pub host_key_fp: Fingerprint,
-    /// The bound session identifier, which a userauth blob must repeat.
-    pub session_id: Vec<u8>,
+    /// The bound session identifier, which a userauth blob must repeat. Held
+    /// for the connection's life, so it zeroizes when the connection drops:
+    /// the session id is the live session's exchange hash, custodied as the
+    /// SIGN_REQUEST that repeats it is.
+    pub session_id: Zeroizing<Vec<u8>>,
+}
+
+impl fmt::Debug for VerifiedBind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VerifiedBind")
+            .field("host_key_fp", &self.host_key_fp)
+            .field("session_id_len", &self.session_id.len())
+            .finish()
+    }
 }
 
 /// The last bind attempt on a connection, for audit.
@@ -293,7 +309,7 @@ impl ConnectionState {
         }
         self.verified_bind = Some(VerifiedBind {
             host_key_fp: host_key.fingerprint().clone(),
-            session_id: raw.session_id.to_vec(),
+            session_id: Zeroizing::new(raw.session_id.to_vec()),
         });
         Ok(())
     }
@@ -313,7 +329,7 @@ impl ConnectionState {
                 let hostbound = host_key.as_ref().map(|k| k.fingerprint().clone());
                 match &self.verified_bind {
                     Some(bind) => {
-                        if bind.session_id != *session_id {
+                        if bind.session_id[..] != **session_id {
                             return Err(DestinationRefusal::BindSessionMismatch);
                         }
                         if let Some(hb) = &hostbound

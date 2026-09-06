@@ -70,7 +70,7 @@ proptest! {
         prop_assert_eq!(state.apply_bind(body(&payload)), Ok(()));
         prop_assert_eq!(state.bind_attempt(), Some(BindOutcome::Verified));
         let bind = state.verified_bind().expect("recorded");
-        prop_assert_eq!(&bind.session_id, &session_id);
+        prop_assert_eq!(&bind.session_id[..], &session_id[..]);
         let expected_fp = proxenos_ssh_agent_broker::fingerprint::Fingerprint::of_blob(&blob);
         prop_assert_eq!(bind.host_key_fp.as_str(), expected_fp.as_str());
         prop_assert!(!state.tainted());

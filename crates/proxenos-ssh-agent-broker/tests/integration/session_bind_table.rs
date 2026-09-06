@@ -155,7 +155,7 @@ fn bind_then_identities_then_sign_is_the_real_order_and_binds_both_channels() {
     assert!(!state.tainted());
     let bind = state.verified_bind().expect("recorded");
     assert_eq!(bind.host_key_fp, server.fp());
-    assert_eq!(bind.session_id, server.session_id);
+    assert_eq!(bind.session_id[..], server.session_id[..]);
     // REQUEST_IDENTITIES and query are the driver's; the state says the
     // connection is not tainted, which is all they consult.
     // Hostbound + bind, agreeing.

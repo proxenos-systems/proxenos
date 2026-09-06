@@ -572,6 +572,42 @@ fn upstream_failure_details_are_snake_case() {
 }
 
 #[test]
+fn debug_of_a_connection_and_its_steps_never_prints_the_buffer() {
+    // A legal request pipelined with a partial ADD_IDENTITY: the private-key
+    // bytes stay live in the decoder's buffer while the identities effect is
+    // outstanding. Debug on the step, the pending and the connection names
+    // lengths, never those bytes — a derived Debug would print them as
+    // decimals, so the assertion is on that rendering, not on the text.
+    const MARKER_DEC: &str = "80, 82, 73, 86, 65, 84, 69";
+    let mut wire = request_identities();
+    let add = encode_frame(kind::ADD_IDENTITY, b"PRIVATE-KEY-BYTES").unwrap();
+    wire.extend_from_slice(&add[..add.len() - 2]);
+    let mut conn = Connection::new();
+    conn.push(&wire).unwrap();
+    let coverage = proxenos_ssh_agent_broker::identities::Coverage {
+        keys: &[],
+        advisory: false,
+    };
+    let step = conn.next(&coverage).unwrap().expect("the identities step");
+    let shown = format!("{step:?}");
+    assert!(shown.starts_with("Identities("), "{shown}");
+    assert!(!shown.contains(MARKER_DEC), "{shown}");
+    assert!(!shown.contains("PRIVATE"), "{shown}");
+    assert!(shown.contains("buffered: 20"), "{shown}"); // the partial frame's 20 bytes
+    let Step::Identities(pending) = step else {
+        unreachable!()
+    };
+    assert!(!format!("{pending:?}").contains(MARKER_DEC));
+    drop(pending.unavailable());
+    let shown = format!("{conn:?}");
+    assert!(!shown.contains(MARKER_DEC), "{shown}");
+    assert!(
+        shown.contains("FrameDecoder { buffered: 20, consumed: 5, fatal: None }"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn finish_reports_a_truncated_partial_frame_and_a_clean_close() {
     // A clean close after a whole frame is Ok; a partial frame is Truncated.
     let mut conn = Connection::new();

@@ -25,8 +25,14 @@
 //! held exactly as long as its refusal takes (the workspace invariant that
 //! inbound bytes carrying secret material are zeroized at the boundary), and
 //! its bytes in the connection buffer are zeroed the moment it is handed out.
-//! The known limit is the one every `Zeroizing<Vec<u8>>` shares: growing the
-//! buffer may leave an earlier copy behind in freed memory.
+//! Compaction moves the live tail down and zeroes the positions it vacated
+//! before shortening the buffer, so no stale image of a partial frame outlives
+//! the compaction in the buffer's spare capacity. `Debug` on the decoder — and
+//! so on the [`crate::connection::Connection`] and every pending that holds
+//! one — prints lengths and the fault, never a byte: a `tracing::debug!(?step)`
+//! in the daemon must not be the place a sandbox's key material reaches a
+//! log. The known limit is the one every `Zeroizing<Vec<u8>>` shares: growing
+//! the buffer may leave an earlier copy behind in freed memory.
 
 use core::fmt;
 
@@ -107,14 +113,25 @@ impl fmt::Debug for Frame {
 /// Consumed frames are copied out and their bytes in the buffer zeroed at
 /// once; the dead prefix is compacted away on the next [`Self::push`], once
 /// per read rather than once per frame, so a burst of tiny frames costs
-/// linear time rather than a copy of the remainder per frame.
-#[derive(Debug, Default)]
+/// linear time rather than a copy of the remainder per frame. `Debug` names
+/// the lengths and the fault, never the bytes.
+#[derive(Default)]
 pub struct FrameDecoder {
     buf: Zeroizing<Vec<u8>>,
     /// Bytes at the front of `buf` already handed out as frames (and zeroed);
     /// dropped by the next `push`.
     consumed: usize,
     fatal: Option<FrameError>,
+}
+
+impl fmt::Debug for FrameDecoder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FrameDecoder")
+            .field("buffered", &self.buffered())
+            .field("consumed", &self.consumed)
+            .field("fatal", &self.fatal)
+            .finish()
+    }
 }
 
 impl FrameDecoder {
@@ -136,12 +153,22 @@ impl FrameDecoder {
     /// fault nothing more is buffered: the connection is closing.
     pub fn push(&mut self, bytes: &[u8]) -> Result<(), FrameError> {
         self.check_fatal()?;
-        // Compact the dead prefix once per read: linear overall, and no
-        // threshold to tune.
-        self.buf.drain(..self.consumed);
-        self.consumed = 0;
+        self.compact();
         self.buf.extend_from_slice(bytes);
         self.front().map(|_| ())
+    }
+
+    /// Drop the dead prefix once per read: linear overall, and no threshold
+    /// to tune. Not `Vec::drain`, which moves the live tail down and leaves
+    /// its old image past the new length: the vacated positions are zeroed
+    /// before the buffer is shortened, so a partial frame's bytes exist in
+    /// exactly one place afterwards.
+    fn compact(&mut self) {
+        let live = self.buf.len() - self.consumed;
+        self.buf.copy_within(self.consumed.., 0);
+        self.buf[live..].zeroize();
+        self.buf.truncate(live);
+        self.consumed = 0;
     }
 
     /// The next complete frame, if one is buffered. Call until `Ok(None)`
@@ -230,4 +257,83 @@ pub fn encode_frame(kind: u8, payload: &[u8]) -> Result<Vec<u8>, EncodeError> {
     out.push(kind);
     out.extend_from_slice(payload);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The one place the private buffer can be read: the hand-out zeroize and
+    //! the compaction are pinned here, where `buf` is visible. (The spare
+    //! capacity `compact` zeroes before truncating cannot be read without
+    //! `unsafe`, which this crate forbids; that clause is pinned by reading
+    //! `compact`, not by a test.)
+
+    use super::*;
+
+    fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
+        encode_frame(kind, payload).unwrap()
+    }
+
+    #[test]
+    fn a_handed_out_frame_is_zeroed_in_the_buffer_at_once() {
+        // An ADD_IDENTITY-shaped frame followed by a partial header: after the
+        // hand-out the consumed region is all zero while the partial bytes are
+        // untouched — before any push compacts anything.
+        let mut dec = FrameDecoder::new();
+        let mut wire = frame(17, &[0x41; 32]);
+        wire.extend_from_slice(&[0, 0, 0]);
+        dec.push(&wire).unwrap();
+        let f = dec.next_frame().unwrap().expect("one frame");
+        assert_eq!(f.kind(), 17);
+        assert_eq!(f.payload(), &[0x41; 32]);
+        assert_eq!(dec.consumed, wire.len() - 3);
+        assert!(
+            dec.buf[..dec.consumed].iter().all(|&b| b == 0),
+            "the handed-out bytes still sit in the buffer"
+        );
+        assert_eq!(&dec.buf[dec.consumed..], &[0, 0, 0]);
+        assert!(dec.next_frame().unwrap().is_none());
+    }
+
+    #[test]
+    fn compaction_keeps_exactly_the_live_bytes_and_resets_consumed() {
+        let mut dec = FrameDecoder::new();
+        let sign = frame(13, &[0x11; 95]);
+        let add = frame(17, &[0xAA; 150]);
+        let mut first = sign.clone();
+        first.extend_from_slice(&add[..100]);
+        dec.push(&first).unwrap();
+        assert_eq!(dec.next_frame().unwrap().expect("the sign").kind(), 13);
+        assert!(dec.next_frame().unwrap().is_none());
+        assert_eq!(dec.consumed, sign.len());
+        // The next push compacts: the partial frame moves to the front, the
+        // buffer holds nothing else, and the frame completes on later pushes.
+        dec.push(&add[100..105]).unwrap();
+        assert_eq!(dec.consumed, 0);
+        assert_eq!(dec.buf.len(), 105);
+        assert_eq!(&dec.buf[..], &add[..105]);
+        dec.push(&add[105..]).unwrap();
+        let f = dec.next_frame().unwrap().expect("the add");
+        assert_eq!(f.kind(), 17);
+        assert_eq!(f.payload(), &[0xAA; 150]);
+        assert!(dec.buf[..dec.consumed].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn debug_names_lengths_and_the_fault_never_the_bytes() {
+        let mut dec = FrameDecoder::new();
+        let mut wire = frame(11, &[]);
+        let add = frame(17, b"PRIVATE-KEY-BYTES");
+        wire.extend_from_slice(&add[..add.len() - 2]);
+        dec.push(&wire).unwrap();
+        let shown = format!("{dec:?}");
+        assert_eq!(
+            shown,
+            format!(
+                "FrameDecoder {{ buffered: {}, consumed: 0, fatal: None }}",
+                wire.len()
+            )
+        );
+        // A derived Debug would print the bytes as decimals.
+        assert!(!shown.contains("80, 82, 73, 86"), "{shown}");
+    }
 }
