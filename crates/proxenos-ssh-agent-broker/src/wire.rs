@@ -14,6 +14,8 @@
 //! session-bind's `is_forwarding` is "any nonzero", as OpenSSH reads it), so
 //! each grammar reads the raw byte and decides.
 
+use core::fmt;
+
 /// Why a wire read refused. Every variant is a malformation of the bytes
 /// themselves; what a malformed field *means* for a message is the caller's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -40,11 +42,20 @@ pub enum WireError {
     TrailingBytes(usize),
 }
 
-/// A cursor over one message's bytes.
-#[derive(Debug)]
+/// A cursor over one message's bytes. Debug redacts the buffer, including
+/// bytes already consumed: advancing the cursor does not erase them.
 pub struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
+}
+
+impl fmt::Debug for Reader<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reader")
+            .field("len", &self.buf.len())
+            .field("pos", &self.pos)
+            .finish()
+    }
 }
 
 impl<'a> Reader<'a> {
@@ -105,9 +116,18 @@ impl<'a> Reader<'a> {
 
 /// Builds wire-encoded bytes: the mirror of [`Reader`], for the replies this
 /// broker writes and the messages its test generators build.
-#[derive(Debug, Default)]
+/// Debug names only the length of the bytes buffered so far.
+#[derive(Default)]
 pub struct Writer {
     out: Vec<u8>,
+}
+
+impl fmt::Debug for Writer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Writer")
+            .field("len", &self.out.len())
+            .finish()
+    }
 }
 
 impl Writer {

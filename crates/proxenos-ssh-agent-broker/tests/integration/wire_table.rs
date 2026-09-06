@@ -97,3 +97,23 @@ fn finish_refuses_exactly_the_trailing_bytes() {
     assert_eq!(r.read_string(), Ok(&[7u8][..]));
     assert_eq!(r.finish(), Err(WireError::TrailingBytes(2)));
 }
+
+#[test]
+fn debug_of_a_reader_redacts_consumed_and_remaining_bytes() {
+    let marker = b"PRIVATE-WIRE-MARKER";
+    let mut reader = Reader::new(marker);
+    super::assert_debug_redacts(&reader, marker);
+    for _ in marker {
+        reader.read_u8().unwrap();
+    }
+    assert_eq!(reader.remaining(), 0);
+    super::assert_debug_redacts(&reader, marker);
+}
+
+#[test]
+fn debug_of_a_writer_redacts_buffered_bytes() {
+    let marker = b"PRIVATE-WIRE-MARKER";
+    let mut writer = proxenos_ssh_agent_broker::wire::Writer::new();
+    writer.put_string(marker);
+    super::assert_debug_redacts(&writer, marker);
+}

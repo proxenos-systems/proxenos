@@ -45,6 +45,8 @@
 //! certificate as the key it certifies, so hashing the certificate blob would
 //! silently match no grant. The certified key is the growth path.
 
+use core::fmt;
+
 use proxenos_grants::binding::BINDING_MAX_STRING_BYTES;
 
 use crate::hostkey::{HostKey, HostKeyError};
@@ -70,7 +72,8 @@ pub const FLAG_RSA_SHA2_256: u32 = 2;
 pub const FLAG_RSA_SHA2_512: u32 = 4;
 
 /// A `SIGN_REQUEST` payload, split but not yet judged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Both byte fields are still arbitrary client input; Debug redacts them.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SignRequest<'a> {
     /// The public key the client wants a signature from, as the wire
     /// carried it. Never parsed beyond its algorithm name: it is hashed for
@@ -80,6 +83,16 @@ pub struct SignRequest<'a> {
     pub data: &'a [u8],
     /// The request flags, forwarded verbatim once [`parse_tbs`] admits them.
     pub flags: u32,
+}
+
+impl fmt::Debug for SignRequest<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignRequest")
+            .field("key_blob_len", &self.key_blob.len())
+            .field("data_len", &self.data.len())
+            .field("flags", &self.flags)
+            .finish()
+    }
 }
 
 /// Split a `SIGN_REQUEST` payload into its three fields.
@@ -128,7 +141,8 @@ impl SshsigHash {
 }
 
 /// A to-be-signed blob that parsed to its last byte.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Debug preserves the parsed context but redacts the session id and digest.
+#[derive(Clone, PartialEq, Eq)]
 pub enum Tbs<'a> {
     /// An SSH userauth request.
     Userauth {
@@ -156,6 +170,37 @@ pub enum Tbs<'a> {
         /// `H(message)`, of the named algorithm's length.
         digest: &'a [u8],
     },
+}
+
+impl fmt::Debug for Tbs<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Userauth {
+                session_id,
+                user,
+                method,
+                algorithm,
+                host_key,
+            } => f
+                .debug_struct("Userauth")
+                .field("session_id_len", &session_id.len())
+                .field("user", user)
+                .field("method", method)
+                .field("algorithm", algorithm)
+                .field("host_key", host_key)
+                .finish(),
+            Self::Sshsig {
+                namespace,
+                hash,
+                digest,
+            } => f
+                .debug_struct("Sshsig")
+                .field("namespace", namespace)
+                .field("hash", hash)
+                .field("digest_len", &digest.len())
+                .finish(),
+        }
+    }
 }
 
 /// Why a `SIGN_REQUEST` was refused before any policy question was asked.

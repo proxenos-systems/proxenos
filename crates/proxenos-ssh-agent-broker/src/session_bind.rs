@@ -56,7 +56,8 @@ use crate::tbs::{MAX_SESSION_ID_LEN, Tbs};
 use crate::wire::{Reader, WireError};
 
 /// The four fields of a session-bind, structurally parsed and nothing more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Debug redacts all three unverified byte fields.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct RawBind<'a> {
     /// The host key blob, unparsed.
     pub host_key_blob: &'a [u8],
@@ -66,6 +67,17 @@ pub struct RawBind<'a> {
     pub signature: &'a [u8],
     /// The forwarding byte as sent; any nonzero value is forwarding.
     pub is_forwarding: u8,
+}
+
+impl fmt::Debug for RawBind<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawBind")
+            .field("host_key_blob_len", &self.host_key_blob.len())
+            .field("session_id_len", &self.session_id.len())
+            .field("signature_len", &self.signature.len())
+            .field("is_forwarding", &self.is_forwarding)
+            .finish()
+    }
 }
 
 /// Split a session-bind payload (the bytes after the extension name) into

@@ -659,3 +659,37 @@ fn each_sshsig_rule_refuses_by_name() {
         assert_eq!(got, expect, "row: {name}");
     }
 }
+
+#[test]
+fn debug_of_a_sign_request_redacts_the_unvalidated_key_and_data() {
+    let marker = b"PRIVATE-UNVALIDATED-BYTES";
+    let mut writer = Writer::new();
+    writer.put_string(marker).put_string(marker).put_u32(0);
+    let payload = writer.into_bytes();
+    let request = parse_sign_request(&payload).unwrap();
+    super::assert_debug_redacts(&request, marker);
+}
+
+#[test]
+fn debug_of_userauth_redacts_the_session_identifier() {
+    let marker = b"PRIVATE-SESSION-MARKER";
+    let key = key_blob(b"ssh-ed25519");
+    let data = Userauth {
+        session_id: marker,
+        ..Userauth::classic(&key)
+    }
+    .encode();
+    let tbs = judge(&key, &data, 0).unwrap();
+    super::assert_debug_redacts(&tbs, marker);
+}
+
+#[test]
+fn debug_of_sshsig_redacts_the_digest_bytes() {
+    let marker = b"PRIVATE-DIGEST-MARKER";
+    let key = key_blob(b"ssh-ed25519");
+    let mut digest = [0; 32];
+    digest[..marker.len()].copy_from_slice(marker);
+    let data = sshsig(b"git", b"", b"sha256", &digest, b"");
+    let tbs = judge(&key, &data, 0).unwrap();
+    super::assert_debug_redacts(&tbs, marker);
+}

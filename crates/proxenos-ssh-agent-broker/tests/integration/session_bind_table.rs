@@ -637,3 +637,12 @@ fn the_host_key_refusal_reason_splits_four_ways() {
         assert_eq!(BindRefusal::HostKey(e).as_str(), e.as_str());
     }
 }
+
+#[test]
+fn debug_of_a_raw_bind_redacts_every_unverified_field() {
+    let marker = b"PRIVATE-UNVERIFIED-BYTES";
+    // These fields are arbitrary client input until apply_bind validates them.
+    let bind = encode_session_bind(marker, marker, marker, 0);
+    let raw = parse_session_bind(body(&bind.bytes)).unwrap();
+    super::assert_debug_redacts(&raw, marker);
+}

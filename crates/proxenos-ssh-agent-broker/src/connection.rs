@@ -39,6 +39,8 @@
 //! decisions are posture-dependent — every other refusal is a structural
 //! incapacity, not a verdict.
 
+use core::fmt;
+
 use proxenos_grants::DenyReason;
 use zeroize::Zeroizing;
 
@@ -545,12 +547,21 @@ impl<'c> SignPending<'c> {
 
 /// An authorized signature: the bytes to send upstream, and the terminal that
 /// records the outcome once the upstream answers.
-#[derive(Debug)]
+/// Debug names the frame's length, never its session identifier or digest.
 pub struct Forward<'c> {
     /// The exact SIGN_REQUEST to write to the operator's agent. Zeroizes on
     /// drop: the to-be-signed blob inside repeats the session id.
     pub upstream_frame: Zeroizing<Vec<u8>>,
     pending: RelayPending<'c>,
+}
+
+impl fmt::Debug for Forward<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Forward")
+            .field("upstream_frame_len", &self.upstream_frame.len())
+            .field("pending", &self.pending)
+            .finish()
+    }
 }
 
 impl Forward<'_> {

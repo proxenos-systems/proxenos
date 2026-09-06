@@ -20,3 +20,20 @@ mod tbs_table;
 mod vectors;
 mod verdict_table;
 mod wire_table;
+
+/// Pretty Debug splits byte lists across lines; check both renderings.
+fn assert_debug_redacts(value: &impl std::fmt::Debug, marker: &[u8]) {
+    let decimal = marker
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    for shown in [format!("{value:?}"), format!("{value:#?}")] {
+        assert!(!shown.contains(std::str::from_utf8(marker).unwrap()));
+        let compact: String = shown.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(
+            !compact.contains(&decimal),
+            "Debug exposed the raw byte marker"
+        );
+    }
+}

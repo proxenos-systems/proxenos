@@ -1283,3 +1283,26 @@ fn the_detail_as_str_methods_return_their_exact_strings() {
         assert!(DETAILS.contains(&d), "{d}");
     }
 }
+
+#[test]
+fn debug_of_an_allowed_forward_redacts_the_session_bytes() {
+    let marker = b"PRIVATE-SESSION-MARKER";
+    let key = user_key();
+    let wire = sign_frame(&key, marker);
+    let keys = [Fingerprint::of_blob(&key)];
+    let coverage = proxenos_ssh_agent_broker::identities::Coverage {
+        keys: &keys,
+        advisory: false,
+    };
+    let mut conn = Connection::new();
+    conn.push(&wire).unwrap();
+    let Step::Sign(pending) = conn.next(&coverage).unwrap().unwrap() else {
+        panic!("the covered request must reach the verdict");
+    };
+    super::assert_debug_redacts(&pending, marker);
+    let forward = pending.allow();
+    assert_eq!(forward.upstream_frame.as_slice(), wire);
+    super::assert_debug_redacts(&forward, marker);
+    drop(forward.unavailable());
+    assert!(conn.finish().is_ok());
+}
