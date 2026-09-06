@@ -34,6 +34,7 @@ pub mod framing;
 #[cfg(feature = "generators")]
 pub mod generators;
 pub mod hostkey;
+pub mod identities;
 pub mod message;
 pub mod session_bind;
 pub mod tbs;

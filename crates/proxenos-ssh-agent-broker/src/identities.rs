@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! P3-5 — the identities filter: what a sandbox is shown of the operator's
+//! keys (PRD decision 2's listing rule).
+//!
+//! `REQUEST_IDENTITIES` is forwarded upstream and the `IDENTITIES_ANSWER`
+//! that comes back — `uint32 nkeys, (string blob, string comment) × nkeys`
+//! — is rewritten before any byte of it reaches the sandbox: a key is
+//! listed iff an `ssh-signing` grant covers its fingerprint, in the
+//! upstream's order, and EVERY listed comment is replaced by the key's
+//! fingerprint. The comment is operator metadata (`ssh-add` records the key
+//! file's path or the operator's label) and the sandbox has no business
+//! reading it; the fingerprint is what `ssh-add -l` shows anyway and what a
+//! grant names, so the sandbox sees exactly the identity the grant does.
+//!
+//! The parse is stricter than OpenSSH's own client in two named ways.
+//! `nkeys` is refused above [`MAX_AGENT_IDENTITIES`] BEFORE any entry is
+//! read — the same cap `authfd.c` applies — so the count word alone decides
+//! and no allocation follows it. Bytes after the last pair are refused where
+//! `ssh_fetch_identitylist` would read `nkeys` pairs and ignore the rest
+//! (`docs/future/0105`); nothing legitimate produces them.
+//!
+//! Certificates (`*-cert-v01@openssh.com` blobs) are withheld and counted,
+//! never a reason to refuse the answer: OpenSSH fingerprints a certificate
+//! as the key it certifies, so the raw-blob hash matches no grant and
+//! listing one would show a key no grant covers; refusing the whole answer
+//! would deny a sandbox its plain keys because the operator also holds a
+//! certificate (`docs/future/0104`).
+//!
+//! Under `audit` posture ([`Coverage::advisory`]) every plain key is listed
+//! — the posture records, it never refuses — and the keys that WOULD have
+//! been withheld are counted, so the audit row carries what arming would
+//! change. An empty answer is a state, not an error: it is also exactly what
+//! a locked upstream agent returns; the daemon's health line, not these
+//! counts, tells the two apart.
+
+use crate::fingerprint::Fingerprint;
+use crate::framing::encode_frame;
+use crate::message::reply;
+use crate::wire::{Reader, WireError, Writer};
+
+/// OpenSSH's `MAX_AGENT_IDENTITIES` (`authfd.c`): an answer announcing more
+/// keys is refused outright, count word first.
+pub const MAX_AGENT_IDENTITIES: u32 = 2048;
+
+const CERT_SUFFIX: &[u8] = b"-cert-v01@openssh.com";
+
+/// What the grant plane covers, as the daemon derives it from the installed
+/// `ssh-signing` grants: the covered-key set and the enforcement posture.
+/// Read fresh at every use — the daemon rebuilds it when the set changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Coverage<'a> {
+    /// Every `key_fingerprints` entry of every installed `ssh-signing` grant
+    /// naming this seat, parsed. Membership is the whole test; order is
+    /// irrelevant.
+    pub keys: &'a [Fingerprint],
+    /// `true` under `audit` posture: an uncovered key is listed (and counted
+    /// in [`IdentitiesCounts::would_withhold`]) and a sign request for one
+    /// still reaches the verdict, recorded as uncovered rather than refused.
+    /// The daemon's verdict door collapses `audit` denials the same way; this
+    /// flag keeps the broker from being the one point where `audit` refuses.
+    pub advisory: bool,
+}
+
+impl Coverage<'_> {
+    /// Whether a grant covers `fp`.
+    pub fn covers(&self, fp: &Fingerprint) -> bool {
+        self.keys.contains(fp)
+    }
+}
+
+/// One `(blob, comment)` pair as the upstream listed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identity<'a> {
+    /// The public-key blob, exactly as the wire carried it.
+    pub blob: &'a [u8],
+    /// The upstream's comment — arbitrary bytes, never shown to the sandbox.
+    pub comment: &'a [u8],
+}
+
+impl Identity<'_> {
+    /// Whether the blob's leading algorithm name marks a certificate. A blob
+    /// whose name does not even parse is not a certificate; it is hashed like
+    /// any other and matches no grant.
+    pub fn is_certificate(&self) -> bool {
+        Reader::new(self.blob)
+            .read_string()
+            .is_ok_and(|name| name.ends_with(CERT_SUFFIX))
+    }
+}
+
+/// Why an upstream identities answer was refused, or could not be answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum IdentitiesError {
+    /// A field did not decode, or bytes trailed the last pair.
+    #[error("malformed identities answer: {0}")]
+    Wire(WireError),
+    /// The count word exceeds `MAX_AGENT_IDENTITIES`; nothing after it was
+    /// read.
+    #[error("identities answer announces {n} keys, over the 2048 cap")]
+    TooManyIdentities {
+        /// The refused count.
+        n: u32,
+    },
+    /// The filtered answer would not fit in one frame. Cannot happen for an
+    /// answer that itself arrived in one frame — the fingerprint comment is
+    /// 50 bytes, and the upstream's comment may be shorter — but the encoder
+    /// is total, not trusting.
+    #[error("the filtered identities answer exceeds the frame ceiling")]
+    AnswerOverCeiling,
+}
+
+/// How the upstream's list was partitioned. `listed + withheld +
+/// withheld_certificates` is the upstream's count; `would_withhold ≤ listed`
+/// and is nonzero only under `advisory`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IdentitiesCounts {
+    /// Keys the sandbox was shown.
+    pub listed: u32,
+    /// Plain keys no grant covers, withheld (enforcing posture only).
+    pub withheld: u32,
+    /// Certificate blobs, withheld in every posture.
+    pub withheld_certificates: u32,
+    /// Plain keys no grant covers that were listed anyway because the
+    /// posture is advisory.
+    pub would_withhold: u32,
+}
+
+/// A filtered answer: the frame to send and the counts for the audit row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Filtered {
+    /// `IDENTITIES_ANSWER`, framed, ready for the sandbox.
+    pub frame: Vec<u8>,
+    /// The partition.
+    pub counts: IdentitiesCounts,
+}
+
+/// Parse an `IDENTITIES_ANSWER` payload (the bytes after the type byte) into
+/// its pairs. The count is judged before any pair is read; the grammar must
+/// end exactly at the last pair.
+pub fn parse_identities_answer(payload: &[u8]) -> Result<Vec<Identity<'_>>, IdentitiesError> {
+    let mut reader = Reader::new(payload);
+    let n = reader.read_u32().map_err(IdentitiesError::Wire)?;
+    if n > MAX_AGENT_IDENTITIES {
+        return Err(IdentitiesError::TooManyIdentities { n });
+    }
+    // No `with_capacity(n)`: the count is bounded, but the bytes behind it
+    // are what decide how many entries exist.
+    let mut identities = Vec::new();
+    for _ in 0..n {
+        let blob = reader.read_string().map_err(IdentitiesError::Wire)?;
+        let comment = reader.read_string().map_err(IdentitiesError::Wire)?;
+        identities.push(Identity { blob, comment });
+    }
+    reader.finish().map_err(IdentitiesError::Wire)?;
+    Ok(identities)
+}
+
+/// Encode pairs as an `IDENTITIES_ANSWER` frame. The filter's output path,
+/// and the shape a fake upstream answers with.
+pub fn encode_identities_answer(identities: &[Identity<'_>]) -> Result<Vec<u8>, IdentitiesError> {
+    let n = u32::try_from(identities.len()).map_err(|_| IdentitiesError::AnswerOverCeiling)?;
+    let mut body = Writer::new();
+    body.put_u32(n);
+    for id in identities {
+        body.put_string(id.blob);
+        body.put_string(id.comment);
+    }
+    encode_frame(reply::IDENTITIES_ANSWER, &body.into_bytes())
+        .map_err(|_| IdentitiesError::AnswerOverCeiling)
+}
+
+/// Filter the upstream's list by `coverage`: covered plain keys in upstream
+/// order, every comment rewritten to the key's fingerprint, certificates
+/// withheld, uncovered keys withheld or (advisory) listed and counted.
+pub fn filter(
+    identities: &[Identity<'_>],
+    coverage: &Coverage<'_>,
+) -> Result<Filtered, IdentitiesError> {
+    let mut counts = IdentitiesCounts::default();
+    // The fingerprint strings must outlive the borrowed pairs handed to the
+    // encoder, so they are computed first and borrowed after.
+    let mut kept: Vec<(&[u8], Fingerprint)> = Vec::new();
+    for id in identities {
+        if id.is_certificate() {
+            counts.withheld_certificates += 1;
+            continue;
+        }
+        let fp = Fingerprint::of_blob(id.blob);
+        let covered = coverage.covers(&fp);
+        if !covered {
+            if coverage.advisory {
+                counts.would_withhold += 1;
+            } else {
+                counts.withheld += 1;
+                continue;
+            }
+        }
+        counts.listed += 1;
+        kept.push((id.blob, fp));
+    }
+    let listed: Vec<Identity<'_>> = kept
+        .iter()
+        .map(|(blob, fp)| Identity {
+            blob,
+            comment: fp.as_str().as_bytes(),
+        })
+        .collect();
+    let frame = encode_identities_answer(&listed)?;
+    Ok(Filtered { frame, counts })
+}

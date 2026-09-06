@@ -33,19 +33,29 @@ and nothing else.
 | `generators` | feature | structured inputs (`Arbitrary`), encoders, test keys, the mutation layer — the proptest twin's and the fuzz targets' one generator set |
 | `session_bind` | P3-4 | `session-bind@openssh.com`: the four fields, the pinned refusal order, the forwarding taint, at most one verified bind per connection, the last attempt kept for audit; the sign-time destination rule joining bind and blob (`bound_by`) |
 | `message` | P3-2 | the allow-list as a total function over the type byte: 11/13/27 handled, nine defined types and every undefined byte refused by name; the `session-bind@openssh.com` / `query` name sub-list; the reply frames incl. the local `query` answer |
+| `identities` | P3-5 | the identities filter: the upstream `IDENTITIES_ANSWER` parsed to its last byte (count judged first, OpenSSH's 2048 cap), covered keys kept in upstream order with EVERY comment rewritten to the fingerprint, certificates withheld and counted, the advisory posture listing what enforcement would withhold; `Coverage` is the daemon-derived covered-key set + posture |
 
-Later gortyn/3.1 commits add the identities filter, the verdict adapter, and
+`fingerprint` also carries the string door, `Fingerprint::parse`, for the
+grant strings the daemon holds: the grammar is `proxenos-grants`' own
+(`SHA256:` + 43 unpadded standard-alphabet characters, final low bits zero),
+pinned equal through the grants crate's public `Binding::validate`.
+
+Later gortyn/3.1 commits add the verdict adapter, the connection driver and
 the fake upstream.
 
 ## Deviations from OpenSSH, named
 
 - Framing: none — the ceiling is OpenSSH's `AGENT_MAX_LEN`, and both header
   faults close the connection exactly as `process_message` returning -1 does.
-- Allow-list: none in the reply bytes — an unknown request type or an
-  unsupported extension name answers `SSH_AGENT_FAILURE` (5) as
+- Allow-list: none in the reply bytes against OpenSSH ≥ 10.3 (`query` and
+  code 28 landed in 10.3; ≤ 10.2 answers 5 to both) — an unknown request
+  type or an unsupported extension name answers `SSH_AGENT_FAILURE` (5) as
   `process_message` / `process_extension` do; a supported extension that
   fails answers `SSH_AGENT_EXTENSION_FAILURE` (28) as `send_status_generic`
-  does. What differs is the set: nine defined request types OpenSSH serves
+  does. The installed 10.3p1 appends a spurious `SSH_AGENT_SUCCESS` after
+  its `query` reply (fixed upstream with a `replied` flag); the broker sends
+  ONE frame, and the oracle is `ssh-agent.c`, never a recording of the
+  installed agent. What differs is the set: nine defined request types OpenSSH serves
   are refused here by construction (PRD decision 2), and `query` is answered
   by the broker, never forwarded upstream. A `query` carrying bytes after
   its name is refused where OpenSSH would ignore them.
@@ -75,6 +85,16 @@ the fake upstream.
   connection answers `SSH_AGENT_FAILURE` (5) to everything. An SSHSIG request
   on a bound connection is refused — stricter than OpenSSH, which keys on
   the key's constraints; no real flow reaches it.
+- Identities: the upstream answer is parsed to its LAST byte — trailing
+  bytes after the final `(blob, comment)` pair are refused where OpenSSH's
+  `ssh_fetch_identitylist` reads `nkeys` pairs and ignores the rest
+  (`docs/future/0105`); the 2048 cap is OpenSSH's own `MAX_AGENT_IDENTITIES`,
+  judged from the count word before any pair is read. What the sandbox is
+  shown is filtered by grant coverage in upstream order, never by bind
+  state, with every comment replaced by the key's fingerprint; certificate
+  blobs are withheld and counted rather than refusing the answer
+  (`docs/future/0104`). An empty answer is also what a locked upstream
+  returns — the daemon's health line, not the filter, tells them apart.
 
 ## Testing
 

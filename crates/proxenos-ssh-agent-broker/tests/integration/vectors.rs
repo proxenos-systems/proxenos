@@ -531,3 +531,91 @@ fn the_recorded_rsa_bind_pins_every_rsa_signature_arm() {
         Err(VerifyError::Invalid)
     );
 }
+
+// ---- appended in the second session (P3-5) ----
+
+/// Every recorded IDENTITIES_ANSWER parses to the tap's list, and the filter
+/// — with the covered set built from the tap's STRINGS through
+/// `Fingerprint::parse`, never from the blob — hands the sandbox the recorded
+/// blob byte for byte with the tap's string as its comment. The recording is
+/// the blob's source (the tap carries none); with no coverage it hands back
+/// `12 || 0`.
+#[test]
+fn every_recorded_identities_answer_filters_to_the_recorded_blob_with_the_fingerprint_as_comment() {
+    use proxenos_ssh_agent_broker::framing::encode_frame;
+    use proxenos_ssh_agent_broker::identities::{
+        Coverage, IdentitiesCounts, filter, parse_identities_answer,
+    };
+    use proxenos_ssh_agent_broker::wire::Writer;
+    let mut answers = 0;
+    for leg in legs() {
+        let mut per_conn: BTreeMap<u64, Vec<&RecordedFrame>> = BTreeMap::new();
+        for f in &leg.frames {
+            per_conn.entry(f.conn).or_default().push(f);
+        }
+        for (conn, frames) in per_conn {
+            let tap = &leg.tap[&conn];
+            for (frame, rec) in frames.iter().zip(tap) {
+                if frame.client_to_agent || frame.kind != 12 {
+                    continue;
+                }
+                let where_ = format!("{}/{conn}", leg.name);
+                let listed = parse_identities_answer(&frame.bytes[5..])
+                    .unwrap_or_else(|e| panic!("{where_}: {e}"));
+                let tap_strings: Vec<&str> = rec["identities"]
+                    .as_array()
+                    .expect("identities")
+                    .iter()
+                    .map(|v| v.as_str().unwrap())
+                    .collect();
+                let ours: Vec<String> = listed
+                    .iter()
+                    .map(|i| Fingerprint::of_blob(i.blob).as_str().to_owned())
+                    .collect();
+                assert_eq!(ours, tap_strings, "{where_}");
+                // The recorded comment is the operator's label, not the fp.
+                assert_eq!(listed[0].comment, b"record-client", "{where_}");
+                // The consumer's path: grant strings → Fingerprint::parse.
+                let keys: Vec<Fingerprint> = tap_strings
+                    .iter()
+                    .map(|s| Fingerprint::parse(s).expect("the tap's string is grant-shaped"))
+                    .collect();
+                let out = filter(
+                    &listed,
+                    &Coverage {
+                        keys: &keys,
+                        advisory: false,
+                    },
+                )
+                .unwrap();
+                let mut body = Writer::new();
+                body.put_u32(u32::try_from(listed.len()).unwrap());
+                for (id, s) in listed.iter().zip(&tap_strings) {
+                    body.put_string(id.blob);
+                    body.put_string(s.as_bytes());
+                }
+                let expected = encode_frame(12, &body.into_bytes()).unwrap();
+                assert_eq!(out.frame, expected, "{where_}");
+                assert_eq!(
+                    out.counts,
+                    IdentitiesCounts {
+                        listed: 1,
+                        ..IdentitiesCounts::default()
+                    },
+                    "{where_}"
+                );
+                let none = filter(
+                    &listed,
+                    &Coverage {
+                        keys: &[],
+                        advisory: false,
+                    },
+                )
+                .unwrap();
+                assert_eq!(none.frame, [0, 0, 0, 5, 12, 0, 0, 0, 0], "{where_}");
+                answers += 1;
+            }
+        }
+    }
+    assert_eq!(answers, 11);
+}
