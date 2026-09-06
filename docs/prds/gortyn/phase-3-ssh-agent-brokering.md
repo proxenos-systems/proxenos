@@ -64,7 +64,9 @@ want `git push` today).
 2. **Sandbox-facing message allow-list:** permit `SSH_AGENTC_REQUEST_IDENTITIES`
    (11), `SSH_AGENTC_SIGN_REQUEST` (13), and `SSH_AGENTC_EXTENSION` (27)
    restricted to `session-bind@openssh.com` and `query`. Everything else —
-   add-identity (17/25), remove (18/19), smartcard add/remove (20/21/26),
+   add-identity (17/25), remove (18/19, and the SSH1-era 9 that OpenSSH's
+   agent still serves as a wipe and `ssh-add -D` still sends — named
+   2026-09-06 from the 3.1 review), smartcard add/remove (20/21/26),
    lock/unlock (22/23) — returns `SSH_AGENT_FAILURE` (5) and an audit line.
    Refusing the smartcard/PKCS#11 family forecloses the CVE-2023-38408
    pattern (forwarded agent loading provider `.so` → workstation RCE)

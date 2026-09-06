@@ -9,10 +9,12 @@
 //! `session-bind@openssh.com` and `query`. Everything else answers
 //! `SSH_AGENT_FAILURE` with a reason that names what was tried — the
 //! add/remove family (a sandbox never adds a key to the operator's agent),
-//! the smartcard family (refusing PKCS#11 provider loading forecloses the
-//! CVE-2023-38408 pattern by construction), lock/unlock, and every byte the
-//! protocol does not define. The refusal never looks inside the payload: a
-//! forbidden frame's bytes are dropped — and zeroized — unread.
+//! including the SSH1-era `REMOVE_ALL_RSA_IDENTITIES` (9) that OpenSSH's
+//! agent still serves as a wipe and `ssh-add -D` still sends after its
+//! modern twin; the smartcard family (refusing PKCS#11 provider loading
+//! forecloses the CVE-2023-38408 pattern by construction); lock/unlock; and
+//! every byte the protocol does not define. The refusal never looks inside
+//! the payload: a forbidden frame's bytes are dropped — and zeroized — unread.
 //!
 //! Reply codes follow OpenSSH ≥ 10.3 byte for byte (PRD decision 1; `query`
 //! and code 28 landed in 10.3, and ≤ 10.2 answers 5 to both): an unknown
@@ -31,8 +33,13 @@
 use crate::framing::encode_frame;
 use crate::wire::{Reader, WireError, Writer};
 
-/// Client → agent message numbers (draft-miller-ssh-agent §5.1).
+/// Client → agent message numbers (draft-miller-ssh-agent §5.1, plus the one
+/// SSH1-era number OpenSSH's agent still dispatches).
 pub mod kind {
+    /// `SSH_AGENTC_REMOVE_ALL_RSA_IDENTITIES` — the SSH1 wipe (`authfd.h`),
+    /// absent from the draft but served by `process_remove_all_identities`
+    /// at V_10_3_P1 and master, and sent by `ssh-add -D` after 19.
+    pub const REMOVE_ALL_RSA_IDENTITIES: u8 = 9;
     /// `SSH_AGENTC_REQUEST_IDENTITIES`
     pub const REQUEST_IDENTITIES: u8 = 11;
     /// `SSH_AGENTC_SIGN_REQUEST`
@@ -84,6 +91,8 @@ pub const QUERY_EXTENSION: &[u8] = b"query";
 /// refusal's audit reason says what was attempted, without the payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForbiddenKind {
+    /// 9 — the SSH1-era wipe, which OpenSSH still serves as one.
+    RemoveAllRsaIdentities,
     /// 17 — would add a key to the operator's agent.
     AddIdentity,
     /// 18 — would remove one.
@@ -108,6 +117,7 @@ impl ForbiddenKind {
     /// The type byte this variant refuses.
     pub fn type_byte(self) -> u8 {
         match self {
+            Self::RemoveAllRsaIdentities => kind::REMOVE_ALL_RSA_IDENTITIES,
             Self::AddIdentity => kind::ADD_IDENTITY,
             Self::RemoveIdentity => kind::REMOVE_IDENTITY,
             Self::RemoveAllIdentities => kind::REMOVE_ALL_IDENTITIES,
@@ -123,6 +133,7 @@ impl ForbiddenKind {
     /// The audit-facing name.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::RemoveAllRsaIdentities => "remove_all_rsa_identities",
             Self::AddIdentity => "add_identity",
             Self::RemoveIdentity => "remove_identity",
             Self::RemoveAllIdentities => "remove_all_identities",
@@ -159,6 +170,9 @@ pub fn classify(type_byte: u8) -> Disposition {
         kind::REQUEST_IDENTITIES => Disposition::RequestIdentities,
         kind::SIGN_REQUEST => Disposition::SignRequest,
         kind::EXTENSION => Disposition::Extension,
+        kind::REMOVE_ALL_RSA_IDENTITIES => {
+            Disposition::Forbidden(ForbiddenKind::RemoveAllRsaIdentities)
+        }
         kind::ADD_IDENTITY => Disposition::Forbidden(ForbiddenKind::AddIdentity),
         kind::REMOVE_IDENTITY => Disposition::Forbidden(ForbiddenKind::RemoveIdentity),
         kind::REMOVE_ALL_IDENTITIES => Disposition::Forbidden(ForbiddenKind::RemoveAllIdentities),

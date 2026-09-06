@@ -249,6 +249,35 @@ pub enum TbsError {
     },
 }
 
+impl TbsError {
+    /// The append-only audit detail. `Wire(_)` collapses to `wire`; a host-key
+    /// sub-error relays the four-way [`HostKeyError`] split.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Wire(_) => "wire",
+            Self::CertificateKey => "certificate_key",
+            Self::UnsupportedFlags { .. } => "unsupported_flags",
+            Self::SessionIdEmpty => "session_id_empty",
+            Self::SessionIdTooLong { .. } => "session_id_too_long",
+            Self::NotUserauthRequest { .. } => "not_userauth_request",
+            Self::InvalidUser => "invalid_user",
+            Self::UserTooLong { .. } => "user_too_long",
+            Self::ServiceNotSshConnection => "service_not_ssh_connection",
+            Self::UnknownMethod => "unknown_method",
+            Self::SignatureFlagNotOne { .. } => "signature_flag_not_one",
+            Self::InvalidAlgorithm => "invalid_algorithm",
+            Self::AlgorithmKeyMismatch => "algorithm_key_mismatch",
+            Self::PublicKeyMismatch => "public_key_mismatch",
+            Self::HostKey(e) => e.as_str(),
+            Self::InvalidNamespace => "invalid_namespace",
+            Self::NamespaceTooLong { .. } => "namespace_too_long",
+            Self::ReservedNotEmpty { .. } => "reserved_not_empty",
+            Self::UnknownHashAlgorithm => "unknown_hash_algorithm",
+            Self::DigestLength { .. } => "digest_length",
+        }
+    }
+}
+
 /// A key blob's leading algorithm name, the only part of a user key this
 /// broker reads.
 fn key_algorithm_name(blob: &[u8]) -> Result<&[u8], TbsError> {

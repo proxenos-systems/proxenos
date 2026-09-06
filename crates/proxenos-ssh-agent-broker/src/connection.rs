@@ -48,11 +48,11 @@ use crate::identities::{
     Coverage, IdentitiesCounts, IdentitiesError, filter, parse_identities_answer,
 };
 use crate::message::{
-    Disposition, Extension, ExtensionRefusal, ForbiddenKind, classify, failure, kind,
-    parse_extension, query_response, reply, success,
+    Disposition, Extension, ExtensionRefusal, classify, failure, kind, parse_extension,
+    query_response, reply, success,
 };
 use crate::session_bind::ConnectionState;
-use crate::tbs::{TbsError, parse_sign_request, parse_tbs};
+use crate::tbs::{parse_sign_request, parse_tbs};
 use crate::verdict::SignContext;
 
 /// How one request was answered.
@@ -251,7 +251,7 @@ impl Connection {
         match classify(kind) {
             Disposition::Forbidden(k) => Step::Reply {
                 frame: failure(),
-                record: Record::refused(kind, "forbidden_type", Some(forbidden_detail(k))),
+                record: Record::refused(kind, "forbidden_type", Some(k.as_str())),
             },
             Disposition::Unknown(_) => Step::Reply {
                 frame: failure(),
@@ -311,7 +311,7 @@ impl Connection {
             Err(e) => {
                 return Step::Reply {
                     frame: failure(),
-                    record: Record::refused(kind, "malformed", Some(tbs_detail(e))),
+                    record: Record::refused(kind, "malformed", Some(e.as_str())),
                 };
             }
         };
@@ -324,7 +324,7 @@ impl Connection {
         let tbs = match parse_tbs(&request) {
             Ok(t) => t,
             Err(e) => {
-                let mut record = Record::refused(kind, "malformed", Some(tbs_detail(e)));
+                let mut record = Record::refused(kind, "malformed", Some(e.as_str()));
                 record.key_fp = Some(key_fp);
                 return Step::Reply {
                     frame: failure(),
@@ -617,37 +617,5 @@ impl RelayPending<'_> {
             Some(failure_kind.as_str()),
         );
         (failure(), record.into_record(row))
-    }
-}
-
-/// The append-only detail for a forbidden request type.
-fn forbidden_detail(kind: ForbiddenKind) -> &'static str {
-    kind.as_str()
-}
-
-/// The append-only detail for a to-be-signed malformation. `Wire(_)` collapses
-/// to `wire`; a host-key sub-error relays the four-way `HostKeyError` split.
-fn tbs_detail(error: TbsError) -> &'static str {
-    match error {
-        TbsError::Wire(_) => "wire",
-        TbsError::CertificateKey => "certificate_key",
-        TbsError::UnsupportedFlags { .. } => "unsupported_flags",
-        TbsError::SessionIdEmpty => "session_id_empty",
-        TbsError::SessionIdTooLong { .. } => "session_id_too_long",
-        TbsError::NotUserauthRequest { .. } => "not_userauth_request",
-        TbsError::InvalidUser => "invalid_user",
-        TbsError::UserTooLong { .. } => "user_too_long",
-        TbsError::ServiceNotSshConnection => "service_not_ssh_connection",
-        TbsError::UnknownMethod => "unknown_method",
-        TbsError::SignatureFlagNotOne { .. } => "signature_flag_not_one",
-        TbsError::InvalidAlgorithm => "invalid_algorithm",
-        TbsError::AlgorithmKeyMismatch => "algorithm_key_mismatch",
-        TbsError::PublicKeyMismatch => "public_key_mismatch",
-        TbsError::HostKey(e) => e.as_str(),
-        TbsError::InvalidNamespace => "invalid_namespace",
-        TbsError::NamespaceTooLong { .. } => "namespace_too_long",
-        TbsError::ReservedNotEmpty { .. } => "reserved_not_empty",
-        TbsError::UnknownHashAlgorithm => "unknown_hash_algorithm",
-        TbsError::DigestLength { .. } => "digest_length",
     }
 }

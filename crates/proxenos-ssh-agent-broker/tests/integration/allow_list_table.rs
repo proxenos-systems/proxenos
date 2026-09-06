@@ -15,6 +15,11 @@ use proxenos_ssh_agent_broker::message::{
 use proxenos_ssh_agent_broker::wire::WireError;
 
 const FORBIDDEN: &[(u8, ForbiddenKind, &str)] = &[
+    (
+        9,
+        ForbiddenKind::RemoveAllRsaIdentities,
+        "remove_all_rsa_identities",
+    ),
     (17, ForbiddenKind::AddIdentity, "add_identity"),
     (18, ForbiddenKind::RemoveIdentity, "remove_identity"),
     (
@@ -71,7 +76,7 @@ fn every_type_byte_has_exactly_its_expected_disposition() {
             }
         }
     }
-    assert_eq!((handled, forbidden, unknown), (3, 9, 244));
+    assert_eq!((handled, forbidden, unknown), (3, 10, 243));
 }
 
 #[test]
@@ -100,7 +105,7 @@ fn forbidden_kinds_name_their_type_byte_and_reason() {
         assert_eq!(classify(k.type_byte()), Disposition::Forbidden(*k));
         assert!(names.insert(*name), "duplicate reason {name}");
     }
-    assert_eq!(names.len(), 9);
+    assert_eq!(names.len(), 10);
 }
 
 fn string(bytes: &[u8]) -> Vec<u8> {

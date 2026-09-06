@@ -18,8 +18,13 @@ use proxenos_ssh_agent_broker::generators::{
     FakeUpstream, Fault, KeyAlgorithm, Rig, ScriptedVerdict, TestKey, UserauthSpec,
     encode_sign_request,
 };
+use proxenos_ssh_agent_broker::hostkey::{HostKeyError, VerifyError};
 use proxenos_ssh_agent_broker::identities::IdentitiesError;
-use proxenos_ssh_agent_broker::message::{ExtensionRefusal, kind, request_identities};
+use proxenos_ssh_agent_broker::message::{
+    ExtensionRefusal, ForbiddenKind, kind, request_identities,
+};
+use proxenos_ssh_agent_broker::session_bind::{BindRefusal, BoundBy, DestinationRefusal};
+use proxenos_ssh_agent_broker::tbs::TbsError;
 use proxenos_ssh_agent_broker::verdict::SignContext;
 use proxenos_ssh_agent_broker::wire::WireError;
 use static_assertions::assert_impl_all;
@@ -83,7 +88,8 @@ const REASONS: &[&str] = &[
 /// Every detail `Outcome::Refused.detail` can carry — the append-only detail
 /// vocabulary.
 const DETAILS: &[&str] = &[
-    // the nine ForbiddenKind names.
+    // the ten ForbiddenKind names.
+    "remove_all_rsa_identities",
     "add_identity",
     "remove_identity",
     "remove_all_identities",
@@ -160,6 +166,257 @@ fn the_two_vocabularies_are_exhaustive_distinct_and_meet_only_at_the_host_key_st
             "hostkey_weak",
         ])
     );
+}
+
+/// Every `as_str` arm in the crate, read off its enum — so a renamed or
+/// swapped string is caught by the code's own output, not by the two literal
+/// lists agreeing with themselves. The lists are then pinned as EXACTLY the
+/// union of what the enums emit (plus the driver's own literals), with their
+/// cardinalities, which is what makes them the append-only vocabularies.
+#[test]
+fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
+    let wire = WireError::TrailingBytes(1);
+    let forbidden: [(ForbiddenKind, &str); 10] = [
+        (
+            ForbiddenKind::RemoveAllRsaIdentities,
+            "remove_all_rsa_identities",
+        ),
+        (ForbiddenKind::AddIdentity, "add_identity"),
+        (ForbiddenKind::RemoveIdentity, "remove_identity"),
+        (ForbiddenKind::RemoveAllIdentities, "remove_all_identities"),
+        (ForbiddenKind::AddSmartcardKey, "add_smartcard_key"),
+        (ForbiddenKind::RemoveSmartcardKey, "remove_smartcard_key"),
+        (ForbiddenKind::Lock, "lock"),
+        (ForbiddenKind::Unlock, "unlock"),
+        (ForbiddenKind::AddIdConstrained, "add_id_constrained"),
+        (
+            ForbiddenKind::AddSmartcardKeyConstrained,
+            "add_smartcard_key_constrained",
+        ),
+    ];
+    let host_key: [(HostKeyError, &str); 5] = [
+        (HostKeyError::Malformed(wire), "hostkey_invalid"),
+        (HostKeyError::Certificate, "hostkey_certificate_unsupported"),
+        (
+            HostKeyError::UnsupportedAlgorithm,
+            "unsupported_hostkey_algorithm",
+        ),
+        (HostKeyError::InvalidKey, "hostkey_invalid"),
+        (HostKeyError::WeakKey, "hostkey_weak"),
+    ];
+    let tbs: [(TbsError, &str); 20] = [
+        (TbsError::Wire(wire), "wire"),
+        (TbsError::CertificateKey, "certificate_key"),
+        (TbsError::UnsupportedFlags { flags: 8 }, "unsupported_flags"),
+        (TbsError::SessionIdEmpty, "session_id_empty"),
+        (
+            TbsError::SessionIdTooLong { len: 129 },
+            "session_id_too_long",
+        ),
+        (
+            TbsError::NotUserauthRequest { msg: 51 },
+            "not_userauth_request",
+        ),
+        (TbsError::InvalidUser, "invalid_user"),
+        (TbsError::UserTooLong { len: 129 }, "user_too_long"),
+        (
+            TbsError::ServiceNotSshConnection,
+            "service_not_ssh_connection",
+        ),
+        (TbsError::UnknownMethod, "unknown_method"),
+        (
+            TbsError::SignatureFlagNotOne { byte: 0 },
+            "signature_flag_not_one",
+        ),
+        (TbsError::InvalidAlgorithm, "invalid_algorithm"),
+        (TbsError::AlgorithmKeyMismatch, "algorithm_key_mismatch"),
+        (TbsError::PublicKeyMismatch, "public_key_mismatch"),
+        (TbsError::HostKey(HostKeyError::WeakKey), "hostkey_weak"),
+        (TbsError::InvalidNamespace, "invalid_namespace"),
+        (
+            TbsError::NamespaceTooLong { len: 129 },
+            "namespace_too_long",
+        ),
+        (TbsError::ReservedNotEmpty { len: 1 }, "reserved_not_empty"),
+        (TbsError::UnknownHashAlgorithm, "unknown_hash_algorithm"),
+        (
+            TbsError::DigestLength {
+                expected: 32,
+                got: 31,
+            },
+            "digest_length",
+        ),
+    ];
+    let extension: [(ExtensionRefusal, &str); 2] = [
+        (ExtensionRefusal::Malformed(wire), "extension_malformed"),
+        (
+            ExtensionRefusal::UnsupportedName { name_len: 3 },
+            "unsupported_name",
+        ),
+    ];
+    let identities: [(IdentitiesError, &str); 3] = [
+        (IdentitiesError::Wire(wire), "identities_malformed"),
+        (
+            IdentitiesError::TooManyIdentities { n: 3000 },
+            "too_many_identities",
+        ),
+        (IdentitiesError::AnswerOverCeiling, "answer_over_ceiling"),
+    ];
+    let upstream: [(UpstreamFailure, &str); 5] = [
+        (
+            UpstreamFailure::NotIdentitiesAnswer,
+            "not_identities_answer",
+        ),
+        (UpstreamFailure::NotSignResponse, "not_sign_response"),
+        (UpstreamFailure::UpstreamRefused, "upstream_refused"),
+        (
+            UpstreamFailure::Identities(IdentitiesError::AnswerOverCeiling),
+            "answer_over_ceiling",
+        ),
+        (UpstreamFailure::ReplyNotFramed, "reply_not_framed"),
+    ];
+    let bind: [(BindRefusal, &str); 11] = [
+        (BindRefusal::Tainted, "tainted"),
+        (BindRefusal::Malformed(wire), "bind_malformed"),
+        (BindRefusal::Forwarding, "bind_forwarding"),
+        (BindRefusal::SessionIdEmpty, "bind_session_id_empty"),
+        (
+            BindRefusal::SessionIdTooLong { len: 129 },
+            "bind_session_id_too_long",
+        ),
+        (BindRefusal::HostKey(HostKeyError::WeakKey), "hostkey_weak"),
+        (
+            BindRefusal::Signature(VerifyError::Invalid),
+            "bind_signature_invalid",
+        ),
+        (
+            BindRefusal::Signature(VerifyError::MalformedSignature),
+            "bind_signature_unsupported",
+        ),
+        (
+            BindRefusal::Signature(VerifyError::AlgorithmMismatch),
+            "bind_signature_unsupported",
+        ),
+        (
+            BindRefusal::Signature(VerifyError::UnsupportedSignatureAlgorithm),
+            "bind_signature_unsupported",
+        ),
+        (BindRefusal::AlreadyBound, "already_bound"),
+    ];
+    let destination: [(DestinationRefusal, &str); 4] = [
+        (DestinationRefusal::Tainted, "tainted"),
+        (
+            DestinationRefusal::BindSessionMismatch,
+            "bind_session_mismatch",
+        ),
+        (
+            DestinationRefusal::DestinationDisagreement,
+            "destination_disagreement",
+        ),
+        (
+            DestinationRefusal::BoundConnectionNonUserauth,
+            "bound_connection_non_userauth",
+        ),
+    ];
+    let bound_by: [(BoundBy, &str); 4] = [
+        (BoundBy::Both, "both"),
+        (BoundBy::SessionBind, "session_bind"),
+        (BoundBy::Hostbound, "hostbound"),
+        (BoundBy::None, "none"),
+    ];
+    let deny: [(DenyReason, &str); 12] = [
+        (DenyReason::SubjectUserUnknown, "subject_user_unknown"),
+        (DenyReason::NoGrantSet, "no_grant_set"),
+        (DenyReason::GrantSetStale, "grant_set_stale"),
+        (DenyReason::NoMatchingGrant, "no_matching_grant"),
+        (DenyReason::GrantExpired, "grant_expired"),
+        (DenyReason::PeerNotMember, "peer_not_member"),
+        (DenyReason::SubjectSeatNotMember, "subject_seat_not_member"),
+        (DenyReason::ClassWindowExceeded, "class_window_exceeded"),
+        (DenyReason::BudgetExhausted, "budget_exhausted"),
+        (DenyReason::LedgerUnavailable, "ledger_unavailable"),
+        (DenyReason::PromptUnavailable, "prompt_unavailable"),
+        (
+            DenyReason::GrantSetScopeMismatch,
+            "grant_set_scope_mismatch",
+        ),
+    ];
+    for (k, want) in forbidden {
+        assert_eq!(k.as_str(), want, "{k:?}");
+    }
+    for (e, want) in host_key {
+        assert_eq!(e.as_str(), want, "{e:?}");
+    }
+    for (e, want) in tbs {
+        assert_eq!(e.as_str(), want, "{e:?}");
+    }
+    for (e, want) in extension {
+        assert_eq!(e.as_str(), want, "{e:?}");
+    }
+    for (e, want) in identities {
+        assert_eq!(e.as_str(), want, "{e:?}");
+    }
+    for (e, want) in upstream {
+        assert_eq!(e.as_str(), want, "{e:?}");
+    }
+    for (e, want) in bind {
+        assert_eq!(e.as_str(), want, "{e:?}");
+    }
+    for (e, want) in destination {
+        assert_eq!(e.as_str(), want, "{e:?}");
+    }
+    for (b, want) in bound_by {
+        assert_eq!(b.as_str(), want, "{b:?}");
+    }
+    for (r, want) in deny {
+        assert_eq!(r.as_str(), want, "{r:?}");
+    }
+    // The lists ARE the unions — nothing in a list the code cannot emit,
+    // nothing emitted that a list lacks.
+    let mut reasons = set(&[
+        "forbidden_type",
+        "unknown_type",
+        "unsupported_extension",
+        "malformed",
+        "key_not_covered",
+        "upstream_unavailable",
+        "upstream_failed",
+    ]);
+    reasons.extend(bind.iter().map(|(_, s)| *s));
+    // `BindRefusal::HostKey(e)` relays every HostKeyError string as a reason.
+    reasons.extend(host_key.iter().map(|(_, s)| *s));
+    reasons.extend(destination.iter().map(|(_, s)| *s));
+    reasons.extend(deny.iter().map(|(_, s)| *s));
+    assert_eq!(reasons, set(REASONS));
+    let mut details = std::collections::BTreeSet::new();
+    details.extend(forbidden.iter().map(|(_, s)| *s));
+    details.extend(tbs.iter().map(|(_, s)| *s));
+    details.extend(host_key.iter().map(|(_, s)| *s));
+    details.extend(extension.iter().map(|(_, s)| *s));
+    details.extend(upstream.iter().map(|(_, s)| *s));
+    details.extend(identities.iter().map(|(_, s)| *s));
+    assert_eq!(details, set(DETAILS));
+    // The cardinalities the close text and the invariants cite.
+    assert_eq!(REASONS.len(), 34);
+    assert_eq!(DETAILS.len(), 42);
+}
+
+#[test]
+fn ssh_add_delete_all_sends_19_then_9_and_both_are_named_remove_all() {
+    // `ssh-add -D` (`delete_all` in ssh-add.c) sends the modern wipe and then,
+    // unconditionally, the SSH1-era one; OpenSSH's agent serves both. Here
+    // both refuse `forbidden_type` with their own detail, and the fake sees
+    // nothing.
+    let mut stream = encode_frame(kind::REMOVE_ALL_IDENTITIES, &[]).unwrap();
+    stream.extend(encode_frame(kind::REMOVE_ALL_RSA_IDENTITIES, &[]).unwrap());
+    let mut rig = covered_rig(vec![]);
+    let r = rig.drive(&stream);
+    assert_eq!(reason(&r[0]), Some("forbidden_type"));
+    assert_eq!(detail(&r[0]), Some("remove_all_identities"));
+    assert_eq!(reason(&r[1]), Some("forbidden_type"));
+    assert_eq!(detail(&r[1]), Some("remove_all_rsa_identities"));
+    assert_eq!(rig.sent, [[0, 0, 0, 1, 5], [0, 0, 0, 1, 5]]);
+    assert!(rig.fake().seen().is_empty());
 }
 
 #[test]

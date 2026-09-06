@@ -34,7 +34,7 @@ and nothing else.
 | `session_bind` | P3-4 | `session-bind@openssh.com`: the four fields, the pinned refusal order, the forwarding taint, at most one verified bind per connection, the last attempt kept for audit; the sign-time destination rule joining bind and blob (`bound_by`) |
 | `verdict` | P3-6 | the verdict adapter: an owned `SignContext` built from the to-be-signed blob, `sign_kind()` filling `proxenos_grants::SignKind` for the daemon's door (never a `ClassOperation`), the four-way `HostKeyError` audit split, the 128-byte user/namespace bound |
 | `connection` | P3-7 | the sans-I/O driver: `push`/`finish`/`next(&Coverage)` yielding a `Step` (a reply, or an identities/sign effect holding `&mut Connection` so one effect is outstanding at a time — request/reply, as an OpenSSH client is), every step carrying an audit `Record`; the two append-only reason/detail vocabularies |
-| `message` | P3-2 | the allow-list as a total function over the type byte: 11/13/27 handled, nine defined types and every undefined byte refused by name; the `session-bind@openssh.com` / `query` name sub-list; the reply frames incl. the local `query` answer |
+| `message` | P3-2 | the allow-list as a total function over the type byte: 11/13/27 handled, ten defined types (the SSH1-era 9 that `ssh-add -D` still sends included) and every undefined byte refused by name; the `session-bind@openssh.com` / `query` name sub-list; the reply frames incl. the local `query` answer |
 | `identities` | P3-5 | the identities filter: the upstream `IDENTITIES_ANSWER` parsed to its last byte (count judged first, OpenSSH's 2048 cap), covered keys kept in upstream order with EVERY comment rewritten to the fingerprint, certificates withheld and counted, the advisory posture listing what enforcement would withhold; `Coverage` is the daemon-derived covered-key set + posture |
 
 `fingerprint` also carries the string door, `Fingerprint::parse`, for the
@@ -60,7 +60,7 @@ only production, consumer; the crate performs no I/O and holds no key.
   does. The installed 10.3p1 appends a spurious `SSH_AGENT_SUCCESS` after
   its `query` reply (fixed upstream with a `replied` flag); the broker sends
   ONE frame, and the oracle is `ssh-agent.c`, never a recording of the
-  installed agent. What differs is the set: nine defined request types OpenSSH serves
+  installed agent. What differs is the set: ten defined request types OpenSSH serves
   are refused here by construction (PRD decision 2), and `query` is answered
   by the broker, never forwarded upstream. A `query` carrying bytes after
   its name is refused where OpenSSH would ignore them.
