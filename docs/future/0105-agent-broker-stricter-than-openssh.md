@@ -31,13 +31,31 @@
 > a connection that has a verified session-bind is refused
 > (`bound_connection_non_userauth`) where OpenSSH keys the decision on the
 > KEY's constraints — no real flow reaches it (`ssh-keygen -Y sign` opens a
-> fresh connection). Checks (1)–(2) and (5)–(6) landed at gortyn/3.1's
-> first session; (3) and (4) at its second.
+> fresh connection). The grammars' envelopes add six more, each a refusal
+> OpenSSH's `ssh-agent.c` (`V_10_3_P1`) does not make: (7) bytes after a
+> `SIGN_REQUEST`'s `flags` word are refused (`process_sign_request2` never
+> checks what remains); (8) the to-be-signed session id is capped at 128
+> bytes, which OpenSSH applies to the BIND id only — a difference in the
+> reason's name alone, since an over-cap id can match no bind and refuses
+> as a destination mismatch anyway; (9) the userauth `user` must be
+> non-empty UTF-8 with no NUL (`sshbuf_get_cstring` tolerates a terminal
+> NUL and any bytes); (10) the blob's `pkalg` must equal the requested
+> key's algorithm name byte for byte — OpenSSH compares key TYPES, so there
+> an ECDSA key signs a blob naming another curve; (11) bytes after a
+> session-bind's `is_forwarding` are refused (`process_ext_session_bind`
+> has no leftover check); (12) an empty bind session id is refused
+> (OpenSSH checks only the upper bound, and `sshkey_verify` would verify a
+> signature over nothing). Checks (1)–(2) and (5)–(6) landed at
+> gortyn/3.1's first session; (3) and (4) at its second; (7)–(12) were
+> built with the grammars and named here at its third, the review round
+> (`docs/prds/gortyn/phase-3-code-security-review.md`, C11).
 > **Trigger:** a client refusal in the 3.4 dogfood whose audit reason is
 > one of `reserved_not_empty`, `unsupported_flags`, `user_too_long`,
 > `namespace_too_long`, `identities_malformed` (with trailing bytes),
-> `extension_malformed` on a `query`, or `bound_connection_non_userauth` —
-> read this entry before treating it as a bug.
+> `extension_malformed` on a `query`, `bound_connection_non_userauth`,
+> `malformed`/`wire` on a `SIGN_REQUEST`, `session_id_too_long`,
+> `invalid_user`, `algorithm_key_mismatch`, `bind_malformed`, or
+> `bind_session_id_empty` — read this entry before treating it as a bug.
 
 ## What would loosen each, and what it would cost
 
@@ -49,6 +67,12 @@
 | 4 | identities answer parsed whole | ignore trailing bytes | an upstream agent's malformed reply passes silently; nothing legitimate produces one |
 | 5 | `query` has no body | ignore trailing bytes | OpenSSH-identical; a client sending them is not OpenSSH |
 | 6 | SSHSIG refused on a bound connection | resolve to "no destination" | identical to OpenSSH for unconstrained keys; loses one defense-in-depth arm no flow exercises |
+| 7 | `SIGN_REQUEST` parsed to its last byte | ignore bytes after `flags` | a request the operator's key signs carries bytes nothing parsed; nothing legitimate produces them |
+| 8 | to-be-signed session id ≤ 128 | check emptiness only, as OpenSSH | none in outcome — the request refuses as a destination mismatch instead; the audit reason gets vaguer |
+| 9 | `user` non-empty UTF-8, no NUL | accept OpenSSH's cstring | an empty or NUL-terminated user reaches the grant match and the audit row; `any_user` admits it blind |
+| 10 | `pkalg` byte-equal to the key's name | compare key types, as OpenSSH | an ECDSA key signs a blob naming another curve — a signature the server would refuse, over bytes the sandbox chose |
+| 11 | session-bind parsed to its last byte | ignore bytes after `is_forwarding` | a bind the broker verified carries bytes it never read; OpenSSH-identical; a client sending them is not OpenSSH |
+| 12 | bind session id non-empty | accept an empty id | a "verified" destination whose proof is a signature over nothing; the to-be-signed id can never match it anyway |
 
 Every one of these is a refusal, never an acceptance: loosening can only
 widen what the operator's key signs, so each stays until a real client

@@ -89,9 +89,13 @@ want `git push` today).
      identifier, the host key's signature over it, and `is_forwarding` (the
      survey's own tap records it: `agent-tap.ts`
      `binds: {hostkey_fp, session_digest, is_forwarding}`). A bind with
-     `is_forwarding` set is REFUSED (`SSH_AGENT_FAILURE` + audit line) AND
-     taints the connection: every later request on it is refused, whatever
-     it is. The taint, not the refusal, is the control, because of how the
+     `is_forwarding` set is REFUSED (`SSH_AGENT_EXTENSION_FAILURE` (28) +
+     audit line — corrected 2026-09-06 from this note's original
+     `SSH_AGENT_FAILURE`: the as-built answers 28, OpenSSH's
+     `send_status_generic` on a supported extension that fails, pinned by
+     `driver_table` and the recorded vectors) AND taints the connection:
+     every later request on it is refused, whatever it is, with
+     `SSH_AGENT_FAILURE` (5). The taint, not the refusal, is the control, because of how the
      client behaves: OpenSSH's `ssh` opens a fresh agent connection per
      forwarded-agent channel and sends the bind with `is_forwarding=1` as
      that connection's first message (`clientloop.c`,

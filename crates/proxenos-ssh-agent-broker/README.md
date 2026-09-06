@@ -28,11 +28,11 @@ and nothing else.
 | `wire` | — | RFC 4251 `byte`/`uint32`/`string` reader and writer; trailing bytes refused |
 | `framing` | P3-1 | `uint32 length \|\| type \|\| contents`; the 256 KiB ceiling judged from the header alone; zero/over-ceiling fatal, truncation reported at close; frame bodies zeroize on drop |
 | `fingerprint` | — | `SHA256:` + 43 unpadded base64 over the raw blob — what `ssh-add -l` prints and a grant names |
-| `hostkey` | — | a server host key as both destination channels carry it: five plain algorithms parsed canonically, certificates / FIDO / DSA refused typed, Ed25519 small-order keys refused; signature verification with two refusal classes (cannot check vs does not verify), Ed25519 strict |
-| `tbs` | P3-3 | the to-be-signed grammars: `SIGN_REQUEST` split, the flags rule, userauth (`publickey` / hostbound) and SSHSIG parsed to the last byte, every OpenSSH check plus two stricter ones |
+| `hostkey` | — | a server host key as both destination channels carry it: five plain algorithms parsed canonically (ECDSA points validated on their curve), certificates / FIDO / DSA refused typed, Ed25519 small-order keys refused; signature verification with two refusal classes (cannot check vs does not verify), Ed25519 strict; the four-way `HostKeyError` audit split |
+| `tbs` | P3-3 | the to-be-signed grammars: `SIGN_REQUEST` split, the flags rule, userauth (`publickey` / hostbound) and SSHSIG parsed to the last byte, every OpenSSH check plus the named stricter ones (`docs/future/0105`), the 128-byte user/namespace bound among them |
 | `generators` | feature | structured inputs (`Arbitrary`), encoders, test keys, the mutation layer — the proptest twin's and the fuzz targets' one generator set |
 | `session_bind` | P3-4 | `session-bind@openssh.com`: the four fields, the pinned refusal order, the forwarding taint, at most one verified bind per connection, the last attempt kept for audit; the sign-time destination rule joining bind and blob (`bound_by`) |
-| `verdict` | P3-6 | the verdict adapter: an owned `SignContext` built from the to-be-signed blob, `sign_kind()` filling `proxenos_grants::SignKind` for the daemon's door (never a `ClassOperation`), the four-way `HostKeyError` audit split, the 128-byte user/namespace bound |
+| `verdict` | P3-6 | the verdict adapter: an owned `SignContext` built from the to-be-signed blob (its strings already bounded where `tbs` parsed them), `sign_kind()` filling `proxenos_grants::SignKind` for the daemon's door (never a `ClassOperation`), the resolved destination filled by the connection |
 | `connection` | P3-7 | the sans-I/O driver: `push`/`finish`/`next(&Coverage)` yielding a `Step` (a reply, or an identities/sign effect holding `&mut Connection` so one effect is outstanding at a time — request/reply, as an OpenSSH client is), every step carrying an audit `Record`; the two append-only reason/detail vocabularies |
 | `message` | P3-2 | the allow-list as a total function over the type byte: 11/13/27 handled, ten defined types (the SSH1-era 9 that `ssh-add -D` still sends included) and every undefined byte refused by name; the `session-bind@openssh.com` / `query` name sub-list; the reply frames incl. the local `query` answer |
 | `identities` | P3-5 | the identities filter: the upstream `IDENTITIES_ANSWER` parsed to its last byte (count judged first, OpenSSH's 2048 cap), covered keys kept in upstream order with EVERY comment rewritten to the fingerprint, certificates withheld and counted, the advisory posture listing what enforcement would withhold; `Coverage` is the daemon-derived covered-key set + posture |
@@ -52,26 +52,42 @@ only production, consumer; the crate performs no I/O and holds no key.
 
 - Framing: none — the ceiling is OpenSSH's `AGENT_MAX_LEN`, and both header
   faults close the connection exactly as `process_message` returning -1 does.
-- Allow-list: none in the reply bytes against OpenSSH ≥ 10.3 (`query` and
-  code 28 landed in 10.3; ≤ 10.2 answers 5 to both) — an unknown request
+- Allow-list: the reply bytes are OpenSSH master's (post-10.3) byte for
+  byte; against the 10.3 release exactly, ONE frame differs. `query` and
+  code 28 landed in 10.3 (≤ 10.2 answers 5 to both): an unknown request
   type or an unsupported extension name answers `SSH_AGENT_FAILURE` (5) as
   `process_message` / `process_extension` do; a supported extension that
   fails answers `SSH_AGENT_EXTENSION_FAILURE` (28) as `send_status_generic`
-  does. The installed 10.3p1 appends a spurious `SSH_AGENT_SUCCESS` after
-  its `query` reply (fixed upstream with a `replied` flag); the broker sends
-  ONE frame, and the oracle is `ssh-agent.c`, never a recording of the
-  installed agent. What differs is the set: ten defined request types OpenSSH serves
-  are refused here by construction (PRD decision 2), and `query` is answered
-  by the broker, never forwarded upstream. A `query` carrying bytes after
-  its name is refused where OpenSSH would ignore them.
+  does. The 10.3 release's own `ssh-agent.c` (tag `V_10_3_P1`) answers
+  `query` with TWO frames — `process_extension` calls `send_status_generic`
+  unconditionally after `process_ext_query`, so a spurious
+  `SSH_AGENT_SUCCESS` follows the answer; master's `replied` flag sends one.
+  The broker sends ONE frame, master's, and the oracle is `ssh-agent.c`
+  (`V_10_3_P1` everywhere the two agree, master for `query`), never a
+  recording of an installed agent. What differs is the set: ten defined
+  request types OpenSSH serves are refused here by construction (PRD
+  decision 2), and `query` is answered by the broker, never forwarded
+  upstream. A `query` carrying bytes after its name is refused where
+  OpenSSH would ignore them.
 - To-be-signed: every check OpenSSH's agent makes on a destination-constrained
-  key is made on every key; two are stricter. SSHSIG's `reserved` MUST be
-  empty (`PROTOCOL.sshsig` says ignore it; every producer writes empty; free
-  bytes inside a signed payload are what the grammar exists to refuse). The
-  `flags` word is constrained — an `ssh-rsa` key must ask for `rsa-sha2-256`
-  (2) or `rsa-sha2-512` (4), any other key must send 0 — because OpenSSH's
-  agent answers other values on an RSA key with a SHA-1 `ssh-rsa` signature.
-  Certificates are refused typed wherever a key blob appears (the requested
+  key is made on every key, and the stricter ones are named, every one a
+  refusal (the whole set with its loosening cost: `docs/future/0105`).
+  SSHSIG's `reserved` MUST be empty (`PROTOCOL.sshsig` says ignore it; every
+  producer writes empty; free bytes inside a signed payload are what the
+  grammar exists to refuse). The `flags` word is constrained — an `ssh-rsa`
+  key must ask for `rsa-sha2-256` (2) or `rsa-sha2-512` (4), any other key
+  must send 0 — because OpenSSH's agent answers other values on an RSA key
+  with a SHA-1 `ssh-rsa` signature. The userauth `user` and the SSHSIG
+  `namespace` are bounded at 128 bytes (a grant cannot name a longer one).
+  The envelope is parsed to its last byte: bytes after a `SIGN_REQUEST`'s
+  `flags` word are refused (`process_sign_request2` never looks). The
+  userauth `user` must be non-empty UTF-8 with no NUL (`sshbuf_get_cstring`
+  tolerates a terminal NUL and any bytes). The blob's `pkalg` must equal
+  the requested key's algorithm name byte for byte — OpenSSH compares key
+  TYPES, so there an ECDSA key signs a blob naming another curve. The
+  to-be-signed session id is capped at 128 bytes, which OpenSSH applies to
+  the BIND session id only: a difference in the reason's name, never the
+  outcome, since an over-cap id can match no bind. Certificates are refused typed wherever a key blob appears (the requested
   key, the blob's public key, a host key): OpenSSH fingerprints a certificate
   as the key it certifies, so a raw-blob hash would silently match no grant;
   the certified key is the growth path.
@@ -82,7 +98,11 @@ only production, consumer; the crate performs no I/O and holds no key.
   it and serves the forwarded channel; here a sandbox never re-forwards its
   brokered agent (PRD decision 2). Any second bind on a bound connection is
   refused, identical or not, exactly as OpenSSH's "previously bound for
-  authentication attempt". A bind that fails leaves the connection UNBOUND
+  authentication attempt". Two grammar checks are stricter: bytes after
+  `is_forwarding` are refused (`process_ext_session_bind` has no leftover
+  check), and an empty session id is refused (OpenSSH checks only the upper
+  bound, and `sshkey_verify` would verify a signature over nothing). A bind
+  that fails leaves the connection UNBOUND
   rather than poisoned — OpenSSH's `session_bind_attempted` is deliberately
   not mirrored, since the identities answer is filtered by grant coverage and
   `allow_unbound_destination` already governs a never-bound client. A failed

@@ -34,7 +34,11 @@
 //! grant cannot name a longer one, so the bound refuses nothing a grant
 //! could authorize by name, only what `any_user` would admit blind, and
 //! every audit row 3.2 writes from a parsed context is bounded where it
-//! enters (`docs/future/0105`).
+//! enters. The grammar's envelope is stricter in the small too: bytes after
+//! the `flags` word, a `user` that is empty / NUL-terminated / not UTF-8, a
+//! `pkalg` naming another curve, and a to-be-signed session id over 128
+//! bytes are each refused where OpenSSH reads on (the whole named set and
+//! what loosening each would cost: `docs/future/0105`).
 //!
 //! Certificates are refused typed at both places a key blob appears (the
 //! request's key and the blob's public key): OpenSSH fingerprints a
@@ -46,8 +50,13 @@ use proxenos_grants::binding::BINDING_MAX_STRING_BYTES;
 use crate::hostkey::{HostKey, HostKeyError};
 use crate::wire::{Reader, WireError};
 
-/// The longest session id accepted — OpenSSH's `AGENT_MAX_SID_LEN`. The same
-/// cap applies to the session-bind extension, since the two must be equal.
+/// The longest session id accepted — the value of OpenSSH's
+/// `AGENT_MAX_SID_LEN`, which OpenSSH applies to the session-BIND id only
+/// (`parse_userauth_request` checks the to-be-signed id for emptiness
+/// alone). Capping the to-be-signed id too is stricter in the reason's name,
+/// never the outcome: the two ids must be equal for a bind to prove the
+/// destination, so an over-cap id could match no bind and would refuse
+/// anyway (`docs/future/0105`).
 pub const MAX_SESSION_ID_LEN: usize = 128;
 
 /// `SSH_MSG_USERAUTH_REQUEST`.
@@ -368,9 +377,12 @@ fn parse_userauth<'a>(request: &SignRequest<'a>, key_name: &[u8]) -> Result<Tbs<
     }
     let algorithm_bytes = reader.read_string().map_err(TbsError::Wire)?;
     let algorithm = text(algorithm_bytes).map_err(|_| TbsError::InvalidAlgorithm)?;
-    // OpenSSH's `sshkey_type_from_name(pkalg) != expected_key->type`: the
-    // three RSA signature names all name an RSA key; every other key is named
-    // by exactly its own algorithm string.
+    // Stricter than OpenSSH's `sshkey_type_from_name(pkalg) !=
+    // expected_key->type`, which compares key TYPES — the three ECDSA curve
+    // names collapse to one type there, so an ECDSA key signs a blob naming
+    // another curve. Here the three RSA signature names all name an RSA key;
+    // every other key is named by exactly its own algorithm string
+    // (`docs/future/0105`).
     let names_key = if key_name == b"ssh-rsa" {
         matches!(
             algorithm_bytes,

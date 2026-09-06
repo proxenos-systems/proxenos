@@ -24,11 +24,13 @@
 //! session-bind that does not verify — is `SSH_AGENT_EXTENSION_FAILURE` (28),
 //! as `send_status_generic` answers. `query` is answered here, never
 //! forwarded upstream: the sandbox learns the broker's capabilities, not the
-//! operator's agent's. The installed 10.3p1 appends a spurious
-//! `SSH_AGENT_SUCCESS` after its `query` reply (fixed upstream with a
-//! `replied` flag); the broker sends ONE frame, and the oracle is
-//! `ssh-agent.c` (`V_10_3_P1`/master), never a recording of the installed
-//! agent.
+//! operator's agent's. The 10.3 release's own `ssh-agent.c` (tag
+//! `V_10_3_P1`) answers `query` with TWO frames — `process_extension` calls
+//! `send_status_generic` unconditionally after `process_ext_query`, so a
+//! spurious `SSH_AGENT_SUCCESS` follows the answer — and master's `replied`
+//! flag sends one. The broker sends ONE frame, byte-identical to master's;
+//! the oracle is `ssh-agent.c` (`V_10_3_P1` wherever the two agree, master
+//! for `query`), never a recording of an installed agent.
 
 use crate::framing::encode_frame;
 use crate::wire::{Reader, WireError, Writer};
@@ -278,8 +280,9 @@ pub fn extension_failure() -> Vec<u8> {
 /// extension type, the rest are the supported names, consecutive with no
 /// count word, exactly the bytes OpenSSH's `process_ext_query` emits.
 /// `query` itself is not listed, as OpenSSH does not list it. This one frame
-/// is the whole answer: the installed 10.3p1 follows it with a spurious
-/// `SSH_AGENT_SUCCESS` (fixed upstream), which the broker does not mirror.
+/// is the whole answer, as master sends it: the 10.3 release's `ssh-agent.c`
+/// follows it with a spurious `SSH_AGENT_SUCCESS` (`process_extension`'s
+/// unconditional `send_status_generic`), which the broker does not mirror.
 pub fn query_response() -> Vec<u8> {
     let mut body = Writer::new();
     body.put_string(QUERY_EXTENSION);
