@@ -21,16 +21,43 @@ mkdir -p "$T/bin" "$T/fuzz"
 
 cat >"$T/bin/rustup" <<'EOF'
 #!/usr/bin/env bash
+[ "$#" -eq 4 ] && [ "$1" = run ] && [ "$2" = "$FAKE_EXPECT_NIGHTLY" ] \
+  && [ "$3" = rustc ] && [ "$4" = -V ] || exit 99
 exit 0
 EOF
 cat >"$T/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 # `cargo [+toolchain] <sub> ...` — the four calls scripts/fuzz.sh makes.
-case "${1:-}" in +*) shift ;; esac
+bad_call() { echo "fake cargo: unexpected arguments or toolchain" >&2; exit 99; }
+check_args() {
+  [ "$#" -eq "${#expected[@]}" ] || bad_call
+  for want in "${expected[@]}"; do
+    [ "$1" = "$want" ] || bad_call
+    shift
+  done
+}
+toolchain=""
+case "${1:-}" in +*) toolchain="$1"; shift ;; esac
 case "${1:-} ${2:-}" in
-  "fuzz --version") echo "cargo-fuzz ${FAKE_CARGO_FUZZ:-0.13.2}" ;;
-  metadata\ *) printf '{"packages":[{"name":"libfuzzer-sys","license":"%s"}]}\n' "${FAKE_LICENSE:-(MIT OR Apache-2.0) AND NCSA}" ;;
-  "fuzz run") [ -n "${FAKE_TRANSCRIPT:-}" ] && printf '%s\n' "$FAKE_TRANSCRIPT"; exit "${FAKE_EXIT:-0}" ;;
+  "fuzz --version")
+    [ "$#" -eq 2 ] && [ -z "$toolchain" ] || bad_call
+    echo "cargo-fuzz ${FAKE_CARGO_FUZZ:-0.13.2}" ;;
+  metadata\ *)
+    [ "$toolchain" = "+$FAKE_EXPECT_NIGHTLY" ] || bad_call
+    expected=(metadata --manifest-path "$FUZZ_DIR/Cargo.toml" --locked --format-version 1)
+    check_args "$@"
+    printf '{"packages":[{"name":"libfuzzer-sys","license":"%s"}]}\n' "${FAKE_LICENSE:-(MIT OR Apache-2.0) AND NCSA}" ;;
+  "fuzz run")
+    [ "$toolchain" = "+$FAKE_EXPECT_NIGHTLY" ] || bad_call
+    expected=(fuzz run --fuzz-dir "$FUZZ_DIR" "$FAKE_EXPECT_TARGET" --)
+    case "$FAKE_EXPECT_MODE" in
+      replay) expected+=(-runs=0 -timeout=30) ;;
+      explore) expected+=("-max_total_time=$FAKE_EXPECT_SECONDS" -timeout=60) ;;
+      *) bad_call ;;
+    esac
+    check_args "$@"
+    [ -n "${FAKE_TRANSCRIPT:-}" ] && printf '%s\n' "$FAKE_TRANSCRIPT"
+    exit "${FAKE_EXIT:-0}" ;;
   *) echo "fake cargo: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF
@@ -62,12 +89,16 @@ CRASH_TRANSCRIPT=$'==1== ERROR: libFuzzer: deadly signal\nSUMMARY: libFuzzer: de
 BUILD_ERROR=$'error[E0425]: cannot find value `nope` in this scope\nError: failed to build fuzz script'
 
 fails=0
+nightly="$(sed -n 's/^NIGHTLY=//p' scripts/fuzz.sh)"
 # row <name> <expected exit> <stdout must match (regex, or "")> <stdout must NOT match (regex, or "")> -- <fuzz.sh args>
 row() {
   local name="$1" want="$2" must="$3" mustnot="$4"
   shift 5
   local out got
-  out="$(PATH="$T/bin:$PATH" FUZZ_DIR="$T/fuzz" scripts/fuzz.sh "$@" 2>&1)"
+  out="$(PATH="$T/bin:$PATH" FUZZ_DIR="$T/fuzz" \
+    FAKE_EXPECT_NIGHTLY="$nightly" FAKE_EXPECT_MODE="${1:-}" \
+    FAKE_EXPECT_TARGET="${2:-}" FAKE_EXPECT_SECONDS="${3:-}" \
+    scripts/fuzz.sh "$@" 2>&1)"
   got=$?
   local verdict=PASS
   [ "$got" = "$want" ] || verdict="FAIL (exit $got, want $want)"
