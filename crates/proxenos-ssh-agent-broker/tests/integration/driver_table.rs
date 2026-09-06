@@ -142,6 +142,21 @@ fn set(items: &[&'static str]) -> std::collections::BTreeSet<&'static str> {
     items.iter().copied().collect()
 }
 
+// The match must stay exhaustive when an enum grows. Its pattern set must
+// also equal the variants actually sampled, so adding a pattern alone cannot
+// hide a missing row. Payload values are exercised separately below.
+macro_rules! covers_variants {
+    ($rows:expr, $ty:ty, [$($pattern:pat),+ $(,)?]) => {{
+        let variant = |value: $ty| match value {
+            $($pattern => stringify!($pattern),)+
+        };
+        let seen: std::collections::BTreeSet<_> =
+            $rows.iter().map(|(value, _)| variant(*value)).collect();
+        let expected = [$(stringify!($pattern)),+].into_iter().collect();
+        assert_eq!(seen, expected, "{} samples omit a variant", stringify!($ty));
+    }};
+}
+
 #[test]
 fn the_two_vocabularies_are_exhaustive_distinct_and_meet_only_at_the_host_key_strings() {
     // Each set is internally distinct.
@@ -173,9 +188,47 @@ fn the_two_vocabularies_are_exhaustive_distinct_and_meet_only_at_the_host_key_st
 /// lists agreeing with themselves. The lists are then pinned as EXACTLY the
 /// union of what the enums emit (plus the driver's own literals), with their
 /// cardinalities, which is what makes them the append-only vocabularies.
+/// Exhaustive matches couple the sample lists to the enum declarations;
+/// delegated errors are checked across every inner variant as well.
 #[test]
 fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
     let wire = WireError::TrailingBytes(1);
+    let wires = [
+        (
+            WireError::Truncated {
+                needed: 4,
+                remaining: 1,
+            },
+            "wire",
+        ),
+        (
+            WireError::StringOverrun {
+                len: 4,
+                remaining: 1,
+            },
+            "wire",
+        ),
+        (wire, "wire"),
+    ];
+    covers_variants!(
+        wires,
+        WireError,
+        [
+            WireError::Truncated { .. },
+            WireError::StringOverrun { .. },
+            WireError::TrailingBytes(_),
+        ]
+    );
+    for (e, want) in wires {
+        assert_eq!(TbsError::Wire(e).as_str(), want);
+        assert_eq!(HostKeyError::Malformed(e).as_str(), "hostkey_invalid");
+        assert_eq!(BindRefusal::Malformed(e).as_str(), "bind_malformed");
+        assert_eq!(
+            ExtensionRefusal::Malformed(e).as_str(),
+            "extension_malformed"
+        );
+        assert_eq!(IdentitiesError::Wire(e).as_str(), "identities_malformed");
+    }
     let forbidden: [(ForbiddenKind, &str); 10] = [
         (
             ForbiddenKind::RemoveAllRsaIdentities,
@@ -341,6 +394,161 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
             "grant_set_scope_mismatch",
         ),
     ];
+    covers_variants!(
+        forbidden,
+        ForbiddenKind,
+        [
+            ForbiddenKind::RemoveAllRsaIdentities,
+            ForbiddenKind::AddIdentity,
+            ForbiddenKind::RemoveIdentity,
+            ForbiddenKind::RemoveAllIdentities,
+            ForbiddenKind::AddSmartcardKey,
+            ForbiddenKind::RemoveSmartcardKey,
+            ForbiddenKind::Lock,
+            ForbiddenKind::Unlock,
+            ForbiddenKind::AddIdConstrained,
+            ForbiddenKind::AddSmartcardKeyConstrained,
+        ]
+    );
+    covers_variants!(
+        host_key,
+        HostKeyError,
+        [
+            HostKeyError::Malformed(_),
+            HostKeyError::Certificate,
+            HostKeyError::UnsupportedAlgorithm,
+            HostKeyError::InvalidKey,
+            HostKeyError::WeakKey,
+        ]
+    );
+    covers_variants!(
+        tbs,
+        TbsError,
+        [
+            TbsError::Wire(_),
+            TbsError::CertificateKey,
+            TbsError::UnsupportedFlags { .. },
+            TbsError::SessionIdEmpty,
+            TbsError::SessionIdTooLong { .. },
+            TbsError::NotUserauthRequest { .. },
+            TbsError::InvalidUser,
+            TbsError::UserTooLong { .. },
+            TbsError::ServiceNotSshConnection,
+            TbsError::UnknownMethod,
+            TbsError::SignatureFlagNotOne { .. },
+            TbsError::InvalidAlgorithm,
+            TbsError::AlgorithmKeyMismatch,
+            TbsError::PublicKeyMismatch,
+            TbsError::HostKey(_),
+            TbsError::InvalidNamespace,
+            TbsError::NamespaceTooLong { .. },
+            TbsError::ReservedNotEmpty { .. },
+            TbsError::UnknownHashAlgorithm,
+            TbsError::DigestLength { .. },
+        ]
+    );
+    covers_variants!(
+        extension,
+        ExtensionRefusal,
+        [
+            ExtensionRefusal::Malformed(_),
+            ExtensionRefusal::UnsupportedName { .. },
+        ]
+    );
+    covers_variants!(
+        identities,
+        IdentitiesError,
+        [
+            IdentitiesError::Wire(_),
+            IdentitiesError::TooManyIdentities { .. },
+            IdentitiesError::AnswerOverCeiling,
+        ]
+    );
+    covers_variants!(
+        upstream,
+        UpstreamFailure,
+        [
+            UpstreamFailure::NotIdentitiesAnswer,
+            UpstreamFailure::NotSignResponse,
+            UpstreamFailure::UpstreamRefused,
+            UpstreamFailure::Identities(_),
+            UpstreamFailure::ReplyNotFramed,
+        ]
+    );
+    covers_variants!(
+        bind,
+        BindRefusal,
+        [
+            BindRefusal::Tainted,
+            BindRefusal::Malformed(_),
+            BindRefusal::Forwarding,
+            BindRefusal::SessionIdEmpty,
+            BindRefusal::SessionIdTooLong { .. },
+            BindRefusal::HostKey(_),
+            BindRefusal::Signature(VerifyError::Invalid),
+            BindRefusal::Signature(VerifyError::MalformedSignature),
+            BindRefusal::Signature(VerifyError::AlgorithmMismatch),
+            BindRefusal::Signature(VerifyError::UnsupportedSignatureAlgorithm),
+            BindRefusal::AlreadyBound,
+        ]
+    );
+    covers_variants!(
+        destination,
+        DestinationRefusal,
+        [
+            DestinationRefusal::Tainted,
+            DestinationRefusal::BindSessionMismatch,
+            DestinationRefusal::DestinationDisagreement,
+            DestinationRefusal::BoundConnectionNonUserauth,
+        ]
+    );
+    covers_variants!(
+        bound_by,
+        BoundBy,
+        [
+            BoundBy::Both,
+            BoundBy::SessionBind,
+            BoundBy::Hostbound,
+            BoundBy::None,
+        ]
+    );
+    covers_variants!(
+        deny,
+        DenyReason,
+        [
+            DenyReason::SubjectUserUnknown,
+            DenyReason::NoGrantSet,
+            DenyReason::GrantSetStale,
+            DenyReason::NoMatchingGrant,
+            DenyReason::GrantExpired,
+            DenyReason::PeerNotMember,
+            DenyReason::SubjectSeatNotMember,
+            DenyReason::ClassWindowExceeded,
+            DenyReason::BudgetExhausted,
+            DenyReason::LedgerUnavailable,
+            DenyReason::PromptUnavailable,
+            DenyReason::GrantSetScopeMismatch,
+        ]
+    );
+    for (e, want) in host_key {
+        assert_eq!(
+            TbsError::HostKey(e).as_str(),
+            want,
+            "TbsError::HostKey({e:?})"
+        );
+        assert_eq!(
+            BindRefusal::HostKey(e).as_str(),
+            want,
+            "BindRefusal::HostKey({e:?})"
+        );
+    }
+    for (e, want) in identities {
+        assert_eq!(
+            UpstreamFailure::Identities(e).as_str(),
+            want,
+            "UpstreamFailure::Identities({e:?})"
+        );
+    }
     for (k, want) in forbidden {
         assert_eq!(k.as_str(), want, "{k:?}");
     }
