@@ -128,6 +128,52 @@ expect = "all-caught"
 timeout = "4h"
 description = "every mutant of the ssh-agent protocol core (framing, allow-list, to-be-signed grammars, session-bind) is caught by its table/proptest twin"
 
+# --- fuzz lane (gortyn/3.1 P3-8) --------------------------------------------
+# The ssh-agent protocol core's cargo-fuzz targets, driven through
+# scripts/fuzz.sh (the ONE home of the pinned nightly date). Generic parser:
+# exit 0 Met, nonzero Violated. The script's own instrument faults (nightly
+# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, the
+# seed count not reported) print one `INSTRUMENT: …` line and exit 3, which
+# panoptest 0.4.2 records as an ordinary VIOLATED — never instrument_error
+# (docs/future/0108). In the `fuzz-replay` gate the failing MEMBER's name is
+# what tells them apart: `fuzz-preflight` fails first, before any target runs.
+
+[suite.fuzz-preflight]
+cmd = ["scripts/fuzz.sh", "preflight"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the fuzz lane's instrument check: the pinned nightly, cargo-fuzz, and the committed fuzz/Cargo.lock under `cargo metadata --locked` — an INSTRUMENT: line + exit 3 on any miss"
+
+[suite.fuzz-replay-framing]
+cmd = ["scripts/fuzz.sh", "replay", "framing"]
+parser = "generic"
+expect = "pass"
+timeout = "20m"
+description = "every committed framing seed (each recorded frame, both directions) through the `framing` target once; libFuzzer must report `seed corpus: files: N` == the committed count"
+
+[suite.fuzz-replay-tbs]
+cmd = ["scripts/fuzz.sh", "replay", "tbs"]
+parser = "generic"
+expect = "pass"
+timeout = "20m"
+description = "every committed tbs seed (the recorded SIGN_REQUEST payloads) through the `tbs` target once; the seed count is checked"
+
+[suite.fuzz-replay-session-bind]
+cmd = ["scripts/fuzz.sh", "replay", "session_bind"]
+parser = "generic"
+expect = "pass"
+timeout = "20m"
+description = "every committed session_bind seed (each recorded client→agent connection stream, the forwarded channel included) through the `session_bind` target once — the driver invariants I0–I4 on every seed; the seed count is checked"
+
+[suite.fuzz-explore]
+cmd = ["scripts/fuzz.sh", "explore", "{target}", "{time}"]
+params = ["target", "time"]
+parser = "generic"
+expect = "pass"
+timeout = "30m"
+description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind) for {time} seconds from the committed corpus; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
+
 # --- evidence records -------------------------------------------------------
 # The gortyn milestone records (docs/prds/gortyn/results/M*.jsonl) are prose
 # ABOUT measurements, so nothing in `cargo nextest` can check them. Their
@@ -189,3 +235,11 @@ description = "every committed gortyn evidence record still agrees with its own 
 [gate.integrity-ssh-agent-broker]
 suites = ["warm-macos", "workspace-tests", "mutants-ssh-agent-broker"]
 description = "workspace tests followed by the whole-crate mutation sweep of the ssh-agent protocol core"
+
+[gate.fuzz-replay]
+# One command, one parent record (the mutants-ssh-agent-broker precedent):
+# preflight first, then the three replays. The failing member's NAME is the
+# evidence — a VIOLATED `fuzz-preflight` is a missing instrument, a VIOLATED
+# `fuzz-replay-<target>` with an artifact path in its output is a crash.
+suites = ["fuzz-preflight", "fuzz-replay-framing", "fuzz-replay-tbs", "fuzz-replay-session-bind"]
+description = "the ssh-agent protocol core's committed seed corpus replays clean through all three cargo-fuzz targets under the pinned nightly"

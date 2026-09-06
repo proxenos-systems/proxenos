@@ -129,6 +129,48 @@ concurrency at 2–3.
 predates `panoptest.toml` binds to the MAIN checkout's registry and runs cargo
 there. Check `panoptest list` names the suites you expect before trusting a run.
 
+## Fuzz lane (cargo-fuzz, author-side)
+
+`crates/proxenos-ssh-agent-broker/fuzz/` is the one cargo-fuzz package
+(workspace-excluded; nightly + libFuzzer + ASan). Everything goes through
+`scripts/fuzz.sh` — the ONE home of the pinned nightly date, so this skill
+does not repeat it — and its panoptest registrations:
+
+```
+scripts/fuzz.sh preflight                       # nightly, cargo-fuzz, the committed fuzz/Cargo.lock
+scripts/fuzz.sh replay <target>                 # every committed seed once (-runs=0)
+scripts/fuzz.sh explore <target> <seconds>      # libFuzzer from the corpus
+panoptest check fuzz-replay                     # preflight + the three replays, one gate record
+panoptest run fuzz-explore --param target=tbs --param time=600
+```
+
+Rules that keep the evidence honest:
+
+- **An `INSTRUMENT:` line is not a red.** The script prints one
+  `INSTRUMENT: <what> — <fix>` line and exits 3 when it cannot measure (the
+  nightly not installed, `cargo-fuzz` missing, the lock missing or stale, an
+  empty corpus, libFuzzer not reporting `seed corpus: files: N`). panoptest
+  0.4.2's generic parser records that as VIOLATED — never `instrument_error`
+  (`docs/future/0108`) — so read the **member name** in the gate record:
+  a VIOLATED `fuzz-preflight` is a missing instrument; a VIOLATED
+  `fuzz-replay-<target>` with a `fuzz/artifacts/<target>/…` path in its output
+  is a real finding. Descend to the child run for the output, as with sweeps.
+- **The seed corpus is committed** (`fuzz/corpus/<target>/`, extracted from
+  `tests/vectors/`; `fuzz_seeds_table` pins it). Explore runs WRITE new
+  inputs into it — run them after staging and drop what they wrote, or
+  minimize a real finding into `corpus/` with a twin table case. Never add a
+  `fuzz/.gitignore`: cargo-fuzz's template ignores `corpus`, which drops the
+  seeds from `git add` silently.
+- **Reproduce in a fresh process** before calling a finding real:
+  `cargo +<nightly> fuzz run --fuzz-dir crates/proxenos-ssh-agent-broker/fuzz
+  <target> fuzz/artifacts/<target>/<crash-…>`. Fixture keys are seeded
+  (`TestKey::from_seed`), so an artifact replays byte-for-byte.
+- **Regenerate the fuzz lock on a dep-graph change or the phase-close version
+  bump** (`cargo +<nightly> generate-lockfile --manifest-path
+  crates/proxenos-ssh-agent-broker/fuzz/Cargo.toml`, or seed it from the
+  workspace lock and let `cargo metadata` prune) and commit it; `preflight`
+  refuses a stale one.
+
 ## Live sandbox / VM tests (mostly self-skipping)
 - Linux libcontainer tests self-skip without unprivileged user namespaces +
   cgroup v2. On Ubuntu CI:

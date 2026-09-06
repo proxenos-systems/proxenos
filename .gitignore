@@ -81,3 +81,10 @@ ios/ProxenosRoot/build/
 # the output filesystem; one a killed publication leaves must not dirty the
 # next run's tree identity.
 docs/prds/gortyn/results/transcripts/.M2.3-*.publish.*/
+
+# cargo-fuzz run outputs (gortyn/3.1 P3-8, crates/proxenos-ssh-agent-broker/fuzz):
+# crash/timeout artifacts until minimized into `corpus/` by hand, and coverage
+# dumps. The seed corpus itself is COMMITTED — no `corpus` line here and no
+# fuzz/.gitignore (cargo-fuzz's template would drop the seeds from `git add`).
+**/fuzz/artifacts/
+**/fuzz/coverage/

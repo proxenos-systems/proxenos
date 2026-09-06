@@ -112,3 +112,36 @@ integrity sweeps, never in `gate.sh`:
 panoptest check integrity-file --param file=crates/proxenos-ssh-agent-broker/src/framing.rs
 panoptest check integrity-ssh-agent-broker      # the whole crate
 ```
+
+## Fuzzing
+
+`fuzz/` is the crate's cargo-fuzz package (workspace-excluded; nightly +
+libFuzzer + ASan; its own committed `Cargo.lock`). Three targets, each taking
+BOTH a raw and a structured reading of one input so the recorded seeds are
+meaningful: `framing` (raw bytes through `FrameDecoder`, chunked and whole),
+`tbs` (a `SIGN_REQUEST` payload through the splitter and the to-be-signed
+grammars; `Unstructured` through the generators and a `Mutation`), and
+`session_bind` (a whole client connection through the `Rig` against the fake
+upstream with the driver invariants I0–I4 asserted; `Unstructured` through
+the `Op` grammar). The seed corpus under `fuzz/corpus/<target>/` is extracted
+from `tests/vectors/` — every recorded frame, the eleven recorded
+`SIGN_REQUEST`s, every client→agent connection stream — and pinned by
+`fuzz_seeds_table` (nextest): a re-recording without a re-extraction fails
+the gate. Everything runs through `scripts/fuzz.sh`, the one home of the
+pinned nightly date:
+
+```sh
+scripts/fuzz.sh preflight                 # toolchain, cargo-fuzz, the lock
+scripts/fuzz.sh replay session_bind       # every committed seed once
+scripts/fuzz.sh explore tbs 600           # libFuzzer for 600 s
+panoptest check fuzz-replay               # all three replays as one gate record
+```
+
+A finding lands in `fuzz/artifacts/<target>/` (gitignored): reproduce it with
+`cargo +<nightly> fuzz run --fuzz-dir crates/proxenos-ssh-agent-broker/fuzz
+<target> <artifact>`, minimize it into `corpus/` beside a twin table case.
+Explore runs write new inputs into `corpus/` — run them after staging and drop
+what they wrote. Under panoptest 0.4.2 an instrument fault (the nightly not
+installed, a stale lock, an empty corpus) reads VIOLATED on the named member,
+never `instrument_error` (`docs/future/0108`).
+

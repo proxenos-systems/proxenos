@@ -10,6 +10,7 @@ mod driver_table;
 mod fingerprint_table;
 mod framing_proptest;
 mod framing_table;
+mod fuzz_seeds_table;
 mod identities_proptest;
 mod identities_table;
 mod session_bind_proptest;

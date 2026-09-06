@@ -13,7 +13,10 @@ members = ["crates/*", "app/src-tauri"]
 # rationale: arcbox-vz-queue-affinity.patch, p9-server-hardening.patch.
 # CI asserts vendored tree == pristine tarball + patch:
 # scripts/check-third-party-drift.sh (ci.yml `license` job).
-exclude = ["third_party/arcbox-vz", "third_party/p9"]
+# crates/proxenos-ssh-agent-broker/fuzz is the cargo-fuzz package (gortyn/3.1
+# P3-8): nightly + libFuzzer + ASan only, driven by scripts/fuzz.sh, with its
+# own COMMITTED Cargo.lock — never part of the stable gate.
+exclude = ["third_party/arcbox-vz", "third_party/p9", "crates/proxenos-ssh-agent-broker/fuzz"]
 
 [workspace.package]
 # Per docs/versioning.md (short rule in CLAUDE.md "Versioning conventions"):
@@ -152,6 +155,12 @@ arbitrary = { version = "1.4", features = ["derive"] }
 # for exactly the intended one. Already in the lock transitively (iroh et
 # al.); compile-time only, zero runtime code. MIT/Apache-2.0.
 static_assertions = "1.1"
+# gortyn/3.1 (P3-8): a seedable CSPRNG for deterministic fixture keys in the
+# ssh-agent broker's `generators` feature (test/fuzz only, never a runtime
+# dep). The 0.3 line is the rand_core 0.6 one that ssh-key/ed25519-dalek/p256
+# take an `impl CryptoRngCore` from; 0.9 is a different rand_core. Already
+# transitive in the lock (via rand 0.8); MIT/Apache-2.0.
+rand_chacha = "0.3"
 # v1.0/phase-2 (2.5, dev-only): an in-process HTTP mock server. The oMLX adapter
 # integration test stands up a wiremock instance serving the committed 0.4.2
 # fixtures and drives the real `MlxAdapter` + `reconcile_pools` against it over the

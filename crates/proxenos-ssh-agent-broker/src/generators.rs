@@ -90,6 +90,19 @@ impl TestKey {
         Self { private, algorithm }
     }
 
+    /// Generate a key deterministically from `seed` (ChaCha20): the same seed
+    /// is the same key in every process, so a fuzz artifact or a proptest
+    /// regression seed that names a fixture key replays. Ed25519 (RFC 8032)
+    /// and the RustCrypto ECDSA signers (RFC 6979) are deterministic too, so
+    /// a signature over a fixed message replays with the key.
+    pub fn from_seed(algorithm: KeyAlgorithm, seed: [u8; 32]) -> Self {
+        use rand_chacha::rand_core::SeedableRng as _;
+        let mut rng = rand_chacha::ChaCha20Rng::from_seed(seed);
+        let private = PrivateKey::random(&mut rng, algorithm.ssh_key())
+            .expect("key generation for a supported algorithm");
+        Self { private, algorithm }
+    }
+
     /// The algorithm.
     pub fn algorithm(&self) -> KeyAlgorithm {
         self.algorithm
@@ -438,13 +451,16 @@ pub fn encode_tbs(tbs: &Tbs<'_>, key_blob: &[u8]) -> Vec<u8> {
 
 use std::collections::VecDeque;
 
-use proxenos_grants::DenyReason;
+/// Re-exported for the fuzz package, whose scripted verdicts name a
+/// grant-plane reason without depending on `proxenos-grants` itself.
+pub use proxenos_grants::DenyReason;
 
 use crate::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
 use crate::fingerprint::Fingerprint;
 use crate::framing::{Frame, FrameDecoder, encode_frame};
-use crate::identities::Coverage;
-use crate::message::{kind, reply};
+use crate::identities::{Coverage, parse_identities_answer};
+use crate::message::{extension_failure, failure, kind, reply, success};
+use crate::session_bind::BoundBy;
 
 /// A fault the fake upstream injects instead of answering normally.
 #[derive(Arbitrary, Debug, Clone, PartialEq, Eq)]
@@ -531,6 +547,15 @@ impl FakeUpstream {
             w.put_string(format!("fixture-{i}").as_bytes());
         }
         encode_frame(reply::IDENTITIES_ANSWER, &w.into_bytes()).expect("small answer")
+    }
+
+    /// The blobs a healthy fake lists, in its order — the reference for the
+    /// identities invariant. `None` in scripted mode, where the recorded
+    /// answer's order is the recording's, not the fake's.
+    fn upstream_blobs(&self) -> Option<Vec<Vec<u8>>> {
+        self.scripted
+            .is_none()
+            .then(|| self.keys.iter().map(TestKey::public_blob).collect())
     }
 
     fn replay(&mut self, request_type: u8) -> Option<Vec<u8>> {
@@ -764,19 +789,28 @@ pub enum Op {
     Unknown(u8),
 }
 
-/// The fixed key pool the ops and the fake draw from.
+/// The fixed key pool the ops and the fake draw from: one seeded key per
+/// algorithm, so a fuzz artifact or a proptest regression seed names the
+/// same keys in every process.
 fn key_pool() -> &'static [TestKey; 4] {
     use std::sync::OnceLock;
     static POOL: OnceLock<[TestKey; 4]> = OnceLock::new();
     POOL.get_or_init(|| {
         [
-            KeyAlgorithm::Ed25519,
-            KeyAlgorithm::EcdsaP256,
-            KeyAlgorithm::EcdsaP384,
-            KeyAlgorithm::EcdsaP521,
+            (KeyAlgorithm::Ed25519, 0x01),
+            (KeyAlgorithm::EcdsaP256, 0x02),
+            (KeyAlgorithm::EcdsaP384, 0x03),
+            (KeyAlgorithm::EcdsaP521, 0x04),
         ]
-        .map(TestKey::generate)
+        .map(|(alg, salt)| TestKey::from_seed(alg, [salt; 32]))
     })
+}
+
+/// The pool's keys, cloned — what a [`FakeUpstream`] holds so that an
+/// allowed, covered `Op::Sign` names a key the fake can sign with (a fake
+/// holding freshly generated keys refuses every one as "not held").
+pub fn pool_keys() -> Vec<TestKey> {
+    key_pool().to_vec()
 }
 
 /// The twelve grant-plane deny reasons, rotated by index for a scripted deny.
@@ -874,26 +908,42 @@ pub fn program(ops: &[Op]) -> (Vec<u8>, VecDeque<ScriptedVerdict>, Vec<Fingerpri
     (bytes, script, covered)
 }
 
-/// The driver invariants (PRD gate G2's four extended clauses). Written once,
-/// shared by the proptest twin and the S2b fuzz targets.
+/// The driver invariants (PRD gate G2's four extended clauses), checked over
+/// one driven connection: the records [`Rig::drive`] returned, the replies
+/// the rig sent (`rig.sent`, index-aligned with the records) and the fake it
+/// drove. Written once, shared by the proptest twin and the fuzz targets.
 ///
-/// - I0: every record is well-formed (a non-empty snake_case reason, or
-///   Served) and there is exactly one record per processed frame (the caller
-///   guarantees the second half by construction).
-/// - I1: every SIGN the fake saw was allowed and byte-identical to the
-///   client's request — a denied or uncovered SIGN never reaches the fake.
-/// - I3: the taint is sticky — after a `tainted` record, every later record is
-///   `tainted`.
-/// - I4: the fake was only ever asked for REQUEST_IDENTITIES or SIGN_REQUEST.
-pub fn assert_invariants(records: &[Record], fake: &FakeUpstream) {
-    // I4.
+/// - I0: exactly one reply per record, and every refusal's reason and detail
+///   are non-empty snake_case.
+/// - I1: every SIGN_REQUEST the fake saw reached it through an allowed
+///   verdict on a covered key — the fake's count of type-13 requests equals
+///   the count of sign records whose outcome came back from upstream
+///   (served, or an `upstream_*` refusal), and under enforcement each such
+///   record's context says `key_covered` (advisory records a `false`).
+/// - I2: every resolved destination is proved by its channel — `dest_hostkey_fp`
+///   is present iff `bound_by` is hostbound, session_bind or both; hostbound
+///   and both equal the blob's own `hostbound_fp`; session_bind and both
+///   follow a served bind on this connection and carry a bind attempt.
+/// - I3: the taint flips exactly on a `bind_forwarding` refusal (reply 28),
+///   after which every record is `tainted` with reply FAILURE (5); no
+///   `tainted` record precedes it and the forwarding refusal never recurs.
+/// - I4: the fake was only ever asked REQUEST_IDENTITIES or SIGN_REQUEST,
+///   and every served identities reply is a type-12 listing only covered
+///   plain keys (advisory: every plain key) in the fake's order, each comment
+///   the key's fingerprint, its count matching the record.
+pub fn assert_invariants(records: &[Record], rig: &Rig) {
+    let fake = &rig.fake;
+    let sent = &rig.sent;
+    // I0: one reply per record.
+    assert_eq!(records.len(), sent.len(), "one reply per record");
+    // I4 (types).
     for &t in fake.seen() {
         assert!(
             t == kind::REQUEST_IDENTITIES || t == kind::SIGN_REQUEST,
             "fake saw an out-of-band request type {t}"
         );
     }
-    // I0.
+    // I0 (vocabulary shape).
     for r in records {
         if let Outcome::Refused { reason, detail } = &r.outcome {
             assert!(
@@ -902,19 +952,170 @@ pub fn assert_invariants(records: &[Record], fake: &FakeUpstream) {
             );
             if let Some(d) = detail {
                 assert!(
-                    d.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                    !d.is_empty() && d.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
                     "detail not snake_case: {d:?}"
                 );
             }
         }
     }
-    // I3: sticky taint.
-    let mut tainted = false;
-    for r in records {
-        if matches!(&r.outcome, Outcome::Refused { reason, .. } if *reason == "tainted") {
-            tainted = true;
-        } else if tainted {
-            panic!("a non-tainted record followed a taint: {:?}", r.outcome);
+    // I1: the fake's signs are exactly the records that came back from it.
+    let fake_signs = fake
+        .seen()
+        .iter()
+        .filter(|&&t| t == kind::SIGN_REQUEST)
+        .count();
+    let mut reached = 0;
+    for r in records.iter().filter(|r| r.request == kind::SIGN_REQUEST) {
+        let via_upstream = match &r.outcome {
+            Outcome::Served => true,
+            Outcome::Refused { reason, .. } => {
+                *reason == "upstream_unavailable" || *reason == "upstream_failed"
+            }
+        };
+        if via_upstream {
+            reached += 1;
+            let ctx = r
+                .context
+                .as_ref()
+                .expect("a sign that reached upstream carries its context");
+            assert!(
+                r.advisory || ctx.key_covered,
+                "I1: an uncovered key reached the fake under enforcement"
+            );
         }
+    }
+    assert_eq!(
+        fake_signs, reached,
+        "I1: the fake saw {fake_signs} sign(s) but {reached} record(s) came back from it"
+    );
+    // I2: destinations are proved by their channel.
+    let mut served_bind = false;
+    for (r, frame) in records.iter().zip(sent) {
+        if r.request == kind::EXTENSION && r.outcome == Outcome::Served && *frame == success() {
+            served_bind = true;
+        }
+        let Some(ctx) = &r.context else {
+            continue;
+        };
+        match ctx.bound_by {
+            None | Some(BoundBy::None) => {
+                assert!(
+                    ctx.dest_hostkey_fp.is_none(),
+                    "I2: a destination nothing proved"
+                );
+            }
+            Some(BoundBy::Hostbound) => {
+                assert!(
+                    ctx.hostbound_fp.is_some(),
+                    "I2: hostbound without a host key"
+                );
+                assert_eq!(
+                    ctx.dest_hostkey_fp, ctx.hostbound_fp,
+                    "I2: hostbound destination"
+                );
+            }
+            Some(BoundBy::SessionBind) => {
+                assert!(
+                    ctx.dest_hostkey_fp.is_some(),
+                    "I2: session-bound without a key"
+                );
+                assert!(
+                    ctx.hostbound_fp.is_none(),
+                    "I2: session_bind with a hostbound key"
+                );
+                assert!(
+                    ctx.bind_attempt.is_some(),
+                    "I2: session-bound with no bind attempt"
+                );
+                assert!(served_bind, "I2: session-bound before any served bind");
+            }
+            Some(BoundBy::Both) => {
+                assert!(ctx.dest_hostkey_fp.is_some(), "I2: both without a key");
+                assert_eq!(
+                    ctx.dest_hostkey_fp, ctx.hostbound_fp,
+                    "I2: both, disagreeing"
+                );
+                assert!(ctx.bind_attempt.is_some(), "I2: both with no bind attempt");
+                assert!(served_bind, "I2: both before any served bind");
+            }
+        }
+    }
+    // I3: the taint flips exactly on a forwarding bind, then everything is 5.
+    let mut tainted_from = None;
+    for (i, (r, frame)) in records.iter().zip(sent).enumerate() {
+        match &r.outcome {
+            Outcome::Refused {
+                reason: "bind_forwarding",
+                ..
+            } => {
+                assert!(
+                    tainted_from.is_none(),
+                    "I3: a forwarding refusal after the taint"
+                );
+                assert_eq!(
+                    *frame,
+                    extension_failure(),
+                    "I3: a forwarding bind answers 28"
+                );
+                tainted_from = Some(i);
+            }
+            Outcome::Refused {
+                reason: "tainted", ..
+            } => {
+                assert!(
+                    tainted_from.is_some(),
+                    "I3: `tainted` before any forwarding bind"
+                );
+                assert_eq!(*frame, failure(), "I3: a tainted connection answers 5");
+            }
+            other => assert!(
+                tainted_from.is_none(),
+                "I3: a non-tainted record followed the taint: {other:?}"
+            ),
+        }
+    }
+    // I4 (identities replies).
+    let upstream = fake.upstream_blobs();
+    for (r, frame) in records.iter().zip(sent) {
+        if r.request != kind::REQUEST_IDENTITIES || r.outcome != Outcome::Served {
+            continue;
+        }
+        assert_eq!(
+            frame.get(4),
+            Some(&reply::IDENTITIES_ANSWER),
+            "I4: a served 11 answers 12"
+        );
+        let ids = parse_identities_answer(&frame[5..]).expect("the broker's own answer parses");
+        for id in &ids {
+            let fp = Fingerprint::of_blob(id.blob);
+            assert!(!id.is_certificate(), "I4: a certificate listed");
+            assert_eq!(
+                id.comment,
+                fp.as_str().as_bytes(),
+                "I4: a comment that is not the fp"
+            );
+            assert!(
+                r.advisory || rig.keys.contains(&fp),
+                "I4: an uncovered key listed under enforcement"
+            );
+        }
+        if let Some(upstream) = &upstream {
+            let mut order = upstream.iter();
+            for id in &ids {
+                assert!(
+                    order.any(|b| b.as_slice() == id.blob),
+                    "I4: a listed key out of the fake's order (or not the fake's)"
+                );
+            }
+        }
+        let counts = r
+            .identities
+            .as_ref()
+            .expect("a served 11 carries its counts");
+        assert_eq!(
+            usize::try_from(counts.listed).unwrap(),
+            ids.len(),
+            "I4: `listed` count"
+        );
     }
 }

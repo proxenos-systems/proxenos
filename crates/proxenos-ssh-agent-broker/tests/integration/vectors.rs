@@ -29,6 +29,7 @@ fn vectors_dir() -> PathBuf {
 /// One recorded frame, whole.
 pub struct RecordedFrame {
     pub conn: u64,
+    pub seq: u64,
     pub client_to_agent: bool,
     pub kind: u8,
     pub bytes: Vec<u8>,
@@ -87,6 +88,7 @@ pub fn legs() -> Vec<Leg> {
                     );
                     RecordedFrame {
                         conn: l["conn"].as_u64().expect("conn"),
+                        seq: l["seq"].as_u64().expect("seq"),
                         client_to_agent: l["dir"] == "c2a",
                         kind: u8::try_from(l["type"].as_u64().expect("type")).expect("a byte"),
                         bytes: STANDARD

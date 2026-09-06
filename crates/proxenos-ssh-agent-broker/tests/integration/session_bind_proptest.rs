@@ -27,18 +27,19 @@ fn arb<T: for<'a> Arbitrary<'a> + std::fmt::Debug>() -> impl Strategy<Value = T>
     })
 }
 
-/// One server per algorithm, generated once.
+/// One server per algorithm, seeded once (a regression seed must name the
+/// same key in every process).
 fn server(alg: KeyAlgorithm) -> &'static TestKey {
     use std::sync::OnceLock;
     static KEYS: OnceLock<[TestKey; 4]> = OnceLock::new();
     let keys = KEYS.get_or_init(|| {
         [
-            KeyAlgorithm::Ed25519,
-            KeyAlgorithm::EcdsaP256,
-            KeyAlgorithm::EcdsaP384,
-            KeyAlgorithm::EcdsaP521,
+            (KeyAlgorithm::Ed25519, 0x21),
+            (KeyAlgorithm::EcdsaP256, 0x22),
+            (KeyAlgorithm::EcdsaP384, 0x23),
+            (KeyAlgorithm::EcdsaP521, 0x24),
         ]
-        .map(TestKey::generate)
+        .map(|(a, salt)| TestKey::from_seed(a, [salt; 32]))
     });
     match alg {
         KeyAlgorithm::Ed25519 => &keys[0],

@@ -36,19 +36,20 @@ fn arb<T: for<'a> Arbitrary<'a> + std::fmt::Debug>() -> impl Strategy<Value = T>
     })
 }
 
-/// One host key per algorithm, generated once: key generation is not what
-/// these properties measure.
+/// One host key per algorithm, seeded once: key generation is not what these
+/// properties measure, and a regression seed must name the same key in every
+/// process.
 fn host_blob(alg: KeyAlgorithm) -> &'static [u8] {
     use std::sync::OnceLock;
     static KEYS: OnceLock<[Vec<u8>; 4]> = OnceLock::new();
     let keys = KEYS.get_or_init(|| {
         [
-            KeyAlgorithm::Ed25519,
-            KeyAlgorithm::EcdsaP256,
-            KeyAlgorithm::EcdsaP384,
-            KeyAlgorithm::EcdsaP521,
+            (KeyAlgorithm::Ed25519, 0x11),
+            (KeyAlgorithm::EcdsaP256, 0x12),
+            (KeyAlgorithm::EcdsaP384, 0x13),
+            (KeyAlgorithm::EcdsaP521, 0x14),
         ]
-        .map(|a| TestKey::generate(a).public_blob())
+        .map(|(a, salt)| TestKey::from_seed(a, [salt; 32]).public_blob())
     });
     match alg {
         KeyAlgorithm::Ed25519 => &keys[0],

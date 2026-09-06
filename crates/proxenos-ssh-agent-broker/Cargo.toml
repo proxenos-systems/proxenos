@@ -33,6 +33,10 @@ thiserror.workspace = true
 zeroize.workspace = true
 # Behind `generators` only.
 arbitrary = { workspace = true, optional = true }
+# Seeded fixture keys (`TestKey::from_seed`), behind `generators` only: a
+# fuzz artifact or a proptest regression seed replays only if the fixture
+# keys are the same in every process. Transitive in the lock already.
+rand_chacha = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true
@@ -46,7 +50,7 @@ static_assertions.workspace = true
 # proptest twin and the cargo-fuzz targets. Never in a production build: the
 # self-dep below turns it on for this crate's own tests without a
 # `--features` flag (the proxenos-grants idiom); the fuzz package names it.
-generators = ["dep:arbitrary", "ssh-key/getrandom"]
+generators = ["dep:arbitrary", "dep:rand_chacha", "ssh-key/getrandom"]
 
 [dev-dependencies.proxenos-ssh-agent-broker]
 path = "."
