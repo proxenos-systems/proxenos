@@ -300,6 +300,11 @@ find this paragraph.
 
 ## Standing caveats
 
+These caveats describe the original 2026-09-06 round. The independent Codex
+follow-up below subsequently examined its fix diff and addressed the absent
+external-reader coverage. Codex's own corrections remain available for a
+second reader; this follow-up is not a repeated multi-agent sweep.
+
 1. **Pass 2 did not run, and the fixed tree has had no finder sweep.** The
    session hit its agent limit after pass 1. In the gortyn/1.1 precedent pass 2
    — a deliberately different lens over the branch's own security-fix commits
@@ -326,6 +331,63 @@ find this paragraph.
 5. **Three items are gortyn/3.2's before its first audit row is written** —
    C21, C39, C40 above. C40 in particular is cheapest before the API freeze
    this merge performs.
+
+## Independent Codex follow-up — 2026-09-07
+
+The independent review started from clean `1e9c1c5`, comparing the branch
+with `main = 067bc12`, and prioritized the seven review-round corrections
+plus the CI commit. Eleven local commits end at `eb646fd`; subsequent
+`e197ba9` changes only audit documentation/comments. The protocol core is
+still unwired. The separately drafted daemon integration is not part of
+this review or its G2 evidence.
+
+| Commit | Correction | Observed discrimination |
+|---|---|---|
+| `92eb0bc` | Redact remaining raw-byte Debug surfaces, including forwarded signing requests | Seven new Debug rows failed before the fix: `20260906-201019Z-67760-000000` |
+| `0fd5ce6` | Require every G2 criterion exactly once | Expanded self-test failed with the old validator; corrected validator refuses all 21 mutations, `20260906-201743Z-73449-000000` |
+| `5b6fb9b` | Match libFuzzer corpus counting for directory links, cycles and unusual filenames | Four shell rows failed before the fix; the real libFuzzer counter corroborated the cases |
+| `5a9438f` | Make CI change selection conservative and path-safe | Twelve of 24 YAML table cases failed on the original filter |
+| `f34cda7` | Couple vocabulary samples to exhaustive enum cases and nested mappings | A HostKey mapping collapse survived the old suite, then failed `20260906-203659Z-87465-000000`; missing equal-string variant failed `20260906-203747Z-87550-000000` |
+| `e18ee52` | Record fresh posture on every failed identities answer | New driver row failed before the fix: `20260906-204140Z-91688-000000` |
+| `8523a97` | Correct the documented SID-cap effect on unbound and hostbound-only requests | Removing the cap failed `20260906-204626Z-96324-000000` |
+| `cda72a2` | Check the actual CLI arguments received by fake cargo | Removing replay's `-runs=0` passed the old table but failed ten strengthened rows |
+| `1cd8191` | Answer 28 for malformed supported-query bodies; retain 5 for invalid/unsupported names | New driver row failed on reply 5 before the fix: `20260907-073157Z-22712-000000` |
+| `423952f` | Exercise raw and structured framing for every fuzz input | Raw-only behavior and deleting either pass failed `20260907-074651Z-30827-000000`, `20260907-074957Z-31164-000000`, `20260907-075025Z-31334-000000` |
+| `eb646fd` | Document OpenSSH's success-without-bind result for oversized bind IDs; retain refusal | Deleting the cap failed `20260907-075354Z-32676-000000` |
+
+The review also checked compaction with exactly `MAX_FRAME_LEN + 4 - 1`
+live bytes, all pending resolution/drop paths, ECDSA canonical coordinates
+and valid points on all three curves, the two-rig session-bind assertions,
+the OpenSSH parser/verification sources, and stricter checks (7)–(12).
+No new arithmetic or point-validation defect was found. Existing
+future/0104–0109 limitations, the C32 survivor, and C21/C39/C40's 3.2
+handoffs remain unchanged by these commits. No dependency, version, signed
+format or reason/detail vocabulary change was introduced (34 reasons,
+42 details).
+
+The full workspace gate passed for the completed corrections, with 146
+broker tests and separate doctests. Fuzz replay, stable fuzz formatting,
+pinned-nightly Clippy, broker all-feature Clippy, shell/CI-filter tables and
+the evidence validator self-test passed. Fresh closeout replay gate
+`20260907-104957Z-1610-000000` passed all five members: 31 shell rows,
+24 CI-filter cases, preflight and 34/11/11 seed replays. Fresh explorations
+each ran for at least 600 seconds: framing 4446327 runs /
+cov 325, tbs 21746670 / cov 1895, session_bind 48053 /
+cov 5133; no crash or timeout artifact. Explorations ran concurrently
+in a temporary corpus with the default 4096-byte input limit; the committed
+corpus is unchanged. The refreshed G2 record names the tested source pin,
+transcripts and the identical current source tree. Historical mutation
+sweeps remain attributed to their original runs, not represented as rerun.
+Evidence gate `20260907-105327Z-3258-000000` and self-test
+`20260907-105327Z-3259-000000` passed; all child output was read. A copy
+of the refreshed record with framing cov changed from 325 to 326 was
+refused against the real transcript (exit 1); the unmodified record passes.
+
+Limits: this was an independent protocol/fix-diff review with broader
+fixture and oracle inspection, not a formal cryptographic audit. It did
+not recreate every historical recording or integrity sweep, and did not
+exercise native Linux/AVF backends, which are outside this pure crate's
+milestone. The completeness critic from the original round was not rerun.
 
 ## Method
 

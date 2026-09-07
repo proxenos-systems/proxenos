@@ -1,9 +1,12 @@
-# panoptest run 20260906-184527Z-54633-000000 — scripts/fuzz.sh explore framing 600 — HEAD f179163 — finished 2026-09-06T18:55:31Z — verdict met
+# panoptest run 20260907-103556Z-87681-000000 — scripts/fuzz.sh explore framing 600 — HEAD 625eb0a8acb1e26b2b1b271a44e099a0029fb840 — finished 2026-09-07T10:45:58.63044Z — verdict met
+# Selected libFuzzer metadata; full stdout/stderr retained under this panoptest run.
+# FUZZ_DIR=/private/tmp/codex-299-tss3n2lj/fuzz; copied targets/lock match the branch; only the dependency path is absolute.
+# All three targets ran concurrently. Corpus growth stayed in the temporary package; committed seeds are unchanged.
+# The observed source tree is identical to e197ba9682ac2dd0c20751e1654ad942b04a0332.
 INFO: Running with entropic power schedule (0xFF, 100).
-INFO: Seed: 3890708341
+INFO: Seed: 788185674
 INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
 INFO: seed corpus: files: 34 min: 5b max: 889b total: 7637b rss: 40Mb
-#35	INITED cov: 139 ft: 251 corp: 7/1575b exec/s: 0 rss: 42Mb
-#17143158	REDUCE cov: 202 ft: 714 corp: 76/24Kb lim: 4096 exec/s: 28715 rss: 742Mb L: 73/3606 MS: 1 EraseBytes-
-#17232033	DONE   cov: 202 ft: 714 corp: 76/24Kb lim: 4096 exec/s: 28672 rss: 742Mb
-Done 17232033 runs in 601 second(s)
+#35	INITED cov: 271 ft: 462 corp: 10/2976b exec/s: 0 rss: 42Mb
+#4446327	DONE   cov: 325 ft: 1027 corp: 129/33Kb lim: 4096 exec/s: 7398 rss: 668Mb
+Done 4446327 runs in 601 second(s)
