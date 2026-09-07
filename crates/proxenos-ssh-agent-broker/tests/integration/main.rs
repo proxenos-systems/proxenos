@@ -8,6 +8,8 @@ mod allow_list_table;
 mod driver_proptest;
 mod driver_table;
 mod fingerprint_table;
+#[path = "../../fuzz/fuzz_targets/framing_checks.rs"]
+mod framing_fuzz;
 mod framing_proptest;
 mod framing_table;
 mod fuzz_seeds_table;

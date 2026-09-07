@@ -141,7 +141,9 @@ panoptest check integrity-ssh-agent-broker      # the whole crate
 `fuzz/` is the crate's cargo-fuzz package (workspace-excluded; nightly +
 libFuzzer + ASan; its own committed `Cargo.lock`). Three targets, each taking
 BOTH a raw and a structured reading of one input so the recorded seeds are
-meaningful: `framing` (raw bytes through `FrameDecoder`, chunked and whole),
+meaningful: `framing` (raw bytes through `FrameDecoder`, chunked and whole;
+the same bytes wrapped in valid frames, bracketed by bodyless frames, decoded
+whole, chunked and across a partial-frame compaction),
 `tbs` (a `SIGN_REQUEST` payload through the splitter and the to-be-signed
 grammars; `Unstructured` through the generators and a `Mutation`), and
 `session_bind` (a whole client connection through the `Rig` against the fake
@@ -153,7 +155,12 @@ grammar). The seed corpus under `fuzz/corpus/<target>/` is extracted
 from `tests/vectors/` — every recorded frame, the eleven recorded
 `SIGN_REQUEST`s, every client→agent connection stream — and pinned by
 `fuzz_seeds_table` (nextest): a re-recording without a re-extraction fails
-the gate. Everything runs through `scripts/fuzz.sh`, the one home of the two
+the gate. The framing target and its table/property twins compile the same
+`framing_checks.rs`: even empty or malformed raw input must also decode a
+valid stream, and ceiling-sized payloads exercise compaction with exactly
+`MAX_FRAME_LEN + 4 - 1` live bytes. Wrapping adds framing overhead only; it
+does not pad small inputs to the ceiling. Everything runs through
+`scripts/fuzz.sh`, the one home of the two
 pins (the nightly date and the cargo-fuzz version, which preflight enforces):
 
 ```sh

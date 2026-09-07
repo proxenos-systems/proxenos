@@ -7,7 +7,7 @@
 //! must be present as a seed under the extractor's name with the bytes the
 //! recording carries (a re-recording without a re-extraction fails here), and
 //! every committed seed must drive the way its fuzz target's raw half drives
-//! it. The corpus grows append-only — a minimized finding lands beside the
+//! it. The framing rows also call its shared raw/structured checks directly. The corpus grows append-only — a minimized finding lands beside the
 //! recorded seeds with a twin case — so the expected set is a SUBSET of what
 //! is committed, and the "drives clean" rows run over everything committed.
 //!
@@ -372,6 +372,100 @@ fn every_committed_session_bind_seed_drives_clean() {
             fake_signs(&rig),
             pool_key_round_trips,
             "{name}: a key no grant covers reached the fake"
+        );
+    }
+}
+
+#[test]
+fn framing_fuzz_generates_valid_frames_even_from_an_invalid_or_empty_stream() {
+    for bytes in [
+        vec![],
+        vec![0xff; 100],
+        vec![0; 4],
+        vec![0x11, 0x22, 0x33],
+        vec![0, 0, 0, 1, 11],
+    ] {
+        let mut expected = vec![(0, vec![])];
+        if !bytes.is_empty() {
+            expected.push((bytes[0], bytes.clone()));
+        }
+        expected.push((255, vec![]));
+        let checked = crate::framing_fuzz::check(&bytes);
+        assert_eq!(checked.structured_frames, expected);
+        match bytes.as_slice() {
+            [] | [0x11, 0x22, 0x33] => {
+                assert!(checked.raw_frames.is_empty());
+                assert_eq!(checked.raw_fault, None);
+            }
+            [0, 0, 0, 1, 11] => {
+                assert_eq!(checked.raw_frames, [(11, vec![])]);
+                assert_eq!(checked.raw_fault, None);
+            }
+            [0, 0, 0, 0] => {
+                assert!(checked.raw_frames.is_empty());
+                assert_eq!(
+                    checked.raw_fault,
+                    Some(proxenos_ssh_agent_broker::framing::FrameError::ZeroLength)
+                );
+            }
+            _ => {
+                assert!(checked.raw_frames.is_empty());
+                assert_eq!(
+                    checked.raw_fault,
+                    Some(
+                        proxenos_ssh_agent_broker::framing::FrameError::OverCeiling {
+                            len: u32::MAX
+                        }
+                    )
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn framing_fuzz_splits_payloads_at_the_ceiling_and_preserves_every_byte() {
+    use proxenos_ssh_agent_broker::MAX_FRAME_LEN;
+    for (len, lengths) in [
+        (MAX_FRAME_LEN - 2, vec![MAX_FRAME_LEN - 2]),
+        (MAX_FRAME_LEN - 1, vec![MAX_FRAME_LEN - 1]),
+        (MAX_FRAME_LEN, vec![MAX_FRAME_LEN - 1, 1]),
+        (2 * (MAX_FRAME_LEN - 1), vec![MAX_FRAME_LEN - 1; 2]),
+    ] {
+        let bytes = vec![7; len];
+        let got = crate::framing_fuzz::check(&bytes).structured_frames;
+        assert_eq!(got.first(), Some(&(0, vec![])));
+        assert_eq!(got.last(), Some(&(255, vec![])));
+        let payloads = &got[1..got.len() - 1];
+        assert_eq!(
+            payloads.iter().map(|(_, p)| p.len()).collect::<Vec<_>>(),
+            lengths
+        );
+        assert!(payloads.iter().all(|(kind, _)| *kind == 7));
+        assert_eq!(
+            payloads
+                .iter()
+                .flat_map(|(_, p)| p.iter().copied())
+                .collect::<Vec<_>>(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn every_framing_seed_drives_both_raw_and_structured_checks() {
+    for (name, bytes) in committed("framing") {
+        let got = crate::framing_fuzz::check(&bytes).structured_frames;
+        assert!(got.len() >= 2, "{name}: the structured pass must run");
+        assert_eq!(got.first(), Some(&(0, vec![])), "{name}");
+        assert_eq!(got.last(), Some(&(255, vec![])), "{name}");
+        assert_eq!(
+            got[1..got.len() - 1]
+                .iter()
+                .flat_map(|(_, p)| p.iter().copied())
+                .collect::<Vec<_>>(),
+            bytes,
+            "{name}: structured payloads must retain every input byte"
         );
     }
 }

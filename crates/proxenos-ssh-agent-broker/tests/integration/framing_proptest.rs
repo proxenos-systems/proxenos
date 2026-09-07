@@ -132,4 +132,20 @@ proptest! {
             prop_assert!(seen <= limit, "more than {} frames from {} bytes", limit, bytes.len());
         }
     }
+    /// Exercise the same raw and structured passes the libFuzzer entry point
+    /// calls. Arbitrary malformed headers must not starve valid-frame work.
+    #[test]
+    fn the_framing_fuzzer_preserves_arbitrary_input_as_structured_payloads(
+        bytes in proptest::collection::vec(any::<u8>(), 0..=4096),
+    ) {
+        let got = crate::framing_fuzz::check(&bytes).structured_frames;
+        prop_assert_eq!(got.first(), Some(&(0, vec![])));
+        prop_assert_eq!(got.last(), Some(&(255, vec![])));
+        prop_assert_eq!(got.len(), if bytes.is_empty() { 2 } else { 3 });
+        if !bytes.is_empty() {
+            prop_assert_eq!(got[1].0, bytes[0]);
+            prop_assert_eq!(&got[1].1, &bytes);
+        }
+    }
+
 }
