@@ -11,8 +11,13 @@
 > `audit-delivery-v1` (`nolabs-ai/nono` @ `11fc2446`, Apache-2.0).
 > **Depends on:** nothing.
 > **Referenced by:** ADR 0035 (an organization root needs a floor of
-> verifiable evidence beneath it), `future/0096`.
+> verifiable evidence beneath it), `future/0096`, and
+> [future/0104](../future/0104-policy-scoped-audit-compliance-record.md) (the
+> coverage contract, minimum full-segment profile and enterprise governance).
 > **Note:** Nothing here is built or scheduled.
+> **Refinement:** future/0104 scopes independent verification to authenticated
+> statements and externally retained history. Full-segment verification is the
+> first increment; Merkle selective disclosure remains a separate extension.
 
 ## Context
 
@@ -24,8 +29,8 @@ commits sequence, RFC-3339 timestamp bytes, event kind, the four optional actor
 UUIDs, the payload bytes, and `prev_hash`. `SqliteAuditLog::open` reads the
 sequence-0 row and panics unless its stored `entry_hash` equals `GENESIS_HASH`,
 so a swapped genesis is caught at startup. `verify_chain` walks the chain and
-reports `valid`, `entries_checked`, and `first_invalid_sequence`. 57 kinds are
-registered, and `proto_audited_markers_match_registered_kinds` keeps the
+reports `valid`, `entries_checked`, and `first_invalid_sequence`. Typed kinds
+are registered, and `proto_audited_markers_match_registered_kinds` keeps the
 `// AUDITED:` markers in `proto/audit_events.proto` in lockstep with
 `REGISTERED_AUDIT_KINDS`.
 
@@ -37,19 +42,26 @@ attacker with write access to the store can delete or alter any entry, recompute
 every `entry_hash` and `prev_hash` from that sequence forward, and leave a chain
 that `verify_chain` reports as `valid: true` with `first_invalid_sequence: None`.
 Nothing in the tree signs the chain, timestamps it against an external clock, or
-publishes any part of it. The tamper-evidence is evidence to *the operator*, of
-*accidental* corruption. Against a deliberate adversary who reached the box, it
-is decorative.
+publishes any part of it. The chain detects corruption and inconsistent edits;
+it cannot authenticate history against an attacker able to rewrite and rehash
+the store.
+
+An external anchor protects the accepted prefix, but does not prove event
+truth or complete observation. A compromised producer can omit an operation
+before sequence assignment and append fabricated events to the receiver's last
+accepted hash, including fresh heartbeats. No sequence gap or fork is required.
+The coverage and trust assumptions are specified in
+[future/0104](../future/0104-policy-scoped-audit-compliance-record.md).
 
 There is a second, quieter gap. Every phase close in this project is gated on a
 recorded capstone (`results/*.jsonl` plus transcripts), and those artifacts are
 persuasive precisely because a human wrote them down and stands behind them.
 There is no mechanism by which a seat can produce, unattended, an artifact a
 *third party* could check. For a single operator that is tolerable. For the
-organizational root of trust ADR 0035 contemplates — an org that authorizes seats
-and needs to know what they did — it is the missing floor. An org root that can
-grant and revoke but cannot verify is an authorization system with no audit
-half.
+organizational root of trust ADR 0035 contemplates — an org that constrains seats
+and needs evidence about covered activity — it is the missing floor. Under ADR
+0035, org authority only narrows and grants no audit visibility by itself;
+explicit evidence delivery supplies a separate, opted-in audit channel.
 
 ### What nono does here, and what is worth taking
 
@@ -206,69 +218,71 @@ request, evidence is transport-independent. A seat can write an attested segment
 to a file and a human can carry it on a USB stick, and it verifies identically.
 That is a better property than the delivery protocol it was designed for.
 
-### 5. The attested payload commits to a chain segment and to the authority that produced it
+### 5. The attested payload commits to a chain segment and claimed authority state
 
 The canonical `AttestationPayload` commits to, at minimum:
 
 | Field | Why it is there |
 |---|---|
 | `format_version` | the version-profile discipline of every other signed format here |
-| `device_uuid` | the attesting seat, resolved against the installed set at verify |
-| `genesis_hash` | pins chain lineage and hash-format identity; a verifier can refuse a segment from a foreign or reformatted chain |
+| `device_uuid` | the attesting seat, evaluated against retained membership for the assessed interval |
+| `genesis_hash` | pins the shared genesis and hash-format identity; unique stream identity is supplied separately |
 | `segment_start_sequence`, `segment_end_sequence` | the closed interval attested |
 | `start_prev_hash` | the hash the segment chains *from* — what makes segments linkable |
 | `end_entry_hash` | the chain head at segment end |
 | `entry_count` | cheap consistency check against the interval |
-| `merkle_root` | see decision 6 |
-| `attested_at_unix` | when the claim was made, distinct from when events occurred |
+| `evidence_profile` | explicit versioned full-segment or selective-disclosure verification shape; unknown profiles refuse |
+| `merkle_root` | selective-disclosure extension only; see decision 6 |
+| `attested_at_unix` | producer-reported signing time; receiver/witness time is separate evidence |
 | `installed_grant_seq`, `installed_epoch` | **the Proxenos-native part** — see below |
 
-The last row is the reason to build this rather than adopt someone else's.
-Proxenos knows, at every moment, which signed grant set and which membership
-epoch were installed. Binding those into the attestation means the evidence does
-not merely say *what happened*; it says *what authority was in force while it
-happened*. A verifier holding the corresponding grant set can check whether the
-recorded acts were within the authority that was installed at the time. No other
-system in the landscape can make that statement, and it is the natural evidence
-half of the factor-signed grant plane ADR 0029 established.
+Those state references let a verifier evaluate recorded acts against archived
+signed grants when the necessary request, subject, budget and time inputs are
+also available. They authenticate the producer's claim about its state; they
+do not prove the daemon installed or enforced it. A state sampled only at
+segment end cannot describe earlier operations across an update. The
+compliance profile in future/0104 therefore requires per-operation state
+references or serialized segment boundaries at transitions, retained signed
+artifacts, and an `insufficient evidence` outcome for missing inputs. It also
+adds an audit-profile digest and enrolled stream identity; the shared genesis
+hash is not a unique chain identity.
 
-`events_ndjson` — or its protobuf equivalent — travels **beside** the
-attestation, not inside it. The attestation commits to the Merkle root; the
-entries are the disclosed material. That separation is what makes decision 6
-work.
+Canonical entry fields, including stored hashes and exact timestamp/payload
+bytes, travel **beside** the attestation. The full-segment profile discloses
+every entry between the signed boundaries so a verifier can recompute the
+existing chain without altering its permanent hash format. JSON projections
+are presentation, not a replacement for the committed bytes.
 
-### 6. A Merkle root over the segment, in addition to the chain head
+### 6. Full segments first; Merkle selective disclosure as an extension
 
-The segment carries a Merkle root over the entry hashes it covers, with a
-domain-separated internal-node hash (the `nono.audit.merkle.alpha` construction
-is a reasonable model; the label must be Proxenos's own). **Proxenos has no
-Merkle tree anywhere today** — this is new, and it should be justified rather
-than assumed.
+The minimum profile verifies complete segments against their signed boundary
+hashes. It needs no Merkle tree and no history preceding an independently trusted
+starting checkpoint. Selective disclosure is a separately versioned extension,
+never an optional field whose absence silently weakens a verifier's policy.
 
-The justification is selective disclosure. The chain head alone proves a chain
-to a verifier who holds the *entire* chain. That is the wrong shape for the two
-cases that matter:
+That extension adds a Merkle root over the segment's entry hashes, with
+domain-separated internal-node hashing. It serves two narrower cases:
 
 - showing an auditor, an incident responder, or an org the **three entries that
   matter** without handing over every command you have ever run;
 - letting a receiver confirm that a **single** disclosed entry belongs to a
   segment it has already accepted, without re-fetching the segment.
 
-With a Merkle root and an inclusion proof, a verifier checks one entry against
-an attested root in logarithmic work and learns nothing about the others. With a
-chain alone, partial disclosure is impossible: the entries are only verifiable in
-sequence, so proving entry *n* means revealing every entry up to it.
+An inclusion proof demonstrates membership in an attested segment without
+revealing other event payloads; hashes and tree shape still disclose structural
+metadata. It does not establish that undisclosed entries are irrelevant to a
+policy check. Ordinary hash chains can also verify a disclosed contiguous
+interval between authenticated boundaries, but do not provide the same compact
+proof of arbitrary entry membership.
 
-*Rationale for per-segment rather than whole-chain:* a whole-chain Merkle root
-must be recomputed as the log grows, which is unbounded work on an append-heavy
-store. Per-segment roots are computed once, and segments chain to each other via
-`start_prev_hash` / `end_entry_hash`, so the sequence of attested segments is
-itself a chain at a coarser granularity.
+Per-segment trees bound disclosure and retention units and align with delivery
+batches. An append-only whole-chain Merkle tree can also be maintained
+incrementally; avoiding an inevitable full recomputation is not the rationale.
 
 ### 7. The receiver enforces segment continuity — this is what actually defeats rewriting
 
 A receiver refuses a segment whose `start_prev_hash` does not equal the
-`end_entry_hash` of the last segment it holds for that `device_uuid`, and
+`end_entry_hash` of the last segment it holds for that device and enrolled stream, and
 refuses a segment whose `segment_start_sequence` is not the successor of the last
 `segment_end_sequence`. Refuse, never skip ahead; the discipline is the grant
 plane's install-iff-strictly-greater and the snapshot plane's, applied to a third
@@ -280,36 +294,48 @@ boundary from "the SQLite file" to "the capability key at the moment of signing"
 — it does not eliminate it. An attacker with host root has the capability key
 too, and can attest a fabricated chain.
 
-What they cannot do is make a fabricated chain **chain onto what a receiver
-already holds**. Once a segment ending at sequence *n* is off the box, every
-entry at or below *n* is frozen: rewriting any of them changes `end_entry_hash`,
-and the next segment will not link. The attacker's options collapse to declining
-to attest further (visible as a gap, see decision 8) or forking the chain
-(visible as a refusal at the receiver).
+What they cannot do, assuming the hash's security and an honest receiver
+retaining its checkpoint, is replace the **already accepted prefix** with
+different entries that reproduce its boundary hash. The receiver must verify
+the segment's entries and advance its durable head atomically with retention;
+trusting a claimed boundary without checking the supplied entries is not enough.
 
-*So the security property is a function of shipping frequency, not of the
-signature.* A seat that attests every hour has one hour of rewritable history. A
-seat that attests once and never again has all of it. Frequency policy is
-therefore part of the feature, not a deployment detail.
+They **can** append a fabricated suffix using the authentic last accepted hash,
+or perform unlogged operations while sending plausible events and heartbeats.
+Continuity protects the prefix; it does not force a compromised producer to lie
+by detectable fork or silence. Receiver collusion and independently witnessed
+checkpoints are separate trust profiles in future/0104.
+
+Shipping frequency bounds the unanchored suffix only while delivery is healthy.
+After the last received checkpoint, newly accumulated history remains
+unanchored for as long as delivery is absent. Previously retained history stays
+anchored. The reporting deadline must make that absence visible rather than
+turn a configured hourly cadence into a promise of at most one hour of loss.
 
 ### 8. Acceptance is not verification, and gaps are first-class
 
 Following nono's discipline: a receipt confirms that a receiver authenticated
 the delivery and durably stored it. It does not assert that the evidence was
 checked. Verification state is a separate query, never a mutation of the
-original receipt.
+original receipt. A stored/quarantined submission does not advance the
+verified stream head; verification of signatures, entries and continuity must
+precede that advance. Policy evaluation is another distinct result.
 
 Additionally — and beyond what nono specifies — a receiver exposes the **latest
 attested sequence and timestamp per device**, so silence is legible. An attacker
 who stops attesting produces no invalid artifact; they produce an absence. An
 absence is only detectable if someone can ask "when did this seat last attest?"
-and get an answer.
+and get an answer. For enterprise reporting, future/0104 adds an independently
+governed enrollment roster, reporting deadlines and replay-protected idle
+freshness assertions. A late backfill never erases a missed deadline. A
+compromised seat that keeps reporting fabricated evidence can remain fresh;
+freshness is not a health or behavioral-truth proof.
 
 ### 9. New audit kinds for the attestation plane itself
 
 Three, appended to `REGISTERED_AUDIT_KINDS` with matching `// AUDITED:` markers,
-raising the count from 57 (and updating both CLAUDE.md citations, which
-`docs_cite_current_audit_kind_count` checks at every occurrence, not the first):
+raising the then-current count by three (and updating both CLAUDE.md citations,
+which `docs_cite_current_audit_kind_count` checks at every occurrence, not the first):
 
 - `attestation.segment_signed` — a seat attested a segment
 - `attestation.delivered` — a receiver accepted it (recorded on the sender)
@@ -317,9 +343,12 @@ raising the count from 57 (and updating both CLAUDE.md citations, which
   discriminant set: `not_continuous`, `sequence_gap`, `unknown_device`,
   `revoked_device`, `bad_signature`, `format_unsupported`, `genesis_mismatch`
 
-The receiver's own acceptance is recorded on the receiver's chain, which is
-itself attestable. That recursion terminates naturally and is the point: a
-receiver's behavior is as auditable as a sender's.
+The receiver's own acceptance is recorded on the receiver's chain. Auditing the
+receiver remains useful, but self-attesting that record is not an independent
+witness. The first profile trusts the receiver's administrative boundary;
+future/0104 describes a separately administered witness when that trust is
+insufficient. Additional compliance-health/profile events are scoped there,
+not implicitly counted as part of these three transport events.
 
 ### 10. Shipping is a widening of what leaves the box, so it is phone-tier
 
@@ -337,8 +366,8 @@ Revoking it is a reduction and is therefore touch-tier.
 | Stream | What's in it | Where it flows | Where it's stored | Retention (how long; what ends it) |
 |---|---|---|---|---|
 | Attested segment | Audit entry rows for a sequence interval: kind, RFC-3339 timestamp, four actor UUIDs, protobuf payload bytes. Payloads name hosts, guest paths, model ids, credential **handle ids** (never secret material), argv **hashes** (never argv) | Sending seat → receiver over `proxenos/attest/1`, envelope-gated | Receiver's store, in a table separate from the receiver's own audit chain | Receiver-configured; **no default retention is proposed** — an unbounded default is how an evidence store becomes a liability. The sending seat's grant expiry ends future shipping but does not reach already-delivered evidence |
-| Attestation artifact | The signed payload of decision 5 plus the Ed25519 signature. No event content | Same path; also writable to a local file | Receiver's store; optionally a local file | Same as its segment. Verifiable indefinitely; verification needs the device cert and the pinned root |
-| Local outbox | A pending segment plus its attestation and delivery id, written before the first network attempt | Local only, never leaves the box except as the delivery above | Sending seat's state dir | Until a receipt is recorded, or an operator-configured abandonment bound. **A stuck outbox is a growing plaintext audit copy on disk and must be bounded** |
+| Attestation artifact | The signed payload of decision 5 plus the Ed25519 signature. No event content | Same path; also writable to a local file | Receiver's store; optionally a local file | Same as its segment. Historical validation also needs retained certs, membership, policy/grants and rotation/compromise history; signature validity alone does not establish historical authorization |
+| Local outbox | A pending segment plus its attestation and delivery id, written before the first network attempt | Local only, never leaves the box except as the delivery above | Sending seat's state dir | Until a durable receipt or an explicit abandonment bound. Under future/0104, exhaustion stops new covered work and abandonment records a gap/recovery decision; it never silently advances coverage. A stuck outbox must be byte- and age-bounded |
 | Receipts | Delivery id, device uuid, segment interval, accepted-at, verification status | Receiver → sending seat | Both sides' stores | With the segment |
 | Attestation-plane audit events | The three kinds of decision 9 | The sending and receiving seats' own audit chains | The ordinary audit store | The audit log's own retention |
 
@@ -384,10 +413,10 @@ undocumented, the disclosure obligation is not discharged.
 
 ## Consequences
 
-- **The trust boundary moves; it does not disappear.** Local tamper-evidence
-  becomes tamper-evidence-plus-external-anchoring. History older than the last
-  delivered segment becomes effectively immutable; history since it remains
-  rewritable by an attacker with host root and the capability key.
+- **The trust boundary moves; it does not disappear.** An independently retained
+  verified prefix cannot be contradictorily replaced without detection. The
+  suffix remains producer-controlled, including the ability to append invented
+  events. Signatures do not prove truthful collection or complete mediation.
 - **Shipping frequency becomes a security parameter**, and therefore something
   an operator must be able to see and set.
 - **A receiver is a liability as well as an asset.** It durably holds other
@@ -398,13 +427,13 @@ undocumented, the disclosure obligation is not discharged.
   golden-vector, and append-only-tag obligations that implies. The mesh-cert
   crate gains a seventeenth domain label and a new vector suite alongside the
   existing cert / snapshot / envelope fixtures.
-- **Three new audit kinds**, 57 → 60, with the CLAUDE.md citation update the
+- **Three new transport audit kinds**, with the CLAUDE.md citation update the
   count test enforces at every occurrence.
-- **The org story gains its floor.** ADR 0035's organization root can require
-  member seats to attest to an org receiver — and because org authority is a
-  ceiling and never a union, an org can require attestation as a condition of
-  membership without ever gaining the power to read a seat it has not been
-  granted.
+- **The org story gains an evidence channel.** An org may condition access to
+  its own resources on fresh, explicitly granted evidence delivery. ADR 0035's
+  ceiling does not confer audit-read authority or give the org control over
+  personal mesh membership. Revoking export remains possible; retained evidence
+  follows the disclosed retention policy. future/0104 owns that governance work.
 - **Proxenos becomes able to produce evidence someone else can check.** The
   assessment scored audit as one of Proxenos's three leading dimensions, so this
   is not a lagging score being rescued — it is the one gap named inside a
@@ -435,50 +464,53 @@ undocumented, the disclosure obligation is not discharged.
    is the property Proxenos most wants to keep — and
    `canonical_session_digest_payload` commits to a session model Proxenos does
    not have.
-5. **Sign every audit entry individually.** Rejected. Per-entry signatures cost a
-   signature per append on the hot path, and buy nothing over a Merkle segment:
-   selective disclosure is already available from an inclusion proof, and
-   per-entry signatures still do not stop an attacker who holds the key from
-   re-signing a rewritten history. Decision 7 is what stops that, and it works at
-   segment granularity.
-6. **Whole-chain Merkle root instead of per-segment.** Rejected — unbounded
-   recompute on an append-heavy store, for no additional property.
+5. **Sign every audit entry individually.** Deferred. It provides individually
+   authenticated records at a signature per append, but adds no protection
+   against a key holder rewriting unanchored history. Full signed segments meet
+   the first profile; a Merkle extension can supply compact membership proofs.
+6. **Whole-chain Merkle root instead of per-segment.** Deferred. Incremental
+   trees are possible; per-segment trees better match this proposal's delivery
+   and retention units when selective disclosure is implemented.
 7. **A hardware-resident attestation key (TPM / Secure Enclave on the seat).**
    Deferred, not rejected. It would close the "host root holds the signing key"
    row of the custody table, which decision 7 currently mitigates rather than
-   solves. It is a natural companion to ADR 0035's TPM-backed organization root
-   and should be evaluated with it rather than separately.
+   solves. However, preventing key extraction does not prevent a compromised
+   process from requesting signatures on false statements. Measured collection
+   and trusted execution need their own threat model; see future/0104.
 8. **Publish to a transparency log rather than a receiver.** Deferred. It is a
    stronger anti-equivocation answer than a single receiver and is the obvious
    direction if split-view resistance ever becomes a requirement — the mesh
    crypto review already records the absence of split-view detection as a known
-   gap. It also introduces a public artifact and a third-party dependency, both
-   of which conflict with the no-account posture, so it is not the first cut.
+   gap. A public service introduces disclosure and availability decisions; a
+   private, customer-controlled witness is also possible without mandatory
+   public enrollment. Neither establishes the truth of producer observations.
 
 ## Acceptance criterion
 
-A recorded capstone on real hardware, plus one discriminating negative test.
+A recorded capstone on real hardware, with discriminating negative tests. The
+enterprise coverage/governance criteria additionally live in future/0104.
 
 1. **Two seats, one receiver.** Seat A attests a segment; seat B, serving the
    receiver role, accepts it and issues a receipt with verification pending.
    Recorded as `results/*.jsonl` in the house style.
-2. **Third-party single-entry verification.** A verifier holding only the
-   attestation, one disclosed entry, its inclusion proof, seat A's device cert,
-   and the pinned root confirms the entry belongs to the attested segment —
-   **without** possessing the rest of the log. This is the property that
-   justifies the Merkle root; if it is not demonstrated, decision 6 is not
-   earned.
+2. **Offline full-segment verification.** A verifier with independently pinned
+   trust and starting checkpoint checks exported canonical entries, attestation
+   and receipt without querying the receiver. A missing/altered entry fails;
+   unknown profiles refuse. When the selective-disclosure extension is built,
+   additionally demonstrate one-entry membership without the other payloads;
+   that extension is not a prerequisite for the full-segment profile.
 3. **Continuity refusal, proved to discriminate.** Rewrite a historical entry on
    seat A, recompute the chain forward so `verify_chain` reports `valid: true`,
    attest the next segment, and confirm the receiver **refuses** with
    `not_continuous`. Then splice the check out and confirm the same run is
-   accepted — the test must be shown to fail on the pre-fix code, per the
-   repo's close-text discipline. This is the acceptance criterion that matters;
-   the others are plumbing.
+   accepted — the test must be shown to fail with the check removed, per the
+   repo's close-text discipline. Also append a fabricated, correctly signed
+   suffix to the authentic checkpoint: integrity verification passes, and the
+   report makes no claim to have proved event truth.
 4. **Gap legibility.** Stop attesting on seat A; confirm the receiver's
    last-attested query reports the stale timestamp rather than silence.
 5. **Invariants intact.** No new allowed-`unsafe` crate; the ALPN registry grows
    by exactly one append; `proxenos-agora` gains no persistence and its
-   dependency guard stays green; audit kinds land at 60 with both CLAUDE.md
-   citations updated; the new signed format ships with golden vectors and refuses
+   dependency guard stays green; the transport audit kinds append with both
+   CLAUDE.md citations updated; the new signed format ships with golden vectors and refuses
    an unknown `format_version` closed.

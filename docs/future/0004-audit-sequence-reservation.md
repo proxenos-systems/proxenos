@@ -14,6 +14,9 @@
 > with the v1.0 network-policy / egress-proxy work (the consumer that creates
 > the per-connection `check` load this addresses). The phase-independent
 > fail-closed deny test already landed (commit `19f7508`).
+> **Related:** [future/0104](0104-policy-scoped-audit-compliance-record.md)
+> defines the proposed compliance profile's audit-before-effect durability
+> requirement; a reserved sequence is not a persistence acknowledgment.
 
 ## Summary
 
@@ -192,9 +195,21 @@ beyond the error log. It ties to the writer-task-death policy below.
   `std::sync::Mutex` and every later reserve panics — acceptable fail-stop for an
   integrity chain (better than silently forking), but it wants a watchdog /
   restart story.
+- **Compliance-profile durability.** Under future/0104, an in-memory reservation
+  or deferred enqueue cannot release a covered effect before the configured
+  persistence barrier. Batch appends may still share that barrier, with callers
+  waiting for acknowledgment. SQLite WAL with `synchronous = NORMAL` does not
+  itself promise power-loss durability for every committed transaction; choose
+  and fault-test the barrier for the profile's stated failure model. Auditing
+  safety reductions remains best-effort with sticky degradation, so a failed
+  write never requires retaining revoked authority. Sequence continuity alone
+  cannot detect a missing event that was never assigned a sequence.
 
 ## Cross-references
 
+- [future/0104](0104-policy-scoped-audit-compliance-record.md) — coverage,
+  persistence barriers, degraded health and off-box delivery; this optimization
+  must preserve the selected profile's guarantees.
 - `crates/proxenos-audit/src/sqlite.rs` — `SqliteAuditLog::append`, `append_inner`,
   the `write_lock` and `BEGIN IMMEDIATE` transaction.
 - `crates/proxenos-audit/src/hash.rs`, `lib.rs` — `HashInput`,
