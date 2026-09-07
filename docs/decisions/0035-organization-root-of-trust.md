@@ -18,6 +18,9 @@
 > consistent with ADR 0012 §4 (authorization vs policy).
 > **Paired with:** ADR 0031. The ceremony-schema v6 cut is specified in
 > ADR 0031 decision 6 and referenced here, never restated.
+> **Related:** [future/0104](../future/0104-policy-scoped-audit-compliance-record.md)
+> scopes enterprise audit governance and verification without making ceiling
+> attachment consent to read or export evidence.
 > **Note:** Proposal drafted 2026-08-18 from the Proxenos × nono assessment.
 > Nothing here is built or scheduled.
 
@@ -185,6 +188,13 @@ by leaving `future/0038`'s persona unserved.
    whether a seat complied is asking for a control plane and should be told so.
    Attestation of *evidence* is a different question and belongs to ADR 0033,
    where the seat chooses to ship it.
+
+   [future/0104](../future/0104-policy-scoped-audit-compliance-record.md) describes
+   a separately authorized audit profile, receiver and expected reporting roster.
+   An org may gate its own resources on fresh evidence under that grant; it
+   cannot silently enroll a seat in collection or prevent export revocation or
+   personal detachment. Policy, receipt and checkpoint signatures authenticate
+   statements, not proof that a compromised seat enforced the ceiling.
 
 8. **Org-root loss and compromise are bounded by construction.** A **lost** org
    root is a stuck ceiling: seats stay at their last-installed org constraint
