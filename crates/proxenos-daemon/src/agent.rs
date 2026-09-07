@@ -1,0 +1,486 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Local SSH-agent socket driver. Attribution comes from the sandbox's
+//! listener; the client never supplies a sandbox identity.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use proxenos_audit::{AuditLog, AuditLogExt as _};
+use proxenos_capabilities::{CapabilityEngine, CapabilityGrant, CheckContext};
+use proxenos_grants::Requester;
+use proxenos_kernel::{EnforcePosture, GrantPlane};
+use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
+use proxenos_sandbox::agent::{
+    AgentChannelHandle, AgentConnectionSink, AgentScope, BoxedAgentStream,
+};
+use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
+use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
+use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder};
+use proxenos_ssh_agent_broker::identities::Coverage;
+use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
+use proxenos_ssh_agent_broker::verdict::SignKindTag;
+use proxenos_types::SandboxId;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::net::UnixStream;
+use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
+
+use crate::grants::signing::{SigningVerdict, signing_verdict};
+
+#[derive(Clone)]
+pub(crate) struct AgentBroker {
+    pub capabilities: Arc<dyn CapabilityEngine>,
+    pub shutdown: CancellationToken,
+    pub upstream: Option<PathBuf>,
+    pub plane: Arc<GrantPlane>,
+    pub audit: Arc<dyn AuditLog>,
+    pub pins: Arc<proxenos_kernel::ssh::SshPinStore>,
+}
+
+impl AgentBroker {
+    /// The caller owns connection lifetime, including sandbox teardown. The
+    /// verifier separately owns its spend/audit task if this future is dropped.
+    pub async fn serve<S>(&self, scope: AgentScope, mut socket: S, stop: CancellationToken)
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        let sandbox = scope.sandbox;
+        let connection = uuid::Uuid::new_v4().to_string();
+        let started = Instant::now();
+        let mut requests = 0;
+        let reason = tokio::select! {
+            biased;
+            () = stop.cancelled() => "sandbox_closed",
+            reason = self.drive(scope, &connection, &mut socket, &mut requests) => reason,
+        };
+        // Drop the stream before the final audit await so teardown promptly
+        // revokes access even if the audit store is busy.
+        drop(socket);
+        self.audit
+            .append_or_log(proxenos_audit::build_event(
+                AgentConnectionClosedPayload {
+                    sandbox_id: sandbox.0.to_string(),
+                    connection_id: connection,
+                    reason: reason.to_owned(),
+                    requests,
+                    duration_us: micros(started),
+                },
+                None,
+                None,
+                None,
+                Some(sandbox),
+            ))
+            .await;
+    }
+
+    fn keys(&self) -> Vec<Fingerprint> {
+        if !self.plane.posture().evaluates() {
+            return Vec::new();
+        }
+        self.plane
+            .covered_signing_keys(Requester::SelfSeat, now_unix())
+            .into_iter()
+            .filter_map(|key| Fingerprint::parse(&key).ok())
+            .collect()
+    }
+
+    async fn drive<S>(
+        &self,
+        scope: AgentScope,
+        connection: &str,
+        socket: &mut S,
+        requests: &mut u64,
+    ) -> &'static str
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        let sandbox = scope.sandbox;
+        let mut driver = Connection::new();
+        let mut upstream = None;
+        let mut bind_attempt = None;
+        let mut tainted = false;
+        let mut buffer = Zeroizing::new([0u8; 8192]);
+        loop {
+            // Drain complete frames before reading again: this also handles a
+            // client that pipelines several requests in one socket write.
+            loop {
+                let keys = self.keys();
+                let coverage = Coverage {
+                    keys: &keys,
+                    // The pure driver's boolean bypasses only coverage. Off
+                    // and audit both bypass it; the audit row below retains
+                    // the actual three-valued posture.
+                    advisory: self.plane.posture() != EnforcePosture::On,
+                };
+                let step = match driver.next(&coverage) {
+                    Ok(Some(step)) => step,
+                    Ok(None) => break,
+                    Err(_) => return "framing",
+                };
+                *requests += 1;
+                let started = Instant::now();
+                if self
+                    .capabilities
+                    .check(
+                        scope.capability,
+                        &CapabilityGrant::AgentBrokering,
+                        CheckContext {
+                            calling_task: None,
+                            calling_session: scope.session,
+                            calling_sandbox: Some(sandbox),
+                            operation_summary: "agent_request".into(),
+                        },
+                    )
+                    .await
+                    .is_err()
+                {
+                    let request = match &step {
+                        Step::Reply { record, .. } => record.request,
+                        Step::Identities(_) => 11,
+                        Step::Sign(_) => 13,
+                    };
+                    drop(step); // Any unresolved effect poisons the connection; close below.
+                    self.record_request(
+                        sandbox,
+                        AgentRequestPayload {
+                            sandbox_id: sandbox.0.to_string(),
+                            connection_id: connection.to_owned(),
+                            message_type: request.into(),
+                            outcome: "refused".into(),
+                            reason: "capability_denied".into(),
+                            posture: self.plane.posture().as_str().into(),
+                            presence_capability: scope.capability.0.to_string(),
+                            duration_us: micros(started),
+                            tainted,
+                            ..Default::default()
+                        },
+                        started,
+                    )
+                    .await;
+                    let _ = socket.write_all(&[0, 0, 0, 1, 5]).await;
+                    return "capability_denied";
+                }
+                let mut grant_id = None;
+                let mut advisory_denial = None;
+                let (reply, record) = match step {
+                    Step::Reply { frame, record } => (frame, record),
+                    Step::Identities(pending) => {
+                        match self.round_trip(&mut upstream, &[0, 0, 0, 1, 11]).await {
+                            Ok(frame) => {
+                                let fresh = self.keys();
+                                pending.answer(
+                                    &frame,
+                                    &Coverage {
+                                        keys: &fresh,
+                                        advisory: self.plane.posture() != EnforcePosture::On,
+                                    },
+                                )
+                            }
+                            Err(UpstreamError::Unavailable) => pending.unavailable(),
+                            Err(UpstreamError::Framing) => {
+                                pending.failed(UpstreamFailure::ReplyNotFramed)
+                            }
+                        }
+                    }
+                    Step::Sign(pending) => {
+                        let context = pending.context();
+                        let decision = signing_verdict(
+                            &self.plane,
+                            &self.audit,
+                            context.key_fp.as_str(),
+                            Requester::SelfSeat,
+                            context.sign_kind(),
+                            now_unix(),
+                        )
+                        .await;
+                        grant_id = decision.grant_id;
+                        advisory_denial = decision.advisory_denial;
+                        match decision.verdict {
+                            SigningVerdict::Refuse { reason } => pending.deny(reason),
+                            SigningVerdict::Sign => {
+                                let forward = pending.allow();
+                                match self
+                                    .round_trip(&mut upstream, &forward.upstream_frame)
+                                    .await
+                                {
+                                    Ok(frame) => forward.relay(&frame),
+                                    Err(UpstreamError::Unavailable) => forward.unavailable(),
+                                    Err(UpstreamError::Framing) => {
+                                        forward.failed(UpstreamFailure::ReplyNotFramed)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                let reply = Zeroizing::new(reply);
+                let current_bind = record.bind;
+                if let Some(bind) = current_bind {
+                    bind_attempt = Some(bind);
+                    tainted |= bind == BindOutcome::Refused(BindRefusal::Forwarding);
+                }
+                let mut row = request_row(
+                    sandbox,
+                    connection,
+                    record,
+                    self.plane.posture(),
+                    grant_id,
+                    advisory_denial,
+                    micros(started),
+                );
+                row.presence_capability = scope.capability.0.to_string();
+                row.tainted |= tainted;
+                row.bind_attempt = match bind_attempt {
+                    None => "",
+                    Some(BindOutcome::Verified) => "verified",
+                    Some(BindOutcome::Refused(_)) => "refused",
+                }
+                .into();
+                self.record_request(sandbox, row, started).await;
+                if socket.write_all(&reply).await.is_err() {
+                    return "io";
+                }
+            }
+            match socket.read(&mut buffer[..]).await {
+                Ok(0) => {
+                    return if driver.finish().is_ok() {
+                        "eof"
+                    } else {
+                        "framing"
+                    };
+                }
+                Ok(n) => {
+                    if driver.push(&buffer[..n]).is_err() {
+                        return "framing";
+                    }
+                }
+                Err(_) => return "io",
+            }
+        }
+    }
+
+    // Once a request is judged, its audit owns its lifetime. Sandbox teardown
+    // may close the client while storage is busy, but must not discard the row.
+    async fn record_request(
+        &self,
+        sandbox: SandboxId,
+        mut row: AgentRequestPayload,
+        started: Instant,
+    ) {
+        let audit = self.audit.clone();
+        let pins = self.pins.clone();
+        if let Err(error) = tokio::spawn(async move {
+            // Optional pin decoration must share the audit's lifetime too:
+            // waiting for the pin file must not make a judged row cancellable.
+            if let Ok(fingerprint) = Fingerprint::parse(&row.destination_fingerprint) {
+                row.derived_device_uuid =
+                    tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten()
+                        .unwrap_or_default();
+            }
+            row.duration_us = micros(started);
+            let event = proxenos_audit::build_event(row, None, None, None, Some(sandbox));
+            audit.append_or_log(event).await;
+        })
+        .await
+        {
+            tracing::error!(%error, "agent request audit task failed");
+        }
+    }
+
+    async fn round_trip(
+        &self,
+        stream: &mut Option<UnixStream>,
+        request: &[u8],
+    ) -> Result<Frame, UpstreamError> {
+        if stream.is_none() {
+            let path = self.upstream.as_ref().ok_or(UpstreamError::Unavailable)?;
+            *stream = Some(
+                UnixStream::connect(path)
+                    .await
+                    .map_err(|_| UpstreamError::Unavailable)?,
+            );
+        }
+        let agent = stream.as_mut().expect("connected above");
+        let result = async {
+            agent
+                .write_all(request)
+                .await
+                .map_err(|_| UpstreamError::Unavailable)?;
+            read_frame(agent).await
+        }
+        .await;
+        if result.is_err() {
+            // A failed/partial exchange cannot share its reply stream with
+            // the next request. Never retry a signature whose write succeeded.
+            *stream = None;
+        }
+        result
+    }
+}
+
+impl AgentConnectionSink for AgentBroker {
+    fn available(&self) -> bool {
+        self.upstream.is_some()
+    }
+
+    fn open(&self, scope: AgentScope) -> AgentChannelHandle {
+        let (sender, mut receiver) = tokio::sync::mpsc::channel::<BoxedAgentStream>(32);
+        let stop = self.shutdown.child_token();
+        let serving_stop = stop.clone();
+        let broker = self.clone();
+        tokio::spawn(async move {
+            let mut tasks = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    biased;
+                    () = serving_stop.cancelled() => break,
+                    Some(done) = tasks.join_next() => {
+                        if let Err(error) = done { tracing::error!(%error, "agent connection task failed"); }
+                    }
+                    next = receiver.recv(), if tasks.len() < 32 => {
+                        let Some(socket) = next else { break; };
+                        let broker = broker.clone();
+                        let stop = serving_stop.clone();
+                        tasks.spawn(async move { broker.serve(scope, socket, stop).await; });
+                    }
+                }
+            }
+            serving_stop.cancel();
+            // Queued sockets have no serve task to close them. Release them
+            // before waiting for active tasks' final audit writes.
+            drop(receiver);
+            // serve() closes its stream before its final audit await.
+            while let Some(done) = tasks.join_next().await {
+                if let Err(error) = done {
+                    tracing::error!(%error, "agent connection shutdown failed");
+                }
+            }
+        });
+        AgentChannelHandle::new(sender, stop)
+    }
+}
+
+#[derive(Debug)]
+enum UpstreamError {
+    Unavailable,
+    Framing,
+}
+
+async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Frame, UpstreamError> {
+    let mut header = [0u8; 4];
+    stream
+        .read_exact(&mut header)
+        .await
+        .map_err(|_| UpstreamError::Framing)?;
+    let mut decoder = FrameDecoder::new();
+    decoder.push(&header).map_err(|_| UpstreamError::Framing)?;
+    // Validate the announced length BEFORE allocating its body.
+    let mut body = Zeroizing::new(vec![0; u32::from_be_bytes(header) as usize]);
+    stream
+        .read_exact(&mut body)
+        .await
+        .map_err(|_| UpstreamError::Framing)?;
+    decoder.push(&body).map_err(|_| UpstreamError::Framing)?;
+    decoder
+        .next_frame()
+        .map_err(|_| UpstreamError::Framing)?
+        .ok_or(UpstreamError::Framing)
+}
+
+fn request_row(
+    sandbox: SandboxId,
+    connection: &str,
+    record: Record,
+    posture: EnforcePosture,
+    grant_id: Option<String>,
+    advisory_denial: Option<proxenos_grants::DenyReason>,
+    duration_us: u64,
+) -> AgentRequestPayload {
+    let (outcome, reason, detail) = match record.outcome {
+        Outcome::Served => ("served", "", ""),
+        Outcome::Refused { reason, detail } => ("refused", reason, detail.unwrap_or_default()),
+    };
+    let mut row = AgentRequestPayload {
+        sandbox_id: sandbox.0.to_string(),
+        connection_id: connection.to_owned(),
+        message_type: record.request.into(),
+        outcome: outcome.to_owned(),
+        reason: reason.to_owned(),
+        detail: detail.to_owned(),
+        key_fingerprint: record.key_fp.map(|fp| fp.to_string()).unwrap_or_default(),
+        posture: posture.as_str().to_owned(),
+        grant_id: grant_id.unwrap_or_default(),
+        advisory_denial: advisory_denial
+            .map(|r| r.as_str().to_owned())
+            .unwrap_or_default(),
+        duration_us,
+        tainted: reason == "tainted",
+        is_forwarding: record.is_forwarding,
+        ..Default::default()
+    };
+    if let Some(fingerprint) = record.bind_hostkey_fp {
+        row.destination_fingerprint = fingerprint.to_string();
+        row.bound_by = "session_bind".into();
+    }
+    if let Some(counts) = record.identities {
+        row.identities_answered = Some(counts.listed);
+        row.identities_withheld = Some(counts.withheld);
+    }
+    if let Some(context) = record.context {
+        // This describes the observed authentication request, not a guessed
+        // software version. SSHSIG has no destination capability to classify.
+        if context.kind == SignKindTag::Userauth {
+            row.client_capability = if context.dest_hostkey_fp.is_some() {
+                "destination_bound"
+            } else {
+                "destination_unbound"
+            }
+            .into();
+        }
+        row.sign_kind = match context.kind {
+            SignKindTag::Userauth => "userauth",
+            SignKindTag::Sshsig => "sshsig",
+        }
+        .to_owned();
+        row.service = if context.kind == SignKindTag::Userauth {
+            "ssh-connection"
+        } else {
+            ""
+        }
+        .to_owned();
+        row.user = context.user.unwrap_or_default();
+        row.namespace = context.namespace.unwrap_or_default();
+        row.destination_fingerprint = context
+            .dest_hostkey_fp
+            .map(|fp| fp.to_string())
+            .unwrap_or_default();
+        row.bound_by = context
+            .bound_by
+            .map(|b| b.as_str().to_owned())
+            .unwrap_or_default();
+        row.key_covered = posture.evaluates().then_some(context.key_covered);
+        row.tainted |= context.tainted;
+    }
+    row
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn micros(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests;

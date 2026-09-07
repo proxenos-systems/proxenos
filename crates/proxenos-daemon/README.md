@@ -61,6 +61,46 @@ log_level = "info"
 backend = "keyring"              # keyring|memory
 ```
 
+## Sandbox SSH agent (gortyn/3.2)
+
+Set `ssh_agent_socket = "/absolute/path/to/agent.sock"` in the config file,
+then restart proxd. Precedence is `--ssh-agent-socket` →
+`PROXENOS_SSH_AGENT_SOCKET` → config file → the daemon's `SSH_AUTH_SOCK`.
+A service may not inherit the operator shell's environment, so the explicit
+setting is the reliable choice. With no upstream configured, an opted-in
+launch answers `unavailable`; an unreachable or failed upstream refuses the
+request. Private keys remain in the operator's agent.
+
+Enable **Allow SSH-agent brokering** on a recipe, or register one with
+`proxenos-test-client recipe register --name my-agent --agent-brokering`.
+This adds a presence capability and a private per-sandbox socket, exposed as
+`SSH_AUTH_SOCK=/run/proxenos/agent.sock`. Only Linux containers support this
+transport in 3.2; VM launches refuse it until the 3.3 transport lands.
+Existing recipes do not opt in automatically.
+
+The existing grant posture applies: `off` bypasses grant evaluation, `audit`
+records and permits grant denials, and `on` enforces them. Protocol
+restrictions apply in every posture. Identities are filtered by signing-key
+coverage under `on`; comments are always replaced by fingerprints.
+Every signature passes the shared signing verifier, with any destination
+established from the hostbound request or a verified session bind.
+Forwarding is refused: `ssh -A` cannot re-export this socket.
+
+Do not mount an operator SSH config with `IdentityAgent` if you expect
+`SSH_AUTH_SOCK` to select this broker: OpenSSH gives that setting precedence.
+The recipe's network policy still governs destination connectivity; an agent
+socket supplies signing access and does not grant network access.
+
+`agent.request` records parsed context, grant references, posture and timing;
+its `client_capability` describes whether a parsed userauth request established
+a destination (`destination_bound` or `destination_unbound`), and is empty for
+other message classes. This is observed protocol behavior, not a client-version
+guess. The separate `presence_capability` identifies the listener's local
+permission. `agent.connection_closed` records termination and request counts. Host-key
+pin lookup adds a derived device UUID only for a unique match and never
+changes authorization. The canonical recipe content hash is stored in the
+sandbox spec and the sandbox-created/recipe-launched audit events.
+
 ## IPC discovery
 
 The daemon binds a UDS at the per-UID default path

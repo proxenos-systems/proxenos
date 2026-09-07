@@ -220,6 +220,7 @@ async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
         egress: egress.clone(),
         egress_socket_path,
         inference: None,
+        agent: None,
     }));
 
     Some(Harness {
@@ -730,6 +731,7 @@ async fn reconcile_fixture() -> ReconcileFixture {
         egress: None,
         egress_socket_path: None,
         inference: None,
+        agent: None,
     }));
 
     ReconcileFixture {

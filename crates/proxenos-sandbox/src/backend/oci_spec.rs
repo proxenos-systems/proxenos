@@ -156,6 +156,21 @@ pub fn build_spec(
         }
     }
 
+    if spec.mounts.iter().any(|mount| {
+        matches!(
+            mount,
+            SbMount::AgentSocket {
+                capability_id: Some(_)
+            }
+        )
+    }) {
+        env_with_landlock.retain(|entry| !entry.starts_with("SSH_AUTH_SOCK="));
+        env_with_landlock.push(format!(
+            "SSH_AUTH_SOCK={}",
+            crate::agent::AGENT_GUEST_SOCKET
+        ));
+    }
+
     // Inference-channel env (v1.0/phase-7): gate + bind address for the
     // entrypoint's in-guest pump, mirroring the egress relay env above.
     // Only when the directive is in the spec AND the daemon wired the
@@ -400,7 +415,7 @@ fn build_mounts(
         // guest (the `egress.sock` precedent above) — a second bind onto
         // `/run/proxenos` would collide. Its realization is the listener
         // `native_linux::create` binds when it sees the variant.
-        if matches!(m, SbMount::InferenceSocket) {
+        if matches!(m, SbMount::InferenceSocket | SbMount::AgentSocket { .. }) {
             continue;
         }
         mounts.push(translate_mount(m, daemon_socket_path)?);
@@ -488,7 +503,7 @@ fn translate_mount(m: &SbMount, daemon_socket_path: &Path) -> Result<OciMount, S
                 .build()
                 .map_err(|e| SandboxError::Backend(format!("daemon socket dir bind-mount: {e}")))
         }
-        SbMount::InferenceSocket => Err(SandboxError::Backend(
+        SbMount::InferenceSocket | SbMount::AgentSocket { .. } => Err(SandboxError::Backend(
             "InferenceSocket emits no OCI mount (carried by the DaemonSocket directory bind); \
              build_mounts filters it before translation"
                 .into(),
@@ -736,6 +751,37 @@ mod tests {
             nonce_hex: nonce,
             egress_socket_path,
             inference_wired: false,
+        }
+    }
+
+    #[test]
+    fn agent_environment_requires_a_resolved_directive_and_uses_the_private_control_mount() {
+        let rootfs = Path::new("/var/tmp/rootfs");
+        let bundle = Path::new("/var/tmp/bundle");
+        for capability in [None, Some(proxenos_types::CapabilityId(Uuid::new_v4()))] {
+            let mut spec = fixture_spec();
+            spec.mounts.push(SbMount::DaemonSocket);
+            spec.mounts.push(SbMount::AgentSocket {
+                capability_id: capability,
+            });
+            let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, "nonce"), &[]).unwrap();
+            let env = oci.process().as_ref().unwrap().env().as_ref().unwrap();
+            assert_eq!(
+                env.iter()
+                    .filter(|s| s.starts_with("SSH_AUTH_SOCK="))
+                    .count(),
+                usize::from(capability.is_some())
+            );
+            if capability.is_some() {
+                assert!(env.contains(&"SSH_AUTH_SOCK=/run/proxenos/agent.sock".into()));
+            }
+            assert!(
+                oci.mounts()
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.destination() == Path::new("/run/proxenos"))
+            );
         }
     }
 

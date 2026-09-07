@@ -5553,6 +5553,7 @@ version = "0.25.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "clap",
  "futures-util",
@@ -5577,6 +5578,7 @@ dependencies = [
  "proxenos-recipes",
  "proxenos-routing",
  "proxenos-sandbox",
+ "proxenos-ssh-agent-broker",
  "proxenos-store",
  "proxenos-types",
  "rand_core 0.6.4",
@@ -5596,6 +5598,7 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+ "zeroize",
 ]
 
 [[package]]

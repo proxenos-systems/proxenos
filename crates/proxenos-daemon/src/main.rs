@@ -14,6 +14,8 @@
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
 #[cfg(feature = "mesh")]
 mod a2a;
+#[cfg(unix)]
+mod agent;
 mod cli;
 mod config;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
@@ -97,6 +99,13 @@ async fn main() -> anyhow::Result<()> {
     // the anyhow error surfaces on stderr — fail loud, never silently drop
     // operator config.
     let launch = config::resolve(&matches, &args, config::load(&state_dir)?);
+    if launch
+        .ssh_agent_socket
+        .as_ref()
+        .is_some_and(|path| !path.is_absolute())
+    {
+        anyhow::bail!("ssh_agent_socket must be an absolute upstream socket path");
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -616,6 +625,18 @@ async fn main() -> anyhow::Result<()> {
             shutdown: shutdown.clone(),
         });
 
+    let ssh_pins = Arc::new(proxenos_kernel::ssh::SshPinStore::new(&state_dir));
+    #[cfg(unix)]
+    let _agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
+        Arc::new(agent::AgentBroker {
+            upstream: launch.ssh_agent_socket.clone(),
+            plane: grant_plane.clone(),
+            audit: audit.clone(),
+            capabilities: capabilities.clone(),
+            shutdown: shutdown.clone(),
+            pins: ssh_pins.clone(),
+        });
+
     // Compute the daemon's listen path here (before constructing
     // the native-Linux backend) so the backend can record it for
     // the bind-mount into every sandbox at
@@ -676,6 +697,7 @@ async fn main() -> anyhow::Result<()> {
             egress: Some(egress.clone()),
             egress_socket_path: Some(egress_socket_path),
             inference: Some(inference_sink.clone()),
+            agent: Some(_agent_sink.clone()),
         }));
         let report = backend
             .reconcile_at_startup()
@@ -1239,9 +1261,7 @@ async fn main() -> anyhow::Result<()> {
     // gortyn/2.2 P2-11: the ssh host-key pin store, on every daemon (mesh
     // or not — the fleet_view idiom); the ssh doors refuse `unavailable`
     // when it is unset, so this set is load-bearing.
-    let _ = kernel
-        .ssh_pins
-        .set(Arc::new(proxenos_kernel::ssh::SshPinStore::new(&state_dir)));
+    let _ = kernel.ssh_pins.set(ssh_pins);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no

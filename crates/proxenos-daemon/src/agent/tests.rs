@@ -1,0 +1,932 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+use super::*;
+use prost::Message as _;
+use proxenos_audit::{AuditQuery, SqliteAuditLog};
+use proxenos_grants::{Binding, SshSigningBindingV1, encode_binding};
+use proxenos_mesh_cert::{
+    AuthorizedSet, CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_SIGNING_PROFILE_V1,
+    GrantRecordPayload, MeshRoot, VerifierPolicy, verify_grant_set,
+};
+use proxenos_ssh_agent_broker::framing::encode_frame;
+use proxenos_ssh_agent_broker::generators::{
+    KeyAlgorithm, TestKey, encode_session_bind, encode_sign_request,
+};
+use proxenos_ssh_agent_broker::hostkey::HostKey;
+use proxenos_ssh_agent_broker::identities::{
+    Identity, encode_identities_answer, parse_identities_answer,
+};
+use proxenos_ssh_agent_broker::tbs::parse_sign_request;
+use proxenos_ssh_agent_broker::wire::{Reader, Writer};
+use std::sync::{Mutex, RwLock};
+use tokio::net::UnixListener;
+
+const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
+const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+struct Rig {
+    broker: Arc<AgentBroker>,
+    root: MeshRoot,
+    scope: AgentScope,
+    key: TestKey,
+    other: TestKey,
+    host: TestKey,
+    seen: Arc<Mutex<Vec<u8>>>,
+    upstream_task: tokio::task::JoinHandle<()>,
+    _dir: tempfile::TempDir,
+    _store: proxenos_store::Store,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.upstream_task.abort();
+    }
+}
+
+impl Rig {
+    async fn new(posture: EnforcePosture, grant: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = proxenos_store::Store::open(dir.path()).await.unwrap();
+        let audit = Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
+        let scope = seed_sandbox(store.pool()).await;
+        let root = MeshRoot::generate();
+        let now = now_unix();
+        let endpoint = [1u8; 32];
+        let cert = root
+            .mint(CertPayload {
+                endpoint_id: endpoint.to_vec(),
+                device_uuid: SEAT.to_owned(),
+                chain_depth: 1,
+                not_before_unix: now - 60,
+                not_after_unix: now + 3600,
+                ..Default::default()
+            })
+            .unwrap();
+        let membership = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &[cert], &[]).unwrap(),
+            &root.root_public_sec1(),
+            now,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let plane = Arc::new(GrantPlane::new(
+            Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+                store.pool().clone(),
+            )),
+            Arc::new(RwLock::new(membership)),
+            endpoint,
+            Some(proxenos_types::UserId(USER.parse().unwrap())),
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+            posture,
+        ));
+        let key = TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]);
+        let other = TestKey::from_seed(KeyAlgorithm::Ed25519, [2; 32]);
+        let host = TestKey::from_seed(KeyAlgorithm::Ed25519, [3; 32]);
+        let listener = UnixListener::bind(dir.path().join("upstream.sock")).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let fake_seen = seen.clone();
+        let upstream_task = tokio::spawn(async move {
+            let mut clients = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let (mut socket, _) = accepted.unwrap();
+                        let seen = fake_seen.clone();
+                        clients.spawn(async move {
+                            let a = TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]);
+                            let b = TestKey::from_seed(KeyAlgorithm::Ed25519, [2; 32]);
+                            while let Ok(frame) = read_frame(&mut socket).await {
+                                seen.lock().unwrap().push(frame.kind());
+                                let response = match frame.kind() {
+                                    11 => encode_identities_answer(&[
+                                        Identity { blob: &a.public_blob(), comment: b"private operator label" },
+                                        Identity { blob: &b.public_blob(), comment: b"another private label" },
+                                    ]).unwrap(),
+                                    13 => {
+                                        let request = parse_sign_request(frame.payload()).unwrap();
+                                        let key = if request.key_blob == a.public_blob() { &a } else { &b };
+                                        let mut w = Writer::new();
+                                        w.put_string(&key.sign(request.data));
+                                        encode_frame(14, &w.into_bytes()).unwrap()
+                                    }
+                                    other => panic!("unexpected upstream message {other}"),
+                                };
+                                if socket.write_all(&response).await.is_err() { break; }
+                            }
+                        });
+                    }
+                    Some(done) = clients.join_next() => { done.unwrap(); }
+                }
+            }
+        });
+        let rig = Self {
+            broker: Arc::new(AgentBroker {
+                pins: Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
+                shutdown: CancellationToken::new(),
+                capabilities: Arc::new(proxenos_capabilities::CapabilityEngineImpl::new(
+                    store.pool().clone(),
+                    audit.clone(),
+                )),
+                upstream: Some(dir.path().join("upstream.sock")),
+                plane,
+                audit,
+            }),
+            root,
+            scope,
+            key,
+            other,
+            host,
+            seen,
+            upstream_task,
+            _dir: dir,
+            _store: store,
+        };
+        if grant {
+            rig.install(1, true);
+        }
+        rig
+    }
+
+    fn install(&self, seq: u64, grant: bool) {
+        self.install_budget(seq, grant, None);
+    }
+
+    fn install_budget(&self, seq: u64, grant: bool, use_count: Option<u32>) {
+        let binding = Binding::SshSigningV1(SshSigningBindingV1 {
+            allow_self_requester: true,
+            key_fingerprints: vec![Fingerprint::of_blob(&self.key.public_blob()).to_string()],
+            kinds: vec!["sshsig".into(), "userauth".into()],
+            users: vec!["git".into()],
+            dest_hostkey_fingerprints: vec![
+                Fingerprint::of_blob(&self.host.public_blob()).to_string(),
+            ],
+            sshsig_namespaces: vec!["git".into()],
+            ..Default::default()
+        });
+        self.install_binding(seq, grant.then_some(binding), use_count);
+    }
+
+    fn install_binding(&self, seq: u64, binding: Option<Binding>, use_count: Option<u32>) {
+        let now = now_unix();
+        let records = if let Some(binding) = binding {
+            vec![
+                self.root
+                    .mint_grant_record(
+                        GRANT_SSH_SIGNING_PROFILE_V1,
+                        GrantRecordPayload {
+                            format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                            grant_id: "agent-test".into(),
+                            subject_user: USER.into(),
+                            seat_device_uuid: SEAT.into(),
+                            class: GRANT_SSH_SIGNING_PROFILE_V1.class(),
+                            binding: encode_binding(&binding).unwrap(),
+                            not_before_unix: now - 60,
+                            expires_at_unix: now + 3600,
+                            use_count,
+                            human_in_loop: false,
+                        },
+                    )
+                    .unwrap(),
+            ]
+        } else {
+            vec![]
+        };
+        let set = self
+            .root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, records)
+            .unwrap();
+        self.broker.plane.install_if_greater(
+            verify_grant_set(&set, &self.root.root_public_sec1(), SEAT).unwrap(),
+        );
+    }
+
+    fn connect(&self) -> (UnixStream, CancellationToken, tokio::task::JoinHandle<()>) {
+        let (client, socket) = UnixStream::pair().unwrap();
+        let stop = CancellationToken::new();
+        let child = stop.clone();
+        let broker = self.broker.clone();
+        let scope = self.scope;
+        let task = tokio::spawn(async move {
+            broker.serve(scope, socket, child).await;
+        });
+        (client, stop, task)
+    }
+
+    async fn rows(&self) -> Vec<AgentRequestPayload> {
+        self.broker
+            .audit
+            .query(AuditQuery {
+                event_kind: Some("agent.request".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entry| AgentRequestPayload::decode(entry.payload.as_slice()).unwrap())
+            .collect()
+    }
+}
+
+// Socket tests use the real SQLite audit log, whose sandbox attribution is a
+// foreign key. Seed the same identity/session/capability parents a launch owns.
+async fn seed_sandbox(pool: &sqlx::SqlitePool) -> AgentScope {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let later = (OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .format(&Rfc3339)
+        .unwrap();
+    let auth = uuid::Uuid::new_v4().to_string();
+    let session = uuid::Uuid::new_v4().to_string();
+    let capability = uuid::Uuid::new_v4().to_string();
+    let sandbox = SandboxId(uuid::Uuid::new_v4());
+    sqlx::query("INSERT INTO users (id, handle, display_name, created_at, updated_at) VALUES (?, 'agent-test', 'Agent test', ?, ?)")
+        .bind(USER).bind(&now).bind(&now).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) VALUES (?, ?, 'local_os', '{}', ?)")
+        .bind(&auth).bind(USER).bind(&now).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, client_host, opened_at, expires_at) VALUES (?, ?, ?, 'agent-test', '0', 'localhost', ?, ?)")
+        .bind(&session).bind(USER).bind(&auth).bind(&now).bind(&later).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'sandbox_lifecycle', ?, ?, ?, ?, ?, 'agent-test')")
+        .bind(&capability).bind(proxenos_capabilities::encode_grant(&proxenos_capabilities::CapabilityGrant::sandbox_lifecycle_any()))
+        .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, created_at, label) VALUES (?, 'native_linux', 'agent-test', ?, ?, ?, X'', X'', 1000, ?, 'agent-test')")
+        .bind(sandbox.0.to_string()).bind(USER).bind(&session).bind(&capability).bind(&now).execute(pool).await.unwrap();
+    let agent = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'agent_brokering', ?, ?, ?, ?, ?, 'agent-test')")
+        .bind(agent.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::AgentBrokering))
+        .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
+    AgentScope {
+        sandbox,
+        session: proxenos_types::SessionId(session.parse().unwrap()),
+        capability: proxenos_types::CapabilityId(agent),
+    }
+}
+
+async fn exchange(socket: &mut UnixStream, request: &[u8]) -> Frame {
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        socket.write_all(request).await.unwrap();
+        read_frame(socket).await.unwrap()
+    })
+    .await
+    .expect("broker must answer")
+}
+
+fn sshsig(namespace: &str) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.put_raw(b"SSHSIG")
+        .put_string(namespace.as_bytes())
+        .put_string(b"")
+        .put_string(b"sha256")
+        .put_string(&[7; 32]);
+    w.into_bytes()
+}
+
+fn userauth(key: &TestKey, host: Option<&TestKey>, user: &str) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.put_string(&[8; 32])
+        .put_u8(50)
+        .put_string(user.as_bytes())
+        .put_string(b"ssh-connection")
+        .put_string(if host.is_some() {
+            b"publickey-hostbound-v00@openssh.com"
+        } else {
+            b"publickey"
+        })
+        .put_u8(1)
+        .put_string(b"ssh-ed25519")
+        .put_string(&key.public_blob());
+    if let Some(host) = host {
+        w.put_string(&host.public_blob());
+    }
+    w.into_bytes()
+}
+
+fn sign_request(key: &TestKey, data: &[u8]) -> Vec<u8> {
+    encode_frame(13, &encode_sign_request(&key.public_blob(), data, 0).bytes).unwrap()
+}
+
+#[tokio::test]
+async fn real_socket_signatures_obey_posture_and_rewrite_identity_comments() {
+    for (posture, grant, allowed) in [
+        (EnforcePosture::Off, false, true),
+        (EnforcePosture::Audit, false, true),
+        (EnforcePosture::On, false, false),
+        (EnforcePosture::On, true, true),
+    ] {
+        let rig = Rig::new(posture, grant).await;
+        let (mut client, stop, task) = rig.connect();
+        let answer = exchange(&mut client, &[0, 0, 0, 1, 11]).await;
+        let identities = parse_identities_answer(answer.payload()).unwrap();
+        assert_eq!(
+            identities.len(),
+            if posture != EnforcePosture::On {
+                2
+            } else {
+                usize::from(grant)
+            }
+        );
+        for identity in identities {
+            assert_eq!(
+                identity.comment,
+                Fingerprint::of_blob(identity.blob).as_str().as_bytes()
+            );
+        }
+        for data in [sshsig("git"), userauth(&rig.key, Some(&rig.host), "git")] {
+            let answer = exchange(&mut client, &sign_request(&rig.key, &data)).await;
+            assert_eq!(answer.kind(), if allowed { 14 } else { 5 });
+            if allowed {
+                let mut r = Reader::new(answer.payload());
+                HostKey::parse(&rig.key.public_blob())
+                    .unwrap()
+                    .verify(r.read_string().unwrap(), &data)
+                    .unwrap();
+                r.finish().unwrap();
+            }
+        }
+        assert_eq!(
+            rig.seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|&&k| k == 13)
+                .count(),
+            if allowed { 2 } else { 0 }
+        );
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows[0].identities_answered,
+            Some(if posture != EnforcePosture::On {
+                2
+            } else {
+                u32::from(grant)
+            })
+        );
+        assert!(rows[0].key_covered.is_none());
+        assert!(rows[..2].iter().all(|row| row.client_capability.is_empty()));
+        assert!(
+            rows.iter()
+                .all(|row| { row.presence_capability == rig.scope.capability.0.to_string() })
+        );
+        assert!(
+            rows[1..]
+                .iter()
+                .all(|row| row.identities_answered.is_none())
+        );
+        assert!(
+            rows[1..]
+                .iter()
+                .all(|row| row.key_covered == posture.evaluates().then_some(grant))
+        );
+        assert!(rows.iter().all(|r| r.posture == posture.as_str()));
+        if posture == EnforcePosture::Audit {
+            assert!(
+                rows[1..]
+                    .iter()
+                    .all(|r| r.advisory_denial == "no_grant_set")
+            );
+        }
+        if grant {
+            assert!(rows[1..].iter().all(|r| r.grant_id == "agent-test"));
+        }
+        stop.cancel();
+        task.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn userauth_audit_reports_observed_binding_capability() {
+    for (bound, hostbound, expected) in [
+        (false, false, "destination_unbound"),
+        (false, true, "destination_bound"),
+        (true, false, "destination_bound"),
+        (true, true, "destination_bound"),
+    ] {
+        let rig = Rig::new(EnforcePosture::Off, false).await;
+        let (mut client, stop, task) = rig.connect();
+        if bound {
+            let bind = encode_session_bind(
+                &rig.host.public_blob(),
+                &[8; 32],
+                &rig.host.sign(&[8; 32]),
+                0,
+            );
+            assert_eq!(
+                exchange(&mut client, &encode_frame(27, &bind.bytes).unwrap())
+                    .await
+                    .kind(),
+                6
+            );
+        }
+        let data = userauth(&rig.key, hostbound.then_some(&rig.host), "git");
+        assert_eq!(
+            exchange(&mut client, &sign_request(&rig.key, &data))
+                .await
+                .kind(),
+            14
+        );
+        let rows = rig.rows().await;
+        assert_eq!(rows.last().unwrap().client_capability, expected);
+        assert_eq!(
+            rows.last().unwrap().presence_capability,
+            rig.scope.capability.0.to_string()
+        );
+        stop.cancel();
+        task.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn destination_namespace_key_and_revocation_are_checked_on_existing_sockets() {
+    let rig = Rig::new(EnforcePosture::On, true).await;
+    let (mut client, stop, task) = rig.connect();
+    for request in [
+        sign_request(&rig.key, &sshsig("other")),
+        sign_request(&rig.other, &sshsig("git")),
+        sign_request(&rig.key, &userauth(&rig.key, Some(&rig.other), "git")),
+        sign_request(&rig.key, &userauth(&rig.key, None, "git")),
+    ] {
+        assert_eq!(exchange(&mut client, &request).await.kind(), 5);
+    }
+    assert!(rig.seen.lock().unwrap().is_empty());
+    let bind = encode_session_bind(
+        &rig.host.public_blob(),
+        &[8; 32],
+        &rig.host.sign(&[8; 32]),
+        0,
+    );
+    assert_eq!(
+        exchange(&mut client, &encode_frame(27, &bind.bytes).unwrap())
+            .await
+            .kind(),
+        6
+    );
+    assert_eq!(
+        exchange(
+            &mut client,
+            &sign_request(&rig.key, &userauth(&rig.key, None, "git"))
+        )
+        .await
+        .kind(),
+        14
+    );
+    rig.install(2, false);
+    assert_eq!(
+        exchange(&mut client, &sign_request(&rig.key, &sshsig("git")))
+            .await
+            .kind(),
+        5
+    );
+    let answer = exchange(&mut client, &[0, 0, 0, 1, 11]).await;
+    assert!(
+        parse_identities_answer(answer.payload())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(*rig.seen.lock().unwrap(), [13, 11]);
+    stop.cancel();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn forwarding_and_non_renderable_context_are_refused_even_with_grants_off() {
+    let rig = Rig::new(EnforcePosture::Off, false).await;
+    let (mut client, stop, task) = rig.connect();
+    for bad in ["git\nforged row", "git\u{202e}", "git\u{1b}[0m"] {
+        for data in [sshsig(bad), userauth(&rig.key, Some(&rig.host), bad)] {
+            assert_eq!(
+                exchange(&mut client, &sign_request(&rig.key, &data))
+                    .await
+                    .kind(),
+                5
+            );
+        }
+    }
+    let bind = encode_session_bind(
+        &rig.host.public_blob(),
+        &[8; 32],
+        &rig.host.sign(&[8; 32]),
+        1,
+    );
+    assert_eq!(
+        exchange(&mut client, &encode_frame(27, &bind.bytes).unwrap())
+            .await
+            .kind(),
+        28
+    );
+    for request in [
+        vec![0, 0, 0, 1, 11],
+        sign_request(&rig.key, &sshsig("git")),
+        vec![0, 0, 0, 1, 17],
+    ] {
+        assert_eq!(exchange(&mut client, &request).await.kind(), 5);
+    }
+    assert!(rig.seen.lock().unwrap().is_empty());
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 10);
+    assert!(rows[6..].iter().all(|row| row.tainted));
+    assert_eq!(rows[6].is_forwarding, Some(true));
+    assert!(rows[7..].iter().all(|row| row.is_forwarding.is_none()));
+    assert!(
+        rows.iter()
+            .all(|r| r.user.is_empty() && r.namespace.is_empty())
+    );
+    stop.cancel();
+    task.await.unwrap();
+    let (mut fresh, stop, task) = rig.connect();
+    assert_eq!(
+        exchange(&mut fresh, &sign_request(&rig.key, &sshsig("git")))
+            .await
+            .kind(),
+        14
+    );
+    stop.cancel();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn cancellation_closes_an_idle_client_and_records_its_sandbox() {
+    let rig = Rig::new(EnforcePosture::Off, false).await;
+    let (mut client, stop, task) = rig.connect();
+    stop.cancel();
+    task.await.unwrap();
+    assert_eq!(client.read(&mut [0u8; 1]).await.unwrap(), 0);
+    let rows = rig
+        .broker
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("agent.connection_closed".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = AgentConnectionClosedPayload::decode(rows[0].payload.as_slice()).unwrap();
+    assert_eq!(row.reason, "sandbox_closed");
+    assert_eq!(row.sandbox_id, rows[0].actor_sandbox.unwrap().0.to_string());
+    assert_eq!(row.requests, 0);
+}
+
+/// Pause the real append after authorization has spent its counted use. The
+/// socket task must be cancellable without cancelling this append.
+struct PausedAudit {
+    kind: &'static str,
+    inner: Arc<dyn AuditLog>,
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    written: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl AuditLog for PausedAudit {
+    async fn append(
+        &self,
+        event: proxenos_audit::AuditEvent,
+    ) -> Result<proxenos_audit::AuditEntry, proxenos_audit::AuditError> {
+        let signing = event.kind == self.kind;
+        if signing {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        let result = self.inner.append(event).await;
+        if signing {
+            self.written.notify_one();
+        }
+        result
+    }
+
+    async fn query(
+        &self,
+        query: AuditQuery,
+    ) -> Result<Vec<proxenos_audit::AuditEntry>, proxenos_audit::AuditError> {
+        self.inner.query(query).await
+    }
+
+    async fn verify_chain(
+        &self,
+        include_payloads: bool,
+    ) -> Result<proxenos_audit::ChainVerification, proxenos_audit::AuditError> {
+        self.inner.verify_chain(include_payloads).await
+    }
+}
+
+#[tokio::test]
+async fn cancellation_after_a_counted_spend_keeps_its_audit_without_signing() {
+    let mut rig = Rig::new(EnforcePosture::On, true).await;
+    rig.install_budget(2, true, Some(1));
+    let audit = Arc::new(PausedAudit {
+        kind: "grant.allowed",
+        inner: rig.broker.audit.clone(),
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        written: tokio::sync::Notify::new(),
+    });
+    Arc::get_mut(&mut rig.broker).unwrap().audit = audit.clone();
+    let (mut client, stop, task) = rig.connect();
+    client
+        .write_all(&sign_request(&rig.key, &sshsig("git")))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), audit.entered.notified())
+        .await
+        .unwrap();
+    stop.cancel();
+    task.await.unwrap();
+    assert_eq!(client.read(&mut [0; 1]).await.unwrap(), 0);
+    assert!(rig.seen.lock().unwrap().is_empty());
+    audit.release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(3), audit.written.notified())
+        .await
+        .expect("spent use must retain its audit after cancellation");
+    let rows = audit
+        .query(AuditQuery {
+            event_kind: Some("grant.allowed".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let row =
+        proxenos_proto::audit::GrantAllowedPayload::decode(rows[0].payload.as_slice()).unwrap();
+    assert_eq!(row.grant_id, "agent-test");
+    assert!(row.counted);
+    // The cancelled operation spent the one use; a fresh connection cannot
+    // acquire another signature using it.
+    let (mut fresh, stop, task) = rig.connect();
+    assert_eq!(
+        exchange(&mut fresh, &sign_request(&rig.key, &sshsig("git")))
+            .await
+            .kind(),
+        5
+    );
+    assert!(rig.seen.lock().unwrap().is_empty());
+    stop.cancel();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn dropping_the_last_channel_handle_closes_accepted_connections() {
+    let rig = Rig::new(EnforcePosture::Off, false).await;
+    let handle = rig.broker.open(rig.scope);
+    let other_handle = handle.clone();
+    let (mut client, socket) = UnixStream::pair().unwrap();
+    assert!(handle.push(Box::new(socket)));
+    assert_eq!(exchange(&mut client, &[0, 0, 0, 1, 11]).await.kind(), 12);
+    drop(handle);
+    assert_eq!(exchange(&mut client, &[0, 0, 0, 1, 11]).await.kind(), 12);
+    drop(other_handle);
+    let n = tokio::time::timeout(std::time::Duration::from_secs(3), client.read(&mut [0; 1]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn revoked_presence_capability_refuses_existing_sockets_before_upstream() {
+    let rig = Rig::new(EnforcePosture::Off, false).await;
+    let (mut client, _, task) = rig.connect();
+    assert_eq!(exchange(&mut client, &[0, 0, 0, 1, 11]).await.kind(), 12);
+    sqlx::query(
+        "UPDATE capabilities SET revoked_at = issued_at, revoke_reason = 'test' WHERE id = ?",
+    )
+    .bind(rig.scope.capability.0.to_string())
+    .execute(rig._store.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        exchange(&mut client, &sign_request(&rig.key, &sshsig("git")))
+            .await
+            .kind(),
+        5
+    );
+    task.await.unwrap();
+    assert_eq!(client.read(&mut [0; 1]).await.unwrap(), 0);
+    assert_eq!(*rig.seen.lock().unwrap(), [11]);
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].reason, "capability_denied");
+    assert_eq!(
+        rows[1].presence_capability,
+        rig.scope.capability.0.to_string()
+    );
+}
+
+async fn agent_client_command(
+    program: &str,
+    args: &[&str],
+    cwd: &std::path::Path,
+    socket: &std::path::Path,
+) -> std::process::Output {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("SSH_AUTH_SOCK", socket)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{program} {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+/// Opt-in because CI images need not have OpenSSH/Git executables. This drives
+/// the real client and real upstream; the other tables pin grant policy.
+#[tokio::test]
+async fn real_git_sshsig_uses_the_broker_and_openssh_upstream() {
+    if std::env::var_os("PROXENOS_TEST_AGENT_CLIENTS").is_none() {
+        eprintln!("skip: set PROXENOS_TEST_AGENT_CLIENTS=1 for real Git/OpenSSH clients");
+        return;
+    }
+    use base64::Engine as _;
+    let mut rig = Rig::new(EnforcePosture::On, false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = dir.path().join("real-agent.sock");
+    let client_socket = dir.path().join("broker.sock");
+    agent_client_command(
+        "ssh-keygen",
+        &["-q", "-t", "ed25519", "-N", "", "-f", "key"],
+        dir.path(),
+        &upstream,
+    )
+    .await;
+    let mut agent = tokio::process::Command::new("ssh-agent")
+        .arg("-D")
+        .arg("-a")
+        .arg(&upstream)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !upstream.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    agent_client_command("ssh-add", &["key"], dir.path(), &upstream).await;
+    // The client can read only the public key after loading. Removing the
+    // private file proves Git cannot silently bypass the agent socket.
+    std::fs::remove_file(dir.path().join("key")).unwrap();
+    let public = std::fs::read_to_string(dir.path().join("key.pub")).unwrap();
+    let blob = base64::engine::general_purpose::STANDARD
+        .decode(public.split_whitespace().nth(1).unwrap())
+        .unwrap();
+    let fp = Fingerprint::of_blob(&blob);
+    rig.install_binding(
+        1,
+        Some(Binding::SshSigningV1(SshSigningBindingV1 {
+            allow_self_requester: true,
+            key_fingerprints: vec![fp.to_string()],
+            kinds: vec!["sshsig".into()],
+            sshsig_namespaces: vec!["git".into()],
+            ..Default::default()
+        })),
+        None,
+    );
+    Arc::get_mut(&mut rig.broker).unwrap().upstream = Some(upstream);
+    let listener = UnixListener::bind(&client_socket).unwrap();
+    let broker = rig.broker.clone();
+    let scope = rig.scope;
+    let handle = broker.open(scope);
+    let accept = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            handle.push(Box::new(socket));
+        }
+    });
+    agent_client_command(
+        "git",
+        &["-c", "init.templateDir=", "init", "-q"],
+        dir.path(),
+        &client_socket,
+    )
+    .await;
+    for (key, value) in [
+        ("user.name", "Agent test"),
+        ("user.email", "agent@example.invalid"),
+        ("gpg.format", "ssh"),
+        ("user.signingkey", "key.pub"),
+        ("gpg.ssh.allowedSignersFile", "allowed_signers"),
+    ] {
+        agent_client_command("git", &["config", key, value], dir.path(), &client_socket).await;
+    }
+    std::fs::write(
+        dir.path().join("allowed_signers"),
+        format!("agent@example.invalid {public}"),
+    )
+    .unwrap();
+    agent_client_command(
+        "git",
+        &["commit", "--allow-empty", "-S", "-m", "broker signature"],
+        dir.path(),
+        &client_socket,
+    )
+    .await;
+    agent_client_command(
+        "git",
+        &["verify-commit", "HEAD"],
+        dir.path(),
+        &client_socket,
+    )
+    .await;
+    let rows = rig.rows().await;
+    let signed: Vec<_> = rows.iter().filter(|row| row.message_type == 13).collect();
+    assert_eq!(signed.len(), 1);
+    assert_eq!(signed[0].namespace, "git");
+    assert_eq!(signed[0].key_fingerprint, fp.as_str());
+    assert_eq!(signed[0].grant_id, "agent-test");
+    assert_eq!(signed[0].outcome, "served");
+    accept.abort();
+    let _ = accept.await;
+    agent.kill().await.unwrap();
+    agent.wait().await.unwrap();
+}
+
+#[tokio::test]
+async fn verified_bind_records_its_destination_before_any_signature_and_query_does_not() {
+    use base64::Engine as _;
+    let rig = Rig::new(EnforcePosture::On, true).await;
+    let host_fp = Fingerprint::of_blob(&rig.host.public_blob());
+    let pin = format!(
+        "ssh-ed25519 {}",
+        base64::engine::general_purpose::STANDARD.encode(rig.host.public_blob())
+    );
+    rig.broker.pins.pin_or_verify(SEAT, &[pin]).unwrap();
+    let (mut client, stop, task) = rig.connect();
+    let bind = encode_session_bind(
+        &rig.host.public_blob(),
+        &[8; 32],
+        &rig.host.sign(&[8; 32]),
+        0,
+    );
+    assert_eq!(
+        exchange(&mut client, &encode_frame(27, &bind.bytes).unwrap())
+            .await
+            .kind(),
+        6
+    );
+    let mut query = Writer::new();
+    query.put_string(b"query");
+    assert_eq!(
+        exchange(&mut client, &encode_frame(27, &query.into_bytes()).unwrap())
+            .await
+            .kind(),
+        29
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].destination_fingerprint, host_fp.as_str());
+    assert_eq!(rows[0].derived_device_uuid, SEAT);
+    assert_eq!(rows[0].bound_by, "session_bind");
+    assert_eq!(rows[0].is_forwarding, Some(false));
+    assert_eq!(rows[1].bind_attempt, "verified");
+    assert!(rows[1].destination_fingerprint.is_empty());
+    assert!(rows[1].derived_device_uuid.is_empty());
+    assert!(rows[1].is_forwarding.is_none());
+    assert!(rig.seen.lock().unwrap().is_empty());
+    stop.cancel();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn teardown_preserves_the_audit_of_an_already_judged_protocol_refusal() {
+    let mut rig = Rig::new(EnforcePosture::Off, false).await;
+    let audit = Arc::new(PausedAudit {
+        kind: "agent.request",
+        inner: rig.broker.audit.clone(),
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        written: tokio::sync::Notify::new(),
+    });
+    Arc::get_mut(&mut rig.broker).unwrap().audit = audit.clone();
+    let (mut client, stop, task) = rig.connect();
+    client.write_all(&[0, 0, 0, 1, 17]).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), audit.entered.notified())
+        .await
+        .unwrap();
+    stop.cancel();
+    task.await.unwrap();
+    assert_eq!(client.read(&mut [0; 1]).await.unwrap(), 0);
+    audit.release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(3), audit.written.notified())
+        .await
+        .expect("teardown must not discard a judged request's audit");
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].message_type, 17);
+    assert_eq!(rows[0].reason, "forbidden_type");
+    assert!(rig.seen.lock().unwrap().is_empty());
+}

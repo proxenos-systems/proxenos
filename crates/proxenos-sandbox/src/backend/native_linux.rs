@@ -120,6 +120,7 @@ pub(super) struct ActiveSandbox {
     /// (`inference.sock`, beside `daemon.sock`) goes with the control
     /// dir's `remove_dir_all`.
     inference_task: Option<JoinHandle<()>>,
+    agent_task: Option<JoinHandle<()>>,
     /// Path of this sandbox's control socket, unlinked by `destroy()`.
     control_socket_path: PathBuf,
 }
@@ -179,6 +180,9 @@ impl HostState {
             // daemon-side inference server for this sandbox.
             if let Some(inference_task) = &active.inference_task {
                 inference_task.abort();
+            }
+            if let Some(agent_task) = &active.agent_task {
+                agent_task.abort(); // Last handle cancels accepted agent connections too.
             }
             // The per-sandbox control directory holds daemon.sock, for
             // DnsAllowList the hard-linked egress.sock (v1.0/3.4), and
@@ -251,6 +255,8 @@ pub struct NativeLinuxBackendDeps {
     /// whose accepted connections are pushed through the sink. `None`
     /// disables the channel entirely (tests, non-endpoint builds).
     pub inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
+    /// Brokered agent service. Absence refuses a requested agent channel.
+    pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
 }
 
 impl std::fmt::Debug for NativeLinuxBackendDeps {
@@ -280,6 +286,7 @@ pub struct NativeLinuxBackend {
     egress: Option<Arc<EgressProxy>>,
     egress_socket_path: Option<PathBuf>,
     inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
+    agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
     /// The shared control-channel state (nonces, pending
     /// credentials, live channels, exec-id allocator) —
@@ -316,6 +323,7 @@ impl NativeLinuxBackend {
             egress: deps.egress,
             egress_socket_path: deps.egress_socket_path,
             inference: deps.inference,
+            agent: deps.agent,
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
         }
@@ -377,6 +385,27 @@ impl NativeLinuxBackend {
         by_session: SessionId,
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
+        let agent_capability = spec.mounts.iter().find_map(|mount| match mount {
+            Mount::AgentSocket { capability_id } => Some(*capability_id),
+            _ => None,
+        });
+        if agent_capability.is_some() {
+            if !spec.mounts.contains(&Mount::DaemonSocket) {
+                return Err(SandboxError::FeatureUnsupported(
+                    "agent socket requires the sandbox control directory".into(),
+                ));
+            }
+            if self.agent.as_ref().is_none_or(|sink| !sink.available()) {
+                return Err(SandboxError::ResourceUnavailable(
+                    "SSH-agent upstream is not configured; set ssh_agent_socket".into(),
+                ));
+            }
+            if agent_capability == Some(None) {
+                return Err(SandboxError::ResourceUnavailable(
+                    "SSH-agent presence capability was not resolved".into(),
+                ));
+            }
+        }
         // Reject WASM specs early: this backend handles native-Linux
         // only. WASM lands in 4.6's WasmSandboxBackend.
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
@@ -531,6 +560,23 @@ impl NativeLinuxBackend {
             } else {
                 None
             };
+
+        let agent_listener = if agent_capability.is_some() {
+            match bind_control_socket(
+                &control_socket_dir,
+                &control_socket_dir.join(crate::agent::AGENT_SOCKET_FILENAME),
+            ) {
+                Ok(listener) => Some(listener),
+                Err(error) => {
+                    let _ = std::fs::remove_dir_all(&bundle_path);
+                    let _ = std::fs::remove_dir_all(&container_root);
+                    let _ = std::fs::remove_dir_all(&control_socket_dir);
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
 
         let now = OffsetDateTime::now_utc();
 
@@ -706,6 +752,34 @@ impl NativeLinuxBackend {
             }
             _ => None,
         };
+        // The sandbox row now exists, so every request can carry its audit FK.
+        let agent_task = match (
+            agent_listener,
+            self.agent.as_ref(),
+            agent_capability.flatten(),
+        ) {
+            (Some(listener), Some(sink), Some(capability)) => {
+                let handle = sink.open(crate::agent::AgentScope {
+                    sandbox: sandbox_id,
+                    session: by_session,
+                    capability,
+                });
+                Some(tokio::spawn(async move {
+                    loop {
+                        match listener.accept().await {
+                            Ok((socket, _)) => {
+                                handle.push(Box::new(socket));
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, %sandbox_id, "agent listener closed");
+                                break;
+                            }
+                        }
+                    }
+                }))
+            }
+            _ => None,
+        };
         let gate = Arc::new(ExitGate::default());
         let active = ActiveSandbox {
             bundle_path: bundle_path.clone(),
@@ -714,6 +788,7 @@ impl NativeLinuxBackend {
             gate: gate.clone(),
             listener_task,
             inference_task,
+            agent_task,
             control_socket_path: control_socket_path.clone(),
         };
         self.active.write().await.insert(sandbox_id, active);
@@ -1589,6 +1664,7 @@ mod tests {
             egress: None,
             egress_socket_path: None,
             inference: None,
+            agent: None,
         }));
         (backend, tmp, store)
     }
@@ -1740,6 +1816,7 @@ mod tests {
             egress: None,
             egress_socket_path: None,
             inference: None,
+            agent: None,
         }));
         (backend, tmp, store, pass, user.id, session.id, cap.id)
     }
@@ -1824,6 +1901,7 @@ mod tests {
                 gate: Arc::new(ExitGate::default()),
                 listener_task,
                 inference_task: Some(inference_task),
+                agent_task: None,
                 control_socket_path: control_dir.join("daemon.sock"),
             },
         );
@@ -1921,6 +1999,50 @@ mod tests {
             "{who}: the live control channel must be removed — otherwise exec_in on a dead \
              sandbox reaches a dead channel instead of not_found"
         );
+    }
+
+    #[tokio::test]
+    async fn destroy_releases_the_agent_listener_even_when_container_state_is_gone() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let id = SandboxId(Uuid::new_v4());
+        let (_, _, control_dir) = register_live_sandbox(&backend, id, user, session, cap).await;
+        let (task, started, dropped) = pending_task_with_flags();
+        await_flags(&[&started], "agent listener start").await;
+        backend
+            .active
+            .write()
+            .await
+            .get_mut(&id)
+            .unwrap()
+            .agent_task = Some(task);
+        backend.destroy(pass, id, "test".into()).await.unwrap();
+        await_flags(&[&dropped], "agent listener teardown").await;
+        assert!(!control_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn agent_socket_is_owner_only_and_each_sandbox_gets_a_distinct_listener() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("one");
+        let second = temp.path().join("two");
+        let a =
+            bind_control_socket(&first, &first.join(crate::agent::AGENT_SOCKET_FILENAME)).unwrap();
+        let b = bind_control_socket(&second, &second.join(crate::agent::AGENT_SOCKET_FILENAME))
+            .unwrap();
+        assert_ne!(
+            a.local_addr().unwrap().as_pathname(),
+            b.local_addr().unwrap().as_pathname()
+        );
+        for dir in [first, second] {
+            assert_eq!(
+                std::fs::metadata(dir.join(crate::agent::AGENT_SOCKET_FILENAME))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
     }
 
     /// R17 (repo-correctness hardening): `destroy()` must complete its

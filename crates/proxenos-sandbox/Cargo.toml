@@ -19,6 +19,7 @@ name = "fc-fake-vmm"
 path = "src/bin/fc_fake_vmm.rs"
 
 [dependencies]
+tokio-util.workspace = true
 proxenos-types.workspace = true
 proxenos-capabilities.workspace = true
 proxenos-credentials.workspace = true

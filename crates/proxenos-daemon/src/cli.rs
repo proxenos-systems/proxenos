@@ -89,6 +89,12 @@ pub struct Args {
     /// inference channel (v1.0/7.4) is unaffected either way.
     #[arg(long, env = "PROXENOS_HTTP_LISTEN")]
     pub http_listen: Option<String>,
+
+    /// Operator's upstream SSH-agent socket. Falls back to config.toml, then
+    /// this daemon's SSH_AUTH_SOCK. Applied at startup; never mounted directly
+    /// into a sandbox.
+    #[arg(long, env = "PROXENOS_SSH_AGENT_SOCKET")]
+    pub ssh_agent_socket: Option<PathBuf>,
 }
 
 #[cfg(test)]

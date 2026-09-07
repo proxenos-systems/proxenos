@@ -120,6 +120,7 @@ async fn build_fixture() -> Fixture {
         egress: None,
         egress_socket_path: None,
         inference: None,
+        agent: None,
     }));
 
     let registry = SandboxRegistryImpl::new(

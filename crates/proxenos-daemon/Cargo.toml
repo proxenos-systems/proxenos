@@ -90,6 +90,8 @@ proxenos-kernel.workspace = true
 # dev-deps; both are already in the graph through proxenos-kernel, and both are
 # iroh-free, so the mesh-off dependency guard is unaffected.
 proxenos-grants.workspace = true
+proxenos-ssh-agent-broker.workspace = true
+zeroize.workspace = true
 proxenos-mesh-cert.workspace = true
 # gortyn/1.1: `egress_endpoint_host` — the ONE derivation of the string an
 # `inference-egress` binding is matched on. Deliberately the SAME parser
@@ -139,6 +141,8 @@ gethostname.workspace = true
 proxenos-hcs-helper.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
+proxenos-ssh-agent-broker = { workspace = true, features = ["generators"] }
 # byzantion/3.2: the in-process two-seat a2a e2e (src/a2a.rs unit tests,
 # mesh feature) uses proxenos-mesh-cert's cert/snapshot/capability-key
 # fixtures; it is a normal dependency as of gortyn/1.1 (the shared membership
