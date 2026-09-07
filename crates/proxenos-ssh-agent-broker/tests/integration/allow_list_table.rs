@@ -132,7 +132,7 @@ fn extension_names_admit_exactly_the_two_served() {
     trailing.push(0);
     assert_eq!(
         parse_extension(&trailing),
-        Err(ExtensionRefusal::Malformed(WireError::TrailingBytes(1)))
+        Err(ExtensionRefusal::MalformedBody(WireError::TrailingBytes(1)))
     );
     // Unsupported names — including OpenSSH's own constraint extensions and
     // a near-miss spelling — are refused by length, never echoed.

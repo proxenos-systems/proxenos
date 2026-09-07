@@ -67,8 +67,9 @@ only production, consumer; the crate performs no I/O and holds no key.
   recording of an installed agent. What differs is the set: ten defined
   request types OpenSSH serves are refused here by construction (PRD
   decision 2), and `query` is answered by the broker, never forwarded
-  upstream. A `query` carrying bytes after its name is refused where
-  OpenSSH would ignore them.
+  upstream. A `query` carrying bytes after its name is refused with 28 where
+  OpenSSH would ignore them. A malformed name still answers 5: the name
+  must identify a supported extension before its body can fail with 28.
 - To-be-signed: every check OpenSSH's agent makes on a destination-constrained
   key is made on every key, and the stricter ones are named, every one a
   refusal (the whole set with its loosening cost: `docs/future/0105`).

@@ -50,8 +50,8 @@ use crate::identities::{
     Coverage, IdentitiesCounts, IdentitiesError, filter, parse_identities_answer,
 };
 use crate::message::{
-    Disposition, Extension, ExtensionRefusal, classify, failure, kind, parse_extension,
-    query_response, reply, success,
+    Disposition, Extension, ExtensionRefusal, classify, extension_failure, failure, kind,
+    parse_extension, query_response, reply, success,
 };
 use crate::session_bind::ConnectionState;
 use crate::tbs::{parse_sign_request, parse_tbs};
@@ -280,6 +280,10 @@ impl Connection {
             },
             Err(ExtensionRefusal::Malformed(_)) => Step::Reply {
                 frame: failure(),
+                record: Record::refused(frame.kind(), "malformed", Some("extension_malformed")),
+            },
+            Err(ExtensionRefusal::MalformedBody(_)) => Step::Reply {
+                frame: extension_failure(),
                 record: Record::refused(frame.kind(), "malformed", Some("extension_malformed")),
             },
             Ok((Extension::Query, _)) => Step::Reply {

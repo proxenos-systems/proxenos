@@ -199,13 +199,16 @@ pub enum Extension {
     Query,
 }
 
-/// Why an EXTENSION request was refused before its body was considered.
+/// Why an EXTENSION request was refused while parsing its name or body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ExtensionRefusal {
-    /// The name string did not parse, or `query` carried bytes after its
-    /// name.
+    /// The name string did not parse; no supported extension was identified.
     #[error("malformed extension request: {0}")]
     Malformed(WireError),
+    /// The name identified a supported extension, but its body was malformed
+    /// (`query` carried bytes after its name). Answers extension failure (28).
+    #[error("malformed supported extension body: {0}")]
+    MalformedBody(WireError),
     /// A name the broker does not serve. The name itself is attacker text and
     /// is not carried into the reason; its length is.
     #[error("unsupported extension name of {name_len} byte(s)")]
@@ -219,7 +222,7 @@ impl ExtensionRefusal {
     /// The append-only detail string for a refused EXTENSION request.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Malformed(_) => "extension_malformed",
+            Self::Malformed(_) | Self::MalformedBody(_) => "extension_malformed",
             Self::UnsupportedName { .. } => "unsupported_name",
         }
     }
@@ -235,7 +238,7 @@ pub fn parse_extension(payload: &[u8]) -> Result<(Extension, &[u8]), ExtensionRe
     match name {
         SESSION_BIND_EXTENSION => Ok((Extension::SessionBind, &payload[rest_at..])),
         QUERY_EXTENSION => {
-            reader.finish().map_err(ExtensionRefusal::Malformed)?;
+            reader.finish().map_err(ExtensionRefusal::MalformedBody)?;
             Ok((Extension::Query, &[]))
         }
         other => Err(ExtensionRefusal::UnsupportedName {
@@ -251,8 +254,8 @@ fn framed_status(code: u8) -> Vec<u8> {
 }
 
 /// `SSH_AGENT_FAILURE`, framed — the answer to every refused request type,
-/// unsupported extension name, malformed message, tainted connection, and
-/// denied signature.
+/// unsupported extension name, malformed message outside a supported
+/// extension's body, tainted connection, and denied signature.
 pub fn failure() -> Vec<u8> {
     framed_status(reply::FAILURE)
 }

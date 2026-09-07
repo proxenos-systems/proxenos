@@ -227,6 +227,10 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
             ExtensionRefusal::Malformed(e).as_str(),
             "extension_malformed"
         );
+        assert_eq!(
+            ExtensionRefusal::MalformedBody(e).as_str(),
+            "extension_malformed"
+        );
         assert_eq!(IdentitiesError::Wire(e).as_str(), "identities_malformed");
     }
     let forbidden: [(ForbiddenKind, &str); 10] = [
@@ -300,8 +304,9 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
             "digest_length",
         ),
     ];
-    let extension: [(ExtensionRefusal, &str); 2] = [
+    let extension: [(ExtensionRefusal, &str); 3] = [
         (ExtensionRefusal::Malformed(wire), "extension_malformed"),
+        (ExtensionRefusal::MalformedBody(wire), "extension_malformed"),
         (
             ExtensionRefusal::UnsupportedName { name_len: 3 },
             "unsupported_name",
@@ -452,6 +457,7 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
         ExtensionRefusal,
         [
             ExtensionRefusal::Malformed(_),
+            ExtensionRefusal::MalformedBody(_),
             ExtensionRefusal::UnsupportedName { .. },
         ]
     );
@@ -727,6 +733,56 @@ fn a_query_is_answered_locally_in_one_frame_and_the_fake_is_never_touched() {
     assert_eq!(records[0].outcome, Outcome::Served);
     assert_eq!(rig.sent[0], query_response());
     assert!(rig.fake().seen().is_empty());
+}
+
+#[test]
+fn a_malformed_supported_query_answers_28_but_invalid_names_still_answer_five() {
+    use proxenos_ssh_agent_broker::message::query_response;
+    use proxenos_ssh_agent_broker::wire::Writer;
+
+    let mut query = Writer::new();
+    query.put_string(b"query");
+    let query = query.into_bytes();
+    let mut rows = Vec::new();
+    for tail in [&[0][..], &[0, 0, 0, 0][..], &b"query"[..]] {
+        let mut payload = query.clone();
+        payload.extend_from_slice(tail);
+        rows.push((payload, 28, "malformed", "extension_malformed"));
+    }
+    // Neither a truncated length nor a truncated name has identified a
+    // supported extension. Both remain ordinary FAILUREs.
+    for payload in [
+        vec![],
+        vec![0, 0, 0],
+        vec![0, 0, 0, 6, b'q', b'u', b'e', b'r', b'y'],
+    ] {
+        rows.push((payload, 5, "malformed", "extension_malformed"));
+    }
+    for name in [&b"query\0"[..], &b"queryx"[..], &b""[..]] {
+        let mut payload = Writer::new();
+        payload.put_string(name);
+        payload.put_u8(0);
+        rows.push((
+            payload.into_bytes(),
+            5,
+            "unsupported_extension",
+            "unsupported_name",
+        ));
+    }
+    for (payload, code, expected_reason, expected_detail) in rows {
+        // A following valid query must still be served, in order, exactly
+        // once: a body refusal does not taint or poison the connection.
+        let mut stream = encode_frame(kind::EXTENSION, &payload).unwrap();
+        stream.extend(encode_frame(kind::EXTENSION, &query).unwrap());
+        let mut rig = covered_rig(vec![]);
+        let records = rig.drive(&stream);
+        assert_eq!(records.len(), 2);
+        assert_eq!(rig.sent, [vec![0, 0, 0, 1, code], query_response()]);
+        assert_eq!(reason(&records[0]), Some(expected_reason));
+        assert_eq!(detail(&records[0]), Some(expected_detail));
+        assert_eq!(records[1].outcome, Outcome::Served);
+        assert!(rig.fake().seen().is_empty());
+    }
 }
 
 #[test]

@@ -27,7 +27,9 @@
 > last byte — trailing bytes after the last `(blob, comment)` pair are
 > refused where OpenSSH's `ssh_fetch_identitylist` would read `nkeys`
 > pairs and ignore the rest; (5) a `query` extension carrying bytes after
-> its name is refused where OpenSSH ignores them; (6) an SSHSIG request on
+> its name is refused with `SSH_AGENT_EXTENSION_FAILURE` (28) where OpenSSH
+> ignores them — the recognized extension's body failed; a malformed name
+> still answers `SSH_AGENT_FAILURE` (5); (6) an SSHSIG request on
 > a connection that has a verified session-bind is refused
 > (`bound_connection_non_userauth`) where OpenSSH keys the decision on the
 > KEY's constraints — no real flow reaches it (`ssh-keygen -Y sign` opens a
