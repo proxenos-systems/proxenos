@@ -5743,6 +5743,7 @@ name = "proxenos-kernel"
 version = "0.25.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "prost",
  "proxenos-audit",
  "proxenos-backends",
@@ -5757,6 +5758,7 @@ dependencies = [
  "proxenos-recipes",
  "proxenos-routing",
  "proxenos-sandbox",
+ "proxenos-ssh-agent-broker",
  "proxenos-store",
  "proxenos-types",
  "sqlx",

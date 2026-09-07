@@ -693,3 +693,49 @@ fn debug_of_sshsig_redacts_the_digest_bytes() {
     let tbs = judge(&key, &data, 0).unwrap();
     super::assert_debug_redacts(&tbs, marker);
 }
+
+#[test]
+fn users_and_namespaces_require_the_grant_formats_renderable_scalars() {
+    let key = key_blob(b"ssh-ed25519");
+    for text in [
+        "git\nrow",
+        "git\t",
+        "git\u{1b}[0m",
+        "git\u{7f}",
+        "git\u{85}",
+        "git\u{202e}",
+        "git\u{2066}",
+        "git\u{2028}",
+    ] {
+        let mut userauth = Userauth::classic(&key);
+        userauth.user = text.as_bytes();
+        assert_eq!(
+            judge(&key, &userauth.encode(), 0),
+            Err(TbsError::InvalidUser),
+            "{text:?}"
+        );
+        assert_eq!(
+            judge(
+                &key,
+                &sshsig(text.as_bytes(), b"", b"sha256", &[1; 32], b""),
+                0
+            ),
+            Err(TbsError::InvalidNamespace),
+            "{text:?}"
+        );
+    }
+    for text in ["git", "josé", "πρόξενος", "开发者", "git signing"] {
+        let mut userauth = Userauth::classic(&key);
+        userauth.user = text.as_bytes();
+        assert!(judge(&key, &userauth.encode(), 0).is_ok(), "{text:?}");
+        assert!(
+            judge(
+                &key,
+                &sshsig(text.as_bytes(), b"", b"sha256", &[1; 32], b""),
+                0
+            )
+            .is_ok(),
+            "{text:?}"
+        );
+    }
+}

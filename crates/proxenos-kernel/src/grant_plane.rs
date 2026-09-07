@@ -611,6 +611,32 @@ impl GrantPlane {
         proxenos_grants::covered(op, &ctx)
     }
 
+    /// Current signing-key coverage for the local broker's identities filter.
+    /// This is a read without spending, sharing the grant crate's membership,
+    /// lifetime and requester rules. A signature still requires `verify`.
+    pub fn covered_signing_keys(
+        &self,
+        requester: proxenos_grants::Requester<'_>,
+        now_unix: u64,
+    ) -> Vec<String> {
+        let Some(subject) = self.subject_user() else {
+            return Vec::new();
+        };
+        let snapshot = self
+            .authorized
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(seat) = snapshot.sole_device_uuid_of(&self.local_endpoint_id) else {
+            return Vec::new();
+        };
+        let installed = self.installed();
+        proxenos_grants::covered_signing_keys(
+            requester,
+            &self.ctx(&snapshot, seat, &subject, installed.as_deref(), now_unix),
+        )
+    }
+
     /// The ONE `VerifyCtx` assembly, shared by the verdict and the retention
     /// predicate so the two can never disagree about the context a grant is
     /// read in — this type's whole reason for existing.

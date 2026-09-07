@@ -758,3 +758,72 @@ async fn network_events_render_rows_and_refuse_bad_filters() {
     drop(conn);
     h.shutdown().await;
 }
+
+#[tokio::test]
+async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenance() {
+    use proxenos_sandbox::{EnvEntry, EnvValue, Mount};
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+    let agent = wire_issue(&mut conn, 3, &CapabilityGrant::AgentBrokering, "agent").await;
+    let agent_id = proxenos_types::CapabilityId(agent.parse().unwrap());
+    for (index, expected) in [
+        Some(error_codes::BAD_REQUEST),
+        Some(error_codes::PERMISSION_DENIED),
+        Some(error_codes::BAD_REQUEST),
+        Some(error_codes::BAD_REQUEST),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut spec = spec("agent");
+        spec.recipe_content_hash = "untrusted-recipe-claim".into();
+        let capability_id = match index {
+            0 => None,
+            1 => Some(proxenos_types::CapabilityId(lifecycle.parse().unwrap())),
+            _ => Some(agent_id),
+        };
+        let directive = Mount::AgentSocket { capability_id };
+        spec.mounts = vec![Mount::DaemonSocket, directive.clone()];
+        if index == 2 {
+            spec.mounts.push(directive);
+        }
+        if index == 3 {
+            spec.env.push(EnvEntry {
+                name: "SSH_AUTH_SOCK".into(),
+                value: EnvValue::Literal("/other.sock".into()),
+            });
+        }
+        let id = 4 + index as u64;
+        conn.send(&proto::ClientFrame {
+            request_id: id,
+            body: Some(proto::client_frame::Body::SandboxCreate(
+                proto::SandboxCreateRequest {
+                    spec_payload: sandbox_codec::encode_spec(&spec),
+                    owning_task: String::new(),
+                    lifecycle_capability_id: lifecycle.clone(),
+                    network_policy_capability_id: String::new(),
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        if let Some(code) = expected {
+            expect_error(&mut conn, id, code).await;
+            assert!(fake.creates.lock().unwrap().is_empty());
+        } else {
+            assert!(matches!(
+                recv_frame(&mut conn).await.body,
+                Some(proto::server_frame::Body::SandboxCreate(_))
+            ));
+            let creates = fake.creates.lock().unwrap();
+            assert_eq!(creates.len(), 1);
+            assert!(creates[0].recipe_content_hash.is_empty());
+        }
+    }
+    drop(conn);
+    h.shutdown().await;
+}

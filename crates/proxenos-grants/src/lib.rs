@@ -40,7 +40,7 @@ pub use binding::{
 pub use ledger::{GrantLedger, LedgerError};
 pub use verify::{
     ClassOperation, DenyReason, Requester, SetFreshness, SignKind, Verdict, VerifyCtx, covered,
-    set_freshness, sign_verdict, verify,
+    covered_signing_keys, set_freshness, sign_verdict, verify,
 };
 
 use proxenos_mesh_cert::{

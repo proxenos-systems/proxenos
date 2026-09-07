@@ -300,6 +300,38 @@ impl SshPinStore {
             .unwrap_or_default())
     }
 
+    /// Optional audit decoration: identify a unique seat whose pinned public
+    /// key has this fingerprint. Ambiguous keys name no seat. This read never
+    /// creates or updates a pin and must never authorize a signing request.
+    pub fn device_for_hostkey(
+        &self,
+        fingerprint: &proxenos_ssh_agent_broker::fingerprint::Fingerprint,
+    ) -> Result<Option<String>, PinError> {
+        use base64::Engine as _;
+        use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
+
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let file = self.read_file()?;
+        let mut found = None;
+        for (device, entry) in file.entries {
+            let matches = entry.keys.iter().any(|line| {
+                let Some((_, encoded)) = line.split_once(' ') else {
+                    return false;
+                };
+                base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .is_ok_and(|blob| Fingerprint::of_blob(&blob) == *fingerprint)
+            });
+            if matches {
+                if found.is_some() {
+                    return Ok(None);
+                }
+                found = Some(device);
+            }
+        }
+        Ok(found)
+    }
+
     fn read_file(&self) -> Result<PinFile, PinError> {
         match std::fs::read_to_string(&self.path) {
             Ok(text) => parse_pin_file(&text).map_err(|line| PinError::Malformed {
@@ -492,6 +524,43 @@ mod pin_tests {
 
     fn served(keys: &[&str]) -> Vec<String> {
         keys.iter().map(|k| k.to_string()).collect()
+    }
+
+    #[test]
+    fn fingerprint_lookup_is_unique_read_only_and_tolerates_unusable_key_lines() {
+        use base64::Engine as _;
+        use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
+        let (_dir, store) = store();
+        let fp = Fingerprint::of_blob(b"public key blob");
+        assert_eq!(store.device_for_hostkey(&fp).unwrap(), None);
+        assert!(!store.path().exists());
+        let key = format!(
+            "ssh-ed25519 {}",
+            base64::engine::general_purpose::STANDARD.encode(b"public key blob")
+        );
+        store
+            .pin_or_verify(SEAT, &[key.clone(), "ssh-ed25519 invalid!".into()])
+            .unwrap();
+        let before = std::fs::read(store.path()).unwrap();
+        assert_eq!(
+            store.device_for_hostkey(&fp).unwrap().as_deref(),
+            Some(SEAT)
+        );
+        assert_eq!(
+            store
+                .device_for_hostkey(&Fingerprint::of_blob(b"other"))
+                .unwrap(),
+            None
+        );
+        assert_eq!(std::fs::read(store.path()).unwrap(), before);
+        store.pin_or_verify(OTHER, &[key]).unwrap();
+        assert_eq!(
+            store.device_for_hostkey(&fp).unwrap(),
+            None,
+            "a key shared by seats has no unique derived owner"
+        );
+        std::fs::write(store.path(), "malformed pin line\n").unwrap();
+        assert!(store.device_for_hostkey(&fp).is_err());
     }
 
     #[test]

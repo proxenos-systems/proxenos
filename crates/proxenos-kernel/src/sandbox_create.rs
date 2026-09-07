@@ -391,6 +391,44 @@ pub(crate) async fn create_sandbox_in_process(
             None
         }
     };
+    let agent_mounts: Vec<_> = spec
+        .mounts
+        .iter()
+        .filter_map(|mount| match mount {
+            Mount::AgentSocket { capability_id } => Some(*capability_id),
+            _ => None,
+        })
+        .collect();
+    if agent_mounts.len() > 1 {
+        return Ok(Err(CreateRefusal::BadRequest(
+            "duplicate agent socket directive",
+        )));
+    }
+    if !agent_mounts.is_empty() && spec.env.iter().any(|entry| entry.name == "SSH_AUTH_SOCK") {
+        return Ok(Err(CreateRefusal::BadRequest(
+            "SSH_AUTH_SOCK is supplied by the agent socket directive",
+        )));
+    }
+    if let Some(capability) = agent_mounts.first() {
+        let Some(id) = capability else {
+            return Ok(Err(CreateRefusal::BadRequest(
+                "agent socket requires a presence capability",
+            )));
+        };
+        match check_supplied_capability_value(
+            kernel,
+            user_id,
+            session_id,
+            &id.0.to_string(),
+            &CapabilityGrant::AgentBrokering,
+            "sandbox_create_agent_brokering",
+        )
+        .await?
+        {
+            Ok(_) => (),
+            Err(refusal) => return Ok(Err(refusal.into())),
+        }
+    }
     // gortyn/2.2 P2-12 (threat-model N12): the advisory hook-path warn.
     // AFTER both capability gates — an unauthorized caller leaves no log
     // line — and in this shared core so `recipe_launch` is covered too.

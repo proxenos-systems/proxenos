@@ -101,7 +101,7 @@ pub(crate) async fn handle_sandbox_create(
     let request_id = ctx.request_id;
     let user_id = ctx.user.id;
     let session_id = ctx.session_id;
-    let spec = match sandbox_codec::decode_spec(&req.spec_payload) {
+    let mut spec = match sandbox_codec::decode_spec(&req.spec_payload) {
         Ok(s) => s,
         Err(_) => {
             send_error(
@@ -114,6 +114,9 @@ pub(crate) async fn handle_sandbox_create(
             return Ok(());
         }
     };
+    // A raw caller cannot assert recipe provenance. recipe_launch computes
+    // this field over the stored descriptor before entering the shared core.
+    spec.recipe_content_hash.clear();
     let owning_task = match parse_optional_task(&req.owning_task) {
         Ok(t) => t,
         Err(()) => {

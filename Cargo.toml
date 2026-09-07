@@ -55,6 +55,7 @@ todo = "warn"
 unimplemented = "warn"
 
 [workspace.dependencies]
+proxenos-ssh-agent-broker = { path = "crates/proxenos-ssh-agent-broker" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 prost = "0.13"

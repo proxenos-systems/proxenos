@@ -265,8 +265,15 @@ pub enum Binding {
 /// and format/default-ignorable characters that let one member visually
 /// impersonate another or hide inside it. The approval screen is a security
 /// surface, so what can appear on it is part of the format.
+/// Whether a parsed request string obeys the same scalar rule as a signed
+/// grant field. Consumers use this before matching wildcard grant dimensions
+/// or storing untrusted context in audit; the signed-format rule has one owner.
+pub fn request_string_is_renderable(s: &str) -> bool {
+    proxenos_mesh_cert::grant_v1_string_has_allowed_scalars(s)
+}
+
 fn check_renderable(s: &str) -> Result<(), GrantsError> {
-    if proxenos_mesh_cert::grant_v1_string_has_allowed_scalars(s) {
+    if request_string_is_renderable(s) {
         Ok(())
     } else {
         Err(GrantsError::MalformedBinding)

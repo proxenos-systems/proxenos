@@ -93,6 +93,7 @@ successful bind without establishing a destination; the refusal is retained.
 | 10 | `pkalg` byte-equal to the key's name | compare key types, as OpenSSH | an ECDSA key signs a blob naming another curve — a signature the server would refuse, over bytes the sandbox chose |
 | 11 | session-bind parsed to its last byte | ignore bytes after `is_forwarding` | a bind the broker verified carries bytes it never read; OpenSSH-identical; a client sending them is not OpenSSH |
 | 12 | bind session id non-empty | accept an empty id | a "verified" destination whose proof is a signature over nothing; the to-be-signed id can never match it anyway |
+| 13 | `user` and `namespace` use the grant format's renderable-scalar rule (gortyn/3.2, review C21 handoff) | accept control, bidi-format and line/paragraph separator scalars | `any_user` can admit text no explicit grant field can carry; parsed audit metadata can alter how its surrounding row renders |
 
 Every one of these is a refusal, never an acceptance: loosening can only
 widen what the operator's key signs, so each stays until a real client

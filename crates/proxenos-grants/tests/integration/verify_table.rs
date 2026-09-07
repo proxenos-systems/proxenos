@@ -1435,3 +1435,70 @@ fn g5_a_root_signed_widened_child_is_refused_at_the_mint_comparison() {
         "the signed round trip must not launder a widened dialer set"
     );
 }
+
+#[test]
+fn signing_key_union_obeys_scope_window_membership_and_requester_without_spending() {
+    use proxenos_grants::covered_signing_keys;
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut peer_binding = signing_binding_sshsig(&["git"]);
+    let proxenos_grants::Binding::SshSigningV1(b) = &mut peer_binding else {
+        unreachable!()
+    };
+    b.allow_self_requester = false;
+    b.requester_device_uuids = vec![PEER.into()];
+    b.key_fingerprints = vec![HOST_FP.into()];
+    let good = record_payload(
+        "good",
+        GrantClass::SshSigning,
+        &signing_binding_userauth(&["git"], &[HOST_FP]),
+    );
+    let peer = record_payload("peer", GrantClass::SshSigning, &peer_binding);
+    let set = signed_set(&root, vec![good.clone(), peer]);
+    let context = ctx(&snap, Some(&set), NOW);
+    assert_eq!(
+        covered_signing_keys(Requester::SelfSeat, &context),
+        [KEY_FP]
+    );
+    assert_eq!(
+        covered_signing_keys(Requester::Peer(SEAT), &context),
+        [KEY_FP],
+        "a peer naming this seat uses the self axis"
+    );
+    assert_eq!(
+        covered_signing_keys(Requester::Peer(PEER), &context),
+        [HOST_FP]
+    );
+    assert!(covered_signing_keys(Requester::Peer(OTHER), &context).is_empty());
+    let mut other_subject = context;
+    other_subject.subject_user = OTHER;
+    assert!(covered_signing_keys(Requester::SelfSeat, &other_subject).is_empty());
+    assert!(covered_signing_keys(Requester::SelfSeat, &ctx(&snap, None, NOW)).is_empty());
+    for change in 0..4 {
+        let mut record = good.clone();
+        match change {
+            0 => record.expires_at_unix = NOW,
+            1 => record.not_before_unix = NOW + 1,
+            2 => record.human_in_loop = true,
+            3 => record.seat_device_uuid = PEER.into(),
+            _ => unreachable!(),
+        }
+        let set = signed_set(&root, vec![record]);
+        assert!(
+            covered_signing_keys(Requester::SelfSeat, &ctx(&snap, Some(&set), NOW)).is_empty(),
+            "case {change}"
+        );
+    }
+    let mut counted = good;
+    counted.use_count = Some(1);
+    let set = signed_set(&root, vec![counted]);
+    let context = ctx(&snap, Some(&set), NOW);
+    assert_eq!(
+        covered_signing_keys(Requester::SelfSeat, &context),
+        [KEY_FP]
+    );
+    assert_eq!(
+        covered_signing_keys(Requester::SelfSeat, &context),
+        [KEY_FP]
+    );
+}

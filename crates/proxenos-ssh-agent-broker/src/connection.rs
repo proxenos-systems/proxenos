@@ -92,6 +92,14 @@ pub struct Record {
     pub context: Option<SignContext>,
     /// The identities partition, on a served REQUEST_IDENTITIES.
     pub identities: Option<IdentitiesCounts>,
+    /// The outcome of THIS request's session-bind attempt. Absent for query
+    /// and every other request, even when an earlier request bound or tainted.
+    pub bind: Option<crate::session_bind::BindOutcome>,
+    /// Host key proved by THIS successful bind. Never a previous bind's key
+    /// or an unverified key from a refused attempt.
+    pub bind_hostkey_fp: Option<Fingerprint>,
+    /// THIS bind's forwarding flag, if its fields decoded completely.
+    pub is_forwarding: Option<bool>,
     /// Whether the posture this request was judged under was advisory
     /// (`audit`) — the coverage decisions record rather than enforce under it.
     /// Stamped on EVERY record from the `Coverage` handed to
@@ -109,6 +117,9 @@ impl Record {
             key_fp: None,
             context: None,
             identities: None,
+            bind: None,
+            bind_hostkey_fp: None,
+            is_forwarding: None,
             advisory: false,
         }
     }
@@ -120,6 +131,9 @@ impl Record {
             key_fp: None,
             context: None,
             identities: None,
+            bind: None,
+            bind_hostkey_fp: None,
+            is_forwarding: None,
             advisory: false,
         }
     }
@@ -294,7 +308,7 @@ impl Connection {
                 // The body borrows the frame; apply_bind copies what it keeps,
                 // so the frame can drop after.
                 let outcome = self.state.apply_bind(body);
-                match outcome {
+                let mut step = match outcome {
                     Ok(()) => Step::Reply {
                         frame: success(),
                         record: Record::served(frame.kind()),
@@ -304,7 +318,20 @@ impl Connection {
                             .expect("a one-byte reply is under the ceiling"),
                         record: Record::refused(frame.kind(), refusal.as_str(), None),
                     },
+                };
+                if let Step::Reply { record, .. } = &mut step {
+                    record.bind = self.state.bind_attempt();
+                    record.is_forwarding = crate::session_bind::parse_session_bind(body)
+                        .ok()
+                        .map(|bind| bind.is_forwarding != 0);
+                    if outcome.is_ok() {
+                        record.bind_hostkey_fp = self
+                            .state
+                            .verified_bind()
+                            .map(|bind| bind.host_key_fp.clone());
+                    }
                 }
+                step
             }
         }
     }
