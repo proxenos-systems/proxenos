@@ -346,10 +346,12 @@ fn denial_reason(err: &CapabilityError) -> &'static str {
 }
 
 // ---------------------------------------------------------------------------
-// Audit emission. Each helper fails **closed**: if the append errors,
-// `AuditLogExt::append_or_log` logs loudly but the connection's decision
-// still completes — mirroring the engine's `emit_denied_fail_closed`
-// discipline (commit 19f7508).
+// Best-effort audit emission: append failures are logged, not propagated.
+// Authorization is separate: the capability check above must succeed (including
+// its own audit append) before an allowed connection proceeds. Failure to append
+// an egress-specific event does not change that decision, and a denied connection
+// stays denied even if its event cannot be recorded. Missing events need not
+// leave a detectable gap in the persisted hash chain.
 // ---------------------------------------------------------------------------
 
 async fn emit_attempted(
@@ -487,12 +489,13 @@ async fn emit_closed(
     .await;
 }
 
-/// Write the `network_connections` row at the decision (allow/deny),
-/// failing **closed**: on a DB error we log loudly but complete the
-/// connection — mirroring [`append_or_log`]'s audit discipline. The
-/// queryable mirror is best-effort; the hash-chained audit log remains
-/// the canonical record. `protocol` is hard-coded `"https"` to match the
-/// audit payloads (v1.0 CONNECT is HTTPS-only).
+/// Best-effort write of the `network_connections` row at the allow/deny
+/// decision. A DB error is logged without changing that decision. This
+/// queryable mirror and the separately attempted hash-chained audit append
+/// can each fail; neither is a guaranteed fallback for the other. The audit
+/// log is the canonical record of events that were successfully appended.
+/// `protocol` is hard-coded `"https"` to match the audit payloads (v1.0
+/// CONNECT is HTTPS-only).
 #[allow(clippy::too_many_arguments)]
 async fn insert_or_log(
     proxy: &EgressProxy,
