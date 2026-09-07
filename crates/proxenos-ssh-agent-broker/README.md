@@ -129,7 +129,7 @@ only production, consumer; the crate performs no I/O and holds no key.
   shown is filtered by grant coverage in upstream order, never by bind
   state, with every comment replaced by the key's fingerprint; certificate
   blobs are withheld and counted rather than refusing the answer
-  (`docs/future/0104`). An empty answer is also what a locked upstream
+  (`docs/future/0110`). An empty answer is also what a locked upstream
   returns — the daemon's health line, not the filter, tells them apart.
 
 ## Testing

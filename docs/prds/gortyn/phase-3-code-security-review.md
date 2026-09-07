@@ -20,7 +20,7 @@
 > a fix does not close without a test proved red on the pre-fix code) ·
 > [`threat-model-review.md`](threat-model-review.md) (design-level, the grant
 > plane) · `crates/proxenos-ssh-agent-broker/README.md` (the module map and
-> the named OpenSSH deviations) · `docs/future/0104`–`0109` (the limitations
+> the named OpenSSH deviations) · `docs/future/0105`–`0110` (the limitations
 > filed before this round, excluded from it by the brief).
 
 ## What the review covered
@@ -324,7 +324,7 @@ second reader; this follow-up is not a repeated multi-agent sweep.
    "flagged for possible cybersecurity risk", exit 1. It was not retried; the
    in-house workflow carried the round alone. Every finding here comes from
    agents sharing one model family, one context and one set of priors.
-4. **`docs/future/0104`–`0109` were excluded by the brief and remain open** —
+4. **`docs/future/0105`–`0110` were excluded by the brief and remain open** —
    in particular 0106 (RSA host-key verification confined to 2048–4096-bit
    moduli, fail-closed, with a 3.4 dogfood trigger), which C08 rediscovered
    independently and which this round therefore did not re-examine.
@@ -360,7 +360,7 @@ live bytes, all pending resolution/drop paths, ECDSA canonical coordinates
 and valid points on all three curves, the two-rig session-bind assertions,
 the OpenSSH parser/verification sources, and stricter checks (7)–(12).
 No new arithmetic or point-validation defect was found. Existing
-future/0104–0109 limitations, the C32 survivor, and C21/C39/C40's 3.2
+future/0105–0110 limitations, the C32 survivor, and C21/C39/C40's 3.2
 handoffs remain unchanged by these commits. No dependency, version, signed
 format or reason/detail vocabulary change was introduced (34 reasons,
 42 details).

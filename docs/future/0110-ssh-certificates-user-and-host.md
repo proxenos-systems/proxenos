@@ -1,4 +1,4 @@
-# future/0104 — SSH certificates (user and host) through the agent broker
+# future/0110 — SSH certificates (user and host) through the agent broker
 
 > **Status:** Open
 > **Kind:** deferred-feature

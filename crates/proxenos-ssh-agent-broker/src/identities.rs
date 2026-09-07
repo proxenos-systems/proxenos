@@ -26,7 +26,7 @@
 //! as the key it certifies, so the raw-blob hash matches no grant and
 //! listing one would show a key no grant covers; refusing the whole answer
 //! would deny a sandbox its plain keys because the operator also holds a
-//! certificate (`docs/future/0104`).
+//! certificate (`docs/future/0110`).
 //!
 //! Under `audit` posture ([`Coverage::advisory`]) every plain key is listed
 //! — the posture records, it never refuses — and the keys that WOULD have
