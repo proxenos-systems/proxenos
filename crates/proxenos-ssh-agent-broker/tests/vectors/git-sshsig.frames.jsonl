@@ -1,0 +1,8 @@
+{"leg":"git-sshsig","header":true,"recorded":"2026-09-05T19:56:25.646Z","redacted_types":[17,20,22,23,25,26],"ssh":"OpenSSH_10.3p1","user_key_fp":"SHA256:fjUxSWFMDpm2s2YfyyXwvLqFKOuvpGuvAaaciRDDFLE"}
+{"leg":"git-sshsig","conn":1,"event":"connect"}
+{"leg":"git-sshsig","conn":1,"seq":0,"dir":"c2a","type":11,"len":5,"b64":"AAAAAQs="}
+{"leg":"git-sshsig","conn":1,"seq":1,"dir":"a2c","type":12,"len":81,"b64":"AAAATQwAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACBgql1yPBDLisGTeS9c33/k6G0XuIl2m/MlC1FrjdND3QAAAA1yZWNvcmQtY2xpZW50"}
+{"leg":"git-sshsig","conn":1,"seq":2,"dir":"c2a","type":13,"len":163,"b64":"AAAAnw0AAAAzAAAAC3NzaC1lZDI1NTE5AAAAIGCqXXI8EMuKwZN5L1zff+TobRe4iXab8yULUWuN00PdAAAAX1NTSFNJRwAAAANnaXQAAAAAAAAABnNoYTUxMgAAAECvo2Xnu3c/799M9GUwTZS9DreIXyvoyHV33CTTUeiHz7eHFKR2aEMYSjSb28QT1sqSYWmSDBn2AbwQmNrYEJXJAAAAAA=="}
+{"leg":"git-sshsig","conn":1,"seq":3,"dir":"a2c","type":14,"len":92,"b64":"AAAAWA4AAABTAAAAC3NzaC1lZDI1NTE5AAAAQHdmB/zmRjbqqnObS6uhcwyMkcEJ4x8hQK/WxRdommEd+tuj415LVXBHRDQ179utCiz3M3nCWnXIh+d1n1HMlQw="}
+{"leg":"git-sshsig","conn":1,"event":"disconnect","frames":4}
+{"leg":"git-sshsig","event":"stop","connections":1}

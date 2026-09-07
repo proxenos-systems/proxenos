@@ -1,0 +1,12 @@
+# panoptest run 20260907-103553Z-87440-000000 — scripts/fuzz.sh explore tbs 600 — HEAD 625eb0a8acb1e26b2b1b271a44e099a0029fb840 — finished 2026-09-07T10:45:55.562064Z — verdict met
+# Selected libFuzzer metadata; full stdout/stderr retained under this panoptest run.
+# FUZZ_DIR=/private/tmp/codex-299-tss3n2lj/fuzz; copied targets/lock match the branch; only the dependency path is absolute.
+# All three targets ran concurrently. Corpus growth stayed in the temporary package; committed seeds are unchanged.
+# The observed source tree is identical to e197ba9682ac2dd0c20751e1654ad942b04a0332.
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 785120958
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
+INFO: seed corpus: files: 11 min: 158b max: 649b total: 3485b rss: 42Mb
+#12	INITED cov: 1220 ft: 1535 corp: 7/2448b exec/s: 0 rss: 44Mb
+#21746670	DONE   cov: 1895 ft: 4373 corp: 640/76Kb lim: 4096 exec/s: 36184 rss: 624Mb
+Done 21746670 runs in 601 second(s)

@@ -1,0 +1,111 @@
+# Scheduled libFuzzer exploration of the ssh-agent protocol core (gortyn/3.1,
+# P3-9) — the OUT-OF-GATE half of PRD gate G2. ci.yml's `fuzz` job replays
+# the committed seeds on every relevant change (deterministic — a tree
+# fact); this lane spends real fuzzing time on what no seed pins yet, which
+# is a TIME-triggered question (the toolchain-canary reasoning): asking it on
+# every PR would burn thirty runner-minutes re-answering it, and a red here
+# is a finding, never a merge blocker.
+#
+# A finding: the run goes RED (no continue-on-error — a canary must chirp)
+# and fuzz/artifacts/<target>/ is uploaded as a workflow artifact. Reproduce
+# it locally in a fresh process, `cargo fuzz tmin` it, copy the minimized
+# input into fuzz/corpus/<target>/ under a named file with a twin *_table
+# row, then fix (crates/proxenos-ssh-agent-broker/README.md "Fuzzing"). The
+# corpus growth an explore writes is discarded with the runner — only a
+# minimized finding is ever committed.
+#
+# HOSTED runners: the nightly + ASan build is a third fingerprint universe
+# the self-hosted pool's warm target/ should not carry
+# (nightly-cache-refresh's reasoning); one ubuntu-latest per target, in
+# parallel. Everything goes through scripts/fuzz.sh — the one home of the
+# pinned nightly date — exactly as the local `fuzz-explore` panoptest suite
+# does.
+name: Fuzz explore
+
+on:
+  schedule:
+    # Sundays 04:41 UTC — offset from the advisories lane (05:23 daily) and
+    # the toolchain canary (Mondays 06:17), so the scheduled lanes never
+    # contend for hosted runners. Cron caveats: tracker.yml's (delays at
+    # peak; auto-disabled after 60 idle days on a public repo).
+    - cron: '41 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'fuzz target (all = the three, as the schedule runs)'
+        type: choice
+        options: [all, framing, tbs, session_bind]
+        default: all
+      seconds:
+        description: 'libFuzzer -max_total_time per target, seconds (1..1500; the script refuses 0 = unbounded)'
+        type: string
+        default: '600'
+
+permissions:
+  contents: read
+
+# Same reasoning as ci.yml: incremental compilation is a within-build
+# optimization a CI job never cashes in.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+# A manual dispatch overlapping the schedule queues rather than cancelling a
+# run mid-explore; a killed explore proves nothing.
+concurrency:
+  group: fuzz-explore
+  cancel-in-progress: false
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    # 600 s of fuzzing + the cold ASan build + the seed replay libFuzzer does
+    # first; the per-unit -timeout=60 inside the script bounds a hang.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The schedule (no inputs) and a dispatch for `all` run the three; a
+        # dispatch naming one target runs that one.
+        target: ${{ fromJSON((github.event_name == 'schedule' || inputs.target == 'all') && '["framing","tbs","session_bind"]' || format('["{0}"]', inputs.target)) }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        # So rust-cache's toolchain fingerprint is deterministic; the fuzz
+        # build itself runs under the nightly below.
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+      - id: nightly
+        name: The pins (nightly date + cargo-fuzz version; their one home is scripts/fuzz.sh)
+        run: |
+          set -euo pipefail
+          nightly="$(sed -n 's/^NIGHTLY=//p' scripts/fuzz.sh)"
+          cargo_fuzz="$(sed -n 's/^CARGO_FUZZ=//p' scripts/fuzz.sh)"
+          [ -n "$nightly" ] && [ -n "$cargo_fuzz" ] || { echo "::error::no NIGHTLY= / CARGO_FUZZ= line in scripts/fuzz.sh"; exit 1; }
+          rustup toolchain install "$nightly" --profile minimal
+          rustup run "$nightly" rustc -vV
+          echo "nightly=$nightly" >>"$GITHUB_OUTPUT"
+          echo "cargo_fuzz=$cargo_fuzz" >>"$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        # Keyed on both pins (ci.yml's `fuzz` job reasoning): a cargo-fuzz
+        # bump misses the cache, and the install checks the version.
+        with:
+          workspaces: crates/proxenos-ssh-agent-broker/fuzz -> target
+          key: fuzz-${{ steps.nightly.outputs.nightly }}-cargo-fuzz-${{ steps.nightly.outputs.cargo_fuzz }}
+      - name: cargo-fuzz (the pinned version)
+        run: |
+          pin="${{ steps.nightly.outputs.cargo_fuzz }}"
+          cargo fuzz --version 2>/dev/null | grep -qx "cargo-fuzz $pin" || cargo install cargo-fuzz --locked --version "$pin"
+          cargo fuzz --version
+      - name: explore ${{ matrix.target }}
+        run: scripts/fuzz.sh explore ${{ matrix.target }} ${{ inputs.seconds || '600' }}
+      - name: Upload crash artifacts
+        # Uploaded whenever the directory is non-empty, red run or not (a
+        # -timeout hang lands here too); ignored when libFuzzer wrote nothing.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}-${{ github.run_id }}
+          path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
+          if-no-files-found: ignore

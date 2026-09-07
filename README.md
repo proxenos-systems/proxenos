@@ -42,8 +42,9 @@ daemon stands between it and everything it needs:
   your laptop can be served by the GPU box in the other room — with the identity,
   capability, and audit story preserved across the wire (see
   [The mesh](#the-mesh-byzantion)).
-- **It records every consequential action** — every routing decision included — in a
-  hash-chained, tamper-evident audit log.
+- **It audits authorization, routing, and lifecycle activity** in a hash-chained,
+  tamper-evident log. Audit-write failure behavior is operation-specific; see
+  [audit guarantees and limits](#audit-guarantees-and-limits).
 
 On macOS and Linux, a desktop control-plane app makes a node turnkey: install it and the
 daemon comes up as a per-user login item, with panes for onboarding, status, pools,
@@ -106,8 +107,9 @@ the key is attached to the backend call at dispatch and never enters the sandbox
 provider subscriptions, which can't be brokered, are instead mounted into the guest as
 your own credential. When a request is served by a
 fleet peer, the peer attaches its *own* backend credential — no secret ever crosses the
-wire. Every consequential action is capability-checked and written to the audit log. The
-control-plane app is just another IPC client with no authority of its own.
+wire. Consequential operations are capability-checked; audit coverage and persistence
+limits are described [below](#audit-guarantees-and-limits). The control-plane app is
+just another IPC client with no authority of its own.
 
 ## What makes it different
 
@@ -135,12 +137,14 @@ guidelines the code tries to honor.
 3. **Capability-based security is the keystone.** Every consequential operation is
    mediated by an unforgeable, attenuable capability (Principle 16). The check is
    impossible to forget: the proof-of-authorization token (`CapabilityCheckPass`) has no
-   public constructor, enforced by a compile-time test. The audit log records not just
-   what happened but what authorized it. The same model crosses machines: per-principal
-   authority reaches another seat only as a signed capability envelope, verified against
-   phone-rooted membership and attributed on the serving seat's audit chain.
+   public constructor, enforced by a compile-time test. Successful capability checks
+   must be appended to the audit log before a proof token is returned. The same model
+   crosses machines: per-principal authority reaches another seat only as a signed
+   capability envelope, verified against phone-rooted membership and attributed on the
+   serving seat's audit chain.
 4. **The audit log is tamper-evident.** Each entry is a typed event hash-chained to the
-   last; the record is exportable, not a walled garden.
+   last; the record is exportable, not a walled garden. Chain validity does not prove
+   that every operation or outcome was recorded; see the limits below.
 5. **Harness-neutral, multi-backend, cost-aware.** No code path assumes a particular
    harness (Principle 17); new harnesses are configuration, not code — demonstrated when
    the Pi and OpenCode recipes landed with zero new mechanism: no schema, wire,
@@ -162,6 +166,24 @@ guidelines the code tries to honor.
    your phone-held root key has signed into membership, over self-hosted,
    membership-enforced relays — no third-party rendezvous service in the path. It runs
    on your machines.
+
+### Audit guarantees and limits
+
+Audit failure behavior depends on the operation. A successful capability check requires
+its audit append to succeed before returning a proof token; brokered credential
+plaintext release likewise refuses on audit-append failure. Other emission paths,
+including routing decisions and egress connection events, log append failures and
+continue their existing allow/deny decision. A failed egress-specific event append does
+not undo a successful audited capability check or prevent an otherwise allowed
+connection; a denial remains a denial even if recording it fails.
+
+The hash chain checks the integrity and linkage of persisted entries, not whether every
+event was recorded. An event lost before persistence need not leave a sequence gap, and
+an ERROR in operational logs is not a durable audit-loss marker. See the
+[audit API](crates/proxenos-audit/src/lib.rs) for the two append paths.
+[Reserved audit sequences](docs/future/0004-audit-sequence-reservation.md) and
+[off-box attestation](docs/decisions/0033-off-box-audit-attestation.md) remain design
+work, not a shipped guarantee of a complete compliance record.
 
 ## Status
 
@@ -559,6 +581,7 @@ proxenos/
 │   │
 │   ├── proxenos-grants/            # factor-grant classes, bindings, verify path (gortyn)
 │   ├── proxenos-ssh/               # ssh ProxyCommand/KnownHostsCommand client (gortyn)
+│   ├── proxenos-ssh-agent-broker/  # ssh-agent protocol core: framing, allow-list, TBS, session-bind (gortyn)
 │   │
 │   ├── proxenos-mesh-cert/         # DeviceCert, AuthorizedSet, capability envelopes (byzantion)
 │   ├── proxenos-mesh/              # supervisor, fleet inference, embedded coordinator (byzantion)

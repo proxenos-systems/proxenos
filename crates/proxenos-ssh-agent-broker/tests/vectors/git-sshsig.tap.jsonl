@@ -1,0 +1,8 @@
+{"ts":"2026-09-05T19:56:25.533Z","client":"git-sshsig","event":"tap_start","listen":"/tmp/ssh-agent-record.tsNFK1/tap.sock","upstream":"/tmp/ssh-agent-record.tsNFK1/agent.sock","out":"/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.1/crates/proxenos-ssh-agent-broker/tests/vectors/git-sshsig.tap.jsonl"}
+{"ts":"2026-09-05T19:56:25.779Z","client":"git-sshsig","event":"connect","conn":1}
+{"ts":"2026-09-05T19:56:25.779Z","client":"git-sshsig","event":"request","conn":1,"type":11,"name":"REQUEST_IDENTITIES","body_bytes":1}
+{"ts":"2026-09-05T19:56:25.780Z","client":"git-sshsig","event":"response","conn":1,"type":12,"name":"IDENTITIES_ANSWER","identities":["SHA256:fjUxSWFMDpm2s2YfyyXwvLqFKOuvpGuvAaaciRDDFLE"]}
+{"ts":"2026-09-05T19:56:25.780Z","client":"git-sshsig","event":"sign_request","conn":1,"type":13,"name":"SIGN_REQUEST","key_fp":"SHA256:fjUxSWFMDpm2s2YfyyXwvLqFKOuvpGuvAaaciRDDFLE","key_algorithm":"ssh-ed25519","flags":0,"tbs_bytes":95,"tbs":{"kind":"sshsig","namespace":"git","hash_algorithm":"sha512"},"session_bind_seen":false,"session_bind_matches":false,"tbs_carries_hostkey":false,"destination_bound":false,"hostkey_agreement":null,"hostkey_fp":null,"is_forwarding":null}
+{"ts":"2026-09-05T19:56:25.781Z","client":"git-sshsig","event":"response","conn":1,"type":14,"name":"SIGN_RESPONSE","signature_bytes":83}
+{"ts":"2026-09-05T19:56:25.782Z","client":"git-sshsig","event":"disconnect","conn":1,"signs":1,"signs_with_bind":0,"binds":0}
+{"ts":"2026-09-05T19:56:25.789Z","client":"git-sshsig","event":"tap_stop","signs":1,"signs_with_bind":0,"binds":0,"conns":1}

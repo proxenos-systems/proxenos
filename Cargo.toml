@@ -13,7 +13,10 @@ members = ["crates/*", "app/src-tauri"]
 # rationale: arcbox-vz-queue-affinity.patch, p9-server-hardening.patch.
 # CI asserts vendored tree == pristine tarball + patch:
 # scripts/check-third-party-drift.sh (ci.yml `license` job).
-exclude = ["third_party/arcbox-vz", "third_party/p9"]
+# crates/proxenos-ssh-agent-broker/fuzz is the cargo-fuzz package (gortyn/3.1
+# P3-8): nightly + libFuzzer + ASan only, driven by scripts/fuzz.sh, with its
+# own COMMITTED Cargo.lock — never part of the stable gate.
+exclude = ["third_party/arcbox-vz", "third_party/p9", "crates/proxenos-ssh-agent-broker/fuzz"]
 
 [workspace.package]
 # Per docs/versioning.md (short rule in CLAUDE.md "Versioning conventions"):
@@ -99,6 +102,14 @@ async-trait = "0.1"
 # provides `OsRng` for software-root key generation (the phone Secure Enclave
 # replaces it on iOS — H6, deferred).
 p256 = "0.13"
+# gortyn/3.1 (review C09): the ssh-agent broker validates an ECDSA host key's
+# point at parse — on the curve, uncompressed — through each curve crate's
+# `VerifyingKey`; all three are already in the graph via ssh-key's `p256` /
+# `p384` / `p521` features, so a direct edge compiles no new code — the
+# feature set is ssh-key's own (`ecdsa`, no `ecdh`), so no package joins the
+# lock.
+p384 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+p521 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 # byzantion/3.1 (the phase-3 PRD's named dep rider): Ed25519 for the signed
 # capability envelope in proxenos-mesh-cert — the crate is always-built and
@@ -108,6 +119,11 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # BSD-3-Clause, deny-vetted. Adds a second dalek stack beside iroh's 3.0-rc in
 # the lock — warn-only under [bans] multiple-versions, same as iroh's own dupes.
 ed25519-dalek = "2"
+# The ssh-agent broker's ONLY cryptography: parsing a host key, verifying its
+# signature over a session id. The wire framing and every grammar are the
+# crate's own (the fuzz surface is the codec). No default features: the five
+# algorithms a fleet sshd or a git front end presents, nothing else.
+ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "std", "ed25519", "p256", "p384", "p521", "rsa"] }
 base64 = "0.22"
 # v1.0/1.5: parse + normalize operator-supplied backend endpoint URLs at
 # register time (the `(node, endpoint_url)` registry natural key).
@@ -136,6 +152,9 @@ idna_adapter = "=1.1.0"
 # byte pass-through (the dispatch forward streams the backend body verbatim).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 proptest = "1"
+# Structured fuzz/proptest inputs (one generator set, two engines). Already in
+# the lock transitively (via zip); a direct edge is graph-neutral.
+arbitrary = { version = "1.4", features = ["derive"] }
 # N7 follow-through (threat-review main findings, dev-only): compile-time
 # negative-impl assertions (`assert_not_impl_any!`) beside the `compile_fail`
 # doctests they harden — rustdoc enforces a fence's pinned error code only
@@ -144,6 +163,12 @@ proptest = "1"
 # for exactly the intended one. Already in the lock transitively (iroh et
 # al.); compile-time only, zero runtime code. MIT/Apache-2.0.
 static_assertions = "1.1"
+# gortyn/3.1 (P3-8): a seedable CSPRNG for deterministic fixture keys in the
+# ssh-agent broker's `generators` feature (test/fuzz only, never a runtime
+# dep). The 0.3 line is the rand_core 0.6 one that ssh-key/ed25519-dalek/p256
+# take an `impl CryptoRngCore` from; 0.9 is a different rand_core. Already
+# transitive in the lock (via rand 0.8); MIT/Apache-2.0.
+rand_chacha = "0.3"
 # v1.0/phase-2 (2.5, dev-only): an in-process HTTP mock server. The oMLX adapter
 # integration test stands up a wiremock instance serving the committed 0.4.2
 # fixtures and drives the real `MlxAdapter` + `reconcile_pools` against it over the

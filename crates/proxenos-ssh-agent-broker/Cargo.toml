@@ -1,0 +1,67 @@
+[package]
+name = "proxenos-ssh-agent-broker"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The grant plane's operation and verdict vocabulary. The verdict adapter
+# hands the daemon door a `proxenos_grants::SignKind` and imports
+# `binding::BINDING_MAX_STRING_BYTES`; a crate-local mirror would be a second
+# definition of what an ssh-signing operation means (ADR 0029 D3). Pure and
+# offline — no tokio, no daemon type rides in on it.
+proxenos-grants.workspace = true
+# OpenSSH `SHA256:` fingerprints over raw key blobs — our own two lines, so
+# the fingerprint never depends on a re-encoding.
+base64.workspace = true
+sha2.workspace = true
+# The cryptography: host-key parsing (and, with session-bind, signature
+# verification) for the two destination channels. ed25519-dalek is reached
+# directly for what ssh-key does not expose: the small-order (weak) key check
+# at parse time, and later the STRICT verify — the mesh-cert precedent, since
+# the permissive equation admits a forgery for a small-order key.
+ssh-key.workspace = true
+ed25519-dalek.workspace = true
+# An ECDSA host key's point is validated at parse — on the curve, and the
+# uncompressed SEC1 encoding OpenSSH's `get_ec` alone admits — by building the
+# curve crate's verifying key, which ssh-key defers to signature time. Already
+# in the graph through ssh-key's curve features.
+p256.workspace = true
+p384.workspace = true
+p521.workspace = true
+thiserror.workspace = true
+# Inbound frame bodies zeroize on drop: a refused ADD_IDENTITY carries a
+# private key through the connection buffer, and the invariant that inbound
+# bytes carrying secret material are zeroized at the boundary applies to a
+# broker exactly as it applies to the IPC dispatch door.
+zeroize.workspace = true
+# Behind `generators` only.
+arbitrary = { workspace = true, optional = true }
+# Seeded fixture keys (`TestKey::from_seed`), behind `generators` only: a
+# fuzz artifact or a proptest regression seed replays only if the fixture
+# keys are the same in every process. Transitive in the lock already.
+rand_chacha = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest.workspace = true
+# Test-only: the recorded golden frames are JSONL.
+serde_json.workspace = true
+# Compile-time Send/Sync pins on the driver's borrow-guarded pending types.
+static_assertions.workspace = true
+
+[features]
+# Structured inputs, encoders, test keys and the mutation layer shared by the
+# proptest twin and the cargo-fuzz targets. Never in a production build: the
+# self-dep below turns it on for this crate's own tests without a
+# `--features` flag (the proxenos-grants idiom); the fuzz package names it.
+generators = ["dep:arbitrary", "dep:rand_chacha", "ssh-key/getrandom"]
+
+[dev-dependencies.proxenos-ssh-agent-broker]
+path = "."
+features = ["generators"]
+
+[lints]
+workspace = true

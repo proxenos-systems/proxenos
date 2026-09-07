@@ -13,6 +13,13 @@
 //! pre-hashed into migration 0002. [`GENESIS_HASH`] is the SHA-256 of that
 //! genesis row under the current format; the daemon refuses to start if
 //! the stored genesis row does not match.
+//!
+//! Chain verification checks persisted entries, not completeness of event
+//! emission. An append that fails before persistence need not leave a sequence
+//! gap. Callers choose whether an append error aborts their operation (propagate
+//! [`AuditLog::append`]'s error) or is only reported to operational logs
+//! ([`AuditLogExt::append_or_log`]). Neither a valid chain nor an operational
+//! error log establishes a complete record of actions and outcomes.
 
 #![deny(missing_docs)]
 
@@ -165,11 +172,13 @@ pub trait AuditLog: Send + Sync {
     async fn verify_chain(&self, fast: bool) -> Result<ChainVerification, AuditError>;
 }
 
-/// Fire-and-forget append for emission sites that must proceed whether or
-/// not the audit write lands: the failure is logged at ERROR (with the
-/// event kind) instead of silently discarded, so an operator can see the
-/// gap in the chain. Fail-closed paths — where a missing record must abort
-/// the operation — keep calling [`AuditLog::append`] and propagating.
+/// Best-effort append for emission sites that must proceed whether or not
+/// the audit write lands. The append is awaited; failures are logged at
+/// ERROR (with the event kind) but are not returned to the caller. This
+/// preserves the caller's existing allow/deny decision, not audit completeness:
+/// a failed append need not leave a sequence gap or a durable loss marker.
+/// Fail-closed paths — where an append failure must abort the operation —
+/// keep calling [`AuditLog::append`] and propagating its error.
 #[async_trait]
 pub trait AuditLogExt: AuditLog {
     /// Append `event`, logging (rather than returning) any failure.

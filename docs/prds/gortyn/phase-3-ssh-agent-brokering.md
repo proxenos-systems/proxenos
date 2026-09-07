@@ -64,7 +64,9 @@ want `git push` today).
 2. **Sandbox-facing message allow-list:** permit `SSH_AGENTC_REQUEST_IDENTITIES`
    (11), `SSH_AGENTC_SIGN_REQUEST` (13), and `SSH_AGENTC_EXTENSION` (27)
    restricted to `session-bind@openssh.com` and `query`. Everything else —
-   add-identity (17/25), remove (18/19), smartcard add/remove (20/21/26),
+   add-identity (17/25), remove (18/19, and the SSH1-era 9 that OpenSSH's
+   agent still serves as a wipe and `ssh-add -D` still sends — named
+   2026-09-06 from the 3.1 review), smartcard add/remove (20/21/26),
    lock/unlock (22/23) — returns `SSH_AGENT_FAILURE` (5) and an audit line.
    Refusing the smartcard/PKCS#11 family forecloses the CVE-2023-38408
    pattern (forwarded agent loading provider `.so` → workstation RCE)
@@ -87,9 +89,13 @@ want `git push` today).
      identifier, the host key's signature over it, and `is_forwarding` (the
      survey's own tap records it: `agent-tap.ts`
      `binds: {hostkey_fp, session_digest, is_forwarding}`). A bind with
-     `is_forwarding` set is REFUSED (`SSH_AGENT_FAILURE` + audit line) AND
-     taints the connection: every later request on it is refused, whatever
-     it is. The taint, not the refusal, is the control, because of how the
+     `is_forwarding` set is REFUSED (`SSH_AGENT_EXTENSION_FAILURE` (28) +
+     audit line — corrected 2026-09-06 from this note's original
+     `SSH_AGENT_FAILURE`: the as-built answers 28, OpenSSH's
+     `send_status_generic` on a supported extension that fails, pinned by
+     `driver_table` and the recorded vectors) AND taints the connection:
+     every later request on it is refused, whatever it is, with
+     `SSH_AGENT_FAILURE` (5). The taint, not the refusal, is the control, because of how the
      client behaves: OpenSSH's `ssh` opens a fresh agent connection per
      forwarded-agent channel and sends the bind with `is_forwarding=1` as
      that connection's first message (`clientloop.c`,

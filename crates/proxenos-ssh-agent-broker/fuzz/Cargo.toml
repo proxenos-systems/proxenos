@@ -1,0 +1,64 @@
+# The cargo-fuzz package for proxenos-ssh-agent-broker (gortyn/3.1, P3-8).
+# Workspace-EXCLUDED (root Cargo.toml `exclude`): it builds only under the
+# pinned nightly with libFuzzer + ASan, so the stable gate never sees it.
+# Its Cargo.lock is COMMITTED and `scripts/fuzz.sh preflight` checks it with
+# `cargo metadata --locked`; regenerate it on a dep-graph change or the
+# phase-close version bump (`cargo +<nightly> generate-lockfile
+# --manifest-path crates/proxenos-ssh-agent-broker/fuzz/Cargo.toml`). The
+# nightly date's and the cargo-fuzz version's ONE home is scripts/fuzz.sh
+# (`NIGHTLY=` / `CARGO_FUZZ=`); its preflight refuses any other cargo-fuzz.
+[package]
+name = "proxenos-ssh-agent-broker-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own (single-package) workspace, as cargo-fuzz's template writes it. The
+# root `exclude` alone is not enough: an excluded package makes cargo keep
+# walking upward for another root, and this repo keeps worktrees INSIDE the
+# main checkout (`.claude/worktrees/<name>`), so from a worktree the walk
+# reaches the main checkout's manifest and fails with "believes it's in a
+# workspace when it's not".
+[workspace]
+
+[dependencies]
+# Declared license: (MIT OR Apache-2.0) AND NCSA — the NCSA term is
+# conjunctive (the bundled `libfuzzer/` runtime; its source files carry
+# LLVM's Apache-2.0 WITH LLVM-exception headers). Developer tooling that
+# never ships — outside deny.toml's scope, which covers the workspace graph
+# only. scripts/fuzz.sh preflight checks this comment quotes the expression
+# the locked crate declares.
+libfuzzer-sys = "=0.4.13"
+# `derive` named here, not borrowed from the broker's `generators` feature
+# through cargo's feature unification: the targets' own `#[derive(Arbitrary)]`
+# are this package's use.
+arbitrary = { version = "1.4", features = ["derive"] }
+
+[dependencies.proxenos-ssh-agent-broker]
+path = ".."
+features = ["generators"]
+
+[[bin]]
+name = "framing"
+path = "fuzz_targets/framing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tbs"
+path = "fuzz_targets/tbs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session_bind"
+path = "fuzz_targets/session_bind.rs"
+test = false
+doc = false
+bench = false

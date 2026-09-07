@@ -118,6 +118,69 @@ expect = "all-caught"
 timeout = "2h"
 description = "cross-crate probe for ONE mutant: does some other crate's suite kill it? -F/--re selects by the name shown in --list"
 
+[suite.mutants-ssh-agent-broker]
+# The gortyn/3.1 protocol core is the phase's attack surface (PRD gate G2),
+# so its whole-crate sweep is a named one-liner the security review can run
+# without remembering a package parameter.
+cmd = ["cargo", "mutants", "-p", "proxenos-ssh-agent-broker", "--test-tool=nextest"]
+parser = "mutants"
+expect = "all-caught"
+timeout = "4h"
+description = "every mutant of the ssh-agent protocol core (framing, allow-list, to-be-signed grammars, session-bind) is caught by its table/proptest twin"
+
+# --- fuzz lane (gortyn/3.1 P3-8) --------------------------------------------
+# The ssh-agent protocol core's cargo-fuzz targets, driven through
+# scripts/fuzz.sh (the ONE home of the pinned nightly date). Generic parser:
+# exit 0 Met, nonzero Violated. The script's own instrument faults (nightly
+# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, the
+# seed count not reported) print one `INSTRUMENT: …` line and exit 3, which
+# panoptest 0.4.2 records as an ordinary VIOLATED — never instrument_error
+# (docs/future/0108). In the `fuzz-replay` gate the failing MEMBER's name is
+# what tells them apart: `fuzz-preflight` fails first, before any target runs.
+
+[suite.fuzz-sh-table]
+cmd = ["scripts/fuzz-sh-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the table over scripts/fuzz.sh's own logic against a fake cargo on PATH: the exit status judged before the seed-count line, libFuzzer's seed-count rules (symlinks in, zero-length and dot-directories out), the cargo-fuzz pin, the libfuzzer-sys license quote, the explore time bounds 1..1500"
+
+[suite.fuzz-preflight]
+cmd = ["scripts/fuzz.sh", "preflight"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the fuzz lane's instrument check: the pinned nightly, the PINNED cargo-fuzz version, the committed fuzz/Cargo.lock under `cargo metadata --locked`, and the manifest's libfuzzer-sys license comment quoting what the lock declares — an INSTRUMENT: line + exit 3 on any miss"
+
+[suite.fuzz-replay-framing]
+cmd = ["scripts/fuzz.sh", "replay", "framing"]
+parser = "generic"
+expect = "pass"
+timeout = "20m"
+description = "every committed framing seed (each recorded frame, both directions) through the `framing` target once; libFuzzer must report `seed corpus: files: N` == the committed count"
+
+[suite.fuzz-replay-tbs]
+cmd = ["scripts/fuzz.sh", "replay", "tbs"]
+parser = "generic"
+expect = "pass"
+timeout = "20m"
+description = "every committed tbs seed (the recorded SIGN_REQUEST payloads) through the `tbs` target once; the seed count is checked"
+
+[suite.fuzz-replay-session-bind]
+cmd = ["scripts/fuzz.sh", "replay", "session_bind"]
+parser = "generic"
+expect = "pass"
+timeout = "20m"
+description = "every committed session_bind seed (each recorded client→agent connection stream, the forwarded channel included) through the `session_bind` target once — the driver invariants I0–I4 on every seed under two allow-everything rigs (the recorded key covered: the forward/relay arms run; the pool only: the sign refuses `key_not_covered` and the fake sees no 13); the seed count is checked"
+
+[suite.fuzz-explore]
+cmd = ["scripts/fuzz.sh", "explore", "{target}", "{time}"]
+params = ["target", "time"]
+parser = "generic"
+expect = "pass"
+timeout = "30m"
+description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind) for {time} seconds (1..1500) from the committed corpus; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
+
 # --- evidence records -------------------------------------------------------
 # The gortyn milestone records (docs/prds/gortyn/results/M*.jsonl) are prose
 # ABOUT measurements, so nothing in `cargo nextest` can check them. Their
@@ -140,6 +203,20 @@ parser = "generic"
 expect = "pass"
 timeout = "5m"
 description = "the committed M2.4 real-fleet record re-derives byte-equal from its transcripts. The record landed at the 2.4 close (PR-4b) with its transcripts; a red here means the committed prose no longer says what the files say"
+
+[suite.m31-evidence]
+cmd = ["node", "tools/gortyn-m31/validate-m31-evidence.mjs"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the committed M3.1 G2 record re-derives from its files: the three explore transcripts (run id, `Done N runs`, DONE cov, no finding), the seed counts from fuzz/corpus/, I0–I4 documented on assert_invariants, every cited test file present, all nine required criteria evaluated and passing"
+
+[suite.m31-selftest]
+cmd = ["node", "tools/gortyn-m31/validate-m31-evidence.mjs", "--self-test"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the M3.1 validator's hermetic self-test: a complete synthetic fixture passes, then 21 mutations are refused, including deletion of each required criterion, deletion of every criterion, and replacement with an unknown criterion id"
 
 [suite.m24-selftests]
 cmd = ["sh", "-c", "set -e; for s in harvest-audit-rows fleet-sidecar g1-client-matrix g5-real-pair g6-real-pair assemble-m24-record validate-m24-evidence; do node tools/gortyn-m24/$s.mjs --self-test; done; bash tools/gortyn-m24/loopback-sshd-linux.sh --self-test; bash tools/gortyn-m24/loopback-sshd-macos.sh --self-test"]
@@ -172,6 +249,20 @@ description = "workspace tests followed by a package mutation sweep"
 [gate.evidence]
 # m24-evidence joined at PR-4b, in the same change that landed the record it
 # checks (it was held out while the record did not exist, so a known red
-# could not hide a genuine m23 regression).
-suites = ["m23-evidence", "m24-evidence"]
+# could not hide a genuine m23 regression); m31-evidence joined the same way
+# at the gortyn/3.1 G2 record.
+suites = ["m23-evidence", "m24-evidence", "m31-evidence"]
 description = "every committed gortyn evidence record still agrees with its own transcripts; no Rust build, so it runs in seconds"
+
+[gate.integrity-ssh-agent-broker]
+suites = ["warm-macos", "workspace-tests", "mutants-ssh-agent-broker"]
+description = "workspace tests followed by the whole-crate mutation sweep of the ssh-agent protocol core"
+
+[gate.fuzz-replay]
+# One command, one parent record (the mutants-ssh-agent-broker precedent):
+# the script's own table first, then preflight, then the three replays. The
+# failing member's NAME is the evidence — a VIOLATED `fuzz-sh-table` is the
+# instrument's logic, a VIOLATED `fuzz-preflight` a missing instrument, a
+# VIOLATED `fuzz-replay-<target>` with an artifact path in its output a crash.
+suites = ["fuzz-sh-table", "fuzz-preflight", "fuzz-replay-framing", "fuzz-replay-tbs", "fuzz-replay-session-bind"]
+description = "the ssh-agent protocol core's committed seed corpus replays clean through all three cargo-fuzz targets under the pinned nightly"

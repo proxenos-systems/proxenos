@@ -1,0 +1,14 @@
+{"leg":"old-client-8.4p1","header":true,"recorded":"2026-09-05T19:56:28.273Z","redacted_types":[17,20,22,23,25,26],"ssh":"OpenSSH_8.4p1-container","user_key_fp":"SHA256:fjUxSWFMDpm2s2YfyyXwvLqFKOuvpGuvAaaciRDDFLE"}
+{"leg":"old-client-8.4p1","conn":1,"event":"connect"}
+{"leg":"old-client-8.4p1","conn":1,"seq":0,"dir":"c2a","type":11,"len":5,"b64":"AAAAAQs="}
+{"leg":"old-client-8.4p1","conn":1,"seq":1,"dir":"a2c","type":12,"len":81,"b64":"AAAATQwAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACBgql1yPBDLisGTeS9c33/k6G0XuIl2m/MlC1FrjdND3QAAAA1yZWNvcmQtY2xpZW50"}
+{"leg":"old-client-8.4p1","conn":1,"seq":2,"dir":"c2a","type":13,"len":215,"b64":"AAAA0w0AAAAzAAAAC3NzaC1lZDI1NTE5AAAAIGCqXXI8EMuKwZN5L1zff+TobRe4iXab8yULUWuN00PdAAAAkwAAACAn5RFCKmIF+/N5IW4FvNN4lNK8p9whbNTWsMIlNch+fDIAAAAEcm9vdAAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACBgql1yPBDLisGTeS9c33/k6G0XuIl2m/MlC1FrjdND3QAAAAA="}
+{"leg":"old-client-8.4p1","conn":1,"seq":3,"dir":"a2c","type":14,"len":92,"b64":"AAAAWA4AAABTAAAAC3NzaC1lZDI1NTE5AAAAQBbnt06NGf5ibJxQTaMXJfdznhzPPZ1kfC8YzcUhMx1woAA6P270pOeohaHAThdPlB9rvFwNpGS2al2rQ99bEw4="}
+{"leg":"old-client-8.4p1","conn":1,"event":"disconnect","frames":4}
+{"leg":"old-client-8.4p1","conn":2,"event":"connect"}
+{"leg":"old-client-8.4p1","conn":2,"seq":0,"dir":"c2a","type":11,"len":5,"b64":"AAAAAQs="}
+{"leg":"old-client-8.4p1","conn":2,"seq":1,"dir":"a2c","type":12,"len":81,"b64":"AAAATQwAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACBgql1yPBDLisGTeS9c33/k6G0XuIl2m/MlC1FrjdND3QAAAA1yZWNvcmQtY2xpZW50"}
+{"leg":"old-client-8.4p1","conn":2,"seq":2,"dir":"c2a","type":13,"len":163,"b64":"AAAAnw0AAAAzAAAAC3NzaC1lZDI1NTE5AAAAIGCqXXI8EMuKwZN5L1zff+TobRe4iXab8yULUWuN00PdAAAAX1NTSFNJRwAAAANnaXQAAAAAAAAABnNoYTUxMgAAAEBo7aZ5tKHJHlH/BvTXNR26nHHyuF9kANtNiOdaXlY64KQAG9hIhIsNPGkE4MW2vd4f1HP1y6Tz/5GbuBPdpYP5AAAAAA=="}
+{"leg":"old-client-8.4p1","conn":2,"seq":3,"dir":"a2c","type":14,"len":92,"b64":"AAAAWA4AAABTAAAAC3NzaC1lZDI1NTE5AAAAQNNPmXGeBO8vB9uSAxTilipUAYIU+F2pPtZBytCvAzKZKve489qmQqPeCg03gGHQHWwFQ3RIMPWE+P6qbRy4awE="}
+{"leg":"old-client-8.4p1","conn":2,"event":"disconnect","frames":4}
+{"leg":"old-client-8.4p1","event":"stop","connections":2}

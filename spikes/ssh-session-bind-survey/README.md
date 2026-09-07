@@ -35,6 +35,26 @@ is independent of whose key signs.
 | `scripts/leg-old-client.sh` + `scripts/old-client/` | the pre-8.9 leg — OpenSSH 8.4p1 built from source in a container |
 | `scripts/check_evidence.sh` | hygiene: every line parses, no NULs, no key or signature material |
 | `results/` | append-only JSONL + the generated summary |
+| `record-frames.ts` + `scripts/record-vectors.sh` | **not survey evidence** — the gortyn/3.1 golden-frame recorder (see below) |
+
+## Recording golden frames for the crate (gortyn/3.1)
+
+`record-frames.ts` is a second verbatim passthrough that RECORDS every frame
+it forwards — chained `client → record-frames.ts → agent-tap.ts → agent` —
+as the golden vectors of `crates/proxenos-ssh-agent-broker/tests/vectors/`.
+It writes outside `results/` (the tap's no-payload contract and
+`check_evidence.sh` keep guarding the survey's evidence), redacts the bodies
+of the request types that can carry a private key, a PIN or a passphrase
+(17/20/22/23/25/26), and records whole frames base64 so the crate's decoder
+consumes exactly the wire bytes. `scripts/record-vectors.sh` brings its own
+world — `rig.sh` stays as the survey measured with — with FIVE host-key types
+(ed25519, ecdsa 256/384/521, rsa) in a short `mktemp -d /tmp/…` directory
+(unix socket paths are capped at 104 bytes on macOS; a worktree path runs
+past it), and runs the legs one connection each: `ssh` per host-key type,
+`git push`, `git commit -S`, a two-hop `ssh -A` (the forwarded channel's
+first frame is a session-bind with `is_forwarding = 1`), and the 8.4p1
+container. The tap's parsed record for the same run lands beside each
+frames file as the independent expected values.
 
 ## Run it
 

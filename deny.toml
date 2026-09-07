@@ -147,4 +147,14 @@ ignore = [
     #    these ignores stop matching, so a fixed graph surfaces on its own).
     { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.37 quadratic dup-attr check; build-dep-only in wayland-scanner over trusted bundled protocol XML; fix (>=0.41) outside ^0.37. Revisit at wayland-rs/Tauri upgrades." },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.37 NsReader allocation DoS; build-dep-only in wayland-scanner over trusted bundled protocol XML; fix (>=0.41) outside ^0.37. Revisit at wayland-rs/Tauri upgrades." },
+    # -- rsa 0.9 (Marvin) entered the shipped graph with gortyn/3.1's
+    #    proxenos-ssh-agent-broker (ssh-key's `rsa` feature). The advisory is a
+    #    timing side channel in PRIVATE-KEY operations (decryption, signing);
+    #    this crate performs public-key VERIFICATION only — a server host key's
+    #    signature over a session id — and no RSA private key ever exists in a
+    #    proxd process. No fixed release exists yet (upstream is migrating to
+    #    a constant-time implementation). Revisit: the first `rsa` release that
+    #    closes RUSTSEC-2023-0071, or ssh-key moving its `rsa` req past it
+    #    (cargo-deny warns when this ignore stops matching).
+    { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 Marvin timing side channel is in private-key operations; proxenos-ssh-agent-broker (via ssh-key) verifies host-key signatures only and holds no RSA private key. No fixed release exists. Revisit at the first constant-time rsa release / ssh-key req bump." },
 ]
