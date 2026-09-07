@@ -37,8 +37,10 @@
 > OpenSSH's `ssh-agent.c` (`V_10_3_P1`) does not make: (7) bytes after a
 > `SIGN_REQUEST`'s `flags` word are refused (`process_sign_request2` never
 > checks what remains); (8) the to-be-signed session id is capped at 128
-> bytes, which OpenSSH applies to the BIND id only — on a bound connection
-> an over-cap id also fails destination resolution, but on an unbound
+> bytes; OpenSSH bounds only the BIND ids it records and incorrectly
+> acknowledges an over-limit bind with SUCCESS (the item-8 note below).
+> On a bound connection an over-cap id also fails destination resolution,
+> but on an unbound
 > connection this cap independently refuses it, including when a hostbound
 > blob alone proves the destination; (9) the userauth `user` must be
 > non-empty UTF-8 with no NUL (`sshbuf_get_cstring` tolerates a terminal
@@ -57,8 +59,23 @@
 > `namespace_too_long`, `identities_malformed` (with trailing bytes),
 > `extension_malformed` on a `query`, `bound_connection_non_userauth`,
 > `malformed`/`wire` on a `SIGN_REQUEST`, `session_id_too_long`,
+> `bind_session_id_too_long`,
 > `invalid_user`, `algorithm_key_mismatch`, `bind_malformed`, or
 > `bind_session_id_empty` — read this entry before treating it as a bug.
+
+Item 8 also records a bind-limit reply difference, verified in
+`process_ext_session_bind` at `V_10_3_P1` and master snapshot `7fe3b24`.
+Once its four fields parse, `r` is zero. The over-128-byte branch jumps to
+`out` without changing it, and `return r == 0 ? 1 : 0` makes
+`process_extension` answer SUCCESS (6). The signature was not verified and
+no bind was recorded, although `session_bind_attempted` was set. For example,
+a valid Ed25519 host-key blob, 129 bytes of session id, an empty signature
+string and forwarding byte 0 receive that acknowledgement on a fresh
+unlocked OpenSSH connection. The broker refuses 28 /
+`bind_session_id_too_long`, remains unbound and untainted, and can verify a
+later in-limit bind. This is part of the existing session-ID item, not a
+thirteenth check. Mirroring the acknowledgement would falsely report a
+successful bind without establishing a destination; the refusal is retained.
 
 ## What would loosen each, and what it would cost
 
@@ -71,7 +88,7 @@
 | 5 | `query` has no body | ignore trailing bytes | OpenSSH-identical; a client sending them is not OpenSSH |
 | 6 | SSHSIG refused on a bound connection | resolve to "no destination" | identical to OpenSSH for unconstrained keys; loses one defense-in-depth arm no flow exercises |
 | 7 | `SIGN_REQUEST` parsed to its last byte | ignore bytes after `flags` | a request the operator's key signs carries bytes nothing parsed; nothing legitimate produces them |
-| 8 | to-be-signed session id ≤ 128 | check emptiness only, as OpenSSH | over-cap requests on unbound connections reach the grant check, with a hostbound destination or no destination; bound connections still refuse a session-id mismatch |
+| 8 | to-be-signed session id ≤ 128; over-cap binds refuse 28 | userauth: check emptiness only; bind: mirror the success acknowledgement without recording a bind | over-cap userauth requests on unbound connections reach the grant check, with a hostbound destination or no destination; bound connections still refuse a session-id mismatch; acknowledging an over-cap bind would falsely report success without a destination |
 | 9 | `user` non-empty UTF-8, no NUL | accept OpenSSH's cstring | an empty or NUL-terminated user reaches the grant match and the audit row; `any_user` admits it blind |
 | 10 | `pkalg` byte-equal to the key's name | compare key types, as OpenSSH | an ECDSA key signs a blob naming another curve — a signature the server would refuse, over bytes the sandbox chose |
 | 11 | session-bind parsed to its last byte | ignore bytes after `is_forwarding` | a bind the broker verified carries bytes it never read; OpenSSH-identical; a client sending them is not OpenSSH |

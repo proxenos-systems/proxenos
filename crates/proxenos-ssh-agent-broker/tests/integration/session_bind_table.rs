@@ -147,6 +147,42 @@ fn the_payload_splits_into_four_fields_and_nothing_more() {
 }
 
 #[test]
+fn an_over_limit_bind_refuses_28_and_a_later_in_limit_bind_still_verifies() {
+    // OpenSSH V_10_3_P1 and the inspected master acknowledge this over-limit
+    // request without checking the signature or recording a bind. Preserve
+    // the broker's explicit refusal, including when the signature is valid.
+    let server = Server {
+        key: TestKey::generate(KeyAlgorithm::Ed25519),
+        session_id: vec![0x22; 128],
+    };
+    let over_limit = vec![0x11; 129];
+    for signature in [server.key.sign(&over_limit), vec![]] {
+        let payload = encode_session_bind(&server.blob(), &over_limit, &signature, 0).bytes;
+        let mut state = fresh();
+        let refusal = state
+            .apply_bind(body(&payload))
+            .expect_err("over-limit bind");
+        assert_eq!(refusal, BindRefusal::SessionIdTooLong { len: 129 });
+        assert_eq!(refusal.reply_code(), 28);
+        assert_eq!(refusal.as_str(), "bind_session_id_too_long");
+        assert_eq!(state.bind_attempt(), Some(BindOutcome::Refused(refusal)));
+        assert!(state.verified_bind().is_none());
+        assert!(!state.tainted());
+        assert_eq!(
+            resolve(&state, &userauth(&server.session_id, None)),
+            unbound()
+        );
+        // The failure neither binds nor poisons; the inclusive 128-byte
+        // boundary remains usable on the same connection afterwards.
+        assert_eq!(state.apply_bind(body(&server.bind(0))), Ok(()));
+        assert_eq!(state.bind_attempt(), Some(BindOutcome::Verified));
+        let bind = state.verified_bind().expect("later bind recorded");
+        assert_eq!(bind.host_key_fp, server.fp());
+        assert_eq!(bind.session_id.as_slice(), server.session_id);
+    }
+}
+
+#[test]
 fn bind_then_identities_then_sign_is_the_real_order_and_binds_both_channels() {
     let server = Server::new(KeyAlgorithm::Ed25519, 1);
     let mut state = fresh();

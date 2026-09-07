@@ -52,9 +52,10 @@ only production, consumer; the crate performs no I/O and holds no key.
 
 - Framing: none — the ceiling is OpenSSH's `AGENT_MAX_LEN`, and both header
   faults close the connection exactly as `process_message` returning -1 does.
-- Allow-list: the reply bytes are OpenSSH master's (post-10.3) byte for
-  byte; against the 10.3 release exactly, ONE frame differs. `query` and
-  code 28 landed in 10.3 (≤ 10.2 answers 5 to both): an unknown request
+- Allow-list: reply codes follow OpenSSH master (post-10.3); stricter
+  grammar refusals are named below. The ordinary `query` answer also
+  differs from the 10.3 release's. `query` and code 28 landed in 10.3
+  (≤ 10.2 answers 5 to both): an unknown request
   type or an unsupported extension name answers `SSH_AGENT_FAILURE` (5) as
   `process_message` / `process_extension` do; a supported extension that
   fails answers `SSH_AGENT_EXTENSION_FAILURE` (28) as `send_status_generic`
@@ -86,9 +87,10 @@ only production, consumer; the crate performs no I/O and holds no key.
   tolerates a terminal NUL and any bytes). The blob's `pkalg` must equal
   the requested key's algorithm name byte for byte — OpenSSH compares key
   TYPES, so there an ECDSA key signs a blob naming another curve. The
-  to-be-signed session id is capped at 128 bytes, which OpenSSH applies to
-  the BIND session id only. On a bound connection an over-cap id also fails
-  destination resolution; on an unbound connection this cap independently
+  to-be-signed session id is capped at 128 bytes; OpenSSH bounds only the
+  BIND ids it records (with the acknowledgement anomaly described below).
+  On a bound connection an over-cap id also fails destination resolution;
+  on an unbound connection this cap independently
   refuses it, including when a hostbound blob alone proves the destination.
   Certificates are refused typed wherever a key blob appears (the requested
   key, the blob's public key, a host key): OpenSSH fingerprints a certificate
@@ -104,12 +106,18 @@ only production, consumer; the crate performs no I/O and holds no key.
   authentication attempt". Two grammar checks are stricter: bytes after
   `is_forwarding` are refused (`process_ext_session_bind` has no leftover
   check), and an empty session id is refused (OpenSSH checks only the upper
-  bound, and `sshkey_verify` would verify a signature over nothing). A bind
+  bound, and `sshkey_verify` would verify a signature over nothing). For an
+  over-128-byte id, both inspected OpenSSH sources (`V_10_3_P1` and master)
+  leave `r` zero after parsing and return SUCCESS (6) without verifying the
+  signature or recording a bind; only the attempted-bind flag changes.
+  The broker instead refuses 28 / `bind_session_id_too_long`; a fresh
+  connection remains unbound. This reply difference belongs to the existing
+  session-ID item 8 in `docs/future/0105`, not an additional check. A bind
   that fails leaves the connection UNBOUND
   rather than poisoned — OpenSSH's `session_bind_attempted` is deliberately
   not mirrored, since the identities answer is filtered by grant coverage and
   `allow_unbound_destination` already governs a never-bound client. A failed
-  bind answers `SSH_AGENT_EXTENSION_FAILURE` (28) as OpenSSH does; a tainted
+  bind here answers `SSH_AGENT_EXTENSION_FAILURE` (28); a tainted
   connection answers `SSH_AGENT_FAILURE` (5) to everything. An SSHSIG request
   on a bound connection is refused — stricter than OpenSSH, which keys on
   the key's constraints; no real flow reaches it.
