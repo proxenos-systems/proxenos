@@ -4,6 +4,16 @@
 //! The shared local and mesh SSH signing enforcement point. The protocol
 //! broker supplies parsed, verified context; this module owns grant evaluation.
 
+// The only production caller is the per-sandbox agent door (`crate::agent`),
+// which is `cfg(unix)`: the Windows daemon has no agent listener until the
+// HCS transport lands (PRD decision 8), so there this module is reached only
+// by `ssh.rs`'s tests. Silencing dead-code on that target keeps the ssh.rs
+// intra-doc links to this module resolving on every platform's doc build.
+#![cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "no agent door on Windows until the HCS transport")
+)]
+
 use proxenos_audit::{AuditLog, AuditLogExt as _};
 use proxenos_grants::{ClassOperation, DenyReason, GrantClass, Requester, SignKind, Verdict};
 use proxenos_kernel::{EnforcePosture, GrantPlane};
