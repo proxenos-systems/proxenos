@@ -119,4 +119,6 @@ message HarnessRecipeProto {
   repeated RecipeEnvEntryProto extra_env = 13;    // endpoint vars win on merge
   bool enabled = 14;
   reserved 15 to 24;
+  // Explicit opt-in. Old descriptors decode false.
+  bool agent_brokering = 25;
 }

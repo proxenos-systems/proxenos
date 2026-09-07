@@ -80,6 +80,7 @@ fn populated_spec() -> SandboxSpec {
             daemon_host_functions: true,
         },
         label: "round-trip".into(),
+        recipe_content_hash: String::new(),
         name_hint: "hint".into(),
     }
 }

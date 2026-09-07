@@ -139,6 +139,7 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
         allowed_destinations: destinations,
         allow_http: r.network_policy.allow_http,
         bandwidth_cap_bps: r.network_policy.bandwidth_cap_bps,
+        agent_brokering: r.agent_brokering,
         credential_handles: r
             .credential_handles
             .iter()
@@ -233,6 +234,7 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
             })
             .collect::<Result<Vec<_>, AppError>>()?,
         network_policy,
+        agent_brokering: v.agent_brokering,
         credential_handles: v
             .credential_handles
             .iter()
@@ -652,5 +654,19 @@ mod tests {
         view.allowed_destinations.clear();
         let err = view_to_recipe(&view).unwrap_err();
         assert_eq!(err.code, "bad_request");
+    }
+    #[test]
+    fn recipe_editor_preserves_agent_opt_in_and_recipe_content() {
+        for enabled in [false, true] {
+            let mut recipe = proxenos_recipes::claude_code_broker_recipe();
+            recipe.agent_brokering = enabled;
+            let view = recipe_view(&recipe).unwrap();
+            assert_eq!(view.agent_brokering, enabled);
+            let returned = view_to_recipe(&view).unwrap();
+            assert_eq!(
+                proxenos_recipes::content_hash(&returned).unwrap(),
+                proxenos_recipes::content_hash(&recipe).unwrap()
+            );
+        }
     }
 }

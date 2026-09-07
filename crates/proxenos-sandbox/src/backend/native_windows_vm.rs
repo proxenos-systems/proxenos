@@ -813,6 +813,7 @@ impl NativeWindowsVmBackend {
         // `Tmpfs` records "tmpfs"; the daemon-socket / inference channels are not
         // filesystem mounts and are skipped.
         let payload = SandboxCreatedPayload {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeWindowsVm).to_string(),
             owner_user: owner.to_string(),
@@ -1778,6 +1779,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "hcs-share-cap".into(),
+            recipe_content_hash: String::new(),
             name_hint: "hcs".into(),
         };
 

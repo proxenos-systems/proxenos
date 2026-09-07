@@ -445,6 +445,10 @@ pub enum CapabilityGrant {
         model_patterns: Vec<String>,
     },
 
+    /// Attach the brokered SSH-agent socket to a sandbox. Presence only;
+    /// the seat's factor-signed ssh-signing grants authorize signatures.
+    AgentBrokering,
+
     // ---- gortyn/2.2 (the fleet-SSH dial door) ----
     /// Authority to dial the fleet-SSH bridge (IPC tag 102) to the named
     /// target seats. The target set is the ONLY attenuation axis — the
@@ -658,6 +662,7 @@ impl Attenuable for CapabilityGrant {
 
             // ---- v1.0/phase-4 (harness recipes) ----
             (RecipeManage, RecipeManage) => true,
+            (AgentBrokering, AgentBrokering) => true,
 
             // ---- byzantion/phase-4 (fleet inference) ----
             (MeshInference { model_patterns: c }, MeshInference { model_patterns: p }) => c

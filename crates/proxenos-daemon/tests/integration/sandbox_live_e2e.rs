@@ -923,6 +923,7 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
             wasm_module_id: String::new(),
             wasi_features: None,
             label: "live-e2e egress deny".into(),
+            recipe_content_hash: String::new(),
             name_hint: "live-egress".into(),
             policy: Some(policy_proto),
         }
@@ -1056,6 +1057,7 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
             wasm_module_id: String::new(),
             wasi_features: None,
             label: "live-e2e egress allow".into(),
+            recipe_content_hash: String::new(),
             name_hint: "live-egress-allow".into(),
             policy: Some(policy_proto),
         }
@@ -1221,6 +1223,7 @@ async fn live_real_internet_git_clone_allows() -> Result<()> {
             wasm_module_id: String::new(),
             wasi_features: None,
             label: "live-e2e real-internet git clone allow".into(),
+            recipe_content_hash: String::new(),
             name_hint: "live-git-clone".into(),
             policy: Some(policy_proto),
         }
@@ -1380,6 +1383,7 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
             wasm_module_id: String::new(),
             wasi_features: None,
             label: "live-e2e real-internet git clone deny".into(),
+            recipe_content_hash: String::new(),
             name_hint: "live-git-deny".into(),
             policy: Some(policy_proto),
         }

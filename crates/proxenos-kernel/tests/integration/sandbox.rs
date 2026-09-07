@@ -56,6 +56,7 @@ fn spec(name_hint: &str) -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "wire-sandbox".into(),
+        recipe_content_hash: String::new(),
         name_hint: name_hint.into(),
     }
 }

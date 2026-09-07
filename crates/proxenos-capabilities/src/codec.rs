@@ -59,6 +59,7 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         RecipeManage => "recipe_manage",
         MeshInference { .. } => "mesh_inference",
         SshDial { .. } => "ssh_dial",
+        AgentBrokering => "agent_brokering",
     }
 }
 
@@ -215,6 +216,7 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
         }),
         CapabilityGrant::PoolManage => V::PoolManage(unit()),
         CapabilityGrant::RecipeManage => V::RecipeManage(unit()),
+        CapabilityGrant::AgentBrokering => V::AgentBrokering(unit()),
         CapabilityGrant::MeshInference { model_patterns } => {
             V::MeshInference(proto::MeshInferenceGrant {
                 model_patterns: model_patterns.clone(),
@@ -350,6 +352,7 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
         }
         V::PoolManage(_) => CapabilityGrant::PoolManage,
         V::RecipeManage(_) => CapabilityGrant::RecipeManage,
+        V::AgentBrokering(_) => CapabilityGrant::AgentBrokering,
         V::MeshInference(g) => CapabilityGrant::MeshInference {
             model_patterns: g.model_patterns,
         },
@@ -627,8 +630,25 @@ mod tests {
             CapabilityGrant::Checkpoint,
             CapabilityGrant::PoolManage,
             CapabilityGrant::RecipeManage,
+            CapabilityGrant::AgentBrokering,
         ] {
             roundtrip(g);
+        }
+    }
+
+    #[test]
+    fn agent_presence_uses_tag_28_and_cannot_replace_other_grants() {
+        use crate::Attenuable as _;
+        let agent = CapabilityGrant::AgentBrokering;
+        assert_eq!(encode_grant(&agent), [0xe2, 0x01, 0]);
+        assert_eq!(grant_kind_str(&agent), "agent_brokering");
+        assert!(agent.is_at_most_as_permissive_as(&agent));
+        for other in [
+            CapabilityGrant::SystemMetadata,
+            CapabilityGrant::RecipeManage,
+        ] {
+            assert!(!agent.is_at_most_as_permissive_as(&other));
+            assert!(!other.is_at_most_as_permissive_as(&agent));
         }
     }
 

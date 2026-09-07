@@ -711,6 +711,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "test".into(),
+            recipe_content_hash: String::new(),
             name_hint: "fixture".into(),
         }
     }

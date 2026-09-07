@@ -53,7 +53,11 @@ allow_http: boolean,
  * Per-connection bandwidth cap (lattice/forward-compat; inert in
  * v1.0). Carried for round-trip fidelity, not edited.
  */
-bandwidth_cap_bps: number | null, credential_handles: Array<CredentialHandleRefView>, endpoint_config: EndpointConfigView, 
+bandwidth_cap_bps: number | null, 
+/**
+ * Explicit SSH-agent brokering opt-in; currently Linux containers only.
+ */
+agent_brokering: boolean, credential_handles: Array<CredentialHandleRefView>, endpoint_config: EndpointConfigView, 
 /**
  * `"session"` | `"one_shot"` (canonical `lifetime_str` set).
  */

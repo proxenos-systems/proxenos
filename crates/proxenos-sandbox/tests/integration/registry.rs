@@ -219,6 +219,7 @@ fn wasm_spec() -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "w".into(),
+        recipe_content_hash: String::new(),
         name_hint: "w".into(),
     }
 }

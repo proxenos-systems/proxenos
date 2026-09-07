@@ -450,6 +450,7 @@ pub(crate) fn recipe(name: &str) -> HarnessRecipe {
             read_write: true,
         }],
         network_policy: policy(),
+        agent_brokering: false,
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: "http://127.0.0.1:8080/v1".into(),

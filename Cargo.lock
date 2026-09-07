@@ -5862,6 +5862,7 @@ dependencies = [
  "proxenos-sandbox",
  "proxenos-store",
  "proxenos-types",
+ "sha2 0.10.9",
  "sqlx",
  "tempfile",
  "thiserror 2.0.18",

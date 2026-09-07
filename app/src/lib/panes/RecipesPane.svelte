@@ -194,6 +194,7 @@
       allow_http: false,
       bandwidth_cap_bps: null,
       credential_handles: [],
+      agent_brokering: false,
       endpoint_config: {
         base_url: "proxenos://broker",
         api_flavor: "anthropic",
@@ -721,6 +722,15 @@
         />
       </label>
     </div>
+
+    <label>
+      <input type="checkbox" bind:checked={editing.agent_brokering} />
+      Allow SSH-agent brokering
+    </label>
+    <p class="hint tight">
+      Makes the operator's agent available through the daemon's signing policy.
+      Requires a Linux container and a configured upstream agent.
+    </p>
 
     <h4>Inference endpoint</h4>
     <p class="hint tight">

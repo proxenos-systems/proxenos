@@ -157,6 +157,7 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         // Empty: brokered inference is keyless in-guest (the endpoint strips
         // client auth at ingress); the operator-registered claude-code-api is
         // the direct-with-key variant (module doc).
+        agent_brokering: false,
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: crate::types::BROKER_BASE_URL.into(),
@@ -552,6 +553,7 @@ fn openai_broker_recipe(
         // Empty: brokered inference is keyless in-guest (the endpoint strips
         // client auth at ingress). The injected `OPENAI_API_KEY` placeholder is
         // inert — these harnesses just need the var/config slot populated.
+        agent_brokering: false,
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: crate::types::BROKER_BASE_URL.into(),

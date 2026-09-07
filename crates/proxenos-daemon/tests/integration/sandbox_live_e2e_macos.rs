@@ -92,6 +92,7 @@ fn macos_workspace_credential_spec(workspace: &std::path::Path, handle_id: &str)
         wasm_module_id: String::new(),
         wasi_features: None,
         label: "live-e2e macos workspace+credential".into(),
+        recipe_content_hash: String::new(),
         name_hint: "live-macos-ws-cred".into(),
         policy: None,
     }
@@ -852,6 +853,7 @@ async fn live_macos_dns_allow_list_egress_denies() -> Result<()> {
             wasm_module_id: String::new(),
             wasi_features: None,
             label: "live-e2e macos egress deny".into(),
+            recipe_content_hash: String::new(),
             name_hint: "live-macos-egress".into(),
             policy: Some(policy_proto),
         }
@@ -981,6 +983,7 @@ async fn live_macos_dns_allow_list_egress_allows() -> Result<()> {
             wasm_module_id: String::new(),
             wasi_features: None,
             label: "live-e2e macos egress allow".into(),
+            recipe_content_hash: String::new(),
             name_hint: "live-macos-egress-allow".into(),
             policy: Some(policy_proto),
         }
@@ -1137,6 +1140,7 @@ async fn live_macos_real_internet_git_clone_allows() -> Result<()> {
             wasm_module_id: String::new(),
             wasi_features: None,
             label: "live-e2e macos real-internet git clone allow".into(),
+            recipe_content_hash: String::new(),
             name_hint: "live-macos-git-clone".into(),
             policy: Some(policy_proto),
         }
@@ -1297,6 +1301,7 @@ async fn live_macos_real_internet_git_clone_denies() -> Result<()> {
             wasm_module_id: String::new(),
             wasi_features: None,
             label: "live-e2e macos real-internet git clone deny".into(),
+            recipe_content_hash: String::new(),
             name_hint: "live-macos-git-deny".into(),
             policy: Some(policy_proto),
         }

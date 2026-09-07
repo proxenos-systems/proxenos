@@ -945,6 +945,7 @@ pub fn live_spec_with_credential(workspace: &Path, handle_id: &str) -> Vec<u8> {
         wasm_module_id: String::new(),
         wasi_features: None,
         label: "live-e2e happy path".into(),
+        recipe_content_hash: String::new(),
         name_hint: "live-happy".into(),
         policy: None,
     }
@@ -991,6 +992,7 @@ pub async fn create_live(
         wasm_module_id: String::new(),
         wasi_features: None,
         label: format!("live-e2e {name_hint}"),
+        recipe_content_hash: String::new(),
         name_hint: name_hint.into(),
         policy: None,
     }

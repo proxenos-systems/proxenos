@@ -181,6 +181,9 @@ pub struct HarnessRecipe {
     pub network_policy: NetworkPolicy,
     /// Credentials to issue handles for at launch.
     pub credential_handles: Vec<CredentialHandleRef>,
+    /// Attach a brokered SSH-agent socket. False preserves existing recipes.
+    /// This declares presence only; factor grants control each signature.
+    pub agent_brokering: bool,
     /// Endpoint env-injection config.
     pub endpoint_config: EndpointConfig,
     /// How the launched sandbox's `owning_task` is scoped.
@@ -243,6 +246,20 @@ impl HarnessRecipe {
             }
         }
 
+        if self.agent_brokering
+            && (self
+                .extra_env
+                .iter()
+                .any(|entry| entry.name == "SSH_AUTH_SOCK")
+                || self
+                    .credential_handles
+                    .iter()
+                    .any(|entry| entry.env_name == "SSH_AUTH_SOCK"))
+        {
+            return Err(RecipeError::InvalidDescriptor(
+                "SSH_AUTH_SOCK is supplied by agent brokering",
+            ));
+        }
         let (base_var, _key_var, model_var) = endpoint_vars(self.endpoint_config.api_flavor);
         let mut env_names = HashSet::new();
         for h in &self.credential_handles {

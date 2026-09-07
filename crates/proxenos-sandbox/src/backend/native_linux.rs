@@ -771,6 +771,7 @@ impl NativeLinuxBackend {
         // sandbox.created audit. Mount records are backend truth
         // (byzantion/9.1): OCI binds realize Bind verbatim.
         let payload = SandboxCreatedPayload {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeLinux).to_string(),
             owner_user: owner.to_string(),

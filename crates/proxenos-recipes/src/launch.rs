@@ -213,6 +213,11 @@ pub fn resolve_launch(
     // mount (control rides vsock there) — found by the v1.0/4.7 youki
     // live run, invisible to the AVF one.
     mounts.push(Mount::DaemonSocket);
+    if recipe.agent_brokering {
+        mounts.push(Mount::AgentSocket {
+            capability_id: None,
+        });
+    }
     // The inference channel (v1.0/phase-7) is likewise platform plumbing,
     // injected iff the recipe targets the broker — the channel exists iff
     // the recipe asked for brokered inference (the fix-#6 placement
@@ -241,6 +246,7 @@ pub fn resolve_launch(
             daemon_host_functions: false,
         },
         label: format!("recipe:{}", recipe.name),
+        recipe_content_hash: crate::content_hash(recipe)?,
         name_hint: recipe.name.clone(),
     };
 
@@ -383,6 +389,7 @@ mod tests {
                 },
             ],
             network_policy: policy(),
+            agent_brokering: false,
             credential_handles: vec![],
             endpoint_config: EndpointConfig {
                 base_url: "http://127.0.0.1:8080/v1".into(),
@@ -425,6 +432,54 @@ mod tests {
             };
             v.clone()
         })
+    }
+
+    #[test]
+    fn agent_opt_in_is_explicit_and_committed_to_the_launch_recipe_hash() {
+        let mut r = recipe();
+        assert!(!r.agent_brokering);
+        let ordinary = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
+        assert!(
+            !ordinary
+                .spec
+                .mounts
+                .iter()
+                .any(|m| matches!(m, Mount::AgentSocket { .. }))
+        );
+        assert_eq!(
+            ordinary.spec.recipe_content_hash,
+            crate::content_hash(&r).unwrap()
+        );
+        r.agent_brokering = true;
+        let opted_in = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
+        assert!(opted_in.spec.mounts.contains(&Mount::AgentSocket {
+            capability_id: None
+        }));
+        assert_ne!(
+            ordinary.spec.recipe_content_hash,
+            opted_in.spec.recipe_content_hash
+        );
+        assert_eq!(
+            opted_in.spec.recipe_content_hash,
+            crate::content_hash(&r).unwrap()
+        );
+        let decoded =
+            crate::codec::decode_recipe(&crate::codec::encode_recipe(&r).unwrap()).unwrap();
+        assert!(decoded.agent_brokering);
+        assert_eq!(
+            crate::content_hash(&decoded).unwrap(),
+            opted_in.spec.recipe_content_hash
+        );
+        r.extra_env.push(RecipeEnvEntry {
+            name: "SSH_AUTH_SOCK".into(),
+            value: "/unmediated.sock".into(),
+        });
+        assert!(r.validate().is_err());
+        r.agent_brokering = false;
+        assert!(
+            r.validate().is_ok(),
+            "existing recipes keep their environment semantics"
+        );
     }
 
     #[test]

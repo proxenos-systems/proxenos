@@ -1178,6 +1178,7 @@ fn build_spec_payload(
         wasm_module_id: String::new(),
         wasi_features: None,
         label: label.to_string(),
+        recipe_content_hash: String::new(),
         name_hint: name_hint.to_string(),
         policy: None,
     };
@@ -2484,6 +2485,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             credential,
             interactive,
             tier,
+            agent_brokering,
         } => {
             recipe_register(
                 conn,
@@ -2494,6 +2496,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 credential.as_deref(),
                 *interactive,
                 *tier,
+                *agent_brokering,
             )
             .await
         }
@@ -2529,6 +2532,7 @@ async fn recipe_register(
     credential: Option<&str>,
     interactive: bool,
     tier: cli::TierArg,
+    agent_brokering: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // byzantion/8.3: the interactive runbook is the config-dir Bind-mount
@@ -2591,6 +2595,7 @@ async fn recipe_register(
         // REGISTERED copy carries the operator's explicit `--tier` choice
         // (default: container — the escape-hatch posture).
         r.kind_requested = kind_for_tier;
+        r.agent_brokering = agent_brokering;
         if let Some(m) = model {
             r.endpoint_config.model_override = Some(m.to_string());
         }
@@ -2598,7 +2603,7 @@ async fn recipe_register(
             .map_err(|e| anyhow!("the built-in harness recipe is invalid: {e}"))?;
         return register_built_recipe(conn, &capability_id, &r).await;
     }
-    let recipe = if interactive {
+    let mut recipe = if interactive {
         // The interactive-broker variant (future/0030): broker-only (reject
         // --base-url) and credential-required (claude's own startup auth gate
         // needs the key — see claude_code_interactive_broker_variant).
@@ -2636,6 +2641,8 @@ async fn recipe_register(
             .map_err(|e| anyhow!("the recipe variant is invalid: {e}"))?;
         r
     };
+    recipe.agent_brokering = agent_brokering;
+    recipe.validate()?;
     register_built_recipe(conn, &capability_id, &recipe).await
 }
 

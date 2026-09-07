@@ -503,6 +503,9 @@ pub struct RecipeView {
     /// v1.0). Carried for round-trip fidelity, not edited.
     #[ts(type = "number | null")]
     pub bandwidth_cap_bps: Option<u64>,
+    /// Explicit SSH-agent brokering opt-in; currently Linux containers only.
+    #[serde(default)]
+    pub agent_brokering: bool,
     pub credential_handles: Vec<CredentialHandleRefView>,
     pub endpoint_config: EndpointConfigView,
     /// `"session"` | `"one_shot"` (canonical `lifetime_str` set).

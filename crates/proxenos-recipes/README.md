@@ -13,6 +13,14 @@ resolves a stored recipe + launch-time params into the existing
 `SandboxCreateRequest`, pre-issuing the `SandboxLifecycle` and
 `NetworkPolicy` capabilities the recipe declares before calling create.
 
+The `agent_brokering` declaration defaults to false. Opting in makes launch
+pre-issue the presence-only `AgentBrokering` capability and resolve an
+`AgentSocket` directive beside the control socket. Linux realizes it as
+`/run/proxenos/agent.sock`; unsupported VM backends refuse explicitly.
+`SSH_AUTH_SOCK` cannot also come from `extra_env` or a credential entry on
+an opted-in recipe. The declaration survives proto/app round trips and is
+included in the canonical recipe hash persisted at sandbox birth.
+
 ## Shape
 
 - `types.rs` — `HarnessRecipe` + sub-types (`RecipeMount`,
