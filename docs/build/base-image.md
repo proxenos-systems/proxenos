@@ -25,7 +25,8 @@ they need to:
 ## What's in the rootfs
 
 The base image is a stripped Debian-slim: glibc, dpkg, apt, bash,
-coreutils, ca-certificates, plus Node.js LTS (with npm/npx/corepack;
+coreutils, ca-certificates, curl, wget, Git and OpenSSH clients, plus Node.js
+LTS (with npm/npx/corepack;
 `COPY --from` a digest-pinned `node:24-trixie-slim` donor stage —
 v1.0/phase-4 design-notes decision 4, every first-class harness is
 Node; the layering refinement is `docs/future/0015`), Bun (the `bun`
@@ -35,6 +36,12 @@ extra packages are needed), and the entrypoint binary. The
 cleanup pass removes documentation, man pages, info pages, all
 locales except `en`/`en@boldquot`/`en@quot`/`en_US`/`en_US.UTF-8`,
 and apt's package-list / archive caches.
+
+`openssh-client` supplies `ssh` for Git-over-SSH and `ssh-keygen` for Git's
+SSHSIG commit signing. Recipes that enable agent brokering use the daemon's
+`SSH_AUTH_SOCK`; signing grants and destination network policy still govern
+their requests. The package is included at image build time, so workloads
+do not need to install it themselves.
 
 Tenants can `apt update && apt install <package>` from inside their
 sandbox at runtime; the rootfs ships with apt's bootstrap state
