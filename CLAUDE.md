@@ -310,8 +310,8 @@ back into this file.
   append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
   BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
-- A writable bind over `~/.ssh` or the daemon's binary dir WARNS at create
-  (N12), never refuses; lexical overlap, no symlink resolution.
+- A writable bind over `~/.ssh`, the daemon's binary dir, or its state dir
+  WARNS at create (N12), never refuses; lexical overlap, no symlink resolution.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
   degraded-host warn/ack is a pre-release step.

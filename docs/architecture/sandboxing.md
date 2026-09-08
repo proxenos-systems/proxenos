@@ -164,7 +164,10 @@ sandbox sees identities and signatures only. Per PRD decisions 2–6
   own uid that opens the socket from the host is therefore recorded as that
   sandbox — an attribution boundary against OTHER sandboxes (only a
   sandbox's own control directory is mounted; the `sandbox-sockets/` parent
-  never is), not against the operator's own uid, which already holds the
+  never is by the platform, and an operator `Bind` that hands it over —
+  any writable bind overlapping the daemon's state directory — WARNs at
+  create as the N12 net's third hook, `state_dir`), not against the
+  operator's own uid, which already holds the
   operator's unfiltered upstream agent, of which the brokered door is a
   strict subset (allow-listed message types, parsed TBS, destination check,
   forwarding taint, identities filter): no authority is gained, only a

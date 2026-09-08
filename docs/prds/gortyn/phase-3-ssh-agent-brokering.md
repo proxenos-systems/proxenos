@@ -510,7 +510,8 @@ the agent-socket backpressure observability (the S8 adversarial pass).
   for the declared destinations; an empty derivation makes `ssh` inside
   the sandbox fail closed — the remedy is on the host.
 - Create warns on a `.ssh` bind into an agent-brokered sandbox, read-only
-  included.
+  included, and on a writable bind overlapping the daemon's state directory
+  (every sandbox's control sockets live under it).
 - `SandboxSummary` (List/Get) gains `recipe_content_hash`.
 
 Open at this cut: the door-focused review round (S9 — the Codex brief over

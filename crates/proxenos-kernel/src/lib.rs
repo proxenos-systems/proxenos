@@ -191,6 +191,15 @@ pub struct Kernel {
     /// bypassed, only refused, which is the property the `grants` argument
     /// protects, at zero constructor churn (the 2.2 plan's recorded call).
     pub ssh_pins: std::sync::OnceLock<Arc<ssh::SshPinStore>>,
+    /// The daemon's state directory (gortyn/3.2 S9). Set ONCE by the daemon
+    /// at startup (the `ssh_pins` idiom). Its only consumer is the advisory
+    /// N12 hook-path warn at sandbox create, whose third hook is this
+    /// directory: `sandbox-sockets/<id>/` under it holds every sandbox's
+    /// control, inference and agent sockets, beside the audit database and
+    /// the pin store, so a writable bind over it hands one sandbox every
+    /// other's `agent.sock` (attributed by listener). Unset in kernel-level
+    /// tests, where that hook is simply not checked — never a refusal.
+    pub state_dir: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 impl Kernel {
@@ -240,6 +249,7 @@ impl Kernel {
             mesh_status: std::sync::OnceLock::new(),
             ssh_dialer: std::sync::OnceLock::new(),
             ssh_pins: std::sync::OnceLock::new(),
+            state_dir: std::sync::OnceLock::new(),
         }
     }
 }

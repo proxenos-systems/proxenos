@@ -271,12 +271,23 @@ See also `docs/architecture/capabilities.md`,
   `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
-- **A writable bind over an ssh hook path WARNS, never refuses (threat-model
-  N12, gortyn/2.2 P2-12).** `proxenos-ssh enable` writes two executable hooks
+- **A writable bind over an ssh hook path or the daemon's state directory
+  WARNS, never refuses (threat-model N12, gortyn/2.2 P2-12; the third hook
+  gortyn/3.2 S9).** `proxenos-ssh enable` writes two executable hooks
   (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
   operator on every later `ssh`, in a product that ships writable host binds;
   a sandbox holding a writable `Bind` over that directory — or over the
-  directory the client binary lives in — could rewrite them. The create core
+  directory the client binary lives in — could rewrite them. The third hook
+  is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
+  every sandbox's control, inference and agent sockets, beside the audit
+  database and the pin store, so a writable bind over it hands one sandbox
+  every other's `agent.sock` (attributed by listener — the `agent.*` bullet
+  under §Sandboxing) and the daemon's own files; a read-only bind cannot
+  `connect(2)` through the mount and stays in the read-only class. The
+  hooks are named in the log as `ssh_config_dir`, `client_binary_dir`,
+  `state_dir`; the state dir reaches the kernel through
+  `Kernel::state_dir` (the `ssh_pins` `OnceLock` idiom — unset in kernel
+  tests ⇒ that hook is not checked). The create core
   (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
   emits ONE `WARN` per offending writable bind, AFTER both capability gates
   (an unauthorized caller leaves no log line). Advisory by decision: the bind
