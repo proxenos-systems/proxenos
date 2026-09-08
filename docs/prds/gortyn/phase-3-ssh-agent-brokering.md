@@ -266,10 +266,11 @@ phase-1 model are **pre-minted standing `ssh-signing` grants**, nothing more
 enforcement site consumes the shared verify path from the phase-1 spike; no
 per-consumer verifier fork.
 
-The engine plane still gates the door itself (Principle 16): socket presence
-is **recipe-declared** and pre-issued by `recipe_launch` exactly like the
-writable-binds axis — a recipe that doesn't declare agent brokering gets no
-socket. The existing `git_ssh_auth` credential-operation discriminant
+The engine plane still gates the door itself (Principle 16): on recipe
+launches, socket presence is **recipe-declared** and pre-issued by
+`recipe_launch` exactly like the writable-binds axis — a recipe that doesn't
+declare agent brokering gets no socket. The existing `git_ssh_auth`
+credential-operation discriminant
 (currently consumer-less in the capability vocabulary) is the natural hook;
 the exact grant shape lands at the build session (grant-variant tags **28+**,
 append-only — tag 27 is phase 2's `SshDial`; corrected 2026-09-04).
@@ -400,9 +401,14 @@ destination_unbound` for a parsed userauth, `presence_capability`) and
 `agent.connection_closed` (`reason` ∈ `eof | framing | io | sandbox_closed |
 capability_denied`, request count, duration); registered kinds 58 → 60.
 Also as-built: the presence grant is `agent_brokering = 28`, a `UnitGrant`
-mintable only by `recipe_launch` (`Attenuable` matches itself; never seeded,
-the owner set stays 8); the `Mount::AgentSocket` directive (mount tag 5)
-carries the pre-issued capability id and is injected by `resolve_launch` iff
+automatically issued only by `recipe_launch` (`Attenuable` matches itself;
+never template-seeded, the owner set stays 8). Explicit issuance through the
+existing `IssueCapability` door remains available to an authorized holder of
+`CapabilityIssue` (ADR 0007); a raw `SandboxCreate` may supply that grant,
+subject to the same presence check and without recipe provenance. Pinned by
+`agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`.
+The `Mount::AgentSocket` directive (mount tag 5) carries the capability id
+and is injected by `resolve_launch` iff
 the recipe declares `agent_brokering` (recipe tag 25; old descriptors decode
 false); a duplicate directive or an `SSH_AUTH_SOCK` env conflict refuses
 `bad_request`; the AVF, Firecracker and HCS backends refuse the directive

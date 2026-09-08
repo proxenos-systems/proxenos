@@ -167,8 +167,9 @@ does not mint them. So `recipe_launch`
 4. **`AgentBrokering`** (gortyn/3.2) iff the recipe declares
    `agent_brokering`: a presence-only `UnitGrant` (tag 28), minted, checked,
    and installed into the `AgentSocket` directive before create; never
-   template-seeded; re-checked at every socket accept, so a revocation
-   refuses the next connection on an existing sandbox.
+   template-seeded; re-checked at every agent request, including requests on
+   an existing connection, before any upstream contact or signing verdict.
+   Revocation refuses that next request and closes its client connection.
 5. After create: `SandboxExec` scoped to the created sandbox's NAME, used for
    the setup command and returned for the interactive entrypoint exec.
 

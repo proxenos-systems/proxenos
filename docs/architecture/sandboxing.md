@@ -111,8 +111,8 @@ of its own.
 
 ## The sandbox SSH-agent socket (gortyn/3.2)
 
-A recipe that declares `agent_brokering` gets one more channel, and only that
-recipe: `recipe_launch` pre-issues the presence grant
+A recipe launch gets one more channel iff the recipe declares
+`agent_brokering`: `recipe_launch` pre-issues the presence grant
 (`CapabilityGrant::AgentBrokering`, tag 28 — presence only; the signature
 scope is the factor-signed `ssh-signing` grant's), `resolve_launch` appends a
 `Mount::AgentSocket { capability_id }` directive, and the Linux backend binds
@@ -120,8 +120,12 @@ a private per-sandbox `agent.sock` (0600) in the control directory, exposed
 as `SSH_AUTH_SOCK=/run/proxenos/agent.sock`. The daemon IS the agent the
 sandbox talks to, and is itself a client of the operator's upstream agent
 (`ssh_agent_socket` in `config.toml`; unset ⇒ an opted-in launch answers
-`unavailable`). Private keys never enter the daemon or the sandbox; the
-sandbox sees identities and signatures only. Per PRD decisions 2–6
+`unavailable`). `recipe_launch` is the only automatic issuer of tag 28;
+the grant is never template-seeded. An authorized holder of `CapabilityIssue`
+can also explicitly mint the grant and pass it to raw `SandboxCreate`, which
+checks the same presence authority and cannot claim recipe provenance.
+Private keys never enter the daemon or the sandbox; the sandbox sees
+identities and signatures only. Per PRD decisions 2–6
 (`docs/prds/gortyn/phase-3-ssh-agent-brokering.md`):
 
 - **Message allow-list.** `REQUEST_IDENTITIES`, `SIGN_REQUEST`, and the
