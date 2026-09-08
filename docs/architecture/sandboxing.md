@@ -155,8 +155,9 @@ sandbox sees identities and signatures only. Per PRD decisions 2–6
   mounting a `.ssh` directory whose config carries `IdentityAgent` into an
   agent-brokered sandbox therefore shadows the brokered socket — the G1
   gate's qualifier. Create WARNs (advisory, the N12 shape) on a `.ssh` bind
-  into an agent-brokered sandbox, read-only binds included (ADR 0037; lands
-  with the 3.2 network path).
+  into an agent-brokered sandbox, read-only binds included (ADR 0037; a
+  writable one names both hazards) — pinned by
+  `agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included`.
 - **The client plumbing (ADR 0037; the Linux backend at gortyn/3.2, the
   VM backends by a control frame at 3.3).** For every `DnsAllowList`
   sandbox with a control directory the daemon writes two world-readable

@@ -222,40 +222,58 @@ pub(crate) fn ssh_hook_overlaps(
 }
 
 /// Emit ONE `WARN` per writable host bind that covers an ssh hook path
-/// (threat-model N12). Advisory by decision — the bind is an explicit
-/// operator grant (the `allow_writable_binds` axis already authorized it)
-/// and the PRD's mitigation is visibility, never a refusal. Read-only
-/// binds, tmpfs and socket mounts open no host write surface and are
-/// skipped. Returns the number of warns emitted (the test seam).
+/// (threat-model N12), and — in an agent-brokered sandbox — ONE more per
+/// bind, read-only included, that covers `~/.ssh` (gortyn/3.2, ADR 0037
+/// D5: a mounted ssh config carrying `IdentityAgent` shadows the brokered
+/// socket, because OpenSSH reads the user config first, keeps the first
+/// value it obtains, and a global `IdentityAgent` silently overrides
+/// `$SSH_AUTH_SOCK`). Both advisory by decision — the bind is an explicit
+/// operator grant (the `allow_writable_binds` axis already authorized a
+/// writable one) and the PRD's mitigation is visibility, never a refusal.
+/// Tmpfs and socket mounts open no host surface and are skipped. Returns
+/// the number of warns emitted (the test seam).
 pub(crate) fn warn_on_ssh_hook_binds(
     mounts: &[Mount],
     home: Option<&Path>,
     exe_dir: Option<&Path>,
 ) -> usize {
+    let agent_brokered = mounts
+        .iter()
+        .any(|m| matches!(m, Mount::AgentSocket { .. }));
     let mut emitted = 0;
     for mount in mounts {
         let Mount::Bind {
             host,
             guest,
-            readonly: false,
+            readonly,
         } = mount
         else {
             continue;
         };
         let covers = ssh_hook_overlaps(host, home, exe_dir);
-        if covers.is_empty() {
-            continue;
+        if !*readonly && !covers.is_empty() {
+            tracing::warn!(
+                host = %host.display(),
+                guest = %guest.display(),
+                covers = ?covers,
+                "writable bind covers an ssh hook path (threat-model N12): a sandbox \
+                 holding it can rewrite the ProxyCommand/KnownHostsCommand hooks or \
+                 the client binary; advisory only — the bind is an explicit operator \
+                 grant"
+            );
+            emitted += 1;
         }
-        tracing::warn!(
-            host = %host.display(),
-            guest = %guest.display(),
-            covers = ?covers,
-            "writable bind covers an ssh hook path (threat-model N12): a sandbox \
-             holding it can rewrite the ProxyCommand/KnownHostsCommand hooks or \
-             the client binary; advisory only — the bind is an explicit operator \
-             grant"
-        );
-        emitted += 1;
+        if agent_brokered && covers.contains(&SSH_HOOK_CONFIG_DIR) {
+            tracing::warn!(
+                host = %host.display(),
+                guest = %guest.display(),
+                readonly = *readonly,
+                "bind covers `~/.ssh` in an agent-brokered sandbox: an ssh config there \
+                 carrying `IdentityAgent` shadows the brokered socket (`SSH_AUTH_SOCK`), \
+                 read-only or not; advisory only (ADR 0037)"
+            );
+            emitted += 1;
+        }
     }
     emitted
 }
@@ -618,6 +636,59 @@ mod tests {
             warn_on_ssh_hook_binds(&[bind("/", false)], None, None),
             0,
             "nothing to check ⇒ nothing emitted"
+        );
+    }
+
+    /// gortyn/3.2 (ADR 0037 D5): in an agent-brokered sandbox a bind
+    /// covering `~/.ssh` warns READ-ONLY INCLUDED — a mounted config
+    /// carrying `IdentityAgent` shadows the brokered socket. Without the
+    /// directive the read-only rows stay silent and the writable N12 rows
+    /// are unchanged; a writable `.ssh` bind in a brokered sandbox names
+    /// both hazards. The binary-dir hook is N12's alone.
+    #[test]
+    fn agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included() {
+        let home = Path::new("/home/u");
+        let exe_dir = Path::new("/opt/px/bin");
+        let bind = |host: &str, readonly: bool| Mount::Bind {
+            host: PathBuf::from(host),
+            guest: PathBuf::from("/mnt"),
+            readonly,
+        };
+        let agent = || Mount::AgentSocket {
+            capability_id: Some(CapabilityId(Uuid::new_v4())),
+        };
+        let cases: &[(Vec<Mount>, usize)] = &[
+            (vec![bind("/home/u/.ssh", true), agent()], 1),
+            (vec![bind("/home/u/.ssh", true)], 0),
+            (vec![bind("/home/u/.ssh", false), agent()], 2),
+            (vec![bind("/home/u/.ssh", false)], 1),
+            (vec![bind("/home/u/.ssh/config.d", true), agent()], 1),
+            (vec![bind("/home/u", true), agent()], 1),
+            (vec![bind("/tmp/x", true), agent()], 0),
+            (vec![bind("/opt/px/bin", true), agent()], 0),
+            (vec![bind("/opt/px/bin", false), agent()], 1),
+            (vec![agent()], 0),
+            (
+                vec![
+                    bind("/home/u/.ssh", true),
+                    bind("/srv/data", false),
+                    agent(),
+                    Mount::DaemonSocket,
+                ],
+                1,
+            ),
+        ];
+        for (mounts, expected) in cases {
+            assert_eq!(
+                warn_on_ssh_hook_binds(mounts, Some(home), Some(exe_dir)),
+                *expected,
+                "mounts {mounts:?}"
+            );
+        }
+        assert_eq!(
+            warn_on_ssh_hook_binds(&[bind("/home/u/.ssh", true), agent()], None, Some(exe_dir)),
+            0,
+            "no home to check ⇒ nothing emitted"
         );
     }
 

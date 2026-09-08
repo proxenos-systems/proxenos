@@ -90,8 +90,8 @@ Forwarding is refused: `ssh -A` cannot re-export this socket.
 Do not mount an operator SSH config with `IdentityAgent` if you expect
 `SSH_AUTH_SOCK` to select this broker: OpenSSH reads the user config before
 the system config and gives that setting precedence over the environment.
-Create warns on a `.ssh` bind into an agent-brokered sandbox (ADR 0037; lands
-with the 3.2 network path). The recipe's network policy still governs
+Create warns on a `.ssh` bind into an agent-brokered sandbox, read-only
+binds included (ADR 0037). The recipe's network policy still governs
 destination connectivity; an agent socket supplies signing access and does
 not grant network access.
 
