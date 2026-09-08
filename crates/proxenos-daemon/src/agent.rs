@@ -19,6 +19,17 @@
 //! `cancellation_after_a_counted_spend_keeps_its_audit_without_signing`
 //! (the grant row lands, the upstream never sees the sign); the absent
 //! request row is the documented consequence, not a defect to close.
+//!
+//! Backpressure, and the recorded non-goal (gortyn/3.2 S9). `serve` drives
+//! at most 32 connections per sandbox and `open`'s queue holds 32 more, so
+//! a sandbox holding 64 idle connections wedges its OWN door and nothing
+//! else: the listener refuses further connects (dropped at accept — the
+//! guest reads EOF — and WARNed once per listener by the backend). No idle
+//! read deadline is applied on purpose: OpenSSH's own agent has none, and
+//! a library client that opens `SSH_AUTH_SOCK` early and signs late
+//! (paramiko's `Agent`, for one) would see EOF on its next request — a
+//! real-client break bought for a self-DoS. Revisit at the 3.4 dogfood if
+//! a wedged door is ever observed.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,6 +47,7 @@ use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, U
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder};
 use proxenos_ssh_agent_broker::identities::Coverage;
+use proxenos_ssh_agent_broker::message::kind;
 use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
 use proxenos_ssh_agent_broker::verdict::SignKindTag;
 use proxenos_types::SandboxId;
@@ -155,8 +167,8 @@ impl AgentBroker {
                 {
                     let request = match &step {
                         Step::Reply { record, .. } => record.request,
-                        Step::Identities(_) => 11,
-                        Step::Sign(_) => 13,
+                        Step::Identities(_) => kind::REQUEST_IDENTITIES,
+                        Step::Sign(_) => kind::SIGN_REQUEST,
                     };
                     drop(step); // Any unresolved effect poisons the connection; close below.
                     self.record_request(

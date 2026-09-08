@@ -839,19 +839,9 @@ impl NativeLinuxBackend {
                     session: by_session,
                     capability,
                 });
-                Some(tokio::spawn(async move {
-                    loop {
-                        match listener.accept().await {
-                            Ok((socket, _)) => {
-                                handle.push(Box::new(socket));
-                            }
-                            Err(error) => {
-                                tracing::warn!(%error, %sandbox_id, "agent listener closed");
-                                break;
-                            }
-                        }
-                    }
-                }))
+                Some(tokio::spawn(run_uds_agent_listener_loop(
+                    listener, handle, sandbox_id,
+                )))
             }
             _ => None,
         };
@@ -1474,6 +1464,58 @@ async fn run_uds_inference_listener_loop(
                 sandbox_id = %sandbox_id,
                 "inference channel server gone; dropping connection"
             );
+        }
+    }
+}
+
+/// Per-sandbox SSH-agent accept loop (gortyn/3.2). Each accepted
+/// connection on the sandbox's `agent.sock` is pushed through the daemon's
+/// `AgentChannelHandle`, which attributes it by THIS listener — the
+/// `AgentScope` was fixed at create; no handshake, no peer credential (the
+/// inference listener's reasoning, on UDS). The loop owns the handle;
+/// `destroy()` aborts the task, dropping the handle, and the daemon-side
+/// serve tasks for this sandbox drain.
+///
+/// A refused push — the daemon's queue for this sandbox is full (the
+/// sandbox holds its own door's whole connection budget: the daemon serves
+/// a bounded number of connections and queues a bounded number more) or
+/// the daemon side is gone at shutdown — drops the stream, so the guest
+/// reads EOF at once instead of hanging on a socket nobody serves.
+/// gortyn/3.2 S9: the FIRST refusal per listener is a WARN naming the
+/// sandbox (the operator-visible trace of a wedged door; self-DoS only —
+/// no other sandbox and no other plane is affected), later ones `debug`,
+/// the inference twin's level. No audit row: no connection id exists
+/// before accept-into-serve.
+async fn run_uds_agent_listener_loop(
+    listener: UnixListener,
+    handle: crate::agent::AgentChannelHandle,
+    sandbox_id: SandboxId,
+) {
+    let mut warned = false;
+    loop {
+        let (stream, _addr) = match listener.accept().await {
+            Ok(x) => x,
+            Err(error) => {
+                tracing::warn!(%error, %sandbox_id, "agent listener closed");
+                return;
+            }
+        };
+        if !handle.push(Box::new(stream)) {
+            if warned {
+                tracing::debug!(
+                    %sandbox_id,
+                    "agent connection refused again (queue full or door closed); dropped"
+                );
+            } else {
+                warned = true;
+                tracing::warn!(
+                    %sandbox_id,
+                    "agent connection refused: the daemon's agent queue for this sandbox \
+                     is full (the sandbox holds its own door's whole connection budget) \
+                     or the door is closed; the connection is dropped and the guest \
+                     reads EOF. Later refusals on this listener log at debug"
+                );
+            }
         }
     }
 }
@@ -2121,6 +2163,95 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    /// gortyn/3.2 S9: the agent accept loop DROPS a refused connection and
+    /// keeps accepting. With a one-slot queue nobody drains, the first
+    /// connection is queued (and stays open — no EOF), the second is
+    /// refused and reads EOF at once; with the daemon side gone (receiver
+    /// dropped) every connection reads EOF; in both cases the loop task is
+    /// still alive afterwards. Pre-S9 the bool was discarded, which had the
+    /// same drop-at-end-of-statement effect but no report; the WARN/debug
+    /// lines are inspection-verified — the crate captures no tracing in
+    /// unit tests — and the bool path is the pin.
+    #[tokio::test]
+    async fn agent_listener_drops_a_refused_connection_and_keeps_accepting() {
+        use tokio::io::AsyncReadExt as _;
+        let temp = tempfile::tempdir().unwrap();
+        let read_eof = |mut client: tokio::net::UnixStream| async move {
+            let mut byte = [0u8; 1];
+            tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut byte))
+                .await
+                .expect("a refused connection closes promptly")
+                .unwrap()
+        };
+
+        // Full queue: one slot, never drained.
+        let dir = temp.path().join("full");
+        let path = dir.join(crate::agent::AGENT_SOCKET_FILENAME);
+        let listener = bind_control_socket(&dir, &path).unwrap();
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        let handle = crate::agent::AgentChannelHandle::new(
+            sender,
+            tokio_util::sync::CancellationToken::new(),
+        );
+        let task = tokio::spawn(run_uds_agent_listener_loop(
+            listener,
+            handle,
+            SandboxId(Uuid::new_v4()),
+        ));
+        let mut queued = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let refused = tokio::net::UnixStream::connect(&path).await.unwrap();
+        assert_eq!(
+            read_eof(refused).await,
+            0,
+            "the second connection is refused: EOF"
+        );
+        let mut byte = [0u8; 1];
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(200),
+                queued.read(&mut byte)
+            )
+            .await
+            .is_err(),
+            "the queued connection stays open (no EOF) — only the refused one dropped"
+        );
+        assert!(
+            !task.is_finished(),
+            "the loop keeps accepting after a refusal"
+        );
+        assert!(
+            receiver.try_recv().is_ok(),
+            "the first connection was delivered"
+        );
+        task.abort();
+
+        // Door closed: the daemon side is gone.
+        let dir = temp.path().join("closed");
+        let path = dir.join(crate::agent::AGENT_SOCKET_FILENAME);
+        let listener = bind_control_socket(&dir, &path).unwrap();
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        let handle = crate::agent::AgentChannelHandle::new(
+            sender,
+            tokio_util::sync::CancellationToken::new(),
+        );
+        drop(receiver);
+        let task = tokio::spawn(run_uds_agent_listener_loop(
+            listener,
+            handle,
+            SandboxId(Uuid::new_v4()),
+        ));
+        for _ in 0..2 {
+            let client = tokio::net::UnixStream::connect(&path).await.unwrap();
+            assert_eq!(
+                read_eof(client).await,
+                0,
+                "every connection is refused: EOF"
+            );
+        }
+        assert!(!task.is_finished(), "the loop is still alive");
+        task.abort();
     }
 
     /// R17 (repo-correctness hardening): `destroy()` must complete its
