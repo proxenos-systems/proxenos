@@ -230,7 +230,7 @@ cmd = ["node", "tools/gortyn-m32/validate-m32-evidence.mjs", "--self-test"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "the M3.2 validator's hermetic self-test: a complete synthetic transcript set assembles and validates, then 22 mutations are refused, including deletion of each required criterion, deletion of every criterion, an unknown criterion id, the p95 sample edited, a skip:/FAIL line, a sidecar HEAD or dirty flag, the pushed hash, the refusal exit, the post-revoke reply served, the upstream contacted, the G3 pass flag, a malformed run id, a missing evidence file and prose disagreeing with the derivation"
+description = "the M3.2 validator's hermetic self-test: a complete synthetic transcript set assembles and validates, then 55 mutations are refused, covering required criteria, G1 outcomes and declarations, identity count, audit/mirror agreement, G3 samples, nextest skips/failures, provenance, and S7 witnesses bound to each commit body (including the manual image observations)"
 
 [suite.m24-selftests]
 cmd = ["sh", "-c", "set -e; for s in harvest-audit-rows fleet-sidecar g1-client-matrix g5-real-pair g6-real-pair assemble-m24-record validate-m24-evidence; do node tools/gortyn-m24/$s.mjs --self-test; done; bash tools/gortyn-m24/loopback-sshd-linux.sh --self-test; bash tools/gortyn-m24/loopback-sshd-macos.sh --self-test"]

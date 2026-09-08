@@ -437,6 +437,7 @@ green:
 | Exhaustion actually suspends; refusal events WARN once per listener, then DEBUG | `accept_error_recovery_suspends_exhaustion_and_preserves_fatal_faults` + strengthened refusal test | `20260908-194355Z-41346-000000` (pause/log deletion, 2/2 red) |
 | CONNECT rejects non-HTTP success lines and over-limit terminated heads across read splits | `egress_connect_handshake_requires_an_http_status_line` + `egress_connect_reply_head_limit_is_independent_of_read_boundaries` | `20260908-195129Z-47109-000000` (exact original parser, 2/2 red) |
 | Refused port 80 is tcp; canonical protocol order is pinned beyond Https-first | expanded refusal integration test + `admitting_protocol_table` | `20260908-195724Z-51967-000000` (original label and Ssh/Http swap, 2/2 red) |
+| M3.2 rejects missing/misleading policy, identity, mirror and per-commit evidence | validator self-test, expanded 22 → 55 mutations | new self-test on original implementation exits 1: `missing mirror was not refused (problems: [])`; corrected self-test `20260908-200434Z-57560-000000` |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -614,6 +615,20 @@ now distinguishes Ssh/Http/Tcp canonical ordering, port-affine Http and its
 allow_http fallback, including overlapping destinations. Swapping Ssh and Http
 survived all 39 original capability tests in the isolated review probe; it
 fails the expanded table. Production admission order is unchanged.
+
+*Independent door review — evidence discrimination (2026-09-08):* the
+M3.2 validator now checks the actual brokered SSH-only recipe and matching
+clone port, exactly one listed key with its fingerprint in the identity field,
+audit/mirror counts and decisions/reasons, host/pin provenance, and each S7
+proof witness inside its own commit body. The clean fixture is independent of
+the production proof-requirement table. All 33 added corruptions survived the
+original validator in the isolated probe; the new self-test on that original
+implementation exits 1 at the missing mirror. The corrected 55-mutation
+self-test and unchanged historical evidence pass the named suites
+(`20260908-200434Z-57560-000000`, `20260908-200434Z-57556-000000`); their
+stdout was inspected because panoptest's generic parser records exit status
+only. No record or transcript was edited; validation of those historical files
+does not establish G1/G3 for this review's new runtime revision.
 
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 

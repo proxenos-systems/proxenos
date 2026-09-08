@@ -10,8 +10,8 @@
 // nextest transcript, the run sidecar, the S7 pins), so nothing in `cargo
 // nextest` can check it. The record is DERIVED: `--assemble` builds the one
 // JSON line from the transcripts, and the default mode rebuilds it the same
-// way and refuses a committed record whose derived parts (`derivation`,
-// `criteria`, `verdict`) are not byte-equal to what the files say now. A
+// way and refuses a committed record whose derived fields (including host
+// and pin provenance) are not byte-equal to what the files say now. A
 // hand edit to a number, a pass flag, or a criterion's prose is therefore a
 // red here, as is a transcript that no longer supports the record.
 //
@@ -53,14 +53,20 @@ const PREFIX = "M3.2-odin";
 const NEXTEST_RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA = /^[0-9a-f]{40}$/;
 // The S7 network-path commits (96e9c81..8a37ffa) the record pins, each with
-// the nextest run ids its body records as its discriminate proof.
+// witnesses its own body records. The image-only commit has manual image
+// observations instead of nextest discriminate run ids.
 const S7_PINS = [
-  { sha: "48004a3", item: "P3-19a admitting_protocol + the proxy's one policy read" },
-  { sha: "a2fa38d", item: "P3-19b --egress-connect" },
-  { sha: "be74d84", item: "P3-19c the Containerfile drop-in" },
-  { sha: "32eb4e4", item: "P3-19d ssh_plumbing (stanza + derived known_hosts)" },
-  { sha: "f04cafe", item: "P3-19e the .ssh-bind WARN" },
-  { sha: "cc8235c", item: "P3-14b SandboxSummary.recipe_content_hash" },
+  { sha: "48004a3", item: "P3-19a admitting_protocol + the proxy's one policy read", proofs: ["3c5058b5", "eff62ee0", "38e8a9fd"] },
+  { sha: "a2fa38d", item: "P3-19b --egress-connect", proofs: ["e377ed56", "91756fb8"] },
+  { sha: "be74d84", item: "P3-19c the Containerfile drop-in", observations: [
+    "verified in the rebuilt image on odin",
+    "a missing include target is ignored:",
+    "`ssh -g example.com` exits 0.",
+    "with the stanza present, `ssh -g` reports",
+  ] },
+  { sha: "32eb4e4", item: "P3-19d ssh_plumbing (stanza + derived known_hosts)", proofs: ["c8c377ff", "a46e7059", "152de386"] },
+  { sha: "f04cafe", item: "P3-19e the .ssh-bind WARN", proofs: ["2c24d817", "5e445092"] },
+  { sha: "cc8235c", item: "P3-14b SandboxSummary.recipe_content_hash", proofs: ["2241857c", "81ce2241"] },
 ];
 const G1_TEST = "ssh_e2e::g1::g1_container_clone_push_refusal_and_revocation";
 const G3_TEST = "ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream";
@@ -126,12 +132,27 @@ export function derive(transcripts, prefix = PREFIX) {
   if (run.tree_clean !== true) fail(`sidecar tree_clean is ${JSON.stringify(run.tree_clean)}, not true`);
   const samplesKnob = run.knobs?.PROXENOS_BASELINE_SAMPLES;
 
+  // G1's declaration is evidence too: the collected recipe must be the
+  // brokered localhost/ssh-only fixture the clone and refusal claims name.
+  const policy = g1.recipe_policy ?? {};
+  if (policy.agent_brokering !== true) fail("recipe_policy.agent_brokering is not true");
+  if (policy.allow_http !== false) fail("recipe_policy.allow_http is not false");
+  const destinations = Array.isArray(policy.allowed_destinations) ? policy.allowed_destinations : [];
+  if (destinations.length !== 1) fail("recipe_policy must declare exactly one destination");
+  const destination = destinations[0] ?? {};
+  if (destination.host !== 'Exact("localhost")') fail("recipe_policy destination is not exact localhost");
+  if (!Number.isInteger(g1.sshd_port) || g1.sshd_port < 1 || g1.sshd_port > 65535) fail("sshd_port is not a valid port");
+  if (JSON.stringify(destination.ports) !== JSON.stringify([g1.sshd_port])) fail("recipe_policy ports do not match the sshd port");
+  if (JSON.stringify(destination.protocols) !== '["ssh"]') fail("recipe_policy protocols are not exactly ssh");
+
   // G1.clone-push
   const cp = g1.clone_push ?? {};
   if (cp.clone_exit !== 0) fail(`clone exit ${cp.clone_exit}, not 0`);
   if (cp.push_exit !== 0) fail(`push exit ${cp.push_exit}, not 0`);
   if (!cp.pushed_commit || cp.pushed_commit !== cp.bare_head) fail(`pushed commit ${cp.pushed_commit} != the bare repo's head ${cp.bare_head}`);
-  if (!/^ssh:\/\/[^@]+@localhost:\d+\//.test(String(cp.url ?? ""))) fail(`clone url is not ssh://<user>@localhost:<p>/...: ${cp.url}`);
+  const cloneTarget = String(cp.url ?? "").match(/^ssh:\/\/[^@]+@localhost:(\d+)\//);
+  if (!cloneTarget) fail(`clone url is not ssh://<user>@localhost:<p>/...: ${cp.url}`);
+  else if (Number(cloneTarget[1]) !== g1.sshd_port) fail("clone url port does not match the sshd port");
 
   // G1.plumbing
   const sg = g1.ssh_g ?? {};
@@ -142,7 +163,9 @@ export function derive(transcripts, prefix = PREFIX) {
   if (sg.stricthostkeychecking !== "true") fail(`ssh -G stricthostkeychecking: ${sg.stricthostkeychecking}`);
   const addBefore = g1.ssh_add_l_before ?? {};
   if (addBefore.exit !== 0) fail(`ssh-add -l inside (before) exit ${addBefore.exit}, not 0`);
-  if (!String(addBefore.stdout ?? "").includes(String(g1.agent_key_fingerprint ?? " "))) fail("ssh-add -l inside does not list the agent key");
+  const identities = String(addBefore.stdout ?? "").trim().split(/\r?\n/);
+  if (identities.length !== 1) fail(`ssh-add -l inside lists ${identities.length} identities, not exactly one`);
+  if (!g1.agent_key_fingerprint || identities[0].trim().split(/\s+/)[1] !== g1.agent_key_fingerprint) fail("ssh-add -l inside does not list the agent key");
 
   // G1.refusal
   const rf = g1.refusal ?? {};
@@ -204,6 +227,16 @@ export function derive(transcripts, prefix = PREFIX) {
     if (deniedAttempt.protocol !== "tcp") fail(`the denied attempt row carries protocol ${deniedAttempt.protocol}, not the scheme-default tcp`);
   }
   if (!(Number.isInteger(au.network_allowed) && au.network_allowed >= sshAttempts.length)) fail(`network_allowed ${au.network_allowed} < the ${sshAttempts.length} declared-port attempts`);
+  // The mirror has no event ids in this transcript format. Check the
+  // decisions and reasons it does record against the audit totals.
+  const mirror = Array.isArray(au.mirror) ? au.mirror : (fail("audit.mirror missing"), []);
+  const mirrorAllowed = mirror.filter((r) => r?.decision === "allowed");
+  const mirrorDenied = mirror.filter((r) => r?.decision === "denied");
+  if (mirrorAllowed.length !== au.network_allowed) fail("audit.mirror allowed count disagrees with network_allowed");
+  if (mirrorDenied.length !== deniedNet.length) fail("audit.mirror denied count disagrees with network_denied");
+  if (mirrorAllowed.length + mirrorDenied.length !== mirror.length) fail("audit.mirror has an unknown decision");
+  if (mirrorAllowed.some((r) => r.reason !== null)) fail("audit.mirror allowed row carries a denial reason");
+  if (mirrorDenied.some((r) => r.reason !== "destination_not_in_policy")) fail("audit.mirror denied reason disagrees with network_denied");
 
   // G3.proposal: p95 recomputed from the raw samples, never read from the file.
   const samples = g3.samples_us ?? {};
@@ -222,12 +255,27 @@ export function derive(transcripts, prefix = PREFIX) {
   if (Number.isFinite(delta) && Math.abs(delta - Number(g3.delta_p95_us)) > 1e-6) fail(`G3 delta ${g3.delta_p95_us} != recomputed ${delta}`);
   const g3Pass = Number.isFinite(delta) && delta < G3_BRACKET_US;
 
-  // P3-19.pins: every pinned S7 commit present in the pins transcript.
+  // P3-19.pins: a hash alone does not preserve its proof. Bound witnesses
+  // to their own commit body so another commit cannot supply a missing one.
+  const pinHeaders = [...pins.matchAll(/^([0-9a-f]{40})$/gm)];
   const pinsFound = [];
   for (const p of S7_PINS) {
-    const m = pins.match(new RegExp(`^(${p.sha}[0-9a-f]{33})$`, "m"));
-    if (!m) fail(`S7 pin ${p.sha} (${p.item}) is not in the pins transcript`);
-    else pinsFound.push({ sha: m[1], item: p.item });
+    const matches = pinHeaders.filter((m) => m[1].startsWith(p.sha));
+    if (matches.length !== 1) {
+      fail(`S7 pin ${p.sha} (${p.item}) must occur exactly once in the pins transcript`);
+      continue;
+    }
+    const m = matches[0];
+    const next = pinHeaders[pinHeaders.indexOf(m) + 1];
+    const body = pins.slice(m.index + m[0].length, next?.index ?? pins.length);
+    for (const proof of p.proofs ?? []) {
+      if (!new RegExp(`\\b${proof}\\b`).test(body)) fail(`S7 pin ${p.sha} lacks proof run ${proof} in its own body`);
+    }
+    const normalizedBody = body.toLowerCase().replace(/\s+/g, " ");
+    for (const observation of p.observations ?? []) {
+      if (!normalizedBody.includes(observation)) fail(`S7 pin ${p.sha} lacks image observation: ${observation}`);
+    }
+    pinsFound.push({ sha: m[1], item: p.item });
   }
 
   const shortHead = head.slice(0, 7);
@@ -285,8 +333,8 @@ export function validate(opts) {
   if (rec.hypothesis !== "M3.2") fail(`hypothesis is ${JSON.stringify(rec.hypothesis)}, not "M3.2"`);
   for (const k of ["run_id", "host", "pin", "derivation", "criteria", "verdict"]) if (!(k in rec)) fail(`record lacks ${k}`);
   if (rec.run_id !== want.run_id) fail(`run_id ${rec.run_id} != derived ${want.run_id}`);
-  if (!String(rec.pin ?? "").includes(want.derivation.head)) fail("pin does not name the sidecar's head");
-  if (!String(rec.pin ?? "").includes(want.derivation.nextest_run_id)) fail("pin does not name the nextest run id");
+  if (rec.host !== want.host) fail("host disagrees with the derivation");
+  if (rec.pin !== want.pin) fail("pin disagrees with the derivation");
   // Criteria: the complete duty set, evaluated, each byte-equal to its derivation.
   const seen = new Set();
   const criteria = Array.isArray(rec.criteria) ? rec.criteria : [];
@@ -319,6 +367,7 @@ function selfTest() {
   const g1 = () => ({
     ssh_version: "OpenSSH_10.0p2", sshd_port: 40001, sandbox_id: "sb-1", presence_capability: presence,
     recipe_content_hash: "h1", agent_key_fingerprint: fp, sshd_host_key_fingerprint: hostfp,
+    recipe_policy: { agent_brokering: true, allow_http: false, allowed_destinations: [{ host: 'Exact("localhost")', ports: [40001], protocols: ["ssh"] }] },
     ssh_g: { proxycommand: "/usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p", identityagent: "/run/proxenos/agent.sock", globalknownhostsfile: "/run/proxenos/known_hosts", userknownhostsfile: "/dev/null", stricthostkeychecking: "true" },
     ssh_add_l_before: { exit: 0, stdout: `256 ${fp} agentkey (ED25519)` },
     clone_push: { url: "ssh://u@localhost:40001/tmp/repo.git", clone_exit: 0, pushed_commit: "abc", push_exit: 0, bare_head: "abc" },
@@ -334,6 +383,7 @@ function selfTest() {
       agent_served_userauth: 2, held_connection_closed_reason: "capability_denied", engine_capability_denied_revoked: true,
       network_attempted: [{ host: "localhost", port: 40001, protocol: "ssh", event_id: "e1" }, { host: "localhost", port: 40001, protocol: "ssh", event_id: "e2" }, { host: "localhost", port: 40002, protocol: "tcp", event_id: "e3" }],
       network_allowed: 2, network_denied: [{ event_id: "e3", reason: "destination_not_in_policy" }],
+      mirror: [{ decision: "allowed", reason: null, closed: true }, { decision: "allowed", reason: null, closed: true }, { decision: "denied", reason: "destination_not_in_policy", closed: false }],
     },
   });
   const brokered = Array.from({ length: 30 }, (_, i) => 600 + i * 10);
@@ -341,7 +391,16 @@ function selfTest() {
   const g3 = () => ({ n: 30, posture: "off", sandbox_id: "sb-2", recipe_content_hash: "h1", served_sshsig_rows: 30, samples_us: { brokered: [...brokered], direct: [...direct] }, brokered: { p95: nearestRank(brokered, 0.95) }, direct: { p95: nearestRank(direct, 0.95) }, delta_p95_us: nearestRank(brokered, 0.95) - nearestRank(direct, 0.95) });
   const nextest = () => ` Nextest run ID ${NEXTEST_ID} with nextest profile: default\n        PASS [   7.073s] (1/2) proxenos-daemon::integration ${G1_TEST}\n        PASS [   6.642s] (2/2) proxenos-daemon::integration ${G3_TEST}\n     Summary [  13.7s] 2 tests run: 2 passed\n`;
   const run = (over = {}) => ({ head: HEAD, tree_clean: true, host: "odin", os: "linux", kernel: "Linux 7.1", rustc: "rustc 1.98.0", cargo_nextest: "cargo-nextest 0.9", ssh: "OpenSSH_10.2", started: "2026-09-08T09:00:00Z", ended: "2026-09-08T09:01:00Z", knobs: { PROXENOS_BASELINE_SAMPLES: 30 }, ...over });
-  const pins = () => S7_PINS.map((p) => `${p.sha}${"0".repeat(33)}\n${p.item}\n----\n`).join("");
+  // Independent witnesses, not computed from the validator's requirement map.
+  const pinBodies = [
+    ["48004a3", "Discriminate proofs: 3c5058b5 eff62ee0 38e8a9fd"],
+    ["a2fa38d", "Discriminate proofs: e377ed56 91756fb8"],
+    ["be74d84", "Verified in the rebuilt image on odin. A missing Include target is ignored: `ssh -G example.com` exits 0. With the stanza present, `ssh -G` reports the injected keywords."],
+    ["32eb4e4", "Discriminate proofs: c8c377ff a46e7059 152de386"],
+    ["f04cafe", "Discriminate proofs: 2c24d817 5e445092"],
+    ["cc8235c", "Discriminate proofs: 2241857c 81ce2241"],
+  ];
+  const pins = () => pinBodies.map(([sha, body]) => `${sha}${"0".repeat(33)}\n${body}\n----\n`).join("");
   const base = () => {
     rmSync(root, { recursive: true, force: true });
     w("t/M3.2-odin-g1.json", g1()); w("t/M3.2-odin-g3.json", g3()); w("t/M3.2-odin-nextest.txt", nextest()); w("t/M3.2-odin-run.json", run()); w("t/M3.2-s7-pins.txt", pins());
@@ -378,7 +437,37 @@ function selfTest() {
     base(); w("t/M3.2-odin-nextest.txt", nextest().replace(NEXTEST_ID, "c58409dd-5ae4-477d-b7c6-f2da5323191")); expectFail("a malformed run id", "malformed nextest run id"); mutations++;
     base(); rmSync(join(T, "M3.2-odin-g3.json")); expectFail("a missing evidence file", "G3 evidence missing"); mutations++;
     base(); editRecord((r) => { const c = r.criteria.find((x) => x.id === "G3.proposal"); c.actual = c.actual.replace(/brokered p95 \d+ µs/, "brokered p95 1 µs"); }); expectFail("prose disagreeing with the derivation", "G3.proposal actual disagrees"); mutations++;
-    if (mutations !== 22) throw new Error(`self-test: ${mutations} mutations, expected 22`);
+    // Every case below used to leave the unchanged derived record green.
+    const g1Mutations = [
+      ["missing mirror", (g) => { delete g.audit.mirror; }, "audit.mirror missing"],
+      ["missing allowed mirror row", (g) => { g.audit.mirror.shift(); }, "mirror allowed count"],
+      ["missing denied mirror row", (g) => { g.audit.mirror.pop(); }, "mirror denied count"],
+      ["wrong mirror denial reason", (g) => { g.audit.mirror[2].reason = "protocol_not_allowed"; }, "mirror denied reason"],
+      ["unknown mirror decision", (g) => { g.audit.mirror.push({ decision: "unknown", reason: null }); }, "mirror has an unknown decision"],
+      ["reason on allowed mirror row", (g) => { g.audit.mirror[0].reason = "destination_not_in_policy"; }, "mirror allowed row carries"],
+      ["missing recipe declaration", (g) => { delete g.recipe_policy; }, "recipe_policy.agent_brokering"],
+      ["non-brokered recipe", (g) => { g.recipe_policy.agent_brokering = false; }, "recipe_policy.agent_brokering"],
+      ["HTTP-enabled recipe", (g) => { g.recipe_policy.allow_http = true; }, "recipe_policy.allow_http"],
+      ["wrong recipe hostname", (g) => { g.recipe_policy.allowed_destinations[0].host = 'Exact("elsewhere.invalid")'; }, "destination is not exact localhost"],
+      ["wrong recipe port", (g) => { g.recipe_policy.allowed_destinations[0].ports = [22]; }, "recipe_policy ports"],
+      ["wrong recipe protocol", (g) => { g.recipe_policy.allowed_destinations[0].protocols = ["https"]; }, "recipe_policy protocols"],
+      ["extra recipe destination", (g) => { g.recipe_policy.allowed_destinations.push({ host: 'Exact("extra.invalid")', ports: [22], protocols: ["ssh"] }); }, "exactly one destination"],
+      ["clone URL names another port", (g) => { g.clone_push.url = "ssh://u@localhost:22/tmp/repo.git"; }, "clone url port"],
+      ["second listed identity", (g) => { g.ssh_add_l_before.stdout += "\n256 SHA256:other extra (ED25519)"; }, "not exactly one"],
+      ["the expected fingerprint is only a comment", (g) => { g.ssh_add_l_before.stdout = `256 SHA256:other ${fp} (ED25519)`; }, "does not list the agent key"],
+    ];
+    for (const [label, edit, needle] of g1Mutations) {
+      base(); const g = g1(); edit(g); w("t/M3.2-odin-g1.json", g); expectFail(label, needle); mutations++;
+    }
+    base(); editRecord((r) => { r.host = "Windows other-host, bogus time and toolchain"; }); expectFail("wrong host provenance", "host disagrees"); mutations++;
+    base(); editRecord((r) => { r.pin += " The tree was dirty."; }); expectFail("pin prose contradicts the sidecar", "pin disagrees"); mutations++;
+    base(); w("t/M3.2-s7-pins.txt", pins().split("\n").filter((line) => SHA.test(line)).join("\n")); expectFail("all S7 proof bodies missing", "lacks proof run"); mutations++;
+    for (const proof of ["3c5058b5", "eff62ee0", "38e8a9fd", "e377ed56", "91756fb8", "c8c377ff", "a46e7059", "152de386", "2c24d817", "5e445092", "2241857c", "81ce2241"]) {
+      base(); w("t/M3.2-s7-pins.txt", pins().replace(proof, "deleted")); expectFail(`S7 proof ${proof} missing`, `lacks proof run ${proof}`); mutations++;
+    }
+    base(); w("t/M3.2-s7-pins.txt", pins().replace("3c5058b5", "deleted") + "\n3c5058b5\n"); expectFail("S7 proof moved into another commit", "48004a3 lacks proof run 3c5058b5"); mutations++;
+    base(); w("t/M3.2-s7-pins.txt", pins().replace("`ssh -G example.com` exits 0.", "`ssh -G example.com` exits 1.")); expectFail("image observation contradicted", "lacks image observation"); mutations++;
+    if (mutations !== 55) throw new Error(`self-test: ${mutations} mutations, expected 55`);
     console.log(`self-test: the clean fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
