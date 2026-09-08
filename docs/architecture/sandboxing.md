@@ -158,6 +158,22 @@ sandbox sees identities and signatures only. Per PRD decisions 2–6
   into an agent-brokered sandbox, read-only binds included (ADR 0037; a
   writable one names both hazards) — pinned by
   `agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included`.
+- **Attribution by listener, never by peer credential.** The per-sandbox
+  `agent.sock` attributes every request to the sandbox whose control
+  directory holds it; nothing reads `SO_PEERCRED`. A process at the daemon's
+  own uid that opens the socket from the host is therefore recorded as that
+  sandbox — an attribution boundary against OTHER sandboxes (only a
+  sandbox's own control directory is mounted; the `sandbox-sockets/` parent
+  never is), not against the operator's own uid, which already holds the
+  operator's unfiltered upstream agent, of which the brokered door is a
+  strict subset (allow-listed message types, parsed TBS, destination check,
+  forwarding taint, identities filter): no authority is gained, only a
+  name laundered into the fleet-readable audit. Peer-pid gating would break
+  the door (`ssh` is a grandchild of the sandbox init; `Attribution` maps
+  one init pid per sandbox) and is theatre at this trust level; the
+  inference listener ratified the same rule. Documented at S8 (the G1 rig
+  drives revocation from a host-side client on the socket for exactly this
+  reason).
 - **The client plumbing (ADR 0037; the Linux backend at gortyn/3.2, the
   VM backends by a control frame at 3.3).** For every `DnsAllowList`
   sandbox with a control directory the daemon writes two world-readable

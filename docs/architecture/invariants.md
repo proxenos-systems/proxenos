@@ -374,7 +374,11 @@ See also `docs/architecture/capabilities.md`,
   SSH-agent door's PRESENCE grant (the signature scope belongs to the
   factor-signed `ssh-signing` grant, never to this variant): pre-issued by
   `recipe_launch` iff the recipe declares `agent_brokering`, re-checked at
-  every socket accept, `Attenuable` matches itself only, never
+  every REQUEST (inside the drain loop, before any upstream contact,
+  independent of posture — a once-per-accept check is the regression the
+  G1 rig's held-connection assertion and
+  `revoked_presence_capability_refuses_existing_sockets_before_upstream`
+  catch), `Attenuable` matches itself only, never
   template-seeded (the owner set stays 8); pinned by
   `agent_presence_uses_tag_28_and_cannot_replace_other_grants` for the tag,
   `opted_in_launch_preissues_the_presence_capability_and_records_recipe_provenance`

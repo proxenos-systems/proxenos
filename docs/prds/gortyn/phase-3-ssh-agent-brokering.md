@@ -448,6 +448,49 @@ projection). Observed for S8: OpenSSH resolves `~/.ssh/config` from uid 0's
 container sandbox. Deferred to the S9 fix round, veto-able: the `derived`
 hostname on the agent audit row; emitting `protocol_not_allowed`.
 
+*S8 (2026-09-08, the G1 rig + the G3 proposal + the M3.2 record, PR #308
+still draft):* P3-17 as-built —
+`crates/proxenos-daemon/tests/integration/ssh_e2e/g1.rs`, the container-tier
+rig: a REGISTERED `DnsAllowList` recipe declaring `{exact localhost, ports
+[p], [Ssh]}` + `agent_brokering`; an unmodified `git clone`/`push` through
+the injected stanza, the CONNECT proxy and the brokered userauth signature;
+the undeclared-port 403 refusal (attempt row `tcp`, denial
+`destination_not_in_policy`); revocation on a HELD agent connection with
+positive controls (12/14 before, 5 + EOF after, the upstream untouched, a
+fresh connection refused with its own `capability_denied` row, the sandbox
+still active); the agent and network audit rows for all of it. Three
+deviations from the kickoff: a REAL `ssh-agent` behind a rig-owned recording
+relay (not a ported in-process fake); the held connection is the rig's
+host-side raw client on the sandbox's own `agent.sock` (no in-image client
+holds one across a pause); self-detect rather than an env opt-in
+(`remote-gate` forwards no env). Proofs on odin: the proxy re-pinned to
+Https → red (ce923cba); the `IdentityAgent` line dropped → red (12afb957);
+the presence check hoisted to once per connection → the held connection red
+while the fresh-connection step stays green, the unit pin red with it
+(d85b191e); green c58409dd. The rig's first real run FOUND a defect: the
+`--egress-connect` pump's `io::copy` became a socket→pipe `splice(2)` that
+holds the pipe mutex while sleeping, deadlocking single-threaded `ssh` at
+KEX until `LoginGraceTime` — fixed in `8e33735` with a read/write pump and a
+real-pipe unit test red under the old pump (29387225); the S7 socketpair
+test could not see it. P3-18: `g3_brokered_sign_latency_vs_direct_upstream`,
+the same raw client and SSHSIG request N = 30 times through `agent.sock` and
+through the relay to the real agent — brokered p95 987 µs / direct p95
+313 µs / delta 674 µs on odin, posture off: a PROPOSAL under the bracket,
+unratified until 3.4; the on-posture verdict cost is unmeasured. M3.2
+landed: `results/M3.2.jsonl`, ASSEMBLED by
+`tools/gortyn-m32/validate-m32-evidence.mjs` from the odin transcripts
+(`M3.2-odin-*`, `M3.2-s7-pins.txt`; the runner `tools/gortyn-m32/run-m32.sh`),
+seven criteria evaluated, verdict MET on the container tier; the
+validator's 22-mutation self-test and the `m32-evidence` suite in the
+panoptest `evidence` gate (20260908-092436Z-73608-000000 met on all four
+records). G2 re-cut at the branch head (the M3.1 record's pin named a
+protocol core that 9aedf95 + 6df01a2 had changed): framing 7900467 / tbs
+28086983 / session_bind 75010 runs, clean, corpus 34/11/11. Attribution by
+listener is a documented posture (`sandboxing.md`), not a finding; the
+invariants text now says "every request", which is what the code did.
+Deferred to S9 beside the Q2 optionals: the state-dir-bind WARN gap and
+the agent-socket backpressure observability (the S8 adversarial pass).
+
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 
 - `Ssh`, `Tcp` and `Http` (`allow_http`) destinations are reachable through
@@ -470,8 +513,16 @@ hostname on the agent audit row; emitting `protocol_not_allowed`.
   included.
 - `SandboxSummary` (List/Get) gains `recipe_content_hash`.
 
-Open at this cut: P3-17 (the G1 rig), P3-18 (the G3 proposal), the
-door-focused review round.
+Open at this cut: the door-focused review round (S9 — the Codex brief over
+the door + the network path, the fix round, un-draft, merge); the two Q2
+optionals (the `derived` hostname on the agent audit row; emitting
+`protocol_not_allowed`); two S8 review findings for the fix round — a
+`Bind` of the daemon's state directory hands a sandbox every other
+sandbox's `agent.sock` and sits outside the N12 `.ssh`/exe-dir WARN net
+(advisory class, a three-line fix with a discriminate proof), and the
+agent socket's backpressure is unobservable (`handle.push`'s bool ignored,
+no read deadline: 64 held idle connections wedge a sandbox's own door with
+no audit trace — self-DoS only; decide explicitly).
 
 New deps, flagged per convention: `ssh-agent-lib` + RustCrypto `ssh-key`
 (absent from the lock today; both Apache-2.0/MIT — AGPL-outbound compatible;
@@ -504,7 +555,10 @@ pattern); deep coverage: a cargo-fuzz corpus as out-of-gate tooling (not in
 the tree today; stood up at 3.1). Fuzzing is not optional; its *placement*
 is the only degree of freedom. The whole gate at 3.1. **G3** p95 added sign
 latency < [target 5] ms local — baselined at 3.2 as a PROPOSAL, ratified or
-retained at the 3.4 close, never moved silently. **G4** auth attempt to a
+retained at the 3.4 close, never moved silently. *Baselined 2026-09-08 (S8,
+PROPOSAL): brokered p95 987 µs / direct p95 313 µs / delta 674 µs on odin,
+N = 30, posture off (`results/M3.2.jsonl` G3.proposal); the [target 5] ms
+bracket stays UNRATIFIED — ratified or retained at 3.4.* **G4** auth attempt to a
 non-granted host from an OpenSSH ≥ 8.9 client is denied with a
 host-key-fingerprint-bearing audit line (corrected 2026-09-04 from
 "hostname-bearing"; a seat name beside it, marked derived, when the daemon's
