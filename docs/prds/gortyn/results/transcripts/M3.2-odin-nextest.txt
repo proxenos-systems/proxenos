@@ -1,4 +1,8 @@
+   Compiling proxenos-types v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-types)
+   Compiling proxenos-proto v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-proto)
    Compiling proxenos-store v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-store)
+   Compiling proxenos-mesh-cert v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-mesh-cert)
+   Compiling p9 v0.3.2 (/var/home/dustin/fleet/proxenos-gortyn-3.2/third_party/p9)
 warning: field `ino` is never read
   --> third_party/p9/src/server/read_dir.rs:13:9
    |
@@ -10,50 +14,56 @@ warning: field `ino` is never read
    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
 warning: `p9` (lib) generated 1 warning
+   Compiling proxenos-grants v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-grants)
+   Compiling proxenos-ssh-agent-broker v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-ssh-agent-broker)
+   Compiling proxenos-audit v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-audit)
+   Compiling proxenos-ipc v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-ipc)
    Compiling proxenos-capabilities v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-capabilities)
    Compiling proxenos-pools v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-pools)
+   Compiling proxenos-identity v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-identity)
    Compiling proxenos-routing v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-routing)
    Compiling proxenos-credentials v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-credentials)
-   Compiling proxenos-sandbox v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-sandbox)
    Compiling proxenos-backends v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-backends)
    Compiling proxenos-endpoint v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-endpoint)
+   Compiling proxenos-sandbox v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-sandbox)
+   Compiling proxenos-mesh v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-mesh)
    Compiling proxenos-recipes v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-recipes)
    Compiling proxenos-kernel v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-kernel)
    Compiling proxenos-daemon v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-daemon)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.00s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.81s
 ────────────
- Nextest run ID 1eebad5e-10e0-42fc-99f9-47ca74469470 with nextest profile: default
-    Starting 2 tests across 2 binaries (196 tests skipped)
+ Nextest run ID 4b7a44aa-be4f-49bb-82ce-5b0330b07deb with nextest profile: default
+    Starting 2 tests across 2 binaries (200 tests skipped)
        START [         ] (1/2) proxenos-daemon::integration ssh_e2e::g1::g1_container_clone_push_refusal_and_revocation
 
 running 1 test
-2026-09-08T09:15:33.515524Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
-2026-09-08T09:15:33.515561Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
-2026-09-08T09:15:33.593181Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+2026-09-08T21:21:52.781638Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-08T21:21:52.781679Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-09-08T21:21:52.866270Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
 proxenos-agent-entrypoint: landlock: skipping absent device /dev/tty: failed to open "/dev/tty": No such device or address (os error 6)
 proxenos-agent-entrypoint: peer closed or recv error: read length: failed to fill whole buffer
-2026-09-08T09:15:34.075264Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-6464e51b-3c15-4443-baa6-e365000f54d3.scope/cgroup.freeze" })))) id="6464e51b-3c15-4443-baa6-e365000f54d3"
-evidence: /tmp/tmp.67fD0MeA3x/g1.json
+2026-09-08T21:21:53.363937Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-81b5926d-cbaa-454d-b9f5-390b5b87c636.scope/cgroup.freeze" })))) id="81b5926d-cbaa-454d-b9f5-390b5b87c636"
+evidence: /tmp/tmp.vmMadWfLYm/g1.json
 test ssh_e2e::g1::g1_container_clone_push_refusal_and_revocation ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 7.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 7.08s
 
-        PASS [   7.073s] (1/2) proxenos-daemon::integration ssh_e2e::g1::g1_container_clone_push_refusal_and_revocation
+        PASS [   7.087s] (1/2) proxenos-daemon::integration ssh_e2e::g1::g1_container_clone_push_refusal_and_revocation
        START [         ] (2/2) proxenos-daemon::integration ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream
 
 running 1 test
-2026-09-08T09:15:40.616427Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
-2026-09-08T09:15:40.616479Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
-2026-09-08T09:15:40.670753Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+2026-09-08T21:21:59.898949Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-08T21:21:59.898988Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-09-08T21:21:59.970541Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
 proxenos-agent-entrypoint: landlock: skipping absent device /dev/tty: failed to open "/dev/tty": No such device or address (os error 6)
 proxenos-agent-entrypoint: peer closed or recv error: read length: failed to fill whole buffer
-2026-09-08T09:15:40.710064Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-7a61bb3c-fbc0-48e3-9e18-4ea974069886.scope/cgroup.freeze" })))) id="7a61bb3c-fbc0-48e3-9e18-4ea974069886"
-evidence: G3 brokered p95 987 µs / direct p95 313 µs / delta 674 µs (N = 30, posture off)
-evidence: /tmp/tmp.67fD0MeA3x/g3.json
+2026-09-08T21:22:00.007048Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-f1c82045-d016-46ea-8a53-fc7dc67c5b88.scope/cgroup.freeze" })))) id="f1c82045-d016-46ea-8a53-fc7dc67c5b88"
+evidence: G3 brokered p95 1062 µs / direct p95 457 µs / delta 605 µs (N = 30, posture off)
+evidence: /tmp/tmp.vmMadWfLYm/g3.json
 test ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 6.63s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 6.65s
 
-        PASS [   6.636s] (2/2) proxenos-daemon::integration ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream
+        PASS [   6.657s] (2/2) proxenos-daemon::integration ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream
 ────────────
-     Summary [  13.710s] 2 tests run: 2 passed, 196 skipped
+     Summary [  13.745s] 2 tests run: 2 passed, 200 skipped
