@@ -95,6 +95,24 @@ pub(super) fn g1_skip_reason() -> Option<String> {
             "sshd not found (/usr/sbin, /usr/local/sbin, /opt/homebrew/sbin, PATH)".into(),
         );
     }
+    // The tools being on PATH is not the same as their working here: on the
+    // self-hosted `hlin-1` CI runner `ssh-keygen` exists but cannot write a
+    // key into the test's own tempdir ("Saving key ... failed: Permission
+    // denied"; CI run 34210798953), which is a host limitation, not a door
+    // defect. Probe it the way the kernel features are probed, so the rig
+    // self-skips with the reason instead of failing on a host that cannot
+    // stand up the rig at all. Odin runs it for real.
+    match tempfile::tempdir() {
+        Ok(dir) => {
+            if let Err(e) = keygen(&dir.path().join("probe")) {
+                return Some(format!(
+                    "ssh-keygen cannot generate a key under {}: {e:#}",
+                    dir.path().display()
+                ));
+            }
+        }
+        Err(e) => return Some(format!("no tempdir for the rig: {e}")),
+    }
     None
 }
 
