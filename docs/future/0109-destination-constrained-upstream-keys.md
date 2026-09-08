@@ -10,8 +10,9 @@
 > `process_sign_request2` refuses "use of destination-constrained key to
 > sign on unbound connection", because the broker never forwards the
 > sandbox's `session-bind@openssh.com` upstream — it verifies the bind
-> itself, answers the sandbox locally, and (in gortyn/3.2's door) opens a
-> fresh upstream connection per forwarded request. The sandbox sees
+> itself, answers the sandbox locally, and (in gortyn/3.2's door) holds one
+> upstream connection per sandbox client connection on which no bind is
+> ever forwarded. The sandbox sees
 > `SSH_AGENT_FAILURE` (5); the broker records `upstream_failed` /
 > `upstream_refused`; the operator's audit shows a covered key whose
 > signature the operator's own agent declined. Fail-closed in every case,
