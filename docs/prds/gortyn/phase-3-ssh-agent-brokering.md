@@ -446,6 +446,8 @@ green:
 | M3.2 rejects missing/misleading policy, identity, mirror and per-commit evidence | validator self-test, expanded 22 → 55 mutations | new self-test on original implementation exits 1: `missing mirror was not refused (problems: [])`; corrected self-test `20260908-200434Z-57560-000000` |
 | The matching budget admits an honest fleet-sized store (20,000 `host,ip` lines, two-port wildcard destination) | `derive_known_hosts_budget_admits_a_fleet_sized_store` | red at the 1M budget `20260908-210529Z-75837-000000`; the resized charge test red without its charge `20260908-210625Z-76299-000000` |
 | The control and inference accept loops survive descriptor exhaustion (Linux-only, real `RLIMIT_NOFILE`) | `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello` + `inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers` | odin, uncaptured: 3 exhaustion tests run / 3 passed; both loops spliced to a raw accept → 2/2 red; restored green |
+| The derived known_hosts consults OpenSSH's bare-name fallback for a non-default port; an exact host inherits an overlapping wildcard's ports; an overlong subpattern never revives | `derive_known_hosts_keeps_bare_name_lines_for_non_default_port_lookups`, `derive_known_hosts_exact_hosts_inherit_the_ports_of_overlapping_wildcards`, `parse_hosts_field_refuses_an_overlong_subpattern_like_openssh`, `derived_store_reaches_the_source_store_verdict_under_a_real_client` | `20260908-223017Z-91955-000000` (2/2), `20260908-223044Z-92408-000000` (2/2), `20260908-223112Z-92865-000000`; the oracle (a real `ssh` against `sshd -i`) REVOKED on both stores, macOS and odin |
+| The control exhaustion test observes the backoff (a vacant reserve) | the rewritten `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello` | odin: raw accept → red; the ipc `Backoff` arm returning → red; restored green |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -680,9 +682,32 @@ no trust beyond the operator's own store for any host the policy
 admits. M3.2 was then RE-COLLECTED on odin at `359ab6e`
 (run `M3.2-2026-09-08-359ab6e`, nextest `4b7a44aa-be4f-49bb-82ce-5b0330b07deb`: G1 all five criteria pass on the container tier, G3 brokered p95 1062 µs / direct 457 µs / delta 605 µs at N = 30, posture off — a PROPOSAL still; evidence gate `20260908-212307Z-79631-000000`), superseding the S8 record that predated the review's
 runtime changes (the S8 transcripts stay in git history); the record
-re-derives and `panoptest check evidence` is met. The round is recorded
-in `phase-3-code-security-review.md` §"gortyn/3.2 daemon door — the
-Codex review round (2026-09-08)".
+re-derives and `panoptest check evidence` is met. **The follow-up (the
+same day):** the six design choices were put back to the reviewer
+read-only before the merge; it BLOCKED: the derivation modelled only the
+bracketed lookup of a non-default port, while OpenSSH retries the BARE
+host on `HOST_NEW` — so a bare-name revocation for `host:2222` and a
+hashed `[host]:2222` revocation reachable through an overlapping
+wildcard were dropped while the trust crossed, reproduced with a real
+client. **`e742d89`** models both lookup paths per reachable port (an
+exact host inherits the ports of the wildcards that match it), refuses
+the 1023-byte subpattern OpenSSH ignores (trimming revived it), and
+states the verbatim-line disclosure; pinned by three unit pins and a
+real-client oracle (`ssh -p 2222` against `sshd -i` over the
+ProxyCommand's stdio — REVOKED on the source AND the derived store, on
+macOS and odin), each red under its splice (`20260908-223017Z-91955-000000`,
+`…-223044Z-92408…`, `…-223112Z-92865…`). **`fde8d79`** the control
+exhaustion test starts with a vacant reserve and observes the backoff
+(odin: raw accept red, the backoff-returns mutation red). **`0cd61c8`**
+`future/0113` (a wildcard-heavy store exhausts the budget at 100–500
+lines per port — the constant's doc corrected), `future/0114` (an egress
+/ ssh-admission audit row lost to a cancelled caller after a durable
+spend), `future/0111`'s patch-PR requirements. The reviewer also found
+the proposed key-scoped narrowing of the hashed-revocation suppression
+UNSOUND (certificate cases), so the store-global rule stays. M3.2
+re-collected a second time at `fde8d79` (run `M3.2-2026-09-08-fde8d79`, nextest `b0a1477f-9354-4f6c-9480-e4413b606339`: G1 all five criteria pass, G3 brokered p95 766 µs / direct 304 µs / delta 461 µs at N = 30, posture off; evidence gate `20260908-224600Z-95408-000000`). The round
+and its follow-up are recorded in `phase-3-code-security-review.md`
+§"gortyn/3.2 daemon door — the Codex review round (2026-09-08)".
 
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 
@@ -708,9 +733,11 @@ Codex review round (2026-09-08)".
   `/etc/ssh/ssh_known_hosts` at sandbox create and copies only the lines
   for the declared destinations; an empty derivation makes `ssh` inside
   the sandbox fail closed — the remedy is on the host.
-  Revocations retain their per-port, overlapping-wildcard and terminal-dot
-  lookup semantics. Hashed revocations suppress wildcard provisioning;
-  declaring exact destinations preserves matching trust and revocations.
+  Revocations retain their per-port, overlapping-wildcard, terminal-dot
+  and bare-name-fallback lookup semantics (a non-default port is looked
+  up as `[host]:port` and then as the bare host). Hashed revocations
+  suppress wildcard provisioning; declaring exact destinations preserves
+  matching trust and revocations.
 - Create warns on a `.ssh` bind into an agent-brokered sandbox, read-only
   included, and on every bind overlapping the daemon's state directory
   (read-only mounts also expose the control sockets that live under it).
@@ -722,9 +749,11 @@ Codex review round (2026-09-08)".
 
 Open at this cut: un-draft and merge only. Inherited beyond 3.2: the
 `derived` seat name (3.4, with G4); the hlin-1 runner fix (homelab-iac,
-not this repo); `future/0111` (the counted audit flag — an additive fix in
-its own patch PR); `future/0112` (noncanonical admitted names — a
-coordinated v1.0/phase-3 parser + matcher change).
+not this repo); `future/0111` + `0114` (the counted audit flag; the
+audit row a cancelled caller loses — one patch PR); `future/0112`
+(noncanonical admitted names — a coordinated v1.0/phase-3 parser +
+matcher change); `future/0113` (a wildcard-heavy known_hosts exhausts
+the matching budget).
 
 New deps, flagged per convention: `ssh-agent-lib` + RustCrypto `ssh-key`
 (absent from the lock today; both Apache-2.0/MIT — AGPL-outbound compatible;

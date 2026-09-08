@@ -487,6 +487,9 @@ The re-review commits, `(gortyn/3.2 re-review)`:
 | `60c45ec` | `MAX_PATTERN_MATCH_WORK` 1M → 64M, measured on the tree: 12–18 ns per unit; at 1M an honest `host,ip` store against a two-port wildcard destination emptied the WHOLE derivation at ~500 lines (one-port ~1,000); 64M holds a pathological store near 1 s at one create (+6 MB) and clears ~25,000 two-port lines | the 20,000-line fleet-store pin red at 1M: `20260908-210529Z-75837-000000`; the backtracking-charge test, resized for 64M, red without the charge: `20260908-210625Z-76299-000000` |
 | `359ab6e` | The control and inference accept loops on `UnixAcceptSupport` too (the review's static finding, left for the maintainer); invariants.md + CLAUDE.md name the three per-sandbox listeners | odin, uncaptured under the fleet lock: 3 exhaustion tests run / 3 passed, no skip; both loops spliced to a raw `accept` → 2/2 red ("descriptor exhaustion must not end the control listener", "transient accept failure must not close the channel"); restored, green |
 | `6ff0ac3` | `future/0111` the counted audit flag follows a newer grant set (Q4 — recorded, an additive fix in its own patch PR); `future/0112` noncanonical admitted host names (pre-existing v1.0/phase-3 matcher behaviour the derivation preserves on purpose) | — |
+| `e742d89` | **The follow-up's High.** The derived known_hosts models OpenSSH's bare-name fallback: for a non-default port the bare spellings are lookup tokens beside `[host]:port` (the `HOST_NEW` retry in `sshconnect.c`), and an exact host inherits the ports of every wildcard destination that matches it (a hashed line can only match an exact token); `parse_hosts_field` refuses a subpattern of 1023+ bytes (`match_pattern_list` makes the whole field a non-match, so trimming revived the line); the module doc states the accepted verbatim-line disclosure; three bracket-only table rows flipped | the bare-fallback tokens spliced out → the new pin + the real-client oracle red `20260908-223017Z-91955-000000` (2/2); the wildcard-port inheritance spliced out → `20260908-223044Z-92408-000000` (2/2); the length check spliced out → `20260908-223112Z-92865-000000`; the oracle (`ssh -p 2222` against `sshd -i` over the ProxyCommand's stdio, the source store as the oracle) reaches REVOKED on both stores for both cases and "Permission denied" for the control, on macOS and on odin |
+| `fde8d79` | The control-listener exhaustion test starts with a vacant reserve and observes the backoff (the follow-up's test-overclaim finding) | odin: both loops on a raw accept → red at "EMFILE on the first accept must not end the control listener"; the ipc `Backoff` arm returning `Err` → red at the same assertion; restored green; 5/5 targeted tests run uncaptured, the oracle among them |
+| `0cd61c8` | `future/0113` a wildcard-heavy store exhausts the matching budget (100–500 wildcard lines per declared port, measured); `future/0114` an egress/ssh-admission audit row lost to a cancelled caller after a durable spend; `future/0111` gains the patch PR's requirements | — |
 
 Checked and holds: one consequence of the derivation rewrite is
 deliberate and noted — a wildcard source line whose language intersects
@@ -501,11 +504,50 @@ four records. M3.2 was re-collected on odin at the final code commit
 `359ab6e` (run `M3.2-2026-09-08-359ab6e`, nextest `4b7a44aa-be4f-49bb-82ce-5b0330b07deb`: G1 all five criteria pass on the container tier, G3 brokered p95 1062 µs / direct 457 µs / delta 605 µs at N = 30, posture off — a PROPOSAL still; evidence gate `20260908-212307Z-79631-000000`), superseding the S8 record collected before
 the review's runtime changes; the S8 transcripts remain in history.
 
+**The follow-up (the same day, read-only).** Before the merge the six
+design choices above were put back to the reviewer as correctness
+questions. Its assessment (`.claude/codex-followup-308.md`, local) opened
+with BLOCK MERGE: the derivation modelled only the bracketed lookup of a
+non-default port, but OpenSSH retries the BARE host on `HOST_NEW`, so a
+bare-name revocation for `api.corp.example:2222` was dropped while
+`*.example K` crossed through a port-22 neighbour, and a hashed
+`@revoked [api.corp.example]:2222 K` was dropped for an exact
+`api.corp.example:22` destination that a `*.corp.example:2222` wildcard
+also reaches while the bare trust crossed — both reproduced with an
+unmodified OpenSSH 10.3 client against an inetd-mode sshd (source store:
+REVOKED HOST KEY; derived store: known and matches). Fixed by `e742d89`
+(the table above), pinned by a real-client oracle that now lives in the
+crate and runs on macOS and Linux. Its other answers: the key-scoped
+narrowing of the hashed-revocation suppression is UNSOUND (a
+`@cert-authority` wildcard line plus a hashed revocation of the leaf, or
+the CA, defeats a blob comparison — OpenSSH checks revocation against the
+presented key AND a certificate's signing key, and forbids the
+certificate-to-plain fallback after `HOST_REVOKED`), so the store-global
+rule stays; verbatim wildcard lines are a metadata disclosure under the
+stated posture (the module doc now says so; an overlong alias that
+OpenSSH ignores could be revived by trimming — fixed in the same
+commit); the 64M budget's "fleet-sized" claim held for concrete stores
+only — a wildcard-CA store empties between 100 and 500 lines per port
+(`future/0113`, the constant's doc corrected); the old return-on-error in
+the control and inference loops was not load-bearing and the Firecracker
+descriptor arithmetic needs no fixed charge (the reserves are proxd's
+non-share workload), but the control test could pass without observing
+the backoff (`fde8d79`); `upstream_unavailable` for an established-stream
+I/O fault is defensible; `future/0111`'s remedy is right with the
+snapshot, winner-selection and cancellation requirements now recorded
+there, and a separate inherited gap — the egress and ssh-admission audit
+row appended after the outer await, lost if the caller is cancelled after
+a durable spend — is `future/0114`. M3.2 was re-collected again at
+`fde8d79` (run `M3.2-2026-09-08-fde8d79`, nextest `b0a1477f-9354-4f6c-9480-e4413b606339`: G1 all five criteria pass, G3 brokered p95 766 µs / direct 304 µs / delta 461 µs at N = 30, posture off; evidence gate `20260908-224600Z-95408-000000`).
+
 Limits: the confirmation pass re-observed the reds from the stored runs
-(the budget and listener corrections also by fresh splices, locally and
-on odin) and did not re-run the fuzz lane or a mutation sweep. The
-read-only bind claim rests on the kernel's permission rule and the
-branch's own rig, not on a dedicated bind-and-connect demonstration. Q4
-stays open by decision. The `derived` seat name and the hlin-1 runner fix
-are inherited (3.4; homelab-iac); the noncanonical-name tightening is a
-coordinated v1.0/phase-3 parser + matcher change.
+(the budget, listener and known_hosts corrections also by fresh splices,
+locally and on odin) and did not re-run the fuzz lane or a mutation
+sweep. The read-only bind claim rests on the kernel's permission rule and
+the branch's own rig, not on a dedicated bind-and-connect demonstration.
+The follow-up's certificate counter-cases are primary-source analysis,
+not observed certificate sessions. Q4 stays open by decision
+(`future/0111`, with `0114` beside it). The `derived` seat name and the
+hlin-1 runner fix are inherited (3.4; homelab-iac); the
+noncanonical-name tightening is a coordinated v1.0/phase-3 parser +
+matcher change; the wildcard-store capacity is `future/0113`.
