@@ -36,7 +36,9 @@ Core types (consumed by `SandboxRegistry::create`):
   (`NativeLinux` / `NativeMacOsVm` / `WasmInstance`), `TerminationReason`
   (observation-based; `exit_code = -1` sentinel).
 - `spec.rs` — `SandboxSpec`, `SandboxKindRequest`, `ResourceLimits`,
-  `Mount` (`Bind{readonly}` / `Tmpfs` / `DaemonSocket`), `EnvEntry`,
+  `Mount` (`Bind{readonly}` / `Tmpfs` / `DaemonSocket` / `InferenceSocket` /
+  `AgentSocket{capability_id}` — the last two are channels, never
+  filesystem mounts), `EnvEntry`,
   `EnvValue` (`Literal` or `Credential{HandleId}`), `NetworkingMode`,
   `WasiFeatures`. `EnvValue::Credential` carries a `HandleId` resolved
   post-handshake, never at create time (the credential-ordering invariant).
@@ -73,7 +75,9 @@ macOS modules and vice-versa):
 - `backend/native_macos_vm.rs` (+ `vm_supervisor_task.rs`) — the AVF VM
   backend (4.5): boots a Debian-trixie guest reached over vsock (port
   52000). `Bind` mounts become virtio-fs shares, `Tmpfs` a guest tmpfs, and
-  `DaemonSocket` is skipped (vsock is the only daemon byte-path); read-only
+  `DaemonSocket` / `InferenceSocket` ride vsock (52000 / 52002 — vsock is
+  the only daemon byte-path) while `AgentSocket` is refused typed until
+  gortyn/3.3 lands the VM transport; read-only
   is enforced by EROFS (RO rootdisk + RO virtio-fs share), not in-guest
   landlock.
 - `backend/control_channel.rs`, `backend/gate.rs` — the per-sandbox

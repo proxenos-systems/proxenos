@@ -397,7 +397,7 @@ See also `docs/architecture/capabilities.md`,
   `agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`
   for the raw create, and
   `revoked_presence_capability_refuses_existing_sockets_before_upstream` for
-  the per-accept check. The `ExecCommandProto` / `ExecutionReportProto` tags in
+  the per-request check. The `ExecCommandProto` / `ExecutionReportProto` tags in
   `proto/sandbox.proto` are likewise append-only. Message-field tags are
   append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
   v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
@@ -1162,6 +1162,30 @@ See also `docs/architecture/sandboxing.md`,
   forbidden; new ones may be appended. `network_denial_reason_strings_round_trip` is the
   tripwire, and these four kinds are the network-policy slice of the audit-kind total counted
   above. The full subsystem treatment is `docs/architecture/network-policy.md`.
+- **The two `agent.*` audit kinds and the `agent.connection_closed` reason set are
+  append-only, and the door's refusal is single-sited (gortyn/3.2).** The kinds are
+  `agent.request` (every judged request — served, refused, denied — with the parsed
+  context, the grant reference, `posture`, timing; never protocol bodies) and
+  `agent.connection_closed` (`reason` ∈ `eof | framing | io | sandbox_closed |
+  capability_denied`, the request count, the duration); renaming or removing either a
+  kind or a reason is forbidden, new reasons may be appended. `capability_denied` has
+  exactly ONE producer per payload (`proxenos-daemon/src/agent.rs`) — a second producer
+  collapses the G1 rig's discrimination: the presence capability (`agent_brokering =
+  28`) is re-checked at EVERY request inside the drain loop, after the pure driver has
+  classified the frame and before any upstream contact or grant verdict, independent
+  of posture; a hoist to once-per-accept, a cache, or a posture guard is the regression
+  pinned by `revoked_presence_capability_refuses_existing_sockets_before_upstream` and
+  the G1 rig's held-connection assertion, and the refused row's `message_type` is
+  reconstructed from the driver's step by an exhaustive match (a new `Step` variant
+  fails the build, never defaults). Attribution is the listener's `AgentScope`, fixed
+  at create — no protocol byte and no peer credential names a sandbox (the
+  attribution-by-listener posture in `sandboxing.md`). A refused ACCEPT (the sandbox's
+  own queue full, or the door closed) drops the stream and logs — WARN once per
+  listener, then debug — with no audit row (no connection id exists yet) and no idle
+  read deadline by decision (gortyn/3.2 S9: OpenSSH's agent has none, and a client that
+  opens early and signs late would break). These two kinds are the ssh-agent slice of
+  the audit-kind total counted above; the subsystem treatment is
+  `docs/architecture/sandboxing.md` §"The sandbox SSH-agent socket".
 - **The seven `backend.*` / `pool.*` audit kinds and their discriminant strings are
   append-only.** The kinds are `backend.{registered,removed,reachability_changed}` and
   `pool.{discovered,removed,override_set,enablement_changed}` (`proxenos-audit/src/lib.rs`,
@@ -4146,7 +4170,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   path** (ADR 0029, spike gate G1): hosted-inference egress
   (`GrantEgressAuthorizer`, behind `proxenos_endpoint::EgressAuthorizer`),
   `proxenos/ssh/1` admission (`KernelSshHandler::admit`), and ssh signing
-  (`signing_verdict`; no production caller until gortyn/phase-3). All three go
+  (`signing_verdict`; its production caller is the sandbox SSH-agent door,
+  `proxenos-daemon/src/agent.rs`, since gortyn/3.2). All three go
   through `GrantPlane`, never through `proxenos_grants::verify`/`sign_verdict`
   directly — the plane is the CONTEXT anti-fork, and a call site that assembles
   its own `VerifyCtx` can pass the CONFIGURED staleness ceiling where the

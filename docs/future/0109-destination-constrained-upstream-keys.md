@@ -23,7 +23,7 @@
 > dogfood, or an `upstream_refused` row on a covered key from a real
 > agent.
 
-## Shape of the fix (documented, not built — its consumer is 3.2's)
+## Shape of the fix (documented, not built; its consumer, the 3.2 door, exists)
 
 Replay the VERIFIED bind upstream on the same connection that carries
 the sign request:
@@ -38,10 +38,10 @@ the sign request:
   `EXTENSION_FAILURE` from an agent that predates session-bind) is
   consumed before the sign response is read — `RelayPending` grows a
   two-step state.
-- The daemon door keeps one upstream connection per SANDBOX connection
-  rather than per request, so the bind's effect persists for the sign
-  that follows; the `identities` request needs no preamble (constrained
-  keys list unbound).
+- The daemon door already keeps one upstream connection per SANDBOX
+  connection rather than per request (as built at gortyn/3.2), so the
+  bind's effect would persist for the sign that follows; the `identities`
+  request needs no preamble (constrained keys list unbound).
 
 What this does NOT change: the sandbox's bind is still verified by the
 broker first (an unverified bind is never replayed), the forwarding

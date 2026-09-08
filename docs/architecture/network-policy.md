@@ -324,7 +324,10 @@ The **denial-reason strings** are an append-only set (`NETWORK_DENIAL_REASONS`):
 `mitm_with_brokered_credentials`, `bandwidth_exceeded` (reserved),
 `dns_resolution_failed`, `destination_unreachable`, `internal`. A round-trip
 test (`network_denial_reason_strings_round_trip`) is the tripwire against silent
-renames.
+renames. `protocol_not_allowed` is likewise reserved with no producer: under ADR
+0037 a declared host+port is admitted under its declared protocol
+(`admitting_protocol`), so a miss is `destination_not_in_policy` and there is no
+"right host, wrong protocol" case to name (settled gortyn/3.2 S9).
 
 Audit emission **fails closed**: a failed append is logged loudly but the
 connection's decision still completes (mirroring the engine's
