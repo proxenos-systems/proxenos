@@ -3011,7 +3011,20 @@ fn network_policy_json(p: &cap_proto::NetworkPolicyProto) -> Value {
                 Some(HostPattern::SubdomainGlob(h)) => format!("*.{h}"),
                 None => String::new(),
             };
-            json!({ "host": host, "ports": d.ports })
+            // gortyn/3.2: the declared protocols are what the egress proxy
+            // admits under (ADR 0037) — the S8 transcript must show them.
+            let protocols: Vec<&str> = d
+                .protocols
+                .iter()
+                .map(|p| match cap_proto::ProtocolProto::try_from(*p) {
+                    Ok(cap_proto::ProtocolProto::ProtocolHttps) => "https",
+                    Ok(cap_proto::ProtocolProto::ProtocolHttp) => "http",
+                    Ok(cap_proto::ProtocolProto::ProtocolSsh) => "ssh",
+                    Ok(cap_proto::ProtocolProto::ProtocolTcp) => "tcp",
+                    _ => "unspecified",
+                })
+                .collect();
+            json!({ "host": host, "ports": d.ports, "protocols": protocols })
         })
         .collect::<Vec<_>>();
     json!({

@@ -427,8 +427,51 @@ green:
 | Teardown keeps a judged refusal's audit | `teardown_preserves_the_audit_of_an_already_judged_protocol_refusal` | `20260907-094223Z-75857-000000` |
 | Userauth binding metadata is distinct from the presence permission | `userauth_audit_reports_observed_binding_capability` | `20260907-095328Z-77614-000000` |
 
-Open at this cut: P3-17 (the G1 rig), P3-18 (the G3 proposal), decision 9's
-network path, the door-focused review round.
+*S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
+P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
+one policy read; a refused target's rows carry the scheme-default macro's
+label — `:22` → `ssh`, `:443` → `https`, else `tcp` — settled at the S7 plan
+review), P3-19b the `--egress-connect` ProxyCommand mode (exit 255 + one
+line before the tunnel; the pump is `relay_pump`'s two-thread copy, not
+`poll`), P3-19c the image drop-in (Debian reads `ssh_config.d/*.conf`
+first; a missing Include target is ignored — both observed in the rebuilt
+image), P3-19d the stanza + the derived known_hosts (Linux backend; the
+files ride the existing read-only control-directory bind; the derivation
+is OpenSSH-faithful — per-destination negation, the 20-byte salt rule,
+marker validation, alias trimming; the hashed-line pin uses real
+`ssh-keygen -H` vectors because a fixture computed by the code under test
+stayed green under the HMAC splice), P3-19e the `.ssh`-bind WARN, and
+P3-14b `SandboxSummary.recipe_content_hash = 13` (the pin split three ways
+because the kickoff's single extension could not discriminate the
+projection). Observed for S8: OpenSSH resolves `~/.ssh/config` from uid 0's
+`/root` on the read-only rootfs, so the stanza is not overridable inside a
+container sandbox. Deferred to the S9 fix round, veto-able: the `derived`
+hostname on the agent audit row; emitting `protocol_not_allowed`.
+
+**For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
+
+- `Ssh`, `Tcp` and `Http` (`allow_http`) destinations are reachable through
+  the egress proxy under the recipe's declared protocol; the audit and
+  `network_connections` `protocol` label is that declaration, or the
+  scheme-default macro for a refused target.
+- An already-registered recipe carrying an `Ssh` (or `Tcp`, or `Http` +
+  `allow_http`) destination is live at its next launch; the seeded recipes
+  carry none.
+- A `DnsAllowList` sandbox (Linux) carries a Proxenos ssh_config stanza at
+  `/run/proxenos/ssh_config` (`ProxyCommand` → the egress proxy,
+  `StrictHostKeyChecking yes`, `IdentityAgent` iff brokered) and a derived
+  `/run/proxenos/known_hosts`; the base image's
+  `/etc/ssh/ssh_config.d/proxenos.conf` includes the stanza.
+- proxd reads the operator's `~/.ssh/known_hosts` and
+  `/etc/ssh/ssh_known_hosts` at sandbox create and copies only the lines
+  for the declared destinations; an empty derivation makes `ssh` inside
+  the sandbox fail closed — the remedy is on the host.
+- Create warns on a `.ssh` bind into an agent-brokered sandbox, read-only
+  included.
+- `SandboxSummary` (List/Get) gains `recipe_content_hash`.
+
+Open at this cut: P3-17 (the G1 rig), P3-18 (the G3 proposal), the
+door-focused review round.
 
 New deps, flagged per convention: `ssh-agent-lib` + RustCrypto `ssh-key`
 (absent from the lock today; both Apache-2.0/MIT — AGPL-outbound compatible;
