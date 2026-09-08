@@ -59,6 +59,7 @@ pool_probe_interval_secs = 30
 route_policy = "prefer_local"    # prefer_local|prefer_fastest|prefer_cheapest|prefer_largest_model
 log_level = "info"
 backend = "keyring"              # keyring|memory
+ssh_agent_socket = "/absolute/path/to/agent.sock"   # upstream SSH agent for brokered sandboxes (gortyn/3.2)
 ```
 
 ## Sandbox SSH agent (gortyn/3.2)
@@ -87,9 +88,32 @@ established from the hostbound request or a verified session bind.
 Forwarding is refused: `ssh -A` cannot re-export this socket.
 
 Do not mount an operator SSH config with `IdentityAgent` if you expect
-`SSH_AUTH_SOCK` to select this broker: OpenSSH gives that setting precedence.
-The recipe's network policy still governs destination connectivity; an agent
-socket supplies signing access and does not grant network access.
+`SSH_AUTH_SOCK` to select this broker: OpenSSH reads the user config before
+the system config and gives that setting precedence over the environment.
+Create warns on a `.ssh` bind into an agent-brokered sandbox (ADR 0037; lands
+with the 3.2 network path). The recipe's network policy still governs
+destination connectivity; an agent socket supplies signing access and does
+not grant network access.
+
+Git over SSH leaves a `DnsAllowList` sandbox through the same CONNECT proxy
+as HTTPS, under a destination the recipe declares with the `Ssh` protocol
+(ADR 0037; the proxy call site and the plumbing below land with the 3.2
+network path). proxd injects the client side: a system ssh_config stanza
+(`/run/proxenos/ssh_config`, included from the image's
+`/etc/ssh/ssh_config.d/proxenos.conf`) whose `ProxyCommand` is
+`proxenos-agent-entrypoint --egress-connect %h %p`, with
+`StrictHostKeyChecking yes` and `IdentityAgent /run/proxenos/agent.sock` when
+the socket is present; and a read-only `/run/proxenos/known_hosts`. **The
+daemon reads your `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts` at
+sandbox create** and copies only the lines for the recipe's declared
+`(host, port)`s (hashed `|1|` lines are matched against the declared exact
+names; a wildcard destination derives nothing and the create log says so).
+Nothing about an undeclared host is copied. If nothing matches, `ssh` inside
+the sandbox fails with "Host key verification failed": fix it on the host —
+connect once yourself, or `ssh-keyscan` the destination into your own
+known_hosts — never by loosening `StrictHostKeyChecking`. A user
+`~/.ssh/config` written inside the sandbox overrides the stanza; that changes
+nothing about what the proxy admits or what the broker will sign.
 
 `agent.request` records parsed context, grant references, posture and timing;
 its `client_capability` describes whether a parsed userauth request established
