@@ -30,23 +30,8 @@ use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery};
 use proxenos_proto::audit as audit_proto;
 use proxenos_sandbox::backend::firecracker::FcHandle;
-use proxenos_sandbox::backend::kernel_features::KernelFeatures;
 use std::time::Duration;
 use tempfile::TempDir;
-
-/// Cheap kernel-feature pre-check (mirrors `sandbox_live_e2e.rs`). The
-/// base-image / cgroups / systemd availability is probed by the launch itself
-/// instead (`common::recipe_launch_or_skip` self-skips on a failed create).
-fn kernel_skip_reason() -> Option<&'static str> {
-    let f = KernelFeatures::probe();
-    if !f.cgroup_v2 {
-        return Some("cgroup v2 not mounted at /sys/fs/cgroup");
-    }
-    if !f.user_namespaces {
-        return Some("unprivileged user namespaces are blocked");
-    }
-    None
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_recipe_launch_provisions_sandbox() -> Result<()> {

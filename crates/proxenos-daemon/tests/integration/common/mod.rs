@@ -486,6 +486,29 @@ pub async fn issue_capability(
     })
 }
 
+/// Revoke `cap_id` through the IPC door as the owning session; returns the
+/// response (its `cascade_count` counts the revoked descendants).
+pub async fn revoke_capability(
+    d: &mut LiveDaemon,
+    cap_id: &str,
+    reason: &str,
+) -> Result<proto::RevokeCapabilityResponse> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::RevokeCapability(proto::RevokeCapabilityRequest {
+            capability_id: cap_id.to_string(),
+            reason: reason.to_string(),
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::RevokeCapability(r) => Some(r),
+        _ => None,
+    })
+}
+
 pub async fn enroll_credential(
     d: &mut LiveDaemon,
     secret: &[u8],
@@ -658,6 +681,23 @@ pub fn live_pty_skip_reason() -> Option<&'static str> {
              substrate — see docs/future/0052)",
         ),
     }
+}
+
+/// Cheap kernel-feature pre-check for the rootless youki path (mirrors
+/// `native_linux.rs::should_skip`): cgroup v2 + unprivileged user namespaces.
+/// The base-image / cgroups / systemd availability is probed by the first live
+/// create instead (`create_live` / `recipe_launch_or_skip` self-skip on a
+/// failed create). Shared by the sandbox, recipe and gortyn/3.2 G1 live suites.
+#[cfg(target_os = "linux")]
+pub fn kernel_skip_reason() -> Option<&'static str> {
+    let f = proxenos_sandbox::backend::kernel_features::KernelFeatures::probe();
+    if !f.cgroup_v2 {
+        return Some("cgroup v2 not mounted at /sys/fs/cgroup");
+    }
+    if !f.user_namespaces {
+        return Some("unprivileged user namespaces are blocked");
+    }
+    None
 }
 
 /// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's

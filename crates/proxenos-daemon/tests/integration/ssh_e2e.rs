@@ -77,6 +77,8 @@ async fn ssh_doors_on_a_mesh_less_daemon_answer_empty_pins_and_unavailable_dial(
 #[cfg(feature = "mesh")]
 mod baselines;
 #[cfg(feature = "mesh")]
+mod g1;
+#[cfg(feature = "mesh")]
 mod rig;
 
 /// gortyn/2.2 C7: two REAL `proxd` (a serving target and a dialing seat)

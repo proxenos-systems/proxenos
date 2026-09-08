@@ -42,7 +42,6 @@ use proxenos_capabilities::{CapabilityGrant, CredentialOperation, encode_grant};
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::sandbox as sbx;
-use proxenos_sandbox::backend::kernel_features::KernelFeatures;
 use proxenos_types::CredentialId;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -50,22 +49,10 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 // =============================================================================
-// Gating (Linux-only)
+// Gating (Linux-only): `common::kernel_skip_reason` (cgroup v2 + userns); the
+// base-image / cgroups / systemd availability is probed by the first live
+// `SandboxCreate` instead (see `common::create_live`).
 // =============================================================================
-
-/// Cheap kernel-feature pre-check (mirrors `native_linux.rs::should_skip`).
-/// The base-image / cgroups / systemd availability is probed by the first
-/// live `SandboxCreate` instead (see `common::create_live`).
-fn kernel_skip_reason() -> Option<&'static str> {
-    let f = KernelFeatures::probe();
-    if !f.cgroup_v2 {
-        return Some("cgroup v2 not mounted at /sys/fs/cgroup");
-    }
-    if !f.user_namespaces {
-        return Some("unprivileged user namespaces are blocked");
-    }
-    None
-}
 
 // =============================================================================
 // Test A — happy-path lifecycle (create -> exec(credential+workspace) ->
