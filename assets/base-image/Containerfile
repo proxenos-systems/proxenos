@@ -116,6 +116,14 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 # Git's SSH transport must be runnable in the cleaned runtime image.
 RUN ssh -V
 
+# gortyn/3.2 (ADR 0037 clause 4): route every OpenSSH client through the
+# per-sandbox stanza proxd writes into the read-only control directory.
+# Debian's /etc/ssh/ssh_config reads ssh_config.d/*.conf FIRST, so the
+# stanza's keywords win first-obtained over the distro defaults; OpenSSH
+# ignores an Include whose target does not exist, so a sandbox without
+# the stanza (no DnsAllowList, or no control directory) is unaffected.
+RUN printf 'Include /run/proxenos/ssh_config\n' > /etc/ssh/ssh_config.d/proxenos.conf
+
 # Inject the statically-linked entrypoint built earlier in the
 # pipeline (build.sh stages it into the build context as
 # ./proxenos-agent-entrypoint).

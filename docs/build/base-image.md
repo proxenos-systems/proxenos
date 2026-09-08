@@ -109,7 +109,8 @@ re-runs `build.sh` when one of these inputs changes:
 
 - `assets/base-image/Containerfile`
 - `assets/base-image/build.sh`
-- `crates/proxenos-agent-entrypoint/src/main.rs`
+- `crates/proxenos-agent-entrypoint/src/` (the whole directory — watching
+  only `main.rs` would silently ship a stale entrypoint)
 - `crates/proxenos-agent-entrypoint/Cargo.toml`
 
 Cold build (first time, or after touching one of those inputs):
