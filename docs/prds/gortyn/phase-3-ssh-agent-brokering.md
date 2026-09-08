@@ -491,6 +491,63 @@ invariants text now says "every request", which is what the code did.
 Deferred to S9 beside the Q2 optionals: the state-dir-bind WARN gap and
 the agent-socket backpressure observability (the S8 adversarial pass).
 
+*S9 (2026-09-08, the fix round before the door review, PR #308 still
+draft):* the two S8 findings closed, the two S7 optionals settled, the
+as-built re-read done. **C1** the N12 net's third hook: a writable `Bind`
+overlapping the daemon's state directory WARNs at create (`state_dir`
+beside `ssh_config_dir` / `client_binary_dir` — `sandbox-sockets/<id>/`
+under it holds every sandbox's control, inference and agent sockets beside
+the audit database and the pin store; read-only stays silent, a read-only
+mount cannot `connect(2)`); the state dir reaches the kernel as
+`Kernel::state_dir` (the `ssh_pins` `OnceLock` idiom: set by the daemon at
+startup, unset in kernel tests ⇒ that hook is not checked); pinned by the
+three N12 tables — the third `paths_overlap` arm spliced out → 3 run / 3
+failed (`20260908-175910Z-2165-000000`). **C2** the agent accept loop
+reports a refused push: `run_uds_agent_listener_loop` (the inference twin's
+shape) WARNs once per listener, then debug, and the stream drops so the
+guest reads EOF; pinned by
+`agent_listener_drops_a_refused_connection_and_keeps_accepting` (a one-slot
+queue: the first connection queued and open, the second EOF, the loop
+alive; the daemon side gone: every connection EOF) — on odin the refusal
+branch spliced to `return` turns it red (`2493cd99-f167-41cc-b062-84cba5b753ea`),
+restored green (`b1dcf197-e0d9-45cb-9312-709dbf528fc2`); `remote-gate fast`
+PASSED and the G1 rig ran for real beside it (`74b9eba9-421f-48b4-92cd-344610efdb6c`).
+Decided, recorded in the door's module doc: **no idle read deadline** —
+OpenSSH's own agent has none, and a library client that opens
+`SSH_AUTH_SOCK` early and signs late (paramiko's `Agent`, for one) would
+see EOF on its next request; 64 held connections wedge only the sandbox's
+own door, the WARN is the trace, the 3.4 dogfood is the revisit trigger.
+The S7 optionals: `protocol_not_allowed` stays a reserved reason with no
+producer — under ADR 0037 a declared host+port is admitted under its
+declared protocol, so a miss is `destination_not_in_policy` and no "right
+host, wrong protocol" case exists (network-policy.md says so); the
+`derived` seat NAME on the agent row is placed at 3.4 with G4 (field 27 by
+append; `derived_device_uuid` = 14 is the uuid half today; the name needs
+the fleet view's uuid→name binding, which G4's real-fleet evaluation
+supplies). The as-built re-read: `signing_verdict`'s "no production caller
+until phase-3" (invariants.md, `ssh.rs`) → the door; the tag-28 bullet's
+"per-accept check" → per-request (it contradicted its own "every REQUEST"
+clause); `future/0109`'s per-connection stream marked as built; the sandbox
+README's `Mount` list gains `InferenceSocket` / `AgentSocket`; a new
+invariants.md bullet for the two `agent.*` kinds, the closed-reason set, the
+single-sited `capability_denied`, the per-request check and the listener
+attribution, with CLAUDE.md's one-line pointer (the file trimmed 39,921 →
+39,651 bytes). **The CI runner** (`hlin-1`, CI run 34210798953; probed
+2026-09-08): SELinux enforcing; the runner unit runs in `initrc_t`;
+`/usr/bin/ssh-keygen` is `ssh_keygen_exec_t`; from a transient service
+unit as `ghrunner`, `ssh-keygen` writes a key directly into `/tmp`
+(`tmp_t`) but fails with "Saving key … failed: Permission denied" into a
+`mktemp -d` subdirectory of `/tmp` (labelled `initrc_tmp_t`) and into the
+runner home (`user_home_dir_t`); from an unconfined shell the same
+subdirectory is `user_tmp_t` and the write succeeds; no AVC is logged. The
+CI failure's path was `/tmp/.tmpVqocDF/hostkey` — the first shape.
+Consistent with `ssh-keygen` running confined when spawned from the service
+domain; not confirmed by an AVC. The fix is the runner's (homelab-iac);
+until it lands the rig self-skips in CI with its reason and is real on
+odin's `remote-gate`. This is the re-review the Checkpoint names ("3.2
+re-reviews only what it adds"): the external door review follows at S9b,
+briefed at the worktree's `.claude/codex-brief-308.md`.
+
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 
 - `Ssh`, `Tcp` and `Http` (`allow_http`) destinations are reachable through
@@ -514,16 +571,11 @@ the agent-socket backpressure observability (the S8 adversarial pass).
   (every sandbox's control sockets live under it).
 - `SandboxSummary` (List/Get) gains `recipe_content_hash`.
 
-Open at this cut: the door-focused review round (S9 — the Codex brief over
-the door + the network path, the fix round, un-draft, merge); the two Q2
-optionals (the `derived` hostname on the agent audit row; emitting
-`protocol_not_allowed`); two S8 review findings for the fix round — a
-`Bind` of the daemon's state directory hands a sandbox every other
-sandbox's `agent.sock` and sits outside the N12 `.ssh`/exe-dir WARN net
-(advisory class, a three-line fix with a discriminate proof), and the
-agent socket's backpressure is unobservable (`handle.push`'s bool ignored,
-no read deadline: 64 held idle connections wedge a sandbox's own door with
-no audit trace — self-DoS only; decide explicitly).
+Open at this cut: the external door review round (S9b — the Codex brief,
+the confirmation pass over its commits, the review record in
+`phase-3-code-security-review.md`), the PR-body rewrite, un-draft, merge.
+Inherited beyond 3.2: the `derived` seat name (3.4, with G4); the hlin-1
+runner fix (homelab-iac, not this repo).
 
 New deps, flagged per convention: `ssh-agent-lib` + RustCrypto `ssh-key`
 (absent from the lock today; both Apache-2.0/MIT — AGPL-outbound compatible;
@@ -776,7 +828,10 @@ twin and the cargo-fuzz target live with it — a fuzz target needs a crate
 boundary) and the daemon door is a module beside the `ssh` door; the
 crate's name is 3.1's under the `proxenos-*` convention (the draft's
 `proxenos-agentd` spelling was daemon-shaped and is retired). Engine-plane
-grant fields, the config key's name and env spelling — 3.2. Guest shim: a
+grant fields, the config key's name and env spelling — RESOLVED at 3.2
+(`agent_brokering = 28`, presence-only, a `UnitGrant`; the `ssh_agent_socket`
+launch-default key, flag ▸ env ▸ file ▸ the daemon's `SSH_AUTH_SOCK`, unset ⇒
+`unavailable`). Guest shim: a
 new binary vs a mode of `proxenos-agent-entrypoint` — 3.3. Latency targets —
 proposed at 3.2/3.3, ratified or retained at 3.4. SSHSIG namespace additions
 — per-grant, as demanded. The `agent` directory-service string — phase 4's
