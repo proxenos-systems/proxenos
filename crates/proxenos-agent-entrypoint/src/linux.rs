@@ -68,6 +68,7 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::egress_connect::egress_connect_handshake;
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -727,10 +728,6 @@ fn probe_dataplane<S: Read + Write>(
 /// doors read alike in ssh's own error line.
 const EGRESS_CONNECT_EXIT_FAILURE: i32 = 255;
 
-/// A CONNECT reply head longer than this without a terminating CRLFCRLF is
-/// a misbehaving peer, not a proxy reply (`probe_dataplane`'s bound).
-const MAX_CONNECT_REPLY_BYTES: usize = 8 * 1024;
-
 /// `--egress-connect <host> <port>` (ADR 0037 clause 4): the `ProxyCommand`
 /// OpenSSH runs inside a `DnsAllowList` sandbox, named by the per-sandbox
 /// `/run/proxenos/ssh_config` stanza. Dials the in-guest egress relay
@@ -781,69 +778,6 @@ fn egress_connect_main(host: &str, port: &str) -> Result<(), String> {
     let stdout = unsafe { std::fs::File::from_raw_fd(1) };
     egress_connect_pump(relay, &surplus, stdin, stdout);
     Ok(())
-}
-
-/// Send `CONNECT host:port` to `relay` and read the proxy's reply head.
-/// `Ok(surplus)` on `200` — the bytes that arrived AFTER the head's
-/// terminating CRLFCRLF: the destination may speak first (an sshd banner)
-/// and its bytes can share a segment with the head, so the pump must
-/// deliver them to stdout before anything else. Any other status, EOF
-/// before the terminator, or an over-long head is an `Err` naming what was
-/// seen. Generic over the stream so the tests drive it over loopback TCP.
-fn egress_connect_handshake<S: Read + Write>(
-    relay: &mut S,
-    host: &str,
-    port: u16,
-) -> Result<Vec<u8>, String> {
-    let request = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
-    relay
-        .write_all(request.as_bytes())
-        .map_err(|e| format!("--egress-connect: write CONNECT: {e}"))?;
-    relay
-        .flush()
-        .map_err(|e| format!("--egress-connect: flush CONNECT: {e}"))?;
-    let (status_line, surplus) = read_connect_reply(relay)?;
-    let code = status_line.split_whitespace().nth(1).unwrap_or("");
-    if code == "200" {
-        Ok(surplus)
-    } else {
-        Err(format!(
-            "--egress-connect: CONNECT {host}:{port} refused: {status_line}"
-        ))
-    }
-}
-
-/// Bounded read of an HTTP reply head: everything through the first
-/// CRLFCRLF. Returns the status line and the surplus bytes read past the
-/// terminator. EOF before the terminator is an error — the relay closes
-/// silently when its own upstream connect fails — and so is a head longer
-/// than [`MAX_CONNECT_REPLY_BYTES`].
-fn read_connect_reply<S: Read>(stream: &mut S) -> Result<(String, Vec<u8>), String> {
-    let mut buf: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 256];
-    loop {
-        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let surplus = buf.split_off(end + 4);
-            let head = String::from_utf8_lossy(&buf);
-            let status_line = head.lines().next().unwrap_or("").to_string();
-            return Ok((status_line, surplus));
-        }
-        if buf.len() >= MAX_CONNECT_REPLY_BYTES {
-            return Err(format!(
-                "--egress-connect: reply head exceeds {MAX_CONNECT_REPLY_BYTES} bytes without a terminator"
-            ));
-        }
-        let n = stream
-            .read(&mut chunk)
-            .map_err(|e| format!("--egress-connect: read reply: {e}"))?;
-        if n == 0 {
-            return Err(
-                "--egress-connect: egress relay closed before a reply head (daemon egress unreachable?)"
-                    .to_string(),
-            );
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    }
 }
 
 /// Pump stdio↔`upstream` until either side closes: `surplus` first to
@@ -2796,78 +2730,6 @@ mod tests {
     // Hermetic — loopback TCP stands in for the in-guest relay; the
     // tests never dial EGRESS_RELAY_ADDR.
     // ============================================================
-
-    /// A fake relay that records the request head it received and answers
-    /// `response` in ONE write, so a banner appended after the head's
-    /// CRLFCRLF shares the client's first read with the head.
-    fn serve_recording_relay(
-        response: &'static [u8],
-    ) -> (std::net::SocketAddr, std::sync::mpsc::Receiver<Vec<u8>>) {
-        use std::net::TcpListener;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            if let Ok((mut conn, _)) = listener.accept() {
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while conn.read(&mut byte).map(|n| n == 1).unwrap_or(false) {
-                    head.push(byte[0]);
-                    if head.ends_with(b"\r\n\r\n") {
-                        break;
-                    }
-                }
-                let _ = tx.send(head);
-                let _ = conn.write_all(response);
-            }
-        });
-        (addr, rx)
-    }
-
-    #[test]
-    fn egress_connect_handshake_returns_the_surplus_after_a_200() {
-        let (addr, seen) = serve_recording_relay(
-            b"HTTP/1.1 200 Connection established\r\n\r\nSSH-2.0-OpenSSH_9.9\r\n",
-        );
-        let mut relay = std::net::TcpStream::connect(addr).unwrap();
-        let surplus = egress_connect_handshake(&mut relay, "github.com", 22).unwrap();
-        assert_eq!(
-            surplus, b"SSH-2.0-OpenSSH_9.9\r\n",
-            "the banner must survive the head read"
-        );
-        let head = seen.recv().unwrap();
-        assert_eq!(
-            head, b"CONNECT github.com:22 HTTP/1.1\r\nHost: github.com:22\r\n\r\n",
-            "the exact CONNECT head the daemon's parse_connect expects"
-        );
-    }
-
-    #[test]
-    fn egress_connect_handshake_refuses_a_non_200() {
-        let (addr, _seen) = serve_recording_relay(b"HTTP/1.1 403 Forbidden\r\n\r\n");
-        let mut relay = std::net::TcpStream::connect(addr).unwrap();
-        let err = egress_connect_handshake(&mut relay, "blocked.example", 22).unwrap_err();
-        assert!(
-            err.contains("CONNECT blocked.example:22 refused: HTTP/1.1 403 Forbidden"),
-            "the one stderr line must name the target and the status: {err:?}"
-        );
-    }
-
-    #[test]
-    fn egress_connect_handshake_is_bounded() {
-        // A peer that streams forever without a CRLFCRLF: refused at the cap.
-        let (addr, _seen) = serve_recording_relay(&[b'x'; MAX_CONNECT_REPLY_BYTES + 512]);
-        let mut relay = std::net::TcpStream::connect(addr).unwrap();
-        let err = egress_connect_handshake(&mut relay, "h", 1).unwrap_err();
-        assert!(err.contains("exceeds"), "{err:?}");
-
-        // A relay that closes without answering (its daemon upstream is
-        // unreachable): EOF before a head is a failure, not a tunnel.
-        let (addr, _seen) = serve_recording_relay(b"");
-        let mut relay = std::net::TcpStream::connect(addr).unwrap();
-        let err = egress_connect_handshake(&mut relay, "h", 1).unwrap_err();
-        assert!(err.contains("closed before a reply head"), "{err:?}");
-    }
 
     #[test]
     fn egress_connect_pump_copies_both_ways_and_half_closes() {

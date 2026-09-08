@@ -338,6 +338,11 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
 /// lockstep test there keeps the two from drifting.
 pub const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 
+// The production handshake is portable; compile its parser tests on every
+// host without pulling in the Linux-only sandbox dependencies.
+#[cfg(any(target_os = "linux", test))]
+mod egress_connect;
+
 #[cfg(target_os = "linux")]
 mod linux;
 

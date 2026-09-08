@@ -27,7 +27,9 @@ This README is the per-crate quickstart.
 - `main.rs` — the `cfg`-dispatch: `linux::run()` on Linux, an exit-1 stub
   elsewhere (the binary is sandbox-internal and never runs on a macOS
   host; the stub exists only so the workspace builds).
-- `linux.rs` — all the real logic:
+- `egress_connect.rs` — the private CONNECT handshake and bounded HTTP reply
+  reader; scripted byte-stream tests run on every host.
+- `linux.rs` — the Linux runtime:
   - `run()` — the startup pipeline, in order:
     `mount_shares_from_cmdline()` → `apply_landlock_from_env()` →
     dispatch. Any setup failure aborts with exit 64 (never run a workload

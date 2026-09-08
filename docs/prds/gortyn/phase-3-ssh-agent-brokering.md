@@ -435,6 +435,7 @@ green:
 | The concrete-name shortcut cannot bypass the matching budget | `concrete_positive_matching_is_charged_for_worst_case_backtracking` | `20260908-193045Z-31761-000000` |
 | Transient accept exhaustion preserves held clients and recovers queued/fresh peers | `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients` | `20260908-194253Z-40864-000000` (original loop red) |
 | Exhaustion actually suspends; refusal events WARN once per listener, then DEBUG | `accept_error_recovery_suspends_exhaustion_and_preserves_fatal_faults` + strengthened refusal test | `20260908-194355Z-41346-000000` (pause/log deletion, 2/2 red) |
+| CONNECT rejects non-HTTP success lines and over-limit terminated heads across read splits | `egress_connect_handshake_requires_an_http_status_line` + `egress_connect_reply_head_limit_is_independent_of_read_boundaries` | `20260908-195129Z-47109-000000` (exact original parser, 2/2 red) |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -591,6 +592,16 @@ inspection-only claim; deleting the log branch fails while the existing
 EOF/continued-acceptance assertions alone would remain green. The queue and
 active-connection budgets, no-idle-deadline posture and listener attribution
 are unchanged.
+
+*Independent door review — CONNECT replies (2026-09-08):* the
+ProxyCommand handshake now requires HTTP/1.0 or HTTP/1.1 and a three-digit
+status, and counts the terminating CRLFCRLF inside the 8192-byte head limit.
+Previously `nonsense 200 okay` was accepted, and an 8193-byte terminated head
+could evade the cap when its terminator arrived in the same read that crossed
+it. The private portable parser uses prescribed read boundaries in tests;
+a single TCP write cannot promise the single read the original surplus test
+assumed. Tunnel surplus is excluded from the head limit and preserved. The
+Linux explicit read/write pump and its real-pipe deadlock pin are unchanged.
 
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 
