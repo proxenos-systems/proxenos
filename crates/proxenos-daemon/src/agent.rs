@@ -3,6 +3,22 @@
 
 //! Local SSH-agent socket driver. Attribution comes from the sandbox's
 //! listener; the client never supplies a sandbox identity.
+//!
+//! Audit shape, and the one gap in it. A signing request produces up to two
+//! rows in order: the grant verdict (`grant.allowed` / `grant.denied`, with
+//! the ledger spend) is committed by `signing_verdict` in a detached task so
+//! that dropping this connection can never lose a consumed use; the request
+//! row (`agent.request`) is written by `record_request` only after the
+//! upstream reply, because the row reports the outcome. `serve` races the
+//! sandbox's stop token (`biased`) against `drive`, so teardown that lands
+//! between the two — while `round_trip` awaits the upstream — drops the
+//! forward: the use is spent and `grant.allowed` exists, no signature was
+//! returned, and no `agent.request` row is ever written for it. The
+//! correlating record is that connection's `agent.connection_closed` with
+//! reason `sandbox_closed`. Pinned by
+//! `cancellation_after_a_counted_spend_keeps_its_audit_without_signing`
+//! (the grant row lands, the upstream never sees the sign); the absent
+//! request row is the documented consequence, not a defect to close.
 
 use std::path::PathBuf;
 use std::sync::Arc;
