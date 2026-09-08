@@ -31,7 +31,7 @@
 //! `|1|<base64 salt>|<base64 HMAC-SHA1(salt, token)>` with a 20-byte
 //! salt; the only markers are `@cert-authority` and `@revoked`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
@@ -55,6 +55,10 @@ const GUEST_ENTRYPOINT: &str = "/usr/local/bin/proxenos-agent-entrypoint";
 /// The salt OpenSSH's `ssh-keygen -H` uses — exactly the HMAC-SHA1 output
 /// length; `extract_salt` refuses any other length, so we do too.
 const HASH_SALT_LEN: usize = 20;
+/// Bound the total pattern-state work at one sandbox birth. A pathological
+/// local trust store must not monopolize create(), nor may an unfinished
+/// revocation match disappear while an earlier trust line survives.
+const MAX_PATTERN_MATCH_WORK: usize = 1_000_000;
 /// The protocols a declared destination may carry; each contributes its
 /// effective ports to the destination's token set.
 const PROTOCOLS: [Protocol; 4] = [
@@ -84,6 +88,12 @@ pub(crate) enum Skipped {
     /// hashes its hosts derives nothing for it. Reported once per
     /// destination, only when a hashed line was present.
     GlobAgainstHashedLines { pattern: String },
+    /// A hashed revocation cannot be intersected with an infinite family.
+    /// Only exact destinations are provisioned, with exact lookup tokens.
+    GlobSuppressedByHashedRevocation { pattern: String },
+    /// No trust is provisioned if pattern matching cannot finish: a later
+    /// unprocessed line could revoke a key an earlier line trusted.
+    PatternMatchBudgetExceeded { pattern: String },
 }
 
 /// The derived lines plus the gaps, from a pure function over the source
@@ -166,62 +176,131 @@ pub(crate) fn render_ssh_config(agent_socket: bool) -> String {
     stanza
 }
 
-/// Filter `lines` (the operator's known_hosts, any number of files
-/// concatenated) to the lines that vouch for a declared destination.
+/// Filter the operator's known_hosts to declared destinations, keeping
+/// matching positive elements and every negation that constrains them.
 ///
-/// An emitted line keeps its marker, ONLY the host elements that matched
-/// (an undeclared alias sharing a line never crosses) plus every negated
-/// element (a `!` that constrains a matched glob must travel with it), and
-/// the rest of the line verbatim. Comments, blank lines and anything
-/// OpenSSH itself would reject are skipped silently; a `*.apex`
-/// destination facing a hashed line is reported, not silently empty.
+/// A hashed revocation makes wildcard destinations unprovisionable: its
+/// unknown name could revoke ANY member. Exact destinations still work,
+/// but their plain matches are rendered as exact tokens so a retained `*`
+/// cannot accidentally provision one of the suppressed wildcard members.
+/// Exhausting the bounded wildcard search empties the ENTIRE derivation;
+/// dropping just an unprocessed revocation would widen operator trust.
 pub(crate) fn derive_known_hosts<'a>(
     lines: impl IntoIterator<Item = &'a str>,
     destinations: &[AllowedDestination],
 ) -> Derivation {
-    let targets: Vec<Target> = destinations.iter().map(Target::from_destination).collect();
+    derive_known_hosts_with_budget(lines, destinations, MAX_PATTERN_MATCH_WORK)
+}
+
+fn derive_known_hosts_with_budget<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    destinations: &[AllowedDestination],
+    mut work_left: usize,
+) -> Derivation {
+    let targets: Vec<Target> = destinations
+        .iter()
+        .flat_map(Target::from_destination)
+        .collect();
+    // Inspect the whole store first: a revocation after an ordinary trust
+    // line must change the result just as one before it does.
+    let parsed: Vec<_> = lines
+        .into_iter()
+        .filter_map(|raw| {
+            let line = parse_line(raw)?;
+            let field = parse_hosts_field(line.hosts)?;
+            Some((line, field))
+        })
+        .collect();
+    let hashed_seen = parsed
+        .iter()
+        .any(|(_, field)| matches!(field, HostsField::Hashed { .. }));
+    let hashed_revocation = parsed.iter().any(|(line, field)| {
+        line.marker == Some("revoked") && matches!(field, HostsField::Hashed { .. })
+    });
+    let suppress_globs = hashed_revocation
+        && targets
+            .iter()
+            .any(|target| matches!(target, Target::Glob { .. }));
     let mut out = Derivation::default();
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut hashed_seen = false;
-    for raw in lines {
-        let Some(line) = parse_line(raw) else {
-            continue;
-        };
-        let Some(field) = parse_hosts_field(line.hosts) else {
-            continue;
-        };
-        let mut kept: Vec<&str> = Vec::new();
+    if hashed_seen {
+        let mut reported = BTreeSet::new();
+        for target in &targets {
+            if let Target::Glob { label, .. } = target
+                && reported.insert(label)
+            {
+                out.skipped.push(if suppress_globs {
+                    Skipped::GlobSuppressedByHashedRevocation {
+                        pattern: label.clone(),
+                    }
+                } else {
+                    Skipped::GlobAgainstHashedLines {
+                        pattern: label.clone(),
+                    }
+                });
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for (line, field) in parsed {
+        let mut kept: Vec<String> = Vec::new();
         match &field {
             HostsField::Hashed { salt, hash } => {
-                hashed_seen = true;
-                if targets
-                    .iter()
-                    .flat_map(|t| t.exact_tokens.iter())
-                    .any(|token| hmac_sha1(salt, token.as_bytes()) == *hash)
-                {
-                    kept.push(line.hosts);
+                if targets.iter().any(|target| match target {
+                    Target::Exact(token) => hmac_sha1(salt, token.as_bytes()) == *hash,
+                    Target::Glob { .. } => false,
+                }) {
+                    kept.push(line.hosts.to_string());
                 }
             }
             HostsField::Plain(elements) => {
-                // OpenSSH evaluates a line per lookup host: a negated
-                // element that matches THAT host makes the line a
-                // non-match for it, and only for it. So exclusion is per
-                // destination; the emitted line is the union of the
-                // positives that vouched for some non-excluded
-                // destination, plus every negation (a `!` that constrains
-                // a matched glob must travel with it).
-                let mut positives: BTreeSet<usize> = BTreeSet::new();
+                let negatives: Vec<&str> = elements
+                    .iter()
+                    .filter(|e| e.negated)
+                    .map(|e| e.pattern.as_str())
+                    .collect();
+                let mut positives = BTreeSet::new();
+                let mut exact_matches = BTreeSet::new();
                 for target in &targets {
-                    if elements
-                        .iter()
-                        .any(|e| e.negated && target.excluded_by(&e.pattern))
-                    {
-                        continue;
-                    }
-                    for (i, e) in elements.iter().enumerate() {
-                        if !e.negated && target.matches_element(&e.pattern) {
-                            positives.insert(i);
+                    match target {
+                        Target::Exact(token) => {
+                            // A lookup token names ONE port. A negation on
+                            // :22 cannot suppress this host's :2222 match.
+                            if negatives.iter().any(|p| glob_match(p, token)) {
+                                continue;
+                            }
+                            for (i, e) in elements.iter().enumerate() {
+                                if !e.negated && glob_match(&e.pattern, token) {
+                                    positives.insert(i);
+                                    exact_matches.insert(token.clone());
+                                }
+                            }
                         }
+                        Target::Glob { token, label } if !suppress_globs => {
+                            for (i, e) in elements.iter().enumerate() {
+                                if e.negated {
+                                    continue;
+                                }
+                                match patterns_intersect(
+                                    token,
+                                    &e.pattern,
+                                    &negatives,
+                                    &mut work_left,
+                                ) {
+                                    Some(true) => {
+                                        positives.insert(i);
+                                    }
+                                    Some(false) => {}
+                                    None => {
+                                        out.lines.clear();
+                                        out.skipped.push(Skipped::PatternMatchBudgetExceeded {
+                                            pattern: label.clone(),
+                                        });
+                                        return out;
+                                    }
+                                }
+                            }
+                        }
+                        Target::Glob { .. } => {}
                     }
                 }
                 if !positives.is_empty() {
@@ -229,9 +308,14 @@ pub(crate) fn derive_known_hosts<'a>(
                         elements
                             .iter()
                             .enumerate()
-                            .filter(|(i, e)| e.negated || positives.contains(i))
-                            .map(|(_, e)| e.raw),
+                            .filter(|(i, e)| {
+                                e.negated || (!suppress_globs && positives.contains(i))
+                            })
+                            .map(|(_, e)| e.raw.to_string()),
                     );
+                    if suppress_globs {
+                        kept.extend(exact_matches);
+                    }
                 }
             }
         }
@@ -251,112 +335,53 @@ pub(crate) fn derive_known_hosts<'a>(
             out.lines.push(emitted);
         }
     }
-    if hashed_seen {
-        for target in &targets {
-            if let Some(apex) = &target.glob_apex {
-                out.skipped.push(Skipped::GlobAgainstHashedLines {
-                    pattern: format!("*.{apex}"),
-                });
-            }
-        }
-    }
     out
 }
 
-/// A declared destination, pre-expanded to the lookup tokens OpenSSH
-/// would form for it.
-struct Target {
-    /// `host` / `[host]:port` for an `Exact` destination, one per
-    /// effective port across its declared protocols. Empty for a glob.
-    exact_tokens: Vec<String>,
-    /// The apex of a `*.apex` destination (already lowercase).
-    glob_apex: Option<String>,
-    /// The destination's effective ports (both kinds).
-    ports: BTreeSet<u16>,
+/// One OpenSSH lookup token, on one effective port. A glob's token keeps
+/// the wildcard, so matching intersects two pattern languages instead of
+/// testing whether their textual spellings happen to be identical.
+enum Target {
+    Exact(String),
+    Glob { token: String, label: String },
 }
 
 impl Target {
-    fn from_destination(d: &AllowedDestination) -> Self {
+    fn from_destination(d: &AllowedDestination) -> Vec<Self> {
         let ports: BTreeSet<u16> = PROTOCOLS
             .iter()
             .filter(|p| d.protocols.contains(p))
             .flat_map(|&p| d.effective_ports(p))
             .collect();
-        match &d.host_pattern {
-            DnsHostPattern::Exact(host) => Target {
-                exact_tokens: ports.iter().map(|&p| host_token(host, p)).collect(),
-                glob_apex: None,
-                ports,
-            },
-            DnsHostPattern::SubdomainGlob(apex) => Target {
-                exact_tokens: Vec::new(),
-                glob_apex: Some(apex.clone()),
-                ports,
-            },
-            // `DnsHostPattern` is `#[non_exhaustive]`: a shape this code
-            // does not know derives nothing (fail closed).
-            _ => Target {
-                exact_tokens: Vec::new(),
-                glob_apex: None,
-                ports,
-            },
-        }
-    }
-
-    /// Does a NEGATED element exclude this destination? An exact
-    /// destination is excluded by any match (OpenSSH's rule for a
-    /// concrete lookup host); a `*.apex` family is excluded only by a
-    /// wildcard form that names the family itself — a negated concrete
-    /// member (`!internal.corp.example`) constrains the family and is
-    /// carried, never a reason to drop the line.
-    fn excluded_by(&self, pattern: &str) -> bool {
-        if self
-            .exact_tokens
-            .iter()
-            .any(|token| glob_match(pattern, token))
-        {
-            return true;
-        }
-        self.glob_apex.is_some() && pattern.contains(['*', '?']) && self.matches_element(pattern)
-    }
-
-    /// Does a plain (possibly glob) host element vouch for this
-    /// destination? `pattern` is already lowercased.
-    fn matches_element(&self, pattern: &str) -> bool {
-        if self
-            .exact_tokens
-            .iter()
-            .any(|token| glob_match(pattern, token))
-        {
-            return true;
-        }
-        let Some(apex) = &self.glob_apex else {
-            return false;
+        let (name, wildcard) = match &d.host_pattern {
+            DnsHostPattern::Exact(host) => (host.clone(), false),
+            DnsHostPattern::SubdomainGlob(apex) => (format!("*.{apex}"), true),
+            // Unknown shapes provision nothing.
+            _ => return Vec::new(),
         };
-        let glob = DnsHostPattern::SubdomainGlob(apex.clone());
-        if pattern.contains(['*', '?']) {
-            // A pattern vouches for a whole subdomain family only when it
-            // IS that family (or everything): `*`, `*.apex`, or the
-            // bracket form of `*.apex` on a declared non-22 port.
-            return pattern == "*"
-                || pattern == format!("*.{apex}")
-                || self
-                    .ports
-                    .iter()
-                    .filter(|&&p| p != 22)
-                    .any(|p| pattern == format!("[*.{apex}]:{p}"));
-        }
-        // A concrete name: unwrap the bracket form and ask the same
-        // predicate the proxy uses (apex excluded).
-        match split_host_token(pattern) {
-            Some((host, port)) => self.ports.contains(&port) && glob.matches(host),
-            None => false,
-        }
+        // Network policy accepts the canonical name and ONE terminal dot.
+        // OpenSSH lowercases, but default proxied lookups retain that dot.
+        // Include both token languages so alias revocations cannot vanish.
+        let dotted = format!("{name}.");
+        ports
+            .into_iter()
+            .flat_map(|port| [host_token(&name, port), host_token(&dotted, port)])
+            .map(|token| {
+                if wildcard {
+                    Self::Glob {
+                        token,
+                        label: name.clone(),
+                    }
+                } else {
+                    Self::Exact(token)
+                }
+            })
+            .collect()
     }
 }
 
-/// OpenSSH's known_hosts lookup token (`put_host_port`): the bare host on
-/// the default port, `[host]:port` otherwise. Lowercase in, lowercase out.
+/// OpenSSH's `put_host_port`: brackets and the decimal port are literal
+/// parts of a non-default-port lookup, never glob character classes.
 fn host_token(host: &str, port: u16) -> String {
     if port == 22 {
         host.to_string()
@@ -365,15 +390,108 @@ fn host_token(host: &str, port: u16) -> String {
     }
 }
 
-/// The inverse of [`host_token`] for a concrete element: `[host]:port` →
-/// `(host, port)`, a bare name → `(name, 22)`; `None` for a malformed
-/// bracket form.
-fn split_host_token(element: &str) -> Option<(&str, u16)> {
-    if let Some(inner) = element.strip_prefix('[') {
-        let (host, port) = inner.rsplit_once("]:")?;
-        return Some((host, port.parse().ok()?));
+/// Is there a byte string matched by both positives and NO negative?
+/// Each glob is an NFA: `*` consumes at its own position or advances
+/// without consuming; `?` consumes any byte; other bytes consume themselves.
+/// Search the reachable product of their deterministic state sets.
+///
+/// The alphabet needs each literal byte plus one representative of all
+/// other bytes (`*`/`?` treat those identically), at most 256 transitions
+/// per state. Every state-vector scan/allocation is charged to the shared
+/// work budget. Even an exponential pattern combination therefore stops
+/// after bounded work and reports uncertainty rather than losing a revoke.
+fn patterns_intersect(
+    target: &str,
+    positive: &str,
+    negatives: &[&str],
+    work_left: &mut usize,
+) -> Option<bool> {
+    let patterns: Vec<&[u8]> = [target, positive]
+        .into_iter()
+        .chain(negatives.iter().copied())
+        .map(str::as_bytes)
+        .collect();
+    let width = patterns
+        .iter()
+        .try_fold(0usize, |n, p| n.checked_add(p.len().checked_add(1)?))?;
+    *work_left = work_left.checked_sub(width)?;
+    // Ordinary known_hosts stores mostly contain concrete names. Their
+    // single candidate needs no automaton search, even for a glob target.
+    if !positive.contains(['*', '?']) {
+        // The greedy matcher may retry a wildcard suffix at every byte
+        // of this candidate. Charge its worst-case product for the
+        // target and each negative before taking this shortcut.
+        let candidate_width = positive.len().checked_add(1)?;
+        let matcher_width = width.checked_sub(candidate_width)?;
+        *work_left = work_left.checked_sub(matcher_width.checked_mul(candidate_width)?)?;
+        return Some(
+            glob_match(target, positive) && !negatives.iter().any(|p| glob_match(p, positive)),
+        );
     }
-    Some((element, 22))
+    let mut alphabet = BTreeSet::new();
+    for pattern in &patterns {
+        alphabet.extend(
+            pattern
+                .iter()
+                .copied()
+                .filter(|b| !matches!(b, b'*' | b'?')),
+        );
+    }
+    if let Some(other) = (u8::MIN..=u8::MAX).find(|b| !alphabet.contains(b)) {
+        alphabet.insert(other);
+    }
+    let initial: Vec<Vec<usize>> = patterns
+        .iter()
+        .map(|pattern| pattern_step(pattern, &[0], None))
+        .collect();
+    let mut seen = BTreeSet::from([initial.clone()]);
+    let mut pending = VecDeque::from([initial]);
+    while let Some(state) = pending.pop_front() {
+        let accepts = |i: usize| state[i].last() == Some(&patterns[i].len());
+        if accepts(0) && accepts(1) && !(2..patterns.len()).any(accepts) {
+            return Some(true);
+        }
+        for &byte in &alphabet {
+            // Each step scans the pattern and its current positions; the
+            // factor also covers constructing/storing the next state.
+            *work_left = work_left.checked_sub(width.checked_mul(4)?)?;
+            let next: Vec<Vec<usize>> = patterns
+                .iter()
+                .zip(&state)
+                .map(|(pattern, positions)| pattern_step(pattern, positions, Some(byte)))
+                .collect();
+            if !next[0].is_empty() && !next[1].is_empty() && seen.insert(next.clone()) {
+                pending.push_back(next);
+            }
+        }
+    }
+    Some(false)
+}
+
+/// One byte transition followed by epsilon closure, or just the initial
+/// closure (`None`). Positions stay sorted, including the accepting end.
+fn pattern_step(pattern: &[u8], positions: &[usize], byte: Option<u8>) -> Vec<usize> {
+    let mut reached = vec![false; pattern.len() + 1];
+    for &position in positions {
+        match byte {
+            None => reached[position] = true,
+            Some(b) => match pattern.get(position) {
+                Some(b'*') => reached[position] = true,
+                Some(&p) if p == b'?' || p == b => reached[position + 1] = true,
+                _ => {}
+            },
+        }
+    }
+    for i in 0..pattern.len() {
+        if reached[i] && pattern[i] == b'*' {
+            reached[i + 1] = true;
+        }
+    }
+    reached
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, yes)| yes.then_some(i))
+        .collect()
 }
 
 struct Line<'a> {
@@ -688,10 +806,10 @@ mod tests {
                 vec![],
             ),
             (
-                "a narrower glob line does not vouch for the whole family",
+                "a narrower glob line vouches for its members of the declared family",
                 vec![format!("*.eu.corp.example {KEY}")],
                 vec![dest("*.corp.example", &[], &[Ssh])],
-                vec![],
+                vec![format!("*.eu.corp.example {KEY}")],
                 vec![],
             ),
             (
@@ -734,7 +852,7 @@ mod tests {
             ),
             (
                 "a negated family excludes the family destination",
-                vec![format!("*,!*.corp.example {KEY}")],
+                vec![format!("*,!*.corp.example,!*.corp.example. {KEY}")],
                 vec![dest("*.corp.example", &[], &[Ssh])],
                 vec![],
                 vec![],
@@ -806,6 +924,289 @@ mod tests {
             assert_eq!(got.lines, expected_lines, "{name}: lines");
             assert_eq!(got.skipped, expected_skipped, "{name}: skipped");
         }
+    }
+
+    #[test]
+    fn derive_known_hosts_negation_is_per_lookup_token() {
+        for (pattern, ports, hosts) in [
+            (
+                "github.com",
+                vec![22, 2222],
+                "!github.com,[github.com]:2222",
+            ),
+            ("github.com", vec![22, 443], "!github.com,[github.com]:443"),
+            (
+                "*.corp.example",
+                vec![22, 2222],
+                "!*.corp.example,[*.corp.example]:2222",
+            ),
+        ] {
+            for marker in ["", "@revoked "] {
+                let line = format!("{marker}{hosts} {KEY}");
+                let got =
+                    derive_known_hosts([line.as_str()], &[dest(pattern, &ports, &[Protocol::Ssh])]);
+                assert_eq!(got.lines, [line], "{pattern} {ports:?} {marker}");
+            }
+        }
+        // The effective-port union of multiple protocols has the same
+        // per-token semantics as an explicit two-port declaration.
+        let line = format!("@revoked !github.com,[github.com]:443 {KEY}");
+        let got = derive_known_hosts(
+            [line.as_str()],
+            &[dest("github.com", &[], &[Protocol::Ssh, Protocol::Https])],
+        );
+        assert_eq!(got.lines, [line]);
+    }
+
+    #[test]
+    fn derive_known_hosts_preserves_intersecting_revocations() {
+        // For each kept row, a real lookup has both the ordinary trust
+        // and the revocation. Losing the latter would turn a revoked key
+        // back into an accepted key. Negatives are part of the language,
+        // not a reason to discard every other member of the family.
+        for (hosts, port, keep) in [
+            ("*.example", 22, true),
+            ("*.eu.corp.example", 22, true),
+            ("git?.corp.example", 22, true),
+            ("git??.corp.example,!gitab.corp.example", 22, true),
+            ("*.example,!*.corp.example", 22, false),
+            ("git?.corp.example,!git*.corp.example", 22, false),
+            ("*.other.example", 22, false),
+            ("[git?.corp.example]:2222", 2222, true),
+            ("*.corp.example", 2222, false),
+            ("[*.corp.example]:2222", 22, false),
+        ] {
+            let ordinary = format!("{} {KEY}", host_token("*.corp.example", port));
+            let revoked = format!("@revoked {hosts} {KEY}");
+            let got = derive_known_hosts(
+                [ordinary.as_str(), revoked.as_str()],
+                &[dest("*.corp.example", &[port], &[Protocol::Ssh])],
+            );
+            let expected = if keep {
+                vec![ordinary, revoked]
+            } else {
+                vec![ordinary]
+            };
+            assert_eq!(got.lines, expected, "{hosts} on {port}");
+        }
+    }
+
+    #[test]
+    fn derive_known_hosts_preserves_terminal_dot_lookup_aliases() {
+        // Policy matching strips one terminal dot, while default proxied
+        // OpenSSH keeps it in its known_hosts lookup token. Both spellings
+        // must retain revocations, on every effective port.
+        for pattern in ["*.github.com", "api.github.com"] {
+            for port in [22, 2222] {
+                let ordinary = format!("* {KEY}");
+                let revoked = format!("@revoked {} {KEY}", host_token("api.github.com.", port));
+                let got = derive_known_hosts(
+                    [ordinary.as_str(), revoked.as_str()],
+                    &[dest(pattern, &[port], &[Protocol::Ssh])],
+                );
+                assert_eq!(got.lines, [ordinary, revoked], "{pattern} on {port}");
+
+                // Two terminal dots are not normalized by the policy.
+                let outside = format!("@revoked {} {KEY}", host_token("api.github.com..", port));
+                let got = derive_known_hosts(
+                    [outside.as_str()],
+                    &[dest(pattern, &[port], &[Protocol::Ssh])],
+                );
+                assert!(got.lines.is_empty(), "two dots: {pattern} on {port}");
+            }
+        }
+
+        // Independently generated by ssh-keygen -H and checked with -F
+        // for api.github.com. and [api.github.com.]:2222 respectively.
+        for (port, hashed) in [
+            (
+                22,
+                "|1|HLC1b+IMYvQv5wX6U5MySRALsyE=|5mxFG0v8+EleuxMUMLqMQkPs1gw=",
+            ),
+            (
+                2222,
+                "|1|+CnEnh/tM/tsstS5Yj38lr4Hw8I=|W2Qy8FDjbmzFncm4IicyqSPIVfU=",
+            ),
+        ] {
+            let ordinary = format!("* {KEY}");
+            let revoked = format!("@revoked {hashed} {KEY}");
+            let got = derive_known_hosts(
+                [ordinary.as_str(), revoked.as_str()],
+                &[dest("api.github.com", &[port], &[Protocol::Ssh])],
+            );
+            assert_eq!(got.lines, [ordinary, revoked], "hashed alias on {port}");
+        }
+
+        // A canonical-name exclusion does not exclude its dotted alias.
+        // Keeping the source's negatives preserves that distinction.
+        for (pattern, exclusion) in [
+            ("api.github.com", "api.github.com"),
+            ("*.github.com", "*.github.com"),
+        ] {
+            let partial = format!("*,!{exclusion} {KEY}");
+            let got =
+                derive_known_hosts([partial.as_str()], &[dest(pattern, &[], &[Protocol::Ssh])]);
+            assert_eq!(got.lines, [partial], "dotted alias remains: {pattern}");
+            let complete = format!("*,!{exclusion},!{exclusion}. {KEY}");
+            let got =
+                derive_known_hosts([complete.as_str()], &[dest(pattern, &[], &[Protocol::Ssh])]);
+            assert!(got.lines.is_empty(), "both aliases excluded: {pattern}");
+        }
+    }
+
+    #[test]
+    fn derive_known_hosts_hashed_revocation_suppresses_globs_without_widening_exact_trust() {
+        let broad = format!("* {KEY}");
+        let revoked = format!("@revoked {HASHED_API_GITHUB} {KEY}");
+        let glob = dest("*.github.com", &[], &[Protocol::Ssh]);
+        for reverse in [false, true] {
+            let sources = if reverse {
+                [revoked.as_str(), broad.as_str()]
+            } else {
+                [broad.as_str(), revoked.as_str()]
+            };
+            let got = derive_known_hosts(sources, std::slice::from_ref(&glob));
+            assert!(
+                got.lines.is_empty(),
+                "unknown revoked member must not be trusted"
+            );
+            assert!(!got.skipped.is_empty(), "suppression must be visible");
+
+            // Keeping '*' for the exact target would silently trust the
+            // suppressed wildcard members too. Emit only the exact token.
+            let exact = dest("github.com", &[22, 2222], &[Protocol::Ssh]);
+            let got = derive_known_hosts(sources, &[glob.clone(), exact]);
+            assert_eq!(
+                got.lines,
+                [format!(
+                    "[github.com.]:2222,[github.com]:2222,github.com,github.com. {KEY}"
+                )]
+            );
+
+            // A fully identified revocation still crosses for its exact
+            // destination, even when a wildcard in the same policy cannot
+            // be provisioned. The source order remains unchanged.
+            let exact = dest("api.github.com", &[], &[Protocol::Ssh]);
+            let got = derive_known_hosts(sources, &[glob.clone(), exact]);
+            let exact_trust = format!("api.github.com,api.github.com. {KEY}");
+            let expected = if reverse {
+                vec![revoked.clone(), exact_trust]
+            } else {
+                vec![exact_trust, revoked.clone()]
+            };
+            assert_eq!(got.lines, expected);
+        }
+
+        // Ordinary hashed trust is the existing enumeration limitation;
+        // it does not make independently provisioned plain trust unsafe.
+        let hashed_trust = format!("{HASHED_API_GITHUB} {KEY}");
+        let got = derive_known_hosts(
+            [broad.as_str(), hashed_trust.as_str()],
+            std::slice::from_ref(&glob),
+        );
+        assert_eq!(got.lines.as_slice(), std::slice::from_ref(&broad));
+
+        // A malformed hash is not an OpenSSH revocation and must not
+        // suppress a valid family declaration.
+        let malformed = format!("@revoked |1|invalid|invalid {KEY}");
+        let got = derive_known_hosts([broad.as_str(), malformed.as_str()], &[glob]);
+        assert_eq!(got.lines, [broad]);
+    }
+
+    #[test]
+    fn derive_known_hosts_pattern_budget_exhaustion_discards_all_trust() {
+        let exact = format!("{HASHED_GITHUB} {KEY}");
+        let broad = format!("* {KEY}");
+        let got = derive_known_hosts_with_budget(
+            [exact.as_str(), broad.as_str()],
+            &[
+                dest("github.com", &[], &[Protocol::Ssh]),
+                dest("*.corp.example", &[], &[Protocol::Ssh]),
+            ],
+            0,
+        );
+        assert!(
+            got.lines.is_empty(),
+            "even previously selected exact trust must be discarded"
+        );
+        assert!(got.skipped.iter().any(|gap| matches!(
+            gap,
+            Skipped::PatternMatchBudgetExceeded { pattern } if pattern == "*.corp.example"
+        )));
+    }
+
+    #[test]
+    fn patterns_intersect_matches_an_exhaustive_small_language() {
+        // These patterns can match strings of length at most three.
+        // Enumerate every such string over the literal alphabet plus an
+        // 'other' representative; the ordinary matcher's concrete lookup
+        // is an independent oracle for intersection AND union-negation.
+        let patterns = ["", "a", "b", "?", "a?", "?b", "???"];
+        let negatives = [vec![], vec!["a*"], vec!["?b", "b*"], vec!["a*", "b*", "x*"]];
+        let mut texts = vec![String::new()];
+        let mut layer = vec![String::new()];
+        for _ in 0..3 {
+            layer = layer
+                .iter()
+                .flat_map(|prefix| {
+                    ['a', 'b', 'x', 'y']
+                        .into_iter()
+                        .map(move |c| format!("{prefix}{c}"))
+                })
+                .collect();
+            texts.extend(layer.iter().cloned());
+        }
+        for target in patterns {
+            for positive in patterns {
+                for negative in &negatives {
+                    let expected = texts.iter().any(|text| {
+                        glob_match(target, text)
+                            && glob_match(positive, text)
+                            && !negative.iter().any(|p| glob_match(p, text))
+                    });
+                    let mut budget = MAX_PATTERN_MATCH_WORK;
+                    assert_eq!(
+                        patterns_intersect(target, positive, negative, &mut budget),
+                        Some(expected),
+                        "{target:?} {positive:?} {negative:?}"
+                    );
+                }
+            }
+        }
+        for (target, positive, negatives, expected) in [
+            ("*", "*", vec![""], true),
+            ("a*", "*b", vec!["a?b"], true),
+            ("a*", "*b", vec!["a*"], false),
+            ("a?", "?b", vec!["ab"], false),
+            ("a*", "*b", vec!["ab", "a?*b"], false),
+        ] {
+            let mut budget = MAX_PATTERN_MATCH_WORK;
+            assert_eq!(
+                patterns_intersect(target, positive, &negatives, &mut budget),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn concrete_positive_matching_is_charged_for_worst_case_backtracking() {
+        let positive = format!("{}.example", "a".repeat(8192));
+        let negative = format!("*{}b", "a".repeat(4096));
+        let mut budget = MAX_PATTERN_MATCH_WORK;
+        // The input is small enough to fit the state-vector charge, but
+        // the greedy matcher retries the long negative at each `a`.
+        assert_eq!(
+            patterns_intersect("*.example", &positive, &[&negative], &mut budget),
+            None,
+            "a concrete positive cannot bypass the shared matching budget",
+        );
+
+        let mut budget = MAX_PATTERN_MATCH_WORK;
+        assert_eq!(
+            patterns_intersect("*.example", "api.example", &["*b"], &mut budget),
+            Some(true),
+            "ordinary concrete names still use the fast path",
+        );
     }
 
     #[test]

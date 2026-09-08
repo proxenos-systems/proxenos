@@ -430,6 +430,9 @@ green:
 | Client framing, fragmentation and I/O determine the close reason after draining | `client_framing_and_io_close_reasons_follow_the_drained_bytes` | `20260908-185648Z-15776-000000` |
 | Established upstream write failure is terminal; an initial dial failure can recover | `closed_upstream_write_is_terminal_for_the_client` + `initial_upstream_dial_failure_allows_the_first_connection_to_recover` | `20260908-191314Z-21366-000000` |
 | State-directory binds WARN even read-only; the event itself, not just the count, is pinned | expanded N12 tables + `read_only_state_binds_emit_a_socket_warning_without_agent_brokering` | `20260908-191843Z-25686-000000`; WARN-only deletion `20260908-191939Z-26020-000000` |
+| Applicable host-key revocations survive port, wildcard and terminal-dot matching; opaque hashed revocations fail closed | `derive_known_hosts_table` + four revocation/lookup regressions | `20260908-192626Z-30716-000000` (5/5 red on original) |
+| Wildcard matching honors all negatives and empties all trust on budget exhaustion | exhaustive-language and budget-exhaustion regressions | `20260908-192801Z-31210-000000` |
+| The concrete-name shortcut cannot bypass the matching budget | `concrete_positive_matching_is_charged_for_worst_case_backtracking` | `20260908-193045Z-31761-000000` |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -562,6 +565,19 @@ the writable ssh-hook rule unchanged. The expanded warning tables and
 `read_only_state_binds_emit_a_socket_warning_without_agent_brokering` pin
 the warning count and the actual WARN event.
 
+*Independent door review — operator revocations (2026-09-08):* the
+derived trust store now judges exclusions per effective-port lookup token,
+keeps intersecting wildcard revocations, and includes the terminal-dot
+alias that policy admits and default proxied OpenSSH retains. The former
+aggregate-port/textual-wildcard matching could discard a revocation while
+keeping ordinary trust. For an opaque hashed revocation, the maintainer's
+Q3 decision is fail-closed: suppress wildcard provisioning and emit retained
+exact destinations only as exact tokens. A bounded matcher intersects the
+target and source-positive languages minus all source negatives; exhausting
+its shared work budget empties the entire derivation and WARNs, so a later
+unchecked revocation cannot disappear behind earlier trust. No stanza,
+protocol-label, wire-field or signature-authority change.
+
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 
 - A broken exchange on an established upstream agent connection closes the
@@ -586,6 +602,9 @@ the warning count and the actual WARN event.
   `/etc/ssh/ssh_known_hosts` at sandbox create and copies only the lines
   for the declared destinations; an empty derivation makes `ssh` inside
   the sandbox fail closed — the remedy is on the host.
+  Revocations retain their per-port, overlapping-wildcard and terminal-dot
+  lookup semantics. Hashed revocations suppress wildcard provisioning;
+  declaring exact destinations preserves matching trust and revocations.
 - Create warns on a `.ssh` bind into an agent-brokered sandbox, read-only
   included, and on every bind overlapping the daemon's state directory
   (read-only mounts also expose the control sockets that live under it).

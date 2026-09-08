@@ -630,6 +630,24 @@ impl NativeLinuxBackend {
                              host, or keep an unhashed entry for it in your known_hosts"
                         );
                     }
+                    crate::ssh_plumbing::Skipped::GlobSuppressedByHashedRevocation { pattern } => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pattern = %pattern,
+                            "known_hosts derivation: a hashed revocation may apply to an unknown \
+                             member of this family; all wildcard trust is suppressed and exact \
+                             destinations are provisioned as exact tokens; declare exact hosts"
+                        );
+                    }
+                    crate::ssh_plumbing::Skipped::PatternMatchBudgetExceeded { pattern } => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pattern = %pattern,
+                            "known_hosts derivation: wildcard matching exhausted its work budget; \
+                             the entire derived store is empty so an unchecked revocation cannot \
+                             disappear; declare exact hosts or simplify known_hosts patterns"
+                        );
+                    }
                 }
             }
             if plumbing.matched == 0 {

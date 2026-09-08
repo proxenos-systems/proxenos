@@ -106,10 +106,14 @@ injects the client side: a system ssh_config stanza
 the socket is present; and a read-only `/run/proxenos/known_hosts`. **The
 daemon reads your `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts` at
 sandbox create** and copies only the lines for the recipe's declared
-`(host, port)`s (hashed `|1|` lines are matched against the declared exact
-names; a wildcard destination derives nothing from hashed lines and the
-create log says so; an alias sharing a matched line is trimmed off it).
-Nothing about an undeclared host is copied. If nothing matches, `ssh` inside
+`(host, port)`s, including the single terminal-dot spelling accepted by
+policy. Applicable wildcard revocations and per-port negations are retained;
+unmatched positive aliases are trimmed. Hashed `|1|` lines match declared
+exact names. An opaque hashed `@revoked` line suppresses wildcard provisioning
+and logs a warning: declare exact recipe destinations to retain matching
+trust and revocations. A matching-budget warning likewise leaves the whole
+derived store empty; simplify the patterns or declare exact destinations.
+If nothing matches, `ssh` inside
 the sandbox fails with "Host key verification failed": fix it on the host —
 connect once yourself, or `ssh-keyscan` the destination into your own
 known_hosts — never by loosening `StrictHostKeyChecking`. The stanza is

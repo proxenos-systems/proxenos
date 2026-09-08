@@ -193,12 +193,17 @@ sandbox sees identities and signatures only. Per PRD decisions 2–6
   the socket is present) and `/run/proxenos/known_hosts`, DERIVED from the
   daemon user's `~/.ssh/known_hosts` + `/etc/ssh/ssh_known_hosts` filtered
   to the recipe's declared `(host, effective port)`s — plain and
-  `[host]:port` forms by exact match, hashed `|1|` lines by HMAC-SHA1 over
-  the declared exact names (a subdomain-glob destination derives nothing
-  from hashed lines, and the create log says so), `@cert-authority` /
-  `@revoked` markers and `!`-negations copied with their line, an
-  undeclared alias sharing a matched line trimmed off it. Nothing about an
-  undeclared host crosses. An empty derivation is a state: the unmodified
+  `[host]:port` forms by OpenSSH lookup matching, including the single
+  terminal-dot alias accepted by policy. Negation is per lookup token,
+  and overlapping wildcard lines retain their applicable revocations.
+  Hashed `|1|` lines match exact names by HMAC-SHA1. An opaque hashed
+  `@revoked` line suppresses all wildcard provisioning; exact destinations
+  remain provisioned as exact tokens so a retained `*` cannot restore that
+  wildcard trust. Exhausting the bounded wildcard matcher empties the whole
+  derivation rather than risking an unchecked revocation. Both gaps WARN at
+  create. `@cert-authority` / `@revoked` markers and constraining negations
+  stay with retained lines; unmatched positive aliases are trimmed.
+  An empty derivation is a state: the unmodified
   client fails closed ("Host key verification failed") and the operator's
   remedy is on the host (connect once, or `ssh-keyscan` into their own
   store) — never `StrictHostKeyChecking no`, never a sandbox-side
@@ -210,7 +215,9 @@ sandbox sees identities and signatures only. Per PRD decisions 2–6
   not even overridable from inside a container sandbox: OpenSSH resolves
   `~/.ssh/config` from the passwd entry of uid 0, `/root`, which sits on
   the landlock-read-only rootfs, not under the writable `HOME=/harness`.)
-  Pinned by `derive_known_hosts_table` (real `ssh-keygen -H` vectors) and
+  Pinned by `derive_known_hosts_table` and the revocation, lookup-token,
+  terminal-dot and matching-budget regressions (real `ssh-keygen -H`
+  vectors), and
   `plan_plumbing_injection_table` (`DnsAllowList` → both files, every
   other mode → none; `IdentityAgent` iff the agent socket).
 - **Audit.** `agent.request` (one row per judged request: parsed context,
