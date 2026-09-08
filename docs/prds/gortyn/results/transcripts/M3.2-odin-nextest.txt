@@ -24,46 +24,46 @@ warning: `p9` (lib) generated 1 warning
    Compiling proxenos-mesh v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-mesh)
    Compiling proxenos-routing v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-routing)
    Compiling proxenos-credentials v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-credentials)
-   Compiling proxenos-backends v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-backends)
    Compiling proxenos-sandbox v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-sandbox)
+   Compiling proxenos-backends v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-backends)
    Compiling proxenos-endpoint v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-endpoint)
    Compiling proxenos-recipes v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-recipes)
    Compiling proxenos-kernel v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-kernel)
    Compiling proxenos-daemon v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.2/crates/proxenos-daemon)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.67s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.76s
 ────────────
- Nextest run ID ff6c0e03-c301-4628-9a94-418acd433dab with nextest profile: default
+ Nextest run ID 03c2653a-6c7f-4bb6-bf30-82980fcbda7e with nextest profile: default
     Starting 2 tests across 2 binaries (200 tests skipped)
        START [         ] (1/2) proxenos-daemon::integration ssh_e2e::g1::g1_container_clone_push_refusal_and_revocation
 
 running 1 test
-2026-09-08T23:16:27.862998Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
-2026-09-08T23:16:27.863034Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
-2026-09-08T23:16:27.940044Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+2026-09-08T23:44:52.084190Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-08T23:44:52.084231Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-09-08T23:44:52.176462Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
 proxenos-agent-entrypoint: landlock: skipping absent device /dev/tty: failed to open "/dev/tty": No such device or address (os error 6)
 proxenos-agent-entrypoint: peer closed or recv error: read length: failed to fill whole buffer
-2026-09-08T23:16:28.423711Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-820bdf76-8fc7-4b52-a798-b5fb3c08cc2c.scope/cgroup.freeze" })))) id="820bdf76-8fc7-4b52-a798-b5fb3c08cc2c"
-evidence: /tmp/tmp.l4jyP8iaMz/g1.json
+2026-09-08T23:44:52.676880Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-9ca6ddfb-ece9-4909-9ff3-a7eb8f2744ca.scope/cgroup.freeze" })))) id="9ca6ddfb-ece9-4909-9ff3-a7eb8f2744ca"
+evidence: /tmp/tmp.5XK7BIw1xG/g1.json
 test ssh_e2e::g1::g1_container_clone_push_refusal_and_revocation ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 7.08s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 7.11s
 
-        PASS [   7.083s] (1/2) proxenos-daemon::integration ssh_e2e::g1::g1_container_clone_push_refusal_and_revocation
+        PASS [   7.109s] (1/2) proxenos-daemon::integration ssh_e2e::g1::g1_container_clone_push_refusal_and_revocation
        START [         ] (2/2) proxenos-daemon::integration ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream
 
 running 1 test
-2026-09-08T23:16:34.967310Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
-2026-09-08T23:16:34.967348Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
-2026-09-08T23:16:35.024471Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+2026-09-08T23:44:59.235201Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-08T23:44:59.235247Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-09-08T23:44:59.275969Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
 proxenos-agent-entrypoint: landlock: skipping absent device /dev/tty: failed to open "/dev/tty": No such device or address (os error 6)
 proxenos-agent-entrypoint: peer closed or recv error: read length: failed to fill whole buffer
-2026-09-08T23:16:35.060937Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-a84adf57-0fdc-42ef-b01a-f3583b419a81.scope/cgroup.freeze" })))) id="a84adf57-0fdc-42ef-b01a-f3583b419a81"
-evidence: G3 brokered p95 913 µs / direct p95 306 µs / delta 607 µs (N = 30, posture off)
-evidence: /tmp/tmp.l4jyP8iaMz/g3.json
+2026-09-08T23:44:59.311471Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-4706caf3-9271-4c2c-9a0d-e926dab4b34d.scope/cgroup.freeze" })))) id="4706caf3-9271-4c2c-9a0d-e926dab4b34d"
+evidence: G3 brokered p95 731 µs / direct p95 345 µs / delta 387 µs (N = 30, posture off)
+evidence: /tmp/tmp.5XK7BIw1xG/g3.json
 test ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 6.64s
 
-        PASS [   6.638s] (2/2) proxenos-daemon::integration ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream
+        PASS [   6.646s] (2/2) proxenos-daemon::integration ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream
 ────────────
-     Summary [  13.722s] 2 tests run: 2 passed, 200 skipped
+     Summary [  13.755s] 2 tests run: 2 passed, 200 skipped
