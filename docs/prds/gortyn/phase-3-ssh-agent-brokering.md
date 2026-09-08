@@ -426,6 +426,9 @@ green:
 | A raw create cannot claim a recipe hash | `agent_create_requires_its_capability_and_cannot_assert_recipe_provenance` | `20260907-093048Z-67450-000000` |
 | Teardown keeps a judged refusal's audit | `teardown_preserves_the_audit_of_an_already_judged_protocol_refusal` | `20260907-094223Z-75857-000000` |
 | Userauth binding metadata is distinct from the presence permission | `userauth_audit_reports_observed_binding_capability` | `20260907-095328Z-77614-000000` |
+| A broken upstream reply closes the client before any pipelined request or reconnect | `upstream_framing_fault_closes_before_a_pipelined_request_or_reconnect` | `20260908-185323Z-14972-000000` |
+| Client framing, fragmentation and I/O determine the close reason after draining | `client_framing_and_io_close_reasons_follow_the_drained_bytes` | `20260908-185648Z-15776-000000` |
+| Established upstream write failure is terminal; an initial dial failure can recover | `closed_upstream_write_is_terminal_for_the_client` + `initial_upstream_dial_failure_allows_the_first_connection_to_recover` | `20260908-191314Z-21366-000000` |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -549,6 +552,12 @@ re-reviews only what it adds"): the external door review follows at S9b,
 briefed at the worktree's `.claude/codex-brief-308.md`.
 
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
+
+- A broken exchange on an established upstream agent connection closes the
+  sandbox client after recording the refusal and sending FAILURE. The
+  independent door review found that a truncated reply previously allowed
+  a pipelined request to reconnect upstream; the P3-11 lifetime contract
+  above is now enforced. Initial dial unavailability remains recoverable.
 
 - `Ssh`, `Tcp` and `Http` (`allow_http`) destinations are reachable through
   the egress proxy under the recipe's declared protocol; the audit and

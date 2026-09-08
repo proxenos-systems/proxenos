@@ -193,6 +193,7 @@ impl AgentBroker {
                 }
                 let mut grant_id = None;
                 let mut advisory_denial = None;
+                let mut close_after_reply = None;
                 let (reply, record) = match step {
                     Step::Reply { frame, record } => (frame, record),
                     Step::Identities(pending) => {
@@ -207,9 +208,16 @@ impl AgentBroker {
                                     },
                                 )
                             }
-                            Err(UpstreamError::Unavailable) => pending.unavailable(),
-                            Err(UpstreamError::Framing) => {
-                                pending.failed(UpstreamFailure::ReplyNotFramed)
+                            Err(error) => {
+                                close_after_reply = error.close_reason();
+                                match error {
+                                    UpstreamError::Unavailable | UpstreamError::Io => {
+                                        pending.unavailable()
+                                    }
+                                    UpstreamError::Framing => {
+                                        pending.failed(UpstreamFailure::ReplyNotFramed)
+                                    }
+                                }
                             }
                         }
                     }
@@ -235,9 +243,16 @@ impl AgentBroker {
                                     .await
                                 {
                                     Ok(frame) => forward.relay(&frame),
-                                    Err(UpstreamError::Unavailable) => forward.unavailable(),
-                                    Err(UpstreamError::Framing) => {
-                                        forward.failed(UpstreamFailure::ReplyNotFramed)
+                                    Err(error) => {
+                                        close_after_reply = error.close_reason();
+                                        match error {
+                                            UpstreamError::Unavailable | UpstreamError::Io => {
+                                                forward.unavailable()
+                                            }
+                                            UpstreamError::Framing => {
+                                                forward.failed(UpstreamFailure::ReplyNotFramed)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -270,6 +285,9 @@ impl AgentBroker {
                 self.record_request(sandbox, row, started).await;
                 if socket.write_all(&reply).await.is_err() {
                     return "io";
+                }
+                if let Some(reason) = close_after_reply {
+                    return reason;
                 }
             }
             match socket.read(&mut buffer[..]).await {
@@ -336,20 +354,14 @@ impl AgentBroker {
             );
         }
         let agent = stream.as_mut().expect("connected above");
-        let result = async {
-            agent
-                .write_all(request)
-                .await
-                .map_err(|_| UpstreamError::Unavailable)?;
-            read_frame(agent).await
-        }
-        .await;
-        if result.is_err() {
-            // A failed/partial exchange cannot share its reply stream with
-            // the next request. Never retry a signature whose write succeeded.
-            *stream = None;
-        }
-        result
+        // Once connected, any broken exchange is terminal for this client.
+        // Resetting the stream would silently reopen it for a pipelined
+        // request after a possibly successful signature write.
+        agent
+            .write_all(request)
+            .await
+            .map_err(|_| UpstreamError::Io)?;
+        read_frame(agent).await
     }
 }
 
@@ -398,7 +410,26 @@ impl AgentConnectionSink for AgentBroker {
 #[derive(Debug)]
 enum UpstreamError {
     Unavailable,
+    Io,
     Framing,
+}
+
+impl UpstreamError {
+    fn close_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Unavailable => None,
+            Self::Io => Some("io"),
+            Self::Framing => Some("framing"),
+        }
+    }
+
+    fn from_read(error: std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            Self::Framing
+        } else {
+            Self::Io
+        }
+    }
 }
 
 async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Frame, UpstreamError> {
@@ -406,7 +437,7 @@ async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Frame, Upstr
     stream
         .read_exact(&mut header)
         .await
-        .map_err(|_| UpstreamError::Framing)?;
+        .map_err(UpstreamError::from_read)?;
     let mut decoder = FrameDecoder::new();
     decoder.push(&header).map_err(|_| UpstreamError::Framing)?;
     // Validate the announced length BEFORE allocating its body.
@@ -414,7 +445,7 @@ async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Frame, Upstr
     stream
         .read_exact(&mut body)
         .await
-        .map_err(|_| UpstreamError::Framing)?;
+        .map_err(UpstreamError::from_read)?;
     decoder.push(&body).map_err(|_| UpstreamError::Framing)?;
     decoder
         .next_frame()

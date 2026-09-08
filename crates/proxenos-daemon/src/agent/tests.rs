@@ -930,3 +930,362 @@ async fn teardown_preserves_the_audit_of_an_already_judged_protocol_refusal() {
     assert_eq!(rows[0].reason, "forbidden_type");
     assert!(rig.seen.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn upstream_framing_fault_closes_before_a_pipelined_request_or_reconnect() {
+    for signing in [false, true] {
+        for broken in [
+            vec![],
+            vec![0, 0],
+            vec![0, 0, 0, 0],
+            vec![0, 4, 0, 1],
+            vec![0, 0, 0, 5, if signing { 14 } else { 12 }, 0],
+        ] {
+            let mut rig = Rig::new(EnforcePosture::Off, false).await;
+            let path = rig._dir.path().join("broken.sock");
+            let listener = UnixListener::bind(&path).unwrap();
+            Arc::get_mut(&mut rig.broker).unwrap().upstream = Some(path);
+            let accepts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let accepted = accepts.clone();
+            let fault = broken.clone();
+            let upstream = tokio::spawn(async move {
+                loop {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let index = accepted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    read_frame(&mut socket).await.unwrap();
+                    if index == 0 {
+                        socket.write_all(&fault).await.unwrap();
+                    } else {
+                        // A reconnect is deliberately usable: the old driver
+                        // otherwise could hide its retry behind a second error.
+                        let reply = if signing {
+                            encode_frame(14, &[]).unwrap()
+                        } else {
+                            encode_identities_answer(&[]).unwrap()
+                        };
+                        socket.write_all(&reply).await.unwrap();
+                    }
+                }
+            });
+            let (mut client, stop, task) = rig.connect();
+            let request = if signing {
+                sign_request(&rig.key, &sshsig("git"))
+            } else {
+                vec![0, 0, 0, 1, 11]
+            };
+            // Both frames are queued before the broken response. The second
+            // must never enter the drain loop after the terminal failure.
+            client.write_all(&request.repeat(2)).await.unwrap();
+            assert_eq!(read_frame(&mut client).await.unwrap().kind(), 5);
+            let eof =
+                tokio::time::timeout(std::time::Duration::from_secs(3), client.read(&mut [0; 1]))
+                    .await
+                    .expect("a failed upstream exchange must close the client")
+                    .unwrap();
+            // Stop the probe even when the old behavior supplies another reply.
+            stop.cancel();
+            task.await.unwrap();
+            upstream.abort();
+            assert_eq!(eof, 0, "signing={signing}, broken={broken:?}");
+            assert_eq!(accepts.load(std::sync::atomic::Ordering::SeqCst), 1);
+            let rows = rig.rows().await;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].reason, "upstream_failed");
+            assert_eq!(rows[0].detail, "reply_not_framed");
+            let closed = rig
+                .broker
+                .audit
+                .query(AuditQuery {
+                    event_kind: Some("agent.connection_closed".into()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert_eq!(closed.len(), 1);
+            let closed =
+                AgentConnectionClosedPayload::decode(closed[0].payload.as_slice()).unwrap();
+            assert_eq!(closed.reason, "framing");
+            assert_eq!(closed.requests, 1);
+            assert_eq!(closed.connection_id, rows[0].connection_id);
+        }
+    }
+}
+
+/// A client with deterministic read boundaries and an optional terminal I/O
+/// fault. Socket writes cannot prescribe how the daemon's reads split frames.
+struct ScriptedClient {
+    input: std::io::Cursor<Vec<u8>>,
+    chunk: usize,
+    fail_at_end: bool,
+    output: Arc<Mutex<Vec<u8>>>,
+}
+
+impl AsyncRead for ScriptedClient {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let position = self.input.position() as usize;
+        if self.fail_at_end && position == self.input.get_ref().len() {
+            return std::task::Poll::Ready(Err(std::io::ErrorKind::ConnectionReset.into()));
+        }
+        let n = self
+            .chunk
+            .min(buf.remaining())
+            .min(self.input.get_ref().len() - position);
+        buf.put_slice(&self.input.get_ref()[position..position + n]);
+        self.input.set_position((position + n) as u64);
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for ScriptedClient {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        bytes: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.output.lock().unwrap().extend_from_slice(bytes);
+        std::task::Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.poll_flush(cx)
+    }
+}
+
+#[tokio::test]
+async fn client_framing_and_io_close_reasons_follow_the_drained_bytes() {
+    let frame = vec![0, 0, 0, 1, 200];
+    let mut tail = frame.repeat(2);
+    tail.extend_from_slice(&[0, 0]);
+    for (name, bytes, chunk, fail, expected, count) in [
+        ("empty", vec![], 8192, false, "eof", 0),
+        ("complete", frame.clone(), 8192, false, "eof", 1),
+        ("partial header", vec![0, 0], 8192, false, "framing", 0),
+        ("zero header", vec![0; 4], 8192, false, "framing", 0),
+        ("over ceiling", vec![0, 4, 0, 1], 8192, false, "framing", 0),
+        (
+            "partial body",
+            vec![0, 0, 0, 2, 200],
+            8192,
+            false,
+            "framing",
+            0,
+        ),
+        ("partial after pipeline", tail, 8192, false, "framing", 2),
+        ("split every byte", frame.repeat(2), 1, false, "eof", 2),
+        (
+            "at ceiling",
+            encode_frame(200, &vec![0; proxenos_ssh_agent_broker::MAX_FRAME_LEN - 1]).unwrap(),
+            8192,
+            false,
+            "eof",
+            1,
+        ),
+        ("read I/O", frame, 8192, true, "io", 1),
+    ] {
+        let rig = Rig::new(EnforcePosture::Off, false).await;
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let socket = ScriptedClient {
+            input: std::io::Cursor::new(bytes),
+            chunk,
+            fail_at_end: fail,
+            output: output.clone(),
+        };
+        rig.broker
+            .serve(rig.scope, socket, CancellationToken::new())
+            .await;
+        assert_eq!(
+            *output.lock().unwrap(),
+            [0, 0, 0, 1, 5].repeat(count),
+            "{name}"
+        );
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), count, "{name}");
+        assert!(
+            rows.iter()
+                .all(|r| r.message_type == 200 && r.reason == "unknown_type")
+        );
+        let closed = rig
+            .broker
+            .audit
+            .query(AuditQuery {
+                event_kind: Some("agent.connection_closed".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(closed.len(), 1);
+        let closed = AgentConnectionClosedPayload::decode(closed[0].payload.as_slice()).unwrap();
+        assert_eq!(closed.reason, expected, "{name}");
+        assert_eq!(closed.requests, count as u64, "{name}");
+        assert_eq!(closed.sandbox_id, rig.scope.sandbox.0.to_string());
+        assert!(rig.seen.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn closed_upstream_write_is_terminal_for_the_client() {
+    for signing in [false, true] {
+        let mut rig = Rig::new(EnforcePosture::Off, false).await;
+        let path = rig._dir.path().join("closed-after-reply.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        Arc::get_mut(&mut rig.broker).unwrap().upstream = Some(path);
+        let accepts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let accepted = accepts.clone();
+        let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+        let upstream = tokio::spawn(async move {
+            let mut closed_tx = Some(closed_tx);
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                accepted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                read_frame(&mut socket).await.unwrap();
+                let reply = if signing {
+                    encode_frame(14, &[]).unwrap()
+                } else {
+                    encode_identities_answer(&[]).unwrap()
+                };
+                socket.write_all(&reply).await.unwrap();
+                // Consume the request and send a complete reply before closing.
+                // Dropping an unread request can instead look like ordinary EOF
+                // on macOS, which would exercise framing rather than write I/O.
+                drop(socket);
+                if let Some(closed_tx) = closed_tx.take() {
+                    closed_tx.send(()).unwrap();
+                }
+            }
+        });
+        let (mut client, stop, task) = rig.connect();
+        let request = if signing {
+            sign_request(&rig.key, &sshsig("git"))
+        } else {
+            vec![0, 0, 0, 1, 11]
+        };
+        assert_eq!(
+            exchange(&mut client, &request).await.kind(),
+            if signing { 14 } else { 12 }
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(3), closed_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        // Request two must write to the now-closed established upstream.
+        // Request three is already queued, and must never be judged or retried.
+        client.write_all(&request.repeat(2)).await.unwrap();
+        let failure =
+            tokio::time::timeout(std::time::Duration::from_secs(3), read_frame(&mut client))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(failure.kind(), 5);
+        let eof = tokio::time::timeout(std::time::Duration::from_secs(3), client.read(&mut [0; 1]))
+            .await
+            .unwrap()
+            .unwrap();
+        stop.cancel();
+        task.await.unwrap();
+        upstream.abort();
+        assert_eq!(eof, 0, "signing={signing}");
+        assert_eq!(accepts.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].outcome, "served");
+        assert_eq!(rows[1].outcome, "refused");
+        assert_eq!(rows[1].reason, "upstream_unavailable");
+        assert_eq!(rows[1].detail, "");
+        assert_eq!(rows[0].connection_id, rows[1].connection_id);
+        let closed = rig
+            .broker
+            .audit
+            .query(AuditQuery {
+                event_kind: Some("agent.connection_closed".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(closed.len(), 1);
+        let closed = AgentConnectionClosedPayload::decode(closed[0].payload.as_slice()).unwrap();
+        assert_eq!(closed.reason, "io");
+        assert_eq!(closed.requests, 2);
+        assert_eq!(closed.connection_id, rows[0].connection_id);
+    }
+}
+
+#[tokio::test]
+async fn initial_upstream_dial_failure_allows_the_first_connection_to_recover() {
+    for signing in [false, true] {
+        let mut rig = Rig::new(EnforcePosture::Off, false).await;
+        let path = rig._dir.path().join("initially-unavailable.sock");
+        Arc::get_mut(&mut rig.broker).unwrap().upstream = Some(path.clone());
+        let (mut client, _stop, task) = rig.connect();
+        let request = if signing {
+            sign_request(&rig.key, &sshsig("git"))
+        } else {
+            vec![0, 0, 0, 1, 11]
+        };
+        assert_eq!(exchange(&mut client, &request).await.kind(), 5);
+        let listener = UnixListener::bind(path).unwrap();
+        let accepts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let accepted = accepts.clone();
+        let upstream = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                accepted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                while read_frame(&mut socket).await.is_ok() {
+                    let reply = if signing {
+                        encode_frame(14, &[]).unwrap()
+                    } else {
+                        encode_identities_answer(&[]).unwrap()
+                    };
+                    if socket.write_all(&reply).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        for _ in 0..2 {
+            assert_eq!(
+                exchange(&mut client, &request).await.kind(),
+                if signing { 14 } else { 12 }
+            );
+        }
+        drop(client);
+        task.await.unwrap();
+        upstream.abort();
+        assert_eq!(accepts.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].reason, "upstream_unavailable");
+        assert!(rows[1..].iter().all(|row| row.outcome == "served"));
+        assert!(
+            rows.iter()
+                .all(|row| row.connection_id == rows[0].connection_id)
+        );
+        let closed = rig
+            .broker
+            .audit
+            .query(AuditQuery {
+                event_kind: Some("agent.connection_closed".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(closed.len(), 1);
+        let closed = AgentConnectionClosedPayload::decode(closed[0].payload.as_slice()).unwrap();
+        assert_eq!(closed.reason, "eof");
+        assert_eq!(closed.requests, 3);
+        assert_eq!(closed.connection_id, rows[0].connection_id);
+    }
+}
