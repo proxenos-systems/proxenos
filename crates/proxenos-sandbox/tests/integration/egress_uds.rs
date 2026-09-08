@@ -558,16 +558,21 @@ async fn ssh_destination_is_admitted_and_audited_as_ssh() {
 /// A bare `Https` destination has effective ports `{443}`: a CONNECT to
 /// `:22` is refused `destination_not_in_policy` before any upstream dial
 /// (so nothing need listen on 22), and the refused rows are labeled by the
-/// scheme-default macro — `ssh` for 22, `tcp` for a port with no scheme
-/// default — never by a declaration the policy does not carry.
+/// refusal macro — `ssh` for 22, `https` for 443, `tcp` otherwise. The
+/// Http scheme default used by admission does not label a refused :80.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bare_https_refuses_port_22_and_labels_refusals_by_the_scheme_default() {
     let h = build_harness().await;
     let (sandbox_id, user, _accept) =
         arm_sandbox_with_policy(&h, policy_for(&[], &[Protocol::Https])).await;
 
-    for port in [22u16, 9418] {
-        let (_client, status) = connect_and_request(&h.socket_path, "localhost", port).await;
+    for (host, port) in [
+        ("localhost", 22u16),
+        ("localhost", 80),
+        ("not-allowed.example", 443),
+        ("localhost", 9418),
+    ] {
+        let (_client, status) = connect_and_request(&h.socket_path, host, port).await;
         assert!(
             status.contains("403"),
             "expected 403 Forbidden on :{port} under a bare Https destination, got: {status:?}"
@@ -586,7 +591,7 @@ async fn bare_https_refuses_port_22_and_labels_refusals_by_the_scheme_default() 
             .is_empty()
     );
 
-    let rows = wait_for_settled_network_rows(&h.sandbox_store, user, 2).await;
+    let rows = wait_for_settled_network_rows(&h.sandbox_store, user, 4).await;
     let label_for = |port: u16| {
         rows.iter()
             .find(|r| r.destination_port == port)
@@ -594,7 +599,9 @@ async fn bare_https_refuses_port_22_and_labels_refusals_by_the_scheme_default() 
             .protocol
             .clone()
     };
-    assert_eq!(label_for(22), "ssh", "the scheme-default macro labels :22");
+    assert_eq!(label_for(22), "ssh", "the refusal macro labels :22");
+    assert_eq!(label_for(80), "tcp", "a refused :80 is generic TCP");
+    assert_eq!(label_for(443), "https", "the refusal macro labels :443");
     assert_eq!(
         label_for(9418),
         "tcp",
@@ -615,6 +622,8 @@ async fn bare_https_refuses_port_22_and_labels_refusals_by_the_scheme_default() 
         })
         .collect();
     assert!(attempt_labels.contains(&(22, "ssh".to_string())));
+    assert!(attempt_labels.contains(&(80, "tcp".to_string())));
+    assert!(attempt_labels.contains(&(443, "https".to_string())));
     assert!(attempt_labels.contains(&(9418, "tcp".to_string())));
 }
 

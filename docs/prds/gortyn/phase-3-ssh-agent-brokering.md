@@ -436,6 +436,7 @@ green:
 | Transient accept exhaustion preserves held clients and recovers queued/fresh peers | `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients` | `20260908-194253Z-40864-000000` (original loop red) |
 | Exhaustion actually suspends; refusal events WARN once per listener, then DEBUG | `accept_error_recovery_suspends_exhaustion_and_preserves_fatal_faults` + strengthened refusal test | `20260908-194355Z-41346-000000` (pause/log deletion, 2/2 red) |
 | CONNECT rejects non-HTTP success lines and over-limit terminated heads across read splits | `egress_connect_handshake_requires_an_http_status_line` + `egress_connect_reply_head_limit_is_independent_of_read_boundaries` | `20260908-195129Z-47109-000000` (exact original parser, 2/2 red) |
+| Refused port 80 is tcp; canonical protocol order is pinned beyond Https-first | expanded refusal integration test + `admitting_protocol_table` | `20260908-195724Z-51967-000000` (original label and Ssh/Http swap, 2/2 red) |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -602,6 +603,17 @@ it. The private portable parser uses prescribed read boundaries in tests;
 a single TCP write cannot promise the single read the original surplus test
 assumed. Tunnel surplus is excluded from the head limit and preserved. The
 Linux explicit read/write pump and its real-pipe deadlock pin are unchanged.
+
+*Independent door review — refusal labels and admission-order pin
+(2026-09-08):* refused-target labels now apply exactly the settled macro
+(22 → ssh, 443 → https, otherwise tcp). Reusing admission's scheme-affinity
+helper had incorrectly labeled a refused port 80 as http. The proxy's actual
+audit and mirror rows are checked for all three labels, including port 80;
+allowed labels still come from the admitting declaration. The admission table
+now distinguishes Ssh/Http/Tcp canonical ordering, port-affine Http and its
+allow_http fallback, including overlapping destinations. Swapping Ssh and Http
+survived all 39 original capability tests in the isolated review probe; it
+fails the expanded table. Production admission order is unchanged.
 
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 

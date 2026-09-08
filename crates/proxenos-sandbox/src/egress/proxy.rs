@@ -144,7 +144,11 @@ pub(super) async fn serve<S>(
     // because that row is emitted before the decision.
     let admitting = reg.policy.admitting_protocol(&target.host, target.port);
     let protocol = admitting
-        .unwrap_or_else(|| Protocol::by_scheme_default(target.port).unwrap_or(Protocol::Tcp))
+        .unwrap_or(match target.port {
+            22 => Protocol::Ssh,
+            443 => Protocol::Https,
+            _ => Protocol::Tcp,
+        })
         .as_str();
 
     // 4. The connection has a recognizable target: record the attempt.
