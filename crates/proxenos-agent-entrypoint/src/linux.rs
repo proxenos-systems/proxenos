@@ -12,6 +12,17 @@
 //!    Used by the OCI spec's one-shot path that the native-Linux
 //!    backend wires up in 4.4.
 //!
+//! Plus the pre-prelude helper modes, dispatched before any PID-1 setup
+//! because they run as ordinary children inside an already-set-up
+//! sandbox: the two data-plane self-tests (`--egress-selftest`,
+//! `--inference-selftest`, v1.0/phase-12) and
+//! `--egress-connect <host> <port>` (gortyn/3.2, ADR 0037) — the
+//! `ProxyCommand` the injected ssh_config stanza names, a stdio↔CONNECT
+//! pump to the in-guest egress relay. Its exit contract is
+//! `proxenos-ssh`'s: `255` plus ONE `proxenos-agent-entrypoint:` stderr
+//! line for any failure before the tunnel exists (the other modes use
+//! 64 / 2 / 1 / 127 as documented at each site).
+//!
 //! Two identity sources — the container path and the kernel-cmdline
 //! VM path (shared by both VM backends):
 //!
@@ -73,6 +84,14 @@ pub fn run() {
     match std::env::args().nth(1).as_deref() {
         Some("--egress-selftest") => run_egress_selftest(),
         Some("--inference-selftest") => run_inference_selftest(),
+        // gortyn/3.2: ssh's ProxyCommand. Dispatched here, not in the
+        // `<cmd>` arm below, so it neither re-runs the mount/landlock
+        // prelude from the inherited PROXENOS_LANDLOCK_* env nor gets
+        // exec'd as a command named "--egress-connect".
+        Some("--egress-connect") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            run_egress_connect(&args)
+        }
         _ => {}
     }
     // Realize the per-sandbox virtio-fs / tmpfs mounts the AVF backend
@@ -696,6 +715,164 @@ fn probe_dataplane<S: Read + Write>(
             "expected HTTP status {expect_code}, got status line {status_line:?}"
         ))
     }
+}
+
+// ---------------------------------------------------------------------------
+// `--egress-connect <host> <port>` — ssh's ProxyCommand (gortyn/3.2)
+// ---------------------------------------------------------------------------
+
+/// `ssh` reads any non-zero ProxyCommand exit as "the proxy failed" and
+/// reports it as `proxy command exited with status N`; 255 is the value
+/// `proxenos-ssh` chose (`dial::EXIT_FAILURE`), so the two ProxyCommand
+/// doors read alike in ssh's own error line.
+const EGRESS_CONNECT_EXIT_FAILURE: i32 = 255;
+
+/// A CONNECT reply head longer than this without a terminating CRLFCRLF is
+/// a misbehaving peer, not a proxy reply (`probe_dataplane`'s bound).
+const MAX_CONNECT_REPLY_BYTES: usize = 8 * 1024;
+
+/// `--egress-connect <host> <port>` (ADR 0037 clause 4): the `ProxyCommand`
+/// OpenSSH runs inside a `DnsAllowList` sandbox, named by the per-sandbox
+/// `/run/proxenos/ssh_config` stanza. Dials the in-guest egress relay
+/// ([`crate::EGRESS_RELAY_ADDR`]), sends `CONNECT host:port`, and on `200`
+/// pumps stdio↔socket until either side closes. The daemon's proxy admits
+/// or refuses the destination under the recipe's declared protocol exactly
+/// as for HTTPS — this helper adds no authority and no policy; the
+/// sandbox's landlock and seccomp filters are already in force (it is a
+/// grandchild of the harness). Exit 0 once the tunnel was established,
+/// whichever side ends it. Any failure BEFORE the tunnel — the relay
+/// unreachable (a one-shot sandbox runs no relay), a non-200 reply such as
+/// the proxy's `403 Forbidden`, a malformed or over-long head — is ONE
+/// stderr line prefixed `proxenos-agent-entrypoint:` and exit 255; ssh
+/// inherits that stderr, so the line is what the operator reads
+/// (future/0096).
+fn run_egress_connect(args: &[String]) -> ! {
+    let outcome = match args {
+        [host, port] => egress_connect_main(host, port),
+        _ => Err("usage: proxenos-agent-entrypoint --egress-connect <host> <port>".to_string()),
+    };
+    match outcome {
+        Ok(()) => std::process::exit(0),
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: {e}");
+            std::process::exit(EGRESS_CONNECT_EXIT_FAILURE);
+        }
+    }
+}
+
+fn egress_connect_main(host: &str, port: &str) -> Result<(), String> {
+    let port: u16 = port
+        .parse()
+        .map_err(|_| format!("--egress-connect: bad port {port:?}"))?;
+    let mut relay = std::net::TcpStream::connect(crate::EGRESS_RELAY_ADDR).map_err(|e| {
+        format!(
+            "--egress-connect: connect egress relay {}: {e}",
+            crate::EGRESS_RELAY_ADDR
+        )
+    })?;
+    let surplus = egress_connect_handshake(&mut relay, host, port)?;
+    // SAFETY: fds 0 and 1 are the stdio pipes ssh handed this process. Each
+    // is wrapped exactly once, here, and `io::stdin`/`io::stdout` are never
+    // used afterwards, so no other owner closes them. Raw `File`s are
+    // unbuffered on purpose: `io::stdout()` is a LineWriter, which would
+    // hold binary SSH packets back until a newline and deadlock the key
+    // exchange.
+    let stdin = unsafe { std::fs::File::from_raw_fd(0) };
+    let stdout = unsafe { std::fs::File::from_raw_fd(1) };
+    egress_connect_pump(relay, &surplus, stdin, stdout);
+    Ok(())
+}
+
+/// Send `CONNECT host:port` to `relay` and read the proxy's reply head.
+/// `Ok(surplus)` on `200` — the bytes that arrived AFTER the head's
+/// terminating CRLFCRLF: the destination may speak first (an sshd banner)
+/// and its bytes can share a segment with the head, so the pump must
+/// deliver them to stdout before anything else. Any other status, EOF
+/// before the terminator, or an over-long head is an `Err` naming what was
+/// seen. Generic over the stream so the tests drive it over loopback TCP.
+fn egress_connect_handshake<S: Read + Write>(
+    relay: &mut S,
+    host: &str,
+    port: u16,
+) -> Result<Vec<u8>, String> {
+    let request = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
+    relay
+        .write_all(request.as_bytes())
+        .map_err(|e| format!("--egress-connect: write CONNECT: {e}"))?;
+    relay
+        .flush()
+        .map_err(|e| format!("--egress-connect: flush CONNECT: {e}"))?;
+    let (status_line, surplus) = read_connect_reply(relay)?;
+    let code = status_line.split_whitespace().nth(1).unwrap_or("");
+    if code == "200" {
+        Ok(surplus)
+    } else {
+        Err(format!(
+            "--egress-connect: CONNECT {host}:{port} refused: {status_line}"
+        ))
+    }
+}
+
+/// Bounded read of an HTTP reply head: everything through the first
+/// CRLFCRLF. Returns the status line and the surplus bytes read past the
+/// terminator. EOF before the terminator is an error — the relay closes
+/// silently when its own upstream connect fails — and so is a head longer
+/// than [`MAX_CONNECT_REPLY_BYTES`].
+fn read_connect_reply<S: Read>(stream: &mut S) -> Result<(String, Vec<u8>), String> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 256];
+    loop {
+        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let surplus = buf.split_off(end + 4);
+            let head = String::from_utf8_lossy(&buf);
+            let status_line = head.lines().next().unwrap_or("").to_string();
+            return Ok((status_line, surplus));
+        }
+        if buf.len() >= MAX_CONNECT_REPLY_BYTES {
+            return Err(format!(
+                "--egress-connect: reply head exceeds {MAX_CONNECT_REPLY_BYTES} bytes without a terminator"
+            ));
+        }
+        let n = stream
+            .read(&mut chunk)
+            .map_err(|e| format!("--egress-connect: read reply: {e}"))?;
+        if n == 0 {
+            return Err(
+                "--egress-connect: egress relay closed before a reply head (daemon egress unreachable?)"
+                    .to_string(),
+            );
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+}
+
+/// Splice stdio↔`upstream` until either side closes: `surplus` first to
+/// stdout, then stdin→upstream on a worker thread (half-closing the
+/// socket's write side at stdin EOF so the destination sees ssh's own
+/// close), and upstream→stdout on this thread. Returns when the upstream
+/// closes or stdout fails — ssh gone; `EPIPE` is a normal end since Rust
+/// ignores SIGPIPE — without waiting for the stdin thread: ssh wants EOF
+/// on our stdout the moment the destination hangs up, and its stdin may
+/// stay open past that. `relay_pump`'s shape.
+fn egress_connect_pump<R, W>(upstream: std::net::TcpStream, surplus: &[u8], stdin: R, mut stdout: W)
+where
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    if !surplus.is_empty() && (stdout.write_all(surplus).is_err() || stdout.flush().is_err()) {
+        return;
+    }
+    let Ok(mut to_upstream) = upstream.try_clone() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let mut src = stdin;
+        let _ = io::copy(&mut src, &mut to_upstream);
+        let _ = to_upstream.shutdown(std::net::Shutdown::Write);
+    });
+    let mut src = upstream;
+    let _ = io::copy(&mut src, &mut stdout);
+    let _ = stdout.flush();
 }
 
 /// SIGTERM/SIGINT handler for the PID-1 init: exit immediately. Only
@@ -2584,6 +2761,126 @@ mod tests {
             "403",
         );
         assert!(r.is_err(), "expected a 200/403 mismatch to be an error");
+    }
+
+    // ============================================================
+    // `--egress-connect` (gortyn/3.2, ADR 0037): the ProxyCommand pump.
+    // Hermetic — loopback TCP stands in for the in-guest relay; the
+    // tests never dial EGRESS_RELAY_ADDR.
+    // ============================================================
+
+    /// A fake relay that records the request head it received and answers
+    /// `response` in ONE write, so a banner appended after the head's
+    /// CRLFCRLF shares the client's first read with the head.
+    fn serve_recording_relay(
+        response: &'static [u8],
+    ) -> (std::net::SocketAddr, std::sync::mpsc::Receiver<Vec<u8>>) {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while conn.read(&mut byte).map(|n| n == 1).unwrap_or(false) {
+                    head.push(byte[0]);
+                    if head.ends_with(b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let _ = tx.send(head);
+                let _ = conn.write_all(response);
+            }
+        });
+        (addr, rx)
+    }
+
+    #[test]
+    fn egress_connect_handshake_returns_the_surplus_after_a_200() {
+        let (addr, seen) = serve_recording_relay(
+            b"HTTP/1.1 200 Connection established\r\n\r\nSSH-2.0-OpenSSH_9.9\r\n",
+        );
+        let mut relay = std::net::TcpStream::connect(addr).unwrap();
+        let surplus = egress_connect_handshake(&mut relay, "github.com", 22).unwrap();
+        assert_eq!(
+            surplus, b"SSH-2.0-OpenSSH_9.9\r\n",
+            "the banner must survive the head read"
+        );
+        let head = seen.recv().unwrap();
+        assert_eq!(
+            head, b"CONNECT github.com:22 HTTP/1.1\r\nHost: github.com:22\r\n\r\n",
+            "the exact CONNECT head the daemon's parse_connect expects"
+        );
+    }
+
+    #[test]
+    fn egress_connect_handshake_refuses_a_non_200() {
+        let (addr, _seen) = serve_recording_relay(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+        let mut relay = std::net::TcpStream::connect(addr).unwrap();
+        let err = egress_connect_handshake(&mut relay, "blocked.example", 22).unwrap_err();
+        assert!(
+            err.contains("CONNECT blocked.example:22 refused: HTTP/1.1 403 Forbidden"),
+            "the one stderr line must name the target and the status: {err:?}"
+        );
+    }
+
+    #[test]
+    fn egress_connect_handshake_is_bounded() {
+        // A peer that streams forever without a CRLFCRLF: refused at the cap.
+        let (addr, _seen) = serve_recording_relay(&[b'x'; MAX_CONNECT_REPLY_BYTES + 512]);
+        let mut relay = std::net::TcpStream::connect(addr).unwrap();
+        let err = egress_connect_handshake(&mut relay, "h", 1).unwrap_err();
+        assert!(err.contains("exceeds"), "{err:?}");
+
+        // A relay that closes without answering (its daemon upstream is
+        // unreachable): EOF before a head is a failure, not a tunnel.
+        let (addr, _seen) = serve_recording_relay(b"");
+        let mut relay = std::net::TcpStream::connect(addr).unwrap();
+        let err = egress_connect_handshake(&mut relay, "h", 1).unwrap_err();
+        assert!(err.contains("closed before a reply head"), "{err:?}");
+    }
+
+    #[test]
+    fn egress_connect_pump_copies_both_ways_and_half_closes() {
+        use std::net::TcpListener;
+        // An echo destination: copies until the client half-closes, then
+        // closes its side, which must end the pump.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((conn, _)) = listener.accept() {
+                let mut reader = conn.try_clone().unwrap();
+                let mut writer = conn;
+                let _ = io::copy(&mut reader, &mut writer);
+            }
+        });
+        let upstream = std::net::TcpStream::connect(addr).unwrap();
+
+        // socketpairs stand in for ssh's stdin/stdout pipes.
+        let (stdin_reader, mut stdin_writer) = UnixStream::pair().unwrap();
+        let (mut stdout_reader, stdout_writer) = UnixStream::pair().unwrap();
+        let pump = std::thread::spawn(move || {
+            egress_connect_pump(upstream, b"BANNER\n", stdin_reader, stdout_writer);
+        });
+
+        // The surplus lands first, before any echoed byte.
+        let mut got = [0u8; 7];
+        stdout_reader.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"BANNER\n");
+
+        stdin_writer.write_all(b"hello over the tunnel").unwrap();
+        let mut echoed = [0u8; 21];
+        stdout_reader.read_exact(&mut echoed).unwrap();
+        assert_eq!(&echoed, b"hello over the tunnel");
+
+        // ssh closes its end: the pump half-closes the socket, the echo
+        // server closes, the pump returns and its stdout end drops → EOF.
+        drop(stdin_writer);
+        pump.join().unwrap();
+        let mut rest = Vec::new();
+        stdout_reader.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty(), "nothing after the echo: {rest:?}");
     }
 
     // ============================================================

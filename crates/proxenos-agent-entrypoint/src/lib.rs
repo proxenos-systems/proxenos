@@ -9,10 +9,11 @@
 //! crate is compiled BOTH as a
 //! binary (the sandbox-internal PID 1, cross-built to
 //! `{x86_64,aarch64}-unknown-linux-musl`) AND as a library — the library
-//! target exists solely to export one all-targets item,
-//! [`SECCOMP_ALLOWLIST`], so `proxenos-sandbox` can dev-depend on it for a
-//! lockstep test without pulling this crate's Linux-only dependencies
-//! (landlock / seccompiler / prost) into its own build.
+//! target exists solely to export two all-targets items,
+//! [`SECCOMP_ALLOWLIST`] and [`EGRESS_RELAY_ADDR`], so `proxenos-sandbox`
+//! can dev-depend on it for lockstep tests without pulling this crate's
+//! Linux-only dependencies (landlock / seccompiler / prost) into its own
+//! build.
 //!
 //! Everything that touches those dependencies stays behind
 //! `#[cfg(target_os = "linux")]`, so the library still compiles on macOS
@@ -326,6 +327,16 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
     "landlock_restrict_self",
     "seccomp",
 ];
+
+/// The in-sandbox address of the egress relay — the loopback listener
+/// this binary's `--daemon` mode binds and the harness's `http(s)_proxy`
+/// points at. The `--egress-connect` ProxyCommand mode dials it by this
+/// constant rather than by env: an env-sanitizing harness losing
+/// `PROXENOS_EGRESS_PROXY` is exactly the case the injected ssh_config
+/// stanza exists for (ADR 0037 clause 4). The daemon side defines the
+/// same value as `proxenos_sandbox::egress::EGRESS_RELAY_ADDR`; the
+/// lockstep test there keeps the two from drifting.
+pub const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 
 #[cfg(target_os = "linux")]
 mod linux;
