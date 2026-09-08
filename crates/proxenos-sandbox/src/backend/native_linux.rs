@@ -639,6 +639,17 @@ impl NativeLinuxBackend {
                              destinations are provisioned as exact tokens; declare exact hosts"
                         );
                     }
+                    crate::ssh_plumbing::Skipped::GlobFallbackTrustWithheld { pattern } => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pattern = %pattern,
+                            "known_hosts derivation: this family is declared on a non-default port \
+                             and the store has hashed lines; its bare-name trust is withheld because \
+                             an unresolvable hashed pin could be the conflicting entry that blocks \
+                             OpenSSH's bare-name fallback; bracketed trust and revocations still \
+                             cross; declare exact hosts or keep the family's entries unhashed"
+                        );
+                    }
                     crate::ssh_plumbing::Skipped::PatternMatchBudgetExceeded { pattern } => {
                         tracing::warn!(
                             sandbox_id = %sandbox_id,

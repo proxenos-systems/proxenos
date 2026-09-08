@@ -16,13 +16,18 @@
 //!
 //! The derivation mirrors decision 2's identities filter: the agent socket
 //! supplies the operator's KEYS ∩ the grants; this file supplies the
-//! operator's HOST TRUST ∩ the network policy. No line that fails to
-//! vouch for (or revoke) a reachable `(host, port)` crosses; a retained
-//! line crosses with its patterns and negations VERBATIM, so a broader
-//! wildcard the operator wrote (`*.example` for a `*.corp.example`
-//! destination) or a negated alias on the same line is disclosed to the
-//! sandbox — a metadata disclosure accepted at 3.2 (the review record),
-//! never new trust for a reachable host. An empty derivation is a state,
+//! operator's HOST TRUST ∩ the network policy. The property is: for every
+//! reachable `(host, port)` and every presented key, a verdict the SOURCE
+//! store refuses the derived store refuses too — the derived store is a
+//! subset of the source's lines evaluated by the same client, and where
+//! a dropped line could have BLOCKED a lookup path (an unresolvable
+//! hashed pin turning `HOST_CHANGED` into `HOST_NEW`, which enables the
+//! bare-name fallback) the trust reachable through that path is withheld
+//! rather than copied. A retained line crosses with its patterns and
+//! negations VERBATIM, so a broader wildcard the operator wrote
+//! (`*.example` for a `*.corp.example` destination) or a negated alias on
+//! the same line is disclosed to the sandbox — a metadata disclosure
+//! accepted at 3.2 (the review record). An empty derivation is a state,
 //! not an error: the client fails closed ("Host key verification failed")
 //! and the remedy is on the host, never `StrictHostKeyChecking no`, never
 //! a sandbox-side trust-on-first-use.
@@ -114,6 +119,14 @@ pub(crate) enum Skipped {
     /// A hashed revocation cannot be intersected with an infinite family.
     /// Only exact destinations are provisioned, with exact lookup tokens.
     GlobSuppressedByHashedRevocation { pattern: String },
+    /// A wildcard destination on a non-default port beside ANY hashed
+    /// line: bare-spelling trust for the family is withheld, because an
+    /// unresolvable hashed line may be a conflicting pin for
+    /// `[member]:port` — in the source it turns the lookup into
+    /// `HOST_CHANGED` (refused, no fallback); dropped, the lookup is
+    /// `HOST_NEW` and the bare-name fallback would accept the bare trust.
+    /// Bracketed trust and every revocation still cross.
+    GlobFallbackTrustWithheld { pattern: String },
     /// No trust is provisioned if pattern matching cannot finish: a later
     /// unprocessed line could revoke a key an earlier line trusted.
     PatternMatchBudgetExceeded { pattern: String },
@@ -259,6 +272,22 @@ fn derive_known_hosts_with_budget<'a>(
                 });
             }
         }
+        if !suppress_globs {
+            let mut reported = BTreeSet::new();
+            for target in &targets {
+                if let Target::Glob {
+                    label,
+                    fallback: true,
+                    ..
+                } = target
+                    && reported.insert(label)
+                {
+                    out.skipped.push(Skipped::GlobFallbackTrustWithheld {
+                        pattern: label.clone(),
+                    });
+                }
+            }
+        }
     }
     let mut seen = BTreeSet::new();
     for (line, field) in parsed {
@@ -295,7 +324,21 @@ fn derive_known_hosts_with_budget<'a>(
                                 }
                             }
                         }
-                        Target::Glob { token, label } if !suppress_globs => {
+                        Target::Glob {
+                            token,
+                            label,
+                            fallback,
+                        } if !suppress_globs => {
+                            // Trust reached through a non-default port's
+                            // bare-name fallback is withheld while any
+                            // hashed line exists: the source's bracketed
+                            // lookup may hold a conflicting pin we cannot
+                            // resolve, which refuses (`HOST_CHANGED`) where
+                            // the derived store would fall back and accept.
+                            // A revocation only ever refuses, so it crosses.
+                            if *fallback && hashed_seen && line.marker != Some("revoked") {
+                                continue;
+                            }
                             for (i, e) in elements.iter().enumerate() {
                                 if e.negated {
                                     continue;
@@ -363,7 +406,14 @@ fn derive_known_hosts_with_budget<'a>(
 /// testing whether their textual spellings happen to be identical.
 enum Target {
     Exact(String),
-    Glob { token: String, label: String },
+    Glob {
+        token: String,
+        label: String,
+        /// A bare spelling of a wildcard declared on a non-default port:
+        /// consulted on that port's bare-name FALLBACK, which a dropped
+        /// hashed pin could wrongly enable (`Skipped::GlobFallbackTrustWithheld`).
+        fallback: bool,
+    },
 }
 
 impl Target {
@@ -412,6 +462,7 @@ impl Target {
             // that dot. Include both languages so alias revocations cannot
             // vanish.
             let dotted = format!("{name}.");
+            let has_non_default_port = ports.iter().any(|&p| p != 22);
             let mut tokens = BTreeSet::new();
             for port in ports {
                 for spelling in [&name, &dotted] {
@@ -427,9 +478,13 @@ impl Target {
                     continue;
                 }
                 out.push(if wildcard {
+                    // A bare spelling serves a non-default port's fallback
+                    // whether or not port 22 is declared too.
+                    let fallback = has_non_default_port && !token.starts_with('[');
                     Self::Glob {
                         token,
                         label: name.clone(),
+                        fallback,
                     }
                 } else {
                     Self::Exact(token)
@@ -734,6 +789,10 @@ mod tests {
 
     const KEY: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+    /// A second, distinct key (a real `ssh-keygen -t ed25519` public
+    /// line, 2026-09-08) for the conflicting-pin cases.
+    const KEY2: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHcmTMk+mN+A3ncWSLOU68/cBwjsoR+YvcVl3EoEpOw";
 
     // Real `ssh-keygen -H` output (OpenSSH 10.3p1, 2026-09-07), each line
     // confirmed by `ssh-keygen -F <host>`; the vectors are independent of
@@ -1409,6 +1468,27 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
+        // Probe before judging: a confined ssh-keygen that cannot read a
+        // file in this tempdir (the hlin-1 CI runner's SELinux shape, which
+        // also refuses to WRITE a key there) would fail the positive
+        // control for a reason unrelated to the boundary.
+        let probe = dir.path().join("probe");
+        std::fs::write(&probe, format!("helper.example {KEY}\n")).unwrap();
+        let probe_ok = std::process::Command::new("ssh-keygen")
+            .args(["-F", "helper.example", "-f"])
+            .arg(&probe)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        if !probe_ok {
+            eprintln!(
+                "skipping the ssh-keygen -F boundary check: ssh-keygen cannot read a known_hosts \
+                 file in this tempdir (a confined runner)"
+            );
+            return;
+        }
         for (field, matches) in [(&ok, true), (&too_long, false)] {
             let path = dir.path().join("known_hosts");
             std::fs::write(&path, format!("{field} {KEY}\n")).unwrap();
@@ -1445,17 +1525,103 @@ mod tests {
             .find(|p| p.is_file())
     }
 
-    #[derive(Debug, PartialEq)]
+    /// An unresolvable hashed line may be the conflicting pin that turns
+    /// a member's bracketed lookup into `HOST_CHANGED` in the source
+    /// store (refused; no fallback); dropped, the lookup is `HOST_NEW`
+    /// and the bare-name fallback would accept the family's bare trust.
+    /// So beside ANY hashed line a wildcard on a non-default port keeps
+    /// no bare-spelling trust — bracketed trust and revocations still
+    /// cross, and without hashed lines the bare trust crosses as before.
+    #[test]
+    fn derive_known_hosts_withholds_wildcard_bare_trust_beside_unresolvable_hashed_pins() {
+        let bare_trust = format!("*.corp.example {KEY}");
+        let bracketed_trust = format!("[*.corp.example]:2222 {KEY}");
+        let pin = format!("{HASHED_API_CORP_2222} {KEY2}");
+        let unrelated_hash = format!("{HASHED_GITHUB} {KEY2}");
+        let bare_revoked = format!("@revoked api.corp.example {KEY}");
+        let glob_2222 = dest("*.corp.example", &[2222], &[Protocol::Ssh]);
+        let glob_both = dest("*.corp.example", &[22, 2222], &[Protocol::Ssh]);
+        for (name, dests, source, expected, withheld) in [
+            (
+                "a conflicting hashed pin: the bare trust is withheld",
+                vec![glob_2222.clone()],
+                vec![bare_trust.clone(), pin.clone()],
+                vec![],
+                true,
+            ),
+            (
+                "any hashed line withholds it, related or not",
+                vec![glob_2222.clone()],
+                vec![bare_trust.clone(), unrelated_hash.clone()],
+                vec![],
+                true,
+            ),
+            (
+                "bracketed trust is consulted directly and crosses",
+                vec![glob_2222.clone()],
+                vec![bracketed_trust.clone(), pin.clone()],
+                vec![bracketed_trust.clone()],
+                true,
+            ),
+            (
+                "a revocation only refuses, so it crosses",
+                vec![glob_2222.clone()],
+                vec![bare_trust.clone(), bare_revoked.clone(), pin.clone()],
+                vec![bare_revoked.clone()],
+                true,
+            ),
+            (
+                "port 22 declared too: the bare spelling still serves the fallback",
+                vec![glob_both.clone()],
+                vec![bare_trust.clone(), pin.clone()],
+                vec![],
+                true,
+            ),
+            (
+                "no hashed line: the bare trust crosses",
+                vec![glob_2222.clone()],
+                vec![bare_trust.clone()],
+                vec![bare_trust.clone()],
+                false,
+            ),
+            (
+                "port 22 only: no fallback path, the bare trust crosses beside a hash",
+                vec![dest("*.corp.example", &[22], &[Protocol::Ssh])],
+                vec![bare_trust.clone(), unrelated_hash.clone()],
+                vec![bare_trust.clone()],
+                false,
+            ),
+        ] {
+            let got = derive_known_hosts(source.iter().map(String::as_str), &dests);
+            assert_eq!(got.lines, expected, "{name}");
+            assert_eq!(
+                got.skipped.iter().any(|gap| matches!(
+                    gap,
+                    Skipped::GlobFallbackTrustWithheld { pattern } if pattern == "*.corp.example"
+                )),
+                withheld,
+                "{name}: {:?}",
+                got.skipped
+            );
+        }
+    }
+
+    /// What the unmodified client concluded about the host key, read off
+    /// its own words — each verdict requires its banner AND the matching
+    /// stage (a refusal never reaches "Permission denied"; a verified key
+    /// never prints "Host key verification failed"), so a helper that
+    /// silently stopped checking cannot be classified as refusing.
+    #[derive(Debug, PartialEq, Clone, Copy)]
     enum HostKeyVerdict {
         Revoked,
+        Changed,
+        Unknown,
         VerifiedThenAuthRefused,
     }
 
     /// An unmodified `ssh` against an inetd-mode `sshd` over the
     /// ProxyCommand's stdio (no listener, no port, this user), with the
-    /// given store as the only known_hosts. The verdict is read off the
-    /// client's own words: the REVOKED banner, or "Permission denied" —
-    /// host verification passed and every auth method is off.
+    /// given store as the only known_hosts.
     fn real_client_verdict(
         ssh: &Path,
         sshd: &Path,
@@ -1493,24 +1659,31 @@ mod tests {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("REVOKED") {
-            HostKeyVerdict::Revoked
-        } else if stderr.contains("Permission denied") {
-            HostKeyVerdict::VerifiedThenAuthRefused
-        } else {
-            panic!(
+        let refused = stderr.contains("Host key verification failed");
+        let authed = stderr.contains("Permission denied");
+        let revoked = stderr.contains("REVOKED");
+        let changed = stderr.contains("IDENTIFICATION HAS CHANGED");
+        match (refused, authed, revoked, changed) {
+            (true, false, true, false) => HostKeyVerdict::Revoked,
+            (true, false, false, true) => HostKeyVerdict::Changed,
+            (true, false, false, false) => HostKeyVerdict::Unknown,
+            (false, true, false, false) => HostKeyVerdict::VerifiedThenAuthRefused,
+            _ => panic!(
                 "unclassifiable ssh outcome for {}: {stderr}",
                 store.display()
-            );
+            ),
         }
     }
 
-    /// The real client is the oracle for the two lookup paths of a
-    /// non-default port: the derived store must reach the SAME host-key
-    /// verdict as the operator's source store — revoked where the operator
-    /// revoked (the two follow-up cases), verified where not (the positive
-    /// control). Self-skips without OpenSSH's three binaries or where
-    /// `ssh-keygen` cannot write a key (the hlin-1 runner).
+    /// The real client is the oracle: for every case the source store's
+    /// verdict is what the operator's own `ssh` would conclude, and the
+    /// derived store must reach the SAME refusal wherever the source
+    /// refuses — revoked for a revocation on either lookup path, refused
+    /// (unknown, fail-closed) where the source's conflicting hashed pin
+    /// would have said "changed" — and the same verification where the
+    /// source verifies. `sshd -i` runs as this user over the
+    /// ProxyCommand's stdio. Self-skips without OpenSSH's three binaries
+    /// or where `ssh-keygen` cannot write a key (the hlin-1 runner).
     #[test]
     fn derived_store_reaches_the_source_store_verdict_under_a_real_client() {
         let (Some(ssh), Some(sshd), Some(keygen)) = (
@@ -1522,26 +1695,34 @@ mod tests {
             return;
         };
         let dir = tempfile::tempdir().unwrap();
-        let host_key = dir.path().join("host");
-        let keygen_out = std::process::Command::new(&keygen)
-            .args(["-q", "-t", "ed25519", "-N", ""])
-            .arg("-f")
-            .arg(&host_key)
-            .output()
-            .unwrap();
-        if !keygen_out.status.success() {
-            eprintln!(
-                "skipping the real-client oracle: ssh-keygen cannot write a host key here: {}",
-                String::from_utf8_lossy(&keygen_out.stderr).trim()
-            );
+        let keygen_into = |name: &str| -> Option<String> {
+            let path = dir.path().join(name);
+            let out = std::process::Command::new(&keygen)
+                .args(["-q", "-t", "ed25519", "-N", ""])
+                .arg("-f")
+                .arg(&path)
+                .output()
+                .unwrap();
+            if !out.status.success() {
+                eprintln!(
+                    "skipping the real-client oracle: ssh-keygen cannot write a key here: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+                return None;
+            }
+            let pub_line = std::fs::read_to_string(dir.path().join(format!("{name}.pub"))).unwrap();
+            Some(
+                pub_line
+                    .split_whitespace()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        };
+        let (Some(key), Some(other_key)) = (keygen_into("host"), keygen_into("other")) else {
             return;
-        }
-        let pub_line = std::fs::read_to_string(dir.path().join("host.pub")).unwrap();
-        let key = pub_line
-            .split_whitespace()
-            .take(2)
-            .collect::<Vec<_>>()
-            .join(" ");
+        };
+        let host_key = dir.path().join("host");
         let sshd_config = dir.path().join("sshd_config");
         std::fs::write(
             &sshd_config,
@@ -1555,40 +1736,57 @@ mod tests {
         )
         .unwrap();
 
+        use HostKeyVerdict::*;
         let broad = format!("*.example {key}");
         let bare_revoked = format!("@revoked api.corp.example {key}");
         let bare_trust = format!("api.corp.example {key}");
         let hashed_revoked = format!("@revoked {HASHED_API_CORP_2222} {key}");
-        let cases: [(&str, Vec<AllowedDestination>, Vec<String>, HostKeyVerdict); 3] = [
+        let family_trust = format!("*.corp.example {key}");
+        let family_bracketed = format!("[*.corp.example]:2222 {key}");
+        let conflicting_pin = format!("{HASHED_API_CORP_2222} {other_key}");
+        let unrelated_hash = format!("{HASHED_GITHUB} {other_key}");
+        let exact_2222 = dest("api.corp.example", &[2222], &[Protocol::Ssh]);
+        let exact_22 = dest("api.corp.example", &[22], &[Protocol::Ssh]);
+        let helper = dest("helper.example", &[22], &[Protocol::Ssh]);
+        let family_2222 = dest("*.corp.example", &[2222], &[Protocol::Ssh]);
+        let cases = [
             (
                 "A: bare-name revocation, exact non-default port",
-                vec![
-                    dest("api.corp.example", &[2222], &[Protocol::Ssh]),
-                    dest("helper.example", &[22], &[Protocol::Ssh]),
-                ],
+                vec![exact_2222.clone(), helper.clone()],
                 vec![broad.clone(), bare_revoked.clone()],
-                HostKeyVerdict::Revoked,
+                Revoked,
+                Revoked,
             ),
             (
                 "B: hashed bracket revocation reachable through a wildcard's port",
-                vec![
-                    dest("api.corp.example", &[22], &[Protocol::Ssh]),
-                    dest("*.corp.example", &[2222], &[Protocol::Ssh]),
-                ],
+                vec![exact_22.clone(), family_2222.clone()],
                 vec![bare_trust.clone(), hashed_revoked.clone()],
-                HostKeyVerdict::Revoked,
+                Revoked,
+                Revoked,
             ),
             (
-                "positive control: no revocation",
-                vec![
-                    dest("api.corp.example", &[2222], &[Protocol::Ssh]),
-                    dest("helper.example", &[22], &[Protocol::Ssh]),
-                ],
+                "C: a conflicting hashed pin blocks the fallback in the source; the derived store fails closed",
+                vec![family_2222.clone()],
+                vec![family_trust.clone(), conflicting_pin.clone()],
+                Changed,
+                Unknown,
+            ),
+            (
+                "positive control: no revocation, no hashed line",
+                vec![exact_2222.clone(), helper.clone()],
                 vec![broad.clone()],
-                HostKeyVerdict::VerifiedThenAuthRefused,
+                VerifiedThenAuthRefused,
+                VerifiedThenAuthRefused,
+            ),
+            (
+                "positive control beside a hashed line: bracketed family trust crosses",
+                vec![family_2222.clone()],
+                vec![family_bracketed.clone(), unrelated_hash.clone()],
+                VerifiedThenAuthRefused,
+                VerifiedThenAuthRefused,
             ),
         ];
-        for (name, dests, source, expected) in cases {
+        for (name, dests, source, expected_source, expected_derived) in cases {
             let derived = derive_known_hosts(source.iter().map(String::as_str), &dests);
             let source_store = dir.path().join("source");
             let derived_store = dir.path().join("derived");
@@ -1597,11 +1795,11 @@ mod tests {
             let from_source = real_client_verdict(&ssh, &sshd, &sshd_config, &source_store, 2222);
             let from_derived = real_client_verdict(&ssh, &sshd, &sshd_config, &derived_store, 2222);
             assert_eq!(
-                from_source, expected,
+                from_source, expected_source,
                 "{name}: the source store is the oracle"
             );
             assert_eq!(
-                from_derived, expected,
+                from_derived, expected_derived,
                 "{name}: derived {:?} vs source {source:?}",
                 derived.lines
             );
