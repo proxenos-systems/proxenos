@@ -260,6 +260,7 @@ async fn create_happy_path_and_refusals() {
 fn plant_b_sandbox(fake: &FakeSandboxRegistry, b_user: UserId, b_session: SessionId) -> SandboxId {
     let id = SandboxId(Uuid::new_v4());
     fake.insert_sandbox(Sandbox {
+        recipe_content_hash: String::new(),
         id,
         kind: SandboxKind::NativeLinux,
         name: "b-box-0".into(),
@@ -273,6 +274,99 @@ fn plant_b_sandbox(fake: &FakeSandboxRegistry, b_user: UserId, b_session: Sessio
         limits: limits(),
     });
     id
+}
+
+/// gortyn/3.2 (PRD decision 9, P3-14b): `SandboxSummary.recipe_content_hash`
+/// (tag 13) answers the launch hash on BOTH Get and List — projected by
+/// `sandbox_to_summary` from the registry's lifecycle view — and a raw
+/// create reads empty. The launched sandbox is planted in the fake with
+/// its hash exactly as a backend copies it from the spec at create.
+#[tokio::test]
+async fn sandbox_summary_carries_the_recipe_hash_on_get_and_list() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+
+    conn.send(&create_frame(3, &lifecycle, "", "raw"))
+        .await
+        .unwrap();
+    let raw_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::SandboxCreate(r)) => r.sandbox_id,
+        other => panic!("expected SandboxCreate, got {other:?}"),
+    };
+    let (owner, session) = {
+        let planted = fake.sandboxes.lock().unwrap();
+        (planted[0].owner_user, planted[0].created_by_session)
+    };
+    let hash = "b".repeat(64);
+    let launched_id = SandboxId(Uuid::new_v4());
+    fake.insert_sandbox(Sandbox {
+        id: launched_id,
+        kind: SandboxKind::NativeLinux,
+        name: "launched-0".into(),
+        owner_user: owner,
+        owning_task: None::<TaskId>,
+        created_by_session: session,
+        authorizing_capability: CapabilityId(Uuid::new_v4()),
+        created_at: time::OffsetDateTime::now_utc(),
+        terminated_at: None,
+        termination_reason: None,
+        limits: limits(),
+        recipe_content_hash: hash.clone(),
+    });
+
+    for (request_id, sandbox_id, expected) in [
+        (4u64, launched_id.to_string(), hash.clone()),
+        (5u64, raw_id.clone(), String::new()),
+    ] {
+        conn.send(&proto::ClientFrame {
+            request_id,
+            body: Some(proto::client_frame::Body::SandboxGet(
+                proto::SandboxGetRequest {
+                    sandbox_id: sandbox_id.clone(),
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        match recv_frame(&mut conn).await.body {
+            Some(proto::server_frame::Body::SandboxGet(r)) => {
+                let s = r.sandbox.expect("summary present");
+                assert_eq!(s.id, sandbox_id);
+                assert_eq!(s.recipe_content_hash, expected, "Get {sandbox_id}");
+            }
+            other => panic!("expected SandboxGet, got {other:?}"),
+        }
+    }
+
+    conn.send(&proto::ClientFrame {
+        request_id: 6,
+        body: Some(proto::client_frame::Body::SandboxList(
+            proto::SandboxListRequest {
+                include_terminated: false,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::SandboxList(r)) => {
+            let by_id: std::collections::BTreeMap<String, String> = r
+                .sandboxes
+                .iter()
+                .map(|s| (s.id.clone(), s.recipe_content_hash.clone()))
+                .collect();
+            assert_eq!(by_id.len(), 2);
+            assert_eq!(by_id[&launched_id.to_string()], hash);
+            assert_eq!(by_id[&raw_id], "");
+        }
+        other => panic!("expected SandboxList, got {other:?}"),
+    }
+
+    drop(conn);
+    h.shutdown().await;
 }
 
 /// get/list/destroy/signal/exec on an OWN sandbox, and the ownership
@@ -815,13 +909,33 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
             expect_error(&mut conn, id, code).await;
             assert!(fake.creates.lock().unwrap().is_empty());
         } else {
-            assert!(matches!(
-                recv_frame(&mut conn).await.body,
-                Some(proto::server_frame::Body::SandboxCreate(_))
-            ));
-            let creates = fake.creates.lock().unwrap();
-            assert_eq!(creates.len(), 1);
-            assert!(creates[0].recipe_content_hash.is_empty());
+            let created = match recv_frame(&mut conn).await.body {
+                Some(proto::server_frame::Body::SandboxCreate(r)) => r.sandbox_id,
+                other => panic!("expected SandboxCreate, got {other:?}"),
+            };
+            {
+                let creates = fake.creates.lock().unwrap();
+                assert_eq!(creates.len(), 1);
+                assert!(creates[0].recipe_content_hash.is_empty());
+            }
+            // gortyn/3.2 (tag 13): the metadata read agrees — a raw create
+            // has no provenance to answer.
+            conn.send(&proto::ClientFrame {
+                request_id: id + 100,
+                body: Some(proto::client_frame::Body::SandboxGet(
+                    proto::SandboxGetRequest {
+                        sandbox_id: created,
+                    },
+                )),
+            })
+            .await
+            .unwrap();
+            match recv_frame(&mut conn).await.body {
+                Some(proto::server_frame::Body::SandboxGet(r)) => {
+                    assert!(r.sandbox.expect("summary").recipe_content_hash.is_empty());
+                }
+                other => panic!("expected SandboxGet, got {other:?}"),
+            }
         }
     }
     drop(conn);

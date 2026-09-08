@@ -385,7 +385,14 @@ content hash rides `SandboxSpecProto.recipe_content_hash` (tag 11) inside
 the persisted `spec_payload`, plus `sandbox.created` field 9 and
 `recipe.launched` field 8 — no column, no migration; the raw create door
 clears a client-supplied value and only `recipe_launch` sets it; the
-metadata READ is decision 9's `SandboxSummary.recipe_content_hash` (tag 13).
+metadata READ is decision 9's `SandboxSummary.recipe_content_hash` (tag 13)
+— as built at S7 (P3-14b): `Sandbox` carries the hash as a read-time
+projection of the persisted spec BLOB (no column, no migration), every
+backend copies it from the spec at create, and `sandbox_to_summary` answers
+it on List and Get; pinned at the wire by
+`sandbox_summary_carries_the_recipe_hash_on_get_and_list` (a raw create
+answers empty there too) and at the store by
+`recipe_hash_is_projected_from_the_spec_payload`.
 **P3-15** two audit kinds, not four: `agent.request` (every judged request —
 served, refused, denied — with the parsed context, grant reference,
 `posture`, timing, `client_capability` `destination_bound |

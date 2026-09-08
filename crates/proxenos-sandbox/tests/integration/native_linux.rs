@@ -762,6 +762,7 @@ async fn insert_active_sandbox(fx: &ReconcileFixture, backend_handle: Option<Str
     };
     let record = SandboxRecord {
         sandbox: Sandbox {
+            recipe_content_hash: String::new(),
             id,
             kind: SandboxKind::NativeLinux,
             name: "orphan-test".into(),

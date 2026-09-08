@@ -127,6 +127,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
         let sandbox = Sandbox {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             id: SandboxId(Uuid::new_v4()),
             kind: SandboxKind::NativeLinux,
             name: format!("{}-0", spec.name_hint),
@@ -1228,4 +1229,15 @@ async fn opted_in_launch_preissues_the_presence_capability_and_records_recipe_pr
     assert_eq!(rows.len(), 1);
     let row = audit_proto::RecipeLaunchedPayload::decode(rows[0].payload.as_slice()).unwrap();
     assert_eq!(row.recipe_content_hash, hash);
+
+    // gortyn/3.2 (PRD decision 9): the registry's lifecycle view carries the
+    // same hash the two audit rows do (the fake copies it from the spec at
+    // create, as every backend does), so the metadata read can answer it.
+    let created_id = fake.sandboxes.lock().unwrap()[0].id;
+    let seen = fake
+        .get(created_id)
+        .await
+        .unwrap()
+        .expect("created sandbox");
+    assert_eq!(seen.recipe_content_hash, hash);
 }

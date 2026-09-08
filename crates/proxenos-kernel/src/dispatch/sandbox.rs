@@ -85,6 +85,7 @@ pub(crate) fn sandbox_to_summary(s: &Sandbox) -> proto::SandboxSummary {
             .unwrap_or_default(),
         memory_bytes: s.limits.memory_bytes,
         cpu_millicores: s.limits.cpu_millicores,
+        recipe_content_hash: s.recipe_content_hash.clone(),
     }
 }
 

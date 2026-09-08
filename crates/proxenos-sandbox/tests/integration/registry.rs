@@ -169,6 +169,7 @@ impl Fixture {
         let now = OffsetDateTime::now_utc();
         SandboxRecord {
             sandbox: Sandbox {
+                recipe_content_hash: String::new(),
                 id: SandboxId(Uuid::new_v4()),
                 kind,
                 name: "rec".into(),

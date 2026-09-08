@@ -1025,6 +1025,7 @@ impl NativeMacOsVmBackend {
 
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             id: sandbox_id,
             kind: SandboxKind::NativeMacOsVm,
             name: format!("{}-{}", spec.name_hint, &sandbox_id.to_string()[..8]),

@@ -389,7 +389,12 @@ See also `docs/architecture/capabilities.md`,
   `AgentSocketMountProto { capability_id }` directive, mount tags 1–4 frozen —
   `SandboxSpecProto.recipe_content_hash = 11`, `RecipeProto.agent_brokering = 25`
   after `reserved 15 to 24`, `SandboxCreatedPayload.recipe_content_hash = 9`,
-  `RecipeLaunchedPayload.recipe_content_hash = 8`).
+  `RecipeLaunchedPayload.recipe_content_hash = 8`, and the metadata READ
+  `SandboxSummary.recipe_content_hash = 13` — a read-time projection of the
+  spec BLOB's field 11 on List and Get, never a column, empty for raw
+  creates; pinned by `sandbox_summary_carries_the_recipe_hash_on_get_and_list`
+  at the wire and `recipe_hash_is_projected_from_the_spec_payload` at the
+  store).
 - **Async jobs add no authority and no audit kinds (v1.0/8.2).** The submit
   forms (tags 92–93) wrap the sync request messages verbatim and run the
   IDENTICAL connection-free internals — `launch_recipe_operation` /

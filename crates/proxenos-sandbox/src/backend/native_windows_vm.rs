@@ -700,6 +700,7 @@ impl NativeWindowsVmBackend {
         //    uvm_<guid>` — the AVF `vm_<cid>` analog).
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             id: sandbox_id,
             kind: SandboxKind::NativeWindowsVm,
             name: format!("{}-{}", spec.name_hint, &sandbox_id.to_string()[..8]),
@@ -2440,6 +2441,7 @@ mod tests {
         use crate::spec::ResourceLimits;
         SandboxRecord {
             sandbox: Sandbox {
+                recipe_content_hash: String::new(),
                 id,
                 kind: SandboxKind::NativeWindowsVm,
                 name: "row".into(),

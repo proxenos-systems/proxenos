@@ -722,6 +722,7 @@ impl NativeLinuxBackend {
         // running container with no row — best-effort tear it down.
         let record = SandboxRecord {
             sandbox: Sandbox {
+                recipe_content_hash: spec.recipe_content_hash.clone(),
                 id: sandbox_id,
                 kind: SandboxKind::NativeLinux,
                 name: format!("{}-{}", spec.name_hint, &sandbox_id.to_string()[..8]),
@@ -1923,6 +1924,7 @@ mod tests {
             .store
             .insert_sandbox(&SandboxRecord {
                 sandbox: Sandbox {
+                    recipe_content_hash: String::new(),
                     id: sandbox_id,
                     kind: SandboxKind::NativeLinux,
                     name: "teardown-test".into(),

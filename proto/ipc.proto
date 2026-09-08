@@ -1072,6 +1072,9 @@ message SandboxSummary {
   string termination_reason = 10;        // empty while live; termination_reason_str otherwise
   uint64 memory_bytes = 11;              // limits projection
   uint32 cpu_millicores = 12;            // effective cpu allocation
+  // gortyn/3.2 (PRD decision 9): SHA-256 of the launch recipe, projected
+  // from the spec BLOB on List and Get; empty for raw creates. Append-only.
+  string recipe_content_hash = 13;
 }
 
 // =============================================================================

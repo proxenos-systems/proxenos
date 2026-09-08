@@ -1547,6 +1547,7 @@ fn sandbox_summary_to_json(s: &proto::SandboxSummary) -> Value {
         "termination_reason": opt_string(&s.termination_reason),
         "memory_bytes": s.memory_bytes,
         "cpu_millicores": s.cpu_millicores,
+        "recipe_content_hash": s.recipe_content_hash,
     })
 }
 
