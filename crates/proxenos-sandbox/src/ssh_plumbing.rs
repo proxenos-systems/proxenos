@@ -16,11 +16,16 @@
 //!
 //! The derivation mirrors decision 2's identities filter: the agent socket
 //! supplies the operator's KEYS ∩ the grants; this file supplies the
-//! operator's HOST TRUST ∩ the network policy. Nothing about an
-//! undeclared host crosses — not a name, not a key — and an empty
-//! derivation is a state, not an error: the client fails closed ("Host
-//! key verification failed") and the remedy is on the host, never
-//! `StrictHostKeyChecking no`, never a sandbox-side trust-on-first-use.
+//! operator's HOST TRUST ∩ the network policy. No line that fails to
+//! vouch for (or revoke) a reachable `(host, port)` crosses; a retained
+//! line crosses with its patterns and negations VERBATIM, so a broader
+//! wildcard the operator wrote (`*.example` for a `*.corp.example`
+//! destination) or a negated alias on the same line is disclosed to the
+//! sandbox — a metadata disclosure accepted at 3.2 (the review record),
+//! never new trust for a reachable host. An empty derivation is a state,
+//! not an error: the client fails closed ("Host key verification failed")
+//! and the remedy is on the host, never `StrictHostKeyChecking no`, never
+//! a sandbox-side trust-on-first-use.
 //!
 //! Matching is OpenSSH's own (`hostfile.c`, `match.c`, `misc.c`
 //! `put_host_port`): the lookup token is the bare host on port 22 and
@@ -52,6 +57,10 @@ const GUEST_KNOWN_HOSTS: &str = "/run/proxenos/known_hosts";
 /// path; `--egress-connect` is its ssh ProxyCommand mode).
 const GUEST_ENTRYPOINT: &str = "/usr/local/bin/proxenos-agent-entrypoint";
 
+/// OpenSSH's `match_pattern_list` subpattern buffer is 1024 bytes; a
+/// subpattern of this length or more makes the WHOLE hosts field a
+/// non-match (`match.c`).
+const MAX_SUBPATTERN_LEN: usize = 1023;
 /// The salt OpenSSH's `ssh-keygen -H` uses — exactly the HMAC-SHA1 output
 /// length; `extract_salt` refuses any other length, so we do too.
 const HASH_SALT_LEN: usize = 20;
@@ -63,10 +72,15 @@ const HASH_SALT_LEN: usize = 20;
 /// costs 12–18 ns per unit, so this bound holds a pathological
 /// wildcard-heavy store near one second at one create (+6 MB). The
 /// concrete-name shortcut charges its worst-case backtracking per (glob
-/// target, element) pair — two targets per declared port — so an honest
-/// store of `host,ip` lines against a two-port wildcard destination stays
-/// inside this budget past 25,000 lines (a 5,000-host fleet's distributed
-/// `ssh_known_hosts`); at 1,000,000 the same shape emptied at ~500 lines.
+/// target, element) pair — two to four targets per declared port — so an
+/// honest store of `host,ip` lines against a two-port wildcard destination
+/// stays inside this budget past 25,000 lines (a 5,000-host fleet's
+/// distributed `ssh_known_hosts`); at 1,000,000 the same shape emptied at
+/// ~500 lines. WILDCARD source lines take the automaton path and cost
+/// ~70–150k units each per target: a store of `@cert-authority
+/// *.teamN.corp.example` lines against a wildcard destination empties
+/// somewhere between 100 and 500 lines per declared port — the known
+/// availability limit, `docs/future/0113`.
 const MAX_PATTERN_MATCH_WORK: usize = 64_000_000;
 /// The protocols a declared destination may carry; each contributes its
 /// effective ports to the destination's token set.
@@ -206,10 +220,7 @@ fn derive_known_hosts_with_budget<'a>(
     destinations: &[AllowedDestination],
     mut work_left: usize,
 ) -> Derivation {
-    let targets: Vec<Target> = destinations
-        .iter()
-        .flat_map(Target::from_destination)
-        .collect();
+    let targets = Target::from_destinations(destinations);
     // Inspect the whole store first: a revocation after an ordinary trust
     // line must change the result just as one before it does.
     let parsed: Vec<_> = lines
@@ -356,36 +367,76 @@ enum Target {
 }
 
 impl Target {
-    fn from_destination(d: &AllowedDestination) -> Vec<Self> {
-        let ports: BTreeSet<u16> = PROTOCOLS
-            .iter()
-            .filter(|p| d.protocols.contains(p))
-            .flat_map(|&p| d.effective_ports(p))
-            .collect();
-        let (name, wildcard) = match &d.host_pattern {
-            DnsHostPattern::Exact(host) => (host.clone(), false),
-            DnsHostPattern::SubdomainGlob(apex) => (format!("*.{apex}"), true),
-            // Unknown shapes provision nothing.
-            _ => return Vec::new(),
+    /// Every lookup token OpenSSH can form for the declared destinations,
+    /// on every port each host is reachable on. Two rules beyond
+    /// `put_host_port` (gortyn/3.2 re-review, the door review's follow-up):
+    ///
+    /// - A non-default-port lookup has TWO paths: `[host]:port`, and on
+    ///   `HOST_NEW` the BARE host again (`sshconnect.c` `check_host_key`,
+    ///   `case HOST_NEW` with `port != SSH_DEFAULT_PORT`). A line that
+    ///   matches either path — trust or revocation — is consulted, so both
+    ///   spellings are tokens for such a port.
+    /// - A host declared exact is reachable on every port of every
+    ///   wildcard destination that matches it; its tokens cover those
+    ///   ports too, because a hashed line (a revocation of
+    ///   `[host]:port`, say) can only ever match an EXACT token.
+    fn from_destinations(destinations: &[AllowedDestination]) -> Vec<Self> {
+        let ports_of = |d: &AllowedDestination| -> BTreeSet<u16> {
+            PROTOCOLS
+                .iter()
+                .filter(|p| d.protocols.contains(p))
+                .flat_map(|&p| d.effective_ports(p))
+                .collect()
         };
-        // Network policy accepts the canonical name and ONE terminal dot.
-        // OpenSSH lowercases, but default proxied lookups retain that dot.
-        // Include both token languages so alias revocations cannot vanish.
-        let dotted = format!("{name}.");
-        ports
-            .into_iter()
-            .flat_map(|port| [host_token(&name, port), host_token(&dotted, port)])
-            .map(|token| {
-                if wildcard {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for d in destinations {
+            let (name, wildcard) = match &d.host_pattern {
+                DnsHostPattern::Exact(host) => (host.clone(), false),
+                DnsHostPattern::SubdomainGlob(apex) => (format!("*.{apex}"), true),
+                // Unknown shapes provision nothing.
+                _ => continue,
+            };
+            let mut ports = ports_of(d);
+            if !wildcard {
+                for other in destinations {
+                    if matches!(other.host_pattern, DnsHostPattern::SubdomainGlob(_))
+                        && other.host_pattern.matches(&name)
+                    {
+                        ports.extend(ports_of(other));
+                    }
+                }
+            }
+            // Network policy accepts the canonical name and ONE terminal
+            // dot. OpenSSH lowercases, but default proxied lookups retain
+            // that dot. Include both languages so alias revocations cannot
+            // vanish.
+            let dotted = format!("{name}.");
+            let mut tokens = BTreeSet::new();
+            for port in ports {
+                for spelling in [&name, &dotted] {
+                    tokens.insert(host_token(spelling, port));
+                    if port != 22 {
+                        // The bare fallback path of a non-default port.
+                        tokens.insert(host_token(spelling, 22));
+                    }
+                }
+            }
+            for token in tokens {
+                if !seen.insert((wildcard, token.clone(), name.clone())) {
+                    continue;
+                }
+                out.push(if wildcard {
                     Self::Glob {
                         token,
                         label: name.clone(),
                     }
                 } else {
                     Self::Exact(token)
-                }
-            })
-            .collect()
+                });
+            }
+        }
+        out
     }
 }
 
@@ -594,6 +645,16 @@ fn parse_hosts_field(field: &str) -> Option<HostsField<'_>> {
     if elements.is_empty() {
         return None;
     }
+    // `match_pattern_list` copies a subpattern (after its `!`) into a
+    // 1024-byte buffer and returns NO MATCH for the whole list once a
+    // subpattern reaches 1023 bytes, so such a line vouches for nothing
+    // and revokes nothing in OpenSSH. Trimming its aliases would revive it.
+    if elements
+        .iter()
+        .any(|e| e.pattern.len() >= MAX_SUBPATTERN_LEN)
+    {
+        return None;
+    }
     Some(HostsField::Plain(elements))
 }
 
@@ -724,10 +785,10 @@ mod tests {
                 vec![],
             ),
             (
-                "plain host is NOT a match for a non-22 declared port",
+                "a plain host line IS consulted for a non-22 port: the bare-name fallback",
                 vec![plain_gh.clone()],
                 vec![dest("github.com", &[443], &[Ssh])],
-                vec![],
+                vec![plain_gh.clone()],
                 vec![],
             ),
             (
@@ -759,10 +820,10 @@ mod tests {
                 vec![],
             ),
             (
-                "hashed lines are port-exact: the bare-host hash does not vouch for :443",
+                "a bare-host hash IS consulted for :443: the bare-name fallback",
                 vec![hashed_gh.clone()],
                 vec![dest("github.com", &[443], &[Ssh])],
-                vec![],
+                vec![hashed_gh.clone()],
                 vec![],
             ),
             (
@@ -982,7 +1043,9 @@ mod tests {
             ("git?.corp.example,!git*.corp.example", 22, false),
             ("*.other.example", 22, false),
             ("[git?.corp.example]:2222", 2222, true),
-            ("*.corp.example", 2222, false),
+            // A bare revocation is consulted on the port's bare-name
+            // fallback path, so it crosses with the bracketed trust.
+            ("*.corp.example", 2222, true),
             ("[*.corp.example]:2222", 22, false),
         ] {
             let ordinary = format!("{} {KEY}", host_token("*.corp.example", port));
@@ -1244,6 +1307,305 @@ mod tests {
             Some(true),
             "ordinary concrete names still use the fast path",
         );
+    }
+
+    /// Real `ssh-keygen -H` of `[api.corp.example]:2222` (OpenSSH 10.3p1,
+    /// 2026-09-08, the door review's follow-up), confirmed by `-F` on the
+    /// bracket token and a non-match on the bare name.
+    const HASHED_API_CORP_2222: &str =
+        "|1|aZJWtDw7BSsGeAK15eEuLhi/4Ts=|2vbCUSzBw2T09zyPaTqlzb8MynA=";
+
+    /// OpenSSH retries the BARE host when a non-default-port lookup is
+    /// `HOST_NEW`, so a bare-name revocation applies to `host:2222` and
+    /// must cross with the trust that reaches the same host — for an
+    /// exact destination, and for a wildcard one. The same fallback makes
+    /// bare trust reachable on the non-default port (the last row): the
+    /// derived store copies exactly what the client would consult.
+    #[test]
+    fn derive_known_hosts_keeps_bare_name_lines_for_non_default_port_lookups() {
+        let broad = format!("*.example {KEY}");
+        let revoked = format!("@revoked api.corp.example {KEY}");
+        let bare_trust = format!("api.corp.example {KEY}");
+        for (name, dests, source, expected) in [
+            (
+                "exact non-default port beside a port-22 neighbour",
+                vec![
+                    dest("api.corp.example", &[2222], &[Protocol::Ssh]),
+                    dest("helper.example", &[22], &[Protocol::Ssh]),
+                ],
+                vec![broad.clone(), revoked.clone()],
+                vec![broad.clone(), revoked.clone()],
+            ),
+            (
+                "wildcard destination on a non-default port",
+                vec![dest("*.corp.example", &[2222], &[Protocol::Ssh])],
+                vec![broad.clone(), revoked.clone()],
+                vec![broad.clone(), revoked.clone()],
+            ),
+            (
+                "bare trust reaches the non-default port through the fallback",
+                vec![dest("api.corp.example", &[2222], &[Protocol::Ssh])],
+                vec![bare_trust.clone()],
+                vec![bare_trust.clone()],
+            ),
+        ] {
+            let got = derive_known_hosts(source.iter().map(String::as_str), &dests);
+            assert_eq!(got.lines, expected, "{name}");
+            assert!(got.skipped.is_empty(), "{name}: {:?}", got.skipped);
+        }
+    }
+
+    /// A host declared exact on one port is reachable on every port of a
+    /// wildcard destination that matches it. A hashed revocation of
+    /// `[host]:port` can only match an exact token, so the exact host's
+    /// tokens must cover the wildcard's ports too — otherwise the
+    /// revocation is dropped while the bare trust survives and the
+    /// client's bare-name fallback accepts the revoked key.
+    #[test]
+    fn derive_known_hosts_exact_hosts_inherit_the_ports_of_overlapping_wildcards() {
+        let trust = format!("api.corp.example {KEY}");
+        let revoked = format!("@revoked {HASHED_API_CORP_2222} {KEY}");
+        let dests = [
+            dest("api.corp.example", &[22], &[Protocol::Ssh]),
+            dest("*.corp.example", &[2222], &[Protocol::Ssh]),
+        ];
+        let got = derive_known_hosts([trust.as_str(), revoked.as_str()], &dests);
+        assert_eq!(got.lines, [trust, revoked]);
+        assert!(got.skipped.iter().any(|gap| matches!(
+            gap,
+            Skipped::GlobSuppressedByHashedRevocation { pattern } if pattern == "*.corp.example"
+        )));
+    }
+
+    /// `match_pattern_list` refuses the WHOLE hosts field once a
+    /// subpattern reaches 1023 bytes, so such a line matches nothing in
+    /// OpenSSH; trimming its aliases must not revive it. The boundary is
+    /// checked against `ssh-keygen -F` where OpenSSH is installed.
+    #[test]
+    fn parse_hosts_field_refuses_an_overlong_subpattern_like_openssh() {
+        let ok = format!("helper.example,{}", "a".repeat(1022));
+        let too_long = format!("helper.example,{}", "a".repeat(1023));
+        let negated_ok = format!("helper.example,!{}", "a".repeat(1022));
+        assert!(parse_hosts_field(&ok).is_some());
+        assert!(parse_hosts_field(&negated_ok).is_some());
+        assert!(parse_hosts_field(&too_long).is_none());
+
+        let dests = [dest("helper.example", &[22], &[Protocol::Ssh])];
+        let revived = format!("{too_long} {KEY}");
+        assert!(
+            derive_known_hosts([revived.as_str()], &dests)
+                .lines
+                .is_empty(),
+            "an alias OpenSSH ignores must not be trimmed into a usable line"
+        );
+        let kept = format!("{ok} {KEY}");
+        assert_eq!(
+            derive_known_hosts([kept.as_str()], &dests).lines,
+            [format!("helper.example {KEY}")]
+        );
+
+        if which_binary("ssh-keygen").is_none() {
+            eprintln!("skipping the ssh-keygen -F boundary check: ssh-keygen not found");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for (field, matches) in [(&ok, true), (&too_long, false)] {
+            let path = dir.path().join("known_hosts");
+            std::fs::write(&path, format!("{field} {KEY}\n")).unwrap();
+            let status = std::process::Command::new("ssh-keygen")
+                .args(["-F", "helper.example", "-f"])
+                .arg(&path)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert_eq!(
+                status.success(),
+                matches,
+                "ssh-keygen -F disagrees at a {}-byte subpattern",
+                field.len() - "helper.example,".len()
+            );
+        }
+    }
+
+    fn which_binary(name: &str) -> Option<PathBuf> {
+        let extra = [
+            "/usr/sbin",
+            "/usr/local/sbin",
+            "/opt/homebrew/sbin",
+            "/usr/bin",
+            "/bin",
+        ];
+        std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(extra.iter().map(PathBuf::from))
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum HostKeyVerdict {
+        Revoked,
+        VerifiedThenAuthRefused,
+    }
+
+    /// An unmodified `ssh` against an inetd-mode `sshd` over the
+    /// ProxyCommand's stdio (no listener, no port, this user), with the
+    /// given store as the only known_hosts. The verdict is read off the
+    /// client's own words: the REVOKED banner, or "Permission denied" —
+    /// host verification passed and every auth method is off.
+    fn real_client_verdict(
+        ssh: &Path,
+        sshd: &Path,
+        sshd_config: &Path,
+        store: &Path,
+        port: u16,
+    ) -> HostKeyVerdict {
+        let proxy = format!(
+            "ProxyCommand={} -i -e -f {}",
+            sshd.display(),
+            sshd_config.display()
+        );
+        let output = std::process::Command::new(ssh)
+            .args(["-F", "/dev/null", "-p", &port.to_string(), "-o", &proxy])
+            .arg("-o")
+            .arg(format!("UserKnownHostsFile={}", store.display()))
+            .args([
+                "-o",
+                "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "IdentityAgent=none",
+                "-o",
+                "UpdateHostKeys=no",
+                "-o",
+                "ConnectTimeout=15",
+                "nobody@api.corp.example",
+                "true",
+            ])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("REVOKED") {
+            HostKeyVerdict::Revoked
+        } else if stderr.contains("Permission denied") {
+            HostKeyVerdict::VerifiedThenAuthRefused
+        } else {
+            panic!(
+                "unclassifiable ssh outcome for {}: {stderr}",
+                store.display()
+            );
+        }
+    }
+
+    /// The real client is the oracle for the two lookup paths of a
+    /// non-default port: the derived store must reach the SAME host-key
+    /// verdict as the operator's source store — revoked where the operator
+    /// revoked (the two follow-up cases), verified where not (the positive
+    /// control). Self-skips without OpenSSH's three binaries or where
+    /// `ssh-keygen` cannot write a key (the hlin-1 runner).
+    #[test]
+    fn derived_store_reaches_the_source_store_verdict_under_a_real_client() {
+        let (Some(ssh), Some(sshd), Some(keygen)) = (
+            which_binary("ssh"),
+            which_binary("sshd"),
+            which_binary("ssh-keygen"),
+        ) else {
+            eprintln!("skipping the real-client oracle: ssh, sshd or ssh-keygen not found");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let host_key = dir.path().join("host");
+        let keygen_out = std::process::Command::new(&keygen)
+            .args(["-q", "-t", "ed25519", "-N", ""])
+            .arg("-f")
+            .arg(&host_key)
+            .output()
+            .unwrap();
+        if !keygen_out.status.success() {
+            eprintln!(
+                "skipping the real-client oracle: ssh-keygen cannot write a host key here: {}",
+                String::from_utf8_lossy(&keygen_out.stderr).trim()
+            );
+            return;
+        }
+        let pub_line = std::fs::read_to_string(dir.path().join("host.pub")).unwrap();
+        let key = pub_line
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let sshd_config = dir.path().join("sshd_config");
+        std::fs::write(
+            &sshd_config,
+            format!(
+                "HostKey {}\nPidFile {}\nUsePAM no\nPasswordAuthentication no\n\
+                 KbdInteractiveAuthentication no\nPubkeyAuthentication no\n\
+                 HostbasedAuthentication no\nPermitEmptyPasswords no\nLogLevel ERROR\n",
+                host_key.display(),
+                dir.path().join("sshd.pid").display()
+            ),
+        )
+        .unwrap();
+
+        let broad = format!("*.example {key}");
+        let bare_revoked = format!("@revoked api.corp.example {key}");
+        let bare_trust = format!("api.corp.example {key}");
+        let hashed_revoked = format!("@revoked {HASHED_API_CORP_2222} {key}");
+        let cases: [(&str, Vec<AllowedDestination>, Vec<String>, HostKeyVerdict); 3] = [
+            (
+                "A: bare-name revocation, exact non-default port",
+                vec![
+                    dest("api.corp.example", &[2222], &[Protocol::Ssh]),
+                    dest("helper.example", &[22], &[Protocol::Ssh]),
+                ],
+                vec![broad.clone(), bare_revoked.clone()],
+                HostKeyVerdict::Revoked,
+            ),
+            (
+                "B: hashed bracket revocation reachable through a wildcard's port",
+                vec![
+                    dest("api.corp.example", &[22], &[Protocol::Ssh]),
+                    dest("*.corp.example", &[2222], &[Protocol::Ssh]),
+                ],
+                vec![bare_trust.clone(), hashed_revoked.clone()],
+                HostKeyVerdict::Revoked,
+            ),
+            (
+                "positive control: no revocation",
+                vec![
+                    dest("api.corp.example", &[2222], &[Protocol::Ssh]),
+                    dest("helper.example", &[22], &[Protocol::Ssh]),
+                ],
+                vec![broad.clone()],
+                HostKeyVerdict::VerifiedThenAuthRefused,
+            ),
+        ];
+        for (name, dests, source, expected) in cases {
+            let derived = derive_known_hosts(source.iter().map(String::as_str), &dests);
+            let source_store = dir.path().join("source");
+            let derived_store = dir.path().join("derived");
+            std::fs::write(&source_store, source.join("\n") + "\n").unwrap();
+            std::fs::write(&derived_store, derived.lines.join("\n") + "\n").unwrap();
+            let from_source = real_client_verdict(&ssh, &sshd, &sshd_config, &source_store, 2222);
+            let from_derived = real_client_verdict(&ssh, &sshd, &sshd_config, &derived_store, 2222);
+            assert_eq!(
+                from_source, expected,
+                "{name}: the source store is the oracle"
+            );
+            assert_eq!(
+                from_derived, expected,
+                "{name}: derived {:?} vs source {source:?}",
+                derived.lines
+            );
+        }
     }
 
     #[test]
