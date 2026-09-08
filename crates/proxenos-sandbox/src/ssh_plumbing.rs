@@ -58,7 +58,16 @@ const HASH_SALT_LEN: usize = 20;
 /// Bound the total pattern-state work at one sandbox birth. A pathological
 /// local trust store must not monopolize create(), nor may an unfinished
 /// revocation match disappear while an earlier trust line survives.
-const MAX_PATTERN_MATCH_WORK: usize = 1_000_000;
+///
+/// Calibrated 2026-09-08 (gortyn/3.2 re-review) by measurement: the search
+/// costs 12–18 ns per unit, so this bound holds a pathological
+/// wildcard-heavy store near one second at one create (+6 MB). The
+/// concrete-name shortcut charges its worst-case backtracking per (glob
+/// target, element) pair — two targets per declared port — so an honest
+/// store of `host,ip` lines against a two-port wildcard destination stays
+/// inside this budget past 25,000 lines (a 5,000-host fleet's distributed
+/// `ssh_known_hosts`); at 1,000,000 the same shape emptied at ~500 lines.
+const MAX_PATTERN_MATCH_WORK: usize = 64_000_000;
 /// The protocols a declared destination may carry; each contributes its
 /// effective ports to the destination's token set.
 const PROTOCOLS: [Protocol; 4] = [
@@ -1135,6 +1144,33 @@ mod tests {
         )));
     }
 
+    /// The budget must admit an honest fleet-sized store: 20,000 realistic
+    /// `host,ip` lines against a two-port wildcard destination derive in
+    /// full (the unmatched IP alias trimmed off each), where the original
+    /// 1,000,000-unit budget emptied the whole derivation below 500 lines
+    /// and 8,000,000 below 5,000.
+    #[test]
+    fn derive_known_hosts_budget_admits_a_fleet_sized_store() {
+        let lines: Vec<String> = (0..20_000)
+            .map(|i| {
+                format!(
+                    "host{i:05}.corp.example,192.168.{}.{} {KEY}",
+                    (i / 256) % 256,
+                    i % 256
+                )
+            })
+            .collect();
+        let got = derive_known_hosts(
+            lines.iter().map(String::as_str),
+            &[dest("*.corp.example", &[22, 2222], &[Protocol::Ssh])],
+        );
+        assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+        assert_eq!(got.lines.len(), 20_000);
+        for (i, line) in got.lines.iter().enumerate() {
+            assert_eq!(*line, format!("host{i:05}.corp.example {KEY}"));
+        }
+    }
+
     #[test]
     fn patterns_intersect_matches_an_exhaustive_small_language() {
         // These patterns can match strings of length at most three.
@@ -1190,11 +1226,12 @@ mod tests {
 
     #[test]
     fn concrete_positive_matching_is_charged_for_worst_case_backtracking() {
-        let positive = format!("{}.example", "a".repeat(8192));
-        let negative = format!("*{}b", "a".repeat(4096));
+        // Sized against the 64M budget: the widths (~98k) fit the
+        // state-vector charge, but the greedy matcher's worst case —
+        // retrying the long negative at each `a` — is ~2.1G units.
+        let positive = format!("{}.example", "a".repeat(65_536));
+        let negative = format!("*{}b", "a".repeat(32_768));
         let mut budget = MAX_PATTERN_MATCH_WORK;
-        // The input is small enough to fit the state-vector charge, but
-        // the greedy matcher retries the long negative at each `a`.
         assert_eq!(
             patterns_intersect("*.example", &positive, &[&negative], &mut budget),
             None,
