@@ -2188,16 +2188,19 @@ mod tests {
     }
 
     /// gortyn/3.2 re-review: a transient accept fault must not end the
-    /// per-sandbox control listener before the entrypoint's hello. Two
-    /// peers queue before the descriptor squeeze, each sending an oversized
-    /// length prefix so its handshake is refused at once. The loop admits
-    /// the first on its spare descriptor, meets EMFILE on the second and
-    /// backs off instead of returning (the pre-fix loop returned here, and
-    /// the sandbox's only control door was gone); with the limit restored it
-    /// refuses the second and completes a valid hello.
+    /// per-sandbox control listener before the entrypoint's hello. The
+    /// descriptors are squeezed to zero free BEFORE the loop starts, so
+    /// its spare is vacant and its very first accept meets EMFILE: the
+    /// loop must back off and stay alive (the pre-fix loop returned here,
+    /// and the sandbox's only door was gone — a retry that returned on
+    /// `Backoff` would fail the same way). One freed descriptor then
+    /// admits the peer queued before the squeeze, whose oversized length
+    /// prefix the handshake refuses at once (the peer reads EOF), and with
+    /// the limit restored a valid hello completes the handshake.
     #[tokio::test]
     async fn control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello() {
         use std::io::Write as _;
+        use tokio::io::AsyncReadExt as _;
         if std::env::var_os("NEXTEST").is_none() {
             eprintln!("skipping control descriptor exhaustion: needs nextest process isolation");
             return;
@@ -2218,30 +2221,26 @@ mod tests {
             .register_pid(std::process::id() as i32, sandbox_id)
             .await;
         let listener = bind_control_socket(&socket_dir, &socket_path).unwrap();
+
+        // Queued before the squeeze (a synchronous connect does not yield),
+        // with a frame the handshake refuses at once: a length prefix past
+        // MAX_FRAME_BYTES.
+        let mut queued = std::os::unix::net::UnixStream::connect(&socket_path).unwrap();
+        queued.write_all(&u32::MAX.to_be_bytes()).unwrap();
+        queued.set_nonblocking(true).unwrap();
+        let mut queued = tokio::net::UnixStream::from_std(queued).unwrap();
+
+        let (mut hogs, restore) = exhaust_descriptors();
         let task = tokio::spawn(run_uds_control_listener_loop(
             listener,
             backend.clone(),
             sandbox_id,
         ));
-        // The loop takes its spare descriptor and parks in accept.
-        tokio::task::yield_now().await;
-
-        // Synchronous connects do not yield to the listener: both peers are
-        // queued unaccepted, each with a frame the handshake refuses at once
-        // (a length prefix past MAX_FRAME_BYTES).
-        let oversized = u32::MAX.to_be_bytes();
-        let mut first = std::os::unix::net::UnixStream::connect(&socket_path).unwrap();
-        first.write_all(&oversized).unwrap();
-        let mut second = std::os::unix::net::UnixStream::connect(&socket_path).unwrap();
-        second.write_all(&oversized).unwrap();
-        let (hogs, restore) = exhaust_descriptors();
-
-        // The first peer is admitted on the reserve and refused; the second
-        // meets EMFILE and the loop backs off.
+        // Two exhaustion backoffs' worth of EMFILE on the first accept.
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         assert!(
             !task.is_finished(),
-            "descriptor exhaustion must not end the control listener"
+            "EMFILE on the first accept must not end the control listener"
         );
         assert!(
             backend
@@ -2251,12 +2250,24 @@ mod tests {
                 .await
                 .get(&sandbox_id)
                 .is_none(),
-            "no refused peer installs a control channel"
+            "nothing was accepted, so nothing installed a control channel"
+        );
+
+        // One freed descriptor: the queued peer is accepted, refused, dropped.
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        let mut byte = [0u8; 1];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(5), queued.read(&mut byte))
+            .await
+            .expect("the recovered listener reaches the queued peer")
+            .unwrap();
+        assert_eq!(n, 0, "the refused peer reads EOF");
+        assert!(
+            !task.is_finished(),
+            "a refused handshake keeps the listener waiting for the entrypoint"
         );
 
         drop(hogs);
         drop(restore);
-        drop((first, second));
         let mut conn = Connection::connect(&socket_path).await.unwrap();
         conn.send(&ipc::ClientFrame {
             request_id: 1,
