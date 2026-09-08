@@ -583,6 +583,13 @@ Proxy implementation:
 
 #### SSH/TCP passthrough
 
+> *Superseded 2026-09-07 (ADR 0037):* SSH and the other declared protocols
+> ride the CONNECT path under the recipe's declared protocol; the
+> port-distinguished raw passthrough (`SO_ORIGINAL_DST` / the framed vsock
+> prefix) is not built and is folded into the reserved transparent-proxy
+> follow-on. The runtime is no longer HTTPS-only. The sketch below is retained
+> for history.
+
 `Protocol::Ssh` and `Protocol::Tcp` destinations need raw TCP passthrough — there's no HTTP-style request line to parse for the destination. The proxy distinguishes these by the destination port (22 for SSH, anything else declared in the policy for TCP) and by the policy itself (a destination declared with `Protocol::Tcp` is passthrough-only).
 
 For SSH/TCP, the sandbox-side connection has no application-protocol framing; the harness opens a raw TCP socket to (e.g.) `git@github.com:22`. The Linux iptables rules DNAT this to the proxy; the proxy reads no bytes initially; it knows the original destination via `getsockopt(SO_ORIGINAL_DST)` (the kernel records the pre-DNAT destination). The proxy applies policy based on that destination, opens the outbound connection, and bidirectionally byte-copies.
@@ -1113,7 +1120,7 @@ These land in CLAUDE.md as part of milestone 3.10:
 
 1. `DnsAllowList(NetworkPolicy)` is a real variant on `NetworkingMode`.
 2. The `NetworkPolicy` capability grant is in the engine; templates are seedable.
-3. Sandboxes with `DnsAllowList` reach declared destinations over **HTTPS** (CONNECT passthrough) and cannot reach others. SSH/TCP raw passthrough is type-modeled in `NetworkPolicy` (the `Protocol::Ssh`/`Tcp` variants + the lattice) but not yet wired in the egress proxy — the v1.0 runtime is HTTPS-CONNECT-only; SSH/TCP egress is reserved. **(reconciled, 3.10)**
+3. Sandboxes with `DnsAllowList` reach declared destinations over **HTTPS** (CONNECT passthrough) and cannot reach others. SSH/TCP raw passthrough is type-modeled in `NetworkPolicy` (the `Protocol::Ssh`/`Tcp` variants + the lattice) but not yet wired in the egress proxy — the v1.0 runtime is HTTPS-CONNECT-only; SSH/TCP egress is reserved. **(reconciled, 3.10; superseded 2026-09-07 — ADR 0037: SSH and the other declared protocols ride CONNECT under the recipe's declared protocol; the runtime is no longer HTTPS-only)**
 4. Every connection generates the appropriate audit events.
 5. Capability revocation takes effect on the next connection attempt.
 6. Linux and macOS AVF backends both work.

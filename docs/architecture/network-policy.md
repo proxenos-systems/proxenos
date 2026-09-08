@@ -206,13 +206,24 @@ repo-correctness-hardening M4 ruling (`docs/future/0060`), which resolved a
 long-standing disagreement between the lattice and enforcement in favour of
 `admits`.
 
-**As-built scope note.** The v1.0 egress proxy implements **HTTPS CONNECT
-passthrough only** — `serve` checks every connection as `Protocol::Https`. The
-type models `Http`, `Ssh`, and `Tcp` (and the `allow_http` flag) for the lattice
-and forward-compatibility, but raw SSH/TCP passthrough (`SO_ORIGINAL_DST` on
-Linux, a framed prefix on macOS) is not yet wired in the proxy; those protocols
-and `allow_http` are inert at runtime until that path lands. The `bandwidth_cap_bps`
-field is likewise modeled but not enforced in v1.0 (the reserved
+**Scope note (ADR 0037, 2026-09-07).** The egress proxy admits `CONNECT
+host:port` under the **first declared protocol that admits `(host, port)`**, in
+port-affine order (the protocol whose scheme default equals the port first,
+then `Https`, `Ssh`, `Http`, `Tcp`), and records that protocol's string in the
+`protocol` field of the `network.*` rows and the `network_connections` mirror.
+All four protocols are live under that one rule. The proxy **never classifies
+the stream** (CONNECT-passthrough): the label is the recipe author's
+declaration and the scheme-default-port macro; host and port are what is
+enforced. A bare `Https` destination admits nothing on 22 (effective ports
+`{443}`); `Https` with explicit `ports: [22]` is admitted and audited as
+`https`/22 — visible, never relabeled; a nonstandard SSH port is declared
+truthfully as `Ssh` with explicit ports. `allow_http` still gates `Http`
+inside `permits`; `Tcp` still requires explicit ports. The port-distinguished
+raw passthrough the v1.0 PRD sketched (`SO_ORIGINAL_DST` on Linux, a framed
+prefix on macOS) is superseded, not built. *As-built status:* the proxy call
+site (step 5 above) pins `Protocol::Https` until the gortyn/3.2 network path
+lands; the `Ssh`/`Tcp`/`Http` arms are inert until then. The
+`bandwidth_cap_bps` field is modeled but not enforced (the reserved
 `bandwidth_exceeded` denial reason marks where enforcement will attach).
 
 ## Capability gating
@@ -253,8 +264,11 @@ DNS *more* simply than a daemon-side resolver would have. **Reserved for v1.x**
 (each a documented add-on, not a casual change): a DNS-based **transparent
 proxy** — synthetic-loopback answers plus an in-guest interceptor — so
 *non-proxy-aware* clients (e.g. Node `fetch`/undici, which ignore `HTTPS_PROXY`)
-can egress; and a `network.dns_query` audit kind. The revisit trigger is a
-first-class harness recipe (v1.0/phase-4) found to ignore the proxy env.
+can egress; and a `network.dns_query` audit kind. The revisit trigger
+(restated by ADR 0037) is a first-class harness whose transport ignores the
+proxy env AND has no proxy affordance of its own — an embedded libgit2/libssh2
+git transport would meet it; OpenSSH does not (`ProxyCommand`, which the
+gortyn/3.2 client plumbing uses).
 
 ## CONNECT-passthrough and the credential-safety posture
 
@@ -345,9 +359,12 @@ and transport differ.
 - **MITM deep-audit engine** — TLS-terminating proxy mode; refused at create in
   v1.0. [`docs/future/0013`](../future/0013-mitm-deep-audit-mode.md).
 - **DNS transparent proxy** — synthetic-loopback answers + in-guest interceptor
-  for non-proxy-aware clients, and a `network.dns_query` audit kind.
-- **SSH/TCP raw passthrough** and `bandwidth_cap_bps` enforcement — type-modeled,
-  not yet wired in the proxy.
+  for non-proxy-aware clients, and a `network.dns_query` audit kind. Trigger
+  (ADR 0037): a first-class harness whose git/ssh transport cannot be pointed
+  at `ProxyCommand`. The v1.0 PRD's port-distinguished raw passthrough
+  (`SO_ORIGINAL_DST` / the framed vsock prefix) is folded in here — SSH and TCP
+  ride CONNECT instead.
+- **`bandwidth_cap_bps` enforcement** — type-modeled, not wired in the proxy.
 - **`get_network_policy_for_recipe` (IPC tag 60)** — previews the policy a recipe
   would launch with. It needs the **recipe registry**, which is a
   **v1.0/phase-4** deliverable; the dispatch handler is a documented `bad_request`

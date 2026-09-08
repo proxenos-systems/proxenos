@@ -211,10 +211,10 @@ pub enum Protocol {
     Https,
     /// Plain HTTP — disallowed unless the policy sets `allow_http`.
     Http,
-    /// SSH — raw TCP passthrough; original destination read via
-    /// `SO_ORIGINAL_DST` on Linux or via a framed prefix on macOS.
+    /// SSH — rides the CONNECT path under this declared label (ADR 0037);
+    /// the proxy enforces host and port, never the stream.
     Ssh,
-    /// Generic TCP — same passthrough as SSH but on declared ports.
+    /// Generic TCP — the same CONNECT path, on declared ports only.
     Tcp,
 }
 
