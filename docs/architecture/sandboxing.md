@@ -165,8 +165,9 @@ sandbox sees identities and signatures only. Per PRD decisions 2–6
   sandbox — an attribution boundary against OTHER sandboxes (only a
   sandbox's own control directory is mounted; the `sandbox-sockets/` parent
   never is by the platform, and an operator `Bind` that hands it over —
-  any writable bind overlapping the daemon's state directory — WARNs at
-  create as the N12 net's third hook, `state_dir`), not against the
+  any bind overlapping the daemon's state directory, read-only included —
+  WARNs at create as the N12 net's third hook, `state_dir`; read-only mounts
+  still permit socket connections), not against the
   operator's own uid, which already holds the
   operator's unfiltered upstream agent, of which the brokered door is a
   strict subset (allow-listed message types, parsed TBS, destination check,

@@ -1275,9 +1275,10 @@ async fn main() -> anyhow::Result<()> {
     // or not — the fleet_view idiom); the ssh doors refuse `unavailable`
     // when it is unset, so this set is load-bearing.
     let _ = kernel.ssh_pins.set(ssh_pins);
-    // gortyn/3.2 S9: the state dir, the N12 hook-path warn's third hook (a
-    // writable bind over it exposes every sandbox's control sockets and the
-    // daemon's own store). Advisory: unset only silences that one hook.
+    // gortyn/3.2 S9: the state dir, the N12 hook-path warn's third hook. Any
+    // bind over it, read-only included, exposes every sandbox's control
+    // sockets; a writable bind also exposes the daemon's store to changes.
+    // Advisory: unset only silences that one hook.
     let _ = kernel.state_dir.set(state_dir.clone());
 
     // On Unix the UDS listener also writes a discovery file; on Windows the

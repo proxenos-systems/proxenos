@@ -196,8 +196,8 @@ pub struct Kernel {
     /// N12 hook-path warn at sandbox create, whose third hook is this
     /// directory: `sandbox-sockets/<id>/` under it holds every sandbox's
     /// control, inference and agent sockets, beside the audit database and
-    /// the pin store, so a writable bind over it hands one sandbox every
-    /// other's `agent.sock` (attributed by listener). Unset in kernel-level
+    /// the pin store, so any bind over it, read-only included, hands one
+    /// sandbox every other's `agent.sock` (attributed by listener). Unset in kernel-level
     /// tests, where that hook is simply not checked — never a refusal.
     pub state_dir: std::sync::OnceLock<std::path::PathBuf>,
 }

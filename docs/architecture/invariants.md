@@ -271,8 +271,8 @@ See also `docs/architecture/capabilities.md`,
   `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
-- **A writable bind over an ssh hook path or the daemon's state directory
-  WARNS, never refuses (threat-model N12, gortyn/2.2 P2-12; the third hook
+- **A writable bind over an ssh hook path, or any bind over the daemon's
+  state directory, WARNS, never refuses (threat-model N12, gortyn/2.2 P2-12; the third hook
   gortyn/3.2 S9).** `proxenos-ssh enable` writes two executable hooks
   (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
   operator on every later `ssh`, in a product that ships writable host binds;
@@ -280,19 +280,21 @@ See also `docs/architecture/capabilities.md`,
   directory the client binary lives in — could rewrite them. The third hook
   is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
   every sandbox's control, inference and agent sockets, beside the audit
-  database and the pin store, so a writable bind over it hands one sandbox
-  every other's `agent.sock` (attributed by listener — the `agent.*` bullet
-  under §Sandboxing) and the daemon's own files; a read-only bind cannot
-  `connect(2)` through the mount and stays in the read-only class. The
+  database and the pin store. A bind in EITHER mode exposes the sockets,
+  including every other sandbox's `agent.sock` (attributed by listener —
+  the `agent.*` bullet under §Sandboxing): a read-only mount prevents file
+  writes, not `connect(2)`. A writable bind also exposes the daemon's files
+  to modification. The
   hooks are named in the log as `ssh_config_dir`, `client_binary_dir`,
   `state_dir`; the state dir reaches the kernel through
   `Kernel::state_dir` (the `ssh_pins` `OnceLock` idiom — unset in kernel
   tests ⇒ that hook is not checked). The create core
   (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
-  emits ONE `WARN` per offending writable bind, AFTER both capability gates
-  (an unauthorized caller leaves no log line). Advisory by decision: the bind
-  is an explicit operator grant the `allow_writable_binds` axis already
-  authorized, and the PRD's mitigation is visibility. The overlap rule is
+  emits ONE `WARN` per writable ssh-hook bind or state-directory bind in
+  either mode, AFTER the capability gates (an unauthorized caller leaves no
+  log line). Advisory by decision: the bind is an explicit operator grant;
+  `allow_writable_binds` authorizes filesystem writes and remains unchanged.
+  The PRD's mitigation is visibility. The overlap rule is
   LEXICAL and component-wise (either path a prefix of the other; `~/.sshx`
   is not `~/.ssh`): `.` and `..` are collapsed before the component-prefix
   test, and because NO symlink is resolved that collapse is unsound in BOTH
@@ -306,9 +308,11 @@ See also `docs/architecture/capabilities.md`,
   for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
   as the daemon's own `current_exe()` parent (the bundle places
   `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
-  detected. Read-only binds, tmpfs and socket mounts open no host write
-  surface and are skipped. Pinned by `ssh_hook_overlaps_table` +
-  `warn_on_ssh_hook_binds_counts_only_writable_offending_binds`.
+  detected. Read-only binds outside the state directory, tmpfs and platform
+  socket directives are skipped by this warning; the separate brokered
+  `.ssh` warning still applies. Pinned by `ssh_hook_overlaps_table`,
+  `warn_on_ssh_hook_binds_counts_writable_hooks_and_all_state_binds` and
+  `read_only_state_binds_emit_a_socket_warning_without_agent_brokering`.
 - **A scalar whose ZERO is a meaningful value carries explicit presence.**
   proto3 cannot distinguish an unset scalar from its default, so any field
   where the default is itself a legal, distinct answer is declared `optional`

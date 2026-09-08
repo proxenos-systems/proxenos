@@ -429,6 +429,7 @@ green:
 | A broken upstream reply closes the client before any pipelined request or reconnect | `upstream_framing_fault_closes_before_a_pipelined_request_or_reconnect` | `20260908-185323Z-14972-000000` |
 | Client framing, fragmentation and I/O determine the close reason after draining | `client_framing_and_io_close_reasons_follow_the_drained_bytes` | `20260908-185648Z-15776-000000` |
 | Established upstream write failure is terminal; an initial dial failure can recover | `closed_upstream_write_is_terminal_for_the_client` + `initial_upstream_dial_failure_allows_the_first_connection_to_recover` | `20260908-191314Z-21366-000000` |
+| State-directory binds WARN even read-only; the event itself, not just the count, is pinned | expanded N12 tables + `read_only_state_binds_emit_a_socket_warning_without_agent_brokering` | `20260908-191843Z-25686-000000`; WARN-only deletion `20260908-191939Z-26020-000000` |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -500,8 +501,9 @@ as-built re-read done. **C1** the N12 net's third hook: a writable `Bind`
 overlapping the daemon's state directory WARNs at create (`state_dir`
 beside `ssh_config_dir` / `client_binary_dir` — `sandbox-sockets/<id>/`
 under it holds every sandbox's control, inference and agent sockets beside
-the audit database and the pin store; read-only stays silent, a read-only
-mount cannot `connect(2)`); the state dir reaches the kernel as
+the audit database and the pin store). Its original writable-only scope
+is corrected by the independent door review below: read-only mounts also
+permit socket connections. The state dir reaches the kernel as
 `Kernel::state_dir` (the `ssh_pins` `OnceLock` idiom: set by the daemon at
 startup, unset in kernel tests ⇒ that hook is not checked); pinned by the
 three N12 tables — the third `paths_overlap` arm spliced out → 3 run / 3
@@ -551,6 +553,15 @@ odin's `remote-gate`. This is the re-review the Checkpoint names ("3.2
 re-reviews only what it adds"): the external door review follows at S9b,
 briefed at the worktree's `.claude/codex-brief-308.md`.
 
+*Independent door review correction (2026-09-08; maintainer-approved):*
+state-directory binds now WARN in both modes, including in a sandbox that
+has no `AgentSocket` directive. A read-only Linux bind still exposes live
+UNIX sockets; another sandbox can use the mounted listener's attribution
+and presence capability. The N12 net remains lexical and advisory, with
+the writable ssh-hook rule unchanged. The expanded warning tables and
+`read_only_state_binds_emit_a_socket_warning_without_agent_brokering` pin
+the warning count and the actual WARN event.
+
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 
 - A broken exchange on an established upstream agent connection closes the
@@ -576,8 +587,8 @@ briefed at the worktree's `.claude/codex-brief-308.md`.
   for the declared destinations; an empty derivation makes `ssh` inside
   the sandbox fail closed — the remedy is on the host.
 - Create warns on a `.ssh` bind into an agent-brokered sandbox, read-only
-  included, and on a writable bind overlapping the daemon's state directory
-  (every sandbox's control sockets live under it).
+  included, and on every bind overlapping the daemon's state directory
+  (read-only mounts also expose the control sockets that live under it).
 - `SandboxSummary` (List/Get) gains `recipe_content_hash`.
 
 Open at this cut: the external door review round (S9b — the Codex brief,
