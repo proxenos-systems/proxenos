@@ -433,6 +433,8 @@ green:
 | Applicable host-key revocations survive port, wildcard and terminal-dot matching; opaque hashed revocations fail closed | `derive_known_hosts_table` + four revocation/lookup regressions | `20260908-192626Z-30716-000000` (5/5 red on original) |
 | Wildcard matching honors all negatives and empties all trust on budget exhaustion | exhaustive-language and budget-exhaustion regressions | `20260908-192801Z-31210-000000` |
 | The concrete-name shortcut cannot bypass the matching budget | `concrete_positive_matching_is_charged_for_worst_case_backtracking` | `20260908-193045Z-31761-000000` |
+| Transient accept exhaustion preserves held clients and recovers queued/fresh peers | `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients` | `20260908-194253Z-40864-000000` (original loop red) |
+| Exhaustion actually suspends; refusal events WARN once per listener, then DEBUG | `accept_error_recovery_suspends_exhaustion_and_preserves_fatal_faults` + strengthened refusal test | `20260908-194355Z-41346-000000` (pause/log deletion, 2/2 red) |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -577,6 +579,18 @@ target and source-positive languages minus all source negatives; exhausting
 its shared work budget empties the entire derivation and WARNs, so a later
 unchecked revocation cannot disappear behind earlier trust. No stanza,
 protocol-label, wire-field or signature-authority change.
+
+*Independent door review — listener recovery (2026-09-08):* transient
+accept errors no longer return from the agent listener and cancel its held
+clients through the handle's drop guard. The portable Unix loop shares IPC's
+descriptor reserve, error classification and exhaustion backoff; fatal errors
+and explicit teardown still close it. A nextest-isolated real descriptor-limit
+test proves recovery with a held client and queued/fresh peers. The S9 refusal
+test now captures actual WARN/DEBUG events and sandbox IDs, replacing its
+inspection-only claim; deleting the log branch fails while the existing
+EOF/continued-acceptance assertions alone would remain green. The queue and
+active-connection budgets, no-idle-deadline posture and listener attribution
+are unchanged.
 
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 

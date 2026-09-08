@@ -263,6 +263,102 @@ impl AcceptFdReserve {
     }
 }
 
+/// Accept support for a raw Unix-domain listener whose caller owns attribution.
+///
+/// This shares the host IPC listener's descriptor reserve, transient-error
+/// handling and exhaustion backoff. It reads no peer credentials, wraps no
+/// protocol, and never unlinks the socket: the owning subsystem controls those.
+#[cfg(unix)]
+pub struct UnixAcceptSupport {
+    reserve: AcceptFdReserve,
+    rejected: AtomicU64,
+}
+
+#[cfg(unix)]
+impl Default for UnixAcceptSupport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(unix)]
+impl UnixAcceptSupport {
+    /// Reserve a descriptor before accepting; reserve failure degrades safely.
+    pub fn new() -> Self {
+        Self {
+            reserve: AcceptFdReserve::new(),
+            rejected: AtomicU64::new(0),
+        }
+    }
+
+    /// Accept one raw stream, retrying transient faults with bounded backoff.
+    /// Returns the actual fatal I/O error when retrying cannot repair a listener.
+    pub async fn accept(
+        &self,
+        listener: &UnixListener,
+    ) -> std::io::Result<(tokio::net::UnixStream, tokio::net::unix::SocketAddr)> {
+        accept_uds(listener, &self.reserve, &self.rejected).await
+    }
+
+    /// Number of transient or exhaustion faults absorbed since construction.
+    pub fn rejected_count(&self) -> u64 {
+        self.rejected.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(unix)]
+async fn accept_uds(
+    listener: &UnixListener,
+    reserve: &AcceptFdReserve,
+    rejected: &AtomicU64,
+) -> std::io::Result<(tokio::net::UnixStream, tokio::net::unix::SocketAddr)> {
+    loop {
+        let accepted =
+            std::future::poll_fn(|cx| reserve.poll_accept(|| listener.poll_accept(cx))).await;
+        match accepted {
+            Ok(accepted) => return Ok(accepted),
+            Err(error) => absorb_accept_error(error, "uds", rejected).await?,
+        }
+    }
+}
+
+/// Absorb a non-fatal `accept(2)` error on a Unix listener: log it, count
+/// it, and pause for descriptor exhaustion so the caller's retry is not a
+/// spin. Returns `Err` only for a fault retrying cannot fix, which the
+/// caller propagates.
+///
+/// The named-pipe arm was hardened against this same class in `69193ee`
+/// ("keep the named-pipe listener resilient to transient accept errors")
+/// and the two Unix arms were left propagating — a HALF-fixed class, which
+/// is exactly why a reviewer who reads only `accept_pipe` concludes it was
+/// addressed. Both Unix arms now share this one body.
+#[cfg(unix)]
+async fn absorb_accept_error(
+    e: std::io::Error,
+    transport: &'static str,
+    rejected: &AtomicU64,
+) -> std::io::Result<()> {
+    match classify_accept_error(&e) {
+        AcceptFault::RetryNow => {
+            tracing::warn!(transport, error = %e, "transient accept error; continuing");
+            rejected.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        AcceptFault::Backoff => {
+            tracing::warn!(
+                transport,
+                error = %e,
+                backoff_ms = ACCEPT_EXHAUSTION_BACKOFF.as_millis() as u64,
+                "accept failed on resource exhaustion; backing off"
+            );
+            rejected.fetch_add(1, Ordering::Relaxed);
+            tokio::time::sleep(ACCEPT_EXHAUSTION_BACKOFF).await;
+            Ok(())
+        }
+        AcceptFault::Fatal => Err(e),
+    }
+}
+
 /// Inner-listener type-erased dispatch. The public `Listener` API is the same
 /// across transports.
 enum ListenerInner {
@@ -496,17 +592,7 @@ impl Listener {
     #[cfg(unix)]
     async fn accept_unix(&self, inner: &UnixListener) -> Result<(PeerInfo, Connection), IpcError> {
         loop {
-            let accepted = std::future::poll_fn(|cx| {
-                self.accept_reserve.poll_accept(|| inner.poll_accept(cx))
-            })
-            .await;
-            let stream = match accepted {
-                Ok((stream, _addr)) => stream,
-                Err(e) => {
-                    self.absorb_accept_error(e, "uds").await?;
-                    continue;
-                }
-            };
+            let (stream, _addr) = accept_uds(inner, &self.accept_reserve, &self.rejected).await?;
             let peer = match peer::read_peer_info(&stream) {
                 Ok(p) => p,
                 Err(e) => {
@@ -543,7 +629,7 @@ impl Listener {
             let (stream, addr) = match accepted {
                 Ok(accepted) => accepted,
                 Err(e) => {
-                    self.absorb_accept_error(e, "vsock").await?;
+                    absorb_accept_error(e, "vsock", &self.rejected).await?;
                     continue;
                 }
             };
@@ -556,43 +642,6 @@ impl Listener {
                 sid: None,
             };
             return Ok((peer.clone(), Connection::from_parts(stream, peer)));
-        }
-    }
-
-    /// Absorb a non-fatal `accept(2)` error on a Unix listener: log it, count
-    /// it, and pause for descriptor exhaustion so the caller's retry is not a
-    /// spin. Returns `Err` only for a fault retrying cannot fix, which the
-    /// caller propagates.
-    ///
-    /// The named-pipe arm was hardened against this same class in `69193ee`
-    /// ("keep the named-pipe listener resilient to transient accept errors")
-    /// and the two Unix arms were left propagating — a HALF-fixed class, which
-    /// is exactly why a reviewer who reads only `accept_pipe` concludes it was
-    /// addressed. Both Unix arms now share this one body.
-    #[cfg(unix)]
-    async fn absorb_accept_error(
-        &self,
-        e: std::io::Error,
-        transport: &'static str,
-    ) -> Result<(), IpcError> {
-        match classify_accept_error(&e) {
-            AcceptFault::RetryNow => {
-                tracing::warn!(transport, error = %e, "transient accept error; continuing");
-                self.rejected.fetch_add(1, Ordering::Relaxed);
-                Ok(())
-            }
-            AcceptFault::Backoff => {
-                tracing::warn!(
-                    transport,
-                    error = %e,
-                    backoff_ms = ACCEPT_EXHAUSTION_BACKOFF.as_millis() as u64,
-                    "accept failed on resource exhaustion; backing off"
-                );
-                self.rejected.fetch_add(1, Ordering::Relaxed);
-                tokio::time::sleep(ACCEPT_EXHAUSTION_BACKOFF).await;
-                Ok(())
-            }
-            AcceptFault::Fatal => Err(IpcError::Io(e)),
         }
     }
 
@@ -804,5 +853,68 @@ mod accept_fault_tests {
             classify_accept_error(&Error::other("synthetic")),
             AcceptFault::Fatal
         );
+    }
+
+    /// The retry policy must actually suspend on exhaustion, not merely
+    /// classify it as recoverable. Polling once pins suspension without a
+    /// wall-clock race; fatal errors remain the original errno and uncounted.
+    #[tokio::test]
+    async fn accept_error_recovery_suspends_exhaustion_and_preserves_fatal_faults() {
+        use super::absorb_accept_error;
+        use std::future::Future as _;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::task::Poll;
+
+        for errno in [libc::EMFILE, libc::ENFILE, libc::ENOBUFS, libc::ENOMEM] {
+            let rejected = AtomicU64::new(0);
+            let mut recovery = Box::pin(absorb_accept_error(
+                Error::from_raw_os_error(errno),
+                "test",
+                &rejected,
+            ));
+            std::future::poll_fn(|cx| {
+                assert!(
+                    recovery.as_mut().poll(cx).is_pending(),
+                    "exhaustion must suspend before retrying"
+                );
+                Poll::Ready(())
+            })
+            .await;
+            assert_eq!(rejected.load(Ordering::Relaxed), 1);
+        }
+        for errno in [libc::ECONNABORTED, libc::EINTR] {
+            let rejected = AtomicU64::new(0);
+            let mut recovery = Box::pin(absorb_accept_error(
+                Error::from_raw_os_error(errno),
+                "test",
+                &rejected,
+            ));
+            std::future::poll_fn(|cx| {
+                assert!(
+                    matches!(recovery.as_mut().poll(cx), Poll::Ready(Ok(()))),
+                    "per-peer fault retries immediately"
+                );
+                Poll::Ready(())
+            })
+            .await;
+            assert_eq!(rejected.load(Ordering::Relaxed), 1);
+        }
+        for errno in [libc::EBADF, libc::EINVAL, libc::ENOTSOCK] {
+            let rejected = AtomicU64::new(0);
+            let mut recovery = Box::pin(absorb_accept_error(
+                Error::from_raw_os_error(errno),
+                "test",
+                &rejected,
+            ));
+            std::future::poll_fn(|cx| {
+                match recovery.as_mut().poll(cx) {
+                    Poll::Ready(Err(error)) => assert_eq!(error.raw_os_error(), Some(errno)),
+                    other => panic!("fatal error must propagate without retry: {other:?}"),
+                }
+                Poll::Ready(())
+            })
+            .await;
+            assert_eq!(rejected.load(Ordering::Relaxed), 0);
+        }
     }
 }

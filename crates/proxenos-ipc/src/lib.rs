@@ -72,7 +72,7 @@ pub use listener::default_helper_pipe_name;
 #[cfg(windows)]
 pub use listener::default_pipe_name;
 #[cfg(unix)]
-pub use listener::default_socket_path;
+pub use listener::{UnixAcceptSupport, default_socket_path};
 #[cfg(any(unix, windows))]
 pub use peer::PeerInfo;
 #[cfg(unix)]

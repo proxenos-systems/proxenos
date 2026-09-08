@@ -86,6 +86,11 @@ macOS modules and vice-versa):
 
 Supporting infrastructure:
 
+- `agent.rs` — the create-owned agent scope, bounded daemon handoff and Unix
+  accept loop. The Linux backend starts the loop; Unix tests exercise its
+  real descriptor-exhaustion recovery through shared IPC accept support and
+  its once-per-listener refusal WARN. Listener teardown drops the handle and
+  cancels the sandbox's held agent clients.
 - `attribution.rs` — the peer-credential (Linux UDS) / vsock-CID (macOS) →
   sandbox maps the per-sandbox listener uses to authorize a connecting
   guest before installing its control channel.
