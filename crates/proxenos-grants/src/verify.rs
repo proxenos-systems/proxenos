@@ -435,6 +435,27 @@ fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>, local_device_uui
 /// The candidates that match this operation on identity and class, paired with
 /// their decoded bindings. Shared by [`verify`] and [`covered`] so the two can
 /// never disagree about which grants are even eligible.
+/// The standing-grant eligibility every read and the verdict share: a grant
+/// whose validity window exceeds its class ceiling, or which is marked
+/// human-in-loop, authorizes nothing automatically. The order is load-bearing
+/// for [`verify`]'s reason — the window is judged before the prompt flag, so
+/// an over-long prompt-marked grant reports `ClassWindowExceeded`.
+fn standing_eligibility(
+    record: &CurrentGrantRecord<'_>,
+    class: GrantClass,
+) -> Result<(), DenyReason> {
+    let window = record
+        .expires_at_unix()
+        .saturating_sub(record.not_before_unix());
+    if window > class_max_validity_secs(class) {
+        return Err(DenyReason::ClassWindowExceeded);
+    }
+    if record.human_in_loop() {
+        return Err(DenyReason::PromptUnavailable);
+    }
+    Ok(())
+}
+
 fn candidates<'s>(
     op: &ClassOperation<'_>,
     ctx: &VerifyCtx<'s>,
@@ -619,15 +640,8 @@ pub async fn verify(
         if !binding_covers(binding, op, local_device_uuid) {
             continue;
         }
-        let window = record
-            .expires_at_unix()
-            .saturating_sub(record.not_before_unix());
-        if window > class_max_validity_secs(op.class()) {
-            worst = worst.max_by(DenyReason::ClassWindowExceeded);
-            continue;
-        }
-        if record.human_in_loop() {
-            worst = worst.max_by(DenyReason::PromptUnavailable);
+        if let Err(reason) = standing_eligibility(record, op.class()) {
+            worst = worst.max_by(reason);
             continue;
         }
         match record.use_count() {
@@ -702,11 +716,7 @@ pub fn covered(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
     }
     match candidates(op, ctx, local_device_uuid) {
         Ok((matched, _)) => matched.iter().any(|(record, binding)| {
-            !record.human_in_loop()
-                && record
-                    .expires_at_unix()
-                    .saturating_sub(record.not_before_unix())
-                    <= class_max_validity_secs(op.class())
+            standing_eligibility(record, op.class()).is_ok()
                 && binding_covers(binding, op, local_device_uuid)
         }),
         Err(_) => false,
@@ -740,11 +750,7 @@ pub fn covered_signing_keys(requester: Requester<'_>, ctx: &VerifyCtx<'_>) -> Ve
         let Binding::SshSigningV1(binding) = binding else {
             continue;
         };
-        if !record.human_in_loop()
-            && record
-                .expires_at_unix()
-                .saturating_sub(record.not_before_unix())
-                <= class_max_validity_secs(GrantClass::SshSigning)
+        if standing_eligibility(&record, GrantClass::SshSigning).is_ok()
             && signing_requester_covered(&binding, requester, local)
         {
             keys.extend(binding.key_fingerprints);
