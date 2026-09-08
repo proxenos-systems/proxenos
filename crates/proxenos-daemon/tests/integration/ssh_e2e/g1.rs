@@ -34,6 +34,7 @@
 
 #![cfg(target_os = "linux")]
 
+use super::baselines::{knob, stats};
 use super::rig::{
     LiveSshd, PATIENCE, emit_evidence, free_port, keygen, spawn_live_sshd, sshd_path, which,
 };
@@ -286,6 +287,9 @@ pub(super) struct G1Rig {
     pub(super) bare_repo: PathBuf,
     /// The relay socket proxd dials as its upstream (`SSH_AUTH_SOCK`).
     /// Message kinds proxd forwarded upstream, in order.
+    /// The rig's recording relay in front of the real `ssh-agent` — what
+    /// proxd's `SSH_AUTH_SOCK` names, and G3's direct leg.
+    pub(super) upstream_socket: PathBuf,
     pub(super) seen: Arc<Mutex<Vec<u8>>>,
     pub(super) key_blob: Vec<u8>,
     pub(super) key_fingerprint: Fingerprint,
@@ -503,6 +507,7 @@ impl G1Rig {
             sshd,
             user,
             bare_repo,
+            upstream_socket,
             seen,
             key_blob,
             key_fingerprint,
@@ -1077,3 +1082,124 @@ async fn g1_container_clone_push_refusal_and_revocation() -> Result<()> {
     Ok(())
 }
 
+/// The rig's 13-count on the upstream side: every SIGN_REQUEST the real
+/// agent was asked for, whichever leg asked.
+fn upstream_sign_requests(seen: &Arc<Mutex<Vec<u8>>>) -> usize {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter(|k| **k == SSH_AGENTC_SIGN_REQUEST)
+        .count()
+}
+
+/// Time `n` SSHSIG sign round trips on one connection to `socket`; every
+/// reply must be a signature (kind 14) so a refusal cannot masquerade as
+/// a fast sample. Microseconds, request write → reply read.
+async fn timed_sign_samples(socket: &Path, key_blob: &[u8], n: usize) -> Result<Vec<f64>> {
+    let mut client = AgentClient::connect(socket).await?;
+    let request = git_sshsig_sign_request(key_blob);
+    let mut samples = Vec::with_capacity(n);
+    for i in 0..n {
+        let started = std::time::Instant::now();
+        let reply = client.exchange(&request).await?;
+        let elapsed = started.elapsed();
+        ensure!(
+            reply.kind() == SSH_AGENT_SIGN_RESPONSE,
+            "sample {i} on {}: kind {} (a refusal is not a latency sample)",
+            socket.display(),
+            reply.kind()
+        );
+        samples.push(elapsed.as_secs_f64() * 1e6);
+    }
+    Ok(samples)
+}
+
+/// G3 (P3-18, a PROPOSAL): the broker's added latency per signature —
+/// the same raw client timing the same SSHSIG request N times through the
+/// sandbox's brokered `agent.sock` and N times straight at the rig's
+/// upstream relay. Both legs cross the relay and the real `ssh-agent`, so
+/// the delta is the door alone (presence check, TBS parse, verdict, the
+/// audit row). Nothing is asserted about the numbers: the record carries
+/// them and the `< 5 ms` bracket stays a proposal until the fleet at 3.4.
+/// Posture `off` (no `[mesh]` table here), which is the limit the record
+/// states.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn g3_brokered_sign_latency_vs_direct_upstream() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = g1_skip_reason() {
+        eprintln!("skip: g3_brokered_sign_latency_vs_direct_upstream: {reason}");
+        return Ok(());
+    }
+    let Some(mut rig) = G1Rig::boot("g3-baseline").await? else {
+        return Ok(());
+    };
+    let sandbox_id = rig.launch.sandbox_id.clone();
+    let n = knob("PROXENOS_BASELINE_SAMPLES", 30);
+    let upstream_before = upstream_sign_requests(&rig.seen);
+
+    let brokered = timed_sign_samples(&rig.sandbox_agent_socket(), &rig.key_blob, n).await?;
+    let direct = timed_sign_samples(&rig.upstream_socket, &rig.key_blob, n).await?;
+    ensure!(
+        upstream_sign_requests(&rig.seen) == upstream_before + 2 * n,
+        "every sample of both legs reached the real agent exactly once"
+    );
+
+    sandbox_destroy(
+        &mut rig.daemon,
+        &sandbox_id,
+        &rig.launch.lifecycle_capability_id,
+    )
+    .await?;
+    let (_store, audit) = rig.daemon.shutdown_and_open_audit().await?;
+    ensure!(
+        audit.verify_chain(false).await?.valid,
+        "audit chain invalid"
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let served_sshsig = rows_of(&entries, "agent.request", &sandbox_id)
+        .filter_map(|e| audit_proto::AgentRequestPayload::decode(&e.payload[..]).ok())
+        .filter(|r| {
+            r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST)
+                && r.outcome == "served"
+                && r.sign_kind == "sshsig"
+                && r.namespace == "git"
+                && r.key_fingerprint == rig.key_fingerprint.as_str()
+        })
+        .count();
+    ensure!(
+        served_sshsig == n,
+        "the brokered leg's {n} signatures are {served_sshsig} served sshsig/git rows"
+    );
+
+    let brokered_stats = stats(&brokered);
+    let direct_stats = stats(&direct);
+    let p95 = |v: &serde_json::Value| v["p95"].as_f64().unwrap_or(f64::NAN);
+    let delta_p95_us = p95(&brokered_stats) - p95(&direct_stats);
+    eprintln!(
+        "evidence: G3 brokered p95 {:.0} µs / direct p95 {:.0} µs / delta {delta_p95_us:.0} µs (N = {n}, posture off)",
+        p95(&brokered_stats),
+        p95(&direct_stats)
+    );
+    emit_evidence(
+        "g3.json",
+        &serde_json::json!({
+            "n": n,
+            "posture": "off",
+            "sandbox_id": sandbox_id,
+            "recipe_content_hash": rig.recipe_content_hash,
+            "key_fingerprint": rig.key_fingerprint.as_str(),
+            "samples_us": { "brokered": brokered, "direct": direct },
+            "brokered": brokered_stats,
+            "direct": direct_stats,
+            "delta_p95_us": delta_p95_us,
+            "served_sshsig_rows": served_sshsig,
+            "notes": [
+                "nearest-rank percentiles; no latency is asserted — the < 5 ms bracket is a PROPOSAL",
+                "both legs dial the rig's recording relay in front of the real ssh-agent, so the relay hop cancels and the delta is the broker alone",
+                "the brokered leg includes the presence-capability check, the TBS parse and verdict, and the hash-chained agent.request audit row",
+                "posture off (no [mesh] table): the on-posture verdict cost is unmeasured until the fleet at 3.4",
+            ],
+        }),
+    );
+    Ok(())
+}
