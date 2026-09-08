@@ -444,6 +444,8 @@ green:
 | CONNECT rejects non-HTTP success lines and over-limit terminated heads across read splits | `egress_connect_handshake_requires_an_http_status_line` + `egress_connect_reply_head_limit_is_independent_of_read_boundaries` | `20260908-195129Z-47109-000000` (exact original parser, 2/2 red) |
 | Refused port 80 is tcp; canonical protocol order is pinned beyond Https-first | expanded refusal integration test + `admitting_protocol_table` | `20260908-195724Z-51967-000000` (original label and Ssh/Http swap, 2/2 red) |
 | M3.2 rejects missing/misleading policy, identity, mirror and per-commit evidence | validator self-test, expanded 22 → 55 mutations | new self-test on original implementation exits 1: `missing mirror was not refused (problems: [])`; corrected self-test `20260908-200434Z-57560-000000` |
+| The matching budget admits an honest fleet-sized store (20,000 `host,ip` lines, two-port wildcard destination) | `derive_known_hosts_budget_admits_a_fleet_sized_store` | red at the 1M budget `20260908-210529Z-75837-000000`; the resized charge test red without its charge `20260908-210625Z-76299-000000` |
+| The control and inference accept loops survive descriptor exhaustion (Linux-only, real `RLIMIT_NOFILE`) | `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello` + `inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers` | odin, uncaptured: 3 exhaustion tests run / 3 passed; both loops spliced to a raw accept → 2/2 red; restored green |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -564,8 +566,8 @@ Consistent with `ssh-keygen` running confined when spawned from the service
 domain; not confirmed by an AVC. The fix is the runner's (homelab-iac);
 until it lands the rig self-skips in CI with its reason and is real on
 odin's `remote-gate`. This is the re-review the Checkpoint names ("3.2
-re-reviews only what it adds"): the external door review follows at S9b,
-briefed at the worktree's `.claude/codex-brief-308.md`.
+re-reviews only what it adds"): the external door review ran at S9b
+(the paragraphs below), briefed at the worktree's `.claude/codex-brief-308.md`.
 
 *Independent door review correction (2026-09-08; maintainer-approved):*
 state-directory binds now WARN in both modes, including in a sandbox that
@@ -636,6 +638,52 @@ stdout was inspected because panoptest's generic parser records exit status
 only. No record or transcript was edited; validation of those historical files
 does not establish G1/G3 for this review's new runtime revision.
 
+*S9b (2026-09-08, the confirmation pass over the door review, PR #308
+still draft):* the eight review commits above CONFIRMED — every
+production diff re-read, every cited discriminate run re-observed from
+the local panoptest store (the killed-test names match), the validator
+re-run on the historical record and its 55-mutation self-test, the hard
+boundaries checked (`results/`, the transcripts, the protos, the
+manifests, the reason sets and the tag map byte-unchanged), the full
+local gate and odin's `remote-gate fast` green on the reviewed tree, the
+three Opus lenses holding on the final tree. Four claims the fixes rest
+on were checked independently (OpenSSH 10.3 keeps the lookup hostname's
+trailing dot; a read-only bind permits socket `connect(2)` — the kernel's
+read-only check exempts socket inodes and the G1 rig itself connects
+through the read-only control-dir bind, so the S9 "cannot `connect(2)`"
+sentence was the wrong one and the Q1 doc correction is ratified; the
+proxy's `HTTP/1.1 200` satisfies the strict parser; the refusal macro is
+`22 → ssh, 443 → https, else tcp`). Three re-review commits followed the
+operator's decisions: **`60c45ec`** the known_hosts matching budget 1M →
+64M — measured on the tree (12–18 ns per unit, linear), the 1M budget's
+concrete-name charge emptied the WHOLE derivation for an honest
+`host,ip` store at ~500 lines against a two-port wildcard destination
+(~1,000 one-port), a cliff a decade-old workstation or a fleet's
+distributed `ssh_known_hosts` reaches; 64M holds a pathological store
+near one second at one create (+6 MB) and clears ~25,000 two-port lines
+(pinned by a 20,000-line store, red at 1M `20260908-210529Z-75837-000000`;
+the resized backtracking-charge test red without its charge
+`20260908-210625Z-76299-000000`); **`359ab6e`** the control and
+inference accept loops on `UnixAcceptSupport` beside the agent loop (the
+review's static finding, fixed here by decision rather than deferred:
+the control listener is the sandbox's only door) — on odin the three
+exhaustion tests ran uncaptured 3/3, both loops spliced to a raw accept
+2/2 red, restored green; invariants.md and CLAUDE.md name the three
+per-sandbox listeners; **`6ff0ac3`** `future/0111` (Q4 — the counted
+audit flag can follow a newer grant set; recorded, an additive fix in
+its own patch PR, trigger the first live set replacement) and
+`future/0112` (noncanonical admitted names, a v1.0/phase-3 parser +
+matcher change). One consequence of the derivation rewrite is noted, not
+changed: a wildcard source line whose language intersects a declared
+family crosses verbatim (S7 copied only `*` and the exact family form) —
+no trust beyond the operator's own store for any host the policy
+admits. M3.2 was then RE-COLLECTED on odin at `359ab6e`
+(run `M3.2-2026-09-08-359ab6e`, nextest `4b7a44aa-be4f-49bb-82ce-5b0330b07deb`: G1 all five criteria pass on the container tier, G3 brokered p95 1062 µs / direct 457 µs / delta 605 µs at N = 30, posture off — a PROPOSAL still; evidence gate `20260908-212307Z-79631-000000`), superseding the S8 record that predated the review's
+runtime changes (the S8 transcripts stay in git history); the record
+re-derives and `panoptest check evidence` is met. The round is recorded
+in `phase-3-code-security-review.md` §"gortyn/3.2 daemon door — the
+Codex review round (2026-09-08)".
+
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 
 - A broken exchange on an established upstream agent connection closes the
@@ -666,13 +714,17 @@ does not establish G1/G3 for this review's new runtime revision.
 - Create warns on a `.ssh` bind into an agent-brokered sandbox, read-only
   included, and on every bind overlapping the daemon's state directory
   (read-only mounts also expose the control sockets that live under it).
+- The per-sandbox control, inference and agent listeners ride out
+  descriptor exhaustion (a spare descriptor and a backoff) instead of
+  closing; a derived known_hosts that exhausts its matching budget is
+  empty and WARNs (the budget clears fleet-sized stores).
 - `SandboxSummary` (List/Get) gains `recipe_content_hash`.
 
-Open at this cut: the external door review round (S9b — the Codex brief,
-the confirmation pass over its commits, the review record in
-`phase-3-code-security-review.md`), the PR-body rewrite, un-draft, merge.
-Inherited beyond 3.2: the `derived` seat name (3.4, with G4); the hlin-1
-runner fix (homelab-iac, not this repo).
+Open at this cut: un-draft and merge only. Inherited beyond 3.2: the
+`derived` seat name (3.4, with G4); the hlin-1 runner fix (homelab-iac,
+not this repo); `future/0111` (the counted audit flag — an additive fix in
+its own patch PR); `future/0112` (noncanonical admitted names — a
+coordinated v1.0/phase-3 parser + matcher change).
 
 New deps, flagged per convention: `ssh-agent-lib` + RustCrypto `ssh-key`
 (absent from the lock today; both Apache-2.0/MIT — AGPL-outbound compatible;
