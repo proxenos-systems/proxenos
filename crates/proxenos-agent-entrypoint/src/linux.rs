@@ -846,14 +846,25 @@ fn read_connect_reply<S: Read>(stream: &mut S) -> Result<(String, Vec<u8>), Stri
     }
 }
 
-/// Splice stdio↔`upstream` until either side closes: `surplus` first to
+/// Pump stdio↔`upstream` until either side closes: `surplus` first to
 /// stdout, then stdin→upstream on a worker thread (half-closing the
 /// socket's write side at stdin EOF so the destination sees ssh's own
 /// close), and upstream→stdout on this thread. Returns when the upstream
 /// closes or stdout fails — ssh gone; `EPIPE` is a normal end since Rust
 /// ignores SIGPIPE — without waiting for the stdin thread: ssh wants EOF
 /// on our stdout the moment the destination hangs up, and its stdin may
-/// stay open past that. `relay_pump`'s shape.
+/// stay open past that. `relay_pump`'s shape, but over
+/// [`pump_bytes`], never `io::copy`: the stdio here are the `pipe(2)`
+/// ends ssh hands its ProxyCommand, and std specializes a socket→pipe
+/// `io::copy` into `splice(2)`, which holds the pipe's mutex while it
+/// sleeps for socket data. ssh is single-threaded and reads our stdout
+/// before it writes its next packet, so its `read(2)` blocks on that
+/// mutex, the destination never gets the packet it is waiting for, and
+/// the two sit until sshd's LoginGraceTime — observed as a KEXINIT that
+/// never crosses in either direction (gortyn/3.2 S8, the G1 rig).
+/// `egress_connect_pump_never_holds_the_stdout_pipe_against_its_reader`
+/// pins it over real pipes; the socketpair test cannot (sockets never
+/// splice).
 fn egress_connect_pump<R, W>(upstream: std::net::TcpStream, surplus: &[u8], stdin: R, mut stdout: W)
 where
     R: Read + Send + 'static,
@@ -867,12 +878,29 @@ where
     };
     std::thread::spawn(move || {
         let mut src = stdin;
-        let _ = io::copy(&mut src, &mut to_upstream);
+        let _ = pump_bytes(&mut src, &mut to_upstream);
         let _ = to_upstream.shutdown(std::net::Shutdown::Write);
     });
     let mut src = upstream;
-    let _ = io::copy(&mut src, &mut stdout);
+    let _ = pump_bytes(&mut src, &mut stdout);
     let _ = stdout.flush();
+}
+
+/// A plain read/write copy loop — `io::copy` without its Linux
+/// `splice`/`sendfile` specialization (see [`egress_connect_pump`] for why
+/// that specialization deadlocks a ProxyCommand). Ends at the source's
+/// EOF (`Ok`) or the first non-`Interrupted` error on either side.
+fn pump_bytes<R: Read + ?Sized, W: Write + ?Sized>(src: &mut R, dst: &mut W) -> io::Result<()> {
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = match src.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        dst.write_all(&buf[..n])?;
+    }
 }
 
 /// SIGTERM/SIGINT handler for the PID-1 init: exit immediately. Only
@@ -2881,6 +2909,83 @@ mod tests {
         let mut rest = Vec::new();
         stdout_reader.read_to_end(&mut rest).unwrap();
         assert!(rest.is_empty(), "nothing after the echo: {rest:?}");
+    }
+
+    /// A real `pipe(2)` as `(read end, write end)` — what ssh hands its
+    /// ProxyCommand. Socketpairs do not reproduce the `splice` path.
+    fn os_pipe() -> (std::fs::File, std::fs::File) {
+        let mut fds = [0 as libc::c_int; 2];
+        // SAFETY: `pipe` fills the two-element array it is handed; on
+        // success both descriptors are fresh and owned exactly once by the
+        // `File`s built from them.
+        let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
+        assert_eq!(rc, 0, "pipe(2): {}", io::Error::last_os_error());
+        // SAFETY: fresh descriptors from the successful `pipe` above, each
+        // wrapped once.
+        unsafe {
+            (
+                std::fs::File::from_raw_fd(fds[0]),
+                std::fs::File::from_raw_fd(fds[1]),
+            )
+        }
+    }
+
+    /// The gortyn/3.2 S8 finding: over REAL pipes, a pump whose
+    /// socket→stdout leg is std's `splice` specialization holds the stdout
+    /// pipe's mutex while it sleeps for socket data, so a single-threaded
+    /// reader (ssh) that must read the banner BEFORE it writes its next
+    /// packet blocks in `read(2)` — and the destination, which is waiting
+    /// for that packet, never sends the data that would release the
+    /// mutex. sshd's shape: it speaks first (the banner rides the surplus)
+    /// and then answers only after the client's first bytes. Discriminates
+    /// on Linux only (macOS std has no kernel-copy specialization).
+    #[test]
+    fn egress_connect_pump_never_holds_the_stdout_pipe_against_its_reader() {
+        use std::net::TcpListener;
+        use std::time::{Duration, Instant};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let mut first = [0u8; 5];
+                if conn.read_exact(&mut first).is_ok() && &first == b"hello" {
+                    let _ = conn.write_all(b"KEXINIT");
+                }
+                let mut rest = Vec::new();
+                let _ = conn.read_to_end(&mut rest);
+            }
+        });
+        let upstream = std::net::TcpStream::connect(addr).unwrap();
+        let (stdin_reader, mut stdin_writer) = os_pipe();
+        let (mut stdout_reader, stdout_writer) = os_pipe();
+        let pump = std::thread::spawn(move || {
+            egress_connect_pump(upstream, b"BANNER\n", stdin_reader, stdout_writer);
+        });
+        // Let the pump reach its blocking socket read with the surplus
+        // already sitting in the stdout pipe.
+        std::thread::sleep(Duration::from_millis(150));
+        let client = std::thread::spawn(move || {
+            let mut got = [0u8; 7];
+            stdout_reader.read_exact(&mut got).unwrap();
+            assert_eq!(&got, b"BANNER\n");
+            stdin_writer.write_all(b"hello").unwrap();
+            let mut reply = [0u8; 7];
+            stdout_reader.read_exact(&mut reply).unwrap();
+            assert_eq!(&reply, b"KEXINIT");
+            drop(stdin_writer);
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !client.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "the pump held the stdout pipe's mutex against its reader \
+                 (a splice'd socket→pipe copy): the banner was never read, \
+                 the destination never got its first bytes"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        client.join().unwrap();
+        pump.join().unwrap();
     }
 
     // ============================================================
