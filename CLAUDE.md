@@ -252,7 +252,7 @@ back into this file.
 - The `Attenuable` partial order is canonical; `attenuate` is bounded (child ≤
   parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only — grant variants
-  22–27 (tag 6 retained decode-only), message-field and sandbox-proto tags
+  22–28 (tag 6 retained decode-only), message-field and sandbox-proto tags
   too; the full tag map lives in invariants.md §Capabilities.
 - `SandboxLifecycle` carries two attenuation axes: the allowed-isolation-tier
   set and `allow_writable_binds` (absent on the wire ⇒ `true`).
@@ -332,9 +332,9 @@ back into this file.
   `Fatal`.
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
-- v1.0 egress is the ONLY off-box path and is **CONNECT-passthrough only** —
-  the proxy never terminates TLS; allow-listing at the proxy by hostname; MITM
-  refused at sandbox-create (`future/0013`).
+- Egress is the ONLY off-box path, **CONNECT-passthrough only** for every
+  declared protocol (the label is a declaration; host+port enforced — ADR
+  0037); the proxy terminates nothing; MITM refused at create (`future/0013`).
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
   daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
   (all four backends), held for the connection's whole life.

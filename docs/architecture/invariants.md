@@ -143,8 +143,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   marker-less shared sub-record — NOT a payload, so no new kind (the registered
   count stays 51). The `realization` strings (`bind` | `virtiofs` | `9p` |
   `tmpfs`) and `role` strings (`workspace` | `harness`) are append-only
-  discriminants. `DaemonSocket`/`InferenceSocket` are channels, not filesystem
-  mounts — never recorded. Legacy blobs decode to an empty list (pinned by
+  discriminants. `DaemonSocket`/`InferenceSocket`/`AgentSocket` (gortyn/3.2)
+  are channels, not filesystem mounts — never recorded (pinned by
+  `mount_records_maps_binds_and_tmpfs_and_skips_channels`). Legacy blobs decode
+  to an empty list (pinned by
   `legacy_blobs_without_mounts_decode_to_empty_mount_lists`); host paths in the
   operator-local audit log are accepted (the FC refusal-detail precedent).
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
@@ -367,10 +369,27 @@ See also `docs/architecture/capabilities.md`,
   dial through the session's `CapabilityIssue`, the app-attach pattern, and
   the owner set stays 8; pinned by `ssh_dial_encodes_at_oneof_tag_27` for the
   tag, `ssh_dial_subset_is_at_most` + `ssh_dial_narrows_on_target_set` for the
-  lattice, `ssh_dial_is_never_template_seeded` for the seed). The
-  `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
-  likewise append-only. Message-field tags are append-only as well (e.g.
-  `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
+  lattice, `ssh_dial_is_never_template_seeded` for the seed), and
+  `gortyn/3.2` the `agent_brokering = 28` variant — a `UnitGrant`, the sandbox
+  SSH-agent door's PRESENCE grant (the signature scope belongs to the
+  factor-signed `ssh-signing` grant, never to this variant): pre-issued by
+  `recipe_launch` iff the recipe declares `agent_brokering`, re-checked at
+  every socket accept, `Attenuable` matches itself only, never
+  template-seeded (the owner set stays 8); pinned by
+  `agent_presence_uses_tag_28_and_cannot_replace_other_grants` for the tag,
+  `opted_in_launch_preissues_the_presence_capability_and_records_recipe_provenance`
+  for the issuance,
+  `agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`
+  for the raw create, and
+  `revoked_presence_capability_refuses_existing_sockets_before_upstream` for
+  the per-accept check. The `ExecCommandProto` / `ExecutionReportProto` tags in
+  `proto/sandbox.proto` are likewise append-only. Message-field tags are
+  append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
+  v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
+  `AgentSocketMountProto { capability_id }` directive, mount tags 1–4 frozen —
+  `SandboxSpecProto.recipe_content_hash = 11`, `RecipeProto.agent_brokering = 25`
+  after `reserved 15 to 24`, `SandboxCreatedPayload.recipe_content_hash = 9`,
+  `RecipeLaunchedPayload.recipe_content_hash = 8`).
 - **Async jobs add no authority and no audit kinds (v1.0/8.2).** The submit
   forms (tags 92–93) wrap the sync request messages verbatim and run the
   IDENTICAL connection-free internals — `launch_recipe_operation` /
@@ -1027,9 +1046,30 @@ See also `docs/architecture/sandboxing.md`,
   casual change): (a) a DNS-based **transparent proxy** — synthetic-loopback answers + an
   in-guest interceptor — to let *non-proxy-aware* clients (e.g. Node `fetch`/undici, which
   ignore `HTTPS_PROXY`) egress; and (b) a `network.dns_query` audit kind. **Revisit
-  trigger:** if a first-class harness recipe (v1.0/phase-4) is found to ignore the proxy
-  env, schedule the transparent-proxy follow-on — until then proxy-env coverage is
-  sufficient and intentionally minimal.
+  trigger (restated by ADR 0037):** a first-class harness whose transport ignores the
+  proxy env AND has no proxy affordance of its own (an embedded libgit2/libssh2 git
+  transport would meet it; OpenSSH does not — `ProxyCommand`) — until then proxy-env
+  coverage plus the injected client plumbing is sufficient and intentionally minimal.
+  **The one path carries EVERY declared protocol (ADR 0037, gortyn/3.2).** The proxy
+  admits `CONNECT host:port` under the first declared protocol that admits `(host,
+  port)` in port-affine order (the protocol whose scheme default equals the port, then
+  `Https`, `Ssh`, `Http`, `Tcp`) and records that protocol in the `protocol` field of the
+  `network.*` rows and the `network_connections` mirror; it never classifies the stream.
+  The label is the recipe author's DECLARATION and the scheme-default-port macro; host
+  and port are what is enforced — a bare `Https` admits nothing on 22, `Https` with
+  explicit `ports: [22]` is admitted and audited as `https`/22, never relabeled; a
+  nonstandard SSH port is declared as `Ssh` with explicit ports. `allow_http` still
+  gates `Http`; `Tcp` still needs explicit ports. The in-sandbox client is captured by
+  PLATFORM PLUMBING, never recipe content: the image's `/etc/ssh/ssh_config.d/` drop-in
+  `Include`s a per-sandbox `/run/proxenos/ssh_config` (`ProxyCommand` → the in-guest
+  relay through `proxenos-agent-entrypoint --egress-connect`, `StrictHostKeyChecking
+  yes`, `IdentityAgent` = the brokered socket iff present) and a per-sandbox
+  `known_hosts` DERIVED from the operator's own trust store filtered to the declared
+  `(host, port)`s — written for every `DnsAllowList` sandbox, read-only from the guest,
+  overridable by a user config, and load-bearing for NOTHING: the proxy and the signing
+  broker's destination check are the controls; never `StrictHostKeyChecking no`, never a
+  sandbox-side TOFU. *As-built status:* the proxy call site pins `Https` until the 3.2
+  network path lands; the rule above is the decided contract that path implements.
 - **Every egress connection is bounded in time before its decision and in count for
   its whole life.** The `CONNECT` head read carries ONE wall-clock budget
   (`HEAD_READ_DEADLINE = 30s`, `egress/mod.rs`) rather than a per-read timer, because
