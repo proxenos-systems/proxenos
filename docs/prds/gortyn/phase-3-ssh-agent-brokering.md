@@ -449,6 +449,7 @@ green:
 | The derived known_hosts consults OpenSSH's bare-name fallback for a non-default port; an exact host inherits an overlapping wildcard's ports; an overlong subpattern never revives | `derive_known_hosts_keeps_bare_name_lines_for_non_default_port_lookups`, `derive_known_hosts_exact_hosts_inherit_the_ports_of_overlapping_wildcards`, `parse_hosts_field_refuses_an_overlong_subpattern_like_openssh`, `derived_store_reaches_the_source_store_verdict_under_a_real_client` | `20260908-223017Z-91955-000000` (2/2), `20260908-223044Z-92408-000000` (2/2), `20260908-223112Z-92865-000000`; the oracle (a real `ssh` against `sshd -i`) REVOKED on both stores, macOS and odin |
 | The control exhaustion test observes the backoff (a vacant reserve) | the rewritten `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello` | odin: raw accept → red; the ipc `Backoff` arm returning → red; restored green |
 | Wildcard bare-name trust on a non-default port is withheld beside any hashed line (an unresolvable pin could block the fallback in the source) | `derive_known_hosts_withholds_wildcard_bare_trust_beside_unresolvable_hashed_pins` + the oracle's changed-pin case (source CHANGED, derived UNKNOWN) | `20260908-230340Z-4638-000000` (2/2 red without the withholding) |
+| Under that hazard a wildcard pattern crosses as trust only by its own reach (bracket-anchored), whichever target admitted it; the policy is judged as a whole | `derive_known_hosts_holds_bare_capable_wildcard_patterns_by_their_reach` + the oracle's D and E (source CHANGED, derived UNKNOWN) | `20260908-233843Z-16577-000000` (2/2 red with every pattern treated as bracket-anchored) |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -721,7 +722,18 @@ presented key), and hardens the oracle (four verdicts requiring banner
 AND stage; the changed-pin case — source CHANGED, derived UNKNOWN; a
 hashed positive control); red without the withholding
 (`20260908-230340Z-4638-000000`). M3.2 re-collected a third time at
-`119156d` (run `M3.2-2026-09-08-119156d`, nextest `ff6c0e03-c301-4628-9a94-418acd433dab`: G1 all five criteria pass, G3 brokered p95 913 µs / direct 306 µs / delta 607 µs at N = 30, posture off; evidence gate `20260908-231651Z-7666-000000`). The round
+`119156d` (run `M3.2-2026-09-08-119156d`, nextest `ff6c0e03-c301-4628-9a94-418acd433dab`: G1 all five criteria pass, G3 brokered p95 913 µs / direct 306 µs / delta 607 µs at N = 30, posture off; evidence gate `20260908-231651Z-7666-000000`). **The third follow-up:** the
+per-target withholding BLOCKED again on three shapes with one root — an
+emitted pattern's reach is not confined to the target that admitted it
+(an exact neighbour or a broader family reviving `*.corp.example B`; a
+`*` with a bracket-specific negative; a family split across two
+declarations judged per entry). **`b9d46bb`** decides by the pattern
+itself: under the hazard, judged over the whole policy, a wildcard
+positive crosses only if bracket-anchored (`[…]:port` can never match a
+bare name), exact neighbours are projected, revocations cross; pinned by
+the reach test (D, D′, E, E′, F×3) and the oracle's D and E, red with
+every pattern treated as bracket-anchored (`20260908-233843Z-16577-000000`).
+M3.2 re-collected a fourth time at `b9d46bb` (run `M3.2-2026-09-08-b9d46bb`, nextest `03c2653a-6c7f-4bb6-bf30-82980fcbda7e`: G1 all five criteria pass, G3 brokered p95 731 µs / direct 345 µs / delta 387 µs at N = 30, posture off; evidence gate `20260908-234516Z-18455-000000`). The round
 and its follow-up are recorded in `phase-3-code-security-review.md`
 §"gortyn/3.2 daemon door — the Codex review round (2026-09-08)".
 
