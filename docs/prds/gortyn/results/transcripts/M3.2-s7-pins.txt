@@ -1,0 +1,461 @@
+# gortyn/3.2 S7 network-path pins — git log --format='%H%n%s%n%n%b%n----' 96e9c81..8a37ffa (the commits the M3.2 record's P3-19.pins criterion names; each body carries its discriminate-proof run ids)
+48004a35fb57f9782b2c9f4d0c4263dde1ae6204
+feat(egress): admit CONNECT under the first declared protocol, port-affine (gortyn/3.2 P3-19a)
+
+The egress proxy now computes the connection label once via a new
+NetworkPolicy::admitting_protocol - the first DECLARED protocol that admits
+(host, port) in port-affine order (the scheme-default macro leads, then
+Https, Ssh, Http, Tcp) - and carries it through the attempt, denied and
+allowed rows plus the network_connections mirror, replacing the hard-coded
+"https" that made every CONNECT HTTPS-only. A refused target that no
+declaration admits is labeled by the same scheme-default macro (:22 -> ssh,
+:443 -> https, else tcp) - a description of the request, never a
+classification of a stream that never opened (settled at the S7 plan
+review; the ADR names only the admitting label). allow_http and the
+explicit-ports rule for Tcp still gate inside permits; the permit check
+itself is unchanged. ADR 0037 clauses 1-2; PRD decision 9.
+
+- policy.rs: Protocol::as_str (the one enum-to-string mapping for the
+  audit payloads and the network_connections column; append-only) and
+  Protocol::by_scheme_default (the inverse of the private default_port),
+  plus NetworkPolicy::admitting_protocol. A port-affine tie over one
+  explicit port resolves to the scheme-default protocol ([Https, Ssh] on
+  22 -> Ssh); a bare Https destination admits nothing on 22 while Https
+  with explicit ports: [22] is admitted AS https.
+- proxy.rs: serve computes the label before the attempt row (the attempt
+  is emitted before the decision) and passes it into emit_attempted,
+  emit_allowed, emit_denied and insert_or_log; the policy match is now
+  admitting.is_none(); the refusal string stays destination_not_in_policy.
+- store.rs: NetworkConnectionRow.protocol doc reworded - the label is the
+  admitting declared protocol or the scheme-default macro,
+  "https" | "http" | "ssh" | "tcp", via Protocol::as_str. No schema
+  change: the column never had a CHECK and the vocabulary was already the
+  four strings.
+- tests: policy.rs gains protocol_as_str_is_the_one_mapping and
+  admitting_protocol_table (16 rows, each Some cross-checked against
+  permits, each None against all four protocols), and
+  lattice_and_enforcement_agree_on_a_shared_table gains two ADR 0037 rows
+  plus a soundness loop asserting the parent permits whatever label the
+  child admits. egress_uds.rs adds
+  ssh_destination_is_admitted_and_audited_as_ssh (a declared Ssh
+  destination tunnels and every record carries "ssh") and
+  bare_https_refuses_port_22_and_labels_refusals_by_the_scheme_default
+  (403 on :22 and :9418 under a bare Https policy, refused before any
+  upstream dial; rows labeled ssh and tcp respectively); the harness gains
+  policy_for and arm_sandbox_with_policy.
+- docs: invariants.md and network-policy.md drop the "pins Https until the
+  3.2 network path lands" as-built status - the rule above is now the
+  as-built contract, pinned by the tests named in each section (cite lint
+  43 -> 48 citations: 40 tests, 8 symbols); network-policy.md step 5 names
+  admitting_protocol; the daemon README drops "the proxy call site" from
+  the 3.2 caveat, keeping the client plumbing there.
+
+Discriminate proofs (each spliced by exact string, observed red with
+--no-fail-fast, restored green): re-pinning Protocol::Https in serve ->
+ssh_destination_is_admitted_and_audited_as_ssh red (nextest run
+3c5058b5); hard-coding the label "https" again -> both new egress_uds
+tests red (eff62ee0); dropping the port-affine head of
+admitting_protocol -> admitting_protocol_table red (38e8a9fd).
+
+Close text P3-19a: shipped as specified in the S5 plan (D1) with one
+addition it left open - the label on a refused/pre-decision row, decided
+as the scheme-default macro; no deps added; no seed recipe declares Ssh
+(harness_egress_policy_is_a_closed_setup_only_allowlist unchanged).
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the refused-row rule's provenance, the lattice rows, the schema note, the cite-lint delta, the proofs and the close text added
+
+----
+a2fa38d9eb21f8f3832a1bae2b0b4a5e56800895
+feat(entrypoint): --egress-connect, a stdio<->CONNECT pump for ssh's ProxyCommand (gortyn/3.2 P3-19b)
+
+Add the helper mode `--egress-connect <host> <port>` to the agent
+entrypoint: the ProxyCommand the per-sandbox /run/proxenos/ssh_config
+stanza names (ADR 0037 clause 4). It dials the in-guest egress relay,
+sends `CONNECT host:port HTTP/1.1` with a Host header, and on 200 pumps
+stdio<->socket until either side closes. It adds no authority and no
+policy: the daemon's proxy admits or refuses the destination under the
+recipe's declared protocol exactly as for HTTPS (P3-19a), and the
+sandbox's landlock and seccomp filters are already in force on it (a
+grandchild of the harness). Dispatched in the pre-prelude match beside
+the two self-tests — required, not just tidy: the later `<cmd>` arm would
+exec a command named "--egress-connect", and the prelude would re-apply
+landlock from the inherited PROXENOS_LANDLOCK_* env.
+
+Exit contract: 255 plus ONE `proxenos-agent-entrypoint:` stderr line for
+any failure BEFORE the tunnel (relay unreachable - a one-shot sandbox
+runs no relay; a non-200 reply such as the proxy's 403 Forbidden; EOF
+before a head - the relay closes silently when its daemon upstream is
+unreachable; a head over 8 KiB without a terminator; a usage error).
+255 is proxenos-ssh's ProxyCommand value (dial::EXIT_FAILURE), new to
+this crate's 64/2/1/127 vocabulary, so the two ProxyCommand doors read
+alike in ssh's "proxy command exited with status N" line. Exit 0 once the
+tunnel was established, whichever side ends it.
+
+- lib.rs: `EGRESS_RELAY_ADDR` ("127.0.0.2:3128"), the second all-targets
+  export beside SECCOMP_ALLOWLIST. The helper dials the relay by constant,
+  not by the PROXENOS_EGRESS_PROXY env the relay itself reads: an
+  env-sanitizing harness is exactly the case the injected stanza exists
+  for. proxenos-sandbox's egress module gains
+  relay_address_matches_the_entrypoint_helper, pinning it to the daemon's
+  own EGRESS_RELAY_ADDR (the seccomp lockstep precedent).
+- linux.rs: run_egress_connect (the -> ! wrapper, untested like the
+  self-tests), egress_connect_main, egress_connect_handshake,
+  read_connect_reply and egress_connect_pump. Two facts shaped them:
+  (1) probe_dataplane is NOT reused - it stops at the first CRLF and
+  discards the tail, and the daemon splices immediately after writing
+  the 200 head, so an sshd banner can share the client's first read with
+  the head; read_connect_reply reads through CRLFCRLF (8 KiB cap) and
+  returns the surplus, which the pump writes to stdout before anything
+  else. (2) stdio is taken as raw `File`s over fds 0/1 (`// SAFETY:`
+  block; the crate's existing from_raw_fd precedent): io::stdout() is a
+  LineWriter and would hold binary SSH packets until a newline,
+  deadlocking the key exchange.
+- Deviation from the kickoff: the pump is relay_pump's two-thread copy
+  (stdin->socket then shutdown(Write) at stdin EOF, so the destination
+  sees ssh's own close; socket->stdout on the calling thread, returning
+  without waiting for the stdin thread so ssh gets EOF the moment the
+  destination hangs up), not a poll loop: a single-threaded poll with
+  blocking writes stalls one direction behind the other, and clone is
+  already on the allow-list. No seccomp change (socket/connect/poll/
+  shutdown/clone were allowed already); no deps.
+- Tests (Linux-only `mod tests`, hermetic over loopback TCP + socketpairs;
+  never dial EGRESS_RELAY_ADDR): egress_connect_handshake_returns_the_
+  surplus_after_a_200 (a recording relay answers the head and a banner in
+  ONE write; the exact CONNECT head parse_connect expects is asserted),
+  egress_connect_handshake_refuses_a_non_200 (403 -> the one line names
+  the target and the status line), egress_connect_handshake_is_bounded
+  (no terminator within 8 KiB; EOF before a head),
+  egress_connect_pump_copies_both_ways_and_half_closes (surplus first,
+  then an echo round trip; dropping stdin half-closes the socket, the
+  echo server closes, the pump returns and its stdout end drops -> EOF).
+- README: the helper modes and the 255 contract.
+
+Verification: cargo check --target x86_64-unknown-linux-musl --all-targets
+compiles the Linux module and its tests on the macOS host; on odin
+tools/fleet/remote-gate fast PASSED (fmt, clippy, nextest; the entrypoint
+src change rebuilt the base image with podman there, FLEET_BASE_IMAGE
+empty), and the four tests ran green by name (nextest run 882be4ae). In
+the rebuilt image, `proxenos-agent-entrypoint --egress-connect` with no
+args and with `example.com 22` (no relay in a plain container) each
+print ONE prefixed line and exit 255. Discriminate proofs on odin
+(spliced by exact string, observed red with --no-fail-fast, restored
+4/4 in run 519fc7e1): read_connect_reply's surplus discarded (the
+probe_dataplane behaviour) -> egress_connect_handshake_returns_the_
+surplus_after_a_200 red (run e377ed56); the 200 check widened to any
+status -> egress_connect_handshake_refuses_a_non_200 red (91756fb8).
+
+Close text P3-19b: shipped as the S5 plan's D2 helper with the two
+recorded deviations (the head reader is new rather than probe_dataplane;
+the pump is two threads rather than poll); the image gains the mode on
+its next rebuild.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the surplus-banner and LineWriter facts, the dispatch rationale, the exit-255 provenance, the poll deviation, the test list, the verification record and the close text added
+
+----
+be74d84856ed94e9bea340c27e89e5ca28a30f69
+build(image): include the per-sandbox ssh_config from /etc/ssh/ssh_config.d (gortyn/3.2 P3-19c)
+
+One line in the Linux base image (ADR 0037 clause 4):
+/etc/ssh/ssh_config.d/proxenos.conf = `Include /run/proxenos/ssh_config`.
+Static and protocol-free: the stanza it includes is written per sandbox
+by proxd into the read-only control directory (P3-19d), so a sandbox
+without it - no DnsAllowList, or no control directory - is unaffected.
+
+Verified in the rebuilt image on odin (tools/fleet/remote-gate fast with
+FLEET_BASE_IMAGE empty; the artifact imported with `podman import` and
+exercised with `podman run`), both facts the design relied on:
+
+- Debian's /etc/ssh/ssh_config reads `Include /etc/ssh/ssh_config.d/*.conf`
+  as its FIRST directive (line 19, before its own `Host *` at line 21),
+  so the stanza's keywords win first-obtained over the distro defaults.
+- A missing Include target is ignored: with no /run/proxenos/ssh_config,
+  `ssh -G example.com` exits 0. With the stanza present, `ssh -G` reports
+  proxycommand `/usr/local/bin/proxenos-agent-entrypoint --egress-connect
+  %h %p`, stricthostkeychecking true, globalknownhostsfile
+  /run/proxenos/known_hosts, userknownhostsfile /dev/null, identityagent
+  /run/proxenos/agent.sock. OpenSSH_10.0p2 Debian-7+deb13u4.
+- Also observed, for the 3.2 docs and the S8 rig: the guest's uid 0 has
+  pw_dir /root, which is where OpenSSH resolves `~/.ssh/config` - not
+  $HOME=/harness - and /root sits under the landlock read-only rootfs,
+  so on the container tier the stanza is not overridable from inside
+  after all (it bounds nothing either way; the docs are corrected with
+  the P3-19d disclosure).
+
+The VM guests (AVF, Firecracker, HCS) are not touched: they lack
+openssh-client, and the per-sandbox files reach them by a control frame
+at gortyn/3.3. docs/build/base-image.md's rerun-if-changed list is
+corrected in passing (build.rs watches the whole entrypoint src/, not
+only main.rs).
+
+Close text P3-19c: shipped as specified (D2's drop-in); the two
+verification facts recorded above.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+
+----
+32eb4e49af55952e1c6cf256d249fb4a01df73d2
+feat(sandbox): the per-sandbox ssh_config stanza and the derived known_hosts (gortyn/3.2 P3-19d)
+
+Add the Linux backend's per-sandbox SSH client plumbing (ADR 0037 clause
+4, PRD decision 9 / S5's D2-D3): an `ssh_config` stanza that routes every
+OpenSSH client through the egress proxy (`ProxyCommand
+proxenos-agent-entrypoint --egress-connect %h %p`, `GlobalKnownHostsFile
+/run/proxenos/known_hosts`, `UserKnownHostsFile /dev/null`,
+`StrictHostKeyChecking yes`, `IdentityAgent /run/proxenos/agent.sock` iff
+the sandbox carries the agent socket) and a `known_hosts` DERIVED from
+the operator's own trust store, filtered to the recipe's declared
+`(host, effective port)`s. Convenience for the unmodified client,
+load-bearing for nothing: the egress proxy and the signing broker's
+destination check are the controls.
+
+Read-only from the guest - the S5 plan left the vehicle to S7: neither a
+new bind nor a landlock entry. Both files ride the existing per-sandbox
+control-directory bind, already `rbind,rprivate,ro` onto /run/proxenos
+and already in landlock's list, exactly as agent.sock/inference.sock do;
+they are written world-readable (the guest is uid 0 in its userns)
+before start_container, only for a DnsAllowList sandbox whose control
+directory is mounted (DaemonSocket - the condition the egress.sock
+hard-link relies on too). They are config, not workspace: never
+recorded in mount_records (its doc now names AgentSocket as a skipped
+channel too, and its fixture gains the AgentSocket row; the unreachable
+oci_spec arm's message names both channels).
+
+New `ssh_plumbing` module in proxenos-sandbox (cfg(unix); dead_code
+allowed off Linux until the VM backends consume it at 3.3):
+- `plan_plumbing(networking, agent_socket, sources)` - `None` unless
+  DnsAllowList; reads each source (missing = empty; unreadable = one
+  WARN and empty), renders the stanza, derives the lines.
+- `derive_known_hosts(lines, destinations)` implements OpenSSH's own
+  matching (hostfile.c / match.c / misc.c put_host_port): the lookup
+  token is the bare host on port 22 and `[host]:port` otherwise,
+  lowercased; plain elements match by the `*`/`?` glob only (`[` and `]`
+  are literal - they occur inside the bracket form - so no glob crate);
+  a `!`-negated element that matches makes the line a non-match for
+  THAT destination (OpenSSH evaluates per lookup host, so exclusion is
+  per destination and a negated concrete member of a `*.apex` family is
+  carried, not a reason to drop the line); hashed fields are
+  `|1|<base64 salt>|<base64 HMAC-SHA1(salt, token)>` with the salt
+  required to be exactly 20 bytes (extract_salt); only `@cert-authority`
+  and `@revoked` are markers (anything else, or two, invalidates the
+  line); comments, blanks and truncated lines are skipped. An emitted
+  line keeps its marker, ONLY the host elements that matched plus every
+  negation, and the rest verbatim - an undeclared alias sharing a line
+  never crosses. A `*.apex` destination cannot be enumerated against
+  hashed lines: it matches concrete subdomains through
+  DnsHostPattern::matches (apex excluded), family globs (`*`, `*.apex`,
+  `[*.apex]:port`), and is reported once as
+  Skipped::GlobAgainstHashedLines when a hashed line was present.
+- `write_plumbing` writes both files 0644 into the control directory.
+
+native_linux.rs: NativeLinuxBackendDeps gains `operator_known_hosts`
+(empty disables the derivation - the tests); create plans and writes the
+files after the agent socket bind, logs ONE info line with the match
+count, ONE warn per glob-against-hashed gap, and ONE warn naming the
+declared destinations when the derivation is empty (ssh inside will
+fail closed; the remedy is on the host, never StrictHostKeyChecking
+no). main.rs resolves OpenSSH's defaults - $HOME/.ssh/known_hosts then
+/etc/ssh/ssh_known_hosts - with no new config key (D3).
+
+Deps: `hmac 0.12` and `sha1 0.10` join [workspace.dependencies]
+(graph-neutral - both were already in the lock via rfc6979/hkdf and
+sqlx-mysql/zbus; the lock diff is three lines on proxenos-sandbox's own
+entry, no new package; `sha1 0.10` is the digest-0.10 pair hmac 0.12
+needs, 0.11 being iroh-relay's); `base64` (already a workspace dep) is
+wired into proxenos-sandbox for the salt/hash decode.
+
+Tests (platform-neutral, in the module): derive_known_hosts_table (28
+rows: plain / bracket / hashed incl. REAL `ssh-keygen -H` vectors from
+OpenSSH 10.3p1 confirmed by `ssh-keygen -F`, a mismatched hash, a 19-byte
+salt, port-exactness of hashed lines, globs, `?`, both cert-authority
+forms, a narrower glob refused, apex exclusion, @revoked verbatim, an
+unknown marker, negation excluding / carried / per-destination, alias
+trimming, case, the glob-vs-hashed report, the malformed-line sweep,
+dedupe), glob_match_is_openssh_star_and_question_only,
+render_ssh_config_injects_identity_agent_iff_present,
+plan_plumbing_injection_table (DnsAllowList -> both files; None /
+DaemonOnly / Host -> none; IdentityAgent iff the socket; a missing
+source is empty; the written files are 0644 and byte-equal to the plan).
+
+Discriminate proofs (spliced by exact string, observed red with
+--no-fail-fast, restored 4/4 in run aa2ad76f): the HMAC message extended
+by one byte -> the real-vector hashed row red (run c8c377ff) - the first
+fixture computed its hash with the module's own function and stayed
+green under that splice, which is why the vectors are OpenSSH's; the
+bracket form rendered without its port -> the port-exact row red
+(a46e7059); the IdentityAgent line dropped -> both the render test and
+the injection table red (152de386).
+
+Verification: the local fast gate (fmt, clippy, nextest) and
+tools/fleet/remote-gate fast on odin (fmt, clippy, nextest on the base
+image rebuilt there) both PASSED - on the tree carrying this commit and
+the two that follow it (P3-19e, P3-14b), gated together after two
+Linux-only clippy findings the macOS gate cannot see were fixed (a
+type_complexity in the table's row tuple; the daemon helper placed after
+main.rs's test module). The backend's write itself
+is exercised by S8's G1 rig (a clone through the stanza from inside a
+youki sandbox), not by a unit test here.
+
+Docs: sandboxing.md's client-plumbing bullet and the daemon README drop
+their "lands with the 3.2 network path" markers (the .ssh-bind WARN's
+marker stays for P3-19e), name the Linux/3.3 split, the alias trimming,
+the pins, and correct the override sentence: OpenSSH resolves
+~/.ssh/config from uid 0's passwd entry (/root), on the landlock
+read-only rootfs - not from the writable HOME=/harness - so a container
+sandbox cannot override the stanza after all; it bounds nothing either
+way. Cite lint 48 -> 50 citations.
+
+Close text P3-19d: shipped as D2/D3 with the read-only vehicle settled
+(the existing ro control-directory bind) and the derivation made
+OpenSSH-faithful beyond the plan's sketch (per-destination negation,
+the 20-byte salt rule, marker validation, alias trimming); no new
+config key; the VM backends still refuse the AgentSocket directive and
+get no files until 3.3.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the read-only vehicle decision, the per-destination negation and salt rules, the dep-graph note, the proofs (incl. why the vectors are OpenSSH's), the verification record, the pw_dir correction and the close text added
+
+----
+f04cafe457f677c4f47789371be3b3ae82b99836
+feat(kernel): WARN on a .ssh bind into an agent-brokered sandbox, read-only included (gortyn/3.2 P3-19e)
+
+`warn_on_ssh_hook_binds` (the N12 advisory, gortyn/2.2 P2-12) gains a
+second hazard (ADR 0037 D5, PRD decision 9): when the spec carries the
+`AgentSocket` directive, ANY bind - read-only included - whose host path
+covers `~/.ssh` (the same lexical `ssh_hook_overlaps` rule, the
+config-dir hook only; the binary-dir hook is N12's alone) emits ONE
+`WARN` naming the shadowing: OpenSSH reads the user config before the
+system config, keeps the first value it obtains, and a global
+`IdentityAgent` silently overrides `$SSH_AUTH_SOCK`, so a mounted
+operator config with `IdentityAgent` shadows the brokered socket - the
+G1 gate's qualifier. Advisory, never a refusal: the bind is an explicit
+operator grant. A writable `.ssh` bind in a brokered sandbox names both
+hazards (two lines); without the directive the read-only rows stay
+silent and the writable N12 rows are unchanged. No signature change -
+`mounts` already carries the directive, so the function detects the
+posture itself; the return stays the emitted count (the test seam).
+
+Tests: `agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included`
+- 11 rows (RO .ssh + AgentSocket -> 1; RO .ssh alone -> 0; RW .ssh +
+AgentSocket -> 2; RW .ssh alone -> 1; a child and the parent of .ssh
+RO -> 1; /tmp/x and the binary dir RO -> 0; the binary dir RW -> 1 -
+N12 only; the directive alone -> 0; a mixed spec with DaemonSocket ->
+1) plus the no-home case; the existing N12 table is unchanged and
+green.
+
+Discriminate proofs (spliced by exact string, observed red with
+--no-fail-fast, restored green in run e315efb0): the brokered gate forced
+on -> the "RO .ssh alone -> 0" row of the new table AND the existing N12
+table's read-only row red (run 2c24d817); read-only binds excluded from
+the shadowing warn again -> the "RO .ssh + AgentSocket -> 1" row red
+(5e445092).
+
+Docs: the sandboxing.md qualifier bullet and the daemon README drop
+their "lands with the 3.2 network path" markers; the bullet names the
+pin. With this and P3-19d every S6 marker is discharged.
+
+Close text P3-19e: shipped as D5 specified (RO binds included, the N12
+shape, one advisory line); the WARN fires in the shared create core
+after both capability gates, so recipe_launch is covered and an
+unauthorized caller leaves no log line - unchanged placement.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+
+----
+cc8235c2ecaf1a35c7851396f0d1dbbd810721de
+feat(ipc): SandboxSummary.recipe_content_hash = 13 on List and Get (gortyn/3.2 P3-14b)
+
+Plumb `recipe_content_hash` (PRD decision 9, gortyn/3.2) into
+`SandboxSummary` (tag 13) as a read-time projection of the persisted
+spec BLOB. The `Sandbox` struct gains the field with a doc note that it
+is not stored separately but decoded from `spec_payload` field 11 at
+read time - no column, no migration - so a backend that sets it
+inconsistently with its own spec is a bug rather than a second source.
+`sandbox_to_summary` copies it through, and the store's
+`row_to_sandbox_record` decodes the BLOB with prost directly rather
+than `codec::decode_spec`, whose `proto_to_spec` validation would turn
+a readable row into an `Err`; a row without field 11 reads empty.
+Empty for a raw create (the door already clears a client-supplied value;
+only `recipe_launch` sets it).
+
+All four backends (native_linux, firecracker, native_macos_vm,
+native_windows_vm - the last compile-checked only by the windows CI job)
+copy the hash from the spec at create; every test fixture that
+constructs a `Sandbox` literal fills the field (from the spec, or
+`String::new()` for raw shapes). No `..spread` construction existed.
+
+Tests - the pin is split three ways because the kickoff's single
+extension of the recipe_launch test cannot discriminate the projection:
+`sandbox_to_summary` is pub(crate) and that rig has no wire path, so
+"drop the copy" stays green there.
+- `sandbox_summary_carries_the_recipe_hash_on_get_and_list` (kernel,
+  wire): a planted launched row answers its hash on SandboxGet AND
+  SandboxList, a raw create answers empty; the discriminator for the
+  summary copy. `agent_create_requires_its_capability_and_cannot_assert_
+  recipe_provenance` also does a wire Get after the raw agent create and
+  asserts the summary hash is empty.
+- `recipe_hash_is_projected_from_the_spec_payload` (sandbox store): a
+  launched record reads its hash back and a raw one reads empty on both
+  get and list; pins the prost decode in the loader.
+- the recipe_launch extension: the fake registry's lifecycle view
+  carries the same hash the two audit rows do (pins the fake's copy;
+  cheap, kept).
+
+Discriminate proofs (spliced by exact string, observed red with
+--no-fail-fast, restored green in run eaa4e644): the summary copy
+replaced by `String::new()` -> the wire test red while the store and
+recipe_launch pins stayed green, which is the point of the split (run
+2241857c); the loader's `unwrap_or_default()` replaced by
+`String::new()` -> the store test red (81ce2241).
+
+Verification: the local fast gate (fmt, clippy, nextest) and
+tools/fleet/remote-gate fast on odin both PASSED on the tree carrying
+this commit with P3-19d/e. The proto edit regenerates ipc.rs; if the
+shared target dir serves stale generated code (the gortyn/3.1 trap),
+`cargo clean -p proxenos-proto`.
+
+Docs: the test client's JSON dump includes the field; invariants.md's
+tag ledger records `SandboxSummary.recipe_content_hash = 13` with the
+two pins; the phase-3 PRD's P3-14 sentence gains its as-built line;
+ipc.proto carries the append-only note.
+
+Close text P3-14b: shipped as decision 9's metadata read on List and
+Get with no persistence change; the one deviation from the kickoff is
+the three-way pin, recorded above.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the raw-create clause, the pin-split rationale, the proofs, the verification record and the close text added
+
+----
+8a37ffad50a95e9bc66b56cfb1d76fabbf7ccfab
+fix(test-client): render a destination's protocols in the recipe dump; the S7 as-built and 0.26.0 release-note items (gortyn/3.2)
+
+`network_policy_json` in proxenos-test-client printed each allowed
+destination as `{host, ports}` and dropped the declared protocols - the
+one field that decides what the egress proxy admits under (ADR 0037,
+P3-19a). It now emits `protocols` as the audit vocabulary
+(`https|http|ssh|tcp`, `unspecified` for an unknown enum value), so the
+S8 transcript of a recipe with an `Ssh` destination shows the
+declaration the proxy acted on. Read surface only; no daemon change.
+
+PRD (phase-3-ssh-agent-brokering.md, the 3.2 build notes): the S7
+as-built paragraph - P3-19a..e and P3-14b with the settled label rule
+for a refused target (the declaration when one admits, else the
+scheme-default macro: `:22` -> `ssh`, `:443` -> `https`, else `tcp`),
+the recorded deviations (the two-thread pump, the new head reader, the
+real `ssh-keygen -H` vectors, the three-way tag-13 pin), the pw_dir
+observation for S8, and the two optionals deferred to the S9 fix round
+(the `derived` hostname on the agent audit row; emitting
+`protocol_not_allowed`, which stays registered-never-emitted). Below it
+the list of `0.26.0` release-note items for 3.4 to publish, lifted from
+the S5 disclosure block; "Open at this cut" drops decision 9's network
+path. With this commit no "lands with the 3.2 network path" marker
+remains in the tree (wrap-tolerant sweep).
+
+Verification: clippy-clean on the test-client crate; the full gate runs
+on the branch after this commit.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+
+----

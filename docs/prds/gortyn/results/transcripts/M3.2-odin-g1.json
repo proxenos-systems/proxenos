@@ -1,0 +1,269 @@
+{
+  "agent_key_fingerprint": "SHA256:1wpTS3W3zFlUM51s7F6ice6QOEjZOxtrtArWr84yUdU",
+  "audit": {
+    "agent_rows": [
+      {
+        "bound_by": "",
+        "client_capability": "",
+        "connection_id": "dc255bad-0840-48f1-a290-5cfc4be8d737",
+        "destination_fingerprint": "",
+        "key_fingerprint": "",
+        "message_type": 11,
+        "namespace": "",
+        "outcome": "served",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "",
+        "sign_kind": ""
+      },
+      {
+        "bound_by": "session_bind",
+        "client_capability": "",
+        "connection_id": "4ce86018-fb20-4b2a-bc64-11e7d3d653db",
+        "destination_fingerprint": "SHA256:WFTyb6Pby8J5uKnG3WzzyOC0x0yO7cnB0LxNpdmqO9I",
+        "key_fingerprint": "",
+        "message_type": 27,
+        "namespace": "",
+        "outcome": "served",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "",
+        "sign_kind": ""
+      },
+      {
+        "bound_by": "",
+        "client_capability": "",
+        "connection_id": "4ce86018-fb20-4b2a-bc64-11e7d3d653db",
+        "destination_fingerprint": "",
+        "key_fingerprint": "",
+        "message_type": 11,
+        "namespace": "",
+        "outcome": "served",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "",
+        "sign_kind": ""
+      },
+      {
+        "bound_by": "both",
+        "client_capability": "destination_bound",
+        "connection_id": "4ce86018-fb20-4b2a-bc64-11e7d3d653db",
+        "destination_fingerprint": "SHA256:WFTyb6Pby8J5uKnG3WzzyOC0x0yO7cnB0LxNpdmqO9I",
+        "key_fingerprint": "SHA256:1wpTS3W3zFlUM51s7F6ice6QOEjZOxtrtArWr84yUdU",
+        "message_type": 13,
+        "namespace": "",
+        "outcome": "served",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "",
+        "sign_kind": "userauth"
+      },
+      {
+        "bound_by": "session_bind",
+        "client_capability": "",
+        "connection_id": "59be21cc-3fd8-433c-aef0-7813e26e6066",
+        "destination_fingerprint": "SHA256:WFTyb6Pby8J5uKnG3WzzyOC0x0yO7cnB0LxNpdmqO9I",
+        "key_fingerprint": "",
+        "message_type": 27,
+        "namespace": "",
+        "outcome": "served",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "",
+        "sign_kind": ""
+      },
+      {
+        "bound_by": "",
+        "client_capability": "",
+        "connection_id": "59be21cc-3fd8-433c-aef0-7813e26e6066",
+        "destination_fingerprint": "",
+        "key_fingerprint": "",
+        "message_type": 11,
+        "namespace": "",
+        "outcome": "served",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "",
+        "sign_kind": ""
+      },
+      {
+        "bound_by": "both",
+        "client_capability": "destination_bound",
+        "connection_id": "59be21cc-3fd8-433c-aef0-7813e26e6066",
+        "destination_fingerprint": "SHA256:WFTyb6Pby8J5uKnG3WzzyOC0x0yO7cnB0LxNpdmqO9I",
+        "key_fingerprint": "SHA256:1wpTS3W3zFlUM51s7F6ice6QOEjZOxtrtArWr84yUdU",
+        "message_type": 13,
+        "namespace": "",
+        "outcome": "served",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "",
+        "sign_kind": "userauth"
+      },
+      {
+        "bound_by": "",
+        "client_capability": "",
+        "connection_id": "e892c8ef-be4a-49b1-a6a8-7203b5dec61a",
+        "destination_fingerprint": "",
+        "key_fingerprint": "",
+        "message_type": 11,
+        "namespace": "",
+        "outcome": "served",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "",
+        "sign_kind": ""
+      },
+      {
+        "bound_by": "none",
+        "client_capability": "",
+        "connection_id": "e892c8ef-be4a-49b1-a6a8-7203b5dec61a",
+        "destination_fingerprint": "",
+        "key_fingerprint": "SHA256:1wpTS3W3zFlUM51s7F6ice6QOEjZOxtrtArWr84yUdU",
+        "message_type": 13,
+        "namespace": "git",
+        "outcome": "served",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "",
+        "sign_kind": "sshsig"
+      },
+      {
+        "bound_by": "",
+        "client_capability": "",
+        "connection_id": "e892c8ef-be4a-49b1-a6a8-7203b5dec61a",
+        "destination_fingerprint": "",
+        "key_fingerprint": "",
+        "message_type": 13,
+        "namespace": "",
+        "outcome": "refused",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "capability_denied",
+        "sign_kind": ""
+      },
+      {
+        "bound_by": "",
+        "client_capability": "",
+        "connection_id": "f5def7af-cbf1-4226-908d-a5da4a542819",
+        "destination_fingerprint": "",
+        "key_fingerprint": "",
+        "message_type": 11,
+        "namespace": "",
+        "outcome": "refused",
+        "posture": "off",
+        "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+        "reason": "capability_denied",
+        "sign_kind": ""
+      }
+    ],
+    "agent_served_userauth": 2,
+    "engine_capability_denied_revoked": true,
+    "held_connection_closed_reason": "capability_denied",
+    "mirror": [
+      {
+        "closed": true,
+        "decision": "allowed",
+        "reason": null
+      },
+      {
+        "closed": true,
+        "decision": "allowed",
+        "reason": null
+      },
+      {
+        "closed": false,
+        "decision": "denied",
+        "reason": "destination_not_in_policy"
+      }
+    ],
+    "network_allowed": 2,
+    "network_attempted": [
+      {
+        "event_id": "bc7acf20-b0d1-439f-a21e-c1070ccb06ec",
+        "host": "localhost",
+        "port": 45745,
+        "protocol": "ssh"
+      },
+      {
+        "event_id": "2288ef40-8ffd-4703-bcc8-7a0dec78b93f",
+        "host": "localhost",
+        "port": 45745,
+        "protocol": "ssh"
+      },
+      {
+        "event_id": "481e4f62-23fb-4907-a9c3-75a2aaf4e35d",
+        "host": "localhost",
+        "port": 39605,
+        "protocol": "tcp"
+      }
+    ],
+    "network_denied": [
+      {
+        "event_id": "481e4f62-23fb-4907-a9c3-75a2aaf4e35d",
+        "reason": "destination_not_in_policy"
+      }
+    ]
+  },
+  "clone_push": {
+    "bare_head": "1eb59151b002fa698317ff567898af322e8fda96",
+    "clone_exit": 0,
+    "clone_output": "Cloning into '/harness/repo'...",
+    "push_exit": 0,
+    "pushed_commit": "1eb59151b002fa698317ff567898af322e8fda96",
+    "url": "ssh://dustin@localhost:45745/tmp/.tmpMSWR15/repo.git"
+  },
+  "presence_capability": "118204b1-6f2e-43c2-85e1-7d7dc957bba6",
+  "recipe_content_hash": "e31b3f3ee3d6c9b6dde50c8d47418c6b66fd58d0357a6936bafcfcd27b6ace07",
+  "recipe_policy": {
+    "agent_brokering": true,
+    "allow_http": false,
+    "allowed_destinations": [
+      {
+        "host": "Exact(\"localhost\")",
+        "ports": [
+          45745
+        ],
+        "protocols": [
+          "ssh"
+        ]
+      }
+    ]
+  },
+  "refusal": {
+    "exit": 255,
+    "helper_line_present": true,
+    "output": "proxenos-agent-entrypoint: --egress-connect: CONNECT localhost:39605 refused: HTTP/1.1 403 Forbidden\nConnection closed by UNKNOWN port 65535",
+    "port": 39605,
+    "ssh_proxy_status_line_present": false
+  },
+  "revocation": {
+    "cascade_count": 1,
+    "held_connection_eof": true,
+    "held_identities_kind": 12,
+    "held_sign_kind_after": 5,
+    "held_sign_kind_before": 14,
+    "sandbox_still_active": true,
+    "ssh_add_l_after": {
+      "exit": 1,
+      "output": "error fetching identities: agent refused operation"
+    },
+    "upstream_kinds_seen_after": 7,
+    "upstream_kinds_seen_before": 7
+  },
+  "sandbox_id": "6464e51b-3c15-4443-baa6-e365000f54d3",
+  "ssh_add_l_before": {
+    "exit": 0,
+    "stdout": "256 SHA256:1wpTS3W3zFlUM51s7F6ice6QOEjZOxtrtArWr84yUdU SHA256:1wpTS3W3zFlUM51s7F6ice6QOEjZOxtrtArWr84yUdU (ED25519)"
+  },
+  "ssh_g": {
+    "globalknownhostsfile": "/run/proxenos/known_hosts",
+    "identityagent": "/run/proxenos/agent.sock",
+    "proxycommand": "/usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p",
+    "stricthostkeychecking": "true",
+    "userknownhostsfile": "/dev/null"
+  },
+  "ssh_version": "OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.7 9 Jun 2026",
+  "sshd_host_key_fingerprint": "SHA256:WFTyb6Pby8J5uKnG3WzzyOC0x0yO7cnB0LxNpdmqO9I",
+  "sshd_port": 45745
+}
