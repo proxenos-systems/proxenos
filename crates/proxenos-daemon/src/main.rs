@@ -14,7 +14,18 @@
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
 #[cfg(feature = "mesh")]
 mod a2a;
+// gortyn/3.2: the sandbox SSH-agent door. Compiled on every Unix host so
+// its socket tests run on macOS, but constructed only beside its one
+// consumer, the Linux container backend, until gortyn/3.3 wires the VM
+// transports.
 #[cfg(unix)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "no agent transport on the VM backends until gortyn/3.3"
+    )
+)]
 mod agent;
 mod cli;
 mod config;
@@ -626,17 +637,6 @@ async fn main() -> anyhow::Result<()> {
         });
 
     let ssh_pins = Arc::new(proxenos_kernel::ssh::SshPinStore::new(&state_dir));
-    #[cfg(unix)]
-    let _agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
-        Arc::new(agent::AgentBroker {
-            upstream: launch.ssh_agent_socket.clone(),
-            plane: grant_plane.clone(),
-            audit: audit.clone(),
-            capabilities: capabilities.clone(),
-            shutdown: shutdown.clone(),
-            pins: ssh_pins.clone(),
-        });
-
     // Compute the daemon's listen path here (before constructing
     // the native-Linux backend) so the backend can record it for
     // the bind-mount into every sandbox at
@@ -664,6 +664,18 @@ async fn main() -> anyhow::Result<()> {
 
         let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
         let attribution = Arc::new(Attribution::new());
+
+        // gortyn/3.2: the sandbox SSH-agent door, constructed beside its only
+        // consumer; the VM backends refuse the directive until 3.3.
+        let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
+            Arc::new(agent::AgentBroker {
+                upstream: launch.ssh_agent_socket.clone(),
+                plane: grant_plane.clone(),
+                audit: audit.clone(),
+                capabilities: capabilities.clone(),
+                shutdown: shutdown.clone(),
+                pins: ssh_pins.clone(),
+            });
 
         // Egress proxy (v1.0/3.4). Construct over the shared
         // capability engine + audit log and the SAME Attribution the
@@ -697,7 +709,7 @@ async fn main() -> anyhow::Result<()> {
             egress: Some(egress.clone()),
             egress_socket_path: Some(egress_socket_path),
             inference: Some(inference_sink.clone()),
-            agent: Some(_agent_sink.clone()),
+            agent: Some(agent_sink),
         }));
         let report = backend
             .reconcile_at_startup()
