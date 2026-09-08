@@ -157,9 +157,13 @@ sandbox sees identities and signatures only. Per PRD decisions 2–6
   gate's qualifier. Create WARNs (advisory, the N12 shape) on a `.ssh` bind
   into an agent-brokered sandbox, read-only binds included (ADR 0037; lands
   with the 3.2 network path).
-- **The client plumbing (ADR 0037; lands with the 3.2 network path).** For
-  every `DnsAllowList` sandbox the daemon writes two read-only files into
-  the control directory beside the sockets, and the image's
+- **The client plumbing (ADR 0037; the Linux backend at gortyn/3.2, the
+  VM backends by a control frame at 3.3).** For every `DnsAllowList`
+  sandbox with a control directory the daemon writes two world-readable
+  files into that directory beside the sockets — the directory bind is
+  already `ro` from the guest, so they need no mount and no landlock entry
+  of their own, and being config rather than workspace they are never
+  recorded in `mount_records` — and the image's
   `/etc/ssh/ssh_config.d/proxenos.conf` `Include`s the first:
   `/run/proxenos/ssh_config` (`Host *` → `ProxyCommand
   /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p`, a
@@ -170,19 +174,25 @@ sandbox sees identities and signatures only. Per PRD decisions 2–6
   daemon user's `~/.ssh/known_hosts` + `/etc/ssh/ssh_known_hosts` filtered
   to the recipe's declared `(host, effective port)`s — plain and
   `[host]:port` forms by exact match, hashed `|1|` lines by HMAC-SHA1 over
-  the declared exact names (a subdomain-glob destination derives nothing,
-  and the create log says so), markers copied verbatim. Nothing about an
+  the declared exact names (a subdomain-glob destination derives nothing
+  from hashed lines, and the create log says so), `@cert-authority` /
+  `@revoked` markers and `!`-negations copied with their line, an
+  undeclared alias sharing a matched line trimmed off it. Nothing about an
   undeclared host crosses. An empty derivation is a state: the unmodified
   client fails closed ("Host key verification failed") and the operator's
   remedy is on the host (connect once, or `ssh-keyscan` into their own
   store) — never `StrictHostKeyChecking no`, never a sandbox-side
   trust-on-first-use. The symmetry is the design: the agent socket supplies
   the operator's KEYS ∩ the grants; the known_hosts file supplies the
-  operator's HOST TRUST ∩ the network policy. `HOME=/harness` is writable,
-  so a harness CAN write a user config that wins over this stanza; that
-  bounds nothing — the egress proxy and the signing broker's destination
-  check are the controls, and the stanza is convenience for the unmodified
-  client.
+  operator's HOST TRUST ∩ the network policy. The stanza is convenience
+  for the unmodified client and bounds nothing — the egress proxy and the
+  signing broker's destination check are the controls. (As built, it is
+  not even overridable from inside a container sandbox: OpenSSH resolves
+  `~/.ssh/config` from the passwd entry of uid 0, `/root`, which sits on
+  the landlock-read-only rootfs, not under the writable `HOME=/harness`.)
+  Pinned by `derive_known_hosts_table` (real `ssh-keygen -H` vectors) and
+  `plan_plumbing_injection_table` (`DnsAllowList` → both files, every
+  other mode → none; `IdentityAgent` iff the agent socket).
 - **Audit.** `agent.request` (one row per judged request: parsed context,
   posture, grant reference, `client_capability`, timing) and
   `agent.connection_closed`; the `ssh-signing` verdicts land as

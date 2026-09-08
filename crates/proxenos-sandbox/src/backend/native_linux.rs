@@ -257,6 +257,13 @@ pub struct NativeLinuxBackendDeps {
     pub inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
     /// Brokered agent service. Absence refuses a requested agent channel.
     pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// The operator's own SSH trust stores (gortyn/3.2, ADR 0037 D3):
+    /// read at create for every `DnsAllowList` sandbox and filtered to
+    /// the recipe's declared `(host, port)`s into the sandbox's read-only
+    /// `known_hosts`. OpenSSH's own defaults — the daemon user's
+    /// `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts`; a missing
+    /// file is an empty source. Empty disables the derivation (tests).
+    pub operator_known_hosts: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for NativeLinuxBackendDeps {
@@ -287,6 +294,7 @@ pub struct NativeLinuxBackend {
     egress_socket_path: Option<PathBuf>,
     inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
     agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    operator_known_hosts: Vec<PathBuf>,
     active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
     /// The shared control-channel state (nonces, pending
     /// credentials, live channels, exec-id allocator) —
@@ -324,6 +332,7 @@ impl NativeLinuxBackend {
             egress_socket_path: deps.egress_socket_path,
             inference: deps.inference,
             agent: deps.agent,
+            operator_known_hosts: deps.operator_known_hosts,
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
         }
@@ -577,6 +586,71 @@ impl NativeLinuxBackend {
         } else {
             None
         };
+
+        // gortyn/3.2 (ADR 0037 clause 4): the per-sandbox SSH client
+        // plumbing — the ssh_config stanza and the known_hosts derived from
+        // the operator's trust store — rides the same read-only control
+        // directory bind as the sockets, so it needs no mount and no
+        // landlock entry of its own. Only a `DnsAllowList` sandbox gets it
+        // (nothing else has a path off-box), and only when the control
+        // directory is actually mounted (`DaemonSocket`) — the condition
+        // the `egress.sock` hard-link relies on too. The files are config,
+        // not workspace: never recorded in `mount_records`.
+        if spec.mounts.contains(&Mount::DaemonSocket)
+            && let Some(plumbing) = crate::ssh_plumbing::plan_plumbing(
+                &spec.networking,
+                agent_capability.is_some(),
+                &self.operator_known_hosts,
+            )
+        {
+            if let Err(e) = crate::ssh_plumbing::write_plumbing(&control_socket_dir, &plumbing) {
+                let _ = std::fs::remove_dir_all(&bundle_path);
+                let _ = std::fs::remove_dir_all(&container_root);
+                let _ = std::fs::remove_dir_all(&control_socket_dir);
+                return Err(SandboxError::Backend(format!(
+                    "write sandbox ssh plumbing: {e}"
+                )));
+            }
+            let destinations: Vec<String> = match &spec.networking {
+                NetworkingMode::DnsAllowList(policy) => policy
+                    .allowed_destinations
+                    .iter()
+                    .map(crate::ssh_plumbing::destination_label)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for skipped in &plumbing.skipped {
+                match skipped {
+                    crate::ssh_plumbing::Skipped::GlobAgainstHashedLines { pattern } => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pattern = %pattern,
+                            "known_hosts derivation: a subdomain-glob destination cannot be \
+                             matched against hashed (|1|) known_hosts lines; declare the exact \
+                             host, or keep an unhashed entry for it in your known_hosts"
+                        );
+                    }
+                }
+            }
+            if plumbing.matched == 0 {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    destinations = ?destinations,
+                    "known_hosts derivation is empty: nothing in the operator's known_hosts \
+                     vouches for a declared destination, so ssh inside the sandbox fails \
+                     closed (\"Host key verification failed\"); connect once from the host or \
+                     ssh-keyscan the destination into your own known_hosts — never \
+                     StrictHostKeyChecking no"
+                );
+            } else {
+                tracing::info!(
+                    sandbox_id = %sandbox_id,
+                    matched = plumbing.matched,
+                    destinations = ?destinations,
+                    "sandbox ssh plumbing written (ssh_config stanza + derived known_hosts)"
+                );
+            }
+        }
 
         let now = OffsetDateTime::now_utc();
 
@@ -1665,6 +1739,7 @@ mod tests {
             egress_socket_path: None,
             inference: None,
             agent: None,
+            operator_known_hosts: Vec::new(),
         }));
         (backend, tmp, store)
     }
@@ -1817,6 +1892,7 @@ mod tests {
             egress_socket_path: None,
             inference: None,
             agent: None,
+            operator_known_hosts: Vec::new(),
         }));
         (backend, tmp, store, pass, user.id, session.id, cap.id)
     }

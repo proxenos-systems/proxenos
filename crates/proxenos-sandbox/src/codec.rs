@@ -437,9 +437,11 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
 /// `bind_realization` names the calling backend's `Bind` vehicle
 /// (`"bind"` | `"virtiofs"` | `"9p"` — the realization strings are
 /// append-only); `Tmpfs` always records `"tmpfs"`.
-/// `DaemonSocket`/`InferenceSocket` are channels, not filesystem mounts —
-/// skipped. `role` stays empty here: roles exist only at the recipe
-/// layer, so `recipe.launched` fills them.
+/// `DaemonSocket`/`InferenceSocket`/`AgentSocket` are channels, not
+/// filesystem mounts — skipped (so are the gortyn/3.2 ssh_config and
+/// known_hosts files, which are config riding the control-directory
+/// bind, not workspace). `role` stays empty here: roles exist only at
+/// the recipe layer, so `recipe.launched` fills them.
 pub fn mount_records(
     mounts: &[Mount],
     bind_realization: &str,
@@ -797,6 +799,9 @@ mod tests {
             },
             Mount::DaemonSocket,
             Mount::InferenceSocket,
+            Mount::AgentSocket {
+                capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::new_v4())),
+            },
         ];
         let records = mount_records(&mounts, "virtiofs");
         assert_eq!(records.len(), 3, "channels are never recorded as mounts");

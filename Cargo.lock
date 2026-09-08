@@ -5904,7 +5904,9 @@ version = "0.25.0"
 dependencies = [
  "arcbox-vz",
  "async-trait",
+ "base64 0.22.1",
  "getrandom 0.4.2",
+ "hmac",
  "landlock",
  "libc",
  "libcgroups",
@@ -5927,6 +5929,7 @@ dependencies = [
  "rustix 1.1.4",
  "serde",
  "serde_json",
+ "sha1 0.10.6",
  "sha2 0.10.9",
  "sqlx",
  "tar",

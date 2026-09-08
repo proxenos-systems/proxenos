@@ -710,6 +710,7 @@ async fn main() -> anyhow::Result<()> {
             egress_socket_path: Some(egress_socket_path),
             inference: Some(inference_sink.clone()),
             agent: Some(agent_sink),
+            operator_known_hosts: operator_known_hosts_sources(),
         }));
         let report = backend
             .reconcile_at_startup()
@@ -1928,6 +1929,25 @@ async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
         "backend doctor probe ok"
     );
     Ok(())
+}
+
+/// The operator's SSH trust stores the Linux backend derives a sandbox's
+/// `known_hosts` from (gortyn/3.2, ADR 0037 D3): OpenSSH's own defaults —
+/// the daemon user's `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`.
+/// No config key until one is asked for; `HOME` is the same resolution
+/// the kernel's `.ssh`-bind warn uses.
+#[cfg(target_os = "linux")]
+fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
+    let mut sources = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        sources.push(
+            std::path::PathBuf::from(home)
+                .join(".ssh")
+                .join("known_hosts"),
+        );
+    }
+    sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
+    sources
 }
 
 #[cfg(test)]

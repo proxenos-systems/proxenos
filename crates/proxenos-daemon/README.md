@@ -97,7 +97,7 @@ not grant network access.
 
 Git over SSH leaves a `DnsAllowList` sandbox through the same CONNECT proxy
 as HTTPS, under a destination the recipe declares with the `Ssh` protocol
-(ADR 0037; the plumbing below lands with the 3.2 network path). proxd
+(ADR 0037; Linux sandboxes at gortyn/3.2, the VM backends at 3.3). proxd
 injects the client side: a system ssh_config stanza
 (`/run/proxenos/ssh_config`, included from the image's
 `/etc/ssh/ssh_config.d/proxenos.conf`) whose `ProxyCommand` is
@@ -107,13 +107,16 @@ the socket is present; and a read-only `/run/proxenos/known_hosts`. **The
 daemon reads your `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts` at
 sandbox create** and copies only the lines for the recipe's declared
 `(host, port)`s (hashed `|1|` lines are matched against the declared exact
-names; a wildcard destination derives nothing and the create log says so).
+names; a wildcard destination derives nothing from hashed lines and the
+create log says so; an alias sharing a matched line is trimmed off it).
 Nothing about an undeclared host is copied. If nothing matches, `ssh` inside
 the sandbox fails with "Host key verification failed": fix it on the host —
 connect once yourself, or `ssh-keyscan` the destination into your own
-known_hosts — never by loosening `StrictHostKeyChecking`. A user
-`~/.ssh/config` written inside the sandbox overrides the stanza; that changes
-nothing about what the proxy admits or what the broker will sign.
+known_hosts — never by loosening `StrictHostKeyChecking`. The stanza is
+convenience, not a control: even if a sandbox overrode it (a container
+sandbox cannot — OpenSSH reads `~/.ssh/config` from uid 0's `/root`, on the
+read-only rootfs), that would change nothing about what the proxy admits or
+what the broker will sign.
 
 `agent.request` records parsed context, grant references, posture and timing;
 its `client_capability` describes whether a parsed userauth request established

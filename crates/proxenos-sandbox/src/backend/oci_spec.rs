@@ -504,8 +504,8 @@ fn translate_mount(m: &SbMount, daemon_socket_path: &Path) -> Result<OciMount, S
                 .map_err(|e| SandboxError::Backend(format!("daemon socket dir bind-mount: {e}")))
         }
         SbMount::InferenceSocket | SbMount::AgentSocket { .. } => Err(SandboxError::Backend(
-            "InferenceSocket emits no OCI mount (carried by the DaemonSocket directory bind); \
-             build_mounts filters it before translation"
+            "InferenceSocket/AgentSocket emit no OCI mount (carried by the DaemonSocket \
+             directory bind); build_mounts filters them before translation"
                 .into(),
         )),
     }
