@@ -195,6 +195,9 @@ pub enum BindOutcome {
 pub struct ConnectionState {
     verified_bind: Option<VerifiedBind>,
     bind_attempt: Option<BindOutcome>,
+    /// The last bind attempt's decoded forwarding flag; `None` when its
+    /// fields did not decode completely, whatever the refusal.
+    bind_forwarding: Option<bool>,
     tainted: bool,
 }
 
@@ -284,6 +287,13 @@ impl ConnectionState {
         self.bind_attempt
     }
 
+    /// The forwarding flag the last bind attempt carried, for audit — the
+    /// wire's own statement of intent, recorded even when the attempt was
+    /// refused before its fields were judged (a tainted connection).
+    pub fn bind_forwarding(&self) -> Option<bool> {
+        self.bind_forwarding
+    }
+
     /// Apply a `session-bind@openssh.com` payload (the bytes after the
     /// extension name) in the pinned refusal order.
     pub fn apply_bind(&mut self, payload: &[u8]) -> Result<(), BindRefusal> {
@@ -296,10 +306,15 @@ impl ConnectionState {
     }
 
     fn judge_bind(&mut self, payload: &[u8]) -> Result<(), BindRefusal> {
+        // Parse once, before the refusal order: the flag is observed for
+        // audit whatever the outcome, and the order itself is unchanged
+        // (a tainted connection is refused before a malformed payload is).
+        let parsed = parse_session_bind(payload);
+        self.bind_forwarding = parsed.as_ref().ok().map(|raw| raw.is_forwarding != 0);
         if self.tainted {
             return Err(BindRefusal::Tainted);
         }
-        let raw = parse_session_bind(payload).map_err(BindRefusal::Malformed)?;
+        let raw = parsed.map_err(BindRefusal::Malformed)?;
         if raw.is_forwarding != 0 {
             self.tainted = true;
             return Err(BindRefusal::Forwarding);

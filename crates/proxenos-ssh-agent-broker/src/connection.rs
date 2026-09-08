@@ -321,9 +321,7 @@ impl Connection {
                 };
                 if let Step::Reply { record, .. } = &mut step {
                     record.bind = self.state.bind_attempt();
-                    record.is_forwarding = crate::session_bind::parse_session_bind(body)
-                        .ok()
-                        .map(|bind| bind.is_forwarding != 0);
+                    record.is_forwarding = self.state.bind_forwarding();
                     if outcome.is_ok() {
                         record.bind_hostkey_fp = self
                             .state
