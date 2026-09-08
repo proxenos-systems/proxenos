@@ -320,8 +320,8 @@ back into this file.
   potentially unbounded reap is deliberately outside; other backend-specific
   awaited cleanup remains inside, including Windows helper shutdown
   (`docs/future/0090`).
-- Each Unix IPC listener holds one spare descriptor across `accept(2)` — best
-  effort, never a guarantee (the degrade + substitution rules: invariants.md).
+- Each Unix IPC listener and the three per-sandbox listeners hold one spare
+  descriptor across `accept(2)` — best effort, never a guarantee (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;

@@ -1410,14 +1410,20 @@ async fn run_uds_control_listener_loop(
     backend: Arc<NativeLinuxBackend>,
     sandbox_id: SandboxId,
 ) {
+    // gortyn/3.2 re-review: the shared IPC accept support — a spare
+    // descriptor, transient-fault classification, exhaustion backoff — so a
+    // host-wide EMFILE does not end this sandbox's only control door before
+    // its entrypoint has said hello (the agent loop's fix, applied to the
+    // two loops beside it). Only a fault retrying cannot repair returns.
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let (stream, _addr) = match listener.accept().await {
+        let (stream, _addr) = match accepting.accept(&listener).await {
             Ok(x) => x,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "per-sandbox control listener accept loop ending"
+                    "per-sandbox control listener closed on a fatal accept fault"
                 );
                 return;
             }
@@ -1465,14 +1471,17 @@ async fn run_uds_inference_listener_loop(
     handle: crate::inference::InferenceChannelHandle,
     sandbox_id: SandboxId,
 ) {
+    // gortyn/3.2 re-review: transient accept faults recover here too (the
+    // control loop's comment); a fatal one closes the channel.
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let (stream, _addr) = match listener.accept().await {
+        let (stream, _addr) = match accepting.accept(&listener).await {
             Ok(x) => x,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "per-sandbox inference listener accept loop ending"
+                    "per-sandbox inference listener closed on a fatal accept fault"
                 );
                 return;
             }
@@ -2129,6 +2138,237 @@ mod tests {
                 0o600
             );
         }
+    }
+
+    /// Squeeze `RLIMIT_NOFILE` to zero free descriptors for the rest of the
+    /// test; nextest isolates each test in its own process, so only that
+    /// lane may do this. The limit is restored on drop even if an assertion
+    /// fails. Returns the hogs (drop one to free one descriptor) and the
+    /// restore guard.
+    fn exhaust_descriptors() -> (Vec<std::fs::File>, impl Drop) {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+        use std::os::fd::AsRawFd as _;
+        struct RestoreLimit(Rlimit);
+        impl Drop for RestoreLimit {
+            fn drop(&mut self) {
+                setrlimit(Resource::Nofile, self.0).expect("restore descriptor limit");
+            }
+        }
+        let original = getrlimit(Resource::Nofile);
+        let restore = RestoreLimit(original);
+        let probe = std::fs::File::open("/dev/null").unwrap();
+        let ceiling = (probe.as_raw_fd() as u64 + 8).min(original.current.unwrap_or(u64::MAX));
+        drop(probe);
+        setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(ceiling),
+                maximum: original.maximum,
+            },
+        )
+        .unwrap();
+        let mut hogs = Vec::new();
+        loop {
+            assert!(
+                hogs.len() < 4096,
+                "lowered descriptor limit must be exhaustible"
+            );
+            match std::fs::File::open("/dev/null") {
+                Ok(file) => hogs.push(file),
+                Err(error) => {
+                    assert_eq!(
+                        error.raw_os_error(),
+                        Some(rustix::io::Errno::MFILE.raw_os_error())
+                    );
+                    break;
+                }
+            }
+        }
+        (hogs, restore)
+    }
+
+    /// gortyn/3.2 re-review: a transient accept fault must not end the
+    /// per-sandbox control listener before the entrypoint's hello. Two
+    /// peers queue before the descriptor squeeze, each sending an oversized
+    /// length prefix so its handshake is refused at once. The loop admits
+    /// the first on its spare descriptor, meets EMFILE on the second and
+    /// backs off instead of returning (the pre-fix loop returned here, and
+    /// the sandbox's only control door was gone); with the limit restored it
+    /// refuses the second and completes a valid hello.
+    #[tokio::test]
+    async fn control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello() {
+        use std::io::Write as _;
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping control descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let (backend, _tmp, _store) = test_backend().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let socket_dir = backend.sandbox_socket_dir.join(sandbox_id.to_string());
+        let socket_path = socket_dir.join("daemon.sock");
+        let nonce = [0x5au8; 32];
+        backend
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        backend
+            .attribution
+            .register_pid(std::process::id() as i32, sandbox_id)
+            .await;
+        let listener = bind_control_socket(&socket_dir, &socket_path).unwrap();
+        let task = tokio::spawn(run_uds_control_listener_loop(
+            listener,
+            backend.clone(),
+            sandbox_id,
+        ));
+        // The loop takes its spare descriptor and parks in accept.
+        tokio::task::yield_now().await;
+
+        // Synchronous connects do not yield to the listener: both peers are
+        // queued unaccepted, each with a frame the handshake refuses at once
+        // (a length prefix past MAX_FRAME_BYTES).
+        let oversized = u32::MAX.to_be_bytes();
+        let mut first = std::os::unix::net::UnixStream::connect(&socket_path).unwrap();
+        first.write_all(&oversized).unwrap();
+        let mut second = std::os::unix::net::UnixStream::connect(&socket_path).unwrap();
+        second.write_all(&oversized).unwrap();
+        let (hogs, restore) = exhaust_descriptors();
+
+        // The first peer is admitted on the reserve and refused; the second
+        // meets EMFILE and the loop backs off.
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        assert!(
+            !task.is_finished(),
+            "descriptor exhaustion must not end the control listener"
+        );
+        assert!(
+            backend
+                .control
+                .live_control_channels
+                .read()
+                .await
+                .get(&sandbox_id)
+                .is_none(),
+            "no refused peer installs a control channel"
+        );
+
+        drop(hogs);
+        drop(restore);
+        drop((first, second));
+        let mut conn = Connection::connect(&socket_path).await.unwrap();
+        conn.send(&ipc::ClientFrame {
+            request_id: 1,
+            body: Some(ipc::client_frame::Body::SandboxControlHello(
+                ipc::SandboxControlHello {
+                    sandbox_id_bytes: sandbox_id.0.as_bytes().to_vec(),
+                    nonce: nonce.to_vec(),
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        let resp: ipc::ServerFrame =
+            tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+                .await
+                .expect("the recovered listener answers the hello")
+                .unwrap()
+                .unwrap();
+        assert!(
+            matches!(
+                resp.body,
+                Some(ipc::server_frame::Body::SandboxControlReady(_))
+            ),
+            "valid hello after recovery should get SandboxControlReady, got {:?}",
+            resp.body
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("the loop returns after the handshake")
+            .unwrap();
+        assert!(
+            backend
+                .control
+                .live_control_channels
+                .read()
+                .await
+                .get(&sandbox_id)
+                .is_some(),
+            "the handshake installed the live control channel"
+        );
+    }
+
+    /// gortyn/3.2 re-review: the inference accept loop survives descriptor
+    /// exhaustion the same way the agent loop does — the spare descriptor
+    /// admits the first queued peer, the second waits through the backoff
+    /// instead of being lost with the listener, one freed descriptor
+    /// recovers it, and a fresh peer is served afterwards.
+    #[tokio::test]
+    async fn inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::time::{Duration, timeout};
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping inference descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = temp.path().join("s");
+        let path = dir.join(crate::inference::INFERENCE_SOCKET_FILENAME);
+        let listener = bind_control_socket(&dir, &path).unwrap();
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
+        let handle = crate::inference::InferenceChannelHandle::new(sender);
+        let task = tokio::spawn(run_uds_inference_listener_loop(
+            listener,
+            handle,
+            SandboxId(Uuid::new_v4()),
+        ));
+        tokio::task::yield_now().await;
+
+        let _first_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let _second_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let (mut hogs, restore) = exhaust_descriptors();
+
+        let first = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("the reserve admits the first queued peer at exhaustion")
+            .expect("transient accept failure must not close the channel");
+        assert!(
+            std::fs::File::open("/dev/null").is_err(),
+            "the reserve is now spent"
+        );
+        assert!(
+            timeout(Duration::from_millis(250), receiver.recv())
+                .await
+                .is_err(),
+            "the second peer waits while no descriptor is free"
+        );
+        assert!(
+            !task.is_finished(),
+            "exhaustion must not terminate the inference accept loop"
+        );
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        let second = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("one free descriptor recovers the queued peer")
+            .expect("the same listener remains open");
+        drop(hogs);
+        drop(restore);
+        let mut fresh = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let mut fresh_server = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .unwrap()
+            .expect("fresh connection accepted after recovery");
+        fresh.write_all(b"f").await.unwrap();
+        let mut byte = [0u8; 1];
+        timeout(Duration::from_secs(5), fresh_server.read_exact(&mut byte))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&byte, b"f");
+        drop((first, second));
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
     }
 
     /// R17 (repo-correctness hardening): `destroy()` must complete its

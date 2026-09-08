@@ -1124,6 +1124,12 @@ See also `docs/architecture/sandboxing.md`,
   and every reserve-management error substituted for the accept result is an exhaustion
   errno, so that error cannot classify `Fatal` and take the listener down. An error from
   the actual accept operation is preserved and may intentionally classify `Fatal`. The
+  three per-sandbox raw listeners (control, inference, agent) share the same reserve,
+  classification and backoff through `proxenos_ipc::UnixAcceptSupport` (gortyn/3.2
+  re-review — before it an `EMFILE` ended the loop and, for control, the sandbox's only
+  door); pinned by `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello`,
+  `inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers` and
+  `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients`. The
   sibling per-sandbox inference plane was already bounded (`mpsc::channel(16)` +
   `try_send`); egress was the asymmetric omission. **Revisit trigger:** a legitimate
   workload refused at the cap means the number is wrong, not the rule — raise
