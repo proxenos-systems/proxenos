@@ -626,8 +626,9 @@ impl NativeLinuxBackend {
                             sandbox_id = %sandbox_id,
                             pattern = %pattern,
                             "known_hosts derivation: a subdomain-glob destination cannot be \
-                             matched against hashed (|1|) known_hosts lines; declare the exact \
-                             host, or keep an unhashed entry for it in your known_hosts"
+                             matched against hashed (|1|) known_hosts lines, so hashed trust \
+                             derives nothing for it; declare the exact host, or keep an \
+                             unhashed entry for it in your known_hosts"
                         );
                     }
                     crate::ssh_plumbing::Skipped::GlobSuppressedByHashedRevocation { pattern } => {
@@ -644,10 +645,12 @@ impl NativeLinuxBackend {
                             sandbox_id = %sandbox_id,
                             pattern = %pattern,
                             "known_hosts derivation: this family is declared on a non-default port \
-                             and the store has hashed lines; its bare-name trust is withheld because \
-                             an unresolvable hashed pin could be the conflicting entry that blocks \
-                             OpenSSH's bare-name fallback; bracketed trust and revocations still \
-                             cross; declare exact hosts or keep the family's entries unhashed"
+                             and the store has hashed lines ANYWHERE; an unresolvable hashed pin \
+                             could be the conflicting entry that blocks OpenSSH's bare-name \
+                             fallback, so only bracket-anchored wildcard trust ([*.family]:port) \
+                             crosses, exact destinations are provisioned as exact tokens, and \
+                             revocations cross; declare the hosts exactly, or remove hashed \
+                             entries from the operator's known_hosts"
                         );
                     }
                     crate::ssh_plumbing::Skipped::PatternMatchBudgetExceeded { pattern } => {

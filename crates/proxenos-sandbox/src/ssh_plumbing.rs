@@ -120,12 +120,14 @@ pub(crate) enum Skipped {
     /// Only exact destinations are provisioned, with exact lookup tokens.
     GlobSuppressedByHashedRevocation { pattern: String },
     /// A wildcard destination on a non-default port beside ANY hashed
-    /// line: bare-spelling trust for the family is withheld, because an
-    /// unresolvable hashed line may be a conflicting pin for
-    /// `[member]:port` — in the source it turns the lookup into
-    /// `HOST_CHANGED` (refused, no fallback); dropped, the lookup is
-    /// `HOST_NEW` and the bare-name fallback would accept the bare trust.
-    /// Bracketed trust and every revocation still cross.
+    /// line anywhere in the store: an unresolvable hashed line may be a
+    /// conflicting pin for `[member]:port` — in the source it turns the
+    /// lookup into `HOST_CHANGED` (refused, no fallback); dropped, the
+    /// lookup is `HOST_NEW` and the bare-name fallback would accept any
+    /// bare-capable trust. So a wildcard element crosses as trust only if
+    /// it is BRACKET-ANCHORED (`[…]:port` — its language holds no bare
+    /// name, whatever target admitted it); exact destinations are
+    /// provisioned as exact tokens; every revocation still crosses.
     GlobFallbackTrustWithheld { pattern: String },
     /// No trust is provisioned if pattern matching cannot finish: a later
     /// unprocessed line could revoke a key an earlier line trusted.
@@ -250,10 +252,24 @@ fn derive_known_hosts_with_budget<'a>(
     let hashed_revocation = parsed.iter().any(|(line, field)| {
         line.marker == Some("revoked") && matches!(field, HostsField::Hashed { .. })
     });
-    let suppress_globs = hashed_revocation
-        && targets
-            .iter()
-            .any(|target| matches!(target, Target::Glob { .. }));
+    let any_glob = targets
+        .iter()
+        .any(|target| matches!(target, Target::Glob { .. }));
+    // Aggregated over the WHOLE policy, never per entry: a family split
+    // across two declarations, in either order, is the same family.
+    let wildcard_on_non_default_port = destinations.iter().any(|d| {
+        matches!(d.host_pattern, DnsHostPattern::SubdomainGlob(_))
+            && effective_ports(d).iter().any(|&p| p != 22)
+    });
+    let glob_policy = if !any_glob {
+        GlobPolicy::Verbatim
+    } else if hashed_revocation {
+        GlobPolicy::Suppressed
+    } else if hashed_seen && wildcard_on_non_default_port {
+        GlobPolicy::BracketAnchoredOnly
+    } else {
+        GlobPolicy::Verbatim
+    };
     let mut out = Derivation::default();
     if hashed_seen {
         let mut reported = BTreeSet::new();
@@ -261,27 +277,15 @@ fn derive_known_hosts_with_budget<'a>(
             if let Target::Glob { label, .. } = target
                 && reported.insert(label)
             {
-                out.skipped.push(if suppress_globs {
-                    Skipped::GlobSuppressedByHashedRevocation {
+                out.skipped.push(match glob_policy {
+                    GlobPolicy::Suppressed => Skipped::GlobSuppressedByHashedRevocation {
                         pattern: label.clone(),
-                    }
-                } else {
-                    Skipped::GlobAgainstHashedLines {
+                    },
+                    _ => Skipped::GlobAgainstHashedLines {
                         pattern: label.clone(),
-                    }
+                    },
                 });
-            }
-        }
-        if !suppress_globs {
-            let mut reported = BTreeSet::new();
-            for target in &targets {
-                if let Target::Glob {
-                    label,
-                    fallback: true,
-                    ..
-                } = target
-                    && reported.insert(label)
-                {
+                if glob_policy == GlobPolicy::BracketAnchoredOnly {
                     out.skipped.push(Skipped::GlobFallbackTrustWithheld {
                         pattern: label.clone(),
                     });
@@ -308,6 +312,7 @@ fn derive_known_hosts_with_budget<'a>(
                     .map(|e| e.pattern.as_str())
                     .collect();
                 let mut positives = BTreeSet::new();
+                let mut glob_positives = BTreeSet::new();
                 let mut exact_matches = BTreeSet::new();
                 for target in &targets {
                     match target {
@@ -324,23 +329,21 @@ fn derive_known_hosts_with_budget<'a>(
                                 }
                             }
                         }
-                        Target::Glob {
-                            token,
-                            label,
-                            fallback,
-                        } if !suppress_globs => {
-                            // Trust reached through a non-default port's
-                            // bare-name fallback is withheld while any
-                            // hashed line exists: the source's bracketed
-                            // lookup may hold a conflicting pin we cannot
-                            // resolve, which refuses (`HOST_CHANGED`) where
-                            // the derived store would fall back and accept.
-                            // A revocation only ever refuses, so it crosses.
-                            if *fallback && hashed_seen && line.marker != Some("revoked") {
-                                continue;
-                            }
+                        Target::Glob { token, label } if glob_policy != GlobPolicy::Suppressed => {
                             for (i, e) in elements.iter().enumerate() {
                                 if e.negated {
+                                    continue;
+                                }
+                                // Under the fallback hazard a positive crosses
+                                // as TRUST only by its own reach: a pattern that
+                                // can match a bare name could serve the bare-name
+                                // fallback of a member whose conflicting hashed
+                                // pin we dropped — whichever target admitted it.
+                                // A revocation only ever refuses, so it crosses.
+                                if glob_policy == GlobPolicy::BracketAnchoredOnly
+                                    && line.marker != Some("revoked")
+                                    && !bracket_anchored(&e.pattern)
+                                {
                                     continue;
                                 }
                                 match patterns_intersect(
@@ -351,6 +354,7 @@ fn derive_known_hosts_with_budget<'a>(
                                 ) {
                                     Some(true) => {
                                         positives.insert(i);
+                                        glob_positives.insert(i);
                                     }
                                     Some(false) => {}
                                     None => {
@@ -367,17 +371,28 @@ fn derive_known_hosts_with_budget<'a>(
                     }
                 }
                 if !positives.is_empty() {
-                    kept.extend(
-                        elements
-                            .iter()
-                            .enumerate()
-                            .filter(|(i, e)| {
-                                e.negated || (!suppress_globs && positives.contains(i))
-                            })
-                            .map(|(_, e)| e.raw.to_string()),
-                    );
-                    if suppress_globs {
-                        kept.extend(exact_matches);
+                    // Verbatim: every matched positive. Otherwise only the
+                    // positives the glob arm admitted (none when suppressed),
+                    // and the exact destinations' matches PROJECTED to their
+                    // exact tokens — a bare-capable pattern never crosses
+                    // under the hazard through an exact neighbour either.
+                    let verbatim = |i: &usize| match glob_policy {
+                        GlobPolicy::Verbatim => positives.contains(i),
+                        GlobPolicy::BracketAnchoredOnly => glob_positives.contains(i),
+                        GlobPolicy::Suppressed => false,
+                    };
+                    for (i, e) in elements.iter().enumerate() {
+                        if (e.negated || verbatim(&i)) && !kept.iter().any(|k| k.as_str() == e.raw)
+                        {
+                            kept.push(e.raw.to_string());
+                        }
+                    }
+                    if glob_policy != GlobPolicy::Verbatim {
+                        for token in exact_matches {
+                            if !kept.contains(&token) {
+                                kept.push(token);
+                            }
+                        }
                     }
                 }
             }
@@ -406,14 +421,39 @@ fn derive_known_hosts_with_budget<'a>(
 /// testing whether their textual spellings happen to be identical.
 enum Target {
     Exact(String),
-    Glob {
-        token: String,
-        label: String,
-        /// A bare spelling of a wildcard declared on a non-default port:
-        /// consulted on that port's bare-name FALLBACK, which a dropped
-        /// hashed pin could wrongly enable (`Skipped::GlobFallbackTrustWithheld`).
-        fallback: bool,
-    },
+    Glob { token: String, label: String },
+}
+
+/// The effective ports of a declared destination across its protocols.
+fn effective_ports(d: &AllowedDestination) -> BTreeSet<u16> {
+    PROTOCOLS
+        .iter()
+        .filter(|p| d.protocols.contains(p))
+        .flat_map(|&p| d.effective_ports(p))
+        .collect()
+}
+
+/// A pattern whose every match starts with `[` and ends with `]:<port>`:
+/// `[`, `]`, `:` and digits are literal in OpenSSH globs, so such a
+/// pattern can never match a BARE hostname and never serves a bare-name
+/// fallback lookup, whichever target admitted it.
+fn bracket_anchored(pattern: &str) -> bool {
+    pattern.starts_with('[')
+        && pattern
+            .rsplit_once("]:")
+            .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// What a wildcard-derived POSITIVE element may do in the derived store.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GlobPolicy {
+    /// Wildcard lines cross verbatim.
+    Verbatim,
+    /// Any hashed line + a wildcard on a non-default port: only
+    /// bracket-anchored positives cross; exact destinations are projected.
+    BracketAnchoredOnly,
+    /// A hashed revocation: no wildcard positive crosses; exact projection.
+    Suppressed,
 }
 
 impl Target {
@@ -431,13 +471,7 @@ impl Target {
     ///   ports too, because a hashed line (a revocation of
     ///   `[host]:port`, say) can only ever match an EXACT token.
     fn from_destinations(destinations: &[AllowedDestination]) -> Vec<Self> {
-        let ports_of = |d: &AllowedDestination| -> BTreeSet<u16> {
-            PROTOCOLS
-                .iter()
-                .filter(|p| d.protocols.contains(p))
-                .flat_map(|&p| d.effective_ports(p))
-                .collect()
-        };
+        let ports_of = effective_ports;
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
         for d in destinations {
@@ -462,7 +496,6 @@ impl Target {
             // that dot. Include both languages so alias revocations cannot
             // vanish.
             let dotted = format!("{name}.");
-            let has_non_default_port = ports.iter().any(|&p| p != 22);
             let mut tokens = BTreeSet::new();
             for port in ports {
                 for spelling in [&name, &dotted] {
@@ -478,13 +511,9 @@ impl Target {
                     continue;
                 }
                 out.push(if wildcard {
-                    // A bare spelling serves a non-default port's fallback
-                    // whether or not port 22 is declared too.
-                    let fallback = has_non_default_port && !token.starts_with('[');
                     Self::Glob {
                         token,
                         label: name.clone(),
-                        fallback,
                     }
                 } else {
                     Self::Exact(token)
@@ -1606,6 +1635,84 @@ mod tests {
         }
     }
 
+    /// The reach of an EMITTED pattern is what matters, not the target
+    /// that admitted it (the door review's third follow-up): a
+    /// bare-capable wildcard retained through an exact neighbour, a
+    /// broader family, or a `*` with a bracket-specific negative still
+    /// serves the bare-name fallback of the member whose conflicting
+    /// hashed pin was dropped. Under the hazard only bracket-anchored
+    /// positives cross verbatim; exact neighbours are projected; and the
+    /// policy is judged as a whole, so a family split across two
+    /// declarations derives the same in either order.
+    #[test]
+    fn derive_known_hosts_holds_bare_capable_wildcard_patterns_by_their_reach() {
+        let family_bare = format!("*.corp.example {KEY}");
+        let broad_bare = format!("*.example {KEY}");
+        let star_minus_api = format!("*,![api.corp.example]:2222 {KEY}");
+        let bracket_star_minus_api = format!("[*]:2222,![api.corp.example]:2222 {KEY}");
+        let pin = format!("{HASHED_API_CORP_2222} {KEY2}");
+        let family_2222 = dest("*.corp.example", &[2222], &[Protocol::Ssh]);
+        let family_22 = dest("*.corp.example", &[22], &[Protocol::Ssh]);
+        let family_both = dest("*.corp.example", &[22, 2222], &[Protocol::Ssh]);
+        let helper_22 = dest("helper.corp.example", &[22], &[Protocol::Ssh]);
+        let broad_22 = dest("*.example", &[22], &[Protocol::Ssh]);
+        for (name, dests, source, expected) in [
+            (
+                "D: an exact neighbour projects, it does not revive the family",
+                vec![family_2222.clone(), helper_22.clone()],
+                vec![family_bare.clone(), pin.clone()],
+                vec![format!("helper.corp.example {KEY}")],
+            ),
+            (
+                "D': a broader port-22 family does not revive it either",
+                vec![broad_22.clone(), family_2222.clone()],
+                vec![broad_bare.clone(), pin.clone()],
+                vec![],
+            ),
+            (
+                "E: a `*` with a bracket-specific negative is bare-capable",
+                vec![family_2222.clone()],
+                vec![star_minus_api.clone(), pin.clone()],
+                vec![],
+            ),
+            (
+                "E': the bracket-anchored form of the same line crosses",
+                vec![family_2222.clone()],
+                vec![bracket_star_minus_api.clone(), pin.clone()],
+                vec![bracket_star_minus_api.clone()],
+            ),
+            (
+                "F: the family split 22-then-2222",
+                vec![family_22.clone(), family_2222.clone()],
+                vec![family_bare.clone(), pin.clone()],
+                vec![],
+            ),
+            (
+                "F: the family split 2222-then-22",
+                vec![family_2222.clone(), family_22.clone()],
+                vec![family_bare.clone(), pin.clone()],
+                vec![],
+            ),
+            (
+                "F: the family declared once with both ports",
+                vec![family_both.clone()],
+                vec![family_bare.clone(), pin.clone()],
+                vec![],
+            ),
+        ] {
+            let got = derive_known_hosts(source.iter().map(String::as_str), &dests);
+            assert_eq!(got.lines, expected, "{name}");
+            assert!(
+                got.skipped.iter().any(|gap| matches!(
+                    gap,
+                    Skipped::GlobFallbackTrustWithheld { pattern } if pattern == "*.corp.example"
+                )),
+                "{name}: {:?}",
+                got.skipped
+            );
+        }
+    }
+
     /// What the unmodified client concluded about the host key, read off
     /// its own words — each verdict requires its banner AND the matching
     /// stage (a refusal never reaches "Permission denied"; a verified key
@@ -1743,13 +1850,36 @@ mod tests {
         let hashed_revoked = format!("@revoked {HASHED_API_CORP_2222} {key}");
         let family_trust = format!("*.corp.example {key}");
         let family_bracketed = format!("[*.corp.example]:2222 {key}");
+        let star_minus_api = format!("*,![api.corp.example]:2222 {key}");
         let conflicting_pin = format!("{HASHED_API_CORP_2222} {other_key}");
         let unrelated_hash = format!("{HASHED_GITHUB} {other_key}");
         let exact_2222 = dest("api.corp.example", &[2222], &[Protocol::Ssh]);
         let exact_22 = dest("api.corp.example", &[22], &[Protocol::Ssh]);
         let helper = dest("helper.example", &[22], &[Protocol::Ssh]);
+        let helper_corp = dest("helper.corp.example", &[22], &[Protocol::Ssh]);
         let family_2222 = dest("*.corp.example", &[2222], &[Protocol::Ssh]);
         let cases = [
+            (
+                "D: an exact neighbour must not revive the family's bare trust",
+                vec![family_2222.clone(), helper_corp.clone()],
+                vec![family_trust.clone(), conflicting_pin.clone()],
+                Changed,
+                Unknown,
+            ),
+            (
+                "E: a `*` with a bracket-specific negative is bare-capable",
+                vec![family_2222.clone()],
+                vec![star_minus_api.clone(), conflicting_pin.clone()],
+                Changed,
+                Unknown,
+            ),
+            (
+                "positive control: bracketed family trust beside the conflicting pin verifies on both",
+                vec![family_2222.clone()],
+                vec![family_bracketed.clone(), conflicting_pin.clone()],
+                VerifiedThenAuthRefused,
+                VerifiedThenAuthRefused,
+            ),
             (
                 "A: bare-name revocation, exact non-default port",
                 vec![exact_2222.clone(), helper.clone()],
