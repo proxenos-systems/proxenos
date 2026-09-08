@@ -129,9 +129,13 @@ Every connection runs the same sequence; the audit log records the whole arc:
 3. **Parse** the `CONNECT` line. A malformed head gets `400 Bad Request`.
 4. **`network.connection_attempted`** — emitted as soon as the target is
    recognizable, before any decision.
-5. **Policy match** — `policy.permits(host, port, Protocol::Https)`. A miss emits
-   **`network.connection_denied`** (`destination_not_in_policy`) and returns
-   `403 Forbidden`.
+5. **Policy match** — `policy.admitting_protocol(host, port)`: the first
+   DECLARED protocol that admits `(host, port)` in port-affine order (ADR
+   0037). `None` emits **`network.connection_denied`**
+   (`destination_not_in_policy`) and returns `403 Forbidden`. The label
+   every row of the connection carries — the attempt row is emitted before
+   this step — is the admitting protocol's string, or for a refused target
+   the scheme-default macro (`:22` → `ssh`, `:443` → `https`, else `tcp`).
 6. **Per-connection capability re-check** — `engine.check(capability_id,
    CapabilityGrant::NetworkPolicy(policy), ctx)`. This is **never cached**
    (Principle 16): it catches a revocation, expiry, or session close that
@@ -220,9 +224,14 @@ enforced. A bare `Https` destination admits nothing on 22 (effective ports
 truthfully as `Ssh` with explicit ports. `allow_http` still gates `Http`
 inside `permits`; `Tcp` still requires explicit ports. The port-distinguished
 raw passthrough the v1.0 PRD sketched (`SO_ORIGINAL_DST` on Linux, a framed
-prefix on macOS) is superseded, not built. *As-built status:* the proxy call
-site (step 5 above) pins `Protocol::Https` until the gortyn/3.2 network path
-lands; the `Ssh`/`Tcp`/`Http` arms are inert until then. The
+prefix on macOS) is superseded, not built. A refused target has no admitting
+protocol; its rows are labeled by the scheme-default macro that leads the
+port-affine order (`:22` → `ssh`, `:443` → `https`, any other port →
+`tcp`) — a description of the request, never a classification of a stream
+that never opened. The rule is pinned by `admitting_protocol_table` (the
+policy read, incl. the port-affine tie and the `Https`-on-22 declaration)
+and, at the proxy, by `ssh_destination_is_admitted_and_audited_as_ssh` and
+`bare_https_refuses_port_22_and_labels_refusals_by_the_scheme_default`. The
 `bandwidth_cap_bps` field is modeled but not enforced (the reserved
 `bandwidth_exceeded` denial reason marks where enforcement will attach).
 

@@ -1068,8 +1068,10 @@ See also `docs/architecture/sandboxing.md`,
   `(host, port)`s — written for every `DnsAllowList` sandbox, read-only from the guest,
   overridable by a user config, and load-bearing for NOTHING: the proxy and the signing
   broker's destination check are the controls; never `StrictHostKeyChecking no`, never a
-  sandbox-side TOFU. *As-built status:* the proxy call site pins `Https` until the 3.2
-  network path lands; the rule above is the decided contract that path implements.
+  sandbox-side TOFU. A refused target has no admitting protocol: its rows carry the
+  scheme-default macro's label (`:22` → `ssh`, `:443` → `https`, else `tcp`). The
+  admission rule is pinned by `admitting_protocol_table` and, at the proxy, by
+  `ssh_destination_is_admitted_and_audited_as_ssh`.
 - **Every egress connection is bounded in time before its decision and in count for
   its whole life.** The `CONNECT` head read carries ONE wall-clock budget
   (`HEAD_READ_DEADLINE = 30s`, `egress/mod.rs`) rather than a per-read timer, because

@@ -97,8 +97,8 @@ not grant network access.
 
 Git over SSH leaves a `DnsAllowList` sandbox through the same CONNECT proxy
 as HTTPS, under a destination the recipe declares with the `Ssh` protocol
-(ADR 0037; the proxy call site and the plumbing below land with the 3.2
-network path). proxd injects the client side: a system ssh_config stanza
+(ADR 0037; the plumbing below lands with the 3.2 network path). proxd
+injects the client side: a system ssh_config stanza
 (`/run/proxenos/ssh_config`, included from the image's
 `/etc/ssh/ssh_config.d/proxenos.conf`) whose `ProxyCommand` is
 `proxenos-agent-entrypoint --egress-connect %h %p`, with

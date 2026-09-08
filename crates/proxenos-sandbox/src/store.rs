@@ -56,7 +56,9 @@ pub struct NetworkConnectionRow {
     pub destination_host: String,
     /// Destination port.
     pub destination_port: u16,
-    /// Application protocol (`"https"` in v1.0 — CONNECT is HTTPS-only).
+    /// The connection's label — the admitting DECLARED protocol, or the
+    /// scheme-default macro for a refused target (ADR 0037):
+    /// `"https" | "http" | "ssh" | "tcp"`, `Protocol::as_str`.
     pub protocol: String,
     /// `"allowed"` or `"denied"`.
     pub decision: String,
