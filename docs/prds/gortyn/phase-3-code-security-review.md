@@ -490,6 +490,7 @@ The re-review commits, `(gortyn/3.2 re-review)`:
 | `e742d89` | **The follow-up's High.** The derived known_hosts models OpenSSH's bare-name fallback: for a non-default port the bare spellings are lookup tokens beside `[host]:port` (the `HOST_NEW` retry in `sshconnect.c`), and an exact host inherits the ports of every wildcard destination that matches it (a hashed line can only match an exact token); `parse_hosts_field` refuses a subpattern of 1023+ bytes (`match_pattern_list` makes the whole field a non-match, so trimming revived the line); the module doc states the accepted verbatim-line disclosure; three bracket-only table rows flipped | the bare-fallback tokens spliced out → the new pin + the real-client oracle red `20260908-223017Z-91955-000000` (2/2); the wildcard-port inheritance spliced out → `20260908-223044Z-92408-000000` (2/2); the length check spliced out → `20260908-223112Z-92865-000000`; the oracle (`ssh -p 2222` against `sshd -i` over the ProxyCommand's stdio, the source store as the oracle) reaches REVOKED on both stores for both cases and "Permission denied" for the control, on macOS and on odin |
 | `fde8d79` | The control-listener exhaustion test starts with a vacant reserve and observes the backoff (the follow-up's test-overclaim finding) | odin: both loops on a raw accept → red at "EMFILE on the first accept must not end the control listener"; the ipc `Backoff` arm returning `Err` → red at the same assertion; restored green; 5/5 targeted tests run uncaptured, the oracle among them |
 | `0cd61c8` | `future/0113` a wildcard-heavy store exhausts the matching budget (100–500 wildcard lines per declared port, measured); `future/0114` an egress/ssh-admission audit row lost to a cancelled caller after a durable spend; `future/0111` gains the patch PR's requirements | — |
+| `119156d` | **The second follow-up's High.** Bare-spelling wildcard trust on a non-default port is withheld beside any hashed line (an unresolvable hashed pin may be the conflicting entry that blocks the bare-name fallback in the source); the oracle's four-way classifier, the changed-pin case and a hashed positive control; the `ssh-keygen -F` boundary cross-check probes readability first (the hlin-1 runner) | the withholding spliced out → the unit pin + the oracle red `20260908-230340Z-4638-000000` (2/2: the derived store verified where the source said CHANGED); restored, 103/103 on macOS; on odin the oracle and the boundary test run uncaptured |
 
 Checked and holds: one consequence of the derivation rewrite is
 deliberate and noted — a wildcard source line whose language intersects
@@ -540,10 +541,36 @@ row appended after the outer await, lost if the caller is cancelled after
 a durable spend — is `future/0114`. M3.2 was re-collected again at
 `fde8d79` (run `M3.2-2026-09-08-fde8d79`, nextest `b0a1477f-9354-4f6c-9480-e4413b606339`: G1 all five criteria pass, G3 brokered p95 766 µs / direct 304 µs / delta 461 µs at N = 30, posture off; evidence gate `20260908-224600Z-95408-000000`).
 
+**The second follow-up (the same day, read-only, over `6106169`).** The
+fix was put back to the reviewer; it BLOCKED again with a new shape: two
+ORDINARY lines, `*.corp.example B` and a hashed pin `HASH([api.corp.example]:2222) A`
+(A ≠ B), under a glob-only policy on 2222. In the source the bracketed
+lookup finds the conflicting pin — `HOST_CHANGED`, refused, no fallback;
+the derivation cannot resolve the hash for a wildcard member, drops it,
+the bracketed lookup is `HOST_NEW`, the bare-name fallback finds B and
+accepts. A subset of the source's lines is therefore NOT monotone under
+OpenSSH's algorithm: a non-matching pin is a condition that BLOCKS a
+lookup path, not merely a missed opportunity to trust. `119156d`
+withholds bare-spelling wildcard trust on a non-default port whenever ANY
+hashed line exists (revocations and bracketed trust still cross; a new
+gap `GlobFallbackTrustWithheld` WARNs at create), states the actual
+property in the module doc — for every reachable `(host, port)` and
+presented key, a verdict the source refuses the derived refuses too — and
+hardens the real-client oracle as the reviewer asked: four verdicts
+(revoked, changed, unknown, verified) each requiring its banner AND the
+matching stage, plus the two-key changed-pin case (source CHANGED,
+derived UNKNOWN — fail-closed) and a positive control beside a hashed
+line (bracketed family trust verifies on both stores). The reviewer also
+confirmed `fde8d79` closes the control-test survivor, the token model's
+port union, and the three deferrals' dispositions. M3.2 was re-collected a
+third time at `119156d` (run `M3.2-2026-09-08-119156d`, nextest `ff6c0e03-c301-4628-9a94-418acd433dab`: G1 all five criteria pass, G3 brokered p95 913 µs / direct 306 µs / delta 607 µs at N = 30, posture off; evidence gate `20260908-231651Z-7666-000000`).
+
 Limits: the confirmation pass re-observed the reds from the stored runs
 (the budget, listener and known_hosts corrections also by fresh splices,
 locally and on odin) and did not re-run the fuzz lane or a mutation
-sweep. The read-only bind claim rests on the kernel's permission rule and
+sweep. The known_hosts property is argued from OpenSSH's `check_host_key`
+and pinned by the real-client oracle's five cases; no exhaustive
+enumeration of store × policy shapes was attempted. The read-only bind claim rests on the kernel's permission rule and
 the branch's own rig, not on a dedicated bind-and-connect demonstration.
 The follow-up's certificate counter-cases are primary-source analysis,
 not observed certificate sessions. Q4 stays open by decision

@@ -448,6 +448,7 @@ green:
 | The control and inference accept loops survive descriptor exhaustion (Linux-only, real `RLIMIT_NOFILE`) | `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello` + `inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers` | odin, uncaptured: 3 exhaustion tests run / 3 passed; both loops spliced to a raw accept → 2/2 red; restored green |
 | The derived known_hosts consults OpenSSH's bare-name fallback for a non-default port; an exact host inherits an overlapping wildcard's ports; an overlong subpattern never revives | `derive_known_hosts_keeps_bare_name_lines_for_non_default_port_lookups`, `derive_known_hosts_exact_hosts_inherit_the_ports_of_overlapping_wildcards`, `parse_hosts_field_refuses_an_overlong_subpattern_like_openssh`, `derived_store_reaches_the_source_store_verdict_under_a_real_client` | `20260908-223017Z-91955-000000` (2/2), `20260908-223044Z-92408-000000` (2/2), `20260908-223112Z-92865-000000`; the oracle (a real `ssh` against `sshd -i`) REVOKED on both stores, macOS and odin |
 | The control exhaustion test observes the backoff (a vacant reserve) | the rewritten `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello` | odin: raw accept → red; the ipc `Backoff` arm returning → red; restored green |
+| Wildcard bare-name trust on a non-default port is withheld beside any hashed line (an unresolvable pin could block the fallback in the source) | `derive_known_hosts_withholds_wildcard_bare_trust_beside_unresolvable_hashed_pins` + the oracle's changed-pin case (source CHANGED, derived UNKNOWN) | `20260908-230340Z-4638-000000` (2/2 red without the withholding) |
 
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
@@ -705,7 +706,22 @@ lines per port — the constant's doc corrected), `future/0114` (an egress
 spend), `future/0111`'s patch-PR requirements. The reviewer also found
 the proposed key-scoped narrowing of the hashed-revocation suppression
 UNSOUND (certificate cases), so the store-global rule stays. M3.2
-re-collected a second time at `fde8d79` (run `M3.2-2026-09-08-fde8d79`, nextest `b0a1477f-9354-4f6c-9480-e4413b606339`: G1 all five criteria pass, G3 brokered p95 766 µs / direct 304 µs / delta 461 µs at N = 30, posture off; evidence gate `20260908-224600Z-95408-000000`). The round
+re-collected a second time at `fde8d79` (run `M3.2-2026-09-08-fde8d79`, nextest `b0a1477f-9354-4f6c-9480-e4413b606339`: G1 all five criteria pass, G3 brokered p95 766 µs / direct 304 µs / delta 461 µs at N = 30, posture off; evidence gate `20260908-224600Z-95408-000000`). **The second follow-up:** the
+fix put back to the reviewer BLOCKED again — two ORDINARY lines,
+`*.corp.example B` and a hashed pin for `[api.corp.example]:2222` with
+another key, under a glob-only policy: the source's bracketed lookup hits
+the conflicting pin (CHANGED, refused, no fallback) while the derivation,
+unable to resolve the hash for a wildcard member, drops it and the
+client falls back to the bare name and accepts B. **`119156d`**
+withholds bare-spelling wildcard trust on a non-default port whenever any
+hashed line exists (revocations and bracketed trust still cross; the new
+`GlobFallbackTrustWithheld` gap WARNs at create), states the real
+property (source refuses ⇒ derived refuses, per reachable lookup and
+presented key), and hardens the oracle (four verdicts requiring banner
+AND stage; the changed-pin case — source CHANGED, derived UNKNOWN; a
+hashed positive control); red without the withholding
+(`20260908-230340Z-4638-000000`). M3.2 re-collected a third time at
+`119156d` (run `M3.2-2026-09-08-119156d`, nextest `ff6c0e03-c301-4628-9a94-418acd433dab`: G1 all five criteria pass, G3 brokered p95 913 µs / direct 306 µs / delta 607 µs at N = 30, posture off; evidence gate `20260908-231651Z-7666-000000`). The round
 and its follow-up are recorded in `phase-3-code-security-review.md`
 §"gortyn/3.2 daemon door — the Codex review round (2026-09-08)".
 
@@ -736,8 +752,10 @@ and its follow-up are recorded in `phase-3-code-security-review.md`
   Revocations retain their per-port, overlapping-wildcard, terminal-dot
   and bare-name-fallback lookup semantics (a non-default port is looked
   up as `[host]:port` and then as the bare host). Hashed revocations
-  suppress wildcard provisioning; declaring exact destinations preserves
-  matching trust and revocations.
+  suppress wildcard provisioning, and any hashed line withholds a
+  wildcard's bare-name trust on a non-default port (a hashed pin the
+  daemon cannot resolve could be what blocks that fallback); declaring
+  exact destinations preserves matching trust and revocations.
 - Create warns on a `.ssh` bind into an agent-brokered sandbox, read-only
   included, and on every bind overlapping the daemon's state directory
   (read-only mounts also expose the control sockets that live under it).
