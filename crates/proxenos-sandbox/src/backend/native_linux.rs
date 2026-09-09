@@ -644,13 +644,14 @@ impl NativeLinuxBackend {
                         tracing::warn!(
                             sandbox_id = %sandbox_id,
                             pattern = %pattern,
-                            "known_hosts derivation: this family is declared on a non-default port \
-                             and the store has hashed lines ANYWHERE; an unresolvable hashed pin \
-                             could be the conflicting entry that blocks OpenSSH's bare-name \
-                             fallback, so only bracket-anchored wildcard trust ([*.family]:port) \
-                             crosses, exact destinations are provisioned as exact tokens, and \
-                             revocations cross; declare the hosts exactly, or remove hashed \
-                             entries from the operator's known_hosts"
+                            "known_hosts derivation: a wildcard family in this policy is declared \
+                             on a non-default port and the store has hashed lines ANYWHERE, so for \
+                             EVERY wildcard family an unresolvable hashed pin could be the \
+                             conflicting entry that blocks OpenSSH's bare-name fallback; only \
+                             bracket-anchored wildcard trust ([*.family]:port) crosses, exact \
+                             destinations are provisioned as exact tokens, and revocations cross; \
+                             declare the hosts exactly, or remove hashed entries from the \
+                             operator's known_hosts"
                         );
                     }
                     crate::ssh_plumbing::Skipped::PatternMatchBudgetExceeded { pattern } => {

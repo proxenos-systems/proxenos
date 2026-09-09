@@ -32,3 +32,15 @@
 The budget's fail-closed semantics are deliberate and stay: an
 unfinished match may hide a revocation, so nothing is provisioned from a
 derivation that could not finish. Only the capacity is at issue.
+
+Two availability refinements noted by the door review's fourth look
+(2026-09-08), both later patches: the fallback hazard
+(`GlobFallbackTrustWithheld`) is judged over every DECLARATION — a
+wildcard declared with `Http` on port 80 under `allow_http = false`
+still counts, because `derive_known_hosts` sees destinations, not the
+policy's `allow_http`; filtering inactive declarations would avoid that
+refusal. And the bracket-anchor predicate is stricter than the maximal
+safe language (`*]:2222` and `[*]:222?` are withheld although neither can
+match an admitted bare name); widening it must re-argue reach against
+every hazardous family, never "whichever target retained it first".
+

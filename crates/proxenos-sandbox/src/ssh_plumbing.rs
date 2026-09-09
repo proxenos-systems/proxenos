@@ -119,15 +119,19 @@ pub(crate) enum Skipped {
     /// A hashed revocation cannot be intersected with an infinite family.
     /// Only exact destinations are provisioned, with exact lookup tokens.
     GlobSuppressedByHashedRevocation { pattern: String },
-    /// A wildcard destination on a non-default port beside ANY hashed
-    /// line anywhere in the store: an unresolvable hashed line may be a
-    /// conflicting pin for `[member]:port` — in the source it turns the
-    /// lookup into `HOST_CHANGED` (refused, no fallback); dropped, the
-    /// lookup is `HOST_NEW` and the bare-name fallback would accept any
-    /// bare-capable trust. So a wildcard element crosses as trust only if
-    /// it is BRACKET-ANCHORED (`[…]:port` — its language holds no bare
-    /// name, whatever target admitted it); exact destinations are
-    /// provisioned as exact tokens; every revocation still crosses.
+    /// ANY wildcard destination in the policy on a non-default port,
+    /// beside ANY hashed line anywhere in the store: an unresolvable
+    /// hashed line may be a conflicting pin for `[member]:port` — in the
+    /// source it turns the lookup into `HOST_CHANGED` (refused, no
+    /// fallback); dropped, the lookup is `HOST_NEW` and the bare-name
+    /// fallback would accept any bare-capable trust. So for EVERY wildcard
+    /// family (the condition is whole-policy, reported once per family) a
+    /// wildcard element crosses as trust only if it is BRACKET-ANCHORED
+    /// (`[…]:port` — its language holds no bare name, whatever target
+    /// admitted it); exact destinations are provisioned as exact tokens;
+    /// every revocation still crosses. A port-22-only family in the same
+    /// policy pays the same withholding: a bare-capable pattern it retained
+    /// could serve the other family's fallback.
     GlobFallbackTrustWithheld { pattern: String },
     /// No trust is provisioned if pattern matching cannot finish: a later
     /// unprocessed line could revoke a key an earlier line trusted.
@@ -1698,6 +1702,15 @@ mod tests {
                 vec![family_both.clone()],
                 vec![family_bare.clone(), pin.clone()],
                 vec![],
+            ),
+            (
+                "membership is per ELEMENT: a bracket-anchored alias crosses, its bare sibling on the same line does not",
+                vec![family_2222.clone()],
+                vec![
+                    format!("[helper.corp.example]:2222,*.corp.example {KEY}"),
+                    pin.clone(),
+                ],
+                vec![format!("[helper.corp.example]:2222 {KEY}")],
             ),
         ] {
             let got = derive_known_hosts(source.iter().map(String::as_str), &dests);
