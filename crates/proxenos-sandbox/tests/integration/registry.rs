@@ -120,6 +120,8 @@ async fn build_fixture() -> Fixture {
         egress: None,
         egress_socket_path: None,
         inference: None,
+        agent: None,
+        operator_known_hosts: Vec::new(),
     }));
 
     let registry = SandboxRegistryImpl::new(
@@ -167,6 +169,7 @@ impl Fixture {
         let now = OffsetDateTime::now_utc();
         SandboxRecord {
             sandbox: Sandbox {
+                recipe_content_hash: String::new(),
                 id: SandboxId(Uuid::new_v4()),
                 kind,
                 name: "rec".into(),
@@ -219,6 +222,7 @@ fn wasm_spec() -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "w".into(),
+        recipe_content_hash: String::new(),
         name_hint: "w".into(),
     }
 }

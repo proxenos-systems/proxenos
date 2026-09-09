@@ -56,7 +56,9 @@ pub struct NetworkConnectionRow {
     pub destination_host: String,
     /// Destination port.
     pub destination_port: u16,
-    /// Application protocol (`"https"` in v1.0 — CONNECT is HTTPS-only).
+    /// The connection's label — the admitting DECLARED protocol, or the
+    /// scheme-default macro for a refused target (ADR 0037):
+    /// `"https" | "http" | "ssh" | "tcp"`, `Protocol::as_str`.
     pub protocol: String,
     /// `"allowed"` or `"denied"`.
     pub decision: String,
@@ -601,7 +603,18 @@ fn row_to_sandbox_record(row: sqlx::sqlite::SqliteRow) -> Result<SandboxRecord, 
         SandboxError::Backend(format!("effective_cpu_millicores out of range: {cpu}"))
     })?;
 
+    let spec_payload: Vec<u8> = row.try_get("spec_payload")?;
     let sandbox = Sandbox {
+        // The recipe hash lives only inside the spec BLOB (no column, no
+        // migration — gortyn/3.2 P3-14). Decode at the proto level, not
+        // through `codec::decode_spec`: that path VALIDATES the spec and
+        // would turn a row this loader has always been able to read into
+        // an error; a legacy row without tag 11 simply reads empty.
+        recipe_content_hash: <proxenos_proto::sandbox::SandboxSpecProto as prost::Message>::decode(
+            spec_payload.as_slice(),
+        )
+        .map(|p| p.recipe_content_hash)
+        .unwrap_or_default(),
         id: SandboxId(parse_uuid(&id, "sandboxes.id")?),
         kind,
         name: row.try_get("name")?,
@@ -628,7 +641,6 @@ fn row_to_sandbox_record(row: sqlx::sqlite::SqliteRow) -> Result<SandboxRecord, 
         // query-by-limit path. Re-decode from limits_payload here.
         limits: crate::codec::decode_limits(&row.try_get::<Vec<u8>, _>("limits_payload")?)?,
     };
-    let spec_payload: Vec<u8> = row.try_get("spec_payload")?;
     let limits_payload: Vec<u8> = row.try_get("limits_payload")?;
     let label: String = row.try_get("label")?;
     let network_policy_capability_id: Option<String> =

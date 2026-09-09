@@ -5553,6 +5553,7 @@ version = "0.25.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "clap",
  "futures-util",
@@ -5577,6 +5578,7 @@ dependencies = [
  "proxenos-recipes",
  "proxenos-routing",
  "proxenos-sandbox",
+ "proxenos-ssh-agent-broker",
  "proxenos-store",
  "proxenos-types",
  "rand_core 0.6.4",
@@ -5596,6 +5598,7 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+ "zeroize",
 ]
 
 [[package]]
@@ -5743,6 +5746,7 @@ name = "proxenos-kernel"
 version = "0.25.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "prost",
  "proxenos-audit",
  "proxenos-backends",
@@ -5757,6 +5761,7 @@ dependencies = [
  "proxenos-recipes",
  "proxenos-routing",
  "proxenos-sandbox",
+ "proxenos-ssh-agent-broker",
  "proxenos-store",
  "proxenos-types",
  "sqlx",
@@ -5862,6 +5867,7 @@ dependencies = [
  "proxenos-sandbox",
  "proxenos-store",
  "proxenos-types",
+ "sha2 0.10.9",
  "sqlx",
  "tempfile",
  "thiserror 2.0.18",
@@ -5898,7 +5904,9 @@ version = "0.25.0"
 dependencies = [
  "arcbox-vz",
  "async-trait",
+ "base64 0.22.1",
  "getrandom 0.4.2",
+ "hmac",
  "landlock",
  "libc",
  "libcgroups",
@@ -5921,6 +5929,7 @@ dependencies = [
  "rustix 1.1.4",
  "serde",
  "serde_json",
+ "sha1 0.10.6",
  "sha2 0.10.9",
  "sqlx",
  "tar",

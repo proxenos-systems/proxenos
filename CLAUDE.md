@@ -62,12 +62,9 @@ deep-dives named per entry live in `docs/architecture/`):
 **Closed gortyn phases** (close texts: the PRD headers in
 `docs/prds/gortyn/`):
 
-- **1 — grant model** (`0.24.0`; ADRs 0029/0030) — chunks A–E, zero
-  descopes; the real-fleet ceremony installed grant seq 1 at epoch 19,
-  G6 evaluated (`results/M1.1-d.jsonl` + `transcripts/M1.1-e-*`).
-- **2 — ssh-stream-bridge** (`0.25.0`) — the real-fleet gates: sixteen
-  evaluated, thirteen met, three proposed brackets retained unmet as
-  findings — verdict FINDINGS (`results/M2.4.jsonl` + `M2.4-real-fleet.md`).
+- **1 — grant model** (`0.24.0`; ADRs 0029/0030) — `results/M1.1-d.jsonl`.
+- **2 — ssh-stream-bridge** (`0.25.0`) — verdict FINDINGS
+  (`results/M2.4.jsonl` + `M2.4-real-fleet.md`).
 
 **Open: gortyn phase 3** (generation Γ — grant plane + fleet SSH;
 open-ended; PRDs in `docs/prds/gortyn/`). Next: 3 — ssh-agent-brokering (the
@@ -83,7 +80,7 @@ a tagged public release is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **58**; workspace version **0.25.0** (the
+Registered audit kinds total **60**; workspace version **0.25.0** (the
 gortyn/phase-2 close). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
@@ -96,11 +93,9 @@ operationalization, and the AGPL go-public licensing/legal items — ADR 0009)
 must be revisited before a tagged release; detail + concrete steps in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
 [`docs/prds/repo-correctness-hardening.md`](docs/prds/repo-correctness-hardening.md)
-is **CLOSED at `0.24.1`**: 40 audited findings plus six from the
-re-verification sweep (N1–N6) fixed or explicitly deferred across eight PRs;
-the critical (the fail-open landlock gate in the Firecracker 9p share server)
-is FIXED. Two items stay open by decision — R23's durable half and N6 —
-recorded in the PRD's deferred section.
+is **CLOSED at `0.24.1`** (46 findings fixed or deferred; the fail-open
+landlock gate FIXED; R23's durable half + N6 open by decision — the PRD's
+deferred section).
 
 ## Naming conventions
 
@@ -230,7 +225,7 @@ back into this file.
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the migration-0002 hex literal stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **58** (test `proto_audited_markers_match_registered_kinds`; the
+  total **60** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
@@ -252,7 +247,7 @@ back into this file.
 - The `Attenuable` partial order is canonical; `attenuate` is bounded (child ≤
   parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only — grant variants
-  22–27 (tag 6 retained decode-only), message-field and sandbox-proto tags
+  22–28 (tag 6 retained decode-only), message-field and sandbox-proto tags
   too; the full tag map lives in invariants.md §Capabilities.
 - `SandboxLifecycle` carries two attenuation axes: the allowed-isolation-tier
   set and `allow_writable_binds` (absent on the wire ⇒ `true`).
@@ -310,8 +305,8 @@ back into this file.
   append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
   BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
-- A writable bind over `~/.ssh` or the daemon's binary dir WARNS at create
-  (N12), never refuses; lexical overlap, no symlink resolution.
+- Writable ssh-hook binds and all state-dir binds (read-only included) WARN
+  at create (N12), never refuse; lexical overlap, no symlink resolution.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
   degraded-host warn/ack is a pre-release step.
@@ -325,16 +320,17 @@ back into this file.
   potentially unbounded reap is deliberately outside; other backend-specific
   awaited cleanup remains inside, including Windows helper shutdown
   (`docs/future/0090`).
-- Each Unix IPC listener holds one spare descriptor across `accept(2)` — best
-  effort, never a guarantee. A structural reserve-open failure degrades to
-  unreserved, and only exhaustion errors originating in reserve management are
-  substituted for the accept result; a real accept error may still classify
-  `Fatal`.
+- Each Unix IPC listener and the three per-sandbox listeners hold one spare
+  descriptor across `accept(2)` — best effort, never a guarantee (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
-- v1.0 egress is the ONLY off-box path and is **CONNECT-passthrough only** —
-  the proxy never terminates TLS; allow-listing at the proxy by hostname; MITM
-  refused at sandbox-create (`future/0013`).
+- The 2 `agent.*` kinds + the closed-reason set are append-only;
+  `capability_denied` is single-sited; the presence cap is re-checked per
+  REQUEST before any upstream contact, posture-blind; attribution is the
+  listener's, never a byte or a peer credential; no idle deadline by decision.
+- Egress is the ONLY off-box path, **CONNECT-passthrough only** for every
+  declared protocol (the label is a declaration; host+port enforced — ADR
+  0037); the proxy terminates nothing; MITM refused at create (`future/0013`).
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
   daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
   (all four backends), held for the connection's whole life.

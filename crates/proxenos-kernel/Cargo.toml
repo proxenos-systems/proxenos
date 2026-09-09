@@ -30,6 +30,8 @@ proxenos-sandbox.workspace = true
 # daemon: the wired-ahead-of-consumer precedent (broker, pool_registry) —
 # the Kernel field lands with the enforcement path.
 proxenos-grants.workspace = true
+proxenos-ssh-agent-broker.workspace = true
+base64.workspace = true
 sqlx.workspace = true
 # gortyn/1.1 (grant plane): AuthorizedSet + VerifiedGrantSet, the installed
 # artifacts GrantPlane holds. Already in this crate's graph transitively via

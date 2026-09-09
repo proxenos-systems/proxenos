@@ -131,7 +131,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   phase-2 PRD's decision-1 structural incapacity carried into audit; the
   serving seat writes all-`None` actors with the dialer in-payload (the
   `grant.denied` doctrine), the dialing seat carries its real local session
-  in the actor columns with the target in-payload). New
+  in the actor columns with the target in-payload) → **60** (+2
+  `agent.request` and `agent.connection_closed`, gortyn/3.2 — parsed request
+  metadata and connection termination, never protocol bodies). New
   kinds extend the registry; they never rename or renumber.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
@@ -141,8 +143,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   marker-less shared sub-record — NOT a payload, so no new kind (the registered
   count stays 51). The `realization` strings (`bind` | `virtiofs` | `9p` |
   `tmpfs`) and `role` strings (`workspace` | `harness`) are append-only
-  discriminants. `DaemonSocket`/`InferenceSocket` are channels, not filesystem
-  mounts — never recorded. Legacy blobs decode to an empty list (pinned by
+  discriminants. `DaemonSocket`/`InferenceSocket`/`AgentSocket` (gortyn/3.2)
+  are channels, not filesystem mounts — never recorded (pinned by
+  `mount_records_maps_binds_and_tmpfs_and_skips_channels`). Legacy blobs decode
+  to an empty list (pinned by
   `legacy_blobs_without_mounts_decode_to_empty_mount_lists`); host paths in the
   operator-local audit log are accepted (the FC refusal-detail precedent).
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
@@ -267,17 +271,30 @@ See also `docs/architecture/capabilities.md`,
   `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
-- **A writable bind over an ssh hook path WARNS, never refuses (threat-model
-  N12, gortyn/2.2 P2-12).** `proxenos-ssh enable` writes two executable hooks
+- **A writable bind over an ssh hook path, or any bind over the daemon's
+  state directory, WARNS, never refuses (threat-model N12, gortyn/2.2 P2-12; the third hook
+  gortyn/3.2 S9).** `proxenos-ssh enable` writes two executable hooks
   (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
   operator on every later `ssh`, in a product that ships writable host binds;
   a sandbox holding a writable `Bind` over that directory — or over the
-  directory the client binary lives in — could rewrite them. The create core
+  directory the client binary lives in — could rewrite them. The third hook
+  is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
+  every sandbox's control, inference and agent sockets, beside the audit
+  database and the pin store. A bind in EITHER mode exposes the sockets,
+  including every other sandbox's `agent.sock` (attributed by listener —
+  the `agent.*` bullet under §Sandboxing): a read-only mount prevents file
+  writes, not `connect(2)`. A writable bind also exposes the daemon's files
+  to modification. The
+  hooks are named in the log as `ssh_config_dir`, `client_binary_dir`,
+  `state_dir`; the state dir reaches the kernel through
+  `Kernel::state_dir` (the `ssh_pins` `OnceLock` idiom — unset in kernel
+  tests ⇒ that hook is not checked). The create core
   (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
-  emits ONE `WARN` per offending writable bind, AFTER both capability gates
-  (an unauthorized caller leaves no log line). Advisory by decision: the bind
-  is an explicit operator grant the `allow_writable_binds` axis already
-  authorized, and the PRD's mitigation is visibility. The overlap rule is
+  emits ONE `WARN` per writable ssh-hook bind or state-directory bind in
+  either mode, AFTER the capability gates (an unauthorized caller leaves no
+  log line). Advisory by decision: the bind is an explicit operator grant;
+  `allow_writable_binds` authorizes filesystem writes and remains unchanged.
+  The PRD's mitigation is visibility. The overlap rule is
   LEXICAL and component-wise (either path a prefix of the other; `~/.sshx`
   is not `~/.ssh`): `.` and `..` are collapsed before the component-prefix
   test, and because NO symlink is resolved that collapse is unsound in BOTH
@@ -291,9 +308,11 @@ See also `docs/architecture/capabilities.md`,
   for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
   as the daemon's own `current_exe()` parent (the bundle places
   `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
-  detected. Read-only binds, tmpfs and socket mounts open no host write
-  surface and are skipped. Pinned by `ssh_hook_overlaps_table` +
-  `warn_on_ssh_hook_binds_counts_only_writable_offending_binds`.
+  detected. Read-only binds outside the state directory, tmpfs and platform
+  socket directives are skipped by this warning; the separate brokered
+  `.ssh` warning still applies. Pinned by `ssh_hook_overlaps_table`,
+  `warn_on_ssh_hook_binds_counts_writable_hooks_and_all_state_binds` and
+  `read_only_state_binds_emit_a_socket_warning_without_agent_brokering`.
 - **A scalar whose ZERO is a meaningful value carries explicit presence.**
   proto3 cannot distinguish an unset scalar from its default, so any field
   where the default is itself a legal, distinct answer is declared `optional`
@@ -365,10 +384,36 @@ See also `docs/architecture/capabilities.md`,
   dial through the session's `CapabilityIssue`, the app-attach pattern, and
   the owner set stays 8; pinned by `ssh_dial_encodes_at_oneof_tag_27` for the
   tag, `ssh_dial_subset_is_at_most` + `ssh_dial_narrows_on_target_set` for the
-  lattice, `ssh_dial_is_never_template_seeded` for the seed). The
-  `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
-  likewise append-only. Message-field tags are append-only as well (e.g.
-  `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
+  lattice, `ssh_dial_is_never_template_seeded` for the seed), and
+  `gortyn/3.2` the `agent_brokering = 28` variant — a `UnitGrant`, the sandbox
+  SSH-agent door's PRESENCE grant (the signature scope belongs to the
+  factor-signed `ssh-signing` grant, never to this variant): pre-issued by
+  `recipe_launch` iff the recipe declares `agent_brokering`, re-checked at
+  every REQUEST (inside the drain loop, before any upstream contact,
+  independent of posture — a once-per-accept check is the regression the
+  G1 rig's held-connection assertion and
+  `revoked_presence_capability_refuses_existing_sockets_before_upstream`
+  catch), `Attenuable` matches itself only, never
+  template-seeded (the owner set stays 8); pinned by
+  `agent_presence_uses_tag_28_and_cannot_replace_other_grants` for the tag,
+  `opted_in_launch_preissues_the_presence_capability_and_records_recipe_provenance`
+  for the issuance,
+  `agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`
+  for the raw create, and
+  `revoked_presence_capability_refuses_existing_sockets_before_upstream` for
+  the per-request check. The `ExecCommandProto` / `ExecutionReportProto` tags in
+  `proto/sandbox.proto` are likewise append-only. Message-field tags are
+  append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
+  v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
+  `AgentSocketMountProto { capability_id }` directive, mount tags 1–4 frozen —
+  `SandboxSpecProto.recipe_content_hash = 11`, `RecipeProto.agent_brokering = 25`
+  after `reserved 15 to 24`, `SandboxCreatedPayload.recipe_content_hash = 9`,
+  `RecipeLaunchedPayload.recipe_content_hash = 8`, and the metadata READ
+  `SandboxSummary.recipe_content_hash = 13` — a read-time projection of the
+  spec BLOB's field 11 on List and Get, never a column, empty for raw
+  creates; pinned by `sandbox_summary_carries_the_recipe_hash_on_get_and_list`
+  at the wire and `recipe_hash_is_projected_from_the_spec_payload` at the
+  store).
 - **Async jobs add no authority and no audit kinds (v1.0/8.2).** The submit
   forms (tags 92–93) wrap the sync request messages verbatim and run the
   IDENTICAL connection-free internals — `launch_recipe_operation` /
@@ -1025,9 +1070,32 @@ See also `docs/architecture/sandboxing.md`,
   casual change): (a) a DNS-based **transparent proxy** — synthetic-loopback answers + an
   in-guest interceptor — to let *non-proxy-aware* clients (e.g. Node `fetch`/undici, which
   ignore `HTTPS_PROXY`) egress; and (b) a `network.dns_query` audit kind. **Revisit
-  trigger:** if a first-class harness recipe (v1.0/phase-4) is found to ignore the proxy
-  env, schedule the transparent-proxy follow-on — until then proxy-env coverage is
-  sufficient and intentionally minimal.
+  trigger (restated by ADR 0037):** a first-class harness whose transport ignores the
+  proxy env AND has no proxy affordance of its own (an embedded libgit2/libssh2 git
+  transport would meet it; OpenSSH does not — `ProxyCommand`) — until then proxy-env
+  coverage plus the injected client plumbing is sufficient and intentionally minimal.
+  **The one path carries EVERY declared protocol (ADR 0037, gortyn/3.2).** The proxy
+  admits `CONNECT host:port` under the first declared protocol that admits `(host,
+  port)` in port-affine order (the protocol whose scheme default equals the port, then
+  `Https`, `Ssh`, `Http`, `Tcp`) and records that protocol in the `protocol` field of the
+  `network.*` rows and the `network_connections` mirror; it never classifies the stream.
+  The label is the recipe author's DECLARATION and the scheme-default-port macro; host
+  and port are what is enforced — a bare `Https` admits nothing on 22, `Https` with
+  explicit `ports: [22]` is admitted and audited as `https`/22, never relabeled; a
+  nonstandard SSH port is declared as `Ssh` with explicit ports. `allow_http` still
+  gates `Http`; `Tcp` still needs explicit ports. The in-sandbox client is captured by
+  PLATFORM PLUMBING, never recipe content: the image's `/etc/ssh/ssh_config.d/` drop-in
+  `Include`s a per-sandbox `/run/proxenos/ssh_config` (`ProxyCommand` → the in-guest
+  relay through `proxenos-agent-entrypoint --egress-connect`, `StrictHostKeyChecking
+  yes`, `IdentityAgent` = the brokered socket iff present) and a per-sandbox
+  `known_hosts` DERIVED from the operator's own trust store filtered to the declared
+  `(host, port)`s — written for every `DnsAllowList` sandbox, read-only from the guest,
+  overridable by a user config, and load-bearing for NOTHING: the proxy and the signing
+  broker's destination check are the controls; never `StrictHostKeyChecking no`, never a
+  sandbox-side TOFU. A refused target has no admitting protocol: its rows carry the
+  scheme-default macro's label (`:22` → `ssh`, `:443` → `https`, else `tcp`). The
+  admission rule is pinned by `admitting_protocol_table` and, at the proxy, by
+  `ssh_destination_is_admitted_and_audited_as_ssh`.
 - **Every egress connection is bounded in time before its decision and in count for
   its whole life.** The `CONNECT` head read carries ONE wall-clock budget
   (`HEAD_READ_DEADLINE = 30s`, `egress/mod.rs`) rather than a per-read timer, because
@@ -1056,6 +1124,12 @@ See also `docs/architecture/sandboxing.md`,
   and every reserve-management error substituted for the accept result is an exhaustion
   errno, so that error cannot classify `Fatal` and take the listener down. An error from
   the actual accept operation is preserved and may intentionally classify `Fatal`. The
+  three per-sandbox raw listeners (control, inference, agent) share the same reserve,
+  classification and backoff through `proxenos_ipc::UnixAcceptSupport` (gortyn/3.2
+  re-review — before it an `EMFILE` ended the loop and, for control, the sandbox's only
+  door); pinned by `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello`,
+  `inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers` and
+  `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients`. The
   sibling per-sandbox inference plane was already bounded (`mpsc::channel(16)` +
   `try_send`); egress was the asymmetric omission. **Revisit trigger:** a legitimate
   workload refused at the cap means the number is wrong, not the rule — raise
@@ -1098,6 +1172,30 @@ See also `docs/architecture/sandboxing.md`,
   forbidden; new ones may be appended. `network_denial_reason_strings_round_trip` is the
   tripwire, and these four kinds are the network-policy slice of the audit-kind total counted
   above. The full subsystem treatment is `docs/architecture/network-policy.md`.
+- **The two `agent.*` audit kinds and the `agent.connection_closed` reason set are
+  append-only, and the door's refusal is single-sited (gortyn/3.2).** The kinds are
+  `agent.request` (every judged request — served, refused, denied — with the parsed
+  context, the grant reference, `posture`, timing; never protocol bodies) and
+  `agent.connection_closed` (`reason` ∈ `eof | framing | io | sandbox_closed |
+  capability_denied`, the request count, the duration); renaming or removing either a
+  kind or a reason is forbidden, new reasons may be appended. `capability_denied` has
+  exactly ONE producer per payload (`proxenos-daemon/src/agent.rs`) — a second producer
+  collapses the G1 rig's discrimination: the presence capability (`agent_brokering =
+  28`) is re-checked at EVERY request inside the drain loop, after the pure driver has
+  classified the frame and before any upstream contact or grant verdict, independent
+  of posture; a hoist to once-per-accept, a cache, or a posture guard is the regression
+  pinned by `revoked_presence_capability_refuses_existing_sockets_before_upstream` and
+  the G1 rig's held-connection assertion, and the refused row's `message_type` is
+  reconstructed from the driver's step by an exhaustive match (a new `Step` variant
+  fails the build, never defaults). Attribution is the listener's `AgentScope`, fixed
+  at create — no protocol byte and no peer credential names a sandbox (the
+  attribution-by-listener posture in `sandboxing.md`). A refused ACCEPT (the sandbox's
+  own queue full, or the door closed) drops the stream and logs — WARN once per
+  listener, then debug — with no audit row (no connection id exists yet) and no idle
+  read deadline by decision (gortyn/3.2 S9: OpenSSH's agent has none, and a client that
+  opens early and signs late would break). These two kinds are the ssh-agent slice of
+  the audit-kind total counted above; the subsystem treatment is
+  `docs/architecture/sandboxing.md` §"The sandbox SSH-agent socket".
 - **The seven `backend.*` / `pool.*` audit kinds and their discriminant strings are
   append-only.** The kinds are `backend.{registered,removed,reachability_changed}` and
   `pool.{discovered,removed,override_set,enablement_changed}` (`proxenos-audit/src/lib.rs`,
@@ -4082,7 +4180,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   path** (ADR 0029, spike gate G1): hosted-inference egress
   (`GrantEgressAuthorizer`, behind `proxenos_endpoint::EgressAuthorizer`),
   `proxenos/ssh/1` admission (`KernelSshHandler::admit`), and ssh signing
-  (`signing_verdict`; no production caller until gortyn/phase-3). All three go
+  (`signing_verdict`; its production caller is the sandbox SSH-agent door,
+  `proxenos-daemon/src/agent.rs`, since gortyn/3.2). All three go
   through `GrantPlane`, never through `proxenos_grants::verify`/`sign_verdict`
   directly — the plane is the CONTEXT anti-fork, and a call site that assembles
   its own `VerifyCtx` can pass the CONFIGURED staleness ceiling where the

@@ -499,6 +499,13 @@ impl AuditPayload for proxenos_proto::audit::SshStreamClosedPayload {
     const KIND: &'static str = "ssh.stream_closed";
 }
 
+impl AuditPayload for proxenos_proto::audit::AgentRequestPayload {
+    const KIND: &'static str = "agent.request";
+}
+impl AuditPayload for proxenos_proto::audit::AgentConnectionClosedPayload {
+    const KIND: &'static str = "agent.connection_closed";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -562,6 +569,8 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::GrantDeniedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::GrantSetAgingPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::SshStreamClosedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::AgentRequestPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::AgentConnectionClosedPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for

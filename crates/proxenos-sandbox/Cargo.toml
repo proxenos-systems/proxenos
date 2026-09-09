@@ -19,6 +19,7 @@ name = "fc-fake-vmm"
 path = "src/bin/fc_fake_vmm.rs"
 
 [dependencies]
+tokio-util.workspace = true
 proxenos-types.workspace = true
 proxenos-capabilities.workspace = true
 proxenos-credentials.workspace = true
@@ -31,6 +32,11 @@ prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# gortyn/3.2 (ADR 0037 D3): the derived known_hosts matches the operator's
+# hashed lines by OpenSSH's own HMAC-SHA1 construction.
+hmac.workspace = true
+sha1.workspace = true
+base64.workspace = true
 sqlx.workspace = true
 tar.workspace = true
 thiserror.workspace = true

@@ -32,7 +32,7 @@ const IPC_DIAL_LABEL: &str = "g5 ipc dial";
 
 /// `PROXENOS_BASELINE_SAMPLES` / `PROXENOS_BASELINE_BOOTS`: a positive
 /// integer, else the default (the gate's small run; the runner sets 30/5).
-fn knob(name: &str, default: usize) -> usize {
+pub(super) fn knob(name: &str, default: usize) -> usize {
     std::env::var(name)
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -50,7 +50,7 @@ fn us(d: Duration) -> u64 {
 
 /// Nearest-rank percentiles in the caller's unit (`p95` at N = 30 is the
 /// second-largest sample; at N ≤ 20 it is the max). Empty ⇒ `{n: 0}`.
-fn stats(values: &[f64]) -> serde_json::Value {
+pub(super) fn stats(values: &[f64]) -> serde_json::Value {
     if values.is_empty() {
         return serde_json::json!({ "n": 0 });
     }

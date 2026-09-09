@@ -26,6 +26,10 @@ use crate::wire::Writer;
 /// back to `fallback` when nothing is left — what a grant field can equal, so
 /// a well-formed generated blob is one the parser admits.
 fn clamp_text(mut s: String, fallback: &str) -> String {
+    let mut scalar = [0; 4];
+    s.retain(|c| {
+        proxenos_grants::binding::request_string_is_renderable(c.encode_utf8(&mut scalar))
+    });
     while s.len() > BINDING_MAX_STRING_BYTES {
         s.pop();
     }
@@ -209,7 +213,7 @@ impl UserKeyBlob {
 pub struct UserauthSpec {
     /// Session id bytes; clamped to `1..=128` by [`Self::encode`].
     pub session_id: Vec<u8>,
-    /// The user name; sanitized to non-empty, NUL-free by [`Self::encode`].
+    /// The user name; sanitized to non-empty, renderable text by [`Self::encode`].
     pub user: String,
     /// Whether to write the hostbound method (with `host_key`).
     pub hostbound: bool,
@@ -226,7 +230,7 @@ impl UserauthSpec {
         sid
     }
 
-    /// The user as encoded: NULs dropped, clamped to the grant string bound
+    /// The user as encoded: forbidden scalars dropped, clamped to the grant string bound
     /// (128 bytes, on a char boundary) so a well-formed blob parses, `u` if
     /// that leaves nothing.
     pub fn user(&self) -> String {
@@ -259,7 +263,7 @@ impl UserauthSpec {
 /// A well-formed SSHSIG signed-data blob's free fields.
 #[derive(Arbitrary, Debug, Clone, PartialEq, Eq)]
 pub struct SshsigSpec {
-    /// The namespace; sanitized to non-empty, NUL-free by [`Self::encode`].
+    /// The namespace; sanitized to non-empty, renderable text by [`Self::encode`].
     pub namespace: String,
     /// `sha512` when set, else `sha256`.
     pub sha512: bool,
@@ -268,7 +272,7 @@ pub struct SshsigSpec {
 }
 
 impl SshsigSpec {
-    /// The namespace as encoded: NULs dropped, clamped to the grant string
+    /// The namespace as encoded: forbidden scalars dropped, clamped to the grant string
     /// bound (128 bytes), `git` if that leaves nothing.
     pub fn namespace(&self) -> String {
         clamp_text(

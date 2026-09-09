@@ -52,3 +52,12 @@ pub use proxenos_types::{CredentialId, RecipeId};
 // callers that build/adjust descriptors need it without a direct
 // proxenos-sandbox edge (byzantion/8.3 — the CLI's `--tier` mapper).
 pub use proxenos_sandbox::SandboxKindRequest;
+
+/// SHA-256 of the validated, canonical stored recipe descriptor. Computing
+/// this at launch records the exact recipe revision that created a sandbox.
+pub fn content_hash(recipe: &HarnessRecipe) -> Result<String, RecipeError> {
+    use sha2::{Digest as _, Sha256};
+    Ok(proxenos_types::hex(&Sha256::digest(codec::encode_recipe(
+        recipe,
+    )?)))
+}

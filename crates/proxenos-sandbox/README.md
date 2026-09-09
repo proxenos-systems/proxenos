@@ -36,7 +36,9 @@ Core types (consumed by `SandboxRegistry::create`):
   (`NativeLinux` / `NativeMacOsVm` / `WasmInstance`), `TerminationReason`
   (observation-based; `exit_code = -1` sentinel).
 - `spec.rs` — `SandboxSpec`, `SandboxKindRequest`, `ResourceLimits`,
-  `Mount` (`Bind{readonly}` / `Tmpfs` / `DaemonSocket`), `EnvEntry`,
+  `Mount` (`Bind{readonly}` / `Tmpfs` / `DaemonSocket` / `InferenceSocket` /
+  `AgentSocket{capability_id}` — the last two are channels, never
+  filesystem mounts), `EnvEntry`,
   `EnvValue` (`Literal` or `Credential{HandleId}`), `NetworkingMode`,
   `WasiFeatures`. `EnvValue::Credential` carries a `HandleId` resolved
   post-handshake, never at create time (the credential-ordering invariant).
@@ -73,7 +75,9 @@ macOS modules and vice-versa):
 - `backend/native_macos_vm.rs` (+ `vm_supervisor_task.rs`) — the AVF VM
   backend (4.5): boots a Debian-trixie guest reached over vsock (port
   52000). `Bind` mounts become virtio-fs shares, `Tmpfs` a guest tmpfs, and
-  `DaemonSocket` is skipped (vsock is the only daemon byte-path); read-only
+  `DaemonSocket` / `InferenceSocket` ride vsock (52000 / 52002 — vsock is
+  the only daemon byte-path) while `AgentSocket` is refused typed until
+  gortyn/3.3 lands the VM transport; read-only
   is enforced by EROFS (RO rootdisk + RO virtio-fs share), not in-guest
   landlock.
 - `backend/control_channel.rs`, `backend/gate.rs` — the per-sandbox
@@ -82,6 +86,11 @@ macOS modules and vice-versa):
 
 Supporting infrastructure:
 
+- `agent.rs` — the create-owned agent scope, bounded daemon handoff and Unix
+  accept loop. The Linux backend starts the loop; Unix tests exercise its
+  real descriptor-exhaustion recovery through shared IPC accept support and
+  its once-per-listener refusal WARN. Listener teardown drops the handle and
+  cancels the sandbox's held agent clients.
 - `attribution.rs` — the peer-credential (Linux UDS) / vsock-CID (macOS) →
   sandbox maps the per-sandbox listener uses to authorize a connecting
   guest before installing its control channel.

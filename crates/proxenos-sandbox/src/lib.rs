@@ -79,6 +79,7 @@
 #![deny(missing_docs)]
 #![deny(missing_debug_implementations)]
 
+pub mod agent;
 pub mod attach;
 pub mod attribution;
 pub mod backend;
@@ -99,6 +100,15 @@ pub mod registry;
 pub mod registry_impl;
 pub mod sandbox;
 pub mod spec;
+#[cfg(unix)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "consumed by the Linux backend; the VM backends deliver the files at gortyn/3.3"
+    )
+)]
+pub(crate) mod ssh_plumbing;
 pub mod store;
 pub mod supervisor;
 pub mod wasm;

@@ -79,6 +79,8 @@ message CapabilityGrantProto {
     // the session's CapabilityIssue, so each dial's authority names its
     // target and leaves a capability.issued row saying so.
     SshDialGrant ssh_dial = 27;
+    // gortyn/3.2: presence only; signature scope belongs to the factor grant.
+    UnitGrant agent_brokering = 28;
   }
 }
 

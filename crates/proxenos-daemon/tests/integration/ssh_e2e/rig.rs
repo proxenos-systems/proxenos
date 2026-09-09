@@ -622,13 +622,18 @@ pub(super) fn live_ssh_skip_reason() -> Option<String> {
 }
 
 pub(super) fn keygen(path: &Path) -> Result<()> {
-    let status = std::process::Command::new("ssh-keygen")
+    let output = std::process::Command::new("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", ""])
         .arg("-f")
         .arg(path)
-        .status()
+        .output()
         .context("ssh-keygen")?;
-    ensure!(status.success(), "ssh-keygen failed for {}", path.display());
+    ensure!(
+        output.status.success(),
+        "ssh-keygen failed for {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
     Ok(())
 }
 

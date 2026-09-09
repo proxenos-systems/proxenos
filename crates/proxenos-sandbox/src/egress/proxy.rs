@@ -134,6 +134,23 @@ pub(super) async fn serve<S>(
     // stamp one consistent `started_at`.
     let started_wall = OffsetDateTime::now_utc();
 
+    // The one policy read (ADR 0037): which DECLARED protocol admits this
+    // (host, port), in port-affine order. The proxy is CONNECT-passthrough
+    // — it never sees the stream and never classifies it — so the label
+    // every row of this connection carries is the recipe author's
+    // declaration when one admits, and otherwise the same scheme-default
+    // macro that leads the port-affine order (`:22` → `ssh`, `:443` →
+    // `https`, anything else → `tcp`). Computed before the attempt row
+    // because that row is emitted before the decision.
+    let admitting = reg.policy.admitting_protocol(&target.host, target.port);
+    let protocol = admitting
+        .unwrap_or(match target.port {
+            22 => Protocol::Ssh,
+            443 => Protocol::Https,
+            _ => Protocol::Tcp,
+        })
+        .as_str();
+
     // 4. The connection has a recognizable target: record the attempt.
     emit_attempted(
         proxy,
@@ -141,21 +158,23 @@ pub(super) async fn serve<S>(
         &reg,
         &target.host,
         target.port,
+        protocol,
         &event_id,
     )
     .await;
 
-    // 5. Policy match. v1.0 CONNECT is HTTPS-only.
-    if !reg
-        .policy
-        .permits(&target.host, target.port, Protocol::Https)
-    {
+    // 5. Policy match: some declared destination must admit (host, port)
+    //    under one of ITS declared protocols. `None` is the same refusal
+    //    as before; `allow_http` and the explicit-ports rule for `Tcp`
+    //    are inside `permits`.
+    if admitting.is_none() {
         emit_denied(
             proxy,
             sandbox_id,
             &reg,
             &target.host,
             target.port,
+            protocol,
             &event_id,
             "destination_not_in_policy",
             started_wall,
@@ -189,6 +208,7 @@ pub(super) async fn serve<S>(
             &reg,
             &target.host,
             target.port,
+            protocol,
             &event_id,
             denial_reason(&e),
             started_wall,
@@ -205,6 +225,7 @@ pub(super) async fn serve<S>(
         &reg,
         &target.host,
         target.port,
+        protocol,
         &event_id,
         started_wall,
     )
@@ -354,12 +375,14 @@ fn denial_reason(err: &CapabilityError) -> &'static str {
 // leave a detectable gap in the persisted hash chain.
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 async fn emit_attempted(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
     host: &str,
     port: u16,
+    protocol: &str,
     event_id: &str,
 ) {
     let payload = audit_proto::NetworkConnectionAttemptedPayload {
@@ -367,7 +390,7 @@ async fn emit_attempted(
         recipe_id: reg.recipe_id.clone().unwrap_or_default(),
         destination_host: host.to_string(),
         destination_port: u32::from(port),
-        protocol: "https".to_string(),
+        protocol: protocol.to_string(),
         event_id: event_id.to_string(),
     };
     proxy
@@ -389,6 +412,7 @@ async fn emit_allowed(
     reg: &RegisteredPolicy,
     host: &str,
     port: u16,
+    protocol: &str,
     event_id: &str,
     started_at: OffsetDateTime,
 ) {
@@ -407,7 +431,7 @@ async fn emit_allowed(
         ))
         .await;
     insert_or_log(
-        proxy, event_id, sandbox_id, reg, host, port, "allowed", None, started_at,
+        proxy, event_id, sandbox_id, reg, host, port, protocol, "allowed", None, started_at,
     )
     .await;
 }
@@ -419,6 +443,7 @@ async fn emit_denied(
     reg: &RegisteredPolicy,
     host: &str,
     port: u16,
+    protocol: &str,
     event_id: &str,
     reason: &str,
     started_at: OffsetDateTime,
@@ -444,6 +469,7 @@ async fn emit_denied(
         reg,
         host,
         port,
+        protocol,
         "denied",
         Some(reason),
         started_at,
@@ -494,8 +520,9 @@ async fn emit_closed(
 /// queryable mirror and the separately attempted hash-chained audit append
 /// can each fail; neither is a guaranteed fallback for the other. The audit
 /// log is the canonical record of events that were successfully appended.
-/// `protocol` is hard-coded `"https"` to match the audit payloads (v1.0
-/// CONNECT is HTTPS-only).
+/// `protocol` is the label `serve` computed once for the connection — the
+/// admitting declared protocol, or the scheme-default macro for a refused
+/// target (ADR 0037) — so the mirror row and the audit payloads agree.
 #[allow(clippy::too_many_arguments)]
 async fn insert_or_log(
     proxy: &EgressProxy,
@@ -504,6 +531,7 @@ async fn insert_or_log(
     reg: &RegisteredPolicy,
     host: &str,
     port: u16,
+    protocol: &str,
     decision: &str,
     reason: Option<&str>,
     started_at: OffsetDateTime,
@@ -516,7 +544,7 @@ async fn insert_or_log(
             reg.recipe_id.as_deref(),
             host,
             port,
-            "https",
+            protocol,
             decision,
             reason,
             started_at,

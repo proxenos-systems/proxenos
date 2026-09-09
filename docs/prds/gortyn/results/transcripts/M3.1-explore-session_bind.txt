@@ -1,12 +1,11 @@
-# panoptest run 20260907-103554Z-87532-000000 — scripts/fuzz.sh explore session_bind 600 — HEAD 625eb0a8acb1e26b2b1b271a44e099a0029fb840 — finished 2026-09-07T10:45:57.400299Z — verdict met
+# panoptest run 20260908-091058Z-62351-000000 — scripts/fuzz.sh explore session_bind 600 — HEAD 63ef26b83cefdb077566d7582faa93b61feb4235 — finished 2026-09-08T09:21:01.975338Z — verdict met
 # Selected libFuzzer metadata; full stdout/stderr retained under this panoptest run.
-# FUZZ_DIR=/private/tmp/codex-299-tss3n2lj/fuzz; copied targets/lock match the branch; only the dependency path is absolute.
-# All three targets ran concurrently. Corpus growth stayed in the temporary package; committed seeds are unchanged.
-# The observed source tree is identical to e197ba9682ac2dd0c20751e1654ad942b04a0332.
+# The G2 re-cut at the gortyn/3.2 branch head (S8): the protocol core the record pins is e197ba9 + the branch's two broker commits 9aedf95 (Codex: connection.rs, generators.rs, tbs.rs) and 6df01a2 (S6: parse-once session-bind); the crate and fuzz/ are byte-identical from 6df01a2 through the observed HEAD.
+# All three targets ran concurrently on the worktree itself (root passed on the panoptest call). Corpus growth was dropped afterwards (git clean on fuzz/corpus/); committed seeds are unchanged at 34/11/11.
 INFO: Running with entropic power schedule (0xFF, 100).
-INFO: Seed: 785715040
+INFO: Seed: 485626473
 INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
 INFO: seed corpus: files: 11 min: 168b max: 1548b total: 6589b rss: 43Mb
-#12	INITED cov: 3464 ft: 3968 corp: 10/6421b exec/s: 0 rss: 47Mb
-#48053	DONE   cov: 5133 ft: 19012 corp: 649/288Kb lim: 1548 exec/s: 79 rss: 588Mb
-Done 48053 runs in 602 second(s)
+#12	INITED cov: 3482 ft: 4000 corp: 10/6421b exec/s: 0 rss: 47Mb
+#75010	DONE   cov: 5219 ft: 18852 corp: 692/309Kb lim: 1548 exec/s: 124 rss: 578Mb
+Done 75010 runs in 602 second(s)

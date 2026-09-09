@@ -81,6 +81,9 @@ only production, consumer; the crate performs no I/O and holds no key.
   must send 0 — because OpenSSH's agent answers other values on an RSA key
   with a SHA-1 `ssh-rsa` signature. The userauth `user` and the SSHSIG
   `namespace` are bounded at 128 bytes (a grant cannot name a longer one).
+  Since gortyn/3.2 both also use the grant format's renderable-scalar rule:
+  control characters, bidi format controls and line/paragraph separators
+  refuse before entering an audit row, including under `off`.
   The envelope is parsed to its last byte: bytes after a `SIGN_REQUEST`'s
   `flags` word are refused (`process_sign_request2` never looks). The
   userauth `user` must be non-empty UTF-8 with no NUL (`sshbuf_get_cstring`

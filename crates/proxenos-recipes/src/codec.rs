@@ -69,6 +69,7 @@ pub fn recipe_to_proto(r: &HarnessRecipe) -> proto::HarnessRecipeProto {
         network_policy: Some(proxenos_capabilities::network_policy_to_proto(
             &r.network_policy,
         )),
+        agent_brokering: r.agent_brokering,
         credential_handles: r
             .credential_handles
             .iter()
@@ -121,6 +122,7 @@ pub fn proto_to_recipe(p: proto::HarnessRecipeProto) -> Result<HarnessRecipe, Re
             .map(proto_to_mount)
             .collect::<Result<Vec<_>, _>>()?,
         network_policy,
+        agent_brokering: p.agent_brokering,
         credential_handles: p
             .credential_handles
             .into_iter()
@@ -341,6 +343,7 @@ mod tests {
                 },
             ],
             network_policy: policy(),
+            agent_brokering: false,
             credential_handles: vec![CredentialHandleRef {
                 credential_id: CredentialId(Uuid::from_u128(0x22)),
                 operation: CredentialOperation::EnvInject("GIT_TOKEN".into()),
@@ -375,6 +378,7 @@ mod tests {
         let r = HarnessRecipe {
             setup_command: None,
             mount_spec: vec![],
+            agent_brokering: false,
             credential_handles: vec![],
             extra_env: vec![],
             endpoint_config: EndpointConfig {

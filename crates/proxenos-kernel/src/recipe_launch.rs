@@ -357,6 +357,25 @@ pub async fn recipe_launch(
         )
         .await?;
 
+    if recipe.agent_brokering {
+        let agent = kernel
+            .capabilities
+            .issue(
+                CapabilityGrant::AgentBrokering,
+                CapabilityBinding::Session(session_id),
+                user_id,
+                session_id,
+                None,
+                format!("recipe_launch.{}.agent_brokering", recipe.name),
+            )
+            .await?;
+        for mount in &mut resolved.spec.mounts {
+            if let Mount::AgentSocket { capability_id } = mount {
+                *capability_id = Some(agent.id);
+            }
+        }
+    }
+
     // ---- credential handles (v1.0/phase-5) ------------------------------
     // For each declared handle: mint a minimal CredentialUse cap (the
     // credential + operation it names), check it for the pass issue_handle
@@ -524,6 +543,7 @@ pub async fn recipe_launch(
 
     // ---- recipe.launched --------------------------------------------------
     let payload = audit_proto::RecipeLaunchedPayload {
+        recipe_content_hash: proxenos_recipes::content_hash(&recipe)?,
         recipe_id: recipe_id.0.to_string(),
         name: recipe.name.clone(),
         sandbox_id: sandbox.id.0.to_string(),

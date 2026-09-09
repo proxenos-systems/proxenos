@@ -120,6 +120,7 @@ pub(super) struct ActiveSandbox {
     /// (`inference.sock`, beside `daemon.sock`) goes with the control
     /// dir's `remove_dir_all`.
     inference_task: Option<JoinHandle<()>>,
+    agent_task: Option<JoinHandle<()>>,
     /// Path of this sandbox's control socket, unlinked by `destroy()`.
     control_socket_path: PathBuf,
 }
@@ -179,6 +180,9 @@ impl HostState {
             // daemon-side inference server for this sandbox.
             if let Some(inference_task) = &active.inference_task {
                 inference_task.abort();
+            }
+            if let Some(agent_task) = &active.agent_task {
+                agent_task.abort(); // Last handle cancels accepted agent connections too.
             }
             // The per-sandbox control directory holds daemon.sock, for
             // DnsAllowList the hard-linked egress.sock (v1.0/3.4), and
@@ -251,6 +255,15 @@ pub struct NativeLinuxBackendDeps {
     /// whose accepted connections are pushed through the sink. `None`
     /// disables the channel entirely (tests, non-endpoint builds).
     pub inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
+    /// Brokered agent service. Absence refuses a requested agent channel.
+    pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// The operator's own SSH trust stores (gortyn/3.2, ADR 0037 D3):
+    /// read at create for every `DnsAllowList` sandbox and filtered to
+    /// the recipe's declared `(host, port)`s into the sandbox's read-only
+    /// `known_hosts`. OpenSSH's own defaults — the daemon user's
+    /// `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts`; a missing
+    /// file is an empty source. Empty disables the derivation (tests).
+    pub operator_known_hosts: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for NativeLinuxBackendDeps {
@@ -280,6 +293,8 @@ pub struct NativeLinuxBackend {
     egress: Option<Arc<EgressProxy>>,
     egress_socket_path: Option<PathBuf>,
     inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
+    agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    operator_known_hosts: Vec<PathBuf>,
     active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
     /// The shared control-channel state (nonces, pending
     /// credentials, live channels, exec-id allocator) —
@@ -316,6 +331,8 @@ impl NativeLinuxBackend {
             egress: deps.egress,
             egress_socket_path: deps.egress_socket_path,
             inference: deps.inference,
+            agent: deps.agent,
+            operator_known_hosts: deps.operator_known_hosts,
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
         }
@@ -377,6 +394,27 @@ impl NativeLinuxBackend {
         by_session: SessionId,
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
+        let agent_capability = spec.mounts.iter().find_map(|mount| match mount {
+            Mount::AgentSocket { capability_id } => Some(*capability_id),
+            _ => None,
+        });
+        if agent_capability.is_some() {
+            if !spec.mounts.contains(&Mount::DaemonSocket) {
+                return Err(SandboxError::FeatureUnsupported(
+                    "agent socket requires the sandbox control directory".into(),
+                ));
+            }
+            if self.agent.as_ref().is_none_or(|sink| !sink.available()) {
+                return Err(SandboxError::ResourceUnavailable(
+                    "SSH-agent upstream is not configured; set ssh_agent_socket".into(),
+                ));
+            }
+            if agent_capability == Some(None) {
+                return Err(SandboxError::ResourceUnavailable(
+                    "SSH-agent presence capability was not resolved".into(),
+                ));
+            }
+        }
         // Reject WASM specs early: this backend handles native-Linux
         // only. WASM lands in 4.6's WasmSandboxBackend.
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
@@ -532,6 +570,121 @@ impl NativeLinuxBackend {
                 None
             };
 
+        let agent_listener = if agent_capability.is_some() {
+            match bind_control_socket(
+                &control_socket_dir,
+                &control_socket_dir.join(crate::agent::AGENT_SOCKET_FILENAME),
+            ) {
+                Ok(listener) => Some(listener),
+                Err(error) => {
+                    let _ = std::fs::remove_dir_all(&bundle_path);
+                    let _ = std::fs::remove_dir_all(&container_root);
+                    let _ = std::fs::remove_dir_all(&control_socket_dir);
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
+
+        // gortyn/3.2 (ADR 0037 clause 4): the per-sandbox SSH client
+        // plumbing — the ssh_config stanza and the known_hosts derived from
+        // the operator's trust store — rides the same read-only control
+        // directory bind as the sockets, so it needs no mount and no
+        // landlock entry of its own. Only a `DnsAllowList` sandbox gets it
+        // (nothing else has a path off-box), and only when the control
+        // directory is actually mounted (`DaemonSocket`) — the condition
+        // the `egress.sock` hard-link relies on too. The files are config,
+        // not workspace: never recorded in `mount_records`.
+        if spec.mounts.contains(&Mount::DaemonSocket)
+            && let Some(plumbing) = crate::ssh_plumbing::plan_plumbing(
+                &spec.networking,
+                agent_capability.is_some(),
+                &self.operator_known_hosts,
+            )
+        {
+            if let Err(e) = crate::ssh_plumbing::write_plumbing(&control_socket_dir, &plumbing) {
+                let _ = std::fs::remove_dir_all(&bundle_path);
+                let _ = std::fs::remove_dir_all(&container_root);
+                let _ = std::fs::remove_dir_all(&control_socket_dir);
+                return Err(SandboxError::Backend(format!(
+                    "write sandbox ssh plumbing: {e}"
+                )));
+            }
+            let destinations: Vec<String> = match &spec.networking {
+                NetworkingMode::DnsAllowList(policy) => policy
+                    .allowed_destinations
+                    .iter()
+                    .map(crate::ssh_plumbing::destination_label)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for skipped in &plumbing.skipped {
+                match skipped {
+                    crate::ssh_plumbing::Skipped::GlobAgainstHashedLines { pattern } => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pattern = %pattern,
+                            "known_hosts derivation: a subdomain-glob destination cannot be \
+                             matched against hashed (|1|) known_hosts lines, so hashed trust \
+                             derives nothing for it; declare the exact host, or keep an \
+                             unhashed entry for it in your known_hosts"
+                        );
+                    }
+                    crate::ssh_plumbing::Skipped::GlobSuppressedByHashedRevocation { pattern } => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pattern = %pattern,
+                            "known_hosts derivation: a hashed revocation may apply to an unknown \
+                             member of this family; all wildcard trust is suppressed and exact \
+                             destinations are provisioned as exact tokens; declare exact hosts"
+                        );
+                    }
+                    crate::ssh_plumbing::Skipped::GlobFallbackTrustWithheld { pattern } => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pattern = %pattern,
+                            "known_hosts derivation: a wildcard family in this policy is declared \
+                             on a non-default port and the store has hashed lines ANYWHERE, so for \
+                             EVERY wildcard family an unresolvable hashed pin could be the \
+                             conflicting entry that blocks OpenSSH's bare-name fallback; only \
+                             bracket-anchored wildcard trust ([*.family]:port) crosses, exact \
+                             destinations are provisioned as exact tokens, and revocations cross; \
+                             declare the hosts exactly, or remove hashed entries from the \
+                             operator's known_hosts"
+                        );
+                    }
+                    crate::ssh_plumbing::Skipped::PatternMatchBudgetExceeded { pattern } => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pattern = %pattern,
+                            "known_hosts derivation: wildcard matching exhausted its work budget; \
+                             the entire derived store is empty so an unchecked revocation cannot \
+                             disappear; declare exact hosts or simplify known_hosts patterns"
+                        );
+                    }
+                }
+            }
+            if plumbing.matched == 0 {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    destinations = ?destinations,
+                    "known_hosts derivation is empty: nothing in the operator's known_hosts \
+                     vouches for a declared destination, so ssh inside the sandbox fails \
+                     closed (\"Host key verification failed\"); connect once from the host or \
+                     ssh-keyscan the destination into your own known_hosts — never \
+                     StrictHostKeyChecking no"
+                );
+            } else {
+                tracing::info!(
+                    sandbox_id = %sandbox_id,
+                    matched = plumbing.matched,
+                    destinations = ?destinations,
+                    "sandbox ssh plumbing written (ssh_config stanza + derived known_hosts)"
+                );
+            }
+        }
+
         let now = OffsetDateTime::now_utc();
 
         // 4.4c-1: register the nonce in the pending-nonces table
@@ -602,6 +755,7 @@ impl NativeLinuxBackend {
         // running container with no row — best-effort tear it down.
         let record = SandboxRecord {
             sandbox: Sandbox {
+                recipe_content_hash: spec.recipe_content_hash.clone(),
                 id: sandbox_id,
                 kind: SandboxKind::NativeLinux,
                 name: format!("{}-{}", spec.name_hint, &sandbox_id.to_string()[..8]),
@@ -706,6 +860,24 @@ impl NativeLinuxBackend {
             }
             _ => None,
         };
+        // The sandbox row now exists, so every request can carry its audit FK.
+        let agent_task = match (
+            agent_listener,
+            self.agent.as_ref(),
+            agent_capability.flatten(),
+        ) {
+            (Some(listener), Some(sink), Some(capability)) => {
+                let handle = sink.open(crate::agent::AgentScope {
+                    sandbox: sandbox_id,
+                    session: by_session,
+                    capability,
+                });
+                Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
+                    listener, handle, sandbox_id,
+                )))
+            }
+            _ => None,
+        };
         let gate = Arc::new(ExitGate::default());
         let active = ActiveSandbox {
             bundle_path: bundle_path.clone(),
@@ -714,6 +886,7 @@ impl NativeLinuxBackend {
             gate: gate.clone(),
             listener_task,
             inference_task,
+            agent_task,
             control_socket_path: control_socket_path.clone(),
         };
         self.active.write().await.insert(sandbox_id, active);
@@ -771,6 +944,7 @@ impl NativeLinuxBackend {
         // sandbox.created audit. Mount records are backend truth
         // (byzantion/9.1): OCI binds realize Bind verbatim.
         let payload = SandboxCreatedPayload {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeLinux).to_string(),
             owner_user: owner.to_string(),
@@ -1251,14 +1425,20 @@ async fn run_uds_control_listener_loop(
     backend: Arc<NativeLinuxBackend>,
     sandbox_id: SandboxId,
 ) {
+    // gortyn/3.2 re-review: the shared IPC accept support — a spare
+    // descriptor, transient-fault classification, exhaustion backoff — so a
+    // host-wide EMFILE does not end this sandbox's only control door before
+    // its entrypoint has said hello (the agent loop's fix, applied to the
+    // two loops beside it). Only a fault retrying cannot repair returns.
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let (stream, _addr) = match listener.accept().await {
+        let (stream, _addr) = match accepting.accept(&listener).await {
             Ok(x) => x,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "per-sandbox control listener accept loop ending"
+                    "per-sandbox control listener closed on a fatal accept fault"
                 );
                 return;
             }
@@ -1306,14 +1486,17 @@ async fn run_uds_inference_listener_loop(
     handle: crate::inference::InferenceChannelHandle,
     sandbox_id: SandboxId,
 ) {
+    // gortyn/3.2 re-review: transient accept faults recover here too (the
+    // control loop's comment); a fatal one closes the channel.
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let (stream, _addr) = match listener.accept().await {
+        let (stream, _addr) = match accepting.accept(&listener).await {
             Ok(x) => x,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "per-sandbox inference listener accept loop ending"
+                    "per-sandbox inference listener closed on a fatal accept fault"
                 );
                 return;
             }
@@ -1588,6 +1771,8 @@ mod tests {
             egress: None,
             egress_socket_path: None,
             inference: None,
+            agent: None,
+            operator_known_hosts: Vec::new(),
         }));
         (backend, tmp, store)
     }
@@ -1739,6 +1924,8 @@ mod tests {
             egress: None,
             egress_socket_path: None,
             inference: None,
+            agent: None,
+            operator_known_hosts: Vec::new(),
         }));
         (backend, tmp, store, pass, user.id, session.id, cap.id)
     }
@@ -1769,6 +1956,7 @@ mod tests {
             .store
             .insert_sandbox(&SandboxRecord {
                 sandbox: Sandbox {
+                    recipe_content_hash: String::new(),
                     id: sandbox_id,
                     kind: SandboxKind::NativeLinux,
                     name: "teardown-test".into(),
@@ -1823,6 +2011,7 @@ mod tests {
                 gate: Arc::new(ExitGate::default()),
                 listener_task,
                 inference_task: Some(inference_task),
+                agent_task: None,
                 control_socket_path: control_dir.join("daemon.sock"),
             },
         );
@@ -1920,6 +2109,292 @@ mod tests {
             "{who}: the live control channel must be removed — otherwise exec_in on a dead \
              sandbox reaches a dead channel instead of not_found"
         );
+    }
+
+    #[tokio::test]
+    async fn destroy_releases_the_agent_listener_even_when_container_state_is_gone() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let id = SandboxId(Uuid::new_v4());
+        let (_, _, control_dir) = register_live_sandbox(&backend, id, user, session, cap).await;
+        let (task, started, dropped) = pending_task_with_flags();
+        await_flags(&[&started], "agent listener start").await;
+        backend
+            .active
+            .write()
+            .await
+            .get_mut(&id)
+            .unwrap()
+            .agent_task = Some(task);
+        backend.destroy(pass, id, "test".into()).await.unwrap();
+        await_flags(&[&dropped], "agent listener teardown").await;
+        assert!(!control_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn agent_socket_is_owner_only_and_each_sandbox_gets_a_distinct_listener() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("one");
+        let second = temp.path().join("two");
+        let a =
+            bind_control_socket(&first, &first.join(crate::agent::AGENT_SOCKET_FILENAME)).unwrap();
+        let b = bind_control_socket(&second, &second.join(crate::agent::AGENT_SOCKET_FILENAME))
+            .unwrap();
+        assert_ne!(
+            a.local_addr().unwrap().as_pathname(),
+            b.local_addr().unwrap().as_pathname()
+        );
+        for dir in [first, second] {
+            assert_eq!(
+                std::fs::metadata(dir.join(crate::agent::AGENT_SOCKET_FILENAME))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+    }
+
+    /// Squeeze `RLIMIT_NOFILE` to zero free descriptors for the rest of the
+    /// test; nextest isolates each test in its own process, so only that
+    /// lane may do this. The limit is restored on drop even if an assertion
+    /// fails. Returns the hogs (drop one to free one descriptor) and the
+    /// restore guard.
+    fn exhaust_descriptors() -> (Vec<std::fs::File>, impl Drop) {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+        use std::os::fd::AsRawFd as _;
+        struct RestoreLimit(Rlimit);
+        impl Drop for RestoreLimit {
+            fn drop(&mut self) {
+                setrlimit(Resource::Nofile, self.0).expect("restore descriptor limit");
+            }
+        }
+        let original = getrlimit(Resource::Nofile);
+        let restore = RestoreLimit(original);
+        let probe = std::fs::File::open("/dev/null").unwrap();
+        let ceiling = (probe.as_raw_fd() as u64 + 8).min(original.current.unwrap_or(u64::MAX));
+        drop(probe);
+        setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(ceiling),
+                maximum: original.maximum,
+            },
+        )
+        .unwrap();
+        let mut hogs = Vec::new();
+        loop {
+            assert!(
+                hogs.len() < 4096,
+                "lowered descriptor limit must be exhaustible"
+            );
+            match std::fs::File::open("/dev/null") {
+                Ok(file) => hogs.push(file),
+                Err(error) => {
+                    assert_eq!(
+                        error.raw_os_error(),
+                        Some(rustix::io::Errno::MFILE.raw_os_error())
+                    );
+                    break;
+                }
+            }
+        }
+        (hogs, restore)
+    }
+
+    /// gortyn/3.2 re-review: a transient accept fault must not end the
+    /// per-sandbox control listener before the entrypoint's hello. The
+    /// descriptors are squeezed to zero free BEFORE the loop starts, so
+    /// its spare is vacant and its very first accept meets EMFILE: the
+    /// loop must back off and stay alive (the pre-fix loop returned here,
+    /// and the sandbox's only door was gone — a retry that returned on
+    /// `Backoff` would fail the same way). One freed descriptor then
+    /// admits the peer queued before the squeeze, whose oversized length
+    /// prefix the handshake refuses at once (the peer reads EOF), and with
+    /// the limit restored a valid hello completes the handshake.
+    #[tokio::test]
+    async fn control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello() {
+        use std::io::Write as _;
+        use tokio::io::AsyncReadExt as _;
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping control descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let (backend, _tmp, _store) = test_backend().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let socket_dir = backend.sandbox_socket_dir.join(sandbox_id.to_string());
+        let socket_path = socket_dir.join("daemon.sock");
+        let nonce = [0x5au8; 32];
+        backend
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        backend
+            .attribution
+            .register_pid(std::process::id() as i32, sandbox_id)
+            .await;
+        let listener = bind_control_socket(&socket_dir, &socket_path).unwrap();
+
+        // Queued before the squeeze (a synchronous connect does not yield),
+        // with a frame the handshake refuses at once: a length prefix past
+        // MAX_FRAME_BYTES.
+        let mut queued = std::os::unix::net::UnixStream::connect(&socket_path).unwrap();
+        queued.write_all(&u32::MAX.to_be_bytes()).unwrap();
+        queued.set_nonblocking(true).unwrap();
+        let mut queued = tokio::net::UnixStream::from_std(queued).unwrap();
+
+        let (mut hogs, restore) = exhaust_descriptors();
+        let task = tokio::spawn(run_uds_control_listener_loop(
+            listener,
+            backend.clone(),
+            sandbox_id,
+        ));
+        // Two exhaustion backoffs' worth of EMFILE on the first accept.
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        assert!(
+            !task.is_finished(),
+            "EMFILE on the first accept must not end the control listener"
+        );
+        assert!(
+            backend
+                .control
+                .live_control_channels
+                .read()
+                .await
+                .get(&sandbox_id)
+                .is_none(),
+            "nothing was accepted, so nothing installed a control channel"
+        );
+
+        // One freed descriptor: the queued peer is accepted, refused, dropped.
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        let mut byte = [0u8; 1];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(5), queued.read(&mut byte))
+            .await
+            .expect("the recovered listener reaches the queued peer")
+            .unwrap();
+        assert_eq!(n, 0, "the refused peer reads EOF");
+        assert!(
+            !task.is_finished(),
+            "a refused handshake keeps the listener waiting for the entrypoint"
+        );
+
+        drop(hogs);
+        drop(restore);
+        let mut conn = Connection::connect(&socket_path).await.unwrap();
+        conn.send(&ipc::ClientFrame {
+            request_id: 1,
+            body: Some(ipc::client_frame::Body::SandboxControlHello(
+                ipc::SandboxControlHello {
+                    sandbox_id_bytes: sandbox_id.0.as_bytes().to_vec(),
+                    nonce: nonce.to_vec(),
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        let resp: ipc::ServerFrame =
+            tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+                .await
+                .expect("the recovered listener answers the hello")
+                .unwrap()
+                .unwrap();
+        assert!(
+            matches!(
+                resp.body,
+                Some(ipc::server_frame::Body::SandboxControlReady(_))
+            ),
+            "valid hello after recovery should get SandboxControlReady, got {:?}",
+            resp.body
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("the loop returns after the handshake")
+            .unwrap();
+        assert!(
+            backend
+                .control
+                .live_control_channels
+                .read()
+                .await
+                .get(&sandbox_id)
+                .is_some(),
+            "the handshake installed the live control channel"
+        );
+    }
+
+    /// gortyn/3.2 re-review: the inference accept loop survives descriptor
+    /// exhaustion the same way the agent loop does — the spare descriptor
+    /// admits the first queued peer, the second waits through the backoff
+    /// instead of being lost with the listener, one freed descriptor
+    /// recovers it, and a fresh peer is served afterwards.
+    #[tokio::test]
+    async fn inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::time::{Duration, timeout};
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping inference descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = temp.path().join("s");
+        let path = dir.join(crate::inference::INFERENCE_SOCKET_FILENAME);
+        let listener = bind_control_socket(&dir, &path).unwrap();
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
+        let handle = crate::inference::InferenceChannelHandle::new(sender);
+        let task = tokio::spawn(run_uds_inference_listener_loop(
+            listener,
+            handle,
+            SandboxId(Uuid::new_v4()),
+        ));
+        tokio::task::yield_now().await;
+
+        let _first_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let _second_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let (mut hogs, restore) = exhaust_descriptors();
+
+        let first = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("the reserve admits the first queued peer at exhaustion")
+            .expect("transient accept failure must not close the channel");
+        assert!(
+            std::fs::File::open("/dev/null").is_err(),
+            "the reserve is now spent"
+        );
+        assert!(
+            timeout(Duration::from_millis(250), receiver.recv())
+                .await
+                .is_err(),
+            "the second peer waits while no descriptor is free"
+        );
+        assert!(
+            !task.is_finished(),
+            "exhaustion must not terminate the inference accept loop"
+        );
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        let second = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("one free descriptor recovers the queued peer")
+            .expect("the same listener remains open");
+        drop(hogs);
+        drop(restore);
+        let mut fresh = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let mut fresh_server = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .unwrap()
+            .expect("fresh connection accepted after recovery");
+        fresh.write_all(b"f").await.unwrap();
+        let mut byte = [0u8; 1];
+        timeout(Duration::from_secs(5), fresh_server.read_exact(&mut byte))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&byte, b"f");
+        drop((first, second));
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
     }
 
     /// R17 (repo-correctness hardening): `destroy()` must complete its

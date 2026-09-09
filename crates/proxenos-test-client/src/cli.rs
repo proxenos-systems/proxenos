@@ -625,6 +625,9 @@ pub enum RecipeCommand {
         /// `--interactive` (that runbook is recorded container-only).
         #[arg(long, value_enum, default_value = "container")]
         tier: TierArg,
+        /// Broker the operator's SSH agent into this recipe's Linux container.
+        #[arg(long, default_value_t = false)]
+        agent_brokering: bool,
     },
     /// Remove a recipe by id.
     Remove { recipe_id: String },

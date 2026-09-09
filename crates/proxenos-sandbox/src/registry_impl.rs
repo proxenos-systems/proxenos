@@ -178,6 +178,14 @@ impl SandboxRegistry for SandboxRegistryImpl {
         by_session: SessionId,
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
+        if spec
+            .mounts
+            .iter()
+            .any(|mount| matches!(mount, crate::Mount::AgentSocket { .. }))
+            && (!cfg!(target_os = "linux") || spec.kind_requested != SandboxKindRequest::Native)
+        {
+            return Err(SandboxError::FeatureUnsupported("SSH-agent brokering currently requires a native Linux container; VM transports land in gortyn/3.3".into()));
+        }
         match spec.kind_requested {
             SandboxKindRequest::Native => {
                 self.native

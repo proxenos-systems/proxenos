@@ -129,9 +129,13 @@ Every connection runs the same sequence; the audit log records the whole arc:
 3. **Parse** the `CONNECT` line. A malformed head gets `400 Bad Request`.
 4. **`network.connection_attempted`** — emitted as soon as the target is
    recognizable, before any decision.
-5. **Policy match** — `policy.permits(host, port, Protocol::Https)`. A miss emits
-   **`network.connection_denied`** (`destination_not_in_policy`) and returns
-   `403 Forbidden`.
+5. **Policy match** — `policy.admitting_protocol(host, port)`: the first
+   DECLARED protocol that admits `(host, port)` in port-affine order (ADR
+   0037). `None` emits **`network.connection_denied`**
+   (`destination_not_in_policy`) and returns `403 Forbidden`. The label
+   every row of the connection carries — the attempt row is emitted before
+   this step — is the admitting protocol's string, or for a refused target
+   the scheme-default macro (`:22` → `ssh`, `:443` → `https`, else `tcp`).
 6. **Per-connection capability re-check** — `engine.check(capability_id,
    CapabilityGrant::NetworkPolicy(policy), ctx)`. This is **never cached**
    (Principle 16): it catches a revocation, expiry, or session close that
@@ -206,13 +210,29 @@ repo-correctness-hardening M4 ruling (`docs/future/0060`), which resolved a
 long-standing disagreement between the lattice and enforcement in favour of
 `admits`.
 
-**As-built scope note.** The v1.0 egress proxy implements **HTTPS CONNECT
-passthrough only** — `serve` checks every connection as `Protocol::Https`. The
-type models `Http`, `Ssh`, and `Tcp` (and the `allow_http` flag) for the lattice
-and forward-compatibility, but raw SSH/TCP passthrough (`SO_ORIGINAL_DST` on
-Linux, a framed prefix on macOS) is not yet wired in the proxy; those protocols
-and `allow_http` are inert at runtime until that path lands. The `bandwidth_cap_bps`
-field is likewise modeled but not enforced in v1.0 (the reserved
+**Scope note (ADR 0037, 2026-09-07).** The egress proxy admits `CONNECT
+host:port` under the **first declared protocol that admits `(host, port)`**, in
+port-affine order (the protocol whose scheme default equals the port first,
+then `Https`, `Ssh`, `Http`, `Tcp`), and records that protocol's string in the
+`protocol` field of the `network.*` rows and the `network_connections` mirror.
+All four protocols are live under that one rule. The proxy **never classifies
+the stream** (CONNECT-passthrough): the label is the recipe author's
+declaration and the scheme-default-port macro; host and port are what is
+enforced. A bare `Https` destination admits nothing on 22 (effective ports
+`{443}`); `Https` with explicit `ports: [22]` is admitted and audited as
+`https`/22 — visible, never relabeled; a nonstandard SSH port is declared
+truthfully as `Ssh` with explicit ports. `allow_http` still gates `Http`
+inside `permits`; `Tcp` still requires explicit ports. The port-distinguished
+raw passthrough the v1.0 PRD sketched (`SO_ORIGINAL_DST` on Linux, a framed
+prefix on macOS) is superseded, not built. A refused target has no admitting
+protocol; its rows are labeled by the scheme-default macro that leads the
+port-affine order (`:22` → `ssh`, `:443` → `https`, any other port →
+`tcp`) — a description of the request, never a classification of a stream
+that never opened. The rule is pinned by `admitting_protocol_table` (the
+policy read, incl. the port-affine tie and the `Https`-on-22 declaration)
+and, at the proxy, by `ssh_destination_is_admitted_and_audited_as_ssh` and
+`bare_https_refuses_port_22_and_labels_refusals_by_the_scheme_default`. The
+`bandwidth_cap_bps` field is modeled but not enforced (the reserved
 `bandwidth_exceeded` denial reason marks where enforcement will attach).
 
 ## Capability gating
@@ -253,8 +273,11 @@ DNS *more* simply than a daemon-side resolver would have. **Reserved for v1.x**
 (each a documented add-on, not a casual change): a DNS-based **transparent
 proxy** — synthetic-loopback answers plus an in-guest interceptor — so
 *non-proxy-aware* clients (e.g. Node `fetch`/undici, which ignore `HTTPS_PROXY`)
-can egress; and a `network.dns_query` audit kind. The revisit trigger is a
-first-class harness recipe (v1.0/phase-4) found to ignore the proxy env.
+can egress; and a `network.dns_query` audit kind. The revisit trigger
+(restated by ADR 0037) is a first-class harness whose transport ignores the
+proxy env AND has no proxy affordance of its own — an embedded libgit2/libssh2
+git transport would meet it; OpenSSH does not (`ProxyCommand`, which the
+gortyn/3.2 client plumbing uses).
 
 ## CONNECT-passthrough and the credential-safety posture
 
@@ -301,7 +324,10 @@ The **denial-reason strings** are an append-only set (`NETWORK_DENIAL_REASONS`):
 `mitm_with_brokered_credentials`, `bandwidth_exceeded` (reserved),
 `dns_resolution_failed`, `destination_unreachable`, `internal`. A round-trip
 test (`network_denial_reason_strings_round_trip`) is the tripwire against silent
-renames.
+renames. `protocol_not_allowed` is likewise reserved with no producer: under ADR
+0037 a declared host+port is admitted under its declared protocol
+(`admitting_protocol`), so a miss is `destination_not_in_policy` and there is no
+"right host, wrong protocol" case to name (settled gortyn/3.2 S9).
 
 Audit emission **fails closed**: a failed append is logged loudly but the
 connection's decision still completes (mirroring the engine's
@@ -345,9 +371,12 @@ and transport differ.
 - **MITM deep-audit engine** — TLS-terminating proxy mode; refused at create in
   v1.0. [`docs/future/0013`](../future/0013-mitm-deep-audit-mode.md).
 - **DNS transparent proxy** — synthetic-loopback answers + in-guest interceptor
-  for non-proxy-aware clients, and a `network.dns_query` audit kind.
-- **SSH/TCP raw passthrough** and `bandwidth_cap_bps` enforcement — type-modeled,
-  not yet wired in the proxy.
+  for non-proxy-aware clients, and a `network.dns_query` audit kind. Trigger
+  (ADR 0037): a first-class harness whose git/ssh transport cannot be pointed
+  at `ProxyCommand`. The v1.0 PRD's port-distinguished raw passthrough
+  (`SO_ORIGINAL_DST` / the framed vsock prefix) is folded in here — SSH and TCP
+  ride CONNECT instead.
+- **`bandwidth_cap_bps` enforcement** — type-modeled, not wired in the proxy.
 - **`get_network_policy_for_recipe` (IPC tag 60)** — previews the policy a recipe
   would launch with. It needs the **recipe registry**, which is a
   **v1.0/phase-4** deliverable; the dispatch handler is a documented `bad_request`

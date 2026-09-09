@@ -218,6 +218,20 @@ expect = "pass"
 timeout = "2m"
 description = "the M3.1 validator's hermetic self-test: a complete synthetic fixture passes, then 21 mutations are refused, including deletion of each required criterion, deletion of every criterion, and replacement with an unknown criterion id"
 
+[suite.m32-evidence]
+cmd = ["node", "tools/gortyn-m32/validate-m32-evidence.mjs"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the committed M3.2 record re-derives byte-equal from its odin transcripts: the G1 rig's g1.json (clone/push hash == the bare head, the five ssh -G keywords, the 403 refusal, the held-connection revocation with the upstream untouched, the agent/network rows), the G3 samples (p95 recomputed nearest-rank, the bracket predicate), the nextest transcript (both legs PASS, no skip:, no FAIL), the sidecar (HEAD == the pin, tree clean), the S7 pins; a red means the committed prose no longer says what the files say"
+
+[suite.m32-selftest]
+cmd = ["node", "tools/gortyn-m32/validate-m32-evidence.mjs", "--self-test"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the M3.2 validator's hermetic self-test: a complete synthetic transcript set assembles and validates, then 55 mutations are refused, covering required criteria, G1 outcomes and declarations, identity count, audit/mirror agreement, G3 samples, nextest skips/failures, provenance, and S7 witnesses bound to each commit body (including the manual image observations)"
+
 [suite.m24-selftests]
 cmd = ["sh", "-c", "set -e; for s in harvest-audit-rows fleet-sidecar g1-client-matrix g5-real-pair g6-real-pair assemble-m24-record validate-m24-evidence; do node tools/gortyn-m24/$s.mjs --self-test; done; bash tools/gortyn-m24/loopback-sshd-linux.sh --self-test; bash tools/gortyn-m24/loopback-sshd-macos.sh --self-test"]
 parser = "generic"
@@ -250,8 +264,8 @@ description = "workspace tests followed by a package mutation sweep"
 # m24-evidence joined at PR-4b, in the same change that landed the record it
 # checks (it was held out while the record did not exist, so a known red
 # could not hide a genuine m23 regression); m31-evidence joined the same way
-# at the gortyn/3.1 G2 record.
-suites = ["m23-evidence", "m24-evidence", "m31-evidence"]
+# at the gortyn/3.1 G2 record, and m32-evidence at the gortyn/3.2 S8 record.
+suites = ["m23-evidence", "m24-evidence", "m31-evidence", "m32-evidence"]
 description = "every committed gortyn evidence record still agrees with its own transcripts; no Rust build, so it runs in seconds"
 
 [gate.integrity-ssh-agent-broker]

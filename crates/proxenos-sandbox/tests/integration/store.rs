@@ -162,6 +162,7 @@ fn make_spec() -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "fixture-sandbox".into(),
+        recipe_content_hash: String::new(),
         name_hint: "task-fixture-agent-0".into(),
     }
 }
@@ -173,6 +174,7 @@ fn make_record(
     spec: &SandboxSpec,
 ) -> SandboxRecord {
     let sandbox = Sandbox {
+        recipe_content_hash: spec.recipe_content_hash.clone(),
         id: SandboxId(Uuid::new_v4()),
         kind: SandboxKind::NativeLinux,
         name: "task-abc-agent-0".into(),
@@ -354,6 +356,53 @@ async fn sandbox_round_trip() {
     // A non-DnsAllowList spec persists NULL network-policy columns.
     assert_eq!(got.network_policy_capability_id, None);
     assert_eq!(got.network_policy_blob, None);
+}
+
+/// gortyn/3.2 (PRD decision 9): `Sandbox.recipe_content_hash` is a
+/// read-time projection of the spec BLOB's field 11 — a launched
+/// sandbox reads its hash back, a raw/legacy one reads empty — with no
+/// column of its own.
+#[tokio::test]
+async fn recipe_hash_is_projected_from_the_spec_payload() {
+    let (_tmp, store) = open_store().await;
+    let pool = store.pool().clone();
+    let (owner, session) = seed_identity(&pool).await;
+    let cap = seed_capability(&pool, owner, session).await;
+    let sstore = SandboxStore::new(pool.clone());
+
+    let mut launched = make_spec();
+    launched.recipe_content_hash = "a".repeat(64);
+    let raw = make_spec();
+    assert!(
+        raw.recipe_content_hash.is_empty(),
+        "fixture: a raw spec carries no hash"
+    );
+    let launched_record = make_record(owner, session, cap, &launched);
+    let raw_record = make_record(owner, session, cap, &raw);
+    sstore.insert_sandbox(&launched_record).await.unwrap();
+    sstore.insert_sandbox(&raw_record).await.unwrap();
+
+    let got = sstore
+        .get_sandbox(launched_record.sandbox.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.sandbox.recipe_content_hash, "a".repeat(64));
+    let got = sstore
+        .get_sandbox(raw_record.sandbox.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(got.sandbox.recipe_content_hash.is_empty());
+    let listed = sstore.list_sandboxes(owner, false).await.unwrap();
+    let hashes: std::collections::BTreeSet<String> = listed
+        .iter()
+        .map(|r| r.sandbox.recipe_content_hash.clone())
+        .collect();
+    assert_eq!(
+        hashes,
+        ["".to_string(), "a".repeat(64)].into_iter().collect()
+    );
 }
 
 #[tokio::test]

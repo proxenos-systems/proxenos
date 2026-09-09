@@ -423,3 +423,204 @@ The cluster ids, severities and dispositions in this document were re-derived
 from the adjudication record rather than taken from any single agent's
 summary; the commit mapping and the run ids were re-read from the commits
 themselves.
+
+## gortyn/3.2 daemon door — the Codex review round (2026-09-08)
+
+The independent review of the whole door, the network path and the S8
+evidence (PR #308, `gortyn/3.2-daemon-door` at `2518747` on `main =
+6a9bcfc`; the brief at the worktree's `.claude/codex-brief-308.md`,
+correctness-framed, run interactively in the Codex TUI with the brief as
+its first message) produced eight signed commits `7c0d1cd..70fac7d`, a
+report and a questions file (local, gitignored). Severity as the reviewer
+classed it: one High — applicable host-key revocations dropped by the
+derived known_hosts; four Medium — an established upstream agent stream
+silently reopened after a broken reply, a transient accept fault ending a
+sandbox's agent door, read-only state-directory binds un-warned, the
+evidence validator's false greens; three Low — the CONNECT reply grammar
+and head bound, the refused-port label and the admission order's pin,
+issuance wording. No Critical, no arbitrary-signing bypass. Four design
+questions were asked and answered in the session and recorded verbatim:
+Q1 extend the N12 WARN to read-only state-directory binds, with the
+normative-doc correction (ratified at the confirmation pass — a read-only
+mount does not prevent `connect(2)`: the kernel's read-only check exempts
+socket inodes, and the branch's own G1 rig connects to `agent.sock`
+through the read-only control-directory bind); Q2 `recipe_launch` is the
+only AUTOMATIC issuer of tag 28 and explicit `IssueCapability` stays;
+Q3 fail closed on an opaque hashed revocation; Q4, the counted audit
+flag, left for the maintainer.
+
+The confirmation pass (S9b, the same day) re-read every production diff,
+re-observed every cited discriminate run from the local panoptest store
+(each MET with the stated red count; the killed-test names match the
+claims), re-ran the validator on the historical record and its
+55-mutation self-test, and checked the hard boundaries: `results/`, the
+transcripts, the protos, the manifests, the reason sets and the tag map
+byte-unchanged; CLAUDE.md 39,645 bytes. Four claims the fixes rest on were
+checked independently: OpenSSH 10.3 keeps a trailing dot in the lookup
+hostname (`ssh -G example.com.` prints `hostname example.com.`, with and
+without a ProxyCommand) while the policy strips one; a read-only bind
+permits socket `connect(2)` (above); the proxy answers `HTTP/1.1 200
+Connection established`, which the strict parser accepts;
+`network-policy.md`'s refusal macro is `22 → ssh, 443 → https, else
+tcp`. The full local gate and odin's `remote-gate fast` passed on the
+reviewed tree. The three Opus lenses hold on the final tree: one
+production `AgentScope` constructor (`native_linux.rs`, listener-side);
+the presence check after `driver.next` and before any effect, per frame,
+posture-blind; `capability_denied` at two literal sites, one per payload,
+and no wildcard arm in either `Step` match.
+
+| Commit | Correction | Observed discrimination |
+|---|---|---|
+| `aef66ce` | The derived known_hosts judges negations per lookup token (a `!host` on :22 no longer drops the `[host]:2222` revocation), keeps intersecting wildcard revocations, includes the terminal-dot alias OpenSSH looks up, and fails closed on an opaque hashed revocation (Q3: wildcard provisioning suppressed, exact destinations rendered as exact tokens); a bounded language-intersection matcher replaces textual family equality | 5/5 red on the original: `20260908-192626Z-30716-000000`; the negative-language check + all-trust discard removed `20260908-192801Z-31210-000000` (2/2); the concrete shortcut's charge removed `20260908-193045Z-31761-000000` |
+| `70fac7d` | A broken exchange on an ESTABLISHED upstream stream is terminal for the client: the judged refusal is recorded, FAILURE sent, then the connection closes `framing` or `io` before a pipelined request can reopen upstream; an initial configuration/dial failure still recovers | `20260908-185323Z-14972-000000` (the pre-fix daemon served a reconnect); `20260908-185648Z-15776-000000`; Io/Unavailable terminality inverted `20260908-191314Z-21366-000000` (2/2) |
+| `162b035` | The agent accept loop rides the IPC descriptor reserve, classification and backoff (`proxenos_ipc::UnixAcceptSupport`, the loop moved to the Unix-testable `agent.rs`); the S9 refusal test now captures the WARN-then-DEBUG events and the sandbox ids | real `RLIMIT_NOFILE` exhaustion red on the original loop: `20260908-194253Z-40864-000000`; the pause and the log branch deleted `20260908-194355Z-41346-000000` (2/2) |
+| `52f1390` | The M3.2 validator checks the brokered SSH-only recipe and the clone port, exactly one listed identity with the fingerprint in its key field, audit/mirror agreement, host/pin provenance, and each S7 witness inside its own commit body (22 → 55 self-test mutations) | the new self-test on the original implementation exits 1 (`missing mirror was not refused`), 33 added corruptions had survived it; corrected `20260908-200434Z-57560-000000`; the unchanged historical record `20260908-200434Z-57556-000000` |
+| `fdf6bfb` | State-directory binds WARN in either mode, brokered or not (Q1); the WARN event itself pinned, not only the count; CLAUDE.md, invariants.md, sandboxing.md and the PRD corrected | 3/3 red on the writable-only helper: `20260908-191843Z-25686-000000`; the WARN call alone deleted `20260908-191939Z-26020-000000` |
+| `0a83bc3` | The ProxyCommand's CONNECT reply requires `HTTP/1.0`/`HTTP/1.1` and a three-digit status; the 8192-byte head bound includes the terminator and is independent of read boundaries (a portable module with a scripted-read rig) | 2/2 red on the exact original parser: `20260908-195129Z-47109-000000` |
+| `2bc4aad` | A refused target is labelled by the settled macro — a refused :80 is `tcp`, not `http`; the admission table pins the canonical order beyond Https-first | 2/2 red: `20260908-195724Z-51967-000000` (the label; the Ssh/Http swap all 39 policy tests had survived) |
+| `7c0d1cd` | Automatic vs explicit tag-28 issuance (Q2) in the PRD and `sandboxing.md`; `harness-recipes.md`'s "re-checked at every socket accept" → per request | prose; the pinning integration test passed, nextest `9ee1b295-aba1-42e1-ae8d-a532757a6cf2` |
+
+The re-review commits, `(gortyn/3.2 re-review)`:
+
+| Commit | Correction | Observed discrimination |
+|---|---|---|
+| `60c45ec` | `MAX_PATTERN_MATCH_WORK` 1M → 64M, measured on the tree: 12–18 ns per unit; at 1M an honest `host,ip` store against a two-port wildcard destination emptied the WHOLE derivation at ~500 lines (one-port ~1,000); 64M holds a pathological store near 1 s at one create (+6 MB) and clears ~25,000 two-port lines | the 20,000-line fleet-store pin red at 1M: `20260908-210529Z-75837-000000`; the backtracking-charge test, resized for 64M, red without the charge: `20260908-210625Z-76299-000000` |
+| `359ab6e` | The control and inference accept loops on `UnixAcceptSupport` too (the review's static finding, left for the maintainer); invariants.md + CLAUDE.md name the three per-sandbox listeners | odin, uncaptured under the fleet lock: 3 exhaustion tests run / 3 passed, no skip; both loops spliced to a raw `accept` → 2/2 red ("descriptor exhaustion must not end the control listener", "transient accept failure must not close the channel"); restored, green |
+| `6ff0ac3` | `future/0111` the counted audit flag follows a newer grant set (Q4 — recorded, an additive fix in its own patch PR); `future/0112` noncanonical admitted host names (pre-existing v1.0/phase-3 matcher behaviour the derivation preserves on purpose) | — |
+| `e742d89` | **The follow-up's High.** The derived known_hosts models OpenSSH's bare-name fallback: for a non-default port the bare spellings are lookup tokens beside `[host]:port` (the `HOST_NEW` retry in `sshconnect.c`), and an exact host inherits the ports of every wildcard destination that matches it (a hashed line can only match an exact token); `parse_hosts_field` refuses a subpattern of 1023+ bytes (`match_pattern_list` makes the whole field a non-match, so trimming revived the line); the module doc states the accepted verbatim-line disclosure; three bracket-only table rows flipped | the bare-fallback tokens spliced out → the new pin + the real-client oracle red `20260908-223017Z-91955-000000` (2/2); the wildcard-port inheritance spliced out → `20260908-223044Z-92408-000000` (2/2); the length check spliced out → `20260908-223112Z-92865-000000`; the oracle (`ssh -p 2222` against `sshd -i` over the ProxyCommand's stdio, the source store as the oracle) reaches REVOKED on both stores for both cases and "Permission denied" for the control, on macOS and on odin |
+| `fde8d79` | The control-listener exhaustion test starts with a vacant reserve and observes the backoff (the follow-up's test-overclaim finding) | odin: both loops on a raw accept → red at "EMFILE on the first accept must not end the control listener"; the ipc `Backoff` arm returning `Err` → red at the same assertion; restored green; 5/5 targeted tests run uncaptured, the oracle among them |
+| `0cd61c8` | `future/0113` a wildcard-heavy store exhausts the matching budget (100–500 wildcard lines per declared port, measured); `future/0114` an egress/ssh-admission audit row lost to a cancelled caller after a durable spend; `future/0111` gains the patch PR's requirements | — |
+| `ad9a4f4` | The fourth look's notes: the withholding WARN attributes the condition to the whole policy (it fired for a port-22-only family beside another family's non-default port); a per-ELEMENT membership row (`[helper.corp.example]:2222,*.corp.example B` beside the conflicting pin keeps only the bracketed alias); `future/0113` notes the inactive-declaration and predicate-width refinements | the row red under `glob_positives.contains(i)` → `!glob_positives.is_empty()`: `20260909-000536Z-27872-000000` |
+| `b9d46bb` | **The third follow-up's High.** Under the fallback hazard (any hashed line + a wildcard on a non-default port, judged over the WHOLE policy) a wildcard positive crosses as trust only by its own reach — bracket-anchored (`[…]:port`, never a bare name) — whichever target admitted it; exact neighbours are projected to exact tokens; revocations cross; the WARN texts corrected (the condition is store-global) | `bracket_anchored` forced true → the reach pin (D, D′, E, E′, F×3) + the oracle red `20260908-233843Z-16577-000000` (2/2); the oracle's D and E: source CHANGED, derived UNKNOWN; the bracketed family beside the conflicting pin verifies on both |
+| `119156d` | **The second follow-up's High.** Bare-spelling wildcard trust on a non-default port is withheld beside any hashed line (an unresolvable hashed pin may be the conflicting entry that blocks the bare-name fallback in the source); the oracle's four-way classifier, the changed-pin case and a hashed positive control; the `ssh-keygen -F` boundary cross-check probes readability first (the hlin-1 runner) | the withholding spliced out → the unit pin + the oracle red `20260908-230340Z-4638-000000` (2/2: the derived store verified where the source said CHANGED); restored, 103/103 on macOS; on odin the oracle and the boundary test run uncaptured |
+
+Checked and holds: one consequence of the derivation rewrite is
+deliberate and noted — a wildcard source line whose language intersects
+a declared family now crosses verbatim (`*.eu.corp.example KEY` for a
+`*.corp.example` destination; S7 copied only `*` and the exact family
+form), which adds no trust beyond the operator's own store for any host
+the policy admits. An I/O failure on an established upstream stream is
+audited as the existing `upstream_unavailable` refusal (no reason
+appended) and closes `io`. Each brokered sandbox now holds three spare
+descriptors, one per listener. `panoptest check evidence` is met on all
+four records. M3.2 was re-collected on odin at the final code commit
+`359ab6e` (run `M3.2-2026-09-08-359ab6e`, nextest `4b7a44aa-be4f-49bb-82ce-5b0330b07deb`: G1 all five criteria pass on the container tier, G3 brokered p95 1062 µs / direct 457 µs / delta 605 µs at N = 30, posture off — a PROPOSAL still; evidence gate `20260908-212307Z-79631-000000`), superseding the S8 record collected before
+the review's runtime changes; the S8 transcripts remain in history.
+
+**The follow-up (the same day, read-only).** Before the merge the six
+design choices above were put back to the reviewer as correctness
+questions. Its assessment (`.claude/codex-followup-308.md`, local) opened
+with BLOCK MERGE: the derivation modelled only the bracketed lookup of a
+non-default port, but OpenSSH retries the BARE host on `HOST_NEW`, so a
+bare-name revocation for `api.corp.example:2222` was dropped while
+`*.example K` crossed through a port-22 neighbour, and a hashed
+`@revoked [api.corp.example]:2222 K` was dropped for an exact
+`api.corp.example:22` destination that a `*.corp.example:2222` wildcard
+also reaches while the bare trust crossed — both reproduced with an
+unmodified OpenSSH 10.3 client against an inetd-mode sshd (source store:
+REVOKED HOST KEY; derived store: known and matches). Fixed by `e742d89`
+(the table above), pinned by a real-client oracle that now lives in the
+crate and runs on macOS and Linux. Its other answers: the key-scoped
+narrowing of the hashed-revocation suppression is UNSOUND (a
+`@cert-authority` wildcard line plus a hashed revocation of the leaf, or
+the CA, defeats a blob comparison — OpenSSH checks revocation against the
+presented key AND a certificate's signing key, and forbids the
+certificate-to-plain fallback after `HOST_REVOKED`), so the store-global
+rule stays; verbatim wildcard lines are a metadata disclosure under the
+stated posture (the module doc now says so; an overlong alias that
+OpenSSH ignores could be revived by trimming — fixed in the same
+commit); the 64M budget's "fleet-sized" claim held for concrete stores
+only — a wildcard-CA store empties between 100 and 500 lines per port
+(`future/0113`, the constant's doc corrected); the old return-on-error in
+the control and inference loops was not load-bearing and the Firecracker
+descriptor arithmetic needs no fixed charge (the reserves are proxd's
+non-share workload), but the control test could pass without observing
+the backoff (`fde8d79`); `upstream_unavailable` for an established-stream
+I/O fault is defensible; `future/0111`'s remedy is right with the
+snapshot, winner-selection and cancellation requirements now recorded
+there, and a separate inherited gap — the egress and ssh-admission audit
+row appended after the outer await, lost if the caller is cancelled after
+a durable spend — is `future/0114`. M3.2 was re-collected again at
+`fde8d79` (run `M3.2-2026-09-08-fde8d79`, nextest `b0a1477f-9354-4f6c-9480-e4413b606339`: G1 all five criteria pass, G3 brokered p95 766 µs / direct 304 µs / delta 461 µs at N = 30, posture off; evidence gate `20260908-224600Z-95408-000000`).
+
+**The second follow-up (the same day, read-only, over `6106169`).** The
+fix was put back to the reviewer; it BLOCKED again with a new shape: two
+ORDINARY lines, `*.corp.example B` and a hashed pin `HASH([api.corp.example]:2222) A`
+(A ≠ B), under a glob-only policy on 2222. In the source the bracketed
+lookup finds the conflicting pin — `HOST_CHANGED`, refused, no fallback;
+the derivation cannot resolve the hash for a wildcard member, drops it,
+the bracketed lookup is `HOST_NEW`, the bare-name fallback finds B and
+accepts. A subset of the source's lines is therefore NOT monotone under
+OpenSSH's algorithm: a non-matching pin is a condition that BLOCKS a
+lookup path, not merely a missed opportunity to trust. `119156d`
+withholds bare-spelling wildcard trust on a non-default port whenever ANY
+hashed line exists (revocations and bracketed trust still cross; a new
+gap `GlobFallbackTrustWithheld` WARNs at create), states the actual
+property in the module doc — for every reachable `(host, port)` and
+presented key, a verdict the source refuses the derived refuses too — and
+hardens the real-client oracle as the reviewer asked: four verdicts
+(revoked, changed, unknown, verified) each requiring its banner AND the
+matching stage, plus the two-key changed-pin case (source CHANGED,
+derived UNKNOWN — fail-closed) and a positive control beside a hashed
+line (bracketed family trust verifies on both stores). The reviewer also
+confirmed `fde8d79` closes the control-test survivor, the token model's
+port union, and the three deferrals' dispositions. M3.2 was re-collected a
+third time at `119156d` (run `M3.2-2026-09-08-119156d`, nextest `ff6c0e03-c301-4628-9a94-418acd433dab`: G1 all five criteria pass, G3 brokered p95 913 µs / direct 306 µs / delta 607 µs at N = 30, posture off; evidence gate `20260908-231651Z-7666-000000`).
+
+**The third follow-up (the same day, read-only, over `916d0d4`).** The
+per-target withholding was BLOCKED again with three shapes that share one
+root: an emitted pattern's reach is not confined to the target that
+admitted it. D — an exact neighbour (`helper.corp.example:22`) retained
+`*.corp.example B` verbatim, which then served the family member's
+bare-name fallback; E — `*,![api.corp.example]:2222 B` was admitted
+through the bracketed target (the negative excludes the API on that path)
+yet its `*` matched the API's bare fallback; F — the dedup key ignored the
+flag, so `*.corp.example:[22]` declared before `:[2222]` retained the bare
+trust and the reverse order did not. `b9d46bb` decides by the pattern
+itself: under the hazard (any hashed line anywhere + a wildcard on a
+non-default port, aggregated over the policy) a wildcard positive crosses
+as trust only if bracket-anchored (`[…]:port` — `[`, `]`, `:` and digits
+are literal, so its language holds no bare name and it can never serve a
+fallback lookup), exact destinations' matches are projected to exact
+tokens, revocations cross; the oracle gains D, E and the bracketed family
+beside the conflicting pin (verified on both stores). The reviewer also
+confirmed the four-way classifier and found no excessive-refusal
+regression in the bracketed paths; its P3 on the WARN wording (the
+condition is store-global, "unhash the family" is not a remedy) is
+folded in. M3.2 was re-collected a fourth time at `b9d46bb`
+(run `M3.2-2026-09-08-b9d46bb`, nextest `03c2653a-6c7f-4bb6-bf30-82980fcbda7e`: G1 all five criteria pass, G3 brokered p95 731 µs / direct 345 µs / delta 387 µs at N = 30, posture off; evidence gate `20260908-234516Z-18455-000000`).
+
+**The fourth look (the same day, read-only, over `b9d46bb`): CLEAR.** The
+reviewer found no remaining source-refused → derived-verified case on
+the reviewed lookup paths: the reach predicate is sufficient and
+deliberately not maximal (a bounded enumeration of 2,396,745 patterns of
+length ≤ 7 found none accepted that matches a parsed bare or dotted
+name; `*]:2222` and `[*]:222?` are withheld although safe — conservative);
+its own unchanged-code live matrix ran 268 store/policy comparisons over
+180 distinct real-client handshakes, including valid and invalid-principal
+host certificates, with zero source-refused → derived-verified outcomes;
+exact destinations lose nothing to another family's hazard (projection);
+the whole-policy spill (a port-22-only family withheld because another
+family is declared on a non-default port, and a disabled-HTTP wildcard
+counting as a declaration) is an accepted availability cost with the
+exact-host remedy, recorded in `future/0113`. Its two nonblocking notes
+landed as `ad9a4f4`: the WARN's attribution, and a per-element
+membership row.
+
+Limits: the confirmation pass re-observed the reds from the stored runs
+(the budget, listener and known_hosts corrections also by fresh splices,
+locally and on odin) and did not re-run the fuzz lane or a mutation
+sweep. The known_hosts property is argued from OpenSSH's `check_host_key`
+and pinned by the real-client oracle's eight cases (the reviewer's
+268-comparison live matrix is scratch corroboration, not committed
+evidence); no exhaustive
+enumeration of store × policy shapes was attempted, and certificate
+(`@cert-authority`) sessions were not run — a CA line is held to the same
+reach rule as plain trust. The read-only bind claim rests on the kernel's permission rule and
+the branch's own rig, not on a dedicated bind-and-connect demonstration.
+The follow-up's certificate counter-cases are primary-source analysis,
+not observed certificate sessions. Q4 stays open by decision
+(`future/0111`, with `0114` beside it). The `derived` seat name and the
+hlin-1 runner fix are inherited (3.4; homelab-iac); the
+noncanonical-name tightening is a coordinated v1.0/phase-3 parser +
+matcher change; the wildcard-store capacity is `future/0113`.

@@ -210,12 +210,18 @@ async fn spawn_echo_server() -> u16 {
 }
 
 fn one_dest_policy(port: u16) -> NetworkPolicy {
+    policy_for(&[port], &[Protocol::Https])
+}
+
+/// A one-destination policy over `localhost` declaring `ports` (empty =
+/// the scheme default) under `protocols`.
+fn policy_for(ports: &[u16], protocols: &[Protocol]) -> NetworkPolicy {
     NetworkPolicy::new(
         vec![
             AllowedDestination::new(
                 DnsHostPattern::parse("localhost").unwrap(),
-                vec![port],
-                vec![Protocol::Https],
+                ports.to_vec(),
+                protocols.to_vec(),
             )
             .unwrap(),
         ],
@@ -317,9 +323,18 @@ async fn wait_for_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> Vec<AuditEntry>
 /// the UDS listener. Returns the sandbox id and the accept-loop handle (drop
 /// it to stop accepting).
 async fn arm_one_sandbox(h: &Harness, echo_port: u16) -> (SandboxId, tokio::task::JoinHandle<()>) {
+    let (sandbox_id, _user, accept) = arm_sandbox_with_policy(h, one_dest_policy(echo_port)).await;
+    (sandbox_id, accept)
+}
+
+/// [`arm_one_sandbox`] over an arbitrary registered policy; also returns
+/// the owning user so the `network_connections` mirror can be read back.
+async fn arm_sandbox_with_policy(
+    h: &Harness,
+    policy: NetworkPolicy,
+) -> (SandboxId, UserId, tokio::task::JoinHandle<()>) {
     let sandbox_id = SandboxId(Uuid::new_v4());
     let (user, session) = seed_user_session(&h.store).await;
-    let policy = one_dest_policy(echo_port);
     let cap = h
         .engine
         .issue(
@@ -340,7 +355,7 @@ async fn arm_one_sandbox(h: &Harness, echo_port: u16) -> (SandboxId, tokio::task
         .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
         .await;
     let accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
-    (sandbox_id, accept)
+    (sandbox_id, user, accept)
 }
 
 /// Wait (generously, on the TEST's own clock — never the proxy's) for the
@@ -485,6 +500,131 @@ async fn denied_when_destination_not_in_policy() {
             .await
             .is_empty()
     );
+}
+
+// -----------------------------------------------------------------------------
+// ADR 0037 (gortyn/3.2): the proxy admits under the first DECLARED protocol
+// that admits (host, port), in port-affine order, and labels every row of
+// the connection with it. The proxy never classifies the stream.
+// -----------------------------------------------------------------------------
+
+/// A destination declared `Ssh` over an explicit port is admitted, tunnels
+/// bytes, and every record of the connection — the attempt payload and the
+/// `network_connections` mirror row — carries `ssh`, not `https`. Pre-ADR
+/// 0037 the proxy pinned `Protocol::Https`, so this CONNECT was refused
+/// `destination_not_in_policy`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ssh_destination_is_admitted_and_audited_as_ssh() {
+    let h = build_harness().await;
+    let echo_port = spawn_echo_server().await;
+    let (sandbox_id, user, _accept) =
+        arm_sandbox_with_policy(&h, policy_for(&[echo_port], &[Protocol::Ssh])).await;
+
+    let (mut client, status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
+    assert!(
+        status.contains("200"),
+        "expected 200 Connection established for a declared Ssh destination, got: {status:?}"
+    );
+    let payload = b"SSH-2.0-not-really-ssh\r\n";
+    client.write_all(payload).await.unwrap();
+    client.shutdown().await.unwrap();
+    let mut echoed = Vec::new();
+    client.read_to_end(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, payload, "echo round-trip mismatch");
+
+    let attempted = wait_for_kind(&h.audit, "network.connection_attempted").await;
+    let attempt =
+        audit_proto::NetworkConnectionAttemptedPayload::decode(attempted[0].payload.as_slice())
+            .unwrap();
+    assert_eq!(attempt.sandbox_id, sandbox_id.0.to_string());
+    assert_eq!(attempt.destination_port, u32::from(echo_port));
+    assert_eq!(attempt.protocol, "ssh", "the label is the declaration");
+    wait_for_kind(&h.audit, "network.connection_allowed").await;
+    assert!(
+        entries_of_kind(&h.audit, "network.connection_denied")
+            .await
+            .is_empty()
+    );
+
+    let rows = wait_for_settled_network_rows(&h.sandbox_store, user, 1).await;
+    let row = rows
+        .iter()
+        .find(|r| r.decision == "allowed")
+        .expect("an allowed row");
+    assert_eq!(row.protocol, "ssh", "the mirror row carries the same label");
+    assert_eq!(row.destination_port, echo_port);
+}
+
+/// A bare `Https` destination has effective ports `{443}`: a CONNECT to
+/// `:22` is refused `destination_not_in_policy` before any upstream dial
+/// (so nothing need listen on 22), and the refused rows are labeled by the
+/// refusal macro — `ssh` for 22, `https` for 443, `tcp` otherwise. The
+/// Http scheme default used by admission does not label a refused :80.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bare_https_refuses_port_22_and_labels_refusals_by_the_scheme_default() {
+    let h = build_harness().await;
+    let (sandbox_id, user, _accept) =
+        arm_sandbox_with_policy(&h, policy_for(&[], &[Protocol::Https])).await;
+
+    for (host, port) in [
+        ("localhost", 22u16),
+        ("localhost", 80),
+        ("not-allowed.example", 443),
+        ("localhost", 9418),
+    ] {
+        let (_client, status) = connect_and_request(&h.socket_path, host, port).await;
+        assert!(
+            status.contains("403"),
+            "expected 403 Forbidden on :{port} under a bare Https destination, got: {status:?}"
+        );
+    }
+
+    let denied = wait_for_kind(&h.audit, "network.connection_denied").await;
+    for entry in &denied {
+        let payload =
+            audit_proto::NetworkConnectionDeniedPayload::decode(entry.payload.as_slice()).unwrap();
+        assert_eq!(payload.denial_reason, "destination_not_in_policy");
+    }
+    assert!(
+        entries_of_kind(&h.audit, "network.connection_allowed")
+            .await
+            .is_empty()
+    );
+
+    let rows = wait_for_settled_network_rows(&h.sandbox_store, user, 4).await;
+    let label_for = |port: u16| {
+        rows.iter()
+            .find(|r| r.destination_port == port)
+            .unwrap_or_else(|| panic!("a mirror row for :{port}"))
+            .protocol
+            .clone()
+    };
+    assert_eq!(label_for(22), "ssh", "the refusal macro labels :22");
+    assert_eq!(label_for(80), "tcp", "a refused :80 is generic TCP");
+    assert_eq!(label_for(443), "https", "the refusal macro labels :443");
+    assert_eq!(
+        label_for(9418),
+        "tcp",
+        "no scheme default ⇒ the generic label"
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r.sandbox_id == sandbox_id && r.decision == "denied")
+    );
+
+    let attempted = entries_of_kind(&h.audit, "network.connection_attempted").await;
+    let attempt_labels: Vec<(u32, String)> = attempted
+        .iter()
+        .map(|e| {
+            let p = audit_proto::NetworkConnectionAttemptedPayload::decode(e.payload.as_slice())
+                .unwrap();
+            (p.destination_port, p.protocol)
+        })
+        .collect();
+    assert!(attempt_labels.contains(&(22, "ssh".to_string())));
+    assert!(attempt_labels.contains(&(80, "tcp".to_string())));
+    assert!(attempt_labels.contains(&(443, "https".to_string())));
+    assert!(attempt_labels.contains(&(9418, "tcp".to_string())));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -75,6 +75,7 @@ The table between the markers is generated from the ADR files by
 | [0034](./0034-runtime-human-approval.md) | Runtime human approval as an authority source | Draft |
 | [0035](./0035-organization-root-of-trust.md) | Organization root of trust as a ceiling authority | Draft |
 | [0036](./0036-org-entitlement-and-seat-licensing.md) | Org entitlement and seat licensing: billing an organization without learning who its seats are | Draft |
+| [0037](./0037-ssh-egress-rides-connect.md) | SSH egress rides the CONNECT path; the protocol label is a declaration | Accepted |
 <!-- tracker:index:end -->
 
 ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.

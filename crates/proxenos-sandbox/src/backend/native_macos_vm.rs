@@ -767,6 +767,12 @@ impl NativeMacOsVmBackend {
                 // same way control + egress ride vsock rather than
                 // bind-mounted sockets.
                 Mount::InferenceSocket => {}
+                Mount::AgentSocket { .. } => {
+                    return Err(SandboxError::FeatureUnsupported(
+                        "SSH-agent brokering on VM backends is not available until gortyn/3.3"
+                            .into(),
+                    ));
+                }
             }
         }
 
@@ -1019,6 +1025,7 @@ impl NativeMacOsVmBackend {
 
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             id: sandbox_id,
             kind: SandboxKind::NativeMacOsVm,
             name: format!("{}-{}", spec.name_hint, &sandbox_id.to_string()[..8]),
@@ -1137,6 +1144,7 @@ impl NativeMacOsVmBackend {
         // Mount records are backend truth (byzantion/9.1): AVF realizes
         // Bind as a virtio-fs share.
         let payload = SandboxCreatedPayload {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeMacOsVm).to_string(),
             owner_user: owner.to_string(),
@@ -1669,6 +1677,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "test".into(),
+            recipe_content_hash: String::new(),
             name_hint: "vm-config-test".into(),
         };
         let cmdline = "proxenos.sandbox_id=00000000-0000-0000-0000-000000000000 proxenos.nonce=00 console=hvc0 root=/dev/vda ro init=/sbin/proxenos-agent-entrypoint";

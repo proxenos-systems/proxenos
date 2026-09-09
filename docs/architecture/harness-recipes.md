@@ -25,7 +25,8 @@ harness-specific bits:
 | `name`, `recipe_version`, `enabled` | Identity + the operator kill-switch (`UNIQUE(name)` among enabled). |
 | `kind_requested`, `limits` | The sandbox shape (`SandboxKindRequest`, `ResourceLimits`) — passed through to create. |
 | `mount_spec` | Mount *structure* only: `(MountRole, guest_path, read_write)` triples. Roles (`Workspace`, `Harness`) are bound to host paths at **launch time** — the recipe never stores host paths. |
-| `network_policy` | A full `NetworkPolicy` (the phase-3 type). The single source for both launches and tag-60. |
+| `network_policy` | A full `NetworkPolicy` (the phase-3 type). The single source for both launches and tag-60. A destination may declare `Ssh` (ADR 0037): the dogfood recipe adds `{github.com, Ssh}` beside its `Https` entries; the seeds stay three `Https`/443 destinations, pinned by `harness_egress_policy_is_a_closed_setup_only_allowlist`. |
+| `agent_brokering` (gortyn/3.2) | Explicit opt-in to the sandbox SSH-agent socket (recipe proto tag 25; old descriptors decode `false`). Existing recipes never opt in automatically. |
 | `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
 | `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
 | `endpoint_config` | `(base_url, api_flavor, model_override)` — resolved into injected env per flavor (`ANTHROPIC_*` / `OPENAI_*`). |
@@ -69,6 +70,12 @@ is a pure function from a recipe + launch params + a caller-computed
   it as the control-dir bind (the per-sandbox `daemon.sock` + the hard-linked
   `egress.sock` both ride it), AVF ignores it (control is vsock). 4.7 fix #6 —
   without it every recipe-launched youki guest died at `--daemon` connect.
+  Iff the recipe declares `agent_brokering`, resolution also appends
+  `Mount::AgentSocket { capability_id }` (gortyn/3.2) — the one channel a
+  recipe DOES declare: the presence is recipe content, the path
+  (`/run/proxenos/agent.sock`, `SSH_AUTH_SOCK`) is platform plumbing. The
+  resolver emits an empty id; `recipe_launch` installs the pre-issued presence
+  capability before create.
 - **Env** is the injected endpoint set (per `api_flavor`; the keyless local
   placeholder for the key var) followed by non-colliding `extra_env`.
 - **The credential slot** (v1.0/5.4): the flavor's API-key var is the
@@ -157,12 +164,19 @@ does not mint them. So `recipe_launch`
    `EnvValue::Credential` spec entry fills the credential slot. Zero new
    injection code; failures (credential missing/revoked/not owned) abort
    BEFORE create with an error naming the enroll step.
-4. After create: `SandboxExec` scoped to the created sandbox's NAME, used for
+4. **`AgentBrokering`** (gortyn/3.2) iff the recipe declares
+   `agent_brokering`: a presence-only `UnitGrant` (tag 28), minted, checked,
+   and installed into the `AgentSocket` directive before create; never
+   template-seeded; re-checked at every agent request, including requests on
+   an existing connection, before any upstream contact or signing verdict.
+   Revocation refuses that next request and closes its client connection.
+5. After create: `SandboxExec` scoped to the created sandbox's NAME, used for
    the setup command and returned for the interactive entrypoint exec.
 
 This is the ADR-0007 scoped-minting pattern (the credential broker and the
 per-sandbox `SandboxExec` precedents): a surface gate (`RecipeManage`)
-authorizes issuance of exactly the recipe's declared grants, no more — not an
+authorizes issuance of exactly the recipe's declared grants, no more — the
+agent presence grant included, declared and never ambient — not an
 unbounded capability factory. The v2 refinement for non-owner launchers
 (`attenuate`-from-held-parent) is recorded in the PRD, deliberately not built.
 
@@ -773,7 +787,11 @@ Three `recipe.*` kinds (registered audit total: **40** since v1.0/5.2 added
 
 - `recipe.registered` / `recipe.removed` — operator-driven registry changes.
 - `recipe.launched` — links recipe id → name → sandbox id → the THREE issued
-  capability ids. Emitted only on full provision (see failure semantics).
+  capability ids and, since gortyn/3.2, the launch recipe's
+  `recipe_content_hash` (field 8; the agent presence capability id is not in
+  this row — it rides the spec's `AgentSocket` directive and `agent.request`'s
+  `presence_capability`). Emitted only on full provision (see failure
+  semantics).
 
 All three are append-only (parity with `sandbox.*` / `network.*` /
 `backend.*` / `pool.*`).

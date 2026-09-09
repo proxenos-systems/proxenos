@@ -159,3 +159,25 @@ proptest! {
         );
     }
 }
+
+proptest! {
+    #![proptest_config(cfg())]
+    #[test]
+    fn request_scalar_validation_matches_the_grant_field_contract(
+        scalar in prop_oneof![any::<char>(), (0u8..=31).prop_map(char::from), Just('\u{202e}'), Just('\u{2066}')],
+    ) {
+        use proxenos_ssh_agent_broker::wire::Writer;
+        let text = format!("x{scalar}y");
+        let mut key = Writer::new();
+        key.put_string(b"ssh-ed25519").put_string(&[7; 32]);
+        let key = key.into_bytes();
+        let mut sig = Writer::new();
+        sig.put_raw(b"SSHSIG").put_string(text.as_bytes()).put_string(b"").put_string(b"sha256").put_string(&[1; 32]);
+        let mut auth = Writer::new();
+        auth.put_string(&[2; 32]).put_u8(50).put_string(text.as_bytes()).put_string(b"ssh-connection").put_string(b"publickey").put_u8(1).put_string(b"ssh-ed25519").put_string(&key);
+        for data in [sig.into_bytes(), auth.into_bytes()] {
+            let request = SignRequest { key_blob: &key, data: &data, flags: 0 };
+            prop_assert_eq!(parse_tbs(&request).is_ok(), proxenos_grants::binding::request_string_is_renderable(&text));
+        }
+    }
+}

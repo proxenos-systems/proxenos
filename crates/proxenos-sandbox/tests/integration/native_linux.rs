@@ -220,6 +220,8 @@ async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
         egress: egress.clone(),
         egress_socket_path,
         inference: None,
+        agent: None,
+        operator_known_hosts: Vec::new(),
     }));
 
     Some(Harness {
@@ -328,6 +330,7 @@ fn fixture_spec() -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "native_linux integration test".into(),
+        recipe_content_hash: String::new(),
         name_hint: "test-sandbox".into(),
     }
 }
@@ -729,6 +732,8 @@ async fn reconcile_fixture() -> ReconcileFixture {
         egress: None,
         egress_socket_path: None,
         inference: None,
+        agent: None,
+        operator_known_hosts: Vec::new(),
     }));
 
     ReconcileFixture {
@@ -757,6 +762,7 @@ async fn insert_active_sandbox(fx: &ReconcileFixture, backend_handle: Option<Str
     };
     let record = SandboxRecord {
         sandbox: Sandbox {
+            recipe_content_hash: String::new(),
             id,
             kind: SandboxKind::NativeLinux,
             name: "orphan-test".into(),

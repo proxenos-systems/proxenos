@@ -198,6 +198,7 @@ message SandboxCreatedPayload {
   uint32 effective_cpu_millicores = 6;   // may differ from requested (macOS rounding)
   string label = 7;
   repeated MountRecordProto mounts = 8;  // backend truth (byzantion/9.1); legacy events decode empty
+  string recipe_content_hash = 9;       // empty for legacy/direct creates
 }
 
 // AUDITED: kind = "sandbox.create_failed"
@@ -457,6 +458,7 @@ message RecipeLaunchedPayload {
   // backend's ground truth rides sandbox.created. Legacy events decode
   // empty.
   repeated MountRecordProto mounts = 7;
+  string recipe_content_hash = 8;
 }
 
 // v1.0/phase-6 routing — the route-alias registry kinds (6.1). Both carry the
@@ -876,4 +878,45 @@ message SshStreamClosedPayload {
   // "cold"). Defined by the observable, never the cache mechanism; closed
   // two-string vocabulary, append-only. DIALED rows only — "" on served rows.
   string dial_kind = 9;
+}
+
+// AUDITED: kind = "agent.request"
+// gortyn/3.2: parsed metadata only; never frame bytes, signing input,
+// signatures, session identifiers or upstream comments.
+message AgentRequestPayload {
+  string sandbox_id = 1;
+  string connection_id = 2;
+  uint32 message_type = 3;
+  string outcome = 4;                 // served | refused
+  string reason = 5;                  // broker/denial vocabulary; empty on served
+  string detail = 6;
+  string key_fingerprint = 7;
+  string sign_kind = 8;               // userauth | sshsig | empty
+  string user = 9;
+  string service = 10;
+  string namespace = 11;
+  string destination_fingerprint = 12;
+  string bound_by = 13;               // hostbound | session_bind | both | none | empty (not resolved)
+  string derived_device_uuid = 14;    // optional pin-store decoration, never authority
+  optional bool key_covered = 15;     // absent when no coverage check ran (including off)
+  bool tainted = 16;
+  string posture = 17;                // off | audit | on
+  string grant_id = 18;               // empty if no grant authorized the operation
+  string advisory_denial = 19;
+  uint64 duration_us = 20;
+  optional uint32 identities_answered = 21; // present on a served identities answer, including zero
+  optional uint32 identities_withheld = 22;
+  string client_capability = 23;      // userauth: destination_bound | destination_unbound; otherwise empty
+  string bind_attempt = 24;           // verified | refused | empty (no attempt)
+  optional bool is_forwarding = 25;   // current bind's flag, absent when not established
+  string presence_capability = 26;    // listener's engine-plane capability, never client input
+}
+
+// AUDITED: kind = "agent.connection_closed"
+message AgentConnectionClosedPayload {
+  string sandbox_id = 1;
+  string connection_id = 2;
+  string reason = 3;                  // eof | framing | io | sandbox_closed | capability_denied
+  uint64 requests = 4;
+  uint64 duration_us = 5;
 }

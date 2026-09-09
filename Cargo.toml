@@ -55,6 +55,7 @@ todo = "warn"
 unimplemented = "warn"
 
 [workspace.dependencies]
+proxenos-ssh-agent-broker = { path = "crates/proxenos-ssh-agent-broker" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 prost = "0.13"
@@ -94,6 +95,13 @@ gethostname = "1"
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 sha2 = "0.10"
+# gortyn/3.2 (ADR 0037 D3): HMAC-SHA1 over declared hostnames to match the
+# operator's hashed (`|1|salt|hmac`) known_hosts lines — OpenSSH's own
+# construction. Both were already in the lock (hmac via rfc6979/hkdf; sha1
+# 0.10 via sqlx-mysql/zbus), so the direct edges add no package; `sha1 0.10`
+# is the digest-0.10 pair hmac 0.12 requires (0.11 is iroh-relay's).
+hmac = "0.12"
+sha1 = "0.10"
 async-trait = "0.1"
 # Mesh graduation (ADR 0015 / v2 mesh front-end): the P-256/ECDSA stack for the
 # phone-rooted DeviceCert (proxenos-mesh-cert). Software roots sign RFC 6979

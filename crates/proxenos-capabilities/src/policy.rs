@@ -211,11 +211,38 @@ pub enum Protocol {
     Https,
     /// Plain HTTP — disallowed unless the policy sets `allow_http`.
     Http,
-    /// SSH — raw TCP passthrough; original destination read via
-    /// `SO_ORIGINAL_DST` on Linux or via a framed prefix on macOS.
+    /// SSH — rides the CONNECT path under this declared label (ADR 0037);
+    /// the proxy enforces host and port, never the stream.
     Ssh,
-    /// Generic TCP — same passthrough as SSH but on declared ports.
+    /// Generic TCP — the same CONNECT path, on declared ports only.
     Tcp,
+}
+
+impl Protocol {
+    /// The wire/audit string for this protocol — the ONE mapping for the
+    /// `protocol` field of the `network.*` audit payloads and the
+    /// `network_connections` column (`'https' | 'http' | 'ssh' | 'tcp'`).
+    /// Append-only: a new variant adds a new string, never renames one.
+    /// Never `{:?}` a `Protocol` into a log line or a wire field.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Protocol::Https => "https",
+            Protocol::Http => "http",
+            Protocol::Ssh => "ssh",
+            Protocol::Tcp => "tcp",
+        }
+    }
+
+    /// The protocol whose scheme default IS `port` (443 → `Https`, 80 →
+    /// `Http`, 22 → `Ssh`), or `None`. The inverse of the private
+    /// `default_port` — the scheme-default-port macro ADR 0037 names: it
+    /// leads the port-affine order in [`NetworkPolicy::admitting_protocol`]
+    /// and labels a refused CONNECT that no declaration admits.
+    pub fn by_scheme_default(port: u16) -> Option<Protocol> {
+        [Protocol::Https, Protocol::Http, Protocol::Ssh]
+            .into_iter()
+            .find(|p| default_port(*p) == Some(port))
+    }
 }
 
 // =============================================================================
@@ -466,6 +493,35 @@ impl NetworkPolicy {
         self.allowed_destinations
             .iter()
             .any(|d| d.admits(host, port, protocol))
+    }
+
+    /// The declared protocol under which this policy admits `(host, port)`,
+    /// or `None` when no destination does — the egress proxy's one policy
+    /// read (ADR 0037 clauses 1–2).
+    ///
+    /// The proxy cannot see the tunnelled stream (CONNECT-passthrough) and
+    /// never classifies it: the label is the recipe author's DECLARATION
+    /// plus the scheme-default-port macro. Candidates are tried in
+    /// port-affine order — the protocol whose scheme default equals `port`
+    /// first ([`Protocol::by_scheme_default`]), then `Https`, `Ssh`, `Http`,
+    /// `Tcp` — and the first for which [`Self::permits`] holds wins, so
+    /// `allow_http` still gates `Http` and `Tcp` still needs explicit
+    /// ports. A destination declaring several protocols over one explicit
+    /// port list is admitted under the port-affine one (`[Https, Ssh]` on
+    /// 22 → `Ssh`); a bare `Https` destination admits nothing on 22, while
+    /// `Https` with explicit `ports: [22]` is admitted AS `Https` — visible
+    /// in the audit row, never relabeled.
+    pub fn admitting_protocol(&self, host: &str, port: u16) -> Option<Protocol> {
+        const CANONICAL: [Protocol; 4] = [
+            Protocol::Https,
+            Protocol::Ssh,
+            Protocol::Http,
+            Protocol::Tcp,
+        ];
+        Protocol::by_scheme_default(port)
+            .into_iter()
+            .chain(CANONICAL)
+            .find(|&p| self.permits(host, port, p))
     }
 }
 
@@ -807,6 +863,27 @@ mod tests {
                 dest(glob("github.com"), &[443], &[Protocol::Https]),
                 ConservativeRefusal,
             ),
+            // ADR 0037 (gortyn/3.2): the proxy admits under
+            // `admitting_protocol`, so these rows exist to drive the
+            // admitting-protocol soundness check below through both a
+            // port-affine tie (22 under `[Https, Ssh]` → `Ssh`) and a
+            // declared-label case (`Https` on 22).
+            (
+                "port-affine tie: both sides declare [Https, Ssh] over 22",
+                dest(
+                    exact("api.github.com"),
+                    &[22],
+                    &[Protocol::Https, Protocol::Ssh],
+                ),
+                dest(glob("github.com"), &[22], &[Protocol::Https, Protocol::Ssh]),
+                Exact,
+            ),
+            (
+                "declared label: Https on 22 admitted as https at both levels",
+                dest(exact("api.github.com"), &[22], &[Protocol::Https]),
+                dest(glob("github.com"), &[22, 443], &[Protocol::Https]),
+                Exact,
+            ),
         ];
 
         for (name, child, parent, agreement) in cases {
@@ -825,6 +902,24 @@ mod tests {
                 !lattice || contained,
                 "{name}: is_subset_of admitted a child that widens `admits`"
             );
+            // ADR 0037: the proxy's read is `admitting_protocol`, not a
+            // per-protocol `admits`. Whatever label the child admits a
+            // `(host, port)` under, the parent must permit that same label —
+            // otherwise a child could be admitted under a protocol its
+            // parent never granted.
+            let child_policy = policy(vec![child.clone()]);
+            let parent_policy = policy(vec![parent.clone()]);
+            for h in HOSTS {
+                for &port in PORTS {
+                    if let Some(proto) = child_policy.admitting_protocol(h, port) {
+                        assert!(
+                            !lattice || parent_policy.permits(h, port, proto),
+                            "{name}: child admits {h}:{port} as {} but the parent does not",
+                            proto.as_str()
+                        );
+                    }
+                }
+            }
             match agreement {
                 Exact => assert_eq!(
                     lattice, contained,
@@ -981,5 +1076,254 @@ mod tests {
         let on = NetworkPolicy::new(vec![d], true, false, None).unwrap();
         assert!(!off.permits("plain.example.com", 80, Protocol::Http));
         assert!(on.permits("plain.example.com", 80, Protocol::Http));
+    }
+
+    // ---- Protocol::as_str / by_scheme_default / admitting_protocol (ADR 0037) ----
+
+    /// `as_str` is the ONE enum→string mapping the audit payloads and the
+    /// `network_connections` column share; `by_scheme_default` is the
+    /// macro that leads the port-affine order. Both are append-only.
+    #[test]
+    fn protocol_as_str_is_the_one_mapping() {
+        let all = [
+            Protocol::Https,
+            Protocol::Http,
+            Protocol::Ssh,
+            Protocol::Tcp,
+        ];
+        let strings: Vec<&str> = all.iter().map(|p| p.as_str()).collect();
+        assert_eq!(strings, ["https", "http", "ssh", "tcp"]);
+        let distinct: std::collections::HashSet<&str> = strings.iter().copied().collect();
+        assert_eq!(distinct.len(), all.len(), "labels must be distinct");
+        for label in &strings {
+            assert_eq!(*label, label.to_ascii_lowercase());
+        }
+        assert_eq!(Protocol::by_scheme_default(443), Some(Protocol::Https));
+        assert_eq!(Protocol::by_scheme_default(80), Some(Protocol::Http));
+        assert_eq!(Protocol::by_scheme_default(22), Some(Protocol::Ssh));
+        assert_eq!(Protocol::by_scheme_default(8443), None);
+        assert_eq!(Protocol::by_scheme_default(9418), None);
+        for p in all {
+            assert_eq!(
+                default_port(p).and_then(Protocol::by_scheme_default),
+                default_port(p).map(|_| p),
+                "by_scheme_default must invert default_port for {}",
+                p.as_str()
+            );
+        }
+    }
+
+    /// The egress proxy's one policy read (ADR 0037 clauses 1–2): which
+    /// declared protocol admits `(host, port)`, in port-affine order. Every
+    /// `Some(p)` row is cross-checked against `permits`; every `None` row
+    /// against all four protocols, so the table cannot drift from the
+    /// per-triple gate.
+    #[test]
+    fn admitting_protocol_table() {
+        use Protocol::{Http, Https, Ssh, Tcp};
+        type Row<'a> = (
+            &'a str,
+            Vec<AllowedDestination>,
+            bool,
+            &'a str,
+            u16,
+            Option<Protocol>,
+        );
+        let cases: Vec<Row<'_>> = vec![
+            (
+                "bare Https admits nothing on 22 (effective ports {443})",
+                vec![dest(exact("github.com"), &[], &[Https])],
+                false,
+                "github.com",
+                22,
+                None,
+            ),
+            (
+                "bare Https admits its scheme default",
+                vec![dest(exact("github.com"), &[], &[Https])],
+                false,
+                "github.com",
+                443,
+                Some(Https),
+            ),
+            (
+                "Https with explicit port 22 is admitted AS https, never relabeled",
+                vec![dest(exact("github.com"), &[22], &[Https])],
+                false,
+                "github.com",
+                22,
+                Some(Https),
+            ),
+            (
+                "declared Ssh admits 22 as ssh",
+                vec![dest(exact("github.com"), &[], &[Ssh])],
+                false,
+                "github.com",
+                22,
+                Some(Ssh),
+            ),
+            (
+                "Ssh on a nonstandard port is declared truthfully",
+                vec![dest(exact("ssh.github.com"), &[443], &[Ssh])],
+                false,
+                "ssh.github.com",
+                443,
+                Some(Ssh),
+            ),
+            (
+                "port-affine beats declaration order: [Https, Ssh] on 22 → Ssh",
+                vec![dest(exact("github.com"), &[22, 443], &[Https, Ssh])],
+                false,
+                "github.com",
+                22,
+                Some(Ssh),
+            ),
+            (
+                "port-affine beats declaration order: [Ssh, Https] on 443 → Https",
+                vec![dest(exact("github.com"), &[22, 443], &[Ssh, Https])],
+                false,
+                "github.com",
+                443,
+                Some(Https),
+            ),
+            (
+                "no port-affine candidate: canonical order puts Https before Tcp",
+                vec![dest(exact("github.com"), &[8443], &[Tcp, Https])],
+                false,
+                "github.com",
+                8443,
+                Some(Https),
+            ),
+            (
+                "non-affine canonical order puts Ssh before Http",
+                vec![dest(exact("github.com"), &[8443], &[Http, Ssh])],
+                true,
+                "github.com",
+                8443,
+                Some(Ssh),
+            ),
+            (
+                "non-affine canonical order puts Http before Tcp",
+                vec![dest(exact("github.com"), &[8443], &[Tcp, Http])],
+                true,
+                "github.com",
+                8443,
+                Some(Http),
+            ),
+            (
+                "port-affine Http on 80 beats canonical Https",
+                vec![dest(exact("github.com"), &[80], &[Https, Ssh, Http, Tcp])],
+                true,
+                "github.com",
+                80,
+                Some(Http),
+            ),
+            (
+                "blocked port-affine Http falls through to a permitted declaration",
+                vec![dest(exact("github.com"), &[80], &[Http, Https])],
+                false,
+                "github.com",
+                80,
+                Some(Https),
+            ),
+            (
+                "canonical order applies across overlapping destinations",
+                vec![
+                    dest(exact("github.com"), &[8443], &[Http]),
+                    dest(exact("github.com"), &[8443], &[Ssh]),
+                ],
+                true,
+                "github.com",
+                8443,
+                Some(Ssh),
+            ),
+            (
+                "Tcp without ports admits nothing",
+                vec![dest(exact("git.example"), &[], &[Tcp])],
+                false,
+                "git.example",
+                9418,
+                None,
+            ),
+            (
+                "Tcp with explicit ports admits as tcp",
+                vec![dest(exact("git.example"), &[9418], &[Tcp])],
+                false,
+                "git.example",
+                9418,
+                Some(Tcp),
+            ),
+            (
+                "Http stays gated by allow_http = false",
+                vec![dest(exact("plain.example"), &[], &[Http])],
+                false,
+                "plain.example",
+                80,
+                None,
+            ),
+            (
+                "Http is admitted under allow_http = true",
+                vec![dest(exact("plain.example"), &[], &[Http])],
+                true,
+                "plain.example",
+                80,
+                Some(Http),
+            ),
+            (
+                "subdomain glob excludes the apex",
+                vec![dest(glob("github.com"), &[], &[Ssh])],
+                false,
+                "github.com",
+                22,
+                None,
+            ),
+            (
+                "subdomain glob admits a subdomain",
+                vec![dest(glob("github.com"), &[], &[Ssh])],
+                false,
+                "api.github.com",
+                22,
+                Some(Ssh),
+            ),
+            (
+                "the admitting destination may be any in the list",
+                vec![
+                    dest(exact("a.example"), &[], &[Https]),
+                    dest(exact("b.example"), &[], &[Ssh]),
+                ],
+                false,
+                "b.example",
+                22,
+                Some(Ssh),
+            ),
+            (
+                "an undeclared host admits nothing under any protocol",
+                vec![dest(
+                    exact("a.example"),
+                    &[22, 80, 443],
+                    &[Https, Ssh, Http, Tcp],
+                )],
+                true,
+                "c.example",
+                443,
+                None,
+            ),
+        ];
+        for (name, dests, allow_http, host, port, expected) in cases {
+            let p = NetworkPolicy::new(dests, allow_http, false, None).unwrap();
+            assert_eq!(p.admitting_protocol(host, port), expected, "{name}");
+            match expected {
+                Some(proto) => assert!(
+                    p.permits(host, port, proto),
+                    "{name}: the admitting protocol is not permitted"
+                ),
+                None => assert!(
+                    [Https, Http, Ssh, Tcp]
+                        .iter()
+                        .all(|&proto| !p.permits(host, port, proto)),
+                    "{name}: some protocol permits but admitting_protocol is None"
+                ),
+            }
+        }
     }
 }

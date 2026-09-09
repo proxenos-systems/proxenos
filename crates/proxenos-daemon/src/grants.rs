@@ -41,6 +41,7 @@ mod spike;
 // rather than here — so gating this module would trade a compile-time
 // impossibility for a second, weaker guard.
 mod egress;
+pub(crate) mod signing;
 pub(crate) use egress::GrantEgressAuthorizer;
 
 /// The `[grants]` table resolved against `<state_dir>` defaults.

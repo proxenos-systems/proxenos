@@ -700,6 +700,7 @@ impl NativeWindowsVmBackend {
         //    uvm_<guid>` — the AVF `vm_<cid>` analog).
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             id: sandbox_id,
             kind: SandboxKind::NativeWindowsVm,
             name: format!("{}-{}", spec.name_hint, &sandbox_id.to_string()[..8]),
@@ -813,6 +814,7 @@ impl NativeWindowsVmBackend {
         // `Tmpfs` records "tmpfs"; the daemon-socket / inference channels are not
         // filesystem mounts and are skipped.
         let payload = SandboxCreatedPayload {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeWindowsVm).to_string(),
             owner_user: owner.to_string(),
@@ -1778,6 +1780,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "hcs-share-cap".into(),
+            recipe_content_hash: String::new(),
             name_hint: "hcs".into(),
         };
 
@@ -2438,6 +2441,7 @@ mod tests {
         use crate::spec::ResourceLimits;
         SandboxRecord {
             sandbox: Sandbox {
+                recipe_content_hash: String::new(),
                 id,
                 kind: SandboxKind::NativeWindowsVm,
                 name: "row".into(),

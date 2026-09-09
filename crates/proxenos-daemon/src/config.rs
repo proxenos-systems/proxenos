@@ -46,6 +46,8 @@ pub struct FileConfig {
     /// primary use — must be on for the app/CLI). Loopback-only;
     /// validated downstream exactly like the flag.
     pub http_listen: Option<String>,
+    /// Operator's upstream SSH-agent socket; never the sandbox-facing socket.
+    pub ssh_agent_socket: Option<PathBuf>,
     /// Seconds between pool-registry probe passes.
     pub pool_probe_interval_secs: Option<u64>,
     /// Default routing preset.
@@ -317,6 +319,7 @@ pub fn refuse_mesh_config_if_unbuilt(mesh: &Option<MeshFileConfig>) -> anyhow::R
 #[derive(Debug)]
 pub struct ResolvedLaunchDefaults {
     pub http_listen: Option<String>,
+    pub ssh_agent_socket: Option<PathBuf>,
     pub pool_probe_interval_secs: u64,
     pub route_policy: String,
     pub log_level: String,
@@ -391,6 +394,11 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
 
     ResolvedLaunchDefaults {
         http_listen,
+        ssh_agent_socket: args
+            .ssh_agent_socket
+            .clone()
+            .or(file.ssh_agent_socket)
+            .or_else(|| std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from)),
         pool_probe_interval_secs,
         route_policy,
         log_level,
@@ -417,6 +425,7 @@ mod tests {
     fn full_file() -> FileConfig {
         FileConfig {
             http_listen: Some("127.0.0.1:9000".into()),
+            ssh_agent_socket: None,
             pool_probe_interval_secs: Some(15),
             route_policy: Some("prefer_fastest".into()),
             log_level: Some("debug".into()),
@@ -425,6 +434,39 @@ mod tests {
             mesh: None,
             grants: None,
         }
+    }
+
+    #[test]
+    fn agent_socket_flag_and_environment_override_the_file_and_fallback() {
+        let m = matches_from(&["proxd", "--ssh-agent-socket", "/flag/agent.sock"]);
+        let mut a = args_from(&m);
+        let file = || FileConfig {
+            ssh_agent_socket: Some("/file/agent.sock".into()),
+            ..FileConfig::default()
+        };
+        assert_eq!(
+            resolve(&m, &a, file()).ssh_agent_socket,
+            Some("/flag/agent.sock".into())
+        );
+        // clap supplies the same Option for its dedicated environment setting;
+        // set it directly to avoid process-global environment races in tests.
+        a.ssh_agent_socket = Some("/environment/agent.sock".into());
+        assert_eq!(resolve(&m, &a, file()).ssh_agent_socket, a.ssh_agent_socket);
+        a.ssh_agent_socket = None;
+        assert_eq!(
+            resolve(&m, &a, file()).ssh_agent_socket,
+            Some("/file/agent.sock".into())
+        );
+        assert_eq!(
+            resolve(&m, &a, FileConfig::default()).ssh_agent_socket,
+            std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from)
+        );
+        let decoded: FileConfig =
+            toml::from_str("ssh_agent_socket = '/configured/agent.sock'").unwrap();
+        assert_eq!(
+            decoded.ssh_agent_socket,
+            Some("/configured/agent.sock".into())
+        );
     }
 
     #[test]

@@ -59,7 +59,78 @@ pool_probe_interval_secs = 30
 route_policy = "prefer_local"    # prefer_local|prefer_fastest|prefer_cheapest|prefer_largest_model
 log_level = "info"
 backend = "keyring"              # keyring|memory
+ssh_agent_socket = "/absolute/path/to/agent.sock"   # upstream SSH agent for brokered sandboxes (gortyn/3.2)
 ```
+
+## Sandbox SSH agent (gortyn/3.2)
+
+Set `ssh_agent_socket = "/absolute/path/to/agent.sock"` in the config file,
+then restart proxd. Precedence is `--ssh-agent-socket` →
+`PROXENOS_SSH_AGENT_SOCKET` → config file → the daemon's `SSH_AUTH_SOCK`.
+A service may not inherit the operator shell's environment, so the explicit
+setting is the reliable choice. With no upstream configured, an opted-in
+launch answers `unavailable`; an unreachable or failed upstream refuses the
+request. Private keys remain in the operator's agent.
+
+Enable **Allow SSH-agent brokering** on a recipe, or register one with
+`proxenos-test-client recipe register --name my-agent --agent-brokering`.
+This adds a presence capability and a private per-sandbox socket, exposed as
+`SSH_AUTH_SOCK=/run/proxenos/agent.sock`. Only Linux containers support this
+transport in 3.2; VM launches refuse it until the 3.3 transport lands.
+Existing recipes do not opt in automatically.
+
+The existing grant posture applies: `off` bypasses grant evaluation, `audit`
+records and permits grant denials, and `on` enforces them. Protocol
+restrictions apply in every posture. Identities are filtered by signing-key
+coverage under `on`; comments are always replaced by fingerprints.
+Every signature passes the shared signing verifier, with any destination
+established from the hostbound request or a verified session bind.
+Forwarding is refused: `ssh -A` cannot re-export this socket.
+
+Do not mount an operator SSH config with `IdentityAgent` if you expect
+`SSH_AUTH_SOCK` to select this broker: OpenSSH reads the user config before
+the system config and gives that setting precedence over the environment.
+Create warns on a `.ssh` bind into an agent-brokered sandbox, read-only
+binds included (ADR 0037). The recipe's network policy still governs
+destination connectivity; an agent socket supplies signing access and does
+not grant network access.
+
+Git over SSH leaves a `DnsAllowList` sandbox through the same CONNECT proxy
+as HTTPS, under a destination the recipe declares with the `Ssh` protocol
+(ADR 0037; Linux sandboxes at gortyn/3.2, the VM backends at 3.3). proxd
+injects the client side: a system ssh_config stanza
+(`/run/proxenos/ssh_config`, included from the image's
+`/etc/ssh/ssh_config.d/proxenos.conf`) whose `ProxyCommand` is
+`proxenos-agent-entrypoint --egress-connect %h %p`, with
+`StrictHostKeyChecking yes` and `IdentityAgent /run/proxenos/agent.sock` when
+the socket is present; and a read-only `/run/proxenos/known_hosts`. **The
+daemon reads your `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts` at
+sandbox create** and copies only the lines for the recipe's declared
+`(host, port)`s, including the single terminal-dot spelling accepted by
+policy. Applicable wildcard revocations and per-port negations are retained;
+unmatched positive aliases are trimmed. Hashed `|1|` lines match declared
+exact names. An opaque hashed `@revoked` line suppresses wildcard provisioning
+and logs a warning: declare exact recipe destinations to retain matching
+trust and revocations. A matching-budget warning likewise leaves the whole
+derived store empty; simplify the patterns or declare exact destinations.
+If nothing matches, `ssh` inside
+the sandbox fails with "Host key verification failed": fix it on the host —
+connect once yourself, or `ssh-keyscan` the destination into your own
+known_hosts — never by loosening `StrictHostKeyChecking`. The stanza is
+convenience, not a control: even if a sandbox overrode it (a container
+sandbox cannot — OpenSSH reads `~/.ssh/config` from uid 0's `/root`, on the
+read-only rootfs), that would change nothing about what the proxy admits or
+what the broker will sign.
+
+`agent.request` records parsed context, grant references, posture and timing;
+its `client_capability` describes whether a parsed userauth request established
+a destination (`destination_bound` or `destination_unbound`), and is empty for
+other message classes. This is observed protocol behavior, not a client-version
+guess. The separate `presence_capability` identifies the listener's local
+permission. `agent.connection_closed` records termination and request counts. Host-key
+pin lookup adds a derived device UUID only for a unique match and never
+changes authorization. The canonical recipe content hash is stored in the
+sandbox spec and the sandbox-created/recipe-launched audit events.
 
 ## IPC discovery
 

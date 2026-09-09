@@ -126,6 +126,13 @@ pub enum Mount {
     /// `resolve_launch` iff the recipe targets `proxenos://broker` —
     /// platform plumbing, never recipe content.
     InferenceSocket,
+    /// Per-sandbox brokered SSH-agent channel. The launch resolver supplies
+    /// the directive; recipe_launch supplies a checked presence capability.
+    /// A missing id is an unresolved launch, refused by sandbox creation.
+    AgentSocket {
+        /// Presence authority; rechecked on each agent request.
+        capability_id: Option<proxenos_types::CapabilityId>,
+    },
 }
 
 /// One environment variable injected into a native sandbox or a
@@ -248,4 +255,7 @@ pub struct SandboxSpec {
     /// Used to derive [`Sandbox::name`](crate::Sandbox::name)
     /// (typically suffixed with a generation counter).
     pub name_hint: String,
+    /// SHA-256 of the canonical recipe descriptor at launch. Empty for legacy
+    /// or direct creates. Only recipe_launch establishes this provenance.
+    pub recipe_content_hash: String,
 }

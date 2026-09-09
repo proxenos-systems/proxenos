@@ -125,4 +125,12 @@ pub struct Sandbox {
     /// they ever land) get a new record column rather than
     /// overwriting this field.
     pub limits: ResourceLimits,
+    /// SHA-256 of the canonical recipe descriptor the sandbox was launched
+    /// from (gortyn/3.2, PRD decision 9; ADR 0029's provenance duty made
+    /// readable as `SandboxSummary.recipe_content_hash`). A READ-TIME
+    /// projection of `SandboxSpec.recipe_content_hash` inside the
+    /// persisted `spec_payload` — never stored separately, so a backend
+    /// that sets it inconsistently with the spec it encodes is a bug, not
+    /// a second source. Empty for raw creates and legacy rows.
+    pub recipe_content_hash: String,
 }

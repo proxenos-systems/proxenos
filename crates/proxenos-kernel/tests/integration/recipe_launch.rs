@@ -53,6 +53,7 @@ pub(crate) struct CreateCall {
     spec_networking_is_dns_allow_list: bool,
     spec_label: String,
     spec_name_hint: String,
+    pub(crate) recipe_content_hash: String,
     owner: UserId,
     owning_task: Option<TaskId>,
     by_session: SessionId,
@@ -126,6 +127,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
         let sandbox = Sandbox {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             id: SandboxId(Uuid::new_v4()),
             kind: SandboxKind::NativeLinux,
             name: format!("{}-0", spec.name_hint),
@@ -165,6 +167,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
             ),
             spec_label: spec.label.clone(),
             spec_name_hint: spec.name_hint.clone(),
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             owner,
             owning_task,
             by_session,
@@ -450,6 +453,7 @@ pub(crate) fn recipe(name: &str) -> HarnessRecipe {
             read_write: true,
         }],
         network_policy: policy(),
+        agent_brokering: false,
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: "http://127.0.0.1:8080/v1".into(),
@@ -1160,4 +1164,80 @@ async fn mitm_recipe_is_refused_by_the_create_gate() {
     }
     assert!(fake.creates.lock().unwrap().is_empty());
     assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0);
+}
+
+#[tokio::test]
+async fn opted_in_launch_preissues_the_presence_capability_and_records_recipe_provenance() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut recipe = recipe("with-agent");
+    recipe.agent_brokering = true;
+    let id = h.recipes.register_recipe(recipe, h.session).await.unwrap();
+    let stored = h.recipes.get_recipe(&id).await.unwrap().unwrap();
+    let hash = proxenos_recipes::content_hash(&stored).unwrap();
+    let _outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    let capability = {
+        let creates = fake.creates.lock().unwrap();
+        assert_eq!(creates.len(), 1);
+        assert_eq!(creates[0].recipe_content_hash, hash);
+        creates[0]
+            .spec_mounts
+            .iter()
+            .find_map(|mount| match mount {
+                Mount::AgentSocket {
+                    capability_id: Some(id),
+                } => Some(*id),
+                _ => None,
+            })
+            .expect("launch resolves the requested agent capability")
+    };
+    let cap = h
+        .kernel
+        .capabilities
+        .get(capability)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cap.grant, CapabilityGrant::AgentBrokering);
+    assert_eq!(cap.owner_user, h.user);
+    assert_eq!(cap.bound_to_session, Some(h.session));
+    assert_eq!(cap.bound_to_task, None);
+    h.kernel
+        .capabilities
+        .check(
+            capability,
+            &CapabilityGrant::AgentBrokering,
+            CheckContext {
+                calling_task: None,
+                calling_session: h.session,
+                calling_sandbox: None, // This registry captures creates without a database sandbox row.
+                operation_summary: "test".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let rows = h
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("recipe.launched".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = audit_proto::RecipeLaunchedPayload::decode(rows[0].payload.as_slice()).unwrap();
+    assert_eq!(row.recipe_content_hash, hash);
+
+    // gortyn/3.2 (PRD decision 9): the registry's lifecycle view carries the
+    // same hash the two audit rows do (the fake copies it from the spec at
+    // create, as every backend does), so the metadata read can answer it.
+    let created_id = fake.sandboxes.lock().unwrap()[0].id;
+    let seen = fake
+        .get(created_id)
+        .await
+        .unwrap()
+        .expect("created sandbox");
+    assert_eq!(seen.recipe_content_hash, hash);
 }

@@ -469,6 +469,7 @@ fn native_vm_spec() -> SandboxSpec {
             daemon_host_functions: false,
         },
         label: "fc".into(),
+        recipe_content_hash: String::new(),
         name_hint: "fc".into(),
     }
 }
@@ -1400,6 +1401,7 @@ async fn insert_vm_row(fx: &Fixture, handle: &str) {
     let now = OffsetDateTime::now_utc();
     let record = SandboxRecord {
         sandbox: Sandbox {
+            recipe_content_hash: String::new(),
             id: SandboxId(Uuid::new_v4()),
             kind: SandboxKind::NativeLinuxVm,
             name: "rec".into(),

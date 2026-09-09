@@ -68,6 +68,20 @@ use crate::attribution::Attribution;
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 
+#[cfg(test)]
+mod relay_addr_tests {
+    /// The entrypoint's `--egress-connect` ProxyCommand mode dials the
+    /// relay by its own all-targets constant (it cannot depend on this
+    /// crate); this pins the two values together (gortyn/3.2, ADR 0037).
+    #[test]
+    fn relay_address_matches_the_entrypoint_helper() {
+        assert_eq!(
+            proxenos_agent_entrypoint::EGRESS_RELAY_ADDR,
+            super::EGRESS_RELAY_ADDR
+        );
+    }
+}
+
 /// Wall-clock budget for reading a client's entire `CONNECT` head.
 ///
 /// `MAX_HEAD_BYTES` bounds the head's SIZE but not the time spent

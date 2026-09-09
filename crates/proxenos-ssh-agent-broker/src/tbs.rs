@@ -351,11 +351,11 @@ fn key_algorithm_name(blob: &[u8]) -> Result<&[u8], TbsError> {
 enum TextError {
     /// Longer than `BINDING_MAX_STRING_BYTES`.
     TooLong(usize),
-    /// Empty, not UTF-8, or contains a NUL.
+    /// Empty, not UTF-8, or contains a scalar the grant format cannot render.
     Invalid,
 }
 
-/// A non-empty UTF-8 string without NUL and within
+/// A non-empty UTF-8 string with the grant format's renderable scalars and within
 /// [`BINDING_MAX_STRING_BYTES`] — what OpenSSH's `cstring` reads admit,
 /// narrowed to what a grant field can equal. The length bound is checked
 /// first, so an over-long field is named as such however else it is shaped.
@@ -366,7 +366,11 @@ fn text(bytes: &[u8]) -> Result<&str, TextError> {
     if bytes.is_empty() || bytes.contains(&0) {
         return Err(TextError::Invalid);
     }
-    core::str::from_utf8(bytes).map_err(|_| TextError::Invalid)
+    let value = core::str::from_utf8(bytes).map_err(|_| TextError::Invalid)?;
+    if !proxenos_grants::binding::request_string_is_renderable(value) {
+        return Err(TextError::Invalid);
+    }
+    Ok(value)
 }
 
 /// Judge a `SIGN_REQUEST`: the key's admissibility, the flags rule, and the

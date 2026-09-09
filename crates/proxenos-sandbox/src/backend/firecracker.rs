@@ -658,6 +658,12 @@ impl FirecrackerBackend {
                 }
                 Mount::DaemonSocket => {}
                 Mount::InferenceSocket => {}
+                Mount::AgentSocket { .. } => {
+                    return Err(SandboxError::FeatureUnsupported(
+                        "SSH-agent brokering on VM backends is not available until gortyn/3.3"
+                            .into(),
+                    ));
+                }
             }
         }
 
@@ -1018,6 +1024,7 @@ impl FirecrackerBackend {
 
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             id: sandbox_id,
             kind: SandboxKind::NativeLinuxVm,
             name: format!("{}-{}", spec.name_hint, &sandbox_id.to_string()[..8]),
@@ -1150,6 +1157,7 @@ impl FirecrackerBackend {
         // its record now flows with the "9p" realization (tmpfs records
         // share the vehicle). No new audit kind — the count stays 51.
         let payload = SandboxCreatedPayload {
+            recipe_content_hash: spec.recipe_content_hash.clone(),
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeLinuxVm).to_string(),
             owner_user: owner.to_string(),

@@ -28,15 +28,20 @@ single host-OS backend behind a per-target type alias.
 ### Filesystem mounts
 
 The spec's `Mount` kinds (`Bind{readonly}`, `Tmpfs`, `DaemonSocket`,
-`InferenceSocket` — v1.0/phase-7) are realized per-backend, a four-backend
+`InferenceSocket` — v1.0/phase-7 — and `AgentSocket{capability_id}` —
+gortyn/3.2) are realized per-backend, a four-backend
 matrix as of byzantion/phase-9 (ADR 0026 — writable host `Bind`s on every
 tier; a backend that cannot realize a mount refuses TYPED at create, never a
 silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
 
 - **Linux (youki)** — `libcontainer` applies them as OCI mounts (a bind, RO via
-  the `ro` option; a tmpfs; or the daemon-socket directory bind). The backend
-  also emits `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's landlock pass
-  confines the rootless container's writable rootfs to the declared paths.
+  the `ro` option; a tmpfs; or the daemon-socket directory bind). `AgentSocket`
+  rides that same control-directory bind: the per-sandbox `agent.sock` appears
+  at `/run/proxenos/agent.sock` and the backend sets `SSH_AUTH_SOCK` to it (a
+  recipe env entry naming `SSH_AUTH_SOCK` conflicts and refuses `bad_request`).
+  The backend also emits `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's
+  landlock pass confines the rootless container's writable rootfs to the
+  declared paths.
 - **macOS (AVF)** — each `Bind` becomes a virtio-fs share (arcbox-vz
   `VirtioFileSystemDeviceConfiguration`, tag `proxenos_mount_<i>`; the host
   directory attached `read_only` for RO binds) and each `Tmpfs` a guest tmpfs.
@@ -45,7 +50,9 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   and the guest entrypoint (`mount_shares_from_cmdline`) mounts each at boot, as
   PID 1, before any exec. `DaemonSocket` is **skipped** — the guest reaches the
   daemon over vsock, and the shared host socket is never bind-mounted into a
-  sandbox (the structural-closure rule below). Mount destinations must be
+  sandbox (the structural-closure rule below). `AgentSocket` is **refused
+  typed** at create on AVF, Firecracker and HCS until gortyn/3.3 lands the
+  VM transport (AVF vsock 52003, Firecracker mux 52007). Mount destinations must be
   pre-provisioned mount points in the guest image (`/workspace`, `/scratch`): the
   rootdisk is read-only, so the entrypoint cannot create mount points at boot, but
   `mount` overlays an existing empty dir even on a RO rootfs. Arbitrary guest
@@ -101,6 +108,131 @@ the daemon socket, bind-mounted into the sandbox (Linux) or reached over vsock
 
 A v1.0 sandboxed harness therefore needs **no** capability-gated daemon session
 of its own.
+
+## The sandbox SSH-agent socket (gortyn/3.2)
+
+A recipe launch gets one more channel iff the recipe declares
+`agent_brokering`: `recipe_launch` pre-issues the presence grant
+(`CapabilityGrant::AgentBrokering`, tag 28 — presence only; the signature
+scope is the factor-signed `ssh-signing` grant's), `resolve_launch` appends a
+`Mount::AgentSocket { capability_id }` directive, and the Linux backend binds
+a private per-sandbox `agent.sock` (0600) in the control directory, exposed
+as `SSH_AUTH_SOCK=/run/proxenos/agent.sock`. The daemon IS the agent the
+sandbox talks to, and is itself a client of the operator's upstream agent
+(`ssh_agent_socket` in `config.toml`; unset ⇒ an opted-in launch answers
+`unavailable`). `recipe_launch` is the only automatic issuer of tag 28;
+the grant is never template-seeded. An authorized holder of `CapabilityIssue`
+can also explicitly mint the grant and pass it to raw `SandboxCreate`, which
+checks the same presence authority and cannot claim recipe provenance.
+Private keys never enter the daemon or the sandbox; the sandbox sees
+identities and signatures only. Per PRD decisions 2–6
+(`docs/prds/gortyn/phase-3-ssh-agent-brokering.md`):
+
+- **Message allow-list.** `REQUEST_IDENTITIES`, `SIGN_REQUEST`, and the
+  `session-bind@openssh.com` / `query` extensions; everything else — add,
+  remove, smartcard, lock — answers `SSH_AGENT_FAILURE` with an
+  `agent.request` row. Every to-be-signed blob is parsed (classic userauth,
+  hostbound userauth, SSHSIG) and refused if malformed; the daemon never
+  signs opaque bytes.
+- **The identities filter.** The answer to `REQUEST_IDENTITIES` is (the keys
+  the seat's `ssh-signing` grants cover) ∩ (what the upstream lists) under
+  the `on` posture; under `off` and `audit` it is the upstream's full list.
+  Every key's comment is rewritten to its `SHA256:` fingerprint in every
+  posture — no operator metadata (file paths, token labels) crosses. An
+  empty answer is a state, not an error. The filter is a courtesy to the
+  client, never the authorization: a `SIGN_REQUEST` naming an unlisted key
+  is refused exactly as any uncovered request is.
+- **The forwarding taint.** A `session-bind` with `is_forwarding` set is
+  refused (`SSH_AGENT_EXTENSION_FAILURE`) AND taints the connection: every
+  later request on it fails. OpenSSH sends that bind first on every
+  forwarded-agent channel and forwards anyway when it fails, so the taint,
+  not the refusal, is the control — a sandboxed `ssh -A` re-exports nothing,
+  by design.
+- **Destination binding.** A signature's destination is the host KEY carried
+  by the hostbound blob or by a verified `session-bind`; the shared signing
+  verifier checks it against the grant's fingerprints. The network rows
+  (host:port, at the egress listener) and the agent rows (host key)
+  correlate by sandbox and time, not cryptographically.
+- **The `IdentityAgent` qualifier.** OpenSSH reads the user config before
+  the system config and keeps the first value it obtains, and a global
+  `IdentityAgent` silently overrides `$SSH_AUTH_SOCK`. An operator bind
+  mounting a `.ssh` directory whose config carries `IdentityAgent` into an
+  agent-brokered sandbox therefore shadows the brokered socket — the G1
+  gate's qualifier. Create WARNs (advisory, the N12 shape) on a `.ssh` bind
+  into an agent-brokered sandbox, read-only binds included (ADR 0037; a
+  writable one names both hazards) — pinned by
+  `agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included`.
+- **Attribution by listener, never by peer credential.** The per-sandbox
+  `agent.sock` attributes every request to the sandbox whose control
+  directory holds it; nothing reads `SO_PEERCRED`. A process at the daemon's
+  own uid that opens the socket from the host is therefore recorded as that
+  sandbox — an attribution boundary against OTHER sandboxes (only a
+  sandbox's own control directory is mounted; the `sandbox-sockets/` parent
+  never is by the platform, and an operator `Bind` that hands it over —
+  any bind overlapping the daemon's state directory, read-only included —
+  WARNs at create as the N12 net's third hook, `state_dir`; read-only mounts
+  still permit socket connections), not against the
+  operator's own uid, which already holds the
+  operator's unfiltered upstream agent, of which the brokered door is a
+  strict subset (allow-listed message types, parsed TBS, destination check,
+  forwarding taint, identities filter): no authority is gained, only a
+  name laundered into the fleet-readable audit. Peer-pid gating would break
+  the door (`ssh` is a grandchild of the sandbox init; `Attribution` maps
+  one init pid per sandbox) and is theatre at this trust level; the
+  inference listener ratified the same rule; the G1 rig drives revocation
+  from a host-side client on the socket for exactly this reason.
+- **The client plumbing (ADR 0037; the Linux backend at gortyn/3.2, the
+  VM backends by a control frame at 3.3).** For every `DnsAllowList`
+  sandbox with a control directory the daemon writes two world-readable
+  files into that directory beside the sockets — the directory bind is
+  already `ro` from the guest, so they need no mount and no landlock entry
+  of their own, and being config rather than workspace they are never
+  recorded in `mount_records` — and the image's
+  `/etc/ssh/ssh_config.d/proxenos.conf` `Include`s the first:
+  `/run/proxenos/ssh_config` (`Host *` → `ProxyCommand
+  /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p`, a
+  stdio↔CONNECT pump to the in-guest relay; `GlobalKnownHostsFile
+  /run/proxenos/known_hosts`; `UserKnownHostsFile /dev/null`;
+  `StrictHostKeyChecking yes`; `IdentityAgent /run/proxenos/agent.sock` iff
+  the socket is present) and `/run/proxenos/known_hosts`, DERIVED from the
+  daemon user's `~/.ssh/known_hosts` + `/etc/ssh/ssh_known_hosts` filtered
+  to the recipe's declared `(host, effective port)`s — plain and
+  `[host]:port` forms by OpenSSH lookup matching, including the single
+  terminal-dot alias accepted by policy. Negation is per lookup token,
+  and overlapping wildcard lines retain their applicable revocations.
+  Hashed `|1|` lines match exact names by HMAC-SHA1. An opaque hashed
+  `@revoked` line suppresses all wildcard provisioning; exact destinations
+  remain provisioned as exact tokens so a retained `*` cannot restore that
+  wildcard trust. Exhausting the bounded wildcard matcher empties the whole
+  derivation rather than risking an unchecked revocation. Both gaps WARN at
+  create. `@cert-authority` / `@revoked` markers and constraining negations
+  stay with retained lines; unmatched positive aliases are trimmed.
+  An empty derivation is a state: the unmodified
+  client fails closed ("Host key verification failed") and the operator's
+  remedy is on the host (connect once, or `ssh-keyscan` into their own
+  store) — never `StrictHostKeyChecking no`, never a sandbox-side
+  trust-on-first-use. The symmetry is the design: the agent socket supplies
+  the operator's KEYS ∩ the grants; the known_hosts file supplies the
+  operator's HOST TRUST ∩ the network policy. The stanza is convenience
+  for the unmodified client and bounds nothing — the egress proxy and the
+  signing broker's destination check are the controls. (As built, it is
+  not even overridable from inside a container sandbox: OpenSSH resolves
+  `~/.ssh/config` from the passwd entry of uid 0, `/root`, which sits on
+  the landlock-read-only rootfs, not under the writable `HOME=/harness`.)
+  Pinned by `derive_known_hosts_table` and the revocation, lookup-token,
+  terminal-dot and matching-budget regressions (real `ssh-keygen -H`
+  vectors), and
+  `plan_plumbing_injection_table` (`DnsAllowList` → both files, every
+  other mode → none; `IdentityAgent` iff the agent socket).
+- **Audit.** `agent.request` (one row per judged request: parsed context,
+  posture, grant reference, `client_capability`, timing) and
+  `agent.connection_closed`; the `ssh-signing` verdicts land as
+  `grant.allowed` / `grant.denied`. A forward cancelled by teardown between
+  the verdict's detached spend and the upstream reply leaves no
+  `agent.request` row (the door's module doc records it).
+
+The VM backends refuse the directive typed until gortyn/3.3 (AVF vsock
+52003, Firecracker mux 52007); Windows is deferred (PRD decision 8).
 
 ## Threat model: why a sandbox cannot open a daemon session
 

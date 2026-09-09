@@ -27,7 +27,9 @@ This README is the per-crate quickstart.
 - `main.rs` — the `cfg`-dispatch: `linux::run()` on Linux, an exit-1 stub
   elsewhere (the binary is sandbox-internal and never runs on a macOS
   host; the stub exists only so the workspace builds).
-- `linux.rs` — all the real logic:
+- `egress_connect.rs` — the private CONNECT handshake and bounded HTTP reply
+  reader; scripted byte-stream tests run on every host.
+- `linux.rs` — the Linux runtime:
   - `run()` — the startup pipeline, in order:
     `mount_shares_from_cmdline()` → `apply_landlock_from_env()` →
     dispatch. Any setup failure aborts with exit 64 (never run a workload
@@ -36,7 +38,17 @@ This README is the per-crate quickstart.
     `<cmd> [args…]` (replace the process image), and a no-argv default
     that selects `--daemon` when `/proc/cmdline` carries
     `proxenos.transport=vsock` (the AVF kernel-`init=` path passes no
-    argv).
+    argv). Three helper modes dispatch BEFORE the prelude because they
+    run as ordinary children inside an already-set-up sandbox: the two
+    data-plane self-tests, and `--egress-connect <host> <port>`
+    (gortyn/3.2, ADR 0037) — the `ProxyCommand` named by the injected
+    `/run/proxenos/ssh_config` stanza, a stdio↔CONNECT pump to the
+    in-guest egress relay (`EGRESS_RELAY_ADDR`, lockstep with the
+    daemon's constant). It adds no authority: the daemon's proxy admits
+    or refuses the destination under the recipe's declared protocol. Any
+    failure before the tunnel is ONE `proxenos-agent-entrypoint:` stderr
+    line and exit `255` (the `proxenos-ssh` ProxyCommand contract);
+    exit 0 once the tunnel was established, whichever side ends it.
   - **Two transports / identity sources:** the **Linux** path takes
     identity from env (`PROXENOS_SANDBOX_ID` / `_NONCE`) and connects to
     the bind-mounted UDS `/run/proxenos/daemon.sock`; the **macOS AVF**

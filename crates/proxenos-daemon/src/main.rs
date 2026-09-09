@@ -14,6 +14,19 @@
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
 #[cfg(feature = "mesh")]
 mod a2a;
+// gortyn/3.2: the sandbox SSH-agent door. Compiled on every Unix host so
+// its socket tests run on macOS, but constructed only beside its one
+// consumer, the Linux container backend, until gortyn/3.3 wires the VM
+// transports.
+#[cfg(unix)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "no agent transport on the VM backends until gortyn/3.3"
+    )
+)]
+mod agent;
 mod cli;
 mod config;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
@@ -97,6 +110,13 @@ async fn main() -> anyhow::Result<()> {
     // the anyhow error surfaces on stderr — fail loud, never silently drop
     // operator config.
     let launch = config::resolve(&matches, &args, config::load(&state_dir)?);
+    if launch
+        .ssh_agent_socket
+        .as_ref()
+        .is_some_and(|path| !path.is_absolute())
+    {
+        anyhow::bail!("ssh_agent_socket must be an absolute upstream socket path");
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -616,6 +636,7 @@ async fn main() -> anyhow::Result<()> {
             shutdown: shutdown.clone(),
         });
 
+    let ssh_pins = Arc::new(proxenos_kernel::ssh::SshPinStore::new(&state_dir));
     // Compute the daemon's listen path here (before constructing
     // the native-Linux backend) so the backend can record it for
     // the bind-mount into every sandbox at
@@ -643,6 +664,18 @@ async fn main() -> anyhow::Result<()> {
 
         let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
         let attribution = Arc::new(Attribution::new());
+
+        // gortyn/3.2: the sandbox SSH-agent door, constructed beside its only
+        // consumer; the VM backends refuse the directive until 3.3.
+        let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
+            Arc::new(agent::AgentBroker {
+                upstream: launch.ssh_agent_socket.clone(),
+                plane: grant_plane.clone(),
+                audit: audit.clone(),
+                capabilities: capabilities.clone(),
+                shutdown: shutdown.clone(),
+                pins: ssh_pins.clone(),
+            });
 
         // Egress proxy (v1.0/3.4). Construct over the shared
         // capability engine + audit log and the SAME Attribution the
@@ -676,6 +709,8 @@ async fn main() -> anyhow::Result<()> {
             egress: Some(egress.clone()),
             egress_socket_path: Some(egress_socket_path),
             inference: Some(inference_sink.clone()),
+            agent: Some(agent_sink),
+            operator_known_hosts: operator_known_hosts_sources(),
         }));
         let report = backend
             .reconcile_at_startup()
@@ -1239,9 +1274,12 @@ async fn main() -> anyhow::Result<()> {
     // gortyn/2.2 P2-11: the ssh host-key pin store, on every daemon (mesh
     // or not — the fleet_view idiom); the ssh doors refuse `unavailable`
     // when it is unset, so this set is load-bearing.
-    let _ = kernel
-        .ssh_pins
-        .set(Arc::new(proxenos_kernel::ssh::SshPinStore::new(&state_dir)));
+    let _ = kernel.ssh_pins.set(ssh_pins);
+    // gortyn/3.2 S9: the state dir, the N12 hook-path warn's third hook. Any
+    // bind over it, read-only included, exposes every sandbox's control
+    // sockets; a writable bind also exposes the daemon's store to changes.
+    // Advisory: unset only silences that one hook.
+    let _ = kernel.state_dir.set(state_dir.clone());
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no
@@ -1896,6 +1934,25 @@ async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
         "backend doctor probe ok"
     );
     Ok(())
+}
+
+/// The operator's SSH trust stores the Linux backend derives a sandbox's
+/// `known_hosts` from (gortyn/3.2, ADR 0037 D3): OpenSSH's own defaults —
+/// the daemon user's `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`.
+/// No config key until one is asked for; `HOME` is the same resolution
+/// the kernel's `.ssh`-bind warn uses.
+#[cfg(target_os = "linux")]
+fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
+    let mut sources = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        sources.push(
+            std::path::PathBuf::from(home)
+                .join(".ssh")
+                .join("known_hosts"),
+        );
+    }
+    sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
+    sources
 }
 
 #[cfg(test)]

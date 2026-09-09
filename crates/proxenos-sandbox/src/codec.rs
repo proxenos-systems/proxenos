@@ -226,6 +226,7 @@ fn spec_to_proto(spec: &SandboxSpec) -> proto::SandboxSpecProto {
             .unwrap_or_default(),
         wasi_features: Some(features_to_proto(&spec.wasi_features)),
         label: spec.label.clone(),
+        recipe_content_hash: spec.recipe_content_hash.clone(),
         name_hint: spec.name_hint.clone(),
         policy,
     }
@@ -275,6 +276,7 @@ fn proto_to_spec(p: proto::SandboxSpecProto) -> Result<SandboxSpec, SandboxError
         wasm_module,
         wasi_features,
         label: p.label,
+        recipe_content_hash: p.recipe_content_hash,
         name_hint: p.name_hint,
     })
 }
@@ -422,6 +424,9 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
         }),
         Mount::DaemonSocket => M::DaemonSocket(proto::DaemonSocketMountProto {}),
         Mount::InferenceSocket => M::InferenceSocket(proto::InferenceSocketMountProto {}),
+        Mount::AgentSocket { capability_id } => M::AgentSocket(proto::AgentSocketMountProto {
+            capability_id: capability_id.map(|id| id.0.to_string()).unwrap_or_default(),
+        }),
     };
     proto::MountProto { mount: Some(inner) }
 }
@@ -432,9 +437,11 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
 /// `bind_realization` names the calling backend's `Bind` vehicle
 /// (`"bind"` | `"virtiofs"` | `"9p"` — the realization strings are
 /// append-only); `Tmpfs` always records `"tmpfs"`.
-/// `DaemonSocket`/`InferenceSocket` are channels, not filesystem mounts —
-/// skipped. `role` stays empty here: roles exist only at the recipe
-/// layer, so `recipe.launched` fills them.
+/// `DaemonSocket`/`InferenceSocket`/`AgentSocket` are channels, not
+/// filesystem mounts — skipped (so are the gortyn/3.2 ssh_config and
+/// known_hosts files, which are config riding the control-directory
+/// bind, not workspace). `role` stays empty here: roles exist only at
+/// the recipe layer, so `recipe.launched` fills them.
 pub fn mount_records(
     mounts: &[Mount],
     bind_realization: &str,
@@ -460,7 +467,7 @@ pub fn mount_records(
                 realization: "tmpfs".to_string(),
                 role: String::new(),
             }),
-            Mount::DaemonSocket | Mount::InferenceSocket => None,
+            Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => None,
         })
         .collect()
 }
@@ -539,6 +546,11 @@ pub(crate) fn translate_windows_mounts(
                 ));
                 tmpfs_n += 1;
             }
+            Mount::AgentSocket { .. } => {
+                return Err(SandboxError::FeatureUnsupported(
+                    "SSH-agent brokering is not available on the Windows backend".into(),
+                ));
+            }
             Mount::DaemonSocket | Mount::InferenceSocket => {}
         }
     }
@@ -559,6 +571,17 @@ fn proto_to_mount(p: proto::MountProto) -> Result<Mount, SandboxError> {
         }),
         Some(M::DaemonSocket(_)) => Ok(Mount::DaemonSocket),
         Some(M::InferenceSocket(_)) => Ok(Mount::InferenceSocket),
+        Some(M::AgentSocket(agent)) => Ok(Mount::AgentSocket {
+            capability_id: if agent.capability_id.is_empty() {
+                None
+            } else {
+                Some(proxenos_types::CapabilityId(
+                    uuid::Uuid::parse_str(&agent.capability_id).map_err(|_| {
+                        SandboxError::Backend("agent capability id is not a UUID".into())
+                    })?,
+                ))
+            },
+        }),
         None => Err(SandboxError::Backend("MountProto.mount missing".into())),
     }
 }
@@ -776,6 +799,9 @@ mod tests {
             },
             Mount::DaemonSocket,
             Mount::InferenceSocket,
+            Mount::AgentSocket {
+                capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::new_v4())),
+            },
         ];
         let records = mount_records(&mounts, "virtiofs");
         assert_eq!(records.len(), 3, "channels are never recorded as mounts");

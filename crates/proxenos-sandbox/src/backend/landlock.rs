@@ -83,6 +83,9 @@ pub fn compute_paths(spec: &SandboxSpec) -> (Vec<PathBuf>, Vec<PathBuf>) {
                 // open the socket once 4.4c hooks it up.
                 rw.push(PathBuf::from("/run/proxenos"));
             }
+            SbMount::AgentSocket { .. } => {
+                // Carried inside the existing read-only control directory bind.
+            }
             SbMount::InferenceSocket => {
                 // The inference UDS surfaces inside the same
                 // `/run/proxenos` directory the DaemonSocket bind
@@ -129,6 +132,7 @@ mod tests {
                 daemon_host_functions: false,
             },
             label: "test".into(),
+            recipe_content_hash: String::new(),
             name_hint: "fixture".into(),
         }
     }

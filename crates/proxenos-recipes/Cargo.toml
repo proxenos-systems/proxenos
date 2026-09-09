@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+sha2.workspace = true
 proxenos-types.workspace = true
 proxenos-proto.workspace = true
 proxenos-audit.workspace = true
