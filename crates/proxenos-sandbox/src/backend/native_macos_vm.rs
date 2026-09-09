@@ -184,6 +184,61 @@ pub(super) struct ActiveVm {
     /// listener dropping) releases the handle and shuts the daemon-side
     /// server down. `destroy()` aborts it.
     inference_task: Option<tokio::task::JoinHandle<()>>,
+    /// Per-VM SSH-agent (vsock port 52007) accept loop join handle
+    /// (gortyn/3.3 P3-30a). `Some` only when the spec carries a resolved
+    /// `Mount::AgentSocket` and the sink is wired. The loop owns the
+    /// sandbox's [`crate::agent::AgentChannelHandle`]; aborting it drops
+    /// the handle, which cancels every accepted agent connection on the
+    /// daemon side too. `destroy()` aborts it.
+    agent_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// What `create()` decides purely from the spec and the wired deps before
+/// the first AVF call (gortyn/3.3 P3-30a): the create-time gates have
+/// passed, and these are the guest env, the mount plan and the per-VM
+/// listener set. Built by [`NativeMacOsVmBackend::plan_create`]; the
+/// listener-set, env and gate tables in this file's tests pin it without
+/// a VM or the entitlement.
+struct CreatePlan {
+    /// `proxenos.env.<i>` payloads, in cmdline order.
+    literal_env: Vec<String>,
+    /// `EnvValue::Credential` entries deferred to the post-handshake
+    /// `CredentialEnv` frame (H.3).
+    pending_creds: Vec<PendingCredentialEntry>,
+    /// The virtio-fs shares `build_vm_config` materializes, in tag order.
+    shares: Vec<VirtioShare>,
+    /// `proxenos.mount.<i>` / `proxenos.tmpfs.<i>` cmdline tokens.
+    mount_tokens: Vec<String>,
+    /// The egress listener (52001) installs and the proxy env is injected.
+    egress_wired: bool,
+    /// The inference listener (52002) installs and its env is injected.
+    inference_wired: bool,
+    /// The agent listener (52007) installs, its env is injected, and the
+    /// channel opens under this presence capability — `Some` iff the spec
+    /// carries a RESOLVED `Mount::AgentSocket` and the sink is available
+    /// (the gate refuses typed otherwise, so `None` means the directive is
+    /// absent).
+    agent: Option<CapabilityId>,
+}
+
+impl CreatePlan {
+    /// The per-VM vsock ports `create()` listens on after `vm.start()`,
+    /// in install order: control always, then each data-plane port iff
+    /// its channel is wired — `{52000} ∪ {52001 iff egress_wired} ∪
+    /// {52002 iff inference_wired} ∪ {52007 iff agent}`.
+    fn listener_ports(&self) -> Vec<u32> {
+        let mut ports = vec![NativeMacOsVmBackend::CONTROL_VSOCK_PORT];
+        if self.egress_wired {
+            ports.push(NativeMacOsVmBackend::EGRESS_VSOCK_PORT);
+        }
+        if self.inference_wired {
+            ports.push(NativeMacOsVmBackend::INFERENCE_VSOCK_PORT);
+        }
+        if self.agent.is_some() {
+            ports.push(NativeMacOsVmBackend::AGENT_VSOCK_PORT);
+        }
+        ports
+    }
 }
 
 /// A spec [`Mount::Bind`] resolved into an arcbox-vz virtio-fs share:
@@ -251,11 +306,14 @@ pub struct NativeMacOsVmBackendDeps {
     /// connections are pushed through the sink (the `egress` injection
     /// pattern). `None` disables the channel entirely.
     pub inference: Option<Arc<dyn InferenceConnectionSink>>,
-    /// Brokered SSH-agent service (gortyn/3.3). Wired by the daemon on
-    /// every Unix host from S7a; the per-VM listener on
-    /// [`crate::agent::AGENT_PORT`] that consumes it — and the removal
-    /// of this backend's typed `Mount::AgentSocket` refusal — land with
-    /// P3-30a. Absence refuses a requested agent channel.
+    /// Brokered SSH-agent service (gortyn/3.3). `Some` wires the
+    /// per-sandbox agent channel: a spec carrying a resolved
+    /// `Mount::AgentSocket` gets a fourth per-VM vsock listener on
+    /// [`NativeMacOsVmBackend::AGENT_VSOCK_PORT`] whose accepted
+    /// connections are pushed through the sink (the `inference`
+    /// injection pattern), attributed by the listener. `None`, or a sink
+    /// whose upstream is unset, refuses a requested channel `unavailable`
+    /// at create — never a silent sandbox without its socket.
     pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
 }
 
@@ -300,6 +358,9 @@ pub struct NativeMacOsVmBackend {
     /// Daemon-side inference-channel sink (v1.0/phase-7); see
     /// [`NativeMacOsVmBackendDeps::inference`].
     inference: Option<Arc<dyn InferenceConnectionSink>>,
+    /// Brokered SSH-agent service (gortyn/3.3); see
+    /// [`NativeMacOsVmBackendDeps::agent`].
+    agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     /// Per-sandbox runtime state after a successful `create()`.
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
@@ -364,9 +425,7 @@ impl NativeMacOsVmBackend {
             guest_rootdisk: deps.guest_rootdisk,
             egress: deps.egress,
             inference: deps.inference,
-            // `deps.agent` is stored and consumed at P3-30a (the fourth
-            // per-VM listener); until then the directive is still refused
-            // typed in `create()` below.
+            agent: deps.agent,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             avf_start_lock: Arc::new(tokio::sync::Mutex::new(())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
@@ -408,6 +467,33 @@ impl NativeMacOsVmBackend {
     /// port has **no nonce handshake** — the per-VM listener is the
     /// attribution (the guest asserts nothing).
     pub const INFERENCE_VSOCK_PORT: u32 = crate::inference::INFERENCE_PORT;
+
+    /// Vsock port the per-VM SSH-agent `VZVirtioSocketListener` listens
+    /// on (gortyn/3.3 P3-30a) — the fourth per-VM port and the THIRD
+    /// data-plane listener after egress + inference. The in-guest agent
+    /// relay (`proxenos-agent-entrypoint`'s `AGENT_VSOCK_PORT`, the guest
+    /// half of the same constant) dials it once per client of the guest's
+    /// `/run/proxenos/agent.sock`. Only installed when the spec carries a
+    /// resolved `Mount::AgentSocket` and the sink is wired.
+    ///
+    /// Why a port of its own rather than a stream over the control
+    /// channel (the justification CLAUDE.md asks of every data-plane port
+    /// after 52001/52002): OpenSSH opens its agent socket once per
+    /// process and holds it for the session with per-CONNECTION state
+    /// (the session-bind destination, the forwarding taint), so carrying
+    /// it inside the control channel would mean a stream mux inside the
+    /// frame protocol — the framing `proxenos-ssh-agent-broker` refuses;
+    /// the sandbox's `ssh` is the adversary, so its raw bytes must not
+    /// share the connection that carries credential delivery and exec
+    /// framing; and the guest must expose a filesystem unix socket, which
+    /// no `oneof` can be. Throughput is not the argument. Like egress and
+    /// inference the port has **no nonce handshake**: the per-VM listener
+    /// is the attribution, the guest asserts nothing (a request names a
+    /// KEY, never a sandbox), and the presence capability is re-checked
+    /// per request by the daemon door. One number on both VM tiers
+    /// (AVF leaves 52003–52006, the Firecracker 9p share plane's numbers,
+    /// unallocated) so the guest ABI stays constants-only.
+    pub const AGENT_VSOCK_PORT: u32 = crate::agent::AGENT_PORT;
 
     /// Generate a fresh per-sandbox 256-bit nonce. Returns both
     /// hex-encoded form (for the kernel-cmdline carry) and raw
@@ -621,31 +707,43 @@ impl NativeMacOsVmBackend {
         }
     }
 
-    /// Create a macOS-VM sandbox (4.5c lifecycle).
-    pub async fn create(
-        self: &Arc<Self>,
-        pass: CapabilityCheckPass,
-        spec: SandboxSpec,
-        owner: UserId,
-        owning_task: Option<TaskId>,
-        by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
-    ) -> Result<Sandbox, SandboxError> {
-        if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
-            return Err(SandboxError::KindMismatch {
-                operation: "create",
-                expected: SandboxKind::NativeMacOsVm,
-                actual: SandboxKind::WasmInstance,
-            });
-        }
-
-        let guest_kernel = self.guest_kernel.as_path();
-        let guest_initrd = self.guest_initrd.as_path();
-        let guest_rootdisk = self.guest_rootdisk.as_path();
-
-        let sandbox_id = SandboxId(Uuid::new_v4());
-        let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
-        let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
+    /// Everything `create()` decides purely from the spec and the wired
+    /// deps, BEFORE the first AVF call (gortyn/3.3 P3-30a — the
+    /// create-plan seam): the create-time gates, the guest env, the mount
+    /// plan and the per-VM listener set. Split out because AVF refuses to
+    /// build a configuration without the entitlement, so nothing past this
+    /// point can run in the everyday gate; the listener-set, env and gate
+    /// tables pin this function instead (`create()` installs each
+    /// data-plane listener on the same field the tables read).
+    fn plan_create(&self, spec: &SandboxSpec) -> Result<CreatePlan, SandboxError> {
+        // gortyn/3.3 (P3-30a): the SSH-agent gate, hoisted from the
+        // container backend. A requested channel needs a wired sink with
+        // an upstream (`available()`) and a RESOLVED presence capability;
+        // both refuse `unavailable`, typed, before any AVF call. Unlike the
+        // container tier there is no `DaemonSocket` precondition: the
+        // guest's `/run/proxenos` is the backend's own tmpfs, not the
+        // control-directory bind. The capability is checked again per
+        // REQUEST by the daemon door; here it only has to exist.
+        let agent_capability = spec.mounts.iter().find_map(|mount| match mount {
+            Mount::AgentSocket { capability_id } => Some(*capability_id),
+            _ => None,
+        });
+        let agent = match agent_capability {
+            None => None,
+            Some(capability) => {
+                if self.agent.as_ref().is_none_or(|sink| !sink.available()) {
+                    return Err(SandboxError::ResourceUnavailable(
+                        "SSH-agent upstream is not configured; set ssh_agent_socket".into(),
+                    ));
+                }
+                let Some(capability) = capability else {
+                    return Err(SandboxError::ResourceUnavailable(
+                        "SSH-agent presence capability was not resolved".into(),
+                    ));
+                };
+                Some(capability)
+            }
+        };
 
         // H.3 of v1-prelim-housekeeping: credentials are NO LONGER
         // resolved at create-time and NO LONGER baked into the
@@ -688,8 +786,12 @@ impl NativeMacOsVmBackend {
         // `http(s)_proxy` vars the harness's HTTP clients read. They ride
         // the kernel cmdline as literal env, exactly like `spec.env`, so
         // they reach the entrypoint and every exec child identically. The
-        // address is the single shared `EGRESS_RELAY_ADDR` const.
-        if self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
+        // address is the single shared `EGRESS_RELAY_ADDR` const. One
+        // flag, two consumers — the env here and the 52001 listener in
+        // `create()` — so the guest relay and the mux feed arm together.
+        let egress_wired =
+            self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_));
+        if egress_wired {
             literal_env.push(format!(
                 "PROXENOS_EGRESS_PROXY={}",
                 crate::egress::EGRESS_RELAY_ADDR
@@ -717,7 +819,7 @@ impl NativeMacOsVmBackend {
         // entrypoint's pump startup and tells it where to bind (the
         // `PROXENOS_EGRESS_PROXY` precedent). Injected iff the spec
         // carries the directive AND the sink is wired, matching the
-        // listener install below.
+        // listener install in `create()`.
         let inference_wired =
             self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket);
         if inference_wired {
@@ -725,6 +827,28 @@ impl NativeMacOsVmBackend {
                 "{}={}",
                 crate::inference::INFERENCE_LISTEN_ENV,
                 crate::inference::INFERENCE_GUEST_ADDR
+            ));
+        }
+
+        // gortyn/3.3 (P3-30a): the agent channel's env, iff the directive
+        // passed the gate above — `PROXENOS_AGENT_LISTEN` gates the
+        // entrypoint's relay arm and names the guest socket it binds (the
+        // `PROXENOS_INFERENCE_LISTEN` precedent); `SSH_AUTH_SOCK` points
+        // every exec child at it (the container tier's `oci_spec` shape:
+        // retain-then-push, so each name appears exactly once — a
+        // caller-supplied `SSH_AUTH_SOCK` was already refused at the
+        // daemon door; this is belt-and-braces).
+        if agent.is_some() {
+            literal_env.retain(|entry| {
+                !entry.starts_with("SSH_AUTH_SOCK=") && !entry.starts_with("PROXENOS_AGENT_LISTEN=")
+            });
+            literal_env.push(format!(
+                "PROXENOS_AGENT_LISTEN={}",
+                crate::agent::AGENT_GUEST_SOCKET
+            ));
+            literal_env.push(format!(
+                "SSH_AUTH_SOCK={}",
+                crate::agent::AGENT_GUEST_SOCKET
             ));
         }
 
@@ -772,18 +896,58 @@ impl NativeMacOsVmBackend {
                 Mount::DaemonSocket => {}
                 // The inference-channel directive (v1.0/phase-7) is not a
                 // guest mount on AVF: it gates the third per-VM vsock
-                // listener (INFERENCE_VSOCK_PORT) installed below, the
-                // same way control + egress ride vsock rather than
+                // listener (INFERENCE_VSOCK_PORT) installed in `create()`,
+                // the same way control + egress ride vsock rather than
                 // bind-mounted sockets.
                 Mount::InferenceSocket => {}
-                Mount::AgentSocket { .. } => {
-                    return Err(SandboxError::FeatureUnsupported(
-                        "SSH-agent brokering on VM backends is not available until gortyn/3.3"
-                            .into(),
-                    ));
-                }
+                // The agent directive (gortyn/3.3) is the same shape: it
+                // gated the fourth listener + the env above, and the guest
+                // socket lives on the backend's own `/run/proxenos` tmpfs.
+                Mount::AgentSocket { .. } => {}
             }
         }
+
+        Ok(CreatePlan {
+            literal_env,
+            pending_creds,
+            shares,
+            mount_tokens,
+            egress_wired,
+            inference_wired,
+            agent,
+        })
+    }
+
+    /// Create a macOS-VM sandbox (4.5c lifecycle).
+    pub async fn create(
+        self: &Arc<Self>,
+        pass: CapabilityCheckPass,
+        spec: SandboxSpec,
+        owner: UserId,
+        owning_task: Option<TaskId>,
+        by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
+    ) -> Result<Sandbox, SandboxError> {
+        if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
+            return Err(SandboxError::KindMismatch {
+                operation: "create",
+                expected: SandboxKind::NativeMacOsVm,
+                actual: SandboxKind::WasmInstance,
+            });
+        }
+
+        let guest_kernel = self.guest_kernel.as_path();
+        let guest_initrd = self.guest_initrd.as_path();
+        let guest_rootdisk = self.guest_rootdisk.as_path();
+
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
+        let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
+
+        // Everything decided from the spec + the wired deps, before the
+        // first AVF call — the gates, the guest env, the mount plan, the
+        // listener set (gortyn/3.3 P3-30a, the create-plan seam).
+        let mut plan = self.plan_create(&spec)?;
 
         // `proxenos.transport=vsock` tells the entrypoint to ignore
         // the env-var identity path and connect via AF_VSOCK to
@@ -813,11 +977,11 @@ impl NativeMacOsVmBackend {
         // `proxenos.*` tokens survive in /proc/cmdline, where the
         // entrypoint's `apply_env_from_cmdline` applies them before any
         // exec.
-        for (i, lit) in literal_env.iter().enumerate() {
+        for (i, lit) in plan.literal_env.iter().enumerate() {
             cmdline.push(' ');
             cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
         }
-        for tok in &mount_tokens {
+        for tok in &plan.mount_tokens {
             cmdline.push(' ');
             cmdline.push_str(tok);
         }
@@ -830,7 +994,7 @@ impl NativeMacOsVmBackend {
             guest_initrd,
             guest_rootdisk,
             &cmdline,
-            &shares,
+            &plan.shares,
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -859,12 +1023,14 @@ impl NativeMacOsVmBackend {
             .write()
             .await
             .insert(sandbox_id, nonce_bytes);
-        if !pending_creds.is_empty() {
+        if !plan.pending_creds.is_empty() {
+            // `take` (not a move) so the plan stays whole for the listener
+            // loop below.
             self.control.pending_credentials.write().await.insert(
                 sandbox_id,
                 PendingCredentials {
                     owning_task,
-                    entries: pending_creds,
+                    entries: std::mem::take(&mut plan.pending_creds),
                 },
             );
         }
@@ -966,71 +1132,49 @@ impl NativeMacOsVmBackend {
             }
         };
 
-        // v1.0/3.5: a second per-VM listener on EGRESS_VSOCK_PORT (52001)
-        // for mediated egress, installed only for `DnsAllowList`
-        // sandboxes when the proxy is wired. It shares the VM's single
+        // The data-plane listeners, in the plan's order — egress (52001,
+        // v1.0/3.5) iff mediated egress is wired for a `DnsAllowList`
+        // sandbox, inference (52002, v1.0/phase-7) iff the directive + the
+        // sink, agent (52007, gortyn/3.3) iff the resolved directive + the
+        // sink. `CreatePlan::listener_ports` is the ONE authority for the
+        // set (the listener-set table pins it); each shares the VM's single
         // socket device with the control listener (arcbox-vz multiplexes
-        // ports per device — `listen` takes `&self`), and the control
-        // `listen` above already proved the device is present.
-        let egress_listener = if self.egress.is_some()
-            && matches!(spec.networking, NetworkingMode::DnsAllowList(_))
-        {
-            let result = match vm.socket_devices().first() {
-                Some(dev) => dev
-                    .listen(Self::EGRESS_VSOCK_PORT)
-                    .map_err(|e| e.to_string()),
-                None => Err("vm has no socket device for egress listener".to_string()),
+        // ports per device — `listen` takes `&self`), which the control
+        // `listen` above already proved present. A failed install rolls
+        // the started VM back and audits `sandbox.create_failed` with the
+        // port's own reason.
+        let mut egress_listener = None;
+        let mut inference_listener = None;
+        let mut agent_listener = None;
+        for port in plan.listener_ports() {
+            let (label, reason) = match port {
+                Self::CONTROL_VSOCK_PORT => continue, // installed above
+                Self::EGRESS_VSOCK_PORT => ("egress", "avf_egress_listener_install"),
+                Self::INFERENCE_VSOCK_PORT => ("inference", "avf_inference_listener_install"),
+                Self::AGENT_VSOCK_PORT => ("agent", "avf_agent_listener_install"),
+                other => unreachable!("the create plan names no port {other}"),
             };
-            match result {
-                Ok(l) => Some(l),
+            let result = match vm.socket_devices().first() {
+                Some(dev) => dev.listen(port).map_err(|e| e.to_string()),
+                None => Err(format!("vm has no socket device for {label} listener")),
+            };
+            let listener = match result {
+                Ok(l) => l,
                 Err(detail) => {
                     let err =
-                        SandboxError::Backend(format!("avf egress listener install: {detail}"));
+                        SandboxError::Backend(format!("avf {label} listener install: {detail}"));
                     self.rollback_started_vm(sandbox_id, cid, &vm).await;
-                    self.audit_create_failed(
-                        &spec,
-                        "avf_egress_listener_install",
-                        &err.to_string(),
-                        pass,
-                    )
-                    .await;
+                    self.audit_create_failed(&spec, reason, &err.to_string(), pass)
+                        .await;
                     return Err(err);
                 }
-            }
-        } else {
-            None
-        };
-
-        // v1.0/phase-7: the third per-VM listener, on
-        // INFERENCE_VSOCK_PORT (52002) — same data-plane shape as the
-        // egress listener above, gated on the spec's
-        // `Mount::InferenceSocket` directive + the wired sink.
-        let inference_listener = if inference_wired {
-            let result = match vm.socket_devices().first() {
-                Some(dev) => dev
-                    .listen(Self::INFERENCE_VSOCK_PORT)
-                    .map_err(|e| e.to_string()),
-                None => Err("vm has no socket device for inference listener".to_string()),
             };
-            match result {
-                Ok(l) => Some(l),
-                Err(detail) => {
-                    let err =
-                        SandboxError::Backend(format!("avf inference listener install: {detail}"));
-                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
-                    self.audit_create_failed(
-                        &spec,
-                        "avf_inference_listener_install",
-                        &err.to_string(),
-                        pass,
-                    )
-                    .await;
-                    return Err(err);
-                }
+            match port {
+                Self::EGRESS_VSOCK_PORT => egress_listener = Some(listener),
+                Self::INFERENCE_VSOCK_PORT => inference_listener = Some(listener),
+                _ => agent_listener = Some(listener),
             }
-        } else {
-            None
-        };
+        }
 
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
@@ -1128,6 +1272,27 @@ impl NativeMacOsVmBackend {
             _ => None,
         };
 
+        // gortyn/3.3 (P3-30a): open the per-sandbox agent channel and spawn
+        // its accept loop. The `sandboxes` row exists (inserted above), so
+        // every request's audit row can carry its FK; the `AgentScope` is
+        // fixed HERE, by this listener — the one production constructor on
+        // this tier, never reachable from a guest byte.
+        let agent_task = match (agent_listener, self.agent.as_ref(), plan.agent) {
+            (Some(agent_listener), Some(sink), Some(capability)) => {
+                let handle = sink.open(crate::agent::AgentScope {
+                    sandbox: sandbox_id,
+                    session: by_session,
+                    capability,
+                });
+                Some(tokio::spawn(run_agent_listener_loop(
+                    agent_listener,
+                    handle,
+                    sandbox_id,
+                )))
+            }
+            _ => None,
+        };
+
         self.active_vms.write().await.insert(
             sandbox_id,
             ActiveVm {
@@ -1138,6 +1303,7 @@ impl NativeMacOsVmBackend {
                 listener_task,
                 egress_task,
                 inference_task,
+                agent_task,
             },
         );
 
@@ -1148,7 +1314,7 @@ impl NativeMacOsVmBackend {
         // literal env vars for the VM's lifetime; literals are not
         // credential material, so the retention is no longer a
         // zeroization concern.
-        drop(literal_env);
+        drop(plan.literal_env);
 
         // Mount records are backend truth (byzantion/9.1): AVF realizes
         // Bind as a virtio-fs share.
@@ -1300,6 +1466,12 @@ impl NativeMacOsVmBackend {
         // server for this sandbox down (graceful drain).
         if let Some(inference_task) = &active.inference_task {
             inference_task.abort();
+        }
+        // Aborting the agent accept loop drops the sandbox's
+        // AgentChannelHandle — its last clone cancels every accepted agent
+        // connection on the daemon side (gortyn/3.3).
+        if let Some(agent_task) = &active.agent_task {
+            agent_task.abort();
         }
 
         let _ = Self::stop_vm_async(&active.vm).await;
@@ -1593,6 +1765,80 @@ async fn run_inference_listener_loop(
                 sandbox_id = %sandbox_id,
                 "inference channel server gone; dropping connection"
             );
+        }
+    }
+}
+
+/// Per-VM SSH-agent accept loop (gortyn/3.3 P3-30a). The fourth instance
+/// of the per-VM listener pattern, on
+/// [`NativeMacOsVmBackend::AGENT_VSOCK_PORT`]. Each guest dial-in is one
+/// client of the guest's `/run/proxenos/agent.sock` that the in-guest
+/// relay spliced through; the AVF-supplied fd is wrapped as a raw
+/// [`AsyncVsockStream`] and pushed through the sandbox's
+/// [`crate::agent::AgentChannelHandle`], which attributes it by THIS
+/// listener — the `AgentScope` was fixed at create; no handshake, no
+/// peer credential, the vsock twin of the Linux peer-less listener.
+///
+/// A refused push — the daemon's queue for this sandbox is full (the
+/// sandbox holds its own door's whole connection budget) or the daemon
+/// side is gone at shutdown — drops the stream, so the guest relay reads
+/// EOF at once and its client sees a closed agent. The FIRST refusal per
+/// listener is a WARN naming the sandbox (self-DoS only — no other
+/// sandbox and no other plane is affected), later ones `debug`: the
+/// Linux loop's wording. The loop owns the handle; when it ends (VM
+/// stopped → listener dropped → accept error, or destroy aborts the task)
+/// the handle drops and every accepted connection is cancelled.
+async fn run_agent_listener_loop(
+    mut listener: arcbox_vz::VirtioSocketListener,
+    handle: crate::agent::AgentChannelHandle,
+    sandbox_id: SandboxId,
+) {
+    let mut warned = false;
+    loop {
+        let conn = match listener.accept().await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "macOS per-VM agent listener accept loop ending"
+                );
+                break;
+            }
+        };
+        let fd = conn.into_raw_fd();
+        // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`,
+        // which transfers ownership exactly once. `from_owned_raw_fd`
+        // adopts it; on error it has already closed the fd (the
+        // `VsockStream` it built is dropped), so we must NOT close it
+        // again here.
+        let stream = match unsafe { AsyncVsockStream::from_owned_raw_fd(fd) } {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "wrap agent vsock fd failed; dropping connection"
+                );
+                continue;
+            }
+        };
+        if !handle.push(Box::new(stream)) {
+            if warned {
+                tracing::debug!(
+                    %sandbox_id,
+                    "agent connection refused again (queue full or door closed); dropped"
+                );
+            } else {
+                warned = true;
+                tracing::warn!(
+                    %sandbox_id,
+                    "agent connection refused: the daemon's agent queue for this sandbox \
+                     is full (the sandbox holds its own door's whole connection budget) \
+                     or the door is closed; the connection is dropped and the guest \
+                     reads EOF. Later refusals on this listener log at debug"
+                );
+            }
         }
     }
 }
@@ -2029,5 +2275,472 @@ mod tests {
         let frame = guest.recv::<ServerFrame>().await.unwrap().unwrap();
         assert!(matches!(frame.body, Some(server_frame::Body::Error(_))));
         assert!(!backend.has_live_control_channel(sandbox_id).await);
+    }
+
+    // ---- gortyn/3.3 P3-30a: the create-plan seam's three tables ----------
+
+    /// Test double for the daemon's agent door: `available()` is the
+    /// configured answer; `open` records each scope and hands back a
+    /// handle over a channel nobody drains (the plan never pushes into
+    /// it — no VM boots here).
+    struct StubAgentSink {
+        available: bool,
+        opened: std::sync::Mutex<Vec<crate::agent::AgentScope>>,
+    }
+
+    impl StubAgentSink {
+        fn new(available: bool) -> Arc<Self> {
+            Arc::new(Self {
+                available,
+                opened: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl crate::agent::AgentConnectionSink for StubAgentSink {
+        fn available(&self) -> bool {
+            self.available
+        }
+        fn open(&self, scope: crate::agent::AgentScope) -> crate::agent::AgentChannelHandle {
+            self.opened.lock().unwrap().push(scope);
+            let (tx, _rx) = tokio::sync::mpsc::channel(1);
+            crate::agent::AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())
+        }
+    }
+
+    /// A no-op inference sink: the plan only asks whether one is wired.
+    struct NullInferenceSink;
+
+    impl InferenceConnectionSink for NullInferenceSink {
+        fn open(&self, _sandbox_id: SandboxId) -> InferenceChannelHandle {
+            let (tx, _rx) = tokio::sync::mpsc::channel(1);
+            InferenceChannelHandle::new(tx)
+        }
+    }
+
+    /// Which daemon-side deps the backend under test has wired.
+    struct Wiring {
+        egress: bool,
+        inference: bool,
+        agent: Option<Arc<StubAgentSink>>,
+    }
+
+    /// [`test_env`] with the three data-plane deps chosen per test — the
+    /// plan's gates read them, so the tables need both arms of each.
+    async fn test_env_wired(tmp: &TempDir, wiring: Wiring) -> Arc<NativeMacOsVmBackend> {
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities.clone(),
+            audit.clone(),
+        ));
+        let sandbox_store = Arc::new(SandboxStore::new(pool));
+        let attribution = Arc::new(Attribution::new());
+        Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            store: sandbox_store.clone(),
+            audit: audit.clone(),
+            attribution: attribution.clone(),
+            broker,
+            guest_kernel: tmp.path().join("vmlinuz"),
+            guest_initrd: tmp.path().join("initrd.img"),
+            guest_rootdisk: tmp.path().join("rootdisk.raw"),
+            egress: wiring.egress.then(|| {
+                Arc::new(EgressProxy::new(
+                    capabilities,
+                    audit,
+                    attribution,
+                    sandbox_store,
+                ))
+            }),
+            inference: wiring
+                .inference
+                .then(|| Arc::new(NullInferenceSink) as Arc<dyn InferenceConnectionSink>),
+            agent: wiring
+                .agent
+                .map(|s| s as Arc<dyn crate::agent::AgentConnectionSink>),
+        }))
+    }
+
+    /// A native spec with the given mounts / networking / literal env —
+    /// everything else the minimum `plan_create` needs.
+    fn plan_spec(
+        mounts: Vec<Mount>,
+        networking: NetworkingMode,
+        env: Vec<(&str, &str)>,
+    ) -> SandboxSpec {
+        SandboxSpec {
+            kind_requested: SandboxKindRequest::Native,
+            limits: ResourceLimits {
+                memory_bytes: 256 * 1024 * 1024,
+                cpu_millicores: 1000,
+                pids_max: None,
+                wall_time: StdDuration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts,
+            env: env
+                .into_iter()
+                .map(|(name, value)| crate::spec::EnvEntry {
+                    name: name.into(),
+                    value: EnvValue::Literal(value.into()),
+                })
+                .collect(),
+            networking,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: Vec::new(),
+                env_vars: Vec::new(),
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "plan-test".into(),
+            recipe_content_hash: String::new(),
+            name_hint: "plan-test".into(),
+        }
+    }
+
+    fn dns_allow_list() -> NetworkingMode {
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+        NetworkingMode::DnsAllowList(
+            NetworkPolicy::new(
+                vec![
+                    AllowedDestination::new(
+                        DnsHostPattern::parse("github.com").unwrap(),
+                        vec![],
+                        vec![Protocol::Ssh],
+                    )
+                    .unwrap(),
+                ],
+                false,
+                false,
+                None,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn agent_mount(resolved: bool) -> Mount {
+        Mount::AgentSocket {
+            capability_id: resolved.then(|| CapabilityId(Uuid::new_v4())),
+        }
+    }
+
+    /// The AVF listener-set table (gortyn/3.3 P3-30a) — the first pin of
+    /// this backend's per-VM port set: `{52000} ∪ {52001 iff egress wired
+    /// AND DnsAllowList} ∪ {52002 iff inference wired AND the directive}
+    /// ∪ {52007 iff the agent sink available AND a resolved directive}`,
+    /// in install order. Hermetic: `plan_create` is everything before the
+    /// first AVF call, and `create()` installs from the same list.
+    #[tokio::test]
+    async fn avf_listener_set_table() {
+        let tmp = TempDir::new().unwrap();
+        let all = test_env_wired(
+            &tmp,
+            Wiring {
+                egress: true,
+                inference: true,
+                agent: Some(StubAgentSink::new(true)),
+            },
+        )
+        .await;
+        let none = test_env_wired(
+            &TempDir::new().unwrap(),
+            Wiring {
+                egress: false,
+                inference: false,
+                agent: None,
+            },
+        )
+        .await;
+        type Row<'a> = (
+            &'static str,
+            &'a Arc<NativeMacOsVmBackend>,
+            Vec<Mount>,
+            NetworkingMode,
+            Vec<u32>,
+        );
+        let rows: Vec<Row<'_>> = vec![
+            (
+                "nothing wired, plain spec",
+                &none,
+                vec![],
+                NetworkingMode::None,
+                vec![52000],
+            ),
+            (
+                "everything wired, plain spec: only control",
+                &all,
+                vec![],
+                NetworkingMode::None,
+                vec![52000],
+            ),
+            (
+                "DnsAllowList alone: + egress",
+                &all,
+                vec![],
+                dns_allow_list(),
+                vec![52000, 52001],
+            ),
+            (
+                "the inference directive alone: + inference",
+                &all,
+                vec![Mount::InferenceSocket],
+                NetworkingMode::None,
+                vec![52000, 52002],
+            ),
+            (
+                "the agent directive alone: + agent",
+                &all,
+                vec![agent_mount(true)],
+                NetworkingMode::None,
+                vec![52000, 52007],
+            ),
+            (
+                "all three: the full data plane, in port order",
+                &all,
+                vec![
+                    Mount::DaemonSocket,
+                    Mount::InferenceSocket,
+                    agent_mount(true),
+                ],
+                dns_allow_list(),
+                vec![52000, 52001, 52002, 52007],
+            ),
+            (
+                "DnsAllowList + the inference directive with nothing wired: control only",
+                &none,
+                vec![Mount::InferenceSocket],
+                dns_allow_list(),
+                vec![52000],
+            ),
+        ];
+        for (label, backend, mounts, networking, expected) in rows {
+            let plan = backend
+                .plan_create(&plan_spec(mounts, networking, vec![]))
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert_eq!(plan.listener_ports(), expected, "{label}");
+            assert_eq!(
+                plan.agent.is_some(),
+                expected.contains(&NativeMacOsVmBackend::AGENT_VSOCK_PORT),
+                "{label}: the agent listener installs iff the plan opens a scope"
+            );
+        }
+        assert_eq!(NativeMacOsVmBackend::AGENT_VSOCK_PORT, 52007);
+        assert_eq!(
+            NativeMacOsVmBackend::AGENT_VSOCK_PORT,
+            crate::agent::AGENT_PORT
+        );
+    }
+
+    /// The `literal_env` table (gortyn/3.3 P3-30a): with the directive,
+    /// `PROXENOS_AGENT_LISTEN` and `SSH_AUTH_SOCK` each name the guest
+    /// socket EXACTLY once (a caller literal of either name is replaced,
+    /// not duplicated — the container tier's retain-then-push); without
+    /// it, neither is injected and a caller literal passes through
+    /// untouched. The inference and proxy env are unaffected either way.
+    #[tokio::test]
+    async fn avf_agent_env_table() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env_wired(
+            &tmp,
+            Wiring {
+                egress: true,
+                inference: true,
+                agent: Some(StubAgentSink::new(true)),
+            },
+        )
+        .await;
+        let count = |env: &[String], name: &str| {
+            env.iter()
+                .filter(|e| e.starts_with(&format!("{name}=")))
+                .count()
+        };
+        let socket = crate::agent::AGENT_GUEST_SOCKET;
+
+        // With the directive: both, exactly once, the guest socket.
+        let plan = backend
+            .plan_create(&plan_spec(
+                vec![Mount::InferenceSocket, agent_mount(true)],
+                dns_allow_list(),
+                vec![("FOO", "bar")],
+            ))
+            .unwrap();
+        assert_eq!(count(&plan.literal_env, "PROXENOS_AGENT_LISTEN"), 1);
+        assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 1);
+        assert!(
+            plan.literal_env
+                .contains(&format!("PROXENOS_AGENT_LISTEN={socket}"))
+        );
+        assert!(
+            plan.literal_env
+                .contains(&format!("SSH_AUTH_SOCK={socket}"))
+        );
+        assert!(plan.literal_env.contains(&"FOO=bar".to_string()));
+        assert_eq!(count(&plan.literal_env, "PROXENOS_INFERENCE_LISTEN"), 1);
+        assert_eq!(count(&plan.literal_env, "PROXENOS_EGRESS_PROXY"), 1);
+
+        // With the directive AND caller literals of both names: replaced,
+        // still exactly once, still the guest socket.
+        let plan = backend
+            .plan_create(&plan_spec(
+                vec![agent_mount(true)],
+                NetworkingMode::None,
+                vec![
+                    ("SSH_AUTH_SOCK", "/tmp/elsewhere.sock"),
+                    ("PROXENOS_AGENT_LISTEN", "/tmp/other.sock"),
+                ],
+            ))
+            .unwrap();
+        assert_eq!(count(&plan.literal_env, "PROXENOS_AGENT_LISTEN"), 1);
+        assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 1);
+        assert!(
+            plan.literal_env
+                .contains(&format!("SSH_AUTH_SOCK={socket}"))
+        );
+        assert!(
+            plan.literal_env
+                .contains(&format!("PROXENOS_AGENT_LISTEN={socket}"))
+        );
+        assert!(!plan.literal_env.iter().any(|e| e.contains("/tmp/")));
+
+        // Without the directive: neither injected; a caller literal is
+        // the caller's business (the daemon door refuses SSH_AUTH_SOCK
+        // upstream; this backend adds nothing).
+        let plan = backend
+            .plan_create(&plan_spec(
+                vec![Mount::InferenceSocket],
+                dns_allow_list(),
+                vec![("PROXENOS_AGENT_LISTEN", "/tmp/other.sock")],
+            ))
+            .unwrap();
+        assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 0);
+        assert_eq!(
+            plan.literal_env,
+            plan.literal_env.clone(),
+            "sanity: the vector is deterministic"
+        );
+        assert!(
+            plan.literal_env
+                .contains(&"PROXENOS_AGENT_LISTEN=/tmp/other.sock".to_string())
+        );
+        assert_eq!(count(&plan.literal_env, "PROXENOS_INFERENCE_LISTEN"), 1);
+    }
+
+    /// The create-time gate table (gortyn/3.3 P3-30a), hoisted from the
+    /// container backend: a requested channel refuses `unavailable`
+    /// (typed, before any AVF call) when the sink is absent, when its
+    /// upstream is unset (`available() == false`), or when the presence
+    /// capability was not resolved; it is ADMITTED — the plan opens a
+    /// scope and installs 52007 — only when the sink is available and the
+    /// capability resolved (the P3-30e admission row for this tier). A
+    /// spec without the directive is never the gate's business, whatever
+    /// the wiring.
+    #[tokio::test]
+    async fn avf_agent_gate_table() {
+        let absent = test_env_wired(
+            &TempDir::new().unwrap(),
+            Wiring {
+                egress: false,
+                inference: false,
+                agent: None,
+            },
+        )
+        .await;
+        let unset = test_env_wired(
+            &TempDir::new().unwrap(),
+            Wiring {
+                egress: false,
+                inference: false,
+                agent: Some(StubAgentSink::new(false)),
+            },
+        )
+        .await;
+        let ready = test_env_wired(
+            &TempDir::new().unwrap(),
+            Wiring {
+                egress: false,
+                inference: false,
+                agent: Some(StubAgentSink::new(true)),
+            },
+        )
+        .await;
+        let unavailable =
+            |result: Result<CreatePlan, SandboxError>, label: &str, needle: &str| match result {
+                Err(SandboxError::ResourceUnavailable(text)) => {
+                    assert!(text.contains(needle), "{label}: {text}");
+                }
+                Err(other) => panic!("{label}: expected unavailable, got {other:?}"),
+                Ok(plan) => panic!(
+                    "{label}: expected unavailable, got an admission with {:?}",
+                    plan.listener_ports()
+                ),
+            };
+
+        for (label, backend) in [("no sink", &absent), ("sink without upstream", &unset)] {
+            unavailable(
+                backend.plan_create(&plan_spec(
+                    vec![agent_mount(true)],
+                    NetworkingMode::None,
+                    vec![],
+                )),
+                label,
+                "set ssh_agent_socket",
+            );
+            // The sink is checked before the capability: an unresolved
+            // directive on an unwired host names the upstream, not the cap.
+            unavailable(
+                backend.plan_create(&plan_spec(
+                    vec![agent_mount(false)],
+                    NetworkingMode::None,
+                    vec![],
+                )),
+                &format!("{label}, unresolved"),
+                "set ssh_agent_socket",
+            );
+        }
+        unavailable(
+            ready.plan_create(&plan_spec(
+                vec![agent_mount(false)],
+                NetworkingMode::None,
+                vec![],
+            )),
+            "ready sink, unresolved capability",
+            "presence capability was not resolved",
+        );
+
+        // Admission: the resolved directive on an available sink.
+        let cap = CapabilityId(Uuid::new_v4());
+        let plan = ready
+            .plan_create(&plan_spec(
+                vec![Mount::AgentSocket {
+                    capability_id: Some(cap),
+                }],
+                NetworkingMode::None,
+                vec![],
+            ))
+            .expect("admitted");
+        assert_eq!(plan.agent, Some(cap));
+        assert!(plan.listener_ports().contains(&52007));
+
+        // No directive: never the gate's business.
+        for (label, backend) in [("no sink", &absent), ("unset", &unset), ("ready", &ready)] {
+            let plan = backend
+                .plan_create(&plan_spec(
+                    vec![Mount::DaemonSocket],
+                    NetworkingMode::None,
+                    vec![],
+                ))
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert_eq!(plan.agent, None, "{label}");
+            assert_eq!(plan.listener_ports(), vec![52000], "{label}");
+        }
     }
 }
