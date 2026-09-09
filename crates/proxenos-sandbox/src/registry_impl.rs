@@ -171,10 +171,24 @@ impl SandboxRegistryImpl {
 /// `Mount::AgentSocket` is refused here, before any backend sees the spec,
 /// on the ONE platform that has no agent transport — Windows HCS — with
 /// the same text the codec translator answers. Linux and macOS admit it
-/// to their backends: the container tier has served it since gortyn/3.2;
-/// the two VM backends refuse it typed in their own `create()` until
-/// P3-30a/b replace those refusals. Pure over the mounts, so the table
-/// pins each lane's own arm. `None` means "not this door's business".
+/// to their backends, where each tier's own create-time gate decides
+/// (a wired sink with an upstream + a resolved presence capability, else
+/// `unavailable`). Pure over the mounts, so the table pins each lane's
+/// own arm. `None` means "not this door's business".
+///
+/// The refusal/admission table (P3-30e) is four pins, one per door: this
+/// door's Windows-only refusal
+/// (`agent_socket_platform_door_refuses_on_windows_only`, the refusal arm
+/// exercised on the Windows lane, the admission on Linux and macOS); the
+/// codec translator's refusal
+/// (`codec::tests::translate_windows_mounts_refuses_the_agent_socket_directive_verbatim`,
+/// every lane); the AVF admission
+/// (`backend::native_macos_vm::tests::avf_agent_gate_table`, the resolved
+/// directive on an available sink opens a scope and installs 52007); and
+/// the Firecracker admission
+/// (`integration::firecracker::create_binds_the_agent_mux_iff_the_directive`,
+/// the same directive binds `v.sock_52007` before start). HCS is the
+/// one tier that refuses typed, and it does so at two doors.
 pub(crate) fn agent_socket_refused_by_platform(mounts: &[crate::Mount]) -> Option<SandboxError> {
     let requested = mounts
         .iter()
