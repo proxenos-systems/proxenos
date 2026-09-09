@@ -574,7 +574,7 @@ back into this file.
   specs touched, dep additions, decisions worth vetoing, and the acceptance
   criteria you'll verify against. The skeleton and its **hard-requirement**
   blocks — data inventory · custody table · approval surface (any signed format
-  or human authorization) · disclosure — are
+  or human authorization) · disclosure · session plan (multi-session work) — are
   [`docs/plan-template.md`](docs/plan-template.md); read it before drafting.
 - After implementation, run the acceptance gate locally before claiming ready.
 - A batch big enough to parallelise across agents follows

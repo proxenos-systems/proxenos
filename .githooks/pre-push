@@ -2,7 +2,8 @@
 # Pre-push: two local lanes for what the default gate cannot see, scoped by the
 # paths a push changes. WIP bypass for either: `git push --no-verify`.
 #
-#   win  — when a push touches Rust (crates/, proto/, the manifests), run
+#   win  — when a push touches Rust (every workspace member — crates/ and
+#          app/src-tauri/ — proto/, the manifests), run
 #          `scripts/gate.sh win`: the Windows lane's clippy cross-checked for
 #          x86_64-pc-windows-gnu (~30 s warm). An item behind `#[cfg(unix)]`
 #          named from a file every backend compiles builds on macOS AND Linux
@@ -24,7 +25,7 @@ ZERO='0000000000000000000000000000000000000000'
 
 # Any Rust change can hide a platform-cfg mistake; the lane is cheap enough to
 # run on all of it.
-WIN_PATHS='^(crates/|proto/|Cargo\.toml$|Cargo\.lock$)'
+WIN_PATHS='^(crates/|app/src-tauri/|proto/|Cargo\.toml$|Cargo\.lock$)'
 # Paths whose changes the AVF VM suite is meant to catch. Edit to taste — broader
 # means the suite runs more often (safer, slower); proxenos-daemon/src/ is left out
 # deliberately (its sandbox/recipe dispatch is exercised by the hermetic e2e that
