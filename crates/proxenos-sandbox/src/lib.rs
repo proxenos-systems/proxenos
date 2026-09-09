@@ -104,8 +104,18 @@ pub mod spec;
 /// `ssh_config` stanza + the `known_hosts` derived from the operator's
 /// trust store. The container backend writes the files into the control
 /// directory; the VM backends deliver the same bytes over the control
-/// channel (gortyn/3.3) — one derivation, never forked.
-#[cfg(unix)]
+/// channel (gortyn/3.3) — one derivation, never forked. The derivation is
+/// pure and compiles on every target (the shared `control_host` names its
+/// types on Windows too); only the container tier's writer is Unix-only,
+/// and the HCS tier has no consumer until it delivers the client files
+/// (PRD decision 8) — hence the Windows-only dead-code allow.
+#[cfg_attr(
+    windows,
+    allow(
+        dead_code,
+        reason = "no Windows consumer until the HCS tier delivers the client files"
+    )
+)]
 pub(crate) mod ssh_plumbing;
 pub mod store;
 pub mod supervisor;

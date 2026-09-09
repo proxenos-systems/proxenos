@@ -811,6 +811,17 @@ pub(crate) struct PendingClientFiles {
     files: proxenos_proto::sandbox_control::SshClientFiles,
 }
 
+// `plan` / `bounded` / `encoded_frame_len` are called by the two Unix VM
+// backends at create; on Windows the HCS tier queues nothing here yet (PRD
+// decision 8), so the planners are dead there while the struct and the
+// handshake's send stay live.
+#[cfg_attr(
+    windows,
+    allow(
+        dead_code,
+        reason = "no Windows planner until the HCS tier delivers the client files"
+    )
+)]
 impl PendingClientFiles {
     /// Plan the files for a VM sandbox at create: `None` unless the
     /// sandbox is `DnsAllowList` (the `plan_plumbing` rule — nothing

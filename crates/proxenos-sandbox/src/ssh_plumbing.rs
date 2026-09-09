@@ -798,6 +798,7 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 /// container tier's delivery; the VM tiers send the same bytes as the
 /// `SshClientFiles` control frame (`PendingClientFiles`, gortyn/3.3) and
 /// the guest writes them.
+#[cfg(unix)]
 #[cfg_attr(
     not(target_os = "linux"),
     allow(dead_code, reason = "the container tier's writer")
@@ -909,7 +910,10 @@ pub(crate) fn destination_label(d: &AllowedDestination) -> String {
     }
 }
 
-#[cfg(test)]
+// Unix-only like the module's consumers: the writer test reads Unix modes,
+// and the real-client oracle spawns `ssh`/`sshd`; the derivation has no
+// Windows consumer to pin yet (the HCS tier, PRD decision 8).
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use proxenos_capabilities::NetworkPolicy;
