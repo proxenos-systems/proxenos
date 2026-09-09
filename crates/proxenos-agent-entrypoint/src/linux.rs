@@ -1076,6 +1076,14 @@ const INFERENCE_SOCKET_PATH: &str = "/run/proxenos/inference.sock";
 /// `NativeMacOsVmBackend::INFERENCE_VSOCK_PORT`
 /// (`proxenos_sandbox::inference::INFERENCE_PORT`).
 const INFERENCE_VSOCK_PORT: u32 = 52002;
+/// Per-VM SSH-agent vsock listener port (gortyn/3.3) — the fourth per-VM
+/// port after control + egress + inference, and ONE number on both VM
+/// tiers: AVF leaves 52003–52006 unallocated (the Firecracker 9p share
+/// plane's numbers) so the guest ABI stays constants-only, no port on the
+/// wire. The in-guest agent relay dials this once per accepted
+/// `SSH_AUTH_SOCK` client. Mirrors `proxenos_sandbox::agent::AGENT_PORT`
+/// (the daemon-side half of the same constant).
+const AGENT_VSOCK_PORT: u32 = 52007;
 
 fn discover_identity() -> Result<Identity, String> {
     let cmdline = read_proc_cmdline();
@@ -2157,21 +2165,26 @@ fn own_thread_count() -> Option<usize> {
     (n > 0).then_some(n)
 }
 
-/// Start the in-sandbox loopback relays the daemon wired: the egress
-/// relay (v1.0/3.4) and/or the inference pump (v1.0/phase-7).
+/// Start the in-sandbox relays the daemon wired: the egress relay
+/// (v1.0/3.4), the inference pump (v1.0/phase-7), and — on the VM
+/// transports only — the SSH-agent relay (gortyn/3.3).
 ///
 /// Each is gated on its env var — `PROXENOS_EGRESS_PROXY` carries the
 /// loopback address the egress relay binds (e.g. `127.0.0.2:3128`,
 /// injected alongside the harness's `http(s)_proxy` vars);
 /// `PROXENOS_INFERENCE_LISTEN` carries the address the inference pump
 /// binds (`127.0.0.1:52002`, what the recipe-translated `*_BASE_URL`
-/// points the harness at). Both are **dumb byte pumps**: each accepted
-/// TCP connection is spliced to the matching daemon channel — egress to
-/// the daemon egress proxy (UDS `/run/proxenos/egress.sock` / vsock
-/// [`EGRESS_VSOCK_PORT`]), inference to the daemon endpoint (UDS
-/// [`INFERENCE_SOCKET_PATH`] / vsock [`INFERENCE_VSOCK_PORT`]). No HTTP
-/// parsing here; the daemon attributes each connection structurally (the
-/// per-sandbox socket / per-VM listener IS the identity).
+/// points the harness at); `PROXENOS_AGENT_LISTEN` carries the path of
+/// the guest-local Unix socket the agent arm binds (what the backend's
+/// `SSH_AUTH_SOCK` names, see [`agent_listen_path`]). All three are
+/// **dumb byte pumps**: each accepted connection is spliced to the
+/// matching daemon channel — egress to the daemon egress proxy (UDS
+/// `/run/proxenos/egress.sock` / vsock [`EGRESS_VSOCK_PORT`]), inference
+/// to the daemon endpoint (UDS [`INFERENCE_SOCKET_PATH`] / vsock
+/// [`INFERENCE_VSOCK_PORT`]), the agent to the daemon's agent door (vsock
+/// [`AGENT_VSOCK_PORT`]). No protocol parsing here; the daemon attributes
+/// each connection structurally (the per-sandbox socket / per-VM listener
+/// IS the identity).
 ///
 /// Best-effort: missing env vars (nothing wired) or a bind failure
 /// return quietly — the harness then lacks that path (fail-closed). Each
@@ -2179,7 +2192,8 @@ fn own_thread_count() -> Option<usize> {
 fn start_relays(transport: Transport) {
     let egress_addr = std::env::var("PROXENOS_EGRESS_PROXY").ok();
     let inference_addr = std::env::var("PROXENOS_INFERENCE_LISTEN").ok();
-    if egress_addr.is_none() && inference_addr.is_none() {
+    let agent_path = agent_listen_path(transport, std::env::var("PROXENOS_AGENT_LISTEN").ok());
+    if egress_addr.is_none() && inference_addr.is_none() && agent_path.is_none() {
         return;
     }
     // The sandbox `lo` is administratively DOWN on BOTH backends — youki
@@ -2187,8 +2201,11 @@ fn start_relays(transport: Transport) {
     // fresh AVF guest has no init to bring it up — so dialing any loopback
     // relay address fails ENETUNREACH. Bring `lo` up before binding.
     // Best-effort: log and continue on failure — that yields fail-closed
-    // relays (unreachable), not a retained capability.
-    if let Err(e) = bring_up_loopback() {
+    // relays (unreachable), not a retained capability. Only the two TCP
+    // relays need it; the agent arm is a filesystem socket.
+    if (egress_addr.is_some() || inference_addr.is_some())
+        && let Err(e) = bring_up_loopback()
+    {
         eprintln!("proxenos-agent-entrypoint: bring up lo for relays: {e}");
     }
     // Cap-drop is the Linux-container path ONLY. There the relay env vars
@@ -2196,9 +2213,10 @@ fn start_relays(transport: Transport) {
     // when `capabilities_for` granted this init a transient `CAP_NET_ADMIN`
     // for the `lo` bring-up above (the grant condition is egress-wired OR
     // inference-wired — the same disjunction as this function's early
-    // return) — so drop ALL caps now and the init serves its whole life at
-    // zero caps (matching the unwired lockdown), the relay threads + every
-    // exec child inheriting nothing.
+    // return on the container transport, where `agent_path` is `None` by
+    // construction) — so drop ALL caps now and the init serves its whole
+    // life at zero caps (matching the unwired lockdown), the relay threads +
+    // every exec child inheriting nothing.
     //
     // On the AVF guest (`Transport::Vsock`) the entrypoint is real root in
     // the VM with a full cap set and NO daemon cap-grant: the VM boundary is
@@ -2236,6 +2254,143 @@ fn start_relays(transport: Transport) {
     }
     if let Some(addr) = inference_addr {
         spawn_relay_listener("inference", &addr, transport, connect_inference_upstream);
+    }
+    if let Some(path) = agent_path {
+        spawn_agent_listener(&path, transport);
+    }
+}
+
+/// The agent relay arm's gate (gortyn/3.3 P3-29a): `PROXENOS_AGENT_LISTEN`
+/// names the guest-local socket the arm binds, and it is honoured on the
+/// VM transports ONLY. On the container transport `SSH_AUTH_SOCK` names
+/// the daemon's bind-mounted listener directly and the backend sets no
+/// gate; were the variable to reach a container init anyway (a recipe's
+/// literal env), the arm must still not exist there — the transport, not
+/// the variable, is the gate, exactly like the cap-drop above. Pure over
+/// its inputs so the table test pins the predicate without touching the
+/// process environment.
+fn agent_listen_path(transport: Transport, configured: Option<String>) -> Option<String> {
+    match transport {
+        Transport::Vsock { .. } => configured.filter(|p| !p.is_empty()),
+        Transport::Uds => None,
+    }
+}
+
+/// Bind the guest-local SSH-agent socket at `path` and serve its accept
+/// loop on a detached thread, splicing each accepted client to a fresh
+/// vsock connection to the daemon's agent door
+/// ([`connect_agent_upstream`]). The third relay arm beside egress and
+/// inference — a dumb byte pump like them: no agent-protocol parsing
+/// here, and the guest asserts nothing (the daemon attributes the
+/// connection by its per-VM listener; a request names a KEY, never a
+/// sandbox). Bind failure logs and continues: with no socket there is no
+/// `IdentityAgent` target and `ssh` has no key — fail-closed, the same
+/// posture as a TCP relay that failed to bind. No guest-side connection
+/// cap: the daemon's per-sandbox budget governs and an excess connection
+/// reads EOF.
+fn spawn_agent_listener(path: &str, transport: Transport) {
+    let listener = match bind_agent_socket(std::path::Path::new(path)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: agent relay bind {path}: {e}");
+            return;
+        }
+    };
+    std::thread::spawn(move || {
+        serve_agent_listener(
+            listener,
+            transport,
+            std::sync::Arc::new(connect_agent_upstream),
+        );
+    });
+}
+
+/// Bind a listening Unix socket at `path` that is never observable with
+/// a wider mode than 0600: bind under a sibling temp name, `chmod`, then
+/// `rename` into place (a bound socket inode moves with its name on
+/// Linux), so no client can connect between `bind(2)` and the `chmod`. A
+/// stale socket at either name (a previous boot's, on a persistent
+/// directory) is unlinked first; the guest's `/run/proxenos` is a fresh
+/// tmpfs, so this is belt-and-braces. Within the one-trust-domain VM the
+/// mode is defence in depth, not the boundary — every process there is
+/// root; the VM boundary is the isolation.
+fn bind_agent_socket(path: &std::path::Path) -> Result<std::os::unix::net::UnixListener, String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("{}: not a file path", path.display()))?;
+    let staged = path.with_file_name(format!(".{name}.{}", std::process::id()));
+    for p in [&staged, path] {
+        match std::fs::remove_file(p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("unlink stale {}: {e}", p.display())),
+        }
+    }
+    let listener = std::os::unix::net::UnixListener::bind(&staged)
+        .map_err(|e| format!("bind {}: {e}", staged.display()))?;
+    let publish = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("chmod 0600 {}: {e}", staged.display()))
+        .and_then(|()| {
+            std::fs::rename(&staged, path)
+                .map_err(|e| format!("rename into {}: {e}", path.display()))
+        });
+    if let Err(e) = publish {
+        let _ = std::fs::remove_file(&staged);
+        return Err(e);
+    }
+    Ok(listener)
+}
+
+/// How the agent accept loop reaches its upstream. Production passes
+/// [`connect_agent_upstream`]; the hermetic test substitutes a tempdir
+/// echo socket — the vsock dial has no loopback stand-in on a test host,
+/// so the loop itself is only exercisable through this seam.
+type AgentUpstreamDial =
+    std::sync::Arc<dyn Fn(Transport) -> Result<DaemonStream, String> + Send + Sync>;
+
+/// The agent arm's accept loop: thread-per-connection (the exec-worker
+/// precedent), each client spliced to a fresh upstream by [`relay_pump`].
+/// A refused dial drops the client, which reads EOF at once — the daemon
+/// listener's own behaviour for a full queue, seen from one hop further
+/// in. Transient accept faults log and keep the listener.
+fn serve_agent_listener(
+    listener: std::os::unix::net::UnixListener,
+    transport: Transport,
+    connect: AgentUpstreamDial,
+) {
+    for stream in listener.incoming() {
+        match stream {
+            Ok(client) => {
+                let connect = connect.clone();
+                std::thread::spawn(move || match connect(transport) {
+                    Ok(upstream) => relay_pump("agent", client, upstream),
+                    Err(e) => eprintln!("proxenos-agent-entrypoint: agent connect: {e}"),
+                });
+            }
+            Err(e) => {
+                eprintln!("proxenos-agent-entrypoint: agent accept: {e}");
+            }
+        }
+    }
+}
+
+/// Connect the agent relay's upstream: vsock [`AGENT_VSOCK_PORT`] on the
+/// host CID, on either VM tier. The container transport has no upstream
+/// here by design — there `SSH_AUTH_SOCK` IS the daemon's bind-mounted
+/// listener — and [`agent_listen_path`] never starts the arm on it, so
+/// this arm is unreachable; it refuses rather than dials anything.
+fn connect_agent_upstream(transport: Transport) -> Result<DaemonStream, String> {
+    match transport {
+        Transport::Uds => Err(
+            "the agent relay has no upstream on the container transport (SSH_AUTH_SOCK \
+             names the bind-mounted daemon listener there)"
+                .to_string(),
+        ),
+        Transport::Vsock { cid, .. } => {
+            connect_vsock(cid, AGENT_VSOCK_PORT).map(DaemonStream::Vsock)
+        }
     }
 }
 
@@ -2319,26 +2474,56 @@ fn relay_one(
             return;
         }
     };
-    relay_pump(client, upstream);
+    relay_pump(label, client, upstream);
 }
 
-/// Bidirectionally splice an accepted TCP `client` and a connected
+/// The accepted side of a relay: what [`relay_pump`] needs from a client
+/// stream and nothing more — a second owning handle for the second copy
+/// direction, and a write-side half-close so the peer sees EOF. Two
+/// implementers: the TCP relays' `TcpStream` and the agent arm's
+/// `UnixStream` (gortyn/3.3), whose std types spell these identically but
+/// share no trait.
+trait RelayClient: Read + Write + Send + Sized + 'static {
+    fn try_clone(&self) -> io::Result<Self>;
+    fn shutdown_write(&self) -> io::Result<()>;
+}
+
+impl RelayClient for std::net::TcpStream {
+    fn try_clone(&self) -> io::Result<Self> {
+        std::net::TcpStream::try_clone(self)
+    }
+    fn shutdown_write(&self) -> io::Result<()> {
+        self.shutdown(std::net::Shutdown::Write)
+    }
+}
+
+impl RelayClient for UnixStream {
+    fn try_clone(&self) -> io::Result<Self> {
+        UnixStream::try_clone(self)
+    }
+    fn shutdown_write(&self) -> io::Result<()> {
+        self.shutdown(std::net::Shutdown::Write)
+    }
+}
+
+/// Bidirectionally splice an accepted `client` and a connected
 /// `upstream` until either side closes. Each direction owns an
 /// independent `try_clone`d fd so the two copy loops don't contend on a
 /// single handle. Factored out of [`relay_one`] so the byte-pump is
-/// unit-testable without a real egress endpoint.
-fn relay_pump(client: std::net::TcpStream, upstream: DaemonStream) {
+/// unit-testable without a real egress endpoint; `label` names the arm
+/// in the failure log.
+fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonStream) {
     let client_to_up = match client.try_clone() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("proxenos-agent-entrypoint: egress client clone: {e}");
+            eprintln!("proxenos-agent-entrypoint: {label} client clone: {e}");
             return;
         }
     };
     let up_to_client = match upstream.try_clone() {
         Ok(u) => u,
         Err(e) => {
-            eprintln!("proxenos-agent-entrypoint: egress upstream clone: {e}");
+            eprintln!("proxenos-agent-entrypoint: {label} upstream clone: {e}");
             return;
         }
     };
@@ -2355,7 +2540,7 @@ fn relay_pump(client: std::net::TcpStream, upstream: DaemonStream) {
     let mut src = up_to_client;
     let mut dst = client;
     let _ = io::copy(&mut src, &mut dst);
-    let _ = dst.shutdown(std::net::Shutdown::Write);
+    let _ = dst.shutdown_write();
 
     let _ = pump.join();
 }
@@ -2656,7 +2841,7 @@ mod tests {
         let relay_thread = std::thread::spawn(move || {
             let (server_side, _) = tcp.accept().unwrap();
             let upstream = DaemonStream::Unix(UnixStream::connect(&relay_sock).unwrap());
-            relay_pump(server_side, upstream);
+            relay_pump("egress", server_side, upstream);
         });
 
         // Harness side: connect, send, half-close, read the echo back.
@@ -2671,6 +2856,194 @@ mod tests {
         let _ = relay_thread.join();
         let _ = uds_thread.join();
         let _ = std::fs::remove_file(&sock);
+    }
+
+    // ============================================================
+    // gortyn/3.3 P3-29a: the SSH-agent relay arm. Hermetic — a tempdir
+    // UDS stands in for the daemon's vsock agent door; the arm's own
+    // listener is the real `bind_agent_socket` + `serve_agent_listener`.
+    // ============================================================
+
+    /// A fresh per-test directory under the platform temp dir (the
+    /// crate has no tempfile dev-dep; `sun_path` is short here).
+    fn agent_test_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("proxenos-agent-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The agent arm's gate is the TRANSPORT, never the variable alone:
+    /// the container tier's `SSH_AUTH_SOCK` names the bind-mounted daemon
+    /// listener, so a `PROXENOS_AGENT_LISTEN` that reaches a container init
+    /// (a recipe's literal env) starts nothing there; on a VM transport the
+    /// configured path is the socket, and an empty value is no gate.
+    #[test]
+    fn agent_listen_path_is_honoured_on_vm_transports_only() {
+        let vsock = Transport::Vsock {
+            cid: DAEMON_VSOCK_CID,
+            port: DAEMON_VSOCK_PORT,
+        };
+        let path = Some("/run/proxenos/agent.sock".to_string());
+        assert_eq!(agent_listen_path(vsock, path.clone()), path);
+        assert_eq!(agent_listen_path(Transport::Uds, path), None);
+        assert_eq!(agent_listen_path(vsock, None), None);
+        assert_eq!(agent_listen_path(vsock, Some(String::new())), None);
+    }
+
+    /// The `relay_forwards_bytes_both_directions` template with the agent
+    /// arm's real listener on the client side: `ssh` connects to the bound
+    /// `SSH_AUTH_SOCK`, the loop dials the upstream once per client, bytes
+    /// round-trip both ways, the loop survives its first client (a second
+    /// one is served), the socket publishes at 0600 with no staged name
+    /// left beside it.
+    #[test]
+    fn agent_relay_forwards_bytes_both_directions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::net::{UnixListener, UnixStream};
+
+        let dir = agent_test_dir("fwd");
+        let up = dir.join("up.sock");
+        let uds = UnixListener::bind(&up).unwrap();
+        // Upstream "daemon agent door": echo bytes until EOF, one client
+        // after another.
+        let uds_thread = std::thread::spawn(move || {
+            for conn in uds.incoming().take(2) {
+                let mut conn = conn.unwrap();
+                let mut buf = [0u8; 1024];
+                loop {
+                    let n = match conn.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    if conn.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+
+        let agent = dir.join("agent.sock");
+        let listener = bind_agent_socket(&agent).unwrap();
+        let mode = std::fs::metadata(&agent).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "agent socket mode");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with('.'))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "staged name left behind: {leftovers:?}"
+        );
+
+        let dial_target = up.clone();
+        let dial: AgentUpstreamDial = std::sync::Arc::new(move |t| {
+            assert!(matches!(t, Transport::Vsock { .. }));
+            UnixStream::connect(&dial_target)
+                .map(DaemonStream::Unix)
+                .map_err(|e| e.to_string())
+        });
+        let transport = Transport::Vsock {
+            cid: DAEMON_VSOCK_CID,
+            port: DAEMON_VSOCK_PORT,
+        };
+        std::thread::spawn(move || serve_agent_listener(listener, transport, dial));
+
+        for msg in [&b"agent relay round trip"[..], &b"second client"[..]] {
+            let mut client = UnixStream::connect(&agent).unwrap();
+            client
+                .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+                .unwrap();
+            client.write_all(msg).unwrap();
+            client.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut got = Vec::new();
+            client.read_to_end(&mut got).unwrap();
+            assert_eq!(&got, msg, "relay did not round-trip bytes");
+        }
+
+        let _ = uds_thread.join();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream EOF closes the client: when the daemon side hangs up (the
+    /// door refused the connection, or the sandbox is being torn down) the
+    /// client must read EOF rather than hang on a half-open socket — the
+    /// upstream→client copy ending half-closes the client's write side.
+    /// A refused dial is the same from the client's seat: EOF at once.
+    #[test]
+    fn agent_relay_closes_the_client_on_upstream_eof_or_refused_dial() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+
+        let dir = agent_test_dir("eof");
+        let up = dir.join("up.sock");
+        let uds = UnixListener::bind(&up).unwrap();
+        // Upstream: accept, write a banner, hang up without reading.
+        let uds_thread = std::thread::spawn(move || {
+            let (mut conn, _) = uds.accept().unwrap();
+            conn.write_all(b"bye").unwrap();
+        });
+
+        let agent = dir.join("agent.sock");
+        let listener = bind_agent_socket(&agent).unwrap();
+        let dial_target = up.clone();
+        let dials = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let dials_seen = dials.clone();
+        let dial: AgentUpstreamDial = std::sync::Arc::new(move |_| {
+            // The first client reaches the upstream; every later one is
+            // refused at the dial.
+            if dials_seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                UnixStream::connect(&dial_target)
+                    .map(DaemonStream::Unix)
+                    .map_err(|e| e.to_string())
+            } else {
+                Err("refused for the test".to_string())
+            }
+        });
+        let transport = Transport::Vsock {
+            cid: DAEMON_VSOCK_CID,
+            port: DAEMON_VSOCK_PORT,
+        };
+        std::thread::spawn(move || serve_agent_listener(listener, transport, dial));
+
+        let deadline = Some(std::time::Duration::from_secs(20));
+        let mut client = UnixStream::connect(&agent).unwrap();
+        client.set_read_timeout(deadline).unwrap();
+        let mut got = Vec::new();
+        client
+            .read_to_end(&mut got)
+            .expect("client must see EOF after upstream hangs up");
+        assert_eq!(&got, b"bye");
+        let _ = uds_thread.join();
+
+        let mut refused = UnixStream::connect(&agent).unwrap();
+        refused.set_read_timeout(deadline).unwrap();
+        let mut got = Vec::new();
+        refused
+            .read_to_end(&mut got)
+            .expect("client must see EOF when the dial is refused");
+        assert!(got.is_empty());
+        assert_eq!(dials.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stale name at the socket path (a regular file here; a previous
+    /// boot's socket on a persistent directory in life) is replaced, not
+    /// a bind failure; the published inode is the listening socket.
+    #[test]
+    fn bind_agent_socket_replaces_a_stale_name() {
+        use std::os::unix::fs::FileTypeExt as _;
+        use std::os::unix::net::UnixStream;
+
+        let dir = agent_test_dir("stale");
+        let agent = dir.join("agent.sock");
+        std::fs::write(&agent, b"stale").unwrap();
+        let listener = bind_agent_socket(&agent).unwrap();
+        assert!(std::fs::metadata(&agent).unwrap().file_type().is_socket());
+        let client = UnixStream::connect(&agent).unwrap();
+        let (_accepted, _) = listener.accept().unwrap();
+        drop(client);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // v1.0/phase-12 M12.5a: the data-plane self-test status-line core.
