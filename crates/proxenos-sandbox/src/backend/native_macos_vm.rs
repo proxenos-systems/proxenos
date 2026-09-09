@@ -251,6 +251,12 @@ pub struct NativeMacOsVmBackendDeps {
     /// connections are pushed through the sink (the `egress` injection
     /// pattern). `None` disables the channel entirely.
     pub inference: Option<Arc<dyn InferenceConnectionSink>>,
+    /// Brokered SSH-agent service (gortyn/3.3). Wired by the daemon on
+    /// every Unix host from S7a; the per-VM listener on
+    /// [`crate::agent::AGENT_PORT`] that consumes it — and the removal
+    /// of this backend's typed `Mount::AgentSocket` refusal — land with
+    /// P3-30a. Absence refuses a requested agent channel.
+    pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
 }
 
 impl std::fmt::Debug for NativeMacOsVmBackendDeps {
@@ -358,6 +364,9 @@ impl NativeMacOsVmBackend {
             guest_rootdisk: deps.guest_rootdisk,
             egress: deps.egress,
             inference: deps.inference,
+            // `deps.agent` is stored and consumed at P3-30a (the fourth
+            // per-VM listener); until then the directive is still refused
+            // typed in `create()` below.
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             avf_start_lock: Arc::new(tokio::sync::Mutex::new(())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
@@ -1757,6 +1766,7 @@ mod tests {
             guest_rootdisk: tmp.path().join("rootdisk.raw"),
             egress: None,
             inference: None,
+            agent: None,
         }))
     }
 

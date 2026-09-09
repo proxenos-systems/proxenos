@@ -418,6 +418,12 @@ pub struct FirecrackerBackendDeps {
     /// pushes into it iff the spec carries `Mount::InferenceSocket`.
     /// `None` keeps the drop loop.
     pub inference: Option<Arc<dyn InferenceConnectionSink>>,
+    /// Brokered SSH-agent service (gortyn/3.3). Wired by the daemon from
+    /// S7a; the `_52007` mux ([`crate::agent::AGENT_PORT`]) that pushes
+    /// into it — and the removal of this backend's typed
+    /// `Mount::AgentSocket` refusal — land with P3-30b. Absence refuses a
+    /// requested agent channel.
+    pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
 }
 
 impl std::fmt::Debug for FirecrackerBackendDeps {
@@ -505,6 +511,9 @@ impl FirecrackerBackend {
             guest_rootdisk: deps.guest_rootdisk,
             egress: deps.egress,
             inference: deps.inference,
+            // `deps.agent` is stored and consumed at P3-30b (the `_52007`
+            // mux); until then the directive is still refused typed in
+            // `create()` below.
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             next_cid: Arc::new(AtomicU32::new(3)),
             control: ControlHost::new("native_linux_vm", deps.audit, deps.broker),

@@ -13,6 +13,16 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 pub const AGENT_SOCKET_FILENAME: &str = "agent.sock";
 /// The only agent socket path the Linux backend injects into its guest.
 pub const AGENT_GUEST_SOCKET: &str = "/run/proxenos/agent.sock";
+/// The agent channel's one well-known number on the VM tiers (gortyn/3.3):
+/// the AVF per-VM vsock port and the Firecracker mux port the daemon
+/// listens on, dialled by the in-guest relay
+/// (`proxenos-agent-entrypoint`'s `AGENT_VSOCK_PORT`, the guest half of
+/// the same constant). One number on both tiers so the guest ABI stays
+/// constants-only — no port on the wire, no new cmdline token. AVF
+/// leaves 52003–52006 unallocated: those are the Firecracker 9p share
+/// plane's numbers, and a uniform value beats a per-tier one the guest
+/// could not verify.
+pub const AGENT_PORT: u32 = 52007;
 
 /// Byte stream accepted by a sandbox's agent listener.
 pub trait AgentDuplex: AsyncRead + AsyncWrite + Send + Unpin {}

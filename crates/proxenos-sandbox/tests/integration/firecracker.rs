@@ -250,6 +250,7 @@ fn build_fixture_with(
             guest_rootdisk: deps.guest_rootdisk,
             egress: egress.clone(),
             inference: sink.clone().map(|s| s as Arc<dyn InferenceConnectionSink>),
+            agent: None,
         },
         landlock,
     ));

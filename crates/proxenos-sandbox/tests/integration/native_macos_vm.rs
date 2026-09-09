@@ -125,6 +125,7 @@ async fn build_harness() -> Option<Harness> {
         guest_rootdisk: rootdisk,
         egress: None,
         inference: None,
+        agent: None,
     }));
 
     Some(Harness {

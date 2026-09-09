@@ -167,6 +167,23 @@ impl SandboxRegistryImpl {
     }
 }
 
+/// The platform door for the SSH-agent directive (gortyn/3.3 P3-30d):
+/// `Mount::AgentSocket` is refused here, before any backend sees the spec,
+/// on the ONE platform that has no agent transport — Windows HCS — with
+/// the same text the codec translator answers. Linux and macOS admit it
+/// to their backends: the container tier has served it since gortyn/3.2;
+/// the two VM backends refuse it typed in their own `create()` until
+/// P3-30a/b replace those refusals. Pure over the mounts, so the table
+/// pins each lane's own arm. `None` means "not this door's business".
+pub(crate) fn agent_socket_refused_by_platform(mounts: &[crate::Mount]) -> Option<SandboxError> {
+    let requested = mounts
+        .iter()
+        .any(|mount| matches!(mount, crate::Mount::AgentSocket { .. }));
+    (requested && cfg!(target_os = "windows")).then(|| {
+        SandboxError::FeatureUnsupported(crate::codec::WINDOWS_AGENT_SOCKET_REFUSAL.into())
+    })
+}
+
 #[async_trait]
 impl SandboxRegistry for SandboxRegistryImpl {
     async fn create(
@@ -178,13 +195,8 @@ impl SandboxRegistry for SandboxRegistryImpl {
         by_session: SessionId,
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
-        if spec
-            .mounts
-            .iter()
-            .any(|mount| matches!(mount, crate::Mount::AgentSocket { .. }))
-            && (!cfg!(target_os = "linux") || spec.kind_requested != SandboxKindRequest::Native)
-        {
-            return Err(SandboxError::FeatureUnsupported("SSH-agent brokering currently requires a native Linux container; VM transports land in gortyn/3.3".into()));
+        if let Some(refusal) = agent_socket_refused_by_platform(&spec.mounts) {
+            return Err(refusal);
         }
         match spec.kind_requested {
             SandboxKindRequest::Native => {
@@ -377,5 +389,45 @@ impl SandboxRegistry for SandboxRegistryImpl {
         self.store
             .list_recent_network_events(owner, sandbox_filter, after_event_id, limit)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Mount;
+
+    /// gortyn/3.3 P3-30d: the registry's platform door is Windows-only.
+    /// One table, every lane: on Windows the directive is refused with the
+    /// codec's verbatim text; on Linux and macOS it passes to the backend;
+    /// a spec without the directive is never this door's business.
+    #[test]
+    fn agent_socket_platform_door_refuses_on_windows_only() {
+        let with = [
+            Mount::DaemonSocket,
+            Mount::AgentSocket {
+                capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+            },
+        ];
+        let unresolved = [Mount::AgentSocket {
+            capability_id: None,
+        }];
+        let without = [Mount::DaemonSocket, Mount::InferenceSocket];
+
+        let refuses_here = cfg!(target_os = "windows");
+        for (label, mounts) in [("resolved", &with[..]), ("unresolved", &unresolved[..])] {
+            let verdict = agent_socket_refused_by_platform(mounts);
+            assert_eq!(verdict.is_some(), refuses_here, "{label}: {verdict:?}");
+            if let Some(refusal) = verdict {
+                match refusal {
+                    SandboxError::FeatureUnsupported(text) => {
+                        assert_eq!(text, crate::codec::WINDOWS_AGENT_SOCKET_REFUSAL);
+                    }
+                    other => panic!("{label}: unexpected {other:?}"),
+                }
+            }
+        }
+        assert!(agent_socket_refused_by_platform(&without).is_none());
+        assert!(agent_socket_refused_by_platform(&[]).is_none());
     }
 }
