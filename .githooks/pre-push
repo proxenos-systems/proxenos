@@ -1,16 +1,30 @@
 #!/usr/bin/env bash
-# Pre-push: when a push touches the macOS AVF / sandbox substrate, run the opt-in
-# AVF VM suite (which the default gate skips) so a regression can't reach the remote
-# unvalidated. AVF cannot run on hosted CI (no nested virtualization / no
-# `com.apple.security.virtualization` entitlement), so this LOCAL hook is the only
-# enforcement point until a self-hosted Apple-Silicon runner exists. WIP bypass:
-# `git push --no-verify`.
+# Pre-push: two local lanes for what the default gate cannot see, scoped by the
+# paths a push changes. WIP bypass for either: `git push --no-verify`.
+#
+#   win  — when a push touches Rust (crates/, proto/, the manifests), run
+#          `scripts/gate.sh win`: the Windows lane's clippy cross-checked for
+#          x86_64-pc-windows-gnu (~30 s warm). An item behind `#[cfg(unix)]`
+#          named from a file every backend compiles builds on macOS AND Linux
+#          and fails only on the Windows CI lane, which the pull_request trigger
+#          alone runs — this hook is the pre-push instrument for that class.
+#          A host without the target + mingw-w64 gets a loud SKIP and the push
+#          goes through (install lines in gate.sh's header).
+#   avf  — when a push touches the macOS AVF / sandbox substrate, run the opt-in
+#          AVF VM suite (which the default gate skips) so a regression can't
+#          reach the remote unvalidated. AVF cannot run on hosted CI (no nested
+#          virtualization / no `com.apple.security.virtualization` entitlement),
+#          so this LOCAL hook is the only enforcement point until a self-hosted
+#          Apple-Silicon runner exists.
 #
 # Activate once (per clone):  git config core.hooksPath .githooks
 set -uo pipefail
 
 ZERO='0000000000000000000000000000000000000000'
 
+# Any Rust change can hide a platform-cfg mistake; the lane is cheap enough to
+# run on all of it.
+WIN_PATHS='^(crates/|proto/|Cargo\.toml$|Cargo\.lock$)'
 # Paths whose changes the AVF VM suite is meant to catch. Edit to taste — broader
 # means the suite runs more often (safer, slower); proxenos-daemon/src/ is left out
 # deliberately (its sandbox/recipe dispatch is exercised by the hermetic e2e that
@@ -30,12 +44,33 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
     if [ -n "$base" ]; then
       changed+=$'\n'"$(git diff --name-only "$base" "$local_sha" 2>/dev/null)"
     else
-      undetermined=1   # can't scope the diff — be conservative and run AVF
+      undetermined=1   # can't scope the diff — be conservative and run both lanes
     fi
   fi
 done
 
-if [ "$undetermined" -eq 0 ] && ! printf '%s\n' "$changed" | grep -qE "$AVF_PATHS"; then
+touches() { [ "$undetermined" -ne 0 ] || printf '%s\n' "$changed" | grep -qE "$1"; }
+
+# --- win: the Windows lane's clippy, locally --------------------------------
+if touches "$WIN_PATHS"; then
+  if [ "$undetermined" -ne 0 ]; then
+    echo "pre-push: could not scope the diff; running the Windows cross-check to be safe."
+  else
+    echo "pre-push: this push touches Rust."
+  fi
+  echo "pre-push: running scripts/gate.sh win   (bypass with: git push --no-verify)"
+  scripts/gate.sh win
+  case $? in
+    0) ;;
+    2) echo "pre-push: SKIPPED the Windows cross-check — the toolchain is missing on this host (above)."
+       echo "          The Windows CI lane is then the FIRST place a cfg(unix) mistake shows: open the PR as a DRAFT at this push." ;;
+    *) echo "pre-push: Windows cross-check FAILED — push blocked. Fix it, or re-push with --no-verify if intentional."
+       exit 1 ;;
+  esac
+fi
+
+# --- avf: the opt-in macOS AVF VM suite --------------------------------------
+if ! touches "$AVF_PATHS"; then
   exit 0   # nothing AVF-relevant in this push
 fi
 

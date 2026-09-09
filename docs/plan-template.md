@@ -77,6 +77,28 @@ rollback/recovery story for anything hard to reverse.
 The first few milestones with the acceptance criteria you'll verify against —
 each one checkable, none of them "the rest of the work."
 
+### Session plan — **required** whenever the work spans more than one session (~4 commits)
+
+A table of session → commits → why the cut is there, each cut ending with a
+kickoff written from the OLD session (`.claude/kickoff-<phase>-<session>.md`).
+Two rules that are not optional, because CI is the only instrument for a
+whole class of defects:
+
+- **The first session that pushes opens the PR as a DRAFT.** CI's
+  `pull_request` trigger is the only thing that runs the Windows lane, and a
+  `cfg`-gated item referenced from a shared file (`control_host.rs`,
+  `codec.rs`, a `mod.rs`) compiles on macOS AND Linux (both `unix`) and fails
+  only there. A draft costs nothing (the review lane skips drafts) and puts
+  every lane on every push. gortyn/3.3 held the draft back for three sessions
+  and paid two fix + re-collection rounds (~15 min each) for a break the first
+  push would have shown in five.
+- **An evidence record is collected only on a tree CI has already accepted.**
+  A record pins a head; a fix after the collection moves the head and the rule
+  "never cite an older head" re-collects every leg on every host. Order:
+  push → every lane green → collect → commit the record → push. The local
+  cross-target check (`scripts/gate.sh win`) narrows the window but the
+  accepted tree is the lanes' verdict, not a local one.
+
 ## Before submitting — hard-requirement check
 
 - [ ] Every data stream the change touches is a row in the data inventory,
@@ -90,3 +112,6 @@ each one checkable, none of them "the rest of the work."
       approver sees.
 - [ ] The Disclosure line is filled in: where the behavior/default/semantics
       change is disclosed, or an explicit "no user-visible change."
+- [ ] If the work spans more than one session: the session plan names the
+      session that opens the draft PR (the first one that pushes) and places
+      every evidence collection after a CI-green push.

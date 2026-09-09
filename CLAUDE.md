@@ -199,9 +199,13 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 installed. See the `testing` skill for the full story (serialization, the macOS
 VM-concurrency knob, and the live-test env gates).
 
-On a **non-Linux host the privileged sandbox tests cfg-out and false-pass** — a
-green local gate isn't a green Linux gate. To run the REAL gate on a
-native-Linux devbox, see [`tools/fleet/README.md`](tools/fleet/README.md).
+A green local gate is not a green Linux or Windows gate: on a **non-Linux host
+the privileged sandbox tests cfg-out and false-pass** (the REAL gate runs on a
+native-Linux devbox — [`tools/fleet/README.md`](tools/fleet/README.md)), and a
+`cfg(unix)`-gated item named from a shared file compiles on macOS AND Linux
+but fails on Windows — `scripts/gate.sh win` is the local check (the pre-push
+hook runs it on any Rust change), and a multi-session branch opens its PR
+DRAFT at the FIRST push so every CI lane runs.
 
 CI in `.github/workflows/ci.yml` enforces this on `ubuntu-latest` and
 `macos-14`.
