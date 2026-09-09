@@ -15,35 +15,35 @@ warning: field `ino` is never read
    |
    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
-warning: `p9` (lib) generated 1 warning
    Compiling proxenos-grants v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-grants)
+warning: `p9` (lib) generated 1 warning
    Compiling proxenos-ssh-agent-broker v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-ssh-agent-broker)
    Compiling proxenos-audit v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-audit)
    Compiling proxenos-ipc v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-ipc)
    Compiling proxenos-capabilities v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-capabilities)
    Compiling proxenos-pools v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-pools)
    Compiling proxenos-identity v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-identity)
+   Compiling proxenos-mesh v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-mesh)
    Compiling proxenos-routing v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-routing)
    Compiling proxenos-credentials v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-credentials)
-   Compiling proxenos-mesh v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-mesh)
    Compiling proxenos-backends v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-backends)
    Compiling proxenos-endpoint v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-endpoint)
    Compiling proxenos-recipes v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-recipes)
    Compiling proxenos-kernel v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-kernel)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.54s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.89s
 ────────────
- Nextest run ID 4cae4b98-448e-479b-961b-6633a8d7b3dd with nextest profile: default
+ Nextest run ID 1a6a1654-2d69-47b9-bf8e-e678a24f45fd with nextest profile: default
     Starting 1 test across 2 binaries (202 tests skipped)
        START [         ] (1/1) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
 
 running 1 test
-2026-09-09T19:40:44.499918Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
-2026-09-09T19:40:44.499964Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
-evidence: /tmp/tmp.YWZFusc3TS/g1-firecracker.json
+2026-09-09T19:59:29.764761Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-09T19:59:29.764799Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+evidence: /tmp/tmp.laeALjP9Ok/g1-firecracker.json
 test ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 4.95s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 4.79s
 
-        PASS [   4.951s] (1/1) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
+        PASS [   4.796s] (1/1) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
 ────────────
-     Summary [   4.952s] 1 test run: 1 passed, 202 skipped
+     Summary [   4.797s] 1 test run: 1 passed, 202 skipped
