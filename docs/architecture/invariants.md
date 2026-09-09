@@ -755,8 +755,18 @@ See also `docs/architecture/sandboxing.md`,
   `pty_input = 14`, `pty_resize = 15`, `pty_close = 16` (daemon → entrypoint) —
   the control-frame extension path the vsock-port invariant prescribes for new
   control-plane operations (no new port; PTY I/O is the same interactive-scale
-  traffic class as `exec_output`). New variants extend the oneof with new tag
-  numbers from 17+; never renumber.
+  traffic class as `exec_output`). gortyn/3.3 added `ssh_client_files = 17`
+  (daemon → entrypoint; the rendered `ssh_config` stanza + the derived
+  `known_hosts` for a VM guest's `/run/proxenos` tmpfs, sent ONCE at handshake
+  step 5b — after `credential_env`, before the channel is exposed to `exec_in`
+  — and bounded by the 16 MiB frame cap: an over-cap derivation refuses at
+  create, typed, never chunked; the guest writes `known_hosts` FIRST, each file
+  temp+rename at 0644, and STOPS at the first failure, so a partial delivery
+  can never yield a stanza without its trust store; empty bytes are still a
+  delivery. Pinned on the wire by `ssh_client_files_frame_round_trips_and_pins_tag_17`,
+  the order by `ssh_client_files_known_hosts_lands_before_the_stanza_and_a_failure_stops_there`,
+  the handshake position by `ready_frame_precedes_client_files_and_client_files_precede_exec`).
+  New variants extend the oneof with new tag numbers from 18+; never renumber.
 - **PTY attach adds no new authority (v1.0/8.1).** `SandboxAttach` (tag 91) is
   gated exactly like `SandboxExec` (tag 45): a `SandboxExec` capability whose
   name patterns cover the target, plus owner opacity, checked BEFORE the
@@ -1009,7 +1019,7 @@ See also `docs/architecture/sandboxing.md`,
   the `Container::load`/`delete` API surface, and any cgroup-path-handling changes.
   Treat each youki minor bump as a security-sensitive review.
 - **macOS daemon↔sandbox vsock ports split control-plane from data-plane: 52000
-  control, 52001 egress, 52002 inference.** The control channel (52000, one per-VM
+  control, 52001 egress, 52002 inference, 52007 SSH agent.** The control channel (52000, one per-VM
   `VZVirtioSocketListener`, 4.5c) carries typed control-plane frames; **new
   control-plane operations extend `proto/sandbox_control.proto::SandboxControlFrame.body`
   with new oneof tags, never a new port** — the single control connection already
@@ -1021,7 +1031,28 @@ See also `docs/architecture/sandboxing.md`,
   only, v1.0/7.4)** is the second, on the same justification (concurrent
   HTTP/SSE byte streams that would head-of-line-block control I/O) and the same
   no-handshake attribution model as egress (the per-VM listener is the identity —
-  the nonce-handshake bullet below applies to it verbatim).
+  the nonce-handshake bullet below applies to it verbatim). The **SSH-agent channel
+  (52007, brokered recipes only, gortyn/3.3)** is the third data-plane listener, on
+  a justification of its own — throughput is NOT the argument. Three facts are:
+  OpenSSH opens the agent socket once per process and holds it for the session
+  with per-CONNECTION state (the verified session-bind destination, the forwarding
+  taint), so multiplexing it over the control channel would mean a stream mux
+  inside the frame protocol — the framing the pure broker crate refuses; the
+  sandbox's `ssh` is the adversary, so its raw bytes must not share the connection
+  that carries credential delivery and exec framing (the egress argument below);
+  and the guest must expose a filesystem unix socket, which no `oneof` can be.
+  The number is UNIFORM across the VM tiers: the Firecracker mux binds the same
+  `v.sock_52007` (AVF leaves 52003–52006, the Firecracker 9p share plane's numbers,
+  unallocated), so the guest ABI stays constants-only — the entrypoint's
+  `AGENT_VSOCK_PORT` mirrors `proxenos_sandbox::agent::AGENT_PORT`, no port crosses
+  the wire, no token grammar grew. No nonce, verbatim: the listener is the
+  attribution, the guest asserts nothing (a request names a KEY, never a sandbox),
+  no secret crosses, the presence capability is re-checked per request by the
+  door. The listener set is one authority — the create plan's
+  `{52000} ∪ {52001 iff egress wired AND DnsAllowList} ∪ {52002 iff inference wired
+  AND the directive} ∪ {52007 iff the agent sink available AND a resolved
+  directive}`, `create()` installing the data-plane listeners in a single loop over
+  it — pinned by `avf_listener_set_table`.
   Multiplexing egress over the control channel was rejected
   (`phase-3-design-notes.md` §4) because it would both **starve control I/O**
   (head-of-line-blocking exec behind a bulk download, after reinventing a stream mux
@@ -1193,7 +1224,54 @@ See also `docs/architecture/sandboxing.md`,
   own queue full, or the door closed) drops the stream and logs — WARN once per
   listener, then debug — with no audit row (no connection id exists yet) and no idle
   read deadline by decision (gortyn/3.2 S9: OpenSSH's agent has none, and a client that
-  opens early and signs late would break). These two kinds are the ssh-agent slice of
+  opens early and signs late would break). **The VM tiers (gortyn/3.3) add no
+  authority and no kind.** The agent channel is the fourth per-sandbox channel on
+  EVERY tier — Linux the control-directory `agent.sock`, AVF the per-VM vsock 52007
+  listener, Firecracker the `v.sock_52007` mux (bound BEFORE `InstanceStart` iff the
+  directive; an unrequested channel has NO listener) — and on every tier the
+  listener is the ONE production `AgentScope` constructor (`native_linux.rs`,
+  `native_macos_vm.rs`, `firecracker.rs`), fixed at create after the `sandboxes`
+  row exists, never reachable from a guest byte or a peer credential; the two
+  Linux tiers share the accept loop verbatim (`run_uds_agent_listener_loop` on the
+  mux `UnixListener`), AVF runs the inference loop's vsock shape with the same
+  WARN-once-then-debug refusal. In a VM guest the socket is the entrypoint's relay
+  arm, not a binary and not a CLI mode: `PROXENOS_AGENT_LISTEN=/run/proxenos/agent.sock`
+  (honoured on the VM transports ONLY — the container tier's `SSH_AUTH_SOCK` names
+  the bind-mounted daemon listener and a recipe's literal env cannot start the arm
+  there; `agent_listen_path_is_honoured_on_vm_transports_only`) binds a 0600 unix
+  socket (bind under a sibling temp name, chmod, rename — never observable wider)
+  and splices each client to vsock/mux 52007 with no agent-protocol parsing in the
+  guest and no guest-side connection cap (the daemon's per-sandbox budget governs;
+  excess reads EOF); its ABSENCE fails closed — no socket ⇒ no `IdentityAgent`
+  target ⇒ no key. Both env vars (`PROXENOS_AGENT_LISTEN`, `SSH_AUTH_SOCK`) are
+  injected iff the spec carries a RESOLVED `AgentSocket` directive, retain-then-push
+  so each appears exactly once (`avf_agent_env_table`, `create_binds_the_agent_mux_iff_the_directive`);
+  the create-time gate is the container tier's, hoisted — a sink without an
+  upstream (`ssh_agent_socket` unset) or an unresolved presence capability refuses
+  `unavailable`, typed, before any VMM or hypervisor call, on every tier
+  (`avf_agent_gate_table`, `create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_capability`);
+  no `DaemonSocket` precondition on the VM tiers (the socket lives on the backend's
+  own tmpfs, not a control-directory bind). Every VM sandbox, brokered or not, gets
+  `/run/proxenos` as a backend-synthesized tmpfs token (`proxenos.tmpfs.<i>=/run/proxenos:<bytes>`,
+  platform plumbing, never recipe content, never in `mount_records`; the size on
+  `GUEST_RUN_DIR_TMPFS_BYTES` is decided so the control channel's frame cap is the
+  ONE limit an operator meets — the measured table is on the const); the mountpoint
+  is the image's: on AVF the `/sbin/proxenos-init` trampoline's `mkdir` (Debian's
+  initramfs moves its own tmpfs onto `/run`, so a baked directory is shadowed), on
+  Firecracker the rootdisk's baked directory, in the guest's landlock RW set
+  UNCONDITIONALLY (`landlock_env_tokens_table`). The SSH client files reach a VM
+  guest by the `SshClientFiles` frame (tag 17, the oneof-tag bullet above), the
+  SAME `plan_plumbing` derivation the container tier writes — shared code, never
+  forked (`avf_run_dir_and_client_files_table`, `create_delivers_the_client_files_after_ready_iff_dns_allow_list`).
+  HCS refuses the directive typed at two doors with one text
+  (`WINDOWS_AGENT_SOCKET_REFUSAL`: the registry's Windows-only platform door,
+  `agent_socket_platform_door_refuses_on_windows_only`, and the codec translator,
+  `translate_windows_mounts_refuses_the_agent_socket_directive_verbatim`) — the guest
+  half would be free, the host half needs an HvSocket service GUID + SDDL in the
+  helper's creation document and the daemon's upstream client on a named pipe (PRD
+  decision 8). G1 holds inside a booted VM on both tiers — the per-request
+  revocation on a connection HELD from inside the guest included — as
+  `results/M3.3.jsonl`. These two kinds are the ssh-agent slice of
   the audit-kind total counted above; the subsystem treatment is
   `docs/architecture/sandboxing.md` §"The sandbox SSH-agent socket".
 - **The seven `backend.*` / `pool.*` audit kinds and their discriminant strings are
@@ -2388,7 +2466,13 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   hypervisor-stamped — the nonce does real work). New control ops extend
   `SandboxControlFrame.body`, never a port; a fourth port needs the standing
   data-plane justification (the 9p share plane below is the first such
-  addition). Control rides the shared `control_host.rs`
+  addition; the SSH-agent mux `v.sock_52007` — gortyn/3.3 — the second, on the
+  agent channel's own justification in the macOS vsock bullet: ONE uniform
+  number on both VM tiers, bound BEFORE `InstanceStart` iff the spec carries a
+  resolved `AgentSocket` directive — an unrequested channel has NO listener —
+  and served by the container tier's own accept loop verbatim; `MAX_MUX_PORT` is
+  computed from the agent port and the 9p ceiling so the per-sandbox `sun_path`
+  check bounds on the true maximum, `max_mux_port_is_the_true_maximum`). Control rides the shared `control_host.rs`
   (`PeerAttribution` "cid"; `lookup_vsock` `Some` on Linux for the first
   time).
 

@@ -348,7 +348,7 @@ as four milestones and one fleet-ops window** (labels `gortyn/3.x`, evidence
 |---|---|---|
 | **3.1 protocol core** (pure; no daemon) | length-prefixed codec/framing; the to-be-signed parser for classic `publickey`, `publickey-hostbound-v00@openssh.com` and SSHSIG; session-bind parse + host-key-signature verification + session-identifier match + the forwarding taint; the message allow-list; the identities filter (comment → fingerprint); the verdict adapter onto `ClassOperation::SshSigning` through the shared phase-1 verify path; an in-process fake upstream agent; proptest + table-driven twin; the cargo-fuzz corpus stood up; **the security review, here, on the pure crate** | **G2** (whole) |
 | **3.2 daemon door, Linux** | the upstream-agent config key (unset ⇒ `unavailable`); proxd as a client of the operator's upstream agent; the per-sandbox `agent.sock` listener in the control directory; the `Mount` directive (the `InferenceSocket` precedent) injected by `resolve_launch`; the engine-plane grant at tag 28, recipe-declared, pre-issued by `recipe_launch` (presence-only); the recipe content hash persisted at sandbox birth (the ADR 0029 duty); a read-only key→`device_uuid` lookup over the pin store (none exists today); the audit kinds; the youki mount | **G1** (container); **G3** baseline — a PROPOSAL |
-| **3.3 VM backends** | the guest shim; AVF vsock **52003**; Firecracker mux **52007**; base-image rebuilds (the images are SHA-256-sentinelled); AVF first | **G1** (AVF, then Firecracker) |
+| **3.3 VM backends** | the guest shim; ONE agent port **52007** on AVF (vsock) and Firecracker (mux) — the AVF **52003** planned here was amended to the uniform number at the 3.3 plan (2026-09-08; the build notes below); base-image rebuilds (the images are SHA-256-sentinelled); AVF first | **G1** (AVF, then Firecracker) — **MET** 2026-09-09, `results/M3.3.jsonl` |
 | *fleet-ops window* (not a milestone) | the seq-4 ceremony: the validity refresh due before `2026-10-01T19:26:11Z` PLUS the first `ssh-signing` grants — one ceremony; the set re-carries the standing `ssh-admission` records (their windows run to 2026-10-28; re-cut by hand if wanted — `future/0100` is unbuilt); the loopback runbook's §10 flip-script rehearsals on fulla and odin | — |
 | **3.4 evaluate + close** | **G4** on the real fleet with a real OpenSSH ≥ 8.9 client; the dogfood — a sandboxed Claude Code pushing to GitHub through the operator's agent, recording which channel bound; the G1/G3 brackets ratified or retained (the house rule); close text in this header; workspace `0.26.0` | **G1–G4** rulings |
 
@@ -363,16 +363,28 @@ Per-backend plumbing, grounded:
   request/response traffic is a data plane like egress (52001) and inference
   (52002), not a host-mediated control operation, and the guest must expose
   it as a filesystem `SSH_AUTH_SOCK` unix socket, which the control-frame
-  oneof cannot be.
+  oneof cannot be. *As built (3.3, 2026-09-09):* port **52007**, uniform with
+  Firecracker — settled at the 3.3 plan so the guest ABI stays constants-only
+  (AVF leaves 52003–52006 unallocated); the justification as recorded in
+  invariants.md is per-CONNECTION agent state (a stream mux inside the frame
+  protocol otherwise), the adversary's bytes off the credential/exec
+  connection, and the filesystem-socket shape — throughput is not the
+  argument.
 - *Firecracker (3.3):* mux port **52007** (52003–52006 are the 9p share
   plane — `P9_SHARE_PORT_BASE = 52003`, `MAX_P9_SHARES = 4`; 52007 is
-  unallocated).
+  unallocated). *As built:* `v.sock_52007`, bound before `InstanceStart` iff
+  the directive, served by the container tier's accept loop verbatim.
 - *HCS/Windows:* deferred (decision 8).
 - *Guest side (3.3):* a minimal `proxenos-*` guest shim bridges a guest-local
   `SSH_AUTH_SOCK` unix socket to the vsock/mux port — a named deliverable
   (base-image addition; the guest image is SHA-256-validated, so this is an
   image rebuild). A new binary or a mode of `proxenos-agent-entrypoint`,
-  which already dials vsock and carries selftest modes — 3.3's call.
+  which already dials vsock and carries selftest modes — 3.3's call. *As
+  built:* a third relay arm in the entrypoint's daemon loop, gated by
+  `PROXENOS_AGENT_LISTEN` through the `proxenos.env.<i>` tokens (the
+  `PROXENOS_INFERENCE_LISTEN` precedent) — not a binary, not a CLI mode; the
+  SSH client files reach the guest by the `SshClientFiles` control frame
+  (tag 17).
 
 *3.2 build notes (2026-09-07; PR #308, draft — the door, P3-10..P3-16, on
 `main` 6a9bcfc; the network path of decision 9 follows):* three recorded
@@ -746,7 +758,102 @@ rig exercises. The round
 and its follow-up are recorded in `phase-3-code-security-review.md`
 §"gortyn/3.2 daemon door — the Codex review round (2026-09-08)".
 
+*3.3 build notes (2026-09-09; PR-3 draft — the VM backends, P3-29..P3-33,
+on `main` bcfe676; sessions S7a/S7b/S8a/S8b):* the plan
+(`plan-gortyn-3.3-vm-backends`, four calls settled with the operator on
+2026-09-08) and its deviations, recorded per item. **The port:** ONE
+uniform agent port **52007** on both VM tiers — the AVF 52003 this PRD
+planned is amended (the milestone row and the per-backend bullets above):
+AVF leaves 52003–52006, the Firecracker 9p plane's numbers, unallocated, so
+the guest ABI stays constants-only (the entrypoint's `AGENT_VSOCK_PORT`
+mirrors `proxenos_sandbox::agent::AGENT_PORT`; no port on the wire, no new
+token grammar). **P3-29a the guest shim:** a third relay arm in
+`proxenos-agent-entrypoint`'s daemon loop, VM transports only, gated by
+`PROXENOS_AGENT_LISTEN`; bind under a sibling temp name, chmod 0600, rename
+(a refinement over the plan's bind-then-chmod window); no guest-side
+connection cap; `AgentUpstreamDial` the one test seam (the vsock dial has
+no loopback stand-in). **P3-29b + P3-30c the plumbing frame:**
+`SshClientFiles` at `SandboxControlFrame.body` tag 17 — `known_hosts`
+BEFORE `ssh_config`, temp+rename at 0644, stop at the first failure —
+sent at handshake step 5b after `CredentialEnv`, before `exec_in`; bounded
+by the 16 MiB frame cap, an over-cap derivation refusing `unavailable` at
+create (chosen over `bad_request`: the spec is well-formed; the store and
+the declared destinations are the resource that does not fit). The plan's
+"the 64M matching budget, not the frame, is the binding limit" was WRONG:
+measured (the table on `GUEST_RUN_DIR_TMPFS_BYTES`), a one-port rsa-4096
+wildcard store crosses the frame cap (37.57 MiB) before the budget clears
+at 52,675 lines, and the two-port shape lands within 100 KiB of it; the
+per-sandbox `/run/proxenos` tmpfs (every VM sandbox, brokered or not) is
+sized `MAX_FRAME_BYTES + 2 pages` so the cap is the ONE limit. **P3-30a/b
+the host listeners:** AVF's `plan_create → CreatePlan` seam (everything
+`create()` decides before the first AVF call; the listener set `{52000} ∪
+{52001 iff egress wired AND DnsAllowList} ∪ {52002 iff inference wired AND
+the directive} ∪ {52007 iff the agent sink available AND a resolved
+directive}` is ONE authority installed in one loop — the first pin of this
+backend's port set), Firecracker's `bind_mux(52007)` iff the directive with
+NO drop loop and `MAX_MUX_PORT` computed from the true maximum, the
+container tier's accept loop reused verbatim on the mux; the create-time
+gate hoisted from the container backend to both (a sink with an upstream, a
+resolved presence capability, else `unavailable` before any VMM call); no
+`DaemonSocket` precondition on the VM tiers (the socket lives on the
+backend's own tmpfs); `/run/proxenos` in the Firecracker guest's landlock RW
+set unconditionally. **P3-30d/e:** one `agent_sink` per Unix host handed to
+all three backends; the registry's pre-gate narrowed to the Windows-only
+door with the codec's verbatim text (`WINDOWS_AGENT_SOCKET_REFUSAL`); the
+refusal/admission table is four pins — two refusals (the registry door on
+the Windows lane, the codec translator everywhere), two admissions (the AVF
+gate table, the Firecracker mux test) — claimed with the Windows CI lane.
+**P3-31 the images:** both VM Containerfiles gain `openssh-client`, the
+`ssh_config.d` Include, the `/usr/local/bin/proxenos-agent-entrypoint`
+symlink (the stanza bytes identical on every tier) and `RUN ssh -V`; the
+AVF `/run/proxenos` mountpoint lives in the `/sbin/proxenos-init`
+TRAMPOLINE, not the rootdisk — Debian's initramfs moves its own tmpfs onto
+`/run` and shadows a baked directory (a baked image was built first and
+died at the prelude, exit 64); the Firecracker rootdisk keeps its baked
+directory. Baselines: macOS guest `20fc39db…` (149,358,809 B); Firecracker
+rootdisk `7355ca67…`, archive `f1b3f4df…` (115,760,318 B), vmlinux
+unchanged. **P3-32 G1 on both VM tiers:** the rig tier-parameterized
+(`Tier { Container, Firecracker, Avf }`, `run_g1`; `g1_macos.rs` in the
+`avf-vms` nextest group and gate.sh's avf lane); step 4's held connection
+is an in-guest `node` holder (`g1_holder.js`, crossing INTO the guest over
+the writable workspace share at step 4 — never baked into an image)
+rendezvousing over `ready`/`go`/`result.json`, the four facts (12, 14
+before; 5 + EOF after, the upstream untouched) asserted once in the shared
+body; the holder's EOF wait (10 s) is shorter than the rig's result wait
+(30 s) so a served post-revoke sign fails on the KIND, never a timeout;
+the once-per-connection presence-check splice red on BOTH tiers. The
+holder also times 10 in-guest SSHSIG round trips as an OBSERVATION of the
+relay + vsock hop (thor p50 909 / p95 1059 µs; odin p50 968 / p95 1113 µs
+at the record) — recorded, never a criterion; G3 stays the container-tier
+proposal. **M3.3 landed:** `results/M3.3.jsonl`, ASSEMBLED by
+`tools/gortyn-m33/validate-m33-evidence.mjs` from the thor AVF leg
+(621a2e3, nextest c7ea3430) and the odin Firecracker leg (f4a6d33, nextest
+36b0f468; the runner `tools/gortyn-m33/run-m33.sh`, one tier per host,
+either self-skip shape a hard failure), the G1 body shared with M3.2
+through `tools/gortyn-evidence/g1-criteria.mjs` (extracted; the M3.2
+record and its 55-mutation self-test the oracle, `--assemble` byte-equal);
+eleven criteria (`G1.avf.*`, `G1.firecracker.*`, `P3-29-32.pins` — the
+plan's `P3-29-30.pins`, widened because the rig also leans on the images
+and on itself), verdict MET; the validator's 102-mutation self-test and
+`m33-evidence` in the panoptest `evidence` gate
+(20260909-192017Z-84384-000000 met on all five records). Open at this
+cut: the Codex round (S8c) with read-only follow-ups until CLEAR, the
+confirmation pass, re-collection on BOTH hosts at the final code commit,
+un-draft, merge; no version bump (3.4 closes at `0.26.0`).
+
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
+
+- The agent socket and the SSH client plumbing are live on the AVF and
+  Firecracker tiers (gortyn/3.3; ONE port, 52007, on both; HCS refuses the
+  directive typed): a brokered VM sandbox's `SSH_AUTH_SOCK` is
+  `/run/proxenos/agent.sock`, an in-guest relay to the daemon's broker that
+  adds no authority and whose absence fails closed; the guest asserts no
+  identity — the per-VM listener is the attribution.
+- Every VM sandbox, brokered or not, carries a small `/run/proxenos` tmpfs
+  holding that socket and the two SSH client files, which reach the guest by
+  one control frame (`SshClientFiles`, tag 17; `known_hosts` first); the
+  Firecracker guest's landlock RW set includes it. Both VM guest images carry
+  `openssh-client` and the same `ssh_config.d` Include as the base image.
 
 - A broken exchange on an established upstream agent connection closes the
   sandbox client after recording the refusal and sending FAILURE. The
@@ -1078,8 +1185,9 @@ upstream-agent config key + docs, the upstream client, the per-sandbox
 `agent.sock` listener, the `Mount` directive + `resolve_launch` injection,
 the tag-28 grant pre-issued by `recipe_launch`, the recipe-hash persistence,
 the pin-store key→uuid read, the audit kinds, the youki mount. 3.3: the
-guest shim, the AVF 52003 + Firecracker 52007 listeners, the base-image
-rebuilds, the invariants data-plane-port entry. Fleet-ops: the seq-4
+guest shim, the AVF + Firecracker 52007 listeners (as built: one port on
+both), the base-image rebuilds, the invariants data-plane-port entry,
+`results/M3.3.jsonl`. Fleet-ops: the seq-4
 ceremony record. 3.4: `results/M3.4.jsonl` + `M3.4-real-fleet.md`, the
 dogfood transcript, the close text, `0.26.0`. The FaceID-when-CI-signs demo
 script travels with increment 3; the joint demo script is phase 4's.

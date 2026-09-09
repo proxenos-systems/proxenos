@@ -75,9 +75,11 @@ macOS modules and vice-versa):
 - `backend/native_macos_vm.rs` (+ `vm_supervisor_task.rs`) — the AVF VM
   backend (4.5): boots a Debian-trixie guest reached over vsock (port
   52000). `Bind` mounts become virtio-fs shares, `Tmpfs` a guest tmpfs, and
-  `DaemonSocket` / `InferenceSocket` ride vsock (52000 / 52002 — vsock is
-  the only daemon byte-path) while `AgentSocket` is refused typed until
-  gortyn/3.3 lands the VM transport; read-only
+  `DaemonSocket` / `InferenceSocket` / `AgentSocket` ride vsock (52000 /
+  52002 / 52007 — vsock is the only daemon byte-path; the agent listener
+  since gortyn/3.3, installed from the create plan iff the directive, the
+  guest half the entrypoint's relay arm on the `/run/proxenos` tmpfs, the
+  SSH client files delivered by the `SshClientFiles` frame); read-only
   is enforced by EROFS (RO rootdisk + RO virtio-fs share), not in-guest
   landlock.
 - `backend/control_channel.rs`, `backend/gate.rs` — the per-sandbox
@@ -86,8 +88,10 @@ macOS modules and vice-versa):
 
 Supporting infrastructure:
 
-- `agent.rs` — the create-owned agent scope, bounded daemon handoff and Unix
-  accept loop. The Linux backend starts the loop; Unix tests exercise its
+- `agent.rs` — the create-owned agent scope, bounded daemon handoff, the
+  shared `AGENT_PORT` (52007, both VM tiers) and the Unix accept loop. The
+  container backend starts the loop on `agent.sock`, the Firecracker backend
+  on its `v.sock_52007` mux; AVF runs its vsock twin. Unix tests exercise its
   real descriptor-exhaustion recovery through shared IPC accept support and
   its once-per-listener refusal WARN. Listener teardown drops the handle and
   cancels the sandbox's held agent clients.

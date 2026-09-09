@@ -71,7 +71,12 @@ transparent-proxy revisit trigger (a client with no proxy affordance) is not met
   `allow_http`) destination becomes live at the next launch — disclosed in the
   0.26.0 release notes; the seeded recipes carry none.
 - The VM guests need `openssh-client` and the per-sandbox files delivered by a
-  control frame (gortyn/3.3).
+  control frame (gortyn/3.3). *As built (3.3, 2026-09-09):* both VM images
+  carry `openssh-client`, the `ssh_config.d` Include and a
+  `/usr/local/bin/proxenos-agent-entrypoint` symlink to their `/sbin` install
+  (the stanza bytes identical on every tier); the two files cross as the
+  `SshClientFiles` control frame (tag 17) into the per-sandbox `/run/proxenos`
+  tmpfs, `known_hosts` first, bounded by the 16 MiB frame cap.
 - The network row and the agent row correlate by sandbox and time, not
   cryptographically; a derived hostname on the agent row from the provisioned
   known_hosts is decoration, marked `derived`.

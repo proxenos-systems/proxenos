@@ -50,9 +50,14 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   and the guest entrypoint (`mount_shares_from_cmdline`) mounts each at boot, as
   PID 1, before any exec. `DaemonSocket` is **skipped** — the guest reaches the
   daemon over vsock, and the shared host socket is never bind-mounted into a
-  sandbox (the structural-closure rule below). `AgentSocket` is **refused
-  typed** at create on AVF, Firecracker and HCS until gortyn/3.3 lands the
-  VM transport (AVF vsock 52003, Firecracker mux 52007). Mount destinations must be
+  sandbox (the structural-closure rule below). `AgentSocket` (gortyn/3.3) is
+  the fourth per-VM vsock listener, 52007, installed from the create plan iff
+  the directive is resolved and the agent sink available: the guest's
+  `/run/proxenos/agent.sock` is the entrypoint's relay arm over it, on the
+  per-sandbox `/run/proxenos` tmpfs the backend synthesizes
+  (`proxenos.tmpfs.<i>=/run/proxenos:<bytes>`) for every VM sandbox — the
+  mountpoint is the `/sbin/proxenos-init` trampoline's `mkdir` (the initramfs
+  tmpfs shadows a baked directory). Mount destinations must be
   pre-provisioned mount points in the guest image (`/workspace`, `/scratch`): the
   rootdisk is read-only, so the entrypoint cannot create mount points at boot, but
   `mount` overlays an existing empty dir even on a RO rootfs. Arbitrary guest
@@ -66,13 +71,21 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   boundary; fail-closed on landlock-less kernels. The guest mounts via the
   `proxenos.mount9p.<i>` cmdline branch (`trans=fd`, `cache=mmap`); symlink
   CREATION is admitted under the ADR 0027 target-containment policy.
+  `AgentSocket` (gortyn/3.3) is the `v.sock_52007` mux, bound before
+  `InstanceStart` iff the directive (an unrequested channel has no listener)
+  and served by the container tier's own accept loop; `/run/proxenos` is a
+  backend-synthesized tmpfs over the rootdisk's baked directory and in the
+  guest's landlock RW set unconditionally.
 - **Windows (HCS)** — each `Bind` becomes a vp9fs Plan9 share entry in the
   compute-system document (`Devices.Plan9.Shares[]`): the PLATFORM serves, the
   daemon runs no file server. ALL of a UVM's shares mux on HvSocket port 564,
   distinguished by `AccessName` (the 9p `aname`); flags
   `LinuxMetadata | CaseSensitive (| ReadOnly)` — rw→12, ro→13 (RO admitted,
   enforced host-side by vp9fs). Same guest `proxenos.mount9p.<i>` branch as
-  Firecracker (dial CID 2:564 over hv_sock).
+  Firecracker (dial CID 2:564 over hv_sock). `AgentSocket` is **refused
+  typed** at two doors with one text (`WINDOWS_AGENT_SOCKET_REFUSAL`: the
+  registry's Windows-only platform door and the codec translator) — PRD
+  decision 8.
 
 On the read-only-root VM tiers (FC + HCS) the recipe ROLE mounts split per
 `launch_realization` (byzantion/9.5/9.10): harness → writable guest tmpfs
@@ -181,8 +194,9 @@ identities and signatures only. Per PRD decisions 2–6
   one init pid per sandbox) and is theatre at this trust level; the
   inference listener ratified the same rule; the G1 rig drives revocation
   from a host-side client on the socket for exactly this reason.
-- **The client plumbing (ADR 0037; the Linux backend at gortyn/3.2, the
-  VM backends by a control frame at 3.3).** For every `DnsAllowList`
+- **The client plumbing (ADR 0037; the Linux backend writes at gortyn/3.2,
+  the VM backends deliver by the `SshClientFiles` control frame at 3.3).**
+  For every `DnsAllowList`
   sandbox with a control directory the daemon writes two world-readable
   files into that directory beside the sockets — the directory bind is
   already `ro` from the guest, so they need no mount and no landlock entry
@@ -219,6 +233,19 @@ identities and signatures only. Per PRD decisions 2–6
   not even overridable from inside a container sandbox: OpenSSH resolves
   `~/.ssh/config` from the passwd entry of uid 0, `/root`, which sits on
   the landlock-read-only rootfs, not under the writable `HOME=/harness`.)
+  On the VM tiers the SAME `plan_plumbing` output — the derivation is
+  shared code, never forked — crosses as ONE `SshClientFiles` control frame
+  (tag 17) at handshake step 5b, after `CredentialEnv` and before the
+  channel is exposed to `exec_in`, bounded by the 16 MiB frame cap (an
+  over-cap derivation refuses `unavailable` at create, naming both files
+  and both sizes; the tmpfs is sized so the cap is the one limit); the
+  entrypoint writes `known_hosts` FIRST, then `ssh_config`, each
+  temp+rename at 0644 on the `/run/proxenos` tmpfs, stopping at the first
+  failure so a stanza never appears without its trust store — a write
+  failure leaves `ssh` with no ProxyCommand and no ambient network,
+  fail-closed. Every VM image carries the same `ssh_config.d` Include and
+  a `/usr/local/bin/proxenos-agent-entrypoint` symlink to its `/sbin`
+  install, so the stanza bytes are identical on every tier.
   Pinned by `derive_known_hosts_table` and the revocation, lookup-token,
   terminal-dot and matching-budget regressions (real `ssh-keygen -H`
   vectors), and
@@ -231,8 +258,20 @@ identities and signatures only. Per PRD decisions 2–6
   the verdict's detached spend and the upstream reply leaves no
   `agent.request` row (the door's module doc records it).
 
-The VM backends refuse the directive typed until gortyn/3.3 (AVF vsock
-52003, Firecracker mux 52007); Windows is deferred (PRD decision 8).
+The VM backends realize the directive since gortyn/3.3 — AVF as the per-VM
+vsock 52007 listener, Firecracker as the `v.sock_52007` mux, ONE uniform
+number so the guest ABI stays constants-only — each the one production
+`AgentScope` constructor on its tier, listener-side, fixed at create; the
+guest half is the entrypoint's relay arm (`PROXENOS_AGENT_LISTEN`, VM
+transports only), which adds no authority and whose absence fails closed;
+the create-time gate (a sink with an upstream, a resolved presence
+capability, else `unavailable`) is the container tier's, hoisted. G1 holds
+inside a booted VM on both tiers, the per-request revocation on a
+connection held from INSIDE the guest included (`results/M3.3.jsonl`).
+Windows (HCS) refuses the directive typed at two doors — the guest half
+would be free, the host half needs an HvSocket service GUID + SDDL in the
+helper's creation document and the daemon's upstream client on a named
+pipe (PRD decision 8).
 
 ## Threat model: why a sandbox cannot open a daemon session
 

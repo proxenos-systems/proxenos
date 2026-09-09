@@ -464,7 +464,10 @@ Connection established`, which the strict parser accepts;
 `network-policy.md`'s refusal macro is `22 → ssh, 443 → https, else
 tcp`. The full local gate and odin's `remote-gate fast` passed on the
 reviewed tree. The three Opus lenses hold on the final tree: one
-production `AgentScope` constructor (`native_linux.rs`, listener-side);
+production `AgentScope` constructor (`native_linux.rs`, listener-side —
+amended at gortyn/3.3 to ONE PER BACKEND LISTENER: `native_linux.rs`,
+`native_macos_vm.rs`, `firecracker.rs`, none reachable from a guest byte
+or a peer credential);
 the presence check after `driver.next` and before any effect, per frame,
 posture-blind; `capability_denied` at two literal sites, one per payload,
 and no wildcard arm in either `Step` match.

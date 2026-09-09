@@ -66,13 +66,11 @@ deep-dives named per entry live in `docs/architecture/`):
 - **2 — ssh-stream-bridge** (`0.25.0`) — verdict FINDINGS
   (`results/M2.4.jsonl` + `M2.4-real-fleet.md`).
 
-**Open: gortyn phase 3** (generation Γ — grant plane + fleet SSH;
-open-ended; PRDs in `docs/prds/gortyn/`). Next: 3 — ssh-agent-brokering (the
-sandbox door, 3.1–3.4; 4 = mesh agent forwarding + the joint demo, PLANNED).
-Fleet at epoch 21 / grant seq 3 / 9 members; the four Linux/macOS proxd seats
-are loopback-only behind the mesh, while the carved-out Windows seats
-(Mjolnir and Baldur) still answer externally on port 22. Enforcement is off
-everywhere (arming is post-close, per the arming runbook).
+**Open: gortyn phase 3** (Γ — grant plane + fleet SSH; PRDs in
+`docs/prds/gortyn/`): ssh-agent-brokering — 3.1–3.3 built (the sandbox door
+on every Unix tier), 3.4 closes; 4 = mesh agent forwarding, PLANNED. Fleet at
+epoch 21 / grant seq 3 / 9 members, proxd seats loopback-only behind the mesh
+(the Windows seats still answer on :22); enforcement off (arming post-close).
 
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
 extensions of the v1.0 track — additive, still pre-1.0). The remaining work to
@@ -327,7 +325,9 @@ back into this file.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;
   `capability_denied` is single-sited; the presence cap is re-checked per
   REQUEST before any upstream contact, posture-blind; attribution is the
-  listener's, never a byte or a peer credential; no idle deadline by decision.
+  listener's on EVERY tier, never a byte or a peer credential (the VM guest
+  relay adds no authority, absent ⇒ fail-closed; the client files ride tag
+  17; HCS refuses typed); no idle deadline by decision.
 - Egress is the ONLY off-box path, **CONNECT-passthrough only** for every
   declared protocol (the label is a declaration; host+port enforced — ADR
   0037); the proxy terminates nothing; MITM refused at create (`future/0013`).
@@ -335,8 +335,8 @@ back into this file.
   daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
   (all four backends), held for the connection's whole life.
 - macOS vsock splits control (52000) from data (52001 egress · 52002
-  inference); a further data-plane port needs the same documented
-  justification.
+  inference · 52007 SSH agent, ONE number shared with Firecracker's mux); a
+  further data-plane port needs the same documented justification.
 - AVF: spec mounts → virtio-fs + guest tmpfs via cmdline tokens; RO comes from
   `EROFS`, not in-guest landlock/seccomp; the guest image is SHA-256-validated
   at unpack.
