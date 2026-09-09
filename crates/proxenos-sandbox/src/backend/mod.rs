@@ -212,6 +212,16 @@ pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
 /// a behaviour change against working sandboxes rather than a defect fix.
 pub(crate) const MAX_KERNEL_CMDLINE_BYTES: usize = 4096;
 
+/// The VM guest's run directory (gortyn/3.3): where the in-guest relay
+/// binds the SSH-agent socket (`agent.sock`) and the delivered SSH client
+/// files (`ssh_config`, `known_hosts`) land — the same path the container
+/// tier's control-directory bind appears at, so the stanza's paths and
+/// `SSH_AUTH_SOCK` are byte-identical on every tier. On the Firecracker
+/// rootdisk it is a baked empty directory on the read-only ext4; the
+/// per-sandbox tmpfs mounted over it (P3-30c) is what makes it writable.
+#[cfg(target_os = "linux")]
+pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
+
 /// Refuse a spec `EnvValue::Literal` that cannot ride a guest kernel command
 /// line safely (R24).
 ///

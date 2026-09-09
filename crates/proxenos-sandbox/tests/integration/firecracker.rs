@@ -29,6 +29,7 @@ use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentitySto
 use proxenos_ipc::Connection;
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc;
+use proxenos_sandbox::agent::{AgentChannelHandle, AgentConnectionSink, AgentScope};
 use proxenos_sandbox::backend::FirecrackerBackend;
 use proxenos_sandbox::backend::firecracker::{
     FcHandle, FirecrackerBackendDeps, read_proc_starttime,
@@ -75,6 +76,8 @@ struct Fixture {
     /// The recording inference sink (byzantion/8.4 fixtures), for
     /// `open`-call + delivered-stream assertions.
     sink: Option<Arc<RecordingSink>>,
+    /// The stub agent sink (gortyn/3.3 fixtures), for scope assertions.
+    agent: Option<Arc<StubAgentSink>>,
 }
 
 /// The shared dep set behind every fixture flavor — hermetic, wired
@@ -178,6 +181,7 @@ async fn build_fixture() -> Fixture {
         PathBuf::from(FAKE_VMM),
         None,
         None,
+        None,
         probe_landlock_support(),
     )
 }
@@ -194,6 +198,7 @@ async fn build_fixture_with_landlock(landlock: LandlockSupport) -> Fixture {
     build_fixture_with(
         build_deps().await,
         PathBuf::from(FAKE_VMM),
+        None,
         None,
         None,
         landlock,
@@ -218,6 +223,20 @@ async fn build_wired_fixture() -> Fixture {
         PathBuf::from(FAKE_VMM),
         Some(egress),
         Some(sink),
+        None,
+        probe_landlock_support(),
+    )
+}
+
+/// gortyn/3.3 P3-30b: the fake VMM plus a [`StubAgentSink`] whose
+/// `available()` answer is `available` — the create-time gate reads it.
+async fn build_agent_fixture(available: bool) -> Fixture {
+    build_fixture_with(
+        build_deps().await,
+        PathBuf::from(FAKE_VMM),
+        None,
+        None,
+        Some(Arc::new(StubAgentSink::new(available))),
         probe_landlock_support(),
     )
 }
@@ -232,6 +251,7 @@ fn build_fixture_with(
     firecracker_binary: PathBuf,
     egress: Option<Arc<EgressProxy>>,
     sink: Option<Arc<RecordingSink>>,
+    agent: Option<Arc<StubAgentSink>>,
     landlock: LandlockSupport,
 ) -> Fixture {
     // Mirror the daemon composition: share admission is intentionally derived
@@ -250,7 +270,7 @@ fn build_fixture_with(
             guest_rootdisk: deps.guest_rootdisk,
             egress: egress.clone(),
             inference: sink.clone().map(|s| s as Arc<dyn InferenceConnectionSink>),
-            agent: None,
+            agent: agent.clone().map(|s| s as Arc<dyn AgentConnectionSink>),
         },
         landlock,
     ));
@@ -267,6 +287,7 @@ fn build_fixture_with(
         cap_id: deps.cap_id,
         egress,
         sink,
+        agent,
     }
 }
 
@@ -305,6 +326,35 @@ impl InferenceConnectionSink for RecordingSink {
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         self.opened.lock().unwrap().push((sandbox_id, rx));
         InferenceChannelHandle::new(tx)
+    }
+}
+
+/// Test double for the daemon's SSH-agent door (gortyn/3.3 P3-30b):
+/// `available()` is the configured answer; `open` records each scope and
+/// hands back a handle over a channel nobody drains (the fake VMM never
+/// dials the mux, so nothing is ever pushed).
+struct StubAgentSink {
+    available: bool,
+    opened: std::sync::Mutex<Vec<AgentScope>>,
+}
+
+impl StubAgentSink {
+    fn new(available: bool) -> Self {
+        Self {
+            available,
+            opened: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl AgentConnectionSink for StubAgentSink {
+    fn available(&self) -> bool {
+        self.available
+    }
+    fn open(&self, scope: AgentScope) -> AgentChannelHandle {
+        self.opened.lock().unwrap().push(scope);
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())
     }
 }
 
@@ -418,6 +468,7 @@ async fn build_live_fixture() -> Option<Fixture> {
         binary,
         Some(egress),
         Some(sink),
+        None,
         probe_landlock_support(),
     ))
 }
@@ -1033,6 +1084,202 @@ async fn create_injects_data_plane_env_iff_wired_and_gated() {
         .destroy(fx.mint_pass().await, plain.id, "done".into())
         .await
         .unwrap();
+}
+
+// gortyn/3.3 P3-30b — the SSH-agent mux (`v.sock_52007`) + its env.
+
+/// A native-VM spec carrying the agent directive (resolved iff `cap` is
+/// `Some`), beside the plain spec's tmpfs.
+fn agent_spec(cap: Option<proxenos_types::CapabilityId>) -> SandboxSpec {
+    let mut spec = native_vm_spec();
+    spec.mounts.push(Mount::AgentSocket { capability_id: cap });
+    spec
+}
+
+fn capture_of(fx: &Fixture, id: SandboxId) -> String {
+    std::fs::read_to_string(
+        fx.state_dir
+            .join("fc")
+            .join(id.to_string())
+            .join("fc-fake-vmm-capture.log"),
+    )
+    .expect("the fake VMM captured the API requests")
+}
+
+/// The mux-set test's agent twin (the `create_spawns_configures_and_destroy_reaps`
+/// shape): a resolved directive on an available sink binds `v.sock_52007`
+/// BEFORE `InstanceStart` (the bind-before-start posture — the fake VMM
+/// has answered the five PUTs by the time `create()` returns, and the
+/// socket is on disk), opens the sink's scope with THIS sandbox + session
+/// + capability, and puts `PROXENOS_AGENT_LISTEN` + `SSH_AUTH_SOCK` (the
+/// guest socket, each exactly once) plus the landlock RW `/run/proxenos`
+/// on the kernel cmdline; the plain spec gets none of the three — no
+/// `_52007` at all (absent, not a drop loop), no scope, no agent env.
+/// Destroy removes the dir with the socket in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_binds_the_agent_mux_iff_the_directive() {
+    let fx = build_agent_fixture(true).await;
+    let sink = Arc::clone(fx.agent.as_ref().expect("the agent fixture wires a sink"));
+    let cap = proxenos_types::CapabilityId(Uuid::new_v4());
+
+    let brokered = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            agent_spec(Some(cap)),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("a resolved directive on an available sink is admitted");
+    let dir = fx.state_dir.join("fc").join(brokered.id.to_string());
+    for port in [52000u32, 52001, 52002, 52007] {
+        assert!(
+            dir.join(format!("v.sock_{port}")).exists(),
+            "mux {port} must be bound before start"
+        );
+    }
+    let opened = sink.opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 1, "one scope per brokered sandbox");
+    assert_eq!(opened[0].sandbox, brokered.id);
+    assert_eq!(opened[0].session, fx.session);
+    assert_eq!(opened[0].capability, cap);
+    let capture = capture_of(&fx, brokered.id);
+    for needle in [
+        "PROXENOS_AGENT_LISTEN=/run/proxenos/agent.sock",
+        "SSH_AUTH_SOCK=/run/proxenos/agent.sock",
+    ] {
+        assert_eq!(
+            capture.matches(needle).count(),
+            1,
+            "the cmdline must carry {needle} exactly once; captured:\n{capture}"
+        );
+    }
+    assert!(
+        capture.contains("PROXENOS_LANDLOCK_RW_PATHS=/tmp:/run/proxenos"),
+        "the run dir joins the landlock RW set after the spec's tmpfs; captured:\n{capture}"
+    );
+
+    let plain = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .unwrap();
+    let plain_dir = fx.state_dir.join("fc").join(plain.id.to_string());
+    for port in [52000u32, 52001, 52002] {
+        assert!(plain_dir.join(format!("v.sock_{port}")).exists());
+    }
+    assert!(
+        !plain_dir.join("v.sock_52007").exists(),
+        "no directive ⇒ no agent mux at all"
+    );
+    assert_eq!(
+        sink.opened.lock().unwrap().len(),
+        1,
+        "the plain sandbox opened no scope"
+    );
+    let capture = capture_of(&fx, plain.id);
+    for needle in ["PROXENOS_AGENT_LISTEN", "SSH_AUTH_SOCK"] {
+        assert!(
+            !capture.contains(needle),
+            "an unrequested channel injects no {needle}; captured:\n{capture}"
+        );
+    }
+    assert!(capture.contains("PROXENOS_LANDLOCK_RW_PATHS=/tmp:/run/proxenos"));
+
+    for id in [brokered.id, plain.id] {
+        fx.backend
+            .destroy(fx.mint_pass().await, id, "done".into())
+            .await
+            .unwrap();
+    }
+    assert!(
+        !dir.exists(),
+        "destroy removes the dir and the agent mux with it"
+    );
+}
+
+/// The P3-30e refusal rows on this tier (the AVF `avf_agent_gate_table`
+/// twin): a requested channel is refused `unavailable`, typed, BEFORE the
+/// sandbox id is allocated — no VMM spawned, no `fc/<id>` dir, no row —
+/// when the sink is absent, when its upstream is unset, or when the
+/// presence capability was not resolved (the sink is checked first). The
+/// admission row is `create_binds_the_agent_mux_iff_the_directive`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_capability() {
+    let cap = proxenos_types::CapabilityId(Uuid::new_v4());
+    let rows: Vec<(&str, Fixture, Option<proxenos_types::CapabilityId>, &str)> = vec![
+        (
+            "no sink",
+            build_fixture().await,
+            Some(cap),
+            "set ssh_agent_socket",
+        ),
+        (
+            "sink without upstream",
+            build_agent_fixture(false).await,
+            Some(cap),
+            "set ssh_agent_socket",
+        ),
+        (
+            "sink without upstream, unresolved: the sink answers first",
+            build_agent_fixture(false).await,
+            None,
+            "set ssh_agent_socket",
+        ),
+        (
+            "available sink, unresolved capability",
+            build_agent_fixture(true).await,
+            None,
+            "presence capability was not resolved",
+        ),
+    ];
+    for (label, fx, cap, needle) in rows {
+        let err = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                agent_spec(cap),
+                fx.user,
+                None,
+                fx.session,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, proxenos_sandbox::SandboxError::ResourceUnavailable(m) if m.contains(needle)),
+            "{label}: expected a typed unavailable naming {needle:?}, got {err:?}"
+        );
+        let fc_dir = fx.state_dir.join("fc");
+        assert!(
+            !fc_dir.exists() || std::fs::read_dir(&fc_dir).unwrap().next().is_none(),
+            "{label}: the refusal precedes the sandbox dir (no VMM was spawned)"
+        );
+        assert!(
+            fx.store
+                .list_active_native_linux_vm()
+                .await
+                .unwrap()
+                .is_empty(),
+            "{label}: no row"
+        );
+        if let Some(sink) = &fx.agent {
+            assert!(
+                sink.opened.lock().unwrap().is_empty(),
+                "{label}: no scope opened"
+            );
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
