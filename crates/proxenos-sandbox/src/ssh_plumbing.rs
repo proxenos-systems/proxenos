@@ -42,7 +42,7 @@
 //! salt; the only markers are `@cert-authority` and `@revoked`.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use base64::Engine as _;
 use hmac::{Hmac, Mac as _};
@@ -803,7 +803,10 @@ fn glob_match(pattern: &str, text: &str) -> bool {
     not(target_os = "linux"),
     allow(dead_code, reason = "the container tier's writer")
 )]
-pub(crate) fn write_plumbing(control_dir: &Path, plumbing: &Plumbing) -> std::io::Result<()> {
+pub(crate) fn write_plumbing(
+    control_dir: &std::path::Path,
+    plumbing: &Plumbing,
+) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     for (name, content) in [
         (SSH_CONFIG_FILENAME, &plumbing.ssh_config),
@@ -917,6 +920,7 @@ pub(crate) fn destination_label(d: &AllowedDestination) -> String {
 mod tests {
     use super::*;
     use proxenos_capabilities::NetworkPolicy;
+    use std::path::Path;
 
     fn dest(pattern: &str, ports: &[u16], protocols: &[Protocol]) -> AllowedDestination {
         AllowedDestination::new(
