@@ -100,14 +100,12 @@ pub mod registry;
 pub mod registry_impl;
 pub mod sandbox;
 pub mod spec;
+/// The per-sandbox SSH client plumbing (gortyn/3.2, ADR 0037): the
+/// `ssh_config` stanza + the `known_hosts` derived from the operator's
+/// trust store. The container backend writes the files into the control
+/// directory; the VM backends deliver the same bytes over the control
+/// channel (gortyn/3.3) — one derivation, never forked.
 #[cfg(unix)]
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(
-        dead_code,
-        reason = "consumed by the Linux backend; the VM backends deliver the files at gortyn/3.3"
-    )
-)]
 pub(crate) mod ssh_plumbing;
 pub mod store;
 pub mod supervisor;

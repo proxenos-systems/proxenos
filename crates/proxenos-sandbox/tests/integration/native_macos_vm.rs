@@ -126,6 +126,7 @@ async fn build_harness() -> Option<Harness> {
         egress: None,
         inference: None,
         agent: None,
+        operator_known_hosts: Vec::new(),
     }));
 
     Some(Harness {

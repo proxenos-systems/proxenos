@@ -52,8 +52,8 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
-    ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
-    orphan_active_rows, read_bound_control_hello,
+    ControlHost, PeerAttribution, PendingClientFiles, PendingCredentialEntry, PendingCredentials,
+    ReconcileReport, orphan_active_rows, read_bound_control_hello,
 };
 use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
@@ -442,6 +442,12 @@ pub struct FirecrackerBackendDeps {
     /// requested channel `unavailable` at create — never a silent
     /// sandbox without its socket (the AVF shape).
     pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// The operator's SSH trust stores a `DnsAllowList` sandbox's
+    /// `known_hosts` is derived from (gortyn/3.3 P3-30c, ADR 0037 D3) —
+    /// the container backend's `operator_known_hosts` verbatim; the
+    /// derived files ride the `SshClientFiles` control frame instead of
+    /// the control-directory bind.
+    pub operator_known_hosts: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for FirecrackerBackendDeps {
@@ -468,6 +474,8 @@ pub struct FirecrackerBackend {
     /// Brokered SSH-agent service (gortyn/3.3); see
     /// [`FirecrackerBackendDeps::agent`].
     agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// See [`FirecrackerBackendDeps::operator_known_hosts`].
+    operator_known_hosts: Vec<PathBuf>,
     active_vms: Arc<RwLock<HashMap<SandboxId, ActiveVm>>>,
     /// Monotonically-increasing CID allocator. Starts at 3 (CIDs 0,
     /// 1, 2 are reserved: any, loopback, host). Process-local; daemon
@@ -533,6 +541,7 @@ impl FirecrackerBackend {
             egress: deps.egress,
             inference: deps.inference,
             agent: deps.agent,
+            operator_known_hosts: deps.operator_known_hosts,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             next_cid: Arc::new(AtomicU32::new(3)),
             control: ControlHost::new("native_linux_vm", deps.audit, deps.broker),
@@ -747,6 +756,14 @@ impl FirecrackerBackend {
                 Mount::AgentSocket { .. } => {}
             }
         }
+        // gortyn/3.3 (P3-30c): the guest run dir — every VM sandbox gets
+        // `/run/proxenos` as its own tmpfs, after the spec's tmpfs tokens
+        // (platform plumbing: never recipe content, never in
+        // `mount_records`), mounted by the prelude over the rootdisk's
+        // baked empty dir before landlock arms (its RW grant is in
+        // `landlock_env_tokens`). The agent socket is bound there and the
+        // client files land there.
+        mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
 
         let p9_fd_reservation = if p9_shares.is_empty() {
             None
@@ -768,6 +785,19 @@ impl FirecrackerBackend {
         let sandbox_id = SandboxId(Uuid::new_v4());
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
         let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
+
+        // gortyn/3.3 (P3-30c): the per-sandbox SSH client plumbing — the
+        // stanza + the derived known_hosts, the container tier's
+        // `plan_plumbing` byte for byte (`DnsAllowList` only;
+        // `IdentityAgent` iff the agent channel), bounded by the control
+        // frame cap HERE (typed, before the VMM exists), and queued for the
+        // post-handshake `SshClientFiles` frame at the registration below.
+        let client_files = PendingClientFiles::plan(
+            sandbox_id,
+            &spec.networking,
+            agent.is_some(),
+            &self.operator_known_hosts,
+        )?;
 
         // Env split: literal entries ride the cmdline as namespaced
         // `proxenos.env.<i>` tokens; credentials NEVER touch the
@@ -981,6 +1011,13 @@ impl FirecrackerBackend {
                 },
             );
         }
+        if let Some(files) = client_files {
+            self.control
+                .pending_client_files
+                .write()
+                .await
+                .insert(sandbox_id, files);
+        }
 
         // Roll back every pre-start registration + kill the VMM group
         // if it was spawned — the HCS "every failure path actively
@@ -1003,6 +1040,12 @@ impl FirecrackerBackend {
                 backend
                     .control
                     .pending_credentials
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
+                backend
+                    .control
+                    .pending_client_files
                     .write()
                     .await
                     .remove(&sandbox_id);
@@ -1188,6 +1231,7 @@ impl FirecrackerBackend {
             live_control_channels: self.control.live_control_channels.clone(),
             pending_nonces: self.control.pending_nonces.clone(),
             pending_credentials: self.control.pending_credentials.clone(),
+            pending_client_files: self.control.pending_client_files.clone(),
             egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
             sandbox_dir: dir.clone(),
@@ -1415,6 +1459,11 @@ impl FirecrackerBackend {
             .remove(&sandbox_id);
         self.control
             .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_client_files
             .write()
             .await
             .remove(&sandbox_id);

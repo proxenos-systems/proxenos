@@ -216,11 +216,54 @@ pub(crate) const MAX_KERNEL_CMDLINE_BYTES: usize = 4096;
 /// binds the SSH-agent socket (`agent.sock`) and the delivered SSH client
 /// files (`ssh_config`, `known_hosts`) land — the same path the container
 /// tier's control-directory bind appears at, so the stanza's paths and
-/// `SSH_AUTH_SOCK` are byte-identical on every tier. On the Firecracker
-/// rootdisk it is a baked empty directory on the read-only ext4; the
-/// per-sandbox tmpfs mounted over it (P3-30c) is what makes it writable.
-#[cfg(target_os = "linux")]
+/// `SSH_AUTH_SOCK` are byte-identical on every tier. Every VM sandbox
+/// (brokered or not — the plumbing files need it too) gets it as its OWN
+/// tmpfs, [`guest_run_dir_tmpfs_token`], mounted by the entrypoint's
+/// pre-MAC prelude over the image's empty mountpoint (`mount` is not in
+/// the guest seccomp allow-list, so nothing later could).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
+
+/// The size of the guest run dir's tmpfs (`size=` — a ceiling, allocated
+/// lazily), decided so that the control channel's frame cap is the ONE
+/// limit an operator ever meets: the daemon refuses at create a client
+/// files frame over `MAX_FRAME_BYTES` (`PendingClientFiles::bounded`),
+/// and everything it does send must then fit in the guest — both
+/// `known_hosts` and `ssh_config`, each rounded up to a page (the
+/// temp+rename writes one file at a time, so the transient never doubles
+/// a file); the socket inode holds no data blocks. So: the frame cap plus
+/// two pages.
+///
+/// Measured 2026-09-09 (release build, `derive_known_hosts` over honest
+/// `host,ip <key>` lines against a wildcard `*.corp.example` destination
+/// with the 64M matching budget; the stanza with `IdentityAgent` is 450
+/// bytes):
+///
+/// | shape | budget cliff (lines) | derived bytes at the cliff |
+/// |---|---|---|
+/// | two-port wildcard (22 + 2222), ed25519 keys | 22,304 | 2.20 MiB |
+/// | two-port wildcard, ecdsa-256 keys | 22,304 | 3.9 MiB |
+/// | two-port wildcard, rsa-4096 keys | 22,304 | 15.90 MiB |
+/// | one-port wildcard (22), rsa-4096 keys | 52,675 | 37.57 MiB |
+/// | 200 exact hosts × two ports, 25k-line store | — | 20 KB |
+///
+/// So the matching budget is NOT always the binding limit: the one-port
+/// rsa-4096 shape crosses the 16 MiB frame cap well before the budget
+/// clears, and the two-port shape lands within 100 KiB of it — the
+/// create-time refusal is reachable, and the tmpfs must never be the
+/// third limit below either. Realistic stores (ed25519, exact hosts)
+/// sit two to three orders of magnitude under the ceiling; a tmpfs
+/// `size=` costs nothing until written.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) const GUEST_RUN_DIR_TMPFS_BYTES: u64 = proxenos_ipc::MAX_FRAME_BYTES as u64 + 2 * 4096;
+
+/// The `proxenos.tmpfs.<index>` prelude token that mounts the guest run
+/// dir — platform plumbing the VM backends synthesize after the spec's
+/// own tmpfs tokens (never recipe content, never in `mount_records`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn guest_run_dir_tmpfs_token(index: usize) -> String {
+    format!("proxenos.tmpfs.{index}={GUEST_RUN_DIR}:{GUEST_RUN_DIR_TMPFS_BYTES}")
+}
 
 /// Refuse a spec `EnvValue::Literal` that cannot ride a guest kernel command
 /// line safely (R24).

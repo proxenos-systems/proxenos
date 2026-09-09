@@ -34,7 +34,7 @@ use crate::exec::{ExecCommand, ExecutionReport, Signal};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::record::SandboxRecord;
 use crate::sandbox::TerminationReason;
-use crate::spec::EnvValue;
+use crate::spec::{EnvValue, NetworkingMode};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::store::SandboxStore;
 use crate::supervisor::SandboxControlHello;
@@ -110,6 +110,12 @@ pub(crate) struct ControlHost {
     /// `CredentialEnv` control-channel frame. Daemon restarts
     /// forfeit pending entries the same way `pending_nonces` does.
     pub(crate) pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    /// The VM tiers' SSH client files planned at `create()` (gortyn/3.3
+    /// P3-30c), delivered as ONE `SshClientFiles` frame right after the
+    /// credentials (step 5) and, like them, before the channel is exposed.
+    /// The container tier never populates it. Daemon restarts forfeit
+    /// pending entries the same way `pending_nonces` does.
+    pub(crate) pending_client_files: Arc<RwLock<HashMap<SandboxId, PendingClientFiles>>>,
     /// Active control-channel state per sandbox. Populated by
     /// `accept_control_handshake` after handshake; consulted by
     /// `exec_in`/`signal`. Cleared by `destroy()` and by the
@@ -132,6 +138,7 @@ impl ControlHost {
             broker,
             pending_nonces: Arc::new(RwLock::new(HashMap::new())),
             pending_credentials: Arc::new(RwLock::new(HashMap::new())),
+            pending_client_files: Arc::new(RwLock::new(HashMap::new())),
             live_control_channels: Arc::new(RwLock::new(HashMap::new())),
             next_exec_id: Arc::new(AtomicI64::new(1)),
         }
@@ -228,10 +235,11 @@ impl ControlHost {
         // 4. Spawn the LiveControlChannel (its owner task begins draining the
         // outgoing mpsc immediately) and keep a clone of the outgoing sender.
         // We do NOT insert it into `live_control_channels` yet: credentials
-        // must be enqueued first (step 5) so the `CredentialEnv` frame is
+        // must be enqueued first (step 5), then the VM tiers' SSH client
+        // files (5b), so the `CredentialEnv` and `SshClientFiles` frames are
         // ordered ahead of any exec. `exec_in` returns `not_found` until the
         // insert in step 6, so the first exec a caller lands necessarily
-        // arrives after the credentials.
+        // arrives after both.
         let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
         let outgoing = channel.outgoing.clone();
 
@@ -260,6 +268,33 @@ impl ControlHost {
                 error = %e,
                 "credential delivery incomplete; the agent will see the undelivered env \
                  vars as unset"
+            );
+        }
+
+        // 5b. gortyn/3.3 (P3-30c): the VM tiers' SSH client files — ONE
+        // `SshClientFiles` frame after `CredentialEnv` and, like it, ahead
+        // of the channel's exposure in step 6, so the first exec a caller
+        // can land sees both files or neither. Non-fatal like the
+        // credentials: an undelivered frame leaves the stanza absent in
+        // the guest, and `ssh` there has no ProxyCommand and no ambient
+        // network — it fails closed. The container tier never queues
+        // here (it wrote the same bytes into the control directory).
+        let files = self
+            .pending_client_files
+            .write()
+            .await
+            .remove(&hello.sandbox_id);
+        if let Some(files) = files
+            && let Err(e) = self
+                .send_ssh_client_files(hello.sandbox_id, files, &outgoing)
+                .await
+        {
+            tracing::warn!(
+                backend = self.backend_name,
+                sandbox_id = %hello.sandbox_id,
+                error = %e,
+                "ssh client plumbing not delivered; ssh inside the sandbox has no \
+                 ProxyCommand and fails closed"
             );
         }
 
@@ -383,6 +418,21 @@ impl ControlHost {
             )));
         }
         Ok(())
+    }
+
+    /// Push the planned `SshClientFiles` frame onto the LiveControlChannel's
+    /// outgoing mpsc (gortyn/3.3 P3-30c). The frame was bounded at create
+    /// (`PendingClientFiles::bounded`), so the only failure is a closed
+    /// channel — the owner task is gone.
+    async fn send_ssh_client_files(
+        &self,
+        sandbox_id: SandboxId,
+        files: PendingClientFiles,
+        outgoing: &mpsc::Sender<SandboxControlFrame>,
+    ) -> Result<(), SandboxError> {
+        outgoing.send(files.into_frame()).await.map_err(|e| {
+            SandboxError::Backend(format!("ssh client files send to {sandbox_id}: {e}"))
+        })
     }
 
     /// Whether a `LiveControlChannel` has been installed for the
@@ -739,6 +789,108 @@ pub(crate) struct PendingCredentialEntry {
 pub(crate) struct PendingCredentials {
     pub(crate) owning_task: Option<TaskId>,
     pub(crate) entries: Vec<PendingCredentialEntry>,
+}
+
+/// `SandboxControlFrame.body`'s tag for `SshClientFiles` (append-only;
+/// pinned on the wire by the entrypoint's codec test). Named here because
+/// the create-time size check must measure the frame the way the codec
+/// will frame it.
+const SSH_CLIENT_FILES_TAG: u32 = 17;
+
+/// The per-sandbox SSH client files a VM backend planned at create
+/// (gortyn/3.3 P3-30c), held until the handshake and sent as ONE
+/// `SshClientFiles` frame at step 5 — after `CredentialEnv`, before the
+/// channel is exposed to `exec_in`, so the first exec a caller can land
+/// sees both files or neither. The container tier writes the same bytes
+/// into the control directory instead and never queues here. Keyed by
+/// `SandboxId` in each VM backend's `pending_client_files` table and
+/// cleared wherever `pending_credentials` is (create rollback, destroy,
+/// the supervisor's walk-back).
+#[derive(Debug, Clone)]
+pub(crate) struct PendingClientFiles {
+    files: proxenos_proto::sandbox_control::SshClientFiles,
+}
+
+impl PendingClientFiles {
+    /// Plan the files for a VM sandbox at create: `None` unless the
+    /// sandbox is `DnsAllowList` (the `plan_plumbing` rule — nothing
+    /// else has a path off-box); the derivation's gaps are logged exactly
+    /// as the container tier logs them; and the frame is bounded by
+    /// [`Self::bounded`] before any VM exists.
+    pub(crate) fn plan(
+        sandbox_id: SandboxId,
+        networking: &NetworkingMode,
+        agent_socket: bool,
+        sources: &[std::path::PathBuf],
+    ) -> Result<Option<Self>, SandboxError> {
+        let Some(plumbing) = crate::ssh_plumbing::plan_plumbing(networking, agent_socket, sources)
+        else {
+            return Ok(None);
+        };
+        crate::ssh_plumbing::log_derivation(sandbox_id, networking, &plumbing);
+        Self::bounded(plumbing).map(Some)
+    }
+
+    /// Bound the planned files by the control channel's frame cap: the
+    /// frame is measured exactly as the codec will frame it
+    /// ([`Self::encoded_frame_len`]) against `MAX_FRAME_BYTES`, and a
+    /// derivation that would not fit refuses `ResourceUnavailable`
+    /// (`unavailable`) naming both files and both sizes — at create,
+    /// typed, never a failed send at handshake time (the codec refuses
+    /// an over-cap frame there, silently for the guest). No chunking, no
+    /// second frame. The refusal is reachable, not theoretical: at the
+    /// matching budget's clearing size a one-port wildcard destination
+    /// against an rsa-4096 store derives ~37 MiB (the measured table on
+    /// `GUEST_RUN_DIR_TMPFS_BYTES`). The remedy is the recipe's: declare
+    /// exact hosts, or trim the operator's store.
+    pub(crate) fn bounded(plumbing: crate::ssh_plumbing::Plumbing) -> Result<Self, SandboxError> {
+        let files = proxenos_proto::sandbox_control::SshClientFiles {
+            ssh_config: plumbing.ssh_config.into_bytes(),
+            known_hosts: plumbing.known_hosts.into_bytes(),
+        };
+        let encoded = Self::encoded_frame_len(&files);
+        if encoded > proxenos_ipc::MAX_FRAME_BYTES {
+            return Err(SandboxError::ResourceUnavailable(format!(
+                "the sandbox's SSH client plumbing does not fit the control channel's frame cap \
+                 ({encoded} bytes encoded, {} allowed): the derived known_hosts is {} bytes and \
+                 the ssh_config stanza {} bytes — the recipe's declared destinations match too \
+                 many lines of the operator's known_hosts; declare exact hosts, or trim the \
+                 operator's store",
+                proxenos_ipc::MAX_FRAME_BYTES,
+                files.known_hosts.len(),
+                files.ssh_config.len(),
+            )));
+        }
+        Ok(Self { files })
+    }
+
+    /// The size of the `SandboxControlFrame` carrying `files`, as the
+    /// length-delimited codec will see it — the outer `oneof` key + the
+    /// length delimiter + the message. Computed, not built: the files
+    /// can be megabytes. Pinned against a real frame's `encoded_len` by
+    /// `client_files_frame_len_matches_the_encoder`.
+    fn encoded_frame_len(files: &proxenos_proto::sandbox_control::SshClientFiles) -> usize {
+        use prost::Message as _;
+        let inner = files.encoded_len();
+        prost::encoding::key_len(SSH_CLIENT_FILES_TAG) + prost::length_delimiter_len(inner) + inner
+    }
+
+    /// The one frame the handshake sends.
+    fn into_frame(self) -> SandboxControlFrame {
+        SandboxControlFrame {
+            body: Some(ScfBody::SshClientFiles(self.files)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ssh_config(&self) -> &[u8] {
+        &self.files.ssh_config
+    }
+
+    #[cfg(test)]
+    pub(crate) fn known_hosts(&self) -> &[u8] {
+        &self.files.known_hosts
+    }
 }
 
 /// Send a handshake-rejection `Error` frame (`permission_denied`) back
@@ -1356,6 +1508,18 @@ mod tests {
                 }],
             },
         );
+        // gortyn/3.3 (P3-30c): the VM tiers' client files ride the same
+        // handshake, AFTER the credentials.
+        th.host.pending_client_files.write().await.insert(
+            sandbox_id,
+            PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
+                ssh_config: "Host *\n".into(),
+                known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
+                matched: 1,
+                skipped: vec![],
+            })
+            .unwrap(),
+        );
 
         let (daemon, mut guest) = conn_pair();
         th.host
@@ -1393,8 +1557,27 @@ mod tests {
             other => panic!("expected CredentialEnv frame, got {other:?}"),
         }
 
+        // THIRD frame (gortyn/3.3): the SshClientFiles, after the
+        // credentials and still ahead of any exec.
+        let files_frame = recv_control_frame(&mut guest).await;
+        match files_frame.body {
+            Some(ScfBody::SshClientFiles(files)) => {
+                assert_eq!(files.ssh_config, b"Host *\n");
+                assert_eq!(files.known_hosts, b"github.com ssh-ed25519 AAAA\n");
+            }
+            other => panic!("expected SshClientFiles frame, got {other:?}"),
+        }
+
         // Only after delivery is the channel exposed.
         assert!(th.host.has_live_control_channel(sandbox_id).await);
+        assert!(
+            !th.host
+                .pending_client_files
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the queued files are consumed by the handshake"
+        );
     }
 
     /// R25 (repo-correctness hardening): a partial credential resolution
@@ -1730,5 +1913,322 @@ mod tests {
         drop(acquired);
 
         attaching.abort();
+    }
+
+    // ---- gortyn/3.3 P3-30c: the VM tiers' SSH client files ----------------
+
+    /// A bounded read of the next control frame: a frame that never
+    /// comes fails at once instead of parking the test for its whole
+    /// slow-timeout.
+    async fn recv_control_frame(guest: &mut Connection) -> SandboxControlFrame {
+        tokio::time::timeout(std::time::Duration::from_secs(5), guest.recv())
+            .await
+            .expect("the next control frame arrives promptly")
+            .unwrap()
+            .expect("the daemon side is still open")
+    }
+
+    fn plumbing(ssh_config: &str, known_hosts: &str) -> crate::ssh_plumbing::Plumbing {
+        crate::ssh_plumbing::Plumbing {
+            ssh_config: ssh_config.into(),
+            known_hosts: known_hosts.into(),
+            matched: 0,
+            skipped: vec![],
+        }
+    }
+
+    /// The deliver-then-expose invariant for the client files, both
+    /// orderings of "an exec" against "the files" made deterministic:
+    /// (1) an exec attempted BEFORE the handshake finds no channel
+    /// (`not_found`) — nothing can land ahead of the files; (2) after the
+    /// handshake the guest reads `SandboxControlReady` FIRST, the
+    /// `SshClientFiles` SECOND (no credentials pending: the files follow
+    /// Ready directly), and the first exec a caller lands is THIRD on the
+    /// wire — the files were enqueued before `live_control_channels`
+    /// exposed the channel. The exec completes normally once the guest
+    /// answers its `ExitFrame`.
+    #[tokio::test]
+    async fn ready_frame_precedes_client_files_and_client_files_precede_exec() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let (user_id, session_id) = seed_user_session(&th.pool).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let pass = exec_pass(&th, user_id, session_id).await;
+        seed_sandbox_row(
+            &th.pool,
+            sandbox_id,
+            user_id,
+            session_id,
+            &pass.capability_id().to_string(),
+        )
+        .await;
+        let nonce = [5u8; 32];
+        th.host
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        th.host.pending_client_files.write().await.insert(
+            sandbox_id,
+            PendingClientFiles::bounded(plumbing(
+                "Host *\n    ProxyCommand x\n",
+                "# derived\ngithub.com ssh-ed25519 AAAA\n",
+            ))
+            .unwrap(),
+        );
+        let exec = || ExecCommand {
+            argv: vec!["/bin/true".into()],
+            env: vec![],
+            cwd: None,
+            stdin: None,
+            capture_stdout: false,
+            capture_stderr: false,
+            wall_time: std::time::Duration::from_secs(5),
+        };
+
+        // Ordering 1: an exec before the handshake — no channel, nothing
+        // sent, the files still queued.
+        let early_pass = exec_pass(&th, user_id, session_id).await;
+        let early = th.host.exec_in(early_pass, sandbox_id, exec()).await;
+        assert!(
+            matches!(early, Err(SandboxError::NotFound)),
+            "before the handshake there is no channel to exec on: {early:?}"
+        );
+        assert!(
+            th.host
+                .pending_client_files
+                .read()
+                .await
+                .contains_key(&sandbox_id)
+        );
+
+        let (daemon, mut guest) = conn_pair();
+        th.host
+            .accept_control_handshake(
+                &StubAttribution {
+                    attributed: Some(sandbox_id),
+                },
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 9,
+                },
+            )
+            .await
+            .expect("handshake should succeed");
+
+        // FIRST frame: Ready.
+        let ready = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert_eq!(ready.request_id, 9);
+        assert!(matches!(
+            ready.body,
+            Some(server_frame::Body::SandboxControlReady(_))
+        ));
+        // SECOND frame: the client files, with no credentials in between.
+        let files_frame = recv_control_frame(&mut guest).await;
+        match files_frame.body {
+            Some(ScfBody::SshClientFiles(files)) => {
+                assert_eq!(files.ssh_config, b"Host *\n    ProxyCommand x\n");
+                assert_eq!(
+                    files.known_hosts,
+                    b"# derived\ngithub.com ssh-ed25519 AAAA\n"
+                );
+            }
+            other => panic!("expected SshClientFiles frame, got {other:?}"),
+        }
+        assert!(th.host.has_live_control_channel(sandbox_id).await);
+
+        // Ordering 2: the first exec a caller can land is THIRD on the
+        // wire; the guest answers its ExitFrame and the exec completes.
+        let host = Arc::new(th.host);
+        let execing = tokio::spawn({
+            let host = Arc::clone(&host);
+            async move { host.exec_in(pass, sandbox_id, exec()).await }
+        });
+        let request = recv_control_frame(&mut guest).await;
+        let exec_id = match request.body {
+            Some(ScfBody::ExecRequest(req)) => {
+                assert_eq!(req.argv, vec!["/bin/true".to_string()]);
+                req.exec_id
+            }
+            other => panic!("expected the ExecRequest after the client files, got {other:?}"),
+        };
+        guest
+            .send(&SandboxControlFrame {
+                body: Some(ScfBody::ExitFrame(
+                    proxenos_proto::sandbox_control::ExitFrame {
+                        exec_id,
+                        exit_code: 0,
+                        signal: 0,
+                    },
+                )),
+            })
+            .await
+            .unwrap();
+        let report = tokio::time::timeout(std::time::Duration::from_secs(5), execing)
+            .await
+            .expect("the exec completes once the guest answers")
+            .unwrap()
+            .expect("exec_in returns the report");
+        assert_eq!(report.exit_code, Some(0));
+    }
+
+    /// The VM rows of the plumbing injection table (gortyn/3.3 P3-30c):
+    /// `PendingClientFiles::plan` yields both files iff the sandbox is
+    /// `DnsAllowList` — the stanza with `IdentityAgent` iff the agent
+    /// channel, the known_hosts derived from the given sources (a missing
+    /// source is empty; no source at all is the empty-store header) — and
+    /// nothing for every other mode, whatever the agent flag.
+    #[test]
+    fn client_files_plan_table() {
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+        let dir = TempDir::new().unwrap();
+        let source = dir.path().join("known_hosts");
+        std::fs::write(
+            &source,
+            "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n\
+             gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHcmTMk+mN+A3ncWSLOU68/cBwjsoR+YvcVl3EoEpOw\n",
+        )
+        .unwrap();
+        let sources = vec![source, dir.path().join("absent")];
+        let dns = NetworkingMode::DnsAllowList(
+            NetworkPolicy::new(
+                vec![
+                    AllowedDestination::new(
+                        DnsHostPattern::parse("github.com").unwrap(),
+                        vec![],
+                        vec![Protocol::Ssh],
+                    )
+                    .unwrap(),
+                ],
+                false,
+                false,
+                None,
+            )
+            .unwrap(),
+        );
+        let id = SandboxId(Uuid::new_v4());
+
+        for mode in [
+            NetworkingMode::None,
+            NetworkingMode::DaemonOnly,
+            NetworkingMode::Host,
+        ] {
+            for agent in [false, true] {
+                assert!(
+                    PendingClientFiles::plan(id, &mode, agent, &sources)
+                        .unwrap()
+                        .is_none(),
+                    "{mode:?} agent={agent}"
+                );
+            }
+        }
+
+        let with_agent = PendingClientFiles::plan(id, &dns, true, &sources)
+            .unwrap()
+            .expect("DnsAllowList plans both files");
+        let stanza = std::str::from_utf8(with_agent.ssh_config()).unwrap();
+        assert!(stanza.contains("\nHost *\n"));
+        assert!(stanza.contains(
+            "ProxyCommand /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p"
+        ));
+        assert!(stanza.contains("GlobalKnownHostsFile /run/proxenos/known_hosts"));
+        assert!(stanza.ends_with("    IdentityAgent /run/proxenos/agent.sock\n"));
+        let trust = std::str::from_utf8(with_agent.known_hosts()).unwrap();
+        assert!(trust.contains("\ngithub.com ssh-ed25519 "));
+        assert!(!trust.contains("gitlab.com"));
+
+        let without_agent = PendingClientFiles::plan(id, &dns, false, &sources)
+            .unwrap()
+            .unwrap();
+        assert!(
+            !std::str::from_utf8(without_agent.ssh_config())
+                .unwrap()
+                .contains("IdentityAgent")
+        );
+        assert_eq!(without_agent.known_hosts(), with_agent.known_hosts());
+
+        // No sources at all: the header alone, still both files.
+        let fresh = PendingClientFiles::plan(id, &dns, true, &[])
+            .unwrap()
+            .unwrap();
+        let trust = std::str::from_utf8(fresh.known_hosts()).unwrap();
+        assert!(trust.starts_with("# Written by proxd"));
+        assert!(!trust.contains("github.com ssh-ed25519"));
+    }
+
+    /// The frame-cap refusal (gortyn/3.3 P3-30c): a derivation whose
+    /// encoded `SshClientFiles` frame exceeds `MAX_FRAME_BYTES` refuses
+    /// `ResourceUnavailable` (`unavailable` on the wire) naming both files
+    /// and both sizes, at plan time; one whose frame fits EXACTLY is
+    /// admitted — the boundary is the codec's, byte for byte.
+    #[test]
+    fn client_files_over_the_frame_cap_refuse_typed_at_the_exact_boundary() {
+        let stanza = "Host *\n";
+        // The frame's overhead for these two fields NEAR the cap (the two
+        // length varints are 4 bytes wide there, one byte wider than at
+        // 1 MiB): find the largest known_hosts that fits by asking the
+        // encoder at a probe size inside the same varint width.
+        let overhead = {
+            let probe_size = proxenos_ipc::MAX_FRAME_BYTES - 64;
+            let probe = proxenos_proto::sandbox_control::SshClientFiles {
+                ssh_config: stanza.as_bytes().to_vec(),
+                known_hosts: vec![b'x'; probe_size],
+            };
+            PendingClientFiles::encoded_frame_len(&probe) - probe_size
+        };
+        let fits = proxenos_ipc::MAX_FRAME_BYTES - overhead;
+        let admitted = PendingClientFiles::bounded(plumbing(stanza, &"x".repeat(fits)))
+            .expect("a frame of exactly MAX_FRAME_BYTES is admitted");
+        assert_eq!(
+            PendingClientFiles::encoded_frame_len(&admitted.files),
+            proxenos_ipc::MAX_FRAME_BYTES
+        );
+
+        let over = "x".repeat(fits + 1);
+        match PendingClientFiles::bounded(plumbing(stanza, &over)) {
+            Err(SandboxError::ResourceUnavailable(text)) => {
+                assert!(text.contains("frame cap"), "{text}");
+                assert!(
+                    text.contains(&format!("known_hosts is {} bytes", fits + 1)),
+                    "{text}"
+                );
+                assert!(
+                    text.contains(&format!("stanza {} bytes", stanza.len())),
+                    "{text}"
+                );
+                assert!(
+                    text.contains(&format!("{} allowed", proxenos_ipc::MAX_FRAME_BYTES)),
+                    "{text}"
+                );
+            }
+            Err(other) => panic!("expected unavailable, got {other:?}"),
+            Ok(_) => panic!("one byte over the cap must refuse"),
+        }
+    }
+
+    /// `encoded_frame_len` computes what the encoder would produce — the
+    /// outer `oneof` key (tag 17, wire type 2) + the length delimiter +
+    /// the message — without building the frame. Pinned against a real
+    /// frame's `encoded_len` across the varint width boundaries, so the
+    /// arithmetic cannot drift from prost.
+    #[test]
+    fn client_files_frame_len_matches_the_encoder() {
+        use prost::Message as _;
+        for size in [
+            0usize, 1, 100, 127, 128, 16_383, 16_384, 2_097_151, 2_097_152,
+        ] {
+            let files = proxenos_proto::sandbox_control::SshClientFiles {
+                ssh_config: b"Host *\n".to_vec(),
+                known_hosts: vec![b'k'; size],
+            };
+            let computed = PendingClientFiles::encoded_frame_len(&files);
+            let real = SandboxControlFrame {
+                body: Some(ScfBody::SshClientFiles(files)),
+            }
+            .encoded_len();
+            assert_eq!(computed, real, "size {size}");
+        }
     }
 }

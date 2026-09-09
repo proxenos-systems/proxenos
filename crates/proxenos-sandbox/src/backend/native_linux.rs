@@ -611,78 +611,7 @@ impl NativeLinuxBackend {
                     "write sandbox ssh plumbing: {e}"
                 )));
             }
-            let destinations: Vec<String> = match &spec.networking {
-                NetworkingMode::DnsAllowList(policy) => policy
-                    .allowed_destinations
-                    .iter()
-                    .map(crate::ssh_plumbing::destination_label)
-                    .collect(),
-                _ => Vec::new(),
-            };
-            for skipped in &plumbing.skipped {
-                match skipped {
-                    crate::ssh_plumbing::Skipped::GlobAgainstHashedLines { pattern } => {
-                        tracing::warn!(
-                            sandbox_id = %sandbox_id,
-                            pattern = %pattern,
-                            "known_hosts derivation: a subdomain-glob destination cannot be \
-                             matched against hashed (|1|) known_hosts lines, so hashed trust \
-                             derives nothing for it; declare the exact host, or keep an \
-                             unhashed entry for it in your known_hosts"
-                        );
-                    }
-                    crate::ssh_plumbing::Skipped::GlobSuppressedByHashedRevocation { pattern } => {
-                        tracing::warn!(
-                            sandbox_id = %sandbox_id,
-                            pattern = %pattern,
-                            "known_hosts derivation: a hashed revocation may apply to an unknown \
-                             member of this family; all wildcard trust is suppressed and exact \
-                             destinations are provisioned as exact tokens; declare exact hosts"
-                        );
-                    }
-                    crate::ssh_plumbing::Skipped::GlobFallbackTrustWithheld { pattern } => {
-                        tracing::warn!(
-                            sandbox_id = %sandbox_id,
-                            pattern = %pattern,
-                            "known_hosts derivation: a wildcard family in this policy is declared \
-                             on a non-default port and the store has hashed lines ANYWHERE, so for \
-                             EVERY wildcard family an unresolvable hashed pin could be the \
-                             conflicting entry that blocks OpenSSH's bare-name fallback; only \
-                             bracket-anchored wildcard trust ([*.family]:port) crosses, exact \
-                             destinations are provisioned as exact tokens, and revocations cross; \
-                             declare the hosts exactly, or remove hashed entries from the \
-                             operator's known_hosts"
-                        );
-                    }
-                    crate::ssh_plumbing::Skipped::PatternMatchBudgetExceeded { pattern } => {
-                        tracing::warn!(
-                            sandbox_id = %sandbox_id,
-                            pattern = %pattern,
-                            "known_hosts derivation: wildcard matching exhausted its work budget; \
-                             the entire derived store is empty so an unchecked revocation cannot \
-                             disappear; declare exact hosts or simplify known_hosts patterns"
-                        );
-                    }
-                }
-            }
-            if plumbing.matched == 0 {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    destinations = ?destinations,
-                    "known_hosts derivation is empty: nothing in the operator's known_hosts \
-                     vouches for a declared destination, so ssh inside the sandbox fails \
-                     closed (\"Host key verification failed\"); connect once from the host or \
-                     ssh-keyscan the destination into your own known_hosts — never \
-                     StrictHostKeyChecking no"
-                );
-            } else {
-                tracing::info!(
-                    sandbox_id = %sandbox_id,
-                    matched = plumbing.matched,
-                    destinations = ?destinations,
-                    "sandbox ssh plumbing written (ssh_config stanza + derived known_hosts)"
-                );
-            }
+            crate::ssh_plumbing::log_derivation(sandbox_id, &spec.networking, &plumbing);
         }
 
         let now = OffsetDateTime::now_utc();

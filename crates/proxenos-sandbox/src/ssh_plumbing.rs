@@ -50,10 +50,21 @@ use proxenos_capabilities::{AllowedDestination, DnsHostPattern, Protocol};
 use sha1::Sha1;
 
 use crate::spec::NetworkingMode;
+use proxenos_types::SandboxId;
 
-/// The stanza's file name inside the per-sandbox control directory.
+/// The stanza's file name inside the per-sandbox control directory (the
+/// container tier writes it there; the VM tiers deliver the same bytes
+/// over the control channel and the guest names the file).
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "the container tier's writer")
+)]
 pub(crate) const SSH_CONFIG_FILENAME: &str = "ssh_config";
 /// The derived trust store's file name inside the control directory.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "the container tier's writer")
+)]
 pub(crate) const KNOWN_HOSTS_FILENAME: &str = "known_hosts";
 /// Where the guest sees the derived trust store (the control-directory
 /// bind); the stanza's `GlobalKnownHostsFile`.
@@ -783,7 +794,14 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 }
 
 /// Write the planned files into `control_dir`, world-readable (the guest
-/// runs as uid 0 in its user namespace; the directory bind is `ro`).
+/// runs as uid 0 in its user namespace; the directory bind is `ro`). The
+/// container tier's delivery; the VM tiers send the same bytes as the
+/// `SshClientFiles` control frame (`PendingClientFiles`, gortyn/3.3) and
+/// the guest writes them.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "the container tier's writer")
+)]
 pub(crate) fn write_plumbing(control_dir: &Path, plumbing: &Plumbing) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     for (name, content) in [
@@ -795,6 +813,91 @@ pub(crate) fn write_plumbing(control_dir: &Path, plumbing: &Plumbing) -> std::io
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
     }
     Ok(())
+}
+
+/// The create-time log of ONE sandbox's derivation — the same lines on
+/// every tier (gortyn/3.3: the container backend writes the files into
+/// the control directory; the VM backends queue them for the control
+/// channel): a WARN per gap the derivation reported, each naming what the
+/// operator can do about it, then the headline — the matched count, or
+/// the empty-store WARN (ssh inside the sandbox fails closed).
+pub(crate) fn log_derivation(
+    sandbox_id: SandboxId,
+    networking: &NetworkingMode,
+    plumbing: &Plumbing,
+) {
+    let destinations: Vec<String> = match networking {
+        NetworkingMode::DnsAllowList(policy) => policy
+            .allowed_destinations
+            .iter()
+            .map(crate::ssh_plumbing::destination_label)
+            .collect(),
+        _ => Vec::new(),
+    };
+    for skipped in &plumbing.skipped {
+        match skipped {
+            crate::ssh_plumbing::Skipped::GlobAgainstHashedLines { pattern } => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    pattern = %pattern,
+                    "known_hosts derivation: a subdomain-glob destination cannot be \
+                     matched against hashed (|1|) known_hosts lines, so hashed trust \
+                     derives nothing for it; declare the exact host, or keep an \
+                     unhashed entry for it in your known_hosts"
+                );
+            }
+            crate::ssh_plumbing::Skipped::GlobSuppressedByHashedRevocation { pattern } => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    pattern = %pattern,
+                    "known_hosts derivation: a hashed revocation may apply to an unknown \
+                     member of this family; all wildcard trust is suppressed and exact \
+                     destinations are provisioned as exact tokens; declare exact hosts"
+                );
+            }
+            crate::ssh_plumbing::Skipped::GlobFallbackTrustWithheld { pattern } => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    pattern = %pattern,
+                    "known_hosts derivation: a wildcard family in this policy is declared \
+                     on a non-default port and the store has hashed lines ANYWHERE, so for \
+                     EVERY wildcard family an unresolvable hashed pin could be the \
+                     conflicting entry that blocks OpenSSH's bare-name fallback; only \
+                     bracket-anchored wildcard trust ([*.family]:port) crosses, exact \
+                     destinations are provisioned as exact tokens, and revocations cross; \
+                     declare the hosts exactly, or remove hashed entries from the \
+                     operator's known_hosts"
+                );
+            }
+            crate::ssh_plumbing::Skipped::PatternMatchBudgetExceeded { pattern } => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    pattern = %pattern,
+                    "known_hosts derivation: wildcard matching exhausted its work budget; \
+                     the entire derived store is empty so an unchecked revocation cannot \
+                     disappear; declare exact hosts or simplify known_hosts patterns"
+                );
+            }
+        }
+    }
+    if plumbing.matched == 0 {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            destinations = ?destinations,
+            "known_hosts derivation is empty: nothing in the operator's known_hosts \
+             vouches for a declared destination, so ssh inside the sandbox fails \
+             closed (\"Host key verification failed\"); connect once from the host or \
+             ssh-keyscan the destination into your own known_hosts — never \
+             StrictHostKeyChecking no"
+        );
+    } else {
+        tracing::info!(
+            sandbox_id = %sandbox_id,
+            matched = plumbing.matched,
+            destinations = ?destinations,
+            "sandbox ssh plumbing prepared (ssh_config stanza + derived known_hosts)"
+        );
+    }
 }
 
 /// A destination as the create log names it.

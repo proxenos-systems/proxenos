@@ -36,8 +36,8 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
-    ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
-    orphan_active_rows, read_bound_control_hello,
+    ControlHost, PeerAttribution, PendingClientFiles, PendingCredentialEntry, PendingCredentials,
+    ReconcileReport, orphan_active_rows, read_bound_control_hello,
 };
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
@@ -219,6 +219,11 @@ struct CreatePlan {
     /// (the gate refuses typed otherwise, so `None` means the directive is
     /// absent).
     agent: Option<CapabilityId>,
+    /// The SSH client files queued for the post-handshake `SshClientFiles`
+    /// frame (gortyn/3.3 P3-30c) — `Some` iff the sandbox is
+    /// `DnsAllowList` (the `plan_plumbing` rule), already bounded by the
+    /// frame cap.
+    client_files: Option<PendingClientFiles>,
 }
 
 impl CreatePlan {
@@ -315,6 +320,12 @@ pub struct NativeMacOsVmBackendDeps {
     /// whose upstream is unset, refuses a requested channel `unavailable`
     /// at create — never a silent sandbox without its socket.
     pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// The operator's SSH trust stores a `DnsAllowList` sandbox's
+    /// `known_hosts` is derived from (gortyn/3.3 P3-30c, ADR 0037 D3) —
+    /// the container backend's `operator_known_hosts` verbatim; the
+    /// derived files ride the `SshClientFiles` control frame instead of
+    /// the control-directory bind.
+    pub operator_known_hosts: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for NativeMacOsVmBackendDeps {
@@ -361,6 +372,8 @@ pub struct NativeMacOsVmBackend {
     /// Brokered SSH-agent service (gortyn/3.3); see
     /// [`NativeMacOsVmBackendDeps::agent`].
     agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// See [`NativeMacOsVmBackendDeps::operator_known_hosts`].
+    operator_known_hosts: Vec<PathBuf>,
     /// Per-sandbox runtime state after a successful `create()`.
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
@@ -426,6 +439,7 @@ impl NativeMacOsVmBackend {
             egress: deps.egress,
             inference: deps.inference,
             agent: deps.agent,
+            operator_known_hosts: deps.operator_known_hosts,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             avf_start_lock: Arc::new(tokio::sync::Mutex::new(())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
@@ -686,6 +700,11 @@ impl NativeMacOsVmBackend {
             .write()
             .await
             .remove(&sandbox_id);
+        self.control
+            .pending_client_files
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     /// Best-effort stop with a 12-second outer timeout (longer
@@ -715,7 +734,11 @@ impl NativeMacOsVmBackend {
     /// point can run in the everyday gate; the listener-set, env and gate
     /// tables pin this function instead (`create()` installs each
     /// data-plane listener on the same field the tables read).
-    fn plan_create(&self, spec: &SandboxSpec) -> Result<CreatePlan, SandboxError> {
+    fn plan_create(
+        &self,
+        sandbox_id: SandboxId,
+        spec: &SandboxSpec,
+    ) -> Result<CreatePlan, SandboxError> {
         // gortyn/3.3 (P3-30a): the SSH-agent gate, hoisted from the
         // container backend. A requested channel needs a wired sink with
         // an upstream (`available()`) and a RESOLVED presence capability;
@@ -906,6 +929,25 @@ impl NativeMacOsVmBackend {
                 Mount::AgentSocket { .. } => {}
             }
         }
+        // gortyn/3.3 (P3-30c): the guest run dir — every VM sandbox gets
+        // `/run/proxenos` as its own tmpfs, after the spec's tmpfs tokens
+        // (platform plumbing: never recipe content, never in
+        // `mount_records`). The agent socket is bound there and the
+        // client files below land there; the image only provides the
+        // empty mountpoint.
+        mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
+
+        // gortyn/3.3 (P3-30c): the per-sandbox SSH client plumbing — the
+        // stanza + the derived known_hosts, the container tier's
+        // `plan_plumbing` byte for byte (`DnsAllowList` only; `IdentityAgent`
+        // iff the agent channel), bounded by the control frame cap here,
+        // and queued for the post-handshake `SshClientFiles` frame.
+        let client_files = PendingClientFiles::plan(
+            sandbox_id,
+            &spec.networking,
+            agent.is_some(),
+            &self.operator_known_hosts,
+        )?;
 
         Ok(CreatePlan {
             literal_env,
@@ -915,6 +957,7 @@ impl NativeMacOsVmBackend {
             egress_wired,
             inference_wired,
             agent,
+            client_files,
         })
     }
 
@@ -947,7 +990,7 @@ impl NativeMacOsVmBackend {
         // Everything decided from the spec + the wired deps, before the
         // first AVF call — the gates, the guest env, the mount plan, the
         // listener set (gortyn/3.3 P3-30a, the create-plan seam).
-        let mut plan = self.plan_create(&spec)?;
+        let mut plan = self.plan_create(sandbox_id, &spec)?;
 
         // `proxenos.transport=vsock` tells the entrypoint to ignore
         // the env-var identity path and connect via AF_VSOCK to
@@ -1034,6 +1077,13 @@ impl NativeMacOsVmBackend {
                 },
             );
         }
+        if let Some(files) = plan.client_files.take() {
+            self.control
+                .pending_client_files
+                .write()
+                .await
+                .insert(sandbox_id, files);
+        }
 
         // R23: the spawned task, not this caller future, owns the start slot
         // and AVF callback. A 30s caller timeout requests rollback but cannot
@@ -1045,6 +1095,7 @@ impl NativeMacOsVmBackend {
         let attribution = Arc::clone(&self.attribution);
         let pending_nonces = Arc::clone(&self.control.pending_nonces);
         let pending_credentials = Arc::clone(&self.control.pending_credentials);
+        let pending_client_files = Arc::clone(&self.control.pending_client_files);
         let (started, disposition) = spawn_serialized_start(
             Arc::clone(&self.avf_start_lock),
             async move { Self::start_vm_async(&start_vm).await },
@@ -1052,6 +1103,7 @@ impl NativeMacOsVmBackend {
                 attribution.unregister_vsock(cid).await;
                 pending_nonces.write().await.remove(&sandbox_id);
                 pending_credentials.write().await.remove(&sandbox_id);
+                pending_client_files.write().await.remove(&sandbox_id);
                 let _ = Self::stop_vm_async(&rollback_vm).await;
             },
         );
@@ -1221,6 +1273,7 @@ impl NativeMacOsVmBackend {
             live_control_channels: self.control.live_control_channels.clone(),
             pending_nonces: self.control.pending_nonces.clone(),
             pending_credentials: self.control.pending_credentials.clone(),
+            pending_client_files: self.control.pending_client_files.clone(),
             egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
         });
@@ -1484,6 +1537,11 @@ impl NativeMacOsVmBackend {
             .remove(&sandbox_id);
         self.control
             .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_client_files
             .write()
             .await
             .remove(&sandbox_id);
@@ -2013,6 +2071,7 @@ mod tests {
             egress: None,
             inference: None,
             agent: None,
+            operator_known_hosts: Vec::new(),
         }))
     }
 
@@ -2323,6 +2382,8 @@ mod tests {
         egress: bool,
         inference: bool,
         agent: Option<Arc<StubAgentSink>>,
+        /// The operator known_hosts sources (a tempdir file per test).
+        known_hosts: Vec<PathBuf>,
     }
 
     /// [`test_env`] with the three data-plane deps chosen per test — the
@@ -2364,6 +2425,7 @@ mod tests {
             agent: wiring
                 .agent
                 .map(|s| s as Arc<dyn crate::agent::AgentConnectionSink>),
+            operator_known_hosts: wiring.known_hosts.clone(),
         }))
     }
 
@@ -2448,6 +2510,7 @@ mod tests {
                 egress: true,
                 inference: true,
                 agent: Some(StubAgentSink::new(true)),
+                known_hosts: vec![],
             },
         )
         .await;
@@ -2457,6 +2520,7 @@ mod tests {
                 egress: false,
                 inference: false,
                 agent: None,
+                known_hosts: vec![],
             },
         )
         .await;
@@ -2524,7 +2588,10 @@ mod tests {
         ];
         for (label, backend, mounts, networking, expected) in rows {
             let plan = backend
-                .plan_create(&plan_spec(mounts, networking, vec![]))
+                .plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(mounts, networking, vec![]),
+                )
                 .unwrap_or_else(|e| panic!("{label}: {e}"));
             assert_eq!(plan.listener_ports(), expected, "{label}");
             assert_eq!(
@@ -2555,6 +2622,7 @@ mod tests {
                 egress: true,
                 inference: true,
                 agent: Some(StubAgentSink::new(true)),
+                known_hosts: vec![],
             },
         )
         .await;
@@ -2567,11 +2635,14 @@ mod tests {
 
         // With the directive: both, exactly once, the guest socket.
         let plan = backend
-            .plan_create(&plan_spec(
-                vec![Mount::InferenceSocket, agent_mount(true)],
-                dns_allow_list(),
-                vec![("FOO", "bar")],
-            ))
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![Mount::InferenceSocket, agent_mount(true)],
+                    dns_allow_list(),
+                    vec![("FOO", "bar")],
+                ),
+            )
             .unwrap();
         assert_eq!(count(&plan.literal_env, "PROXENOS_AGENT_LISTEN"), 1);
         assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 1);
@@ -2590,14 +2661,17 @@ mod tests {
         // With the directive AND caller literals of both names: replaced,
         // still exactly once, still the guest socket.
         let plan = backend
-            .plan_create(&plan_spec(
-                vec![agent_mount(true)],
-                NetworkingMode::None,
-                vec![
-                    ("SSH_AUTH_SOCK", "/tmp/elsewhere.sock"),
-                    ("PROXENOS_AGENT_LISTEN", "/tmp/other.sock"),
-                ],
-            ))
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![agent_mount(true)],
+                    NetworkingMode::None,
+                    vec![
+                        ("SSH_AUTH_SOCK", "/tmp/elsewhere.sock"),
+                        ("PROXENOS_AGENT_LISTEN", "/tmp/other.sock"),
+                    ],
+                ),
+            )
             .unwrap();
         assert_eq!(count(&plan.literal_env, "PROXENOS_AGENT_LISTEN"), 1);
         assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 1);
@@ -2615,11 +2689,14 @@ mod tests {
         // the caller's business (the daemon door refuses SSH_AUTH_SOCK
         // upstream; this backend adds nothing).
         let plan = backend
-            .plan_create(&plan_spec(
-                vec![Mount::InferenceSocket],
-                dns_allow_list(),
-                vec![("PROXENOS_AGENT_LISTEN", "/tmp/other.sock")],
-            ))
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![Mount::InferenceSocket],
+                    dns_allow_list(),
+                    vec![("PROXENOS_AGENT_LISTEN", "/tmp/other.sock")],
+                ),
+            )
             .unwrap();
         assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 0);
         assert_eq!(
@@ -2651,6 +2728,7 @@ mod tests {
                 egress: false,
                 inference: false,
                 agent: None,
+                known_hosts: vec![],
             },
         )
         .await;
@@ -2660,6 +2738,7 @@ mod tests {
                 egress: false,
                 inference: false,
                 agent: Some(StubAgentSink::new(false)),
+                known_hosts: vec![],
             },
         )
         .await;
@@ -2669,6 +2748,7 @@ mod tests {
                 egress: false,
                 inference: false,
                 agent: Some(StubAgentSink::new(true)),
+                known_hosts: vec![],
             },
         )
         .await;
@@ -2686,32 +2766,29 @@ mod tests {
 
         for (label, backend) in [("no sink", &absent), ("sink without upstream", &unset)] {
             unavailable(
-                backend.plan_create(&plan_spec(
-                    vec![agent_mount(true)],
-                    NetworkingMode::None,
-                    vec![],
-                )),
+                backend.plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(vec![agent_mount(true)], NetworkingMode::None, vec![]),
+                ),
                 label,
                 "set ssh_agent_socket",
             );
             // The sink is checked before the capability: an unresolved
             // directive on an unwired host names the upstream, not the cap.
             unavailable(
-                backend.plan_create(&plan_spec(
-                    vec![agent_mount(false)],
-                    NetworkingMode::None,
-                    vec![],
-                )),
+                backend.plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(vec![agent_mount(false)], NetworkingMode::None, vec![]),
+                ),
                 &format!("{label}, unresolved"),
                 "set ssh_agent_socket",
             );
         }
         unavailable(
-            ready.plan_create(&plan_spec(
-                vec![agent_mount(false)],
-                NetworkingMode::None,
-                vec![],
-            )),
+            ready.plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(vec![agent_mount(false)], NetworkingMode::None, vec![]),
+            ),
             "ready sink, unresolved capability",
             "presence capability was not resolved",
         );
@@ -2719,13 +2796,16 @@ mod tests {
         // Admission: the resolved directive on an available sink.
         let cap = CapabilityId(Uuid::new_v4());
         let plan = ready
-            .plan_create(&plan_spec(
-                vec![Mount::AgentSocket {
-                    capability_id: Some(cap),
-                }],
-                NetworkingMode::None,
-                vec![],
-            ))
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![Mount::AgentSocket {
+                        capability_id: Some(cap),
+                    }],
+                    NetworkingMode::None,
+                    vec![],
+                ),
+            )
             .expect("admitted");
         assert_eq!(plan.agent, Some(cap));
         assert!(plan.listener_ports().contains(&52007));
@@ -2733,14 +2813,125 @@ mod tests {
         // No directive: never the gate's business.
         for (label, backend) in [("no sink", &absent), ("unset", &unset), ("ready", &ready)] {
             let plan = backend
-                .plan_create(&plan_spec(
-                    vec![Mount::DaemonSocket],
-                    NetworkingMode::None,
-                    vec![],
-                ))
+                .plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(vec![Mount::DaemonSocket], NetworkingMode::None, vec![]),
+                )
                 .unwrap_or_else(|e| panic!("{label}: {e}"));
             assert_eq!(plan.agent, None, "{label}");
             assert_eq!(plan.listener_ports(), vec![52000], "{label}");
         }
+    }
+
+    /// The guest run dir + the client files (gortyn/3.3 P3-30c) on this
+    /// tier: EVERY plan carries exactly one `proxenos.tmpfs.<i>` token for
+    /// `/run/proxenos` at the shared size, indexed AFTER the spec's own
+    /// tmpfs tokens (the entrypoint mounts by index) — brokered or not,
+    /// DnsAllowList or not; and the client files are planned iff the
+    /// sandbox is `DnsAllowList`, with `IdentityAgent` iff the agent
+    /// channel (the container tier's `plan_plumbing`, byte for byte, from
+    /// this backend's operator sources).
+    #[tokio::test]
+    async fn avf_run_dir_and_client_files_table() {
+        let tmp = TempDir::new().unwrap();
+        let source = tmp.path().join("known_hosts");
+        std::fs::write(
+            &source,
+            "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n",
+        )
+        .unwrap();
+        let backend = test_env_wired(
+            &tmp,
+            Wiring {
+                egress: true,
+                inference: true,
+                agent: Some(StubAgentSink::new(true)),
+                known_hosts: vec![source],
+            },
+        )
+        .await;
+        let run_dir_token = |plan: &CreatePlan| -> Vec<String> {
+            plan.mount_tokens
+                .iter()
+                .filter(|t| t.contains("=/run/proxenos:"))
+                .cloned()
+                .collect()
+        };
+        let expected = |index: usize| {
+            vec![format!(
+                "proxenos.tmpfs.{index}=/run/proxenos:{}",
+                super::super::GUEST_RUN_DIR_TMPFS_BYTES
+            )]
+        };
+        let id = SandboxId(Uuid::new_v4());
+
+        // Plain sandbox: the run dir at index 0, no client files.
+        let plan = backend
+            .plan_create(id, &plan_spec(vec![], NetworkingMode::None, vec![]))
+            .unwrap();
+        assert_eq!(run_dir_token(&plan), expected(0));
+        assert!(plan.client_files.is_none());
+
+        // A spec tmpfs first: the run dir follows it at index 1.
+        let plan = backend
+            .plan_create(
+                id,
+                &plan_spec(
+                    vec![Mount::Tmpfs {
+                        guest: PathBuf::from("/scratch"),
+                        size_bytes: 1 << 20,
+                    }],
+                    NetworkingMode::None,
+                    vec![],
+                ),
+            )
+            .unwrap();
+        assert_eq!(run_dir_token(&plan), expected(1));
+        assert!(plan.mount_tokens[0].starts_with("proxenos.tmpfs.0=/scratch:"));
+        assert_eq!(plan.mount_tokens.len(), 2);
+
+        // DnsAllowList without the agent: both files, no IdentityAgent.
+        let plan = backend
+            .plan_create(id, &plan_spec(vec![], dns_allow_list(), vec![]))
+            .unwrap();
+        assert_eq!(run_dir_token(&plan), expected(0));
+        let files = plan
+            .client_files
+            .as_ref()
+            .expect("DnsAllowList plans the files");
+        let stanza = std::str::from_utf8(files.ssh_config()).unwrap();
+        assert!(stanza.contains("ProxyCommand /usr/local/bin/proxenos-agent-entrypoint"));
+        assert!(!stanza.contains("IdentityAgent"));
+        assert!(
+            std::str::from_utf8(files.known_hosts())
+                .unwrap()
+                .contains("\ngithub.com ssh-ed25519 ")
+        );
+
+        // DnsAllowList with the agent: IdentityAgent names the guest socket.
+        let plan = backend
+            .plan_create(
+                id,
+                &plan_spec(vec![agent_mount(true)], dns_allow_list(), vec![]),
+            )
+            .unwrap();
+        let files = plan.client_files.as_ref().unwrap();
+        assert!(
+            std::str::from_utf8(files.ssh_config())
+                .unwrap()
+                .ends_with("    IdentityAgent /run/proxenos/agent.sock\n")
+        );
+        assert_eq!(run_dir_token(&plan), expected(0));
+
+        // The agent alone (no DnsAllowList): the run dir, no files — the
+        // socket needs the tmpfs even when nothing routes off-box.
+        let plan = backend
+            .plan_create(
+                id,
+                &plan_spec(vec![agent_mount(true)], NetworkingMode::None, vec![]),
+            )
+            .unwrap();
+        assert_eq!(run_dir_token(&plan), expected(0));
+        assert!(plan.client_files.is_none());
     }
 }

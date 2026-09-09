@@ -788,8 +788,10 @@ async fn main() -> anyhow::Result<()> {
                         egress: Some(egress),
                         inference: Some(inference_sink.clone()),
                         // gortyn/3.3: the same door the container backend
-                        // gets; the `_52007` mux that feeds it is P3-30b.
+                        // gets, fed by the `_52007` mux; the same trust
+                        // stores, delivered over the control channel.
                         agent: Some(agent_sink.clone()),
+                        operator_known_hosts: operator_known_hosts_sources(),
                     }));
                     let fc_report = fc
                         .reconcile_at_startup()
@@ -885,9 +887,11 @@ async fn main() -> anyhow::Result<()> {
                 guest_rootdisk: paths.rootdisk,
                 egress: Some(egress),
                 inference: Some(inference_sink.clone()),
-                // gortyn/3.3: the same door the Linux backends get; the
-                // fourth per-VM vsock listener that feeds it is P3-30a.
+                // gortyn/3.3: the same door the Linux backends get, fed by
+                // the fourth per-VM vsock listener; the same trust stores,
+                // delivered over the control channel.
                 agent: Some(agent_sink.clone()),
+                operator_known_hosts: operator_known_hosts_sources(),
             }));
             let report = backend
                 .reconcile_at_startup()
@@ -1941,12 +1945,13 @@ async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The operator's SSH trust stores the Linux backend derives a sandbox's
-/// `known_hosts` from (gortyn/3.2, ADR 0037 D3): OpenSSH's own defaults —
-/// the daemon user's `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`.
-/// No config key until one is asked for; `HOME` is the same resolution
-/// the kernel's `.ssh`-bind warn uses.
-#[cfg(target_os = "linux")]
+/// The operator's SSH trust stores every Unix backend derives a sandbox's
+/// `known_hosts` from (gortyn/3.2, ADR 0037 D3; the VM tiers at
+/// gortyn/3.3): OpenSSH's own defaults — the daemon user's
+/// `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`. No config key
+/// until one is asked for; `HOME` is the same resolution the kernel's
+/// `.ssh`-bind warn uses.
+#[cfg(unix)]
 fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
     let mut sources = Vec::new();
     if let Some(home) = std::env::var_os("HOME") {
