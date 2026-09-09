@@ -54,6 +54,14 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 filter = 'package(proxenos-daemon) & test(live_fc_workspace_bench)'
 slow-timeout = { period = "120s", terminate-after = 6 }
 
+# gortyn/3.3: the AVF G1 rig (`ssh_e2e::g1_macos::`) boots one microVM per test
+# and belongs in the avf-vms cap below, but its module path also matches the
+# serial-sandboxes filter's `ssh_e2e::` prefix; a setting resolves by FIRST
+# match, so this block sits before it. (CI twin below — keep in lockstep.)
+[[profile.default.overrides]]
+filter = 'package(proxenos-daemon) & test(/^ssh_e2e::g1_macos::/)'
+test-group = "avf-vms"
+
 [[profile.default.overrides]]
 filter = """
     (package(proxenos-sandbox) & test(/^native_linux::/)) |
@@ -88,6 +96,11 @@ path = "junit.xml"
 [[profile.ci.overrides]]
 filter = 'package(proxenos-daemon) & test(live_fc_workspace_bench)'
 slow-timeout = { period = "120s", terminate-after = 6 }
+
+# gortyn/3.3: the AVF G1 rig's avf-vms membership (see the default-profile twin).
+[[profile.ci.overrides]]
+filter = 'package(proxenos-daemon) & test(/^ssh_e2e::g1_macos::/)'
+test-group = "avf-vms"
 
 [[profile.ci.overrides]]
 filter = """

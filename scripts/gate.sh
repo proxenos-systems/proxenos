@@ -48,7 +48,7 @@ if [ "$tier" = avf ]; then
   export PROXENOS_LIVE_AVF_TESTS=1
   scripts/warm-macos-test-binaries.sh default || true
   run "avf (nextest)" cargo nextest run --workspace -E \
-    '(package(proxenos-sandbox) & test(native_macos_vm)) | (package(proxenos-daemon) & test(_live_e2e_macos))'
+    '(package(proxenos-sandbox) & test(native_macos_vm)) | (package(proxenos-daemon) & test(_live_e2e_macos)) | (package(proxenos-daemon) & test(/^ssh_e2e::g1_macos::/))'
   if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (avf)"; exit 1; fi
   echo "GATE: PASSED (avf)"; exit 0
 fi

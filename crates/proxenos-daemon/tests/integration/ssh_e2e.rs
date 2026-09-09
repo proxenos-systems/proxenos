@@ -79,6 +79,8 @@ mod baselines;
 #[cfg(feature = "mesh")]
 mod g1;
 #[cfg(feature = "mesh")]
+mod g1_macos;
+#[cfg(feature = "mesh")]
 mod rig;
 
 /// gortyn/2.2 C7: two REAL `proxd` (a serving target and a dialing seat)
