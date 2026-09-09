@@ -932,26 +932,44 @@ fn daemon_main() -> Result<(), String> {
         },
     )?;
 
-    // Main inbound loop. Sequential reads from `stream`; per-exec
-    // workers handle children + outbound writes via the shared
-    // writer mutex. PTY frames (v1.0/8.1) are serviced inline against
-    // the registry — they are short non-spawning operations, and the
-    // sequential loop preserves the input/resize ordering the client
-    // sent. (A master write CAN block if the child stopped reading
-    // and the terminal input buffer is full — e.g. a ^S-stopped
-    // foreground job — stalling this loop; the same head-of-line
-    // property the daemon-side control channel already has for exec
-    // output, accepted for interactive-scale traffic.)
+    control_loop(&mut stream, &writer, std::path::Path::new(CLIENT_FILES_DIR))
+}
+
+/// Where the guest keeps the SSH client plumbing a VM backend delivers
+/// by [`write_ssh_client_files`]: the same directory the container tier
+/// sees its control-directory bind at, so the stanza's own paths
+/// (`GlobalKnownHostsFile /run/proxenos/known_hosts`, the agent socket)
+/// are byte-identical on every tier. On a VM this is a tmpfs the backend
+/// mounts through the `proxenos.tmpfs.<i>` prelude token.
+const CLIENT_FILES_DIR: &str = "/run/proxenos";
+
+/// The main inbound loop. Sequential reads from `stream`; per-exec
+/// workers handle children + outbound writes via the shared `writer`
+/// mutex. PTY frames (v1.0/8.1) are serviced inline against the
+/// registry — they are short non-spawning operations, and the
+/// sequential loop preserves the input/resize ordering the client sent.
+/// (A master write CAN block if the child stopped reading and the
+/// terminal input buffer is full — e.g. a ^S-stopped foreground job —
+/// stalling this loop; the same head-of-line property the daemon-side
+/// control channel already has for exec output, accepted for
+/// interactive-scale traffic.) Returns on `ShutdownRequest` or when the
+/// peer goes away. `client_files_dir` is [`CLIENT_FILES_DIR`] in
+/// production; the socketpair tests pass a tempdir.
+fn control_loop(
+    stream: &mut DaemonStream,
+    writer: &std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+    client_files_dir: &std::path::Path,
+) -> Result<(), String> {
     let pty_registry: PtyRegistry = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
     loop {
-        let frame: proxenos_proto::sandbox_control::SandboxControlFrame =
-            match recv_framed(&mut stream) {
-                Ok(f) => f,
-                Err(e) => {
-                    eprintln!("proxenos-agent-entrypoint: peer closed or recv error: {e}");
-                    return Ok(());
-                }
-            };
+        let frame: proxenos_proto::sandbox_control::SandboxControlFrame = match recv_framed(stream)
+        {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("proxenos-agent-entrypoint: peer closed or recv error: {e}");
+                return Ok(());
+            }
+        };
         use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
         match frame.body {
             Some(ScfBody::ExecRequest(req)) => {
@@ -1021,11 +1039,58 @@ fn daemon_main() -> Result<(), String> {
                     }
                 }
             }
+            Some(ScfBody::SshClientFiles(files)) => {
+                // gortyn/3.3: the VM tiers' SSH client plumbing. Arrives
+                // once, at the CredentialEnv point (before any exec), so
+                // the first `ssh` sees both files or neither. A failure
+                // is loud and leaves the stanza absent — fail closed:
+                // without the stanza `ssh` has no ProxyCommand and the
+                // sandbox has no ambient network.
+                if let Err(e) = write_ssh_client_files(client_files_dir, &files) {
+                    eprintln!(
+                        "proxenos-agent-entrypoint: SSH client plumbing NOT installed under {}: \
+                         {e} — ssh has no ProxyCommand in this sandbox",
+                        client_files_dir.display()
+                    );
+                }
+            }
             other => {
                 eprintln!("proxenos-agent-entrypoint: unexpected inbound frame: {other:?}");
             }
         }
     }
+}
+
+/// Install the two SSH client files under `dir` from an `SshClientFiles`
+/// frame: `known_hosts` FIRST, then `ssh_config` — the normative order,
+/// so a partial delivery can never yield a stanza without its trust
+/// store (a stanza alone would point `GlobalKnownHostsFile` at a missing
+/// file). Each file is written to a sibling temp name and renamed into
+/// place at mode 0644 (set explicitly, so PID 1's umask is irrelevant);
+/// the first failure cleans up its temp name and stops the sequence.
+/// Neither file is a secret: fixed text and public host keys.
+fn write_ssh_client_files(
+    dir: &std::path::Path,
+    files: &proxenos_proto::sandbox_control::SshClientFiles,
+) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (name, bytes) in [
+        ("known_hosts", &files.known_hosts),
+        ("ssh_config", &files.ssh_config),
+    ] {
+        let target = dir.join(name);
+        let staged = dir.join(format!(".{name}.{}", std::process::id()));
+        let publish = std::fs::write(&staged, bytes)
+            .and_then(|()| {
+                std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o644))
+            })
+            .and_then(|()| std::fs::rename(&staged, &target));
+        if let Err(e) = publish {
+            let _ = std::fs::remove_file(&staged);
+            return Err(format!("{name}: {e}"));
+        }
+    }
+    Ok(())
 }
 
 // ============================================================
@@ -2866,7 +2931,7 @@ mod tests {
 
     /// A fresh per-test directory under the platform temp dir (the
     /// crate has no tempfile dev-dep; `sun_path` is short here).
-    fn agent_test_dir(tag: &str) -> std::path::PathBuf {
+    fn scratch_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("proxenos-agent-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -2902,7 +2967,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         use std::os::unix::net::{UnixListener, UnixStream};
 
-        let dir = agent_test_dir("fwd");
+        let dir = scratch_dir("fwd");
         let up = dir.join("up.sock");
         let uds = UnixListener::bind(&up).unwrap();
         // Upstream "daemon agent door": echo bytes until EOF, one client
@@ -2975,7 +3040,7 @@ mod tests {
     fn agent_relay_closes_the_client_on_upstream_eof_or_refused_dial() {
         use std::os::unix::net::{UnixListener, UnixStream};
 
-        let dir = agent_test_dir("eof");
+        let dir = scratch_dir("eof");
         let up = dir.join("up.sock");
         let uds = UnixListener::bind(&up).unwrap();
         // Upstream: accept, write a banner, hang up without reading.
@@ -3027,6 +3092,207 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // ============================================================
+    // gortyn/3.3 P3-29b: the SshClientFiles frame (tag 17). Hermetic: a
+    // socketpair stands in for the control connection, a tempdir for
+    // /run/proxenos; the loop under test is the real `control_loop`.
+    // ============================================================
+
+    /// Run `control_loop` over one end of a socketpair on its own thread.
+    /// The returned stream is the daemon's side (frames go in with
+    /// `send_framed`, replies come back with `recv_framed`); the join
+    /// handle yields the loop's own result.
+    fn spawn_control_loop(
+        dir: std::path::PathBuf,
+    ) -> (
+        std::os::unix::net::UnixStream,
+        std::thread::JoinHandle<Result<(), String>>,
+    ) {
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        b.set_read_timeout(Some(std::time::Duration::from_secs(20)))
+            .unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut stream = DaemonStream::Unix(a);
+            let writer = std::sync::Arc::new(std::sync::Mutex::new(stream.try_clone().unwrap()));
+            control_loop(&mut stream, &writer, &dir)
+        });
+        (b, handle)
+    }
+
+    fn client_files_frame(
+        ssh_config: &[u8],
+        known_hosts: &[u8],
+    ) -> proxenos_proto::sandbox_control::SandboxControlFrame {
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(Body::SshClientFiles(
+                proxenos_proto::sandbox_control::SshClientFiles {
+                    ssh_config: ssh_config.to_vec(),
+                    known_hosts: known_hosts.to_vec(),
+                },
+            )),
+        }
+    }
+
+    /// Prove the loop is still serving AFTER an earlier frame: a plain
+    /// exec of `/bin/true` must come back as its ExitFrame, then a
+    /// ShutdownRequest must end the loop with `Ok(())`. A loop that died
+    /// on the earlier frame answers neither.
+    fn assert_loop_still_serves(
+        daemon: &mut std::os::unix::net::UnixStream,
+        loop_thread: std::thread::JoinHandle<Result<(), String>>,
+    ) {
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        use proxenos_proto::sandbox_control::{ExecRequest, SandboxControlFrame, ShutdownRequest};
+        send_framed(
+            daemon,
+            &SandboxControlFrame {
+                body: Some(Body::ExecRequest(ExecRequest {
+                    exec_id: 9,
+                    argv: vec!["/bin/true".into()],
+                    env: vec![],
+                    working_dir: String::new(),
+                    wall_time_ms: 0,
+                    tty: false,
+                    init_rows: 0,
+                    init_cols: 0,
+                })),
+            },
+        )
+        .unwrap();
+        loop {
+            let frame: SandboxControlFrame = recv_framed(daemon).unwrap();
+            if let Some(Body::ExitFrame(exit)) = frame.body {
+                assert_eq!((exit.exec_id, exit.exit_code), (9, 0));
+                break;
+            }
+        }
+        send_framed(
+            daemon,
+            &SandboxControlFrame {
+                body: Some(Body::ShutdownRequest(ShutdownRequest {})),
+            },
+        )
+        .unwrap();
+        assert_eq!(loop_thread.join().unwrap(), Ok(()));
+    }
+
+    fn dot_names(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with('.'))
+            .collect()
+    }
+
+    /// The happy path: both files land with the frame's bytes at 0644,
+    /// nothing staged is left behind, and the loop goes on serving.
+    #[test]
+    fn ssh_client_files_frame_installs_both_files_at_0644() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = scratch_dir("files");
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        let stanza = b"Host *\n  IdentityAgent /run/proxenos/agent.sock\n";
+        let trust = b"[git.example]:2222 ssh-ed25519 AAAA\n";
+        send_framed(&mut daemon, &client_files_frame(stanza, trust)).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+
+        assert_eq!(std::fs::read(dir.join("known_hosts")).unwrap(), trust);
+        assert_eq!(std::fs::read(dir.join("ssh_config")).unwrap(), stanza);
+        for name in ["known_hosts", "ssh_config"] {
+            let mode = std::fs::metadata(dir.join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o644, "{name} mode");
+        }
+        assert!(
+            dot_names(&dir).is_empty(),
+            "staged names left: {:?}",
+            dot_names(&dir)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The write ORDER, observed rather than inferred: with `ssh_config`
+    /// blocked (a directory squats on its name, so the rename fails
+    /// EISDIR) the trust store is already on disk and the stanza never
+    /// appears — the sequence is known_hosts first, and it stops at the
+    /// first failure. Swap the order in `write_ssh_client_files` and the
+    /// stanza's failure comes first: known_hosts is then absent. The loop
+    /// keeps serving after the failure.
+    #[test]
+    fn ssh_client_files_known_hosts_lands_before_the_stanza_and_a_failure_stops_there() {
+        let dir = scratch_dir("order");
+        std::fs::create_dir(dir.join("ssh_config")).unwrap();
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        send_framed(&mut daemon, &client_files_frame(b"Host *\n", b"trust\n")).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+
+        assert_eq!(std::fs::read(dir.join("known_hosts")).unwrap(), b"trust\n");
+        assert!(
+            std::fs::metadata(dir.join("ssh_config")).unwrap().is_dir(),
+            "no stanza file may replace the squatting directory"
+        );
+        assert!(
+            dot_names(&dir).is_empty(),
+            "staged names left: {:?}",
+            dot_names(&dir)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The other half of the order rule: when the TRUST STORE cannot land
+    /// (a directory squats on `known_hosts`), the stanza must be withheld
+    /// even though its own write would succeed — a stanza without its
+    /// trust store points `GlobalKnownHostsFile` at nothing. Pins "stop
+    /// at the first failure", which the order test alone cannot see.
+    #[test]
+    fn ssh_client_files_a_trust_store_failure_withholds_the_stanza() {
+        let dir = scratch_dir("withhold");
+        std::fs::create_dir(dir.join("known_hosts")).unwrap();
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        send_framed(&mut daemon, &client_files_frame(b"Host *\n", b"trust\n")).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+
+        assert!(std::fs::metadata(dir.join("known_hosts")).unwrap().is_dir());
+        assert!(
+            !dir.join("ssh_config").exists(),
+            "the stanza must not be installed without its trust store"
+        );
+        assert!(
+            dot_names(&dir).is_empty(),
+            "staged names left: {:?}",
+            dot_names(&dir)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A target that cannot be written at all (the "directory" is a
+    /// regular file, so every create fails ENOTDIR — uid-independent,
+    /// unlike a read-only directory that root would ignore): neither
+    /// file appears and the loop keeps serving. The absent stanza is the
+    /// fail-closed state.
+    #[test]
+    fn ssh_client_files_write_failure_leaves_neither_file_and_the_loop_continues() {
+        let parent = scratch_dir("nodir");
+        let dir = parent.join("run");
+        std::fs::write(&dir, b"not a directory").unwrap();
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        send_framed(&mut daemon, &client_files_frame(b"Host *\n", b"trust\n")).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+
+        assert!(!dir.join("known_hosts").exists());
+        assert!(!dir.join("ssh_config").exists());
+        let names: Vec<_> = std::fs::read_dir(&parent)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, vec!["run".to_string()]);
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
     /// A stale name at the socket path (a regular file here; a previous
     /// boot's socket on a persistent directory in life) is replaced, not
     /// a bind failure; the published inode is the listening socket.
@@ -3035,7 +3301,7 @@ mod tests {
         use std::os::unix::fs::FileTypeExt as _;
         use std::os::unix::net::UnixStream;
 
-        let dir = agent_test_dir("stale");
+        let dir = scratch_dir("stale");
         let agent = dir.join("agent.sock");
         std::fs::write(&agent, b"stale").unwrap();
         let listener = bind_agent_socket(&agent).unwrap();

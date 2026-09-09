@@ -36,7 +36,11 @@ message SandboxControlFrame {
     PtyInput pty_input = 14;
     PtyResize pty_resize = 15;
     PtyClose pty_close = 16;
-    // Tags 17+ unallocated.
+    // gortyn/3.3: the SSH client plumbing for the VM tiers, daemon ->
+    // entrypoint. The container tier gets the same two files by a
+    // read-only bind of its control directory; a VM has no such bind.
+    SshClientFiles ssh_client_files = 17;
+    // Tags 18+ unallocated.
     //
     // Rationale: on macOS, the AVF backend exposes a single
     // per-VM `VZVirtioSocketListener` on port 52000. New
@@ -196,4 +200,32 @@ message PtyResize {
 // bookkeeping outlives the attachment).
 message PtyClose {
   int64 exec_id = 1;
+}
+
+// Daemon → entrypoint (gortyn/3.3): the per-sandbox SSH client plumbing
+// for the VM tiers — the `ssh_config` stanza that routes OpenSSH through
+// the egress proxy and the `known_hosts` DERIVED from the operator's
+// trust store (ADR 0037; `proxenos-sandbox/src/ssh_plumbing.rs` renders
+// both, byte-identical to the container tier's files). Sent once per
+// sandbox at the `CredentialEnv` point of the handshake — after
+// `CredentialEnv`, before the channel is exposed to `exec_in` — so every
+// exec sees the files or sees neither.
+//
+// The entrypoint writes the files under `/run/proxenos` (a guest tmpfs
+// the backend mounts): `known_hosts` FIRST, then `ssh_config`, each as
+// a sibling temp name renamed into place, mode 0644. That order is
+// normative: a partial delivery can never yield a stanza without its
+// trust store — a stanza alone would point `GlobalKnownHostsFile` at a
+// missing file. A write failure is logged loudly and stops the sequence,
+// leaving the stanza absent; `ssh` then has no ProxyCommand and no
+// ambient network, so it fails closed.
+//
+// No secrets: the stanza is fixed text and the trust store is public
+// host keys (or `|1|` hashes). Bounded by the control channel's frame
+// cap (`MAX_FRAME_BYTES`, 16 MiB): the daemon refuses at create, typed,
+// a derivation that would not fit — no chunking, no second frame. Empty
+// `bytes` are written as empty files.
+message SshClientFiles {
+  bytes ssh_config = 1;
+  bytes known_hosts = 2;
 }

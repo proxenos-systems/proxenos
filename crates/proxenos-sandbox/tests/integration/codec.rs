@@ -260,3 +260,44 @@ fn termination_reason_unknown_string_returns_none() {
     assert_eq!(termination_reason_from_str("killed:not-a-number"), None);
     assert_eq!(termination_reason_from_str(""), None);
 }
+
+/// gortyn/3.3: `SshClientFiles` is `SandboxControlFrame.body` tag 17
+/// (append-only; 8–11 stay reserved). Pins the number on the wire — a
+/// prost field key is `(tag << 3) | wire_type`, so a length-delimited
+/// message at tag 17 starts `0x8a 0x01` — and the two fields' order.
+#[test]
+fn ssh_client_files_frame_round_trips_and_pins_tag_17() {
+    use prost::Message as _;
+    use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+    use proxenos_proto::sandbox_control::{SandboxControlFrame, SshClientFiles};
+
+    let frame = SandboxControlFrame {
+        body: Some(ScfBody::SshClientFiles(SshClientFiles {
+            ssh_config: b"Host *\n  IdentityAgent /run/proxenos/agent.sock\n".to_vec(),
+            known_hosts: b"[git.example]:2222 ssh-ed25519 AAAA\n".to_vec(),
+        })),
+    };
+    let bytes = frame.encode_to_vec();
+    assert_eq!(&bytes[..2], &[0x8a, 0x01], "body tag 17, wire type 2");
+    let back = SandboxControlFrame::decode(&bytes[..]).unwrap();
+    assert_eq!(back, frame);
+
+    // The inner fields: ssh_config = 1, known_hosts = 2 — the guest's
+    // write order (known_hosts first) is a rule about the FILES, not a
+    // property of the encoding, so the numbers are pinned on their own.
+    let inner = SshClientFiles {
+        ssh_config: b"a".to_vec(),
+        known_hosts: b"b".to_vec(),
+    }
+    .encode_to_vec();
+    assert_eq!(inner, [0x0a, 0x01, b'a', 0x12, 0x01, b'b']);
+
+    // Empty files are still a delivery: an empty derivation crosses as
+    // an empty `known_hosts`, never as an absent field the guest could
+    // mistake for "no plumbing".
+    let empty = SandboxControlFrame {
+        body: Some(ScfBody::SshClientFiles(SshClientFiles::default())),
+    };
+    let back = SandboxControlFrame::decode(&empty.encode_to_vec()[..]).unwrap();
+    assert!(matches!(back.body, Some(ScfBody::SshClientFiles(f)) if f.known_hosts.is_empty()));
+}
