@@ -733,7 +733,16 @@ positive crosses only if bracket-anchored (`[…]:port` can never match a
 bare name), exact neighbours are projected, revocations cross; pinned by
 the reach test (D, D′, E, E′, F×3) and the oracle's D and E, red with
 every pattern treated as bracket-anchored (`20260908-233843Z-16577-000000`).
-M3.2 re-collected a fourth time at `b9d46bb` (run `M3.2-2026-09-08-b9d46bb`, nextest `03c2653a-6c7f-4bb6-bf30-82980fcbda7e`: G1 all five criteria pass, G3 brokered p95 731 µs / direct 345 µs / delta 387 µs at N = 30, posture off; evidence gate `20260908-234516Z-18455-000000`). The round
+M3.2 re-collected a fourth time at `b9d46bb` (run `M3.2-2026-09-08-b9d46bb`, nextest `03c2653a-6c7f-4bb6-bf30-82980fcbda7e`: G1 all five criteria pass, G3 brokered p95 731 µs / direct 345 µs / delta 387 µs at N = 30, posture off; evidence gate `20260908-234516Z-18455-000000`). **The fourth look: CLEAR** — no
+remaining source-refused → derived-verified case on the reviewed paths
+(a bounded 2.4-million-pattern enumeration of the reach predicate; a
+268-comparison live matrix with real and certificate-bearing hosts, zero
+escapes); the whole-policy spill and the predicate's conservatism are
+accepted availability costs (`future/0113`); its two notes landed as
+`ad9a4f4` (the WARN's attribution; a per-element membership row, red
+under an `is_empty` mutation `20260909-000536Z-27872-000000`) after the
+collection at `b9d46bb` — a log string and a test, no runtime path the
+rig exercises. The round
 and its follow-up are recorded in `phase-3-code-security-review.md`
 §"gortyn/3.2 daemon door — the Codex review round (2026-09-08)".
 
