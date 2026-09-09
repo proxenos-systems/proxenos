@@ -73,6 +73,11 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Linux base image's package set
 # (`assets/base-image/Containerfile`).
 #
+# `openssh-client` (gortyn/3.3): Git-over-SSH and SSHSIG commit signing
+# through the brokered `SSH_AUTH_SOCK` — the guest relay at
+# /run/proxenos/agent.sock → vsock 52007 → the daemon's agent door
+# (ADR 0037); the same package the Linux base image ships at 3.2.
+#
 # `--no-install-recommends` keeps the other recommended packages
 # (firmware blobs, busybox-init, etc.) out — saves ~40MB.
 RUN apt-get update \
@@ -82,7 +87,22 @@ RUN apt-get update \
         ca-certificates \
         curl \
         git \
+        openssh-client \
  && rm -rf /var/lib/apt/lists/*
+
+# Git's SSH transport must be runnable in the packaged rootfs.
+RUN ssh -V
+
+# gortyn/3.3 (ADR 0037 clause 4, the VM-tier realization): route every
+# OpenSSH client through the per-sandbox stanza. On the container tier
+# proxd writes it into the bind-mounted control directory; on the VM
+# tiers it arrives over the control channel (the `SshClientFiles`
+# frame, tag 17) and the entrypoint installs it under the /run/proxenos
+# tmpfs. Debian's /etc/ssh/ssh_config reads ssh_config.d/*.conf FIRST,
+# so the stanza's keywords win first-obtained over the distro defaults;
+# OpenSSH ignores an Include whose target does not exist, so a sandbox
+# that never received a stanza (no DnsAllowList) is unaffected.
+RUN printf 'Include /run/proxenos/ssh_config\n' > /etc/ssh/ssh_config.d/proxenos.conf
 
 # Node.js LTS runtime from the donor stage: the `node` binary plus the
 # npm/corepack module tree, with the bin symlinks recreated (a whole-
@@ -105,6 +125,13 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
 RUN chmod 0755 /sbin/proxenos-agent-entrypoint
 
+# The base-image path as a symlink (gortyn/3.3): the injected ssh_config
+# stanza names `ProxyCommand /usr/local/bin/proxenos-agent-entrypoint
+# --egress-connect %h %p` (`ssh_plumbing::GUEST_ENTRYPOINT`) and is
+# rendered by ONE derivation for every tier, so the VM guests resolve
+# the same path instead of forking the stanza bytes per tier.
+RUN ln -s /sbin/proxenos-agent-entrypoint /usr/local/bin/proxenos-agent-entrypoint
+
 # Pre-provisioned mount points for AVF virtio-fs binds + tmpfs scratch.
 # The rootdisk is mounted read-only, so the entrypoint cannot mkdir a
 # mount point at boot — but `mount` overlays an existing empty dir even
@@ -114,7 +141,9 @@ RUN chmod 0755 /sbin/proxenos-agent-entrypoint
 # — deferred). Extend this set in lockstep with the spec mounts a
 # deployment relies on: /harness is the seeded Claude Code recipes'
 # Work mount — the harness's own home (renamed from /work at v1.0/8.6;
-# `proxenos-recipes/src/defaults.rs`).
+# `proxenos-recipes/src/defaults.rs`). NOT here: /run/proxenos — see the
+# trampoline below (the AVF guest's /run is the initramfs tmpfs, so a
+# rootdisk directory there is shadowed at boot).
 RUN mkdir -p /workspace /scratch /harness
 
 # Trampoline `init=` target: load vsock modules (which the cloud
@@ -126,12 +155,25 @@ RUN mkdir -p /workspace /scratch /harness
 # `modprobe -q` is non-fatal on a missing module — vsock support
 # could conceivably be built into a future kernel, in which case
 # the modprobe is a no-op rather than an error.
+#
+# `mkdir -p /run/proxenos` (gortyn/3.3): the mountpoint for the
+# backend-synthesized guest run-dir tmpfs every VM sandbox gets (the
+# agent socket + the two SSH client files live there). Unlike the
+# Firecracker guest, whose rootdisk bakes the directory and boots the
+# kernel directly, this guest boots through Debian's initramfs-tools,
+# which mounts a tmpfs on /run and MOVES it into the real root before
+# switch_root — so anything under /run on the rootdisk is shadowed at
+# boot and the mountpoint must be made in that tmpfs. The entrypoint
+# creates no mountpoints by convention (a missing one is a prelude
+# exit 64); the trampoline is the boot glue that does.
 RUN printf '%s\n' \
         '#!/bin/sh' \
-        '# Proxenos init trampoline: load vsock + virtiofs modules, then exec PID 1.' \
+        '# Proxenos init trampoline: load vsock + virtiofs modules, make the' \
+        '# run-dir mountpoint in the initramfs /run tmpfs, then exec PID 1.' \
         'modprobe -q vsock' \
         'modprobe -q vmw_vsock_virtio_transport' \
         'modprobe -q virtiofs' \
+        'mkdir -p /run/proxenos' \
         'exec /sbin/proxenos-agent-entrypoint "$@"' \
     > /sbin/proxenos-init \
  && chmod 0755 /sbin/proxenos-init
