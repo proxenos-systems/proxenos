@@ -6,6 +6,9 @@
 # Tiers:
 #   scripts/gate.sh          full (default): fmt, clippy, nextest, doctests, doc
 #   scripts/gate.sh fast     inner-loop:     fmt, clippy, nextest   (skips doctests + doc)
+#   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
+#                            x86_64-pc-windows-gnu (~30 s warm; see below)
+#   scripts/gate.sh avf      the opt-in macOS AVF VM suite (see below)
 #
 # `fast` is for quick iteration during a change; the FULL gate is what a commit
 # must pass. The test gate uses cargo-nextest when present (honoring the
@@ -19,8 +22,8 @@ cd "$(dirname "$0")/.."
 
 tier="${1:-full}"
 case "$tier" in
-  full|fast|avf) ;;
-  *) echo "usage: gate.sh [full|fast|avf]  (got: $tier)" >&2; exit 2 ;;
+  full|fast|avf|win) ;;
+  *) echo "usage: gate.sh [full|fast|avf|win]  (got: $tier)" >&2; exit 2 ;;
 esac
 
 failed=0
@@ -36,6 +39,41 @@ run() {
   fi
   rm -f "$log"
 }
+
+# The `win` tier is the local instrument for a whole class of defect the other
+# tiers cannot see: an item behind `#[cfg(unix)]` (a module, a fn, an import)
+# referenced from a file every backend compiles — `control_host.rs`, `codec.rs`,
+# a `mod.rs` — builds on macOS AND Linux (both `unix`) and fails ONLY on the
+# Windows lane, which runs on the pull_request trigger alone. gortyn/3.3 paid two
+# fix + re-collection rounds (~15 min each) for one such gate and the
+# `unused_imports` it uncovered (a module-level dead-code allow does not cover
+# that lint). This tier runs the lane's own command against the gnu Windows
+# target instead of the msvc one: `cfg(windows)`, `cfg(unix)` and every lint
+# resolve identically, and the gnu target cross-compiles here (mingw-w64 builds
+# the C `-sys` crates; the msvc target dies in zstd-sys without the Windows CRT
+# headers). The FULL workspace is in, the prover included — the lane's
+# self-hosted job (baldur) runs it that way; `cargo clippy` links nothing, so
+# z3-sys only emits its link flags. Not a substitute for the lane (msvc-only
+# surfaces and the tests themselves still need baldur), but it turns a
+# five-minute CI round trip into thirty seconds before the push. Prerequisites:
+#   rustup target add x86_64-pc-windows-gnu
+#   brew install mingw-w64   |   apt install mingw-w64   |   dnf install mingw64-gcc
+# Missing either is exit 2 (an instrument gap), never a silent pass — the
+# pre-push hook reports that as a loud SKIP and lets the push through.
+if [ "$tier" = win ]; then
+  win_target=x86_64-pc-windows-gnu
+  if ! rustup target list --installed 2>/dev/null | grep -qx "$win_target"; then
+    echo "gate.sh win needs the $win_target target:  rustup target add $win_target" >&2
+    exit 2
+  fi
+  if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+    echo "gate.sh win needs mingw-w64 (the C -sys crates compile for the target):  brew install mingw-w64  |  apt install mingw-w64  |  dnf install mingw64-gcc" >&2
+    exit 2
+  fi
+  run "win (clippy $win_target)" cargo clippy --target "$win_target" --workspace --all-targets -- -D warnings
+  if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (win)"; exit 1; fi
+  echo "GATE: PASSED (win)"; exit 0
+fi
 
 # The `avf` tier is the opt-in macOS AVF VM suite (PROXENOS_LIVE_AVF_TESTS) that the
 # default gate skips — the pre-push hook runs this when sandbox/AVF paths change, and

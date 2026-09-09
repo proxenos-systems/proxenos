@@ -47,6 +47,25 @@ below); they are env-gated and not part of either `gate.sh` tier.
   Tunables: `PROXENOS_WARM_JOBS` (default 3), `PROXENOS_WARM_TIMEOUT` (20 s).
   Full root cause + the deferred binary-size fix: `docs/future/0024`.
 
+## The Windows cross-check (`scripts/gate.sh win`)
+A green macOS gate plus a green Linux gate is NOT a green Windows gate: both
+hosts are `unix`, so an item behind `#[cfg(unix)]` (a module, a fn, an import)
+referenced from a file every backend compiles — `control_host.rs`, `codec.rs`,
+a `mod.rs` — compiles on both and fails ONLY on the Windows CI lane, which the
+`pull_request` trigger alone runs. `scripts/gate.sh win` runs the lane's own
+command (`cargo clippy --workspace --all-targets -- -D warnings`) against the
+gnu Windows target locally in ~30 s warm: `cfg(windows)` / `cfg(unix)` and the
+lints resolve the same as on msvc, mingw-w64 builds the C `-sys` crates, and
+nothing links. Once per host: `rustup target add x86_64-pc-windows-gnu` and
+`brew install mingw-w64` (`apt install mingw-w64` / `dnf install mingw64-gcc`).
+The pre-push hook runs it on any push touching `crates/`, `proto/` or the
+manifests; a host without the toolchain gets a loud SKIP, never a silent pass.
+It is not the lane — msvc-only surfaces and the tests themselves still run on
+baldur — so a multi-session branch also opens its PR as a DRAFT at the FIRST
+push (the review lane skips drafts; every other lane runs). Proven to
+discriminate on gortyn/3.3's two real defects (the `cfg(unix)` module gate,
+the `unused_imports` it uncovered), each red under the splice.
+
 ## Always run the full crate, never just --lib
 `--lib` skips `tests/*.rs` integration tests (counts, seeds, e2e) and has bitten
 CI before. Run the full crate or `cargo nextest run --workspace`.
@@ -201,7 +220,8 @@ Rules that keep the evidence honest:
   Run them with `scripts/gate.sh avf` (focused AVF suite) or
   `PROXENOS_LIVE_AVF_TESTS=1 scripts/gate.sh` (full gate + AVF). A committed
   **pre-push hook** (`.githooks/pre-push`) runs the AVF suite automatically when a
-  push touches the sandbox/AVF/recipe paths — activate once per clone with
+  push touches the sandbox/AVF/recipe paths, and the Windows cross-check above on
+  any Rust change — activate once per clone with
   `git config core.hooksPath .githooks` (bypass a run with `git push --no-verify`).
   They additionally need the embedded guest image non-empty AND the test binary
   codesigned with the `com.apple.security.virtualization` entitlement (else they

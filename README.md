@@ -260,6 +260,10 @@ LM Studio is the proven local engine there.
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
+- **`mingw-w64` + the `x86_64-pc-windows-gnu` target** — only for `scripts/gate.sh win`,
+  the local cross-check of the Windows CI lane's clippy (`rustup target add
+  x86_64-pc-windows-gnu`; `brew install mingw-w64` / `apt install mingw-w64` /
+  `dnf install mingw64-gcc`); the pre-push hook runs it on any Rust change.
 
 | Platform | Install command |
 | --- | --- |
