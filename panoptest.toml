@@ -232,6 +232,13 @@ expect = "pass"
 timeout = "2m"
 description = "the M3.2 validator's hermetic self-test: a complete synthetic transcript set assembles and validates, then 55 mutations are refused, covering required criteria, G1 outcomes and declarations, identity count, audit/mirror agreement, G3 samples, nextest skips/failures, provenance, and S7 witnesses bound to each commit body (including the manual image observations)"
 
+[suite.m33-selftest]
+cmd = ["node", "tools/gortyn-m33/validate-m33-evidence.mjs", "--self-test"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the M3.3 validator's hermetic self-test: a complete synthetic two-tier transcript set (AVF + Firecracker) assembles and validates, then 102 mutations are refused — the M3.2 G1 families on each tier (via the shared tools/gortyn-evidence/g1-criteria.mjs), tier omission (a tier's evidence, sidecar or transcript gone; its block dropped from the record), launch-kind and tier-label mismatch, the in-guest holder's record and recomputed observation, both self-skip shapes, the sidecar's evidence list, provenance prose, and the 3.3 pin witnesses bound to each commit body"
+
 [suite.m24-selftests]
 cmd = ["sh", "-c", "set -e; for s in harvest-audit-rows fleet-sidecar g1-client-matrix g5-real-pair g6-real-pair assemble-m24-record validate-m24-evidence; do node tools/gortyn-m24/$s.mjs --self-test; done; bash tools/gortyn-m24/loopback-sshd-linux.sh --self-test; bash tools/gortyn-m24/loopback-sshd-macos.sh --self-test"]
 parser = "generic"
