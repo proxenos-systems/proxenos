@@ -20,7 +20,7 @@
 // gortyn/3.3 (P3-32b), shared with the M3.3 validator; this file keeps
 // what is M3.2's alone — the container-tier prefix and test names, the G3
 // proposal, the S7 pin list, the record shape and the verdict prose. The
-// committed record and the 73-mutation self-test are that extraction's
+// committed record and the 90-mutation self-test are that extraction's
 // oracle: both pass unchanged.
 //
 // Inputs (results/transcripts/<prefix>-*, prefix `M3.2-<host>` from the
@@ -236,6 +236,10 @@ function selfTest() {
     base(); w("t/M3.2-odin-nextest.txt", `${nextest()}skip: g3_brokered_sign_latency_vs_direct_upstream: no sshd\n`); expectFail("a skip: line in the log", "carries a skip: line"); mutations++;
     base(); w("t/M3.2-odin-nextest.txt", `${nextest()}        FAIL [   1.0s] (2/2) proxenos-daemon::integration x\n`); expectFail("a FAIL line in the log", "carries a FAIL line"); mutations++;
     base(); w("t/M3.2-odin-run.json", run({ head: "fedcba9876543210fedcba9876543210fedcba98" })); expectFail("sidecar HEAD != the record's pin", "run_id"); mutations++;
+    base(); w("t/M3.2-odin-run.json", run({ head: [HEAD] })); expectFail("sidecar HEAD is an array", "sidecar head is not a full sha"); mutations++;
+    for (const key of ["host", "os", "kernel", "rustc", "cargo_nextest", "ssh", "started", "ended"]) {
+      base(); const r = run(); r[key] = [r[key]]; w("t/M3.2-odin-run.json", r); expectFail(`sidecar ${key} is an array`, `sidecar ${key} must be a string`); mutations++;
+    }
     base(); w("t/M3.2-odin-run.json", run({ tree_clean: false })); expectFail("sidecar dirty", "tree_clean is false"); mutations++;
     base(); w("t/M3.2-odin-run.json", run({ dirty: ["crates/proxenos-daemon/src/agent.rs"] })); expectFail("sidecar clean flag over a dirty list", "sidecar dirty lists 1 path(s)"); mutations++;
     base(); { const r = run(); delete r.dirty; w("t/M3.2-odin-run.json", r); } expectFail("sidecar dirty list missing", "sidecar dirty is undefined, not a list"); mutations++;
@@ -264,7 +268,7 @@ function selfTest() {
     }
     base(); w("t/M3.2-s7-pins.txt", pins().replace("3c5058b5", "deleted") + "\n3c5058b5\n"); expectFail("S7 proof moved into another commit", "48004a3 lacks proof run 3c5058b5"); mutations++;
     base(); w("t/M3.2-s7-pins.txt", pins().replace("`ssh -G example.com` exits 0.", "`ssh -G example.com` exits 1.")); expectFail("image observation contradicted", "lacks image observation"); mutations++;
-    if (mutations !== 73) throw new Error(`self-test: ${mutations} mutations, expected 73`);
+    if (mutations !== 90) throw new Error(`self-test: ${mutations} mutations, expected 90`);
     console.log(`self-test: the clean fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }

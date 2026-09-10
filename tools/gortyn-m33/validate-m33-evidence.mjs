@@ -317,6 +317,10 @@ function selfTest() {
     base(); w(file("firecracker", "nextest.txt"), nextest("firecracker").replace(IDS.firecracker, `${IDS.firecracker}garbage`)); expectFail("a run id with trailing garbage", "malformed nextest run id"); mutations++;
     // The sidecars.
     base(); w(file("firecracker", "run.json"), run("firecracker", { head: "fedcba9876543210fedcba9876543210fedcba98" })); expectFail("sidecar HEAD != the record's pin", "run_id"); mutations++;
+    base(); w(file("avf", "run.json"), run("avf", { head: [HEADS.avf] })); expectFail("sidecar HEAD is an array", "sidecar head is not a full sha"); mutations++;
+    for (const key of ["host", "os", "kernel", "rustc", "cargo_nextest", "ssh", "started", "ended"]) {
+      base(); const r = run("avf"); r[key] = [r[key]]; w(file("avf", "run.json"), r); expectFail(`sidecar ${key} is an array`, `sidecar ${key} must be a string`); mutations++;
+    }
     base(); w(file("avf", "run.json"), run("avf", { tree_clean: false })); expectFail("sidecar dirty", "tree_clean is false"); mutations++;
     base(); w(file("firecracker", "run.json"), run("firecracker", { dirty: ["crates/proxenos-sandbox/src/lib.rs"] })); expectFail("sidecar clean flag over a dirty list", "sidecar dirty lists 1 path(s)"); mutations++;
     base(); { const r = run("avf"); delete r.dirty; w(file("avf", "run.json"), r); } expectFail("sidecar dirty list missing", "sidecar dirty is undefined, not a list"); mutations++;
@@ -346,7 +350,7 @@ function selfTest() {
     base(); w(`t/${PINS_FILE}`, pins().replace("the 52007 push removed from", "the 52007 push kept in")); expectFail("a local splice observation contradicted", "c31d8b1 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace("Inside a BOOTED Firecracker VM on odin", "Inside a BOOTED Firecracker VM nowhere")); expectFail("an in-VM observation contradicted", "33b5b23 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace(`621a2e3${"0".repeat(33)}`, `621a2e3${"1".repeat(33)}`) + pins()); expectFail("a pin occurring twice", "must occur exactly once"); mutations++;
-    if (mutations !== 143) throw new Error(`self-test: ${mutations} mutations, expected 143`);
+    if (mutations !== 168) throw new Error(`self-test: ${mutations} mutations, expected 168`);
     console.log(`self-test: the clean two-tier fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }

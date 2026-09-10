@@ -72,8 +72,11 @@ export function checkNextestTranscript(nextest, tests, fail, skipPatterns = [SKI
 
 /// The collection sidecar: the tree the numbers came from.
 export function checkSidecar(run, fail) {
-  const head = String(run.head ?? "");
+  const head = typeof run.head === "string" ? run.head : "";
   if (!SHA.test(head)) fail(`sidecar head is not a full sha: ${JSON.stringify(run.head)}`);
+  for (const key of ["host", "os", "kernel", "rustc", "cargo_nextest", "ssh", "started", "ended"]) {
+    if (typeof run[key] !== "string") fail(`sidecar ${key} must be a string`);
+  }
   if (run.tree_clean !== true) fail(`sidecar tree_clean is ${JSON.stringify(run.tree_clean)}, not true`);
   // The flag and the list it was derived from must agree.
   if (!Array.isArray(run.dirty)) fail(`sidecar dirty is ${JSON.stringify(run.dirty)}, not a list`);
@@ -103,12 +106,14 @@ export function checkG1Evidence(g1, fail) {
   if (cp.clone_exit !== 0) fail(`clone exit ${cp.clone_exit}, not 0`);
   if (cp.push_exit !== 0) fail(`push exit ${cp.push_exit}, not 0`);
   if (!cp.pushed_commit || cp.pushed_commit !== cp.bare_head) fail(`pushed commit ${cp.pushed_commit} != the bare repo's head ${cp.bare_head}`);
+  if (typeof cp.url !== "string") fail("clone_push.url must be a string");
   const cloneTarget = String(cp.url ?? "").match(/^ssh:\/\/[^@]+@localhost:(\d+)\//);
   if (!cloneTarget) fail(`clone url is not ssh://<user>@localhost:<p>/...: ${cp.url}`);
   else if (Number(cloneTarget[1]) !== g1.sshd_port) fail("clone url port does not match the sshd port");
 
   // plumbing
   const sg = g1.ssh_g ?? {};
+  if (typeof sg.proxycommand !== "string") fail("ssh_g.proxycommand must be a string");
   if (!/--egress-connect %h %p$/.test(String(sg.proxycommand ?? ""))) fail(`ssh -G proxycommand: ${sg.proxycommand}`);
   if (sg.identityagent !== "/run/proxenos/agent.sock") fail(`ssh -G identityagent: ${sg.identityagent}`);
   if (sg.globalknownhostsfile !== "/run/proxenos/known_hosts") fail(`ssh -G globalknownhostsfile: ${sg.globalknownhostsfile}`);
@@ -116,6 +121,7 @@ export function checkG1Evidence(g1, fail) {
   if (sg.stricthostkeychecking !== "true") fail(`ssh -G stricthostkeychecking: ${sg.stricthostkeychecking}`);
   const addBefore = g1.ssh_add_l_before ?? {};
   if (addBefore.exit !== 0) fail(`ssh-add -l inside (before) exit ${addBefore.exit}, not 0`);
+  if (typeof addBefore.stdout !== "string") fail("ssh_add_l_before.stdout must be a string");
   const identities = String(addBefore.stdout ?? "").trim().split(/\r?\n/);
   if (identities.length !== 1) fail(`ssh-add -l inside lists ${identities.length} identities, not exactly one`);
   if (!g1.agent_key_fingerprint || identities[0].trim().split(/\s+/)[1] !== g1.agent_key_fingerprint) fail("ssh-add -l inside does not list the agent key");
@@ -124,6 +130,7 @@ export function checkG1Evidence(g1, fail) {
   const rf = g1.refusal ?? {};
   if (rf.exit !== 255) fail(`undeclared-port ssh exit ${rf.exit}, not 255`);
   if (rf.helper_line_present !== true) fail("the helper's refusal line was not present");
+  if (typeof rf.output !== "string") fail("refusal.output must be a string");
   if (!new RegExp(`CONNECT localhost:${rf.port} refused: HTTP/1\\.1 403\\b`).test(String(rf.output ?? ""))) fail("refusal output lacks the 403 CONNECT line for the undeclared port");
   if ([22, 80, 443].includes(rf.port) || rf.port === g1.sshd_port) fail(`undeclared port ${rf.port} collides with a declared or scheme-default port`);
 
@@ -142,7 +149,8 @@ export function checkG1Evidence(g1, fail) {
   // broker-audit (+ the revocation's audit half)
   const au = g1.audit ?? {};
   const rows = Array.isArray(au.agent_rows) ? au.agent_rows : (fail("audit.agent_rows missing"), []);
-  const presence = String(g1.presence_capability ?? "");
+  const presence = g1.presence_capability;
+  if (typeof presence !== "string" || presence.length === 0) fail("presence_capability must be a nonempty string");
   const servedUserauth = rows.filter((r) => r.message_type === 13 && r.sign_kind === "userauth" && r.outcome === "served");
   if (servedUserauth.length < 2) fail(`served userauth rows: ${servedUserauth.length}, want >= 2 (clone + push)`);
   if (au.agent_served_userauth !== servedUserauth.length) fail(`audit.agent_served_userauth ${au.agent_served_userauth} != the rows' ${servedUserauth.length}`);
@@ -186,6 +194,17 @@ export function checkG1Evidence(g1, fail) {
   if (au.engine_capability_denied_revoked !== true) fail("no engine capability.denied row with reason revoked for the revoked capability");
   const attempted = Array.isArray(au.network_attempted) ? au.network_attempted : (fail("audit.network_attempted missing"), []);
   const deniedNet = Array.isArray(au.network_denied) ? au.network_denied : (fail("audit.network_denied missing"), []);
+  // Counts and joins require actual event identities: duplicate attempts
+  // cannot supply two CONNECTs, and absent ids must never join as undefined.
+  const attemptIds = new Set();
+  for (const a of attempted) {
+    if (typeof a.event_id !== "string" || a.event_id.length === 0) fail("a network attempt has no event id");
+    else if (attemptIds.has(a.event_id)) fail(`duplicate network attempt event id ${a.event_id}`);
+    else attemptIds.add(a.event_id);
+  }
+  for (const d of deniedNet) {
+    if (typeof d.event_id !== "string" || d.event_id.length === 0) fail("a network denial has no event id");
+  }
   const sshAttempts = attempted.filter((a) => a.host === "localhost" && a.port === g1.sshd_port);
   if (sshAttempts.length < 2) fail(`network attempts at the declared port: ${sshAttempts.length}, want >= 2`);
   for (const a of sshAttempts) if (a.protocol !== "ssh") fail(`a declared-port attempt row carries protocol ${a.protocol}, not ssh`);
@@ -377,4 +396,17 @@ export const G1_EVIDENCE_MUTATIONS = [
   ["the fresh refusal's connection id is empty", (g) => { g.audit.agent_rows.find((r) => r.connection_id === "fresh").connection_id = ""; }, "has no connection id"],
   ["a status-prefixed refusal line", (g) => { g.refusal.output = g.refusal.output.replace("403 Forbidden", "4030 Forbidden"); }, "lacks the 403 CONNECT line"],
   ["the upstream kind counts as numeric strings", (g) => { g.revocation.upstream_kinds_seen_before = "7"; g.revocation.upstream_kinds_seen_after = "7"; }, "are not integers"],
+  ["the presence capability as an array", (g) => { g.presence_capability = [g.presence_capability]; }, "presence_capability must be a nonempty string"],
+  ["duplicate network attempt event ids", (g) => { g.audit.network_attempted[1].event_id = g.audit.network_attempted[0].event_id; }, "duplicate network attempt event id"],
+  ["an allowed network attempt has no event id", (g) => { delete g.audit.network_attempted[0].event_id; }, "a network attempt has no event id"],
+  ["both sides of the denied event join have no id", (g) => {
+    const denied = g.audit.network_denied[0];
+    const attempt = g.audit.network_attempted.find((a) => a.event_id === denied.event_id);
+    delete attempt.event_id;
+    delete denied.event_id;
+  }, "a network denial has no event id"],
+  ["the clone URL as an array", (g) => { g.clone_push.url = [g.clone_push.url]; }, "clone_push.url must be a string"],
+  ["the ProxyCommand as an array", (g) => { g.ssh_g.proxycommand = [g.ssh_g.proxycommand]; }, "ssh_g.proxycommand must be a string"],
+  ["the identities output as an array", (g) => { g.ssh_add_l_before.stdout = [g.ssh_add_l_before.stdout]; }, "ssh_add_l_before.stdout must be a string"],
+  ["the refusal output as an array", (g) => { g.refusal.output = [g.refusal.output]; }, "refusal.output must be a string"],
 ];
