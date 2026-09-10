@@ -54,7 +54,9 @@ const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /// test, no self-skip (each shape in `skipPatterns`), no FAIL. Returns the
 /// run id ("" when absent).
 export function checkNextestTranscript(nextest, tests, fail, skipPatterns = [SKIP_LINE]) {
-  const runIdLine = nextest.match(/Nextest run ID ([0-9a-f-]+)/);
+  // The whole token after the label, not a hex prefix of it: a UUID with
+  // trailing garbage is not a run id.
+  const runIdLine = nextest.match(/Nextest run ID (\S+)/);
   const nextestRunId = runIdLine ? runIdLine[1] : (fail("nextest transcript names no run id"), "");
   if (nextestRunId && !NEXTEST_RUN_ID.test(nextestRunId)) fail(`malformed nextest run id: ${nextestRunId}`);
   for (const t of tests) {
@@ -73,6 +75,9 @@ export function checkSidecar(run, fail) {
   const head = String(run.head ?? "");
   if (!SHA.test(head)) fail(`sidecar head is not a full sha: ${JSON.stringify(run.head)}`);
   if (run.tree_clean !== true) fail(`sidecar tree_clean is ${JSON.stringify(run.tree_clean)}, not true`);
+  // The flag and the list it was derived from must agree.
+  if (!Array.isArray(run.dirty)) fail(`sidecar dirty is ${JSON.stringify(run.dirty)}, not a list`);
+  else if (run.dirty.length !== 0) fail(`sidecar dirty lists ${run.dirty.length} path(s) while tree_clean is ${JSON.stringify(run.tree_clean)}`);
   return { head, samplesKnob: run.knobs?.PROXENOS_BASELINE_SAMPLES };
 }
 
@@ -119,7 +124,7 @@ export function checkG1Evidence(g1, fail) {
   const rf = g1.refusal ?? {};
   if (rf.exit !== 255) fail(`undeclared-port ssh exit ${rf.exit}, not 255`);
   if (rf.helper_line_present !== true) fail("the helper's refusal line was not present");
-  if (!new RegExp(`CONNECT localhost:${rf.port} refused: HTTP/1\\.1 403`).test(String(rf.output ?? ""))) fail("refusal output lacks the 403 CONNECT line for the undeclared port");
+  if (!new RegExp(`CONNECT localhost:${rf.port} refused: HTTP/1\\.1 403\\b`).test(String(rf.output ?? ""))) fail("refusal output lacks the 403 CONNECT line for the undeclared port");
   if ([22, 80, 443].includes(rf.port) || rf.port === g1.sshd_port) fail(`undeclared port ${rf.port} collides with a declared or scheme-default port`);
 
   // revocation
@@ -128,7 +133,8 @@ export function checkG1Evidence(g1, fail) {
   if (rv.held_sign_kind_before !== 14) fail(`held connection sign before the revoke answered ${rv.held_sign_kind_before}, not 14`);
   if (rv.held_sign_kind_after !== 5) fail(`held connection sign after the revoke answered ${rv.held_sign_kind_after}, not 5 (FAILURE)`);
   if (rv.held_connection_eof !== true) fail("the held connection was not closed after the refusal");
-  if (rv.upstream_kinds_seen_after !== rv.upstream_kinds_seen_before) fail(`the upstream saw ${rv.upstream_kinds_seen_after - rv.upstream_kinds_seen_before} more message(s) across the refused sign`);
+  if (!Number.isInteger(rv.upstream_kinds_seen_before) || !Number.isInteger(rv.upstream_kinds_seen_after)) fail(`upstream_kinds_seen_before/after ${JSON.stringify([rv.upstream_kinds_seen_before, rv.upstream_kinds_seen_after])} are not integers`);
+  else if (rv.upstream_kinds_seen_after !== rv.upstream_kinds_seen_before) fail(`the upstream saw ${rv.upstream_kinds_seen_after - rv.upstream_kinds_seen_before} more message(s) across the refused sign`);
   if (rv.cascade_count !== 1) fail(`revoke cascade count ${rv.cascade_count}, not 1`);
   if (rv.sandbox_still_active !== true) fail("the sandbox did not stay active across the revoke");
   if (!(Number.isInteger(rv.ssh_add_l_after?.exit) && rv.ssh_add_l_after.exit !== 0)) fail(`ssh-add -l inside after the revoke exited ${rv.ssh_add_l_after?.exit}, not non-zero`);
@@ -154,6 +160,7 @@ export function checkG1Evidence(g1, fail) {
   if (heldDenied.length !== 1) fail(`capability_denied rows with message type 13: ${heldDenied.length}, want exactly 1 (the held connection)`);
   if (freshDenied.length < 1) fail("no capability_denied row with message type 11 (ssh-add -l inside after the revoke)");
   for (const r of denied) {
+    if (typeof r.connection_id !== "string" || r.connection_id.length === 0) fail("a capability_denied row has no connection id");
     if (r.posture !== "off") fail(`a capability_denied row's posture is ${r.posture}`);
     if (r.presence_capability !== presence) fail("a capability_denied row names another presence capability");
     if (r.outcome !== "refused") fail(`a capability_denied row's outcome is ${r.outcome}`);
@@ -187,6 +194,7 @@ export function checkG1Evidence(g1, fail) {
   const deniedAttempt = deniedNet[0] ? attempted.find((a) => a.event_id === deniedNet[0].event_id) : null;
   if (!deniedAttempt) fail("the denial's attempt row is missing");
   else {
+    if (deniedAttempt.host !== "localhost") fail(`the denied attempt is at host ${deniedAttempt.host}, not localhost`);
     if (deniedAttempt.port !== rf.port) fail(`the denied attempt is at port ${deniedAttempt.port}, not the undeclared ${rf.port}`);
     if (deniedAttempt.protocol !== "tcp") fail(`the denied attempt row carries protocol ${deniedAttempt.protocol}, not the scheme-default tcp`);
   }
@@ -363,4 +371,10 @@ export const G1_EVIDENCE_MUTATIONS = [
   ["held positive controls moved after refusal", (g) => { const rows = g.audit.agent_rows; const i = rows.findIndex((r) => r.connection_id === "held" && r.message_type === 11); rows.push(...rows.splice(i, 2)); }, "no served identities before its refusal"],
   ["second listed identity", (g) => { g.ssh_add_l_before.stdout += "\n256 SHA256:other extra (ED25519)"; }, "not exactly one"],
   ["the expected fingerprint is only a comment", (g) => { g.ssh_add_l_before.stdout = `256 SHA256:other ${SYNTHETIC_AGENT_KEY} (ED25519)`; }, "does not list the agent key"],
+  // The 3.3 re-review's five: fields the validator read but never compared.
+  ["the denied attempt names another host", (g) => { g.audit.network_attempted.find((a) => a.event_id === "e3").host = "elsewhere.invalid"; }, "the denied attempt is at host"],
+  ["the fresh refusal has no connection id", (g) => { delete g.audit.agent_rows.find((r) => r.connection_id === "fresh").connection_id; }, "has no connection id"],
+  ["the fresh refusal's connection id is empty", (g) => { g.audit.agent_rows.find((r) => r.connection_id === "fresh").connection_id = ""; }, "has no connection id"],
+  ["a status-prefixed refusal line", (g) => { g.refusal.output = g.refusal.output.replace("403 Forbidden", "4030 Forbidden"); }, "lacks the 403 CONNECT line"],
+  ["the upstream kind counts as numeric strings", (g) => { g.revocation.upstream_kinds_seen_before = "7"; g.revocation.upstream_kinds_seen_after = "7"; }, "are not integers"],
 ];

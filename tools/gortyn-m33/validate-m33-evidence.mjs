@@ -236,7 +236,7 @@ function selfTest() {
   const holder = () => ({ kind: HOLDER_KIND, guest_dir: HOLDER_DIR, holder_log: "", g3_observation: { n: 10, p50_us: nearestRank(samples, 0.5), p95_us: nearestRank(samples, 0.95), max_us: Math.max(...samples), samples_us: [...samples], note: "observation" } });
   const g1 = (tier) => syntheticG1Evidence({ tier, launch_kind: TIERS[tier].kind, revocation: { ...syntheticG1Evidence().revocation, holder: holder() } });
   const nextest = (tier) => ` Nextest run ID ${IDS[tier]} with nextest profile: default\n        PASS [  11.275s] (1/1) proxenos-daemon::integration ${TIERS[tier].test}\n     Summary [  11.276s] 1 test run: 1 passed, 190 skipped\n`;
-  const run = (tier, over = {}) => ({ head: HEADS[tier], tree_clean: true, host: TIERS[tier].host, os: tier === "avf" ? "macos" : "linux", kernel: tier === "avf" ? "Darwin 25.6.0" : "Linux 7.1", rustc: "rustc 1.98.0", cargo_nextest: "cargo-nextest 0.9", ssh: "OpenSSH_10.3", started: tier === "avf" ? "2026-09-09T18:43:42Z" : "2026-09-09T20:00:00Z", ended: "2026-09-09T20:01:00Z", knobs: { PROXENOS_BASELINE_SAMPLES: 10 }, evidence_files: [TIERS[tier].evidence], ...over });
+  const run = (tier, over = {}) => ({ head: HEADS[tier], tree_clean: true, dirty: [], host: TIERS[tier].host, os: tier === "avf" ? "macos" : "linux", kernel: tier === "avf" ? "Darwin 25.6.0" : "Linux 7.1", rustc: "rustc 1.98.0", cargo_nextest: "cargo-nextest 0.9", ssh: "OpenSSH_10.3", started: tier === "avf" ? "2026-09-09T18:43:42Z" : "2026-09-09T20:00:00Z", ended: "2026-09-09T20:01:00Z", knobs: { PROXENOS_BASELINE_SAMPLES: 10 }, evidence_files: [TIERS[tier].evidence], ...over });
   // Independent witnesses, not computed from the validator's requirement map.
   const pinBodies = [
     ["4533dfd", "Tests proved to RUN on odin uncaptured, nextest run 13b2f3c3-875d-48d3-a9f4-6bab488b8b1f, 4/4 pass."],
@@ -314,9 +314,12 @@ function selfTest() {
     base(); w(file("firecracker", "nextest.txt"), `${nextest("firecracker")}        FAIL [   1.0s] (1/1) proxenos-daemon::integration x\n`); expectFail("a FAIL line in the log", "carries a FAIL line"); mutations++;
     base(); w(file("avf", "nextest.txt"), nextest("avf").replace(TIERS.avf.test, TIERS.firecracker.test)); expectFail("the AVF log carries the Firecracker test's PASS line", `no PASS line for ${TIERS.avf.test}`); mutations++;
     base(); w(file("avf", "nextest.txt"), nextest("avf").replace(IDS.avf, "c58409dd-5ae4-477d-b7c6-f2da5323191")); expectFail("a malformed run id", "malformed nextest run id"); mutations++;
+    base(); w(file("firecracker", "nextest.txt"), nextest("firecracker").replace(IDS.firecracker, `${IDS.firecracker}garbage`)); expectFail("a run id with trailing garbage", "malformed nextest run id"); mutations++;
     // The sidecars.
     base(); w(file("firecracker", "run.json"), run("firecracker", { head: "fedcba9876543210fedcba9876543210fedcba98" })); expectFail("sidecar HEAD != the record's pin", "run_id"); mutations++;
     base(); w(file("avf", "run.json"), run("avf", { tree_clean: false })); expectFail("sidecar dirty", "tree_clean is false"); mutations++;
+    base(); w(file("firecracker", "run.json"), run("firecracker", { dirty: ["crates/proxenos-sandbox/src/lib.rs"] })); expectFail("sidecar clean flag over a dirty list", "sidecar dirty lists 1 path(s)"); mutations++;
+    base(); { const r = run("avf"); delete r.dirty; w(file("avf", "run.json"), r); } expectFail("sidecar dirty list missing", "sidecar dirty is undefined, not a list"); mutations++;
     base(); w(file("avf", "run.json"), run("avf", { evidence_files: ["g1.json"] })); expectFail("the sidecar required the container evidence", "does not name g1-avf.json"); mutations++;
     // The G1 body's mutations, on each tier.
     for (const tier of TIER_ORDER) {
@@ -343,7 +346,7 @@ function selfTest() {
     base(); w(`t/${PINS_FILE}`, pins().replace("the 52007 push removed from", "the 52007 push kept in")); expectFail("a local splice observation contradicted", "c31d8b1 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace("Inside a BOOTED Firecracker VM on odin", "Inside a BOOTED Firecracker VM nowhere")); expectFail("an in-VM observation contradicted", "33b5b23 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace(`621a2e3${"0".repeat(33)}`, `621a2e3${"1".repeat(33)}`) + pins()); expectFail("a pin occurring twice", "must occur exactly once"); mutations++;
-    if (mutations !== 130) throw new Error(`self-test: ${mutations} mutations, expected 130`);
+    if (mutations !== 143) throw new Error(`self-test: ${mutations} mutations, expected 143`);
     console.log(`self-test: the clean two-tier fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }

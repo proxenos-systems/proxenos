@@ -20,7 +20,7 @@
 // gortyn/3.3 (P3-32b), shared with the M3.3 validator; this file keeps
 // what is M3.2's alone — the container-tier prefix and test names, the G3
 // proposal, the S7 pin list, the record shape and the verdict prose. The
-// committed record and the 65-mutation self-test are that extraction's
+// committed record and the 73-mutation self-test are that extraction's
 // oracle: both pass unchanged.
 //
 // Inputs (results/transcripts/<prefix>-*, prefix `M3.2-<host>` from the
@@ -198,7 +198,7 @@ function selfTest() {
   const direct = Array.from({ length: 30 }, (_, i) => 300 + i * 5);
   const g3 = () => ({ n: 30, posture: "off", sandbox_id: "sb-2", recipe_content_hash: "h1", served_sshsig_rows: 30, samples_us: { brokered: [...brokered], direct: [...direct] }, brokered: { p95: nearestRank(brokered, 0.95) }, direct: { p95: nearestRank(direct, 0.95) }, delta_p95_us: nearestRank(brokered, 0.95) - nearestRank(direct, 0.95) });
   const nextest = () => ` Nextest run ID ${NEXTEST_ID} with nextest profile: default\n        PASS [   7.073s] (1/2) proxenos-daemon::integration ${G1_TEST}\n        PASS [   6.642s] (2/2) proxenos-daemon::integration ${G3_TEST}\n     Summary [  13.7s] 2 tests run: 2 passed\n`;
-  const run = (over = {}) => ({ head: HEAD, tree_clean: true, host: "odin", os: "linux", kernel: "Linux 7.1", rustc: "rustc 1.98.0", cargo_nextest: "cargo-nextest 0.9", ssh: "OpenSSH_10.2", started: "2026-09-08T09:00:00Z", ended: "2026-09-08T09:01:00Z", knobs: { PROXENOS_BASELINE_SAMPLES: 30 }, ...over });
+  const run = (over = {}) => ({ head: HEAD, tree_clean: true, dirty: [], host: "odin", os: "linux", kernel: "Linux 7.1", rustc: "rustc 1.98.0", cargo_nextest: "cargo-nextest 0.9", ssh: "OpenSSH_10.2", started: "2026-09-08T09:00:00Z", ended: "2026-09-08T09:01:00Z", knobs: { PROXENOS_BASELINE_SAMPLES: 30 }, ...over });
   // Independent witnesses, not computed from the validator's requirement map.
   const pinBodies = [
     ["48004a3", "Discriminate proofs: 3c5058b5 eff62ee0 38e8a9fd"],
@@ -237,6 +237,8 @@ function selfTest() {
     base(); w("t/M3.2-odin-nextest.txt", `${nextest()}        FAIL [   1.0s] (2/2) proxenos-daemon::integration x\n`); expectFail("a FAIL line in the log", "carries a FAIL line"); mutations++;
     base(); w("t/M3.2-odin-run.json", run({ head: "fedcba9876543210fedcba9876543210fedcba98" })); expectFail("sidecar HEAD != the record's pin", "run_id"); mutations++;
     base(); w("t/M3.2-odin-run.json", run({ tree_clean: false })); expectFail("sidecar dirty", "tree_clean is false"); mutations++;
+    base(); w("t/M3.2-odin-run.json", run({ dirty: ["crates/proxenos-daemon/src/agent.rs"] })); expectFail("sidecar clean flag over a dirty list", "sidecar dirty lists 1 path(s)"); mutations++;
+    base(); { const r = run(); delete r.dirty; w("t/M3.2-odin-run.json", r); } expectFail("sidecar dirty list missing", "sidecar dirty is undefined, not a list"); mutations++;
     // The G1 body's mutations: the shared table, applied to this fixture.
     const g1Families = G1_EVIDENCE_MUTATIONS.slice(0, 4);
     for (const [label, edit, needle] of g1Families) {
@@ -244,6 +246,7 @@ function selfTest() {
     }
     base(); editRecord((r) => { r.criteria.find((c) => c.id === "G3.proposal").pass = false; }); expectFail("G3 pass flipped", "pass is false, derived true"); mutations++;
     base(); w("t/M3.2-odin-nextest.txt", nextest().replace(NEXTEST_ID, "c58409dd-5ae4-477d-b7c6-f2da5323191")); expectFail("a malformed run id", "malformed nextest run id"); mutations++;
+    base(); w("t/M3.2-odin-nextest.txt", nextest().replace(NEXTEST_ID, `${NEXTEST_ID}garbage`)); expectFail("a run id with trailing garbage", "malformed nextest run id"); mutations++;
     base(); rmSync(join(T, "M3.2-odin-g3.json")); expectFail("a missing evidence file", "G3 evidence missing"); mutations++;
     base(); editRecord((r) => { const c = r.criteria.find((x) => x.id === "G3.proposal"); c.actual = c.actual.replace(/brokered p95 \d+ µs/, "brokered p95 1 µs"); }); expectFail("prose disagreeing with the derivation", "G3.proposal actual disagrees"); mutations++;
     // Every case below used to leave the unchanged derived record green.
@@ -261,7 +264,7 @@ function selfTest() {
     }
     base(); w("t/M3.2-s7-pins.txt", pins().replace("3c5058b5", "deleted") + "\n3c5058b5\n"); expectFail("S7 proof moved into another commit", "48004a3 lacks proof run 3c5058b5"); mutations++;
     base(); w("t/M3.2-s7-pins.txt", pins().replace("`ssh -G example.com` exits 0.", "`ssh -G example.com` exits 1.")); expectFail("image observation contradicted", "lacks image observation"); mutations++;
-    if (mutations !== 65) throw new Error(`self-test: ${mutations} mutations, expected 65`);
+    if (mutations !== 73) throw new Error(`self-test: ${mutations} mutations, expected 73`);
     console.log(`self-test: the clean fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
