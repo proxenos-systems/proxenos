@@ -748,6 +748,16 @@ other lane green in the same run. The two earlier runs on the draft
 the two Windows-only cfg defects `b90b4f3`/`0e8c719` fixed; `scripts/gate.sh
 win` (PR #315, merged into this branch at `78ab049`) is the local check.
 
+M3.3 was RE-COLLECTED on both hosts at the final code commit `c652c33`
+(run `M3.3-2026-09-10-avf@c652c33+firecracker@c652c33`: thor nextest
+`36b67677-2347-48ee-8fd5-3c6edb781b73`, 11.3 s, the in-guest observation
+p50 901 µs / p95 946 µs; odin nextest `b30e87e6-76be-47e7-a179-5c6104a30321`
+under `fleet-lock.sh` on the clean rsynced tree, 4.9 s, p50 1031 µs / p95
+1212 µs; verdict MET on all eleven criteria under the strengthened rig and
+validator; evidence gate `20260910-060642Z-54336-000000` met on all five
+records), superseding the record at `0e8c719`; its S8b transcripts remain in
+history.
+
 Limits: the confirmation pass re-observed the runtime fixes by fresh
 splices and the validator/test-shape fixes from the reviewer's stored logs;
 it did not re-run the holder-reconnect splice on AVF (the reviewer's log

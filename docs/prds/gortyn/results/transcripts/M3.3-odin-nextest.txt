@@ -15,8 +15,8 @@ warning: field `ino` is never read
    |
    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
-   Compiling proxenos-grants v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-grants)
 warning: `p9` (lib) generated 1 warning
+   Compiling proxenos-grants v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-grants)
    Compiling proxenos-ssh-agent-broker v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-ssh-agent-broker)
    Compiling proxenos-audit v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-audit)
    Compiling proxenos-ipc v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-ipc)
@@ -30,20 +30,20 @@ warning: `p9` (lib) generated 1 warning
    Compiling proxenos-endpoint v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-endpoint)
    Compiling proxenos-recipes v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-recipes)
    Compiling proxenos-kernel v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-kernel)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.89s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.07s
 ────────────
- Nextest run ID 1a6a1654-2d69-47b9-bf8e-e678a24f45fd with nextest profile: default
+ Nextest run ID b30e87e6-76be-47e7-a179-5c6104a30321 with nextest profile: default
     Starting 1 test across 2 binaries (202 tests skipped)
        START [         ] (1/1) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
 
 running 1 test
-2026-09-09T19:59:29.764761Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
-2026-09-09T19:59:29.764799Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
-evidence: /tmp/tmp.laeALjP9Ok/g1-firecracker.json
+2026-09-10T06:06:12.956587Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-10T06:06:12.956626Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+evidence: /tmp/tmp.fzKoqNF7yC/g1-firecracker.json
 test ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 4.79s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 4.91s
 
-        PASS [   4.796s] (1/1) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
+        PASS [   4.911s] (1/1) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
 ────────────
-     Summary [   4.797s] 1 test run: 1 passed, 202 skipped
+     Summary [   4.912s] 1 test run: 1 passed, 202 skipped

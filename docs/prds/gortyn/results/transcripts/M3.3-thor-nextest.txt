@@ -1,23 +1,24 @@
+   Compiling arcbox-vz v0.1.6 (/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.3/third_party/arcbox-vz)
    Compiling proxenos-sandbox v0.25.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.3/crates/proxenos-sandbox)
    Compiling proxenos-recipes v0.25.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.3/crates/proxenos-recipes)
    Compiling proxenos-kernel v0.25.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.3/crates/proxenos-kernel)
    Compiling proxenos-daemon v0.25.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.3/crates/proxenos-daemon)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.93s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.22s
 ────────────
- Nextest run ID 4e99df6d-0cf6-42cd-9215-94668ec20675 with nextest profile: default
+ Nextest run ID 36b67677-2347-48ee-8fd5-3c6edb781b73 with nextest profile: default
     Starting 1 test across 2 binaries (190 tests skipped)
        START [         ] (1/1) proxenos-daemon::integration ssh_e2e::g1_macos::g1_avf_clone_push_refusal_and_revocation
 
 running 1 test
 /Users/dustin/workspace/proxenos/target/debug/proxd: replacing existing signature
-2026-09-09T19:55:47.411981Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
-2026-09-09T19:55:47.412098Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
-2026-09-09T19:55:47.548256Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
-evidence: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/tmp.OZG5IB533d/g1-avf.json
+2026-09-10T06:05:17.766495Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-10T06:05:17.766627Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-09-10T06:05:17.905474Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+evidence: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/tmp.9bf3SekSbA/g1-avf.json
 test ssh_e2e::g1_macos::g1_avf_clone_push_refusal_and_revocation ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 47 filtered out; finished in 11.38s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 47 filtered out; finished in 11.24s
 
-        PASS [  11.400s] (1/1) proxenos-daemon::integration ssh_e2e::g1_macos::g1_avf_clone_push_refusal_and_revocation
+        PASS [  11.255s] (1/1) proxenos-daemon::integration ssh_e2e::g1_macos::g1_avf_clone_push_refusal_and_revocation
 ────────────
-     Summary [  11.401s] 1 test run: 1 passed, 190 skipped
+     Summary [  11.256s] 1 test run: 1 passed, 190 skipped
