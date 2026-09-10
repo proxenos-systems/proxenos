@@ -3,22 +3,22 @@
   "host": "thor",
   "os": "macos",
   "kernel": "Darwin 25.6.0",
-  "head": "c8a6f6251b178ed5f6dce4ff891b2bee636b90d9",
+  "head": "5c2854078a0ac807ea541ea35b893128d627f4b5",
   "tree_clean": true,
   "dirty": [],
   "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
   "cargo_nextest": "cargo-nextest 0.9.137 (75ddba7e9 2026-05-26)",
   "ssh": "OpenSSH_10.3p1, LibreSSL 3.3.6",
   "js_runtime": "v26.8.1 (node)",
-  "started": "2026-09-10T07:39:35Z",
-  "ended": "2026-09-10T07:40:01Z",
+  "started": "2026-09-10T08:18:35Z",
+  "ended": "2026-09-10T08:18:56Z",
   "knobs": {
     "PROXENOS_BASELINE_SAMPLES": 10,
     "PROXENOS_BASELINE_BOOTS": 1,
     "PROXENOS_LIVE_SSH_TESTS": "1",
     "nextest": "--no-capture --no-fail-fast (one test at a time)"
   },
-  "nextest_summary": "Summary [  11.599s] 1 test run: 1 passed, 190 skipped",
+  "nextest_summary": "Summary [  11.298s] 1 test run: 1 passed, 190 skipped",
   "evidence_files": [
     "g1-avf.json"
   ]

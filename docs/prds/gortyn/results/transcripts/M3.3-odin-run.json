@@ -3,22 +3,22 @@
   "host": "odin",
   "os": "linux",
   "kernel": "Linux 7.1.12-200.fc44.x86_64",
-  "head": "c8a6f6251b178ed5f6dce4ff891b2bee636b90d9",
+  "head": "5c2854078a0ac807ea541ea35b893128d627f4b5",
   "tree_clean": true,
   "dirty": [],
   "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
   "cargo_nextest": "cargo-nextest 0.9.143",
   "ssh": "OpenSSH_10.2p1, OpenSSL 3.6.4 25 Aug 2026",
   "js_runtime": "v22.23.2 (node)",
-  "started": "2026-09-10T07:39:09Z",
-  "ended": "2026-09-10T07:39:26Z",
+  "started": "2026-09-10T08:19:49Z",
+  "ended": "2026-09-10T08:20:00Z",
   "knobs": {
     "PROXENOS_BASELINE_SAMPLES": 10,
     "PROXENOS_BASELINE_BOOTS": 1,
     "PROXENOS_LIVE_SSH_TESTS": "1",
     "nextest": "--no-capture --no-fail-fast (one test at a time)"
   },
-  "nextest_summary": "Summary [   4.873s] 1 test run: 1 passed, 202 skipped",
+  "nextest_summary": "Summary [   4.895s] 1 test run: 1 passed, 202 skipped",
   "evidence_files": [
     "g1-firecracker.json"
   ]
