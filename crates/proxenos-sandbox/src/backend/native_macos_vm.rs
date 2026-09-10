@@ -755,6 +755,8 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         spec: &SandboxSpec,
     ) -> Result<CreatePlan, SandboxError> {
+        super::validate_guest_run_dir_mounts(&spec.mounts)?;
+
         // gortyn/3.3 (P3-30a): the SSH-agent gate, hoisted from the
         // container backend. A requested channel needs a wired sink with
         // an upstream (`available()`) and a RESOLVED presence capability;
@@ -2490,6 +2492,65 @@ mod tests {
         Mount::AgentSocket {
             capability_id: resolved.then(|| CapabilityId(Uuid::new_v4())),
         }
+    }
+
+    /// The reservation is a create gate even without an agent directive. The
+    /// platform tmpfs exists on every VM and must not replace recipe storage.
+    #[tokio::test]
+    async fn avf_create_plan_refuses_mounts_overlapping_the_guest_run_dir() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        for guest in [
+            "/run",
+            "/run/proxenos",
+            "/var/run/..",
+            "/var/run/proxenos/work",
+        ] {
+            for mount in [
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: guest.into(),
+                    readonly: false,
+                },
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: guest.into(),
+                    readonly: true,
+                },
+                Mount::Tmpfs {
+                    guest: guest.into(),
+                    size_bytes: 1 << 20,
+                },
+            ] {
+                let result = backend.plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(vec![mount], NetworkingMode::None, vec![]),
+                );
+                assert!(
+                    matches!(result, Err(SandboxError::FeatureUnsupported(ref message))
+                        if message.contains("reserved guest run directory /run/proxenos")),
+                    "{guest}: the create plan must refuse before any AVF call"
+                );
+            }
+        }
+        let plan = backend
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![Mount::Tmpfs {
+                        guest: "/run/proxenos-data".into(),
+                        size_bytes: 1 << 20,
+                    }],
+                    NetworkingMode::None,
+                    vec![],
+                ),
+            )
+            .expect("a neighboring name does not overlap the reserved directory");
+        assert!(plan.mount_tokens[0].starts_with("proxenos.tmpfs.0=/run/proxenos-data:"));
+        assert_eq!(
+            plan.mount_tokens[1],
+            super::super::guest_run_dir_tmpfs_token(1)
+        );
     }
 
     /// The AVF listener-set table (gortyn/3.3 P3-30a) — the first pin of

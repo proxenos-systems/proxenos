@@ -265,6 +265,50 @@ pub(crate) fn guest_run_dir_tmpfs_token(index: usize) -> String {
     format!("proxenos.tmpfs.{index}={GUEST_RUN_DIR}:{GUEST_RUN_DIR_TMPFS_BYTES}")
 }
 
+/// Reserve the VM run directory against declared guest mounts. A Bind there
+/// would be hidden by the backend's tmpfs; a tmpfs on its parent would hide
+/// the mountpoint before the guest could mount it. Refuse both, and descendants,
+/// before starting a VM, rather than silently changing a recipe's storage.
+///
+/// This is a declared POSIX-path policy: fold `.`/`..` and the shipped images'
+/// `/var/run -> /run` alias while walking components. It does not resolve host
+/// paths or arbitrary symlinks introduced by guest shares. In particular, the
+/// alias must be folded BEFORE a following `..` (`/var/run/..` names `/`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn validate_guest_run_dir_mounts(mounts: &[crate::Mount]) -> Result<(), SandboxError> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let reserved: [&[u8]; 2] = [b"run", b"proxenos"];
+    for mount in mounts {
+        let guest = match mount {
+            crate::Mount::Bind { guest, .. } | crate::Mount::Tmpfs { guest, .. } => guest,
+            _ => continue,
+        };
+        let mut components: Vec<&[u8]> = Vec::new();
+        for component in guest.as_os_str().as_bytes().split(|byte| *byte == b'/') {
+            match component {
+                b"" | b"." => {}
+                b".." => {
+                    components.pop();
+                }
+                _ => components.push(component),
+            }
+            if components.as_slice() == [b"var".as_slice(), b"run".as_slice()] {
+                components.clear();
+                components.push(b"run");
+            }
+        }
+        if components.starts_with(&reserved) || reserved.starts_with(&components) {
+            return Err(SandboxError::FeatureUnsupported(format!(
+                "VM mount destination {} overlaps the reserved guest run directory \
+                 {GUEST_RUN_DIR}; choose a non-overlapping destination",
+                guest.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Refuse a spec `EnvValue::Literal` that cannot ride a guest kernel command
 /// line safely (R24).
 ///
@@ -415,6 +459,75 @@ fn destroyed_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn guest_run_dir_mount_reservation_table() {
+        let mounts_at = |guest: &str| {
+            [
+                crate::Mount::Bind {
+                    host: "/host/workspace".into(),
+                    guest: guest.into(),
+                    readonly: false,
+                },
+                crate::Mount::Bind {
+                    host: "/host/reference".into(),
+                    guest: guest.into(),
+                    readonly: true,
+                },
+                crate::Mount::Tmpfs {
+                    guest: guest.into(),
+                    size_bytes: 1 << 20,
+                },
+            ]
+        };
+        for guest in [
+            "/",
+            "/run",
+            "/run/proxenos",
+            "/run/proxenos/workspace",
+            "/run//./proxenos/",
+            "/scratch/../run/proxenos",
+            "/../../run/proxenos",
+            "/run/proxenos/workspace/..",
+            "/var/run",
+            "/var/run/proxenos",
+            "/var//./run/proxenos/workspace",
+            "/var/run/..",
+            "/var/run/../run/proxenos",
+        ] {
+            for mount in mounts_at(guest) {
+                let error = validate_guest_run_dir_mounts(&[mount]).unwrap_err();
+                assert!(
+                    matches!(&error, SandboxError::FeatureUnsupported(message)
+                        if message.contains(guest) && message.contains("reserved guest run directory /run/proxenos")),
+                    "{guest}: expected the typed mount refusal, got {error:?}"
+                );
+            }
+        }
+        for guest in [
+            "/workspace",
+            "/scratch",
+            "/run/proxenos-data",
+            "/run/proxenos2/workspace",
+            "/var/run/proxenos-data",
+            "/var/run/../workspace",
+            "/run/proxenos/../../workspace",
+        ] {
+            for mount in mounts_at(guest) {
+                validate_guest_run_dir_mounts(&[mount])
+                    .unwrap_or_else(|error| panic!("{guest}: {error}"));
+            }
+        }
+        validate_guest_run_dir_mounts(&[
+            crate::Mount::DaemonSocket,
+            crate::Mount::InferenceSocket,
+            crate::Mount::AgentSocket {
+                capability_id: None,
+            },
+        ])
+        .expect("the platform's own channel directives do not claim recipe storage");
+    }
 
     /// R24 (repo-correctness hardening): a spec env literal that could forge a
     /// separate kernel-cmdline token is refused at create.

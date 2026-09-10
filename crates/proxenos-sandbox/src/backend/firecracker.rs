@@ -639,6 +639,8 @@ impl FirecrackerBackend {
             });
         }
 
+        super::validate_guest_run_dir_mounts(&spec.mounts)?;
+
         // Mount translation (byzantion/9.3, ADR 0026 — the ledger-11
         // "no host mounts" posture relaxed for writable shares): a
         // writable `Bind` is served as a 9p share (`proxenos.mount9p.<i>`

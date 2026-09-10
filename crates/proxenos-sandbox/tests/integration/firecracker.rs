@@ -1304,6 +1304,97 @@ async fn create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_ca
 
 // gortyn/3.3 P3-30c — the guest run dir + the client files' delivery.
 
+/// The synthesized run-dir mount must never hide an accepted recipe mount or
+/// lose its mountpoint underneath a recipe tmpfs. Refusals precede the VMM and
+/// its row, including on a host whose separate Bind gate would reject Landlock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_refuses_mounts_overlapping_the_guest_run_dir() {
+    let fx = build_fixture_with_landlock(LandlockSupport::Unavailable).await;
+    for guest in [
+        "/run",
+        "/run/proxenos",
+        "/var/run/..",
+        "/var/run/proxenos/work",
+    ] {
+        for mount in [
+            Mount::Bind {
+                host: fx.state_dir.clone(),
+                guest: guest.into(),
+                readonly: false,
+            },
+            Mount::Bind {
+                host: fx.state_dir.clone(),
+                guest: guest.into(),
+                readonly: true,
+            },
+            Mount::Tmpfs {
+                guest: guest.into(),
+                size_bytes: 1 << 20,
+            },
+        ] {
+            let mut spec = native_vm_spec();
+            spec.mounts = vec![mount];
+            let result = fx
+                .backend
+                .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+                .await;
+            // A removed create gate must fail this assertion without leaving
+            // the fake VMM alive after the discrimination run.
+            if let Ok(sandbox) = &result {
+                fx.backend
+                    .destroy(
+                        fx.mint_pass().await,
+                        sandbox.id,
+                        "unexpected admission".into(),
+                    )
+                    .await
+                    .unwrap();
+            }
+            assert!(
+                matches!(result, Err(proxenos_sandbox::SandboxError::FeatureUnsupported(ref message))
+                    if message.contains("reserved guest run directory /run/proxenos")),
+                "{guest}: expected the reserved run-dir refusal"
+            );
+        }
+    }
+    assert!(
+        fx.store
+            .list_active_native_linux_vm()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !fx.state_dir.join("fc").exists(),
+        "refusal precedes VMM setup"
+    );
+
+    let mut neighboring = native_vm_spec();
+    neighboring.mounts = vec![Mount::Tmpfs {
+        guest: "/run/proxenos-data".into(),
+        size_bytes: 1 << 20,
+    }];
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            neighboring,
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("a neighboring path must remain admitted");
+    let capture = capture_of(&fx, sandbox.id);
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "done".into())
+        .await
+        .unwrap();
+    assert!(capture.contains("proxenos.tmpfs.0=/run/proxenos-data:"));
+    assert!(capture.contains("proxenos.tmpfs.1=/run/proxenos:"));
+}
+
 /// A `DnsAllowList` policy for `github.com` over ssh, which the fixture's
 /// operator known_hosts vouches for.
 fn github_policy() -> NetworkPolicy {
