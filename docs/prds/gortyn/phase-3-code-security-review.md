@@ -654,8 +654,9 @@ Firecracker mux test observing bind-before-start after `create()` returned,
 the control-host ordering test unable to see an early channel publication
 during file delivery, and the teardown snapshot omitting the new pending map.
 No Critical; no attribution or presence-check finding; the derivation
-byte-unchanged and not re-reported. Three questions were asked and answered
-in the session and recorded verbatim: Q1 how VM creates handle recipe
+byte-unchanged and not re-reported. Two clarification decisions and the
+implementation authorization were asked and answered in the session and
+recorded verbatim: Q1 how VM creates handle recipe
 mounts overlapping `/run/proxenos` — reject all overlaps (equal, ancestor,
 descendant; `bad_request` before a VM starts; POSIX components folded with
 the shipped `/var/run` alias; neighbours admitted); Q2 the vendored queue
@@ -727,11 +728,13 @@ three splices: the depth `1 << 20` (the refusal assertion), `mem::forget` on
 same, first). `scripts/check-third-party-drift.sh` passes on the regenerated
 patch. The confirmation pass also found an INSTRUMENT gap: `scripts/gate.sh
 avf` never signed the proxenos-sandbox integration binary with the
-virtualization entitlement, so its three live-VM tests
-(`vm_create_destroy_round_trip` and the two the round added) have
-PARITY-SKIPped in every AVF lane run since the lane existed, reading green
-over nothing — the reviewer signed the binary by hand (`sign-workspace-avf.py`
-in its run logs). The lane now builds, signs the binary
+virtualization entitlement, so its two live-VM tests
+(`vm_create_destroy_round_trip` and the round's
+`vm_wall_clock_exit_cancels_agent_listener`) PARITY-SKIPped in an ordinary
+lane invocation since the lane existed, reading green over nothing — the
+lane did not itself ensure the signing; the reviewer's own runs signed the
+binary by hand (`sign-workspace-avf.py` in its run logs) and were real. The
+lane now builds, signs the binary
 (`scripts/codesign-proxd-macos.sh`) and keeps passing tests' output so any
 `PARITY-SKIP` prints as a WARN on a green lane. Two doc corrections from the
 questions file landed: the daemon door's "wedges its OWN door and nothing
@@ -767,7 +770,77 @@ callback's ObjC glue is untestable without a VM; the bound's effect on a
 real burst — the guest's connect refused — rests on the framework honouring
 `shouldAcceptNewConnection: NO`). The sandbox live-VM arm's history of
 PARITY-SKIPs means the S8 `gate.sh avf` greens covered the daemon-side AVF
-tests only; the sandbox arm ran for real from this session on. The AVF
+tests only where nobody signed the binary by hand; the lane ensures it from
+this session on. The AVF
 supervisor's pending-files clear is observable in the snapshot but not
 seeded by a live fixture (the Firecracker supervisor fixture covers the
 shape). The vendored fix is not yet upstreamed.
+
+**The follow-up (the same day, read-only).** Seven correctness questions on
+the vendored fix and the instruments, then the record's accuracy. The
+reviewer answered BLOCK, from source (no live reproduction), with two
+defects, a pin gap, an instrument gap, five validator gaps and three record
+corrections; the maintainer fixed all of it in four commits, each pinned by
+a fresh red, and re-collected. (1) The depth: one backlog (32) for every
+per-VM port could refuse bursts the daemon would have admitted — egress's
+gate admits 256 tunnels at once (`MAX_INFLIGHT_EGRESS`, acquired without
+waiting), the inference channel queues 16, the control port takes one
+handshake; scheduling-dependent, not a prediction, but the earlier refusal
+was not intentional. `listen(port, backlog)` takes the depth from the
+consumer, and `NativeMacOsVmBackend::listener_backlog` passes each port's
+own admission depth (control `CONTROL_LISTENER_BACKLOG = 1`, egress 256,
+inference `INFERENCE_QUEUE_DEPTH = 16`, agent `AGENT_QUEUE_DEPTH = 32`; the
+daemon's two literals became those constants), so the transport never
+refuses what the consumer would admit and never holds more (`00357b6`). (2)
+The guest sees a refused connect (a virtio RST while connecting maps to
+`ECONNRESET` on Linux, if AVF implements NO that way — unobserved); every
+relay arm drops the client and exits on a dial error, no retry, no spin;
+"both workers reap" holds for the agent arm's `Shutdown::Both` only — the
+TCP arms keep write-side half-close by design. (3) The ownership chain
+held through the vendored crate and the three data-plane loops, but the
+CONTROL loop called `into_raw_fd()` and then awaited the `active_vms` read
+lock for the CID — the supervisor aborts the loop while holding that
+lock's write side, so a cancellation there dropped an `i32` and leaked the
+duplicated descriptor; the spawned handshaker captured a raw descriptor
+too (dropped unpolled = leaked). The loop now takes the CID as an argument
+(the awaited lookup was redundant: the row is removed and the loop aborted
+in one critical section) and spawns `control_handshake` with the accepted
+connection itself, no await between — pinned by
+`avf_control_handshake_future_owns_its_connection_until_polled` (a
+socketpair through the vendored `From<IncomingConnection>`; the unpolled
+future dropped → EOF), red with the raw-descriptor shape spliced back
+(`a222659`). (4) No lock-order cycle, but the full-backlog WARN ran under the
+global registry mutex with a synchronous log sink: `send_connection` is
+private and holds the lock for `try_send` only; `admit_connection` logs
+outside it, WARN once per listener then debug — pinned by
+`avf_listener_refusal_is_logged_once_and_outside_the_registry_lock` (a
+layer probes `listener_registry_is_locked()` from inside the event), red
+under the diagnostics moved back and under every refusal flagged first.
+(5) The pin's blind spot — `mem::forget(conn); NO` in the callback alone —
+closed by driving `admit_connection` (the callback's whole decision once
+it owns the dup()'d descriptor); the dup and two port reads above it remain
+live-VM-only. (6) 23 tests in the avf filter have non-PARITY skip paths
+(the lib's config smoke test on the entitlement; the eleven sandbox-live,
+nine recipe and the PTY tests on architecture/opt-in/create-failure; G1 on
+host tools) and the lane surfaced only PARITY-SKIP: it now signs the
+sandbox library's test binary as well and prints every `skipping` line as
+the WARN (`c8a6f62`; an ordinary invocation still leaves the PTY, internet
+and provider opt-ins skipped — listed, not run). (7) Five fields read but
+not compared — the denied attempt's host, the fresh refusal's connection
+id (deleted or empty), a status-prefixed `4030 Forbidden`, a run id with
+trailing garbage, kind counts as strings — and the unread `run.dirty`: all
+compared now in the shared validator, each with its mutation (M3.2 65 → 73,
+M3.3 130 → 143; both records re-derive byte-equal; `f7bb489`). The record:
+the integration binary has TWO live-VM tests and the round added ONE (the
+config smoke test is the library's, not a boot); the old lane did not
+itself sign the binary — the reviewer's own runs did, by hand, and were
+real; two clarification decisions plus the implementation authorization,
+not three questions — corrected above. M3.3 was RE-COLLECTED on both hosts
+at the final code commit `c8a6f62` (run `M3.3-2026-09-10-avf@c8a6f62+firecracker@c8a6f62`: thor nextest
+`3969102e-2af0-43e2-8fe7-386f933688e3`, 11.6 s, p50 903 µs / p95 976 µs; odin
+nextest `f7230630-d4b7-4c94-a772-ffe3513034cd`, 4.9 s, p50 988 µs / p95 1268 µs;
+MET on all eleven; evidence gate `20260910-074030Z-30918-000000`). Limits: the guest's view of
+a callback NO is source-derived on both sides (Apple's contract names no
+errno; unobserved live); the per-port depths are derived from the
+consumers' bounds, not measured against a burst; the `4030`-class checks
+are exact-token, not a grammar of the refusal line.
