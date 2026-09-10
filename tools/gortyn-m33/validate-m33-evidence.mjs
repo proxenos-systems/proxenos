@@ -134,7 +134,7 @@ function checkHolder(tier, g1, samplesKnob, fail) {
   if (stats) for (const k of ["p50_us", "p95_us", "max_us"]) {
     if (!Number.isFinite(obs[k]) || Math.abs(stats[k] - obs[k]) > 1e-6) fail(`${tier}: the holder's ${k} ${obs[k]} != nearest-rank over its samples ${stats[k]}`);
   }
-  if (samplesKnob !== undefined && samplesKnob !== obs.n) fail(`${tier}: sidecar samples knob ${samplesKnob} != the holder's observation count ${obs.n}`);
+  if (samplesKnob !== obs.n) fail(`${tier}: sidecar samples knob ${samplesKnob} != the holder's observation count ${obs.n}`);
   return { kind: holder.kind, guest_dir: holder.guest_dir, g3_observation: { n: obs.n, ...stats, percentile: "nearest-rank (recomputed)", note: "the in-guest relay + the vsock hop + the broker per SSHSIG; an observation, not a criterion" } };
 }
 
@@ -303,6 +303,9 @@ function selfTest() {
       base(); editG1("avf", (g) => { const obs = g.revocation.holder.g3_observation; obs[k] = String(obs[k]); }); expectFail(`holder ${k} is a numeric string`, `holder's ${k}`); mutations++;
     }
     base(); editG1("avf", (g) => { g.revocation.holder.g3_observation.n = 9; }); expectFail("the observation count disagrees with its samples", "samples, n = 9"); mutations++;
+    base(); w(file("avf", "run.json"), run("avf", { knobs: {} })); expectFail("sidecar samples knob missing", "samples knob undefined != the holder's observation count 10"); mutations++;
+    base(); { const r = run("firecracker"); delete r.knobs; w(file("firecracker", "run.json"), r); } expectFail("sidecar knobs missing", "samples knob undefined != the holder's observation count 10"); mutations++;
+    base(); w(file("avf", "run.json"), run("avf", { knobs: { PROXENOS_BASELINE_SAMPLES: "10" } })); expectFail("sidecar samples knob is a numeric string", "samples knob 10 != the holder's observation count 10"); mutations++;
     base(); w(file("avf", "run.json"), run("avf", { knobs: { PROXENOS_BASELINE_SAMPLES: 30 } })); expectFail("the sidecar's samples knob != the holder's count", "samples knob 30 != the holder's observation count 10"); mutations++;
     base(); editG1("avf", (g) => { g.revocation.holder.g3_observation.samples_us[0] = -1; }); expectFail("a non-positive observation sample", "not a positive number"); mutations++;
     // The nextest transcript, both self-skip shapes.
@@ -337,7 +340,7 @@ function selfTest() {
     base(); w(`t/${PINS_FILE}`, pins().replace("the 52007 push removed from", "the 52007 push kept in")); expectFail("a local splice observation contradicted", "c31d8b1 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace("Inside a BOOTED Firecracker VM on odin", "Inside a BOOTED Firecracker VM nowhere")); expectFail("an in-VM observation contradicted", "33b5b23 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace(`621a2e3${"0".repeat(33)}`, `621a2e3${"1".repeat(33)}`) + pins()); expectFail("a pin occurring twice", "must occur exactly once"); mutations++;
-    if (mutations !== 123) throw new Error(`self-test: ${mutations} mutations, expected 123`);
+    if (mutations !== 126) throw new Error(`self-test: ${mutations} mutations, expected 126`);
     console.log(`self-test: the clean two-tier fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
