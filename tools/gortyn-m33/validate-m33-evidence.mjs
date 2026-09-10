@@ -332,6 +332,9 @@ function selfTest() {
     base(); editRecord((r) => { r.verdict = "MET — G1 evaluated on the container tier"; }); expectFail("the verdict reworded", "verdict"); mutations++;
     base(); editRecord((r) => { r.derivation.tiers.avf.launch_kind = "native_linux"; }); expectFail("the derivation's launch kind edited", "derivation disagrees"); mutations++;
     // The pins: witnesses bound to their own commit body.
+    for (const token of ["00000000-0000-0000-0000-13b2f3c3", "13b2f3c3-invalid", "13b2f3c3-875d-48d3-a9f4-6bab488b8b1f-extra", "λ13b2f3c3-875d-48d3-a9f4-6bab488b8b1f"]) {
+      base(); w(`t/${PINS_FILE}`, pins().replace("13b2f3c3-875d-48d3-a9f4-6bab488b8b1f", token)); expectFail(`proof prefix inside ${token}`, "4533dfd lacks proof run 13b2f3c3"); mutations++;
+    }
     base(); w(`t/${PINS_FILE}`, pins().split("\n").filter((line) => SHA.test(line)).join("\n")); expectFail("all 3.3 proof bodies missing", "lacks proof run"); mutations++;
     for (const proof of ["13b2f3c3", "7786f4df", "3c75bda3", "298495f1", "06dbc44b", "ecc4c146", "d0b7b078", "209be50a", "c23fc812"]) {
       base(); w(`t/${PINS_FILE}`, pins().replaceAll(proof, "deleted")); expectFail(`3.3 proof ${proof} missing`, `lacks proof run ${proof}`); mutations++;
@@ -340,7 +343,7 @@ function selfTest() {
     base(); w(`t/${PINS_FILE}`, pins().replace("the 52007 push removed from", "the 52007 push kept in")); expectFail("a local splice observation contradicted", "c31d8b1 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace("Inside a BOOTED Firecracker VM on odin", "Inside a BOOTED Firecracker VM nowhere")); expectFail("an in-VM observation contradicted", "33b5b23 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace(`621a2e3${"0".repeat(33)}`, `621a2e3${"1".repeat(33)}`) + pins()); expectFail("a pin occurring twice", "must occur exactly once"); mutations++;
-    if (mutations !== 126) throw new Error(`self-test: ${mutations} mutations, expected 126`);
+    if (mutations !== 130) throw new Error(`self-test: ${mutations} mutations, expected 130`);
     console.log(`self-test: the clean two-tier fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }

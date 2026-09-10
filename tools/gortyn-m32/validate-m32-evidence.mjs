@@ -20,7 +20,7 @@
 // gortyn/3.3 (P3-32b), shared with the M3.3 validator; this file keeps
 // what is M3.2's alone — the container-tier prefix and test names, the G3
 // proposal, the S7 pin list, the record shape and the verdict prose. The
-// committed record and the 61-mutation self-test are that extraction's
+// committed record and the 65-mutation self-test are that extraction's
 // oracle: both pass unchanged.
 //
 // Inputs (results/transcripts/<prefix>-*, prefix `M3.2-<host>` from the
@@ -252,13 +252,16 @@ function selfTest() {
     }
     base(); editRecord((r) => { r.host = "Windows other-host, bogus time and toolchain"; }); expectFail("wrong host provenance", "host disagrees"); mutations++;
     base(); editRecord((r) => { r.pin += " The tree was dirty."; }); expectFail("pin prose contradicts the sidecar", "pin disagrees"); mutations++;
+    for (const token of ["00000000-0000-0000-0000-3c5058b5", "3c5058b5-invalid", "3c5058b5-0000-4000-8000-000000000000-extra", "3c5058b5\u0301"]) {
+      base(); w("t/M3.2-s7-pins.txt", pins().replace("3c5058b5", token)); expectFail(`proof prefix inside ${token}`, "48004a3 lacks proof run 3c5058b5"); mutations++;
+    }
     base(); w("t/M3.2-s7-pins.txt", pins().split("\n").filter((line) => SHA.test(line)).join("\n")); expectFail("all S7 proof bodies missing", "lacks proof run"); mutations++;
     for (const proof of ["3c5058b5", "eff62ee0", "38e8a9fd", "e377ed56", "91756fb8", "c8c377ff", "a46e7059", "152de386", "2c24d817", "5e445092", "2241857c", "81ce2241"]) {
       base(); w("t/M3.2-s7-pins.txt", pins().replace(proof, "deleted")); expectFail(`S7 proof ${proof} missing`, `lacks proof run ${proof}`); mutations++;
     }
     base(); w("t/M3.2-s7-pins.txt", pins().replace("3c5058b5", "deleted") + "\n3c5058b5\n"); expectFail("S7 proof moved into another commit", "48004a3 lacks proof run 3c5058b5"); mutations++;
     base(); w("t/M3.2-s7-pins.txt", pins().replace("`ssh -G example.com` exits 0.", "`ssh -G example.com` exits 1.")); expectFail("image observation contradicted", "lacks image observation"); mutations++;
-    if (mutations !== 61) throw new Error(`self-test: ${mutations} mutations, expected 61`);
+    if (mutations !== 65) throw new Error(`self-test: ${mutations} mutations, expected 65`);
     console.log(`self-test: the clean fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }

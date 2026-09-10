@@ -251,8 +251,17 @@ export function checkPins(pins, expected, fail, label) {
     const m = matches[0];
     const next = pinHeaders[pinHeaders.indexOf(m) + 1];
     const body = pins.slice(m.index + m[0].length, next?.index ?? pins.length);
+    // Older bodies record abbreviated IDs; newer bodies use full UUIDs.
+    // Match the whole identifier so a malformed or unrelated token cannot
+    // supply a witness merely by containing its eight-character prefix.
+    // Unicode letters, marks and numbers belong to the same identifier;
+    // Markdown punctuation still delimits a standalone witness.
+    const proofTokens = body.match(/[\p{L}\p{M}\p{N}_-]+/gu) ?? [];
     for (const proof of p.proofs ?? []) {
-      if (!new RegExp(`\\b${proof}\\b`).test(body)) fail(`${label} ${p.sha} lacks proof run ${proof} in its own body`);
+      if (!proofTokens.some((token) => token === proof
+        || (NEXTEST_RUN_ID.test(token) && token.startsWith(`${proof}-`)))) {
+        fail(`${label} ${p.sha} lacks proof run ${proof} in its own body`);
+      }
     }
     const normalizedBody = body.toLowerCase().replace(/\s+/g, " ");
     for (const observation of p.observations ?? []) {
