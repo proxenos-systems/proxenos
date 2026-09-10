@@ -29,6 +29,13 @@ description = "macOS syspolicyd pre-warm (clean no-op elsewhere); preparation on
 
 # --- test contracts ---------------------------------------------------------
 
+[suite.avf-gate-table]
+cmd = ["scripts/avf-gate-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "1m"
+description = "the AVF gate surfaces every successful skip/limitation diagnostic from mocked nextest output, without building or booting a VM"
+
 [suite.workspace-tests]
 cmd = ["cargo", "nextest", "run", "--workspace"]
 parser = "nextest"

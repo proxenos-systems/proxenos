@@ -107,9 +107,9 @@ if [ "$tier" = avf ]; then
     run "avf (sign $(basename "$sandbox_bin"))" scripts/codesign-proxd-macos.sh "$sandbox_bin"
   done
   # Passing tests keep their output so a self-skip is visible on a green lane:
-  # the sandbox arm's PARITY-SKIP, and every daemon-side `skipping <test>: …`
-  # (an opt-in not set — PTY, internet, a provider — or a launch that failed
-  # a live prerequisite). A green lane proves nothing about a listed test.
+  # the sandbox arm's PARITY-SKIP, daemon-side `skipping <test>: …`, G1's
+  # `skip: <test>: …`, and the direct oMLX arm's documented-limitation exit.
+  # These can all return success without completing the arm's assertions.
   avf_log="$(mktemp)"
   if cargo nextest run --workspace --success-output immediate -E "$avf_filter" >"$avf_log" 2>&1; then
     printf 'PASS  %s\n' "avf (nextest)"
@@ -118,9 +118,9 @@ if [ "$tier" = avf ]; then
     echo "----- avf (nextest) output -----"; cat "$avf_log"; echo "----- end avf (nextest) -----"
     failed=1
   fi
-  avf_skips="$(grep -E 'PARITY-SKIP|^[[:space:]]*skipping ' "$avf_log" | sed -E 's/^[[:space:]]+//' | sort -u || true)"
+  avf_skips="$(grep -E 'PARITY-SKIP|^[[:space:]]*(skipping |skip: |live_macos_recipe_launch_claude_code_against_omlx: REACHED the documented )' "$avf_log" | sed -E 's/^[[:space:]]+//' | sort -u || true)"
   if [ -n "$avf_skips" ]; then
-    echo "WARN  avf: $(printf '%s\n' "$avf_skips" | wc -l | tr -d ' ') test(s) in the filter did not run on this host (a green lane proves nothing about them):"
+    echo "WARN  avf: $(printf '%s\n' "$avf_skips" | wc -l | tr -d ' ') skip/limitation diagnostic(s) in the filter (the affected test arms did not complete):"
     printf '%s\n' "$avf_skips" | sed 's/^/      /'
   fi
   rm -f "$avf_log"
