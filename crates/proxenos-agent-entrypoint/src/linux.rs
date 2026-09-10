@@ -2544,20 +2544,19 @@ fn relay_one(
 
 /// The accepted side of a relay: what [`relay_pump`] needs from a client
 /// stream and nothing more — a second owning handle for the second copy
-/// direction, and a write-side half-close so the peer sees EOF. Two
-/// implementers: the TCP relays' `TcpStream` and the agent arm's
-/// `UnixStream` (gortyn/3.3), whose std types spell these identically but
-/// share no trait.
+/// direction, and the client's completion rule when the upstream stops.
+/// TCP may keep uploading after the upstream half-closes its reply; an
+/// agent server's EOF is terminal, so its client reader must also stop.
 trait RelayClient: Read + Write + Send + Sized + 'static {
     fn try_clone(&self) -> io::Result<Self>;
-    fn shutdown_write(&self) -> io::Result<()>;
+    fn finish_upstream(&self) -> io::Result<()>;
 }
 
 impl RelayClient for std::net::TcpStream {
     fn try_clone(&self) -> io::Result<Self> {
         std::net::TcpStream::try_clone(self)
     }
-    fn shutdown_write(&self) -> io::Result<()> {
+    fn finish_upstream(&self) -> io::Result<()> {
         self.shutdown(std::net::Shutdown::Write)
     }
 }
@@ -2566,15 +2565,21 @@ impl RelayClient for UnixStream {
     fn try_clone(&self) -> io::Result<Self> {
         UnixStream::try_clone(self)
     }
-    fn shutdown_write(&self) -> io::Result<()> {
-        self.shutdown(std::net::Shutdown::Write)
+    fn finish_upstream(&self) -> io::Result<()> {
+        // An agent client may keep its write half open after the daemon
+        // refuses it. Wake the cloned client reader as well as forwarding
+        // EOF, or both relay workers and their descriptors stay alive
+        // outside the daemon's connection budget until that client closes.
+        self.shutdown(std::net::Shutdown::Both)
     }
 }
 
 /// Bidirectionally splice an accepted `client` and a connected
-/// `upstream` until either side closes. Each direction owns an
-/// independent `try_clone`d fd so the two copy loops don't contend on a
-/// single handle. Factored out of [`relay_one`] so the byte-pump is
+/// `upstream`. Client EOF half-closes the upstream and drains its reply;
+/// upstream EOF applies the client's completion rule before joining the
+/// other worker. Each direction owns an independent `try_clone`d fd so
+/// the two copy loops don't contend on a single handle. Factored out of
+/// [`relay_one`] so the byte-pump is
 /// unit-testable without a real egress endpoint; `label` names the arm
 /// in the failure log.
 fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonStream) {
@@ -2605,7 +2610,7 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
     let mut src = up_to_client;
     let mut dst = client;
     let _ = io::copy(&mut src, &mut dst);
-    let _ = dst.shutdown_write();
+    let _ = dst.finish_upstream();
 
     let _ = pump.join();
 }
@@ -3031,10 +3036,110 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An agent server's EOF ends BOTH relay workers, even if the client
+    /// leaves its write half open after reading EOF. The old half-close
+    /// forwarded EOF but kept the client reader blocked and its parent
+    /// worker waiting in `join`, outside the daemon's connection budget.
+    #[test]
+    fn agent_relay_reaps_both_workers_on_upstream_eof_while_client_stays_open() {
+        use std::net::Shutdown;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let timeout = Duration::from_secs(5);
+        let (mut client, relay_client) = UnixStream::pair().unwrap();
+        client.set_read_timeout(Some(timeout)).unwrap();
+        let (upstream, mut daemon) = UnixStream::pair().unwrap();
+        daemon.write_all(b"agent reply before EOF").unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let relay = std::thread::spawn(move || {
+            relay_pump("agent", relay_client, DaemonStream::Unix(upstream));
+            // relay_pump joins its client-reader worker before returning.
+            let _ = done_tx.send(());
+        });
+        drop(daemon);
+
+        let mut reply = Vec::new();
+        let read_result = client.read_to_end(&mut reply);
+        // Keep this socket's write half OPEN until after recording whether
+        // the workers finished. Dropping it earlier hides the regression.
+        let completed_while_client_open = done_rx.recv_timeout(timeout).is_ok();
+
+        // Release the blocked reader on the regressed implementation before
+        // asserting anything. Cleanup has its own bound, so a failure cannot
+        // leave this test hung on the same join it is meant to discriminate.
+        let _ = client.shutdown(Shutdown::Both);
+        drop(client);
+        if !completed_while_client_open {
+            done_rx
+                .recv_timeout(timeout)
+                .expect("relay did not finish after test cleanup closed the client");
+        }
+        relay.join().unwrap();
+
+        read_result.expect("client must read the reply and EOF");
+        assert_eq!(reply, b"agent reply before EOF");
+        assert!(
+            completed_while_client_open,
+            "both agent relay workers must finish on upstream EOF while the client write half remains open"
+        );
+    }
+
+    /// TCP relays retain ordinary half-close semantics: an upstream may
+    /// finish its reply and still consume the rest of the client's upload.
+    /// Applying the agent's terminal close to every RelayClient loses this
+    /// upload; keep the Unix-agent fix separate from the two TCP arms.
+    #[test]
+    fn tcp_relay_keeps_uploading_after_upstream_write_half_close() {
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let timeout = Duration::from_secs(5);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.set_read_timeout(Some(timeout)).unwrap();
+        client.set_write_timeout(Some(timeout)).unwrap();
+        let (relay_client, _) = listener.accept().unwrap();
+        let (upstream, mut daemon) = UnixStream::pair().unwrap();
+        daemon.set_read_timeout(Some(timeout)).unwrap();
+        daemon.write_all(b"reply finished").unwrap();
+        daemon.shutdown(Shutdown::Write).unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let relay = std::thread::spawn(move || {
+            relay_pump("egress", relay_client, DaemonStream::Unix(upstream));
+            let _ = done_tx.send(());
+        });
+
+        let mut reply = Vec::new();
+        let read_result = client.read_to_end(&mut reply);
+        let upload_result = client.write_all(b"upload after reply EOF");
+        let _ = client.shutdown(Shutdown::Write);
+        let mut upload = Vec::new();
+        let upload_read_result = daemon.read_to_end(&mut upload);
+
+        // Close both endpoints before any assertions, including on a read
+        // timeout or a regressed TCP shutdown that rejects the upload.
+        let _ = client.shutdown(Shutdown::Both);
+        let _ = daemon.shutdown(Shutdown::Both);
+        drop(client);
+        drop(daemon);
+        done_rx
+            .recv_timeout(timeout)
+            .expect("TCP relay did not finish after test cleanup");
+        relay.join().unwrap();
+
+        read_result.expect("TCP client must read the reply and EOF");
+        assert_eq!(reply, b"reply finished");
+        upload_result.expect("TCP client must still be able to upload after reply EOF");
+        upload_read_result.expect("upstream must read the upload and EOF");
+        assert_eq!(upload, b"upload after reply EOF");
+    }
+
     /// Upstream EOF closes the client: when the daemon side hangs up (the
     /// door refused the connection, or the sandbox is being torn down) the
     /// client must read EOF rather than hang on a half-open socket — the
-    /// upstream→client copy ending half-closes the client's write side.
+    /// upstream→client copy ending closes both client directions.
     /// A refused dial is the same from the client's seat: EOF at once.
     #[test]
     fn agent_relay_closes_the_client_on_upstream_eof_or_refused_dial() {
