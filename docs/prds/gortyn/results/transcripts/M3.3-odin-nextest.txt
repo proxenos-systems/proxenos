@@ -23,27 +23,29 @@ warning: `p9` (lib) generated 1 warning
    Compiling proxenos-capabilities v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-capabilities)
    Compiling proxenos-pools v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-pools)
    Compiling proxenos-identity v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-identity)
-   Compiling proxenos-mesh v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-mesh)
    Compiling proxenos-routing v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-routing)
    Compiling proxenos-credentials v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-credentials)
+   Compiling proxenos-mesh v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-mesh)
    Compiling proxenos-backends v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-backends)
    Compiling proxenos-endpoint v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-endpoint)
    Compiling proxenos-recipes v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-recipes)
    Compiling proxenos-kernel v0.25.0 (/var/home/dustin/fleet/proxenos-gortyn-3.3/crates/proxenos-kernel)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.07s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.74s
 ────────────
- Nextest run ID b30e87e6-76be-47e7-a179-5c6104a30321 with nextest profile: default
+ Nextest run ID f7230630-d4b7-4c94-a772-ffe3513034cd with nextest profile: default
     Starting 1 test across 2 binaries (202 tests skipped)
        START [         ] (1/1) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
 
 running 1 test
-2026-09-10T06:06:12.956587Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
-2026-09-10T06:06:12.956626Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
-evidence: /tmp/tmp.fzKoqNF7yC/g1-firecracker.json
+2026-09-10T07:39:24.388573Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-10T07:39:24.388610Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-09-10T07:39:26.175383Z ERROR proxenos_audit: audit append FAILED; record lost error=storage error: attempted to acquire a connection on a closed pool kind=network.connection_closed
+2026-09-10T07:39:26.175432Z ERROR proxenos_sandbox::egress::proxy: network_connections finish FAILED; row left in-flight (audit chain unaffected) error=storage error: attempted to acquire a connection on a closed pool event_id="96b47c09-9acf-4c06-9314-91ecbaa890a0"
+evidence: /tmp/tmp.sReoKIWOHL/g1-firecracker.json
 test ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 4.91s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 4.87s
 
-        PASS [   4.911s] (1/1) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
+        PASS [   4.872s] (1/1) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
 ────────────
-     Summary [   4.912s] 1 test run: 1 passed, 202 skipped
+     Summary [   4.873s] 1 test run: 1 passed, 202 skipped
