@@ -132,7 +132,7 @@ function checkHolder(tier, g1, samplesKnob, fail) {
   if (!v.every((x) => Number.isFinite(x) && x > 0)) fail(`${tier}: a holder observation sample is not a positive number`);
   const stats = v.length ? { p50_us: nearestRank(v, 0.5), p95_us: nearestRank(v, 0.95), max_us: Math.max(...v) } : null;
   if (stats) for (const k of ["p50_us", "p95_us", "max_us"]) {
-    if (Math.abs(stats[k] - Number(obs[k])) > 1e-6) fail(`${tier}: the holder's ${k} ${obs[k]} != nearest-rank over its samples ${stats[k]}`);
+    if (!Number.isFinite(obs[k]) || Math.abs(stats[k] - obs[k]) > 1e-6) fail(`${tier}: the holder's ${k} ${obs[k]} != nearest-rank over its samples ${stats[k]}`);
   }
   if (samplesKnob !== undefined && samplesKnob !== obs.n) fail(`${tier}: sidecar samples knob ${samplesKnob} != the holder's observation count ${obs.n}`);
   return { kind: holder.kind, guest_dir: holder.guest_dir, g3_observation: { n: obs.n, ...stats, percentile: "nearest-rank (recomputed)", note: "the in-guest relay + the vsock hop + the broker per SSHSIG; an observation, not a criterion" } };
@@ -297,6 +297,11 @@ function selfTest() {
     base(); editG1("firecracker", (g) => { g.revocation.holder.kind = "host-side raw client"; }); expectFail("holder is not the in-guest instrument", "holder kind"); mutations++;
     base(); editG1("avf", (g) => { g.revocation.holder.guest_dir = "/tmp/holder"; }); expectFail("holder rendezvous elsewhere", "holder guest_dir"); mutations++;
     base(); editG1("firecracker", (g) => { g.revocation.holder.g3_observation.samples_us[9] = 5000; }); expectFail("the observation's p95 sample edited (index 9: nearest-rank p95 at N = 10 is the largest)", "p95_us"); mutations++;
+    for (const k of ["p50_us", "p95_us", "max_us"]) {
+      base(); editG1("avf", (g) => { delete g.revocation.holder.g3_observation[k]; }); expectFail(`holder ${k} missing`, `holder's ${k}`); mutations++;
+      base(); editG1("avf", (g) => { g.revocation.holder.g3_observation[k] = "not a number"; }); expectFail(`holder ${k} nonnumeric`, `holder's ${k}`); mutations++;
+      base(); editG1("avf", (g) => { const obs = g.revocation.holder.g3_observation; obs[k] = String(obs[k]); }); expectFail(`holder ${k} is a numeric string`, `holder's ${k}`); mutations++;
+    }
     base(); editG1("avf", (g) => { g.revocation.holder.g3_observation.n = 9; }); expectFail("the observation count disagrees with its samples", "samples, n = 9"); mutations++;
     base(); w(file("avf", "run.json"), run("avf", { knobs: { PROXENOS_BASELINE_SAMPLES: 30 } })); expectFail("the sidecar's samples knob != the holder's count", "samples knob 30 != the holder's observation count 10"); mutations++;
     base(); editG1("avf", (g) => { g.revocation.holder.g3_observation.samples_us[0] = -1; }); expectFail("a non-positive observation sample", "not a positive number"); mutations++;
@@ -332,7 +337,7 @@ function selfTest() {
     base(); w(`t/${PINS_FILE}`, pins().replace("the 52007 push removed from", "the 52007 push kept in")); expectFail("a local splice observation contradicted", "c31d8b1 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace("Inside a BOOTED Firecracker VM on odin", "Inside a BOOTED Firecracker VM nowhere")); expectFail("an in-VM observation contradicted", "33b5b23 lacks image observation"); mutations++;
     base(); w(`t/${PINS_FILE}`, pins().replace(`621a2e3${"0".repeat(33)}`, `621a2e3${"1".repeat(33)}`) + pins()); expectFail("a pin occurring twice", "must occur exactly once"); mutations++;
-    if (mutations !== 114) throw new Error(`self-test: ${mutations} mutations, expected 114`);
+    if (mutations !== 123) throw new Error(`self-test: ${mutations} mutations, expected 123`);
     console.log(`self-test: the clean two-tier fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
