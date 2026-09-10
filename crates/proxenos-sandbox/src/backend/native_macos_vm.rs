@@ -581,6 +581,31 @@ impl NativeMacOsVmBackend {
         (count, count as u32 * 1000)
     }
 
+    /// Adopt the caller-owned ends of a successfully created console exactly
+    /// once. arcbox-vz keeps raw numbers for these endpoints and never closes
+    /// them. They are distinct from the opposite, guest-facing endpoints
+    /// attached through NSFileHandles.
+    /// Console input is unused, so close its host writer immediately. The
+    /// output reader stays owned across config failures, create cancellation,
+    /// and a failed drainer-thread spawn.
+    fn own_console_endpoints(
+        serial: arcbox_vz::SerialPortConfiguration,
+    ) -> (arcbox_vz::SerialPortConfiguration, Option<std::fs::File>) {
+        use std::os::fd::{FromRawFd, OwnedFd};
+
+        // SAFETY: virtio_console returned these two distinct host endpoints
+        // for its caller to own. The serial configuration never closes them;
+        // this consuming helper adopts each once before any fallible work.
+        let output = serial
+            .read_fd()
+            .map(|fd| unsafe { std::fs::File::from_raw_fd(fd) });
+        let input = serial
+            .write_fd()
+            .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
+        drop(input);
+        (serial, output)
+    }
+
     /// Build a VM configuration from the spec + image paths + the
     /// per-create kernel-cmdline carry. Validates the config
     /// before returning. Used by `create()`; isolated so the unit
@@ -600,7 +625,7 @@ impl NativeMacOsVmBackend {
         (
             arcbox_vz::VirtualMachineConfiguration,
             u32,
-            Option<std::os::fd::RawFd>,
+            Option<std::fs::File>,
         ),
         SandboxError,
     > {
@@ -648,14 +673,13 @@ impl NativeMacOsVmBackend {
 
         // VirtIO console (hvc0 in the guest) — captures kernel boot
         // messages + entrypoint stderr/stdout for observability.
-        // The read end of the host-side pipe is returned to
-        // `create()`, which spawns a drainer thread that emits
-        // `tracing::info!` per line tagged with sandbox_id. The
-        // write fd lives inside arcbox-vz's NSFileHandle and stays
-        // open until the VM tears down.
+        // Adopt both host endpoints before share setup or validation can
+        // fail. The output File reaches create's drainer with ownership; the
+        // unused host input writer closes now. The console attachment uses
+        // the separate, opposite endpoints.
         let serial = SerialPortConfiguration::virtio_console()
             .map_err(|e| SandboxError::Backend(format!("avf serial port: {e}")))?;
-        let console_read_fd = serial.read_fd();
+        let (serial, console_output) = Self::own_console_endpoints(serial);
         config.add_serial_port(serial);
 
         // Per-bind virtio-fs shares: each `VirtioShare` exposes a host
@@ -687,7 +711,7 @@ impl NativeMacOsVmBackend {
             .validate()
             .map_err(|e| SandboxError::Backend(format!("avf config validate: {e}")))?;
 
-        Ok((config, effective_cpu_millicores, console_read_fd))
+        Ok((config, effective_cpu_millicores, console_output))
     }
 
     /// Run the actual AVF start callback to completion. The caller-facing
@@ -1081,7 +1105,7 @@ impl NativeMacOsVmBackend {
         // R24: bound the assembled command line before the VM exists.
         super::check_kernel_cmdline_budget(&cmdline)?;
 
-        let (config, effective_cpu_millicores, console_read_fd) = match Self::build_vm_config(
+        let (config, effective_cpu_millicores, console_output) = match Self::build_vm_config(
             &spec,
             guest_kernel,
             guest_initrd,
@@ -1174,20 +1198,16 @@ impl NativeMacOsVmBackend {
         // the virtio_console fd, emit each as `tracing::info!`
         // tagged with sandbox_id. Lets `cargo test` (with
         // `RUST_LOG=info`) and production daemons surface guest
-        // kernel + entrypoint output. Thread terminates on EOF
-        // (VM destroy closes the pipe).
-        if let Some(fd) = console_read_fd {
+        // kernel + entrypoint output. The thread drains until the
+        // console output pipe reaches EOF.
+        if let Some(file) = console_output {
             let sid = sandbox_id;
             std::thread::Builder::new()
                 .name(format!("proxenos-vm-console-{cid}"))
                 .spawn(move || {
                     use std::io::BufRead;
-                    use std::os::fd::FromRawFd;
-                    // SAFETY: fd produced by
-                    // SerialPortConfiguration::virtio_console(); not
-                    // held elsewhere; ownership transferred to File
-                    // which closes on drop.
-                    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+                    // The closure owns the File before spawn: a spawn error
+                    // drops it even though this body never runs.
                     let reader = std::io::BufReader::new(file);
                     for line in reader.lines() {
                         match line {
@@ -2057,9 +2077,25 @@ mod tests {
             cmdline,
             &[],
         ) {
-            Ok((_config, effective, _console_fd)) => {
+            Ok((config, effective, console_output)) => {
+                use std::os::fd::AsRawFd;
+
                 // 1500 millicores → 2 whole cores → 2000 effective.
                 assert_eq!(effective, 2000);
+                let console_output = console_output.expect("virtio console has an output pipe");
+                let fd = console_output.as_raw_fd();
+                assert_fd_open(fd);
+                // create retains this owner while it awaits registration and
+                // start. Dropping such an unpolled future must close it too.
+                let cancelled_create = async move {
+                    std::future::pending::<()>().await;
+                    drop((config, console_output));
+                };
+                drop(cancelled_create);
+                assert_fd_closed(
+                    fd,
+                    "config output must remain owned before create is polled",
+                );
             }
             Err(SandboxError::Backend(msg))
                 if msg.contains("com.apple.security.virtualization") =>
@@ -2073,6 +2109,45 @@ mod tests {
             }
             Err(other) => panic!("build_vm_config failed with unexpected error: {other}"),
         }
+    }
+
+    fn assert_fd_open(fd: std::os::fd::RawFd) {
+        // SAFETY: F_GETFD only observes the descriptor; it neither closes it
+        // nor borrows memory through an argument.
+        assert_ne!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1);
+    }
+
+    fn assert_fd_closed(fd: std::os::fd::RawFd, why: &str) {
+        // SAFETY: as above; a closed descriptor must report EBADF.
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1, "{why}");
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EBADF)
+        );
+    }
+
+    /// The actual serial constructor yields two caller-owned endpoints.
+    /// Pin their production adoption before any later configuration error,
+    /// including the input endpoint no drainer ever uses.
+    #[test]
+    fn console_endpoints_close_before_failed_setup_returns() {
+        let serial = arcbox_vz::SerialPortConfiguration::virtio_console().unwrap();
+        let output_fd = serial.read_fd().unwrap();
+        let input_fd = serial.write_fd().unwrap();
+        assert_fd_open(output_fd);
+        assert_fd_open(input_fd);
+        let (serial, output) = NativeMacOsVmBackend::own_console_endpoints(serial);
+        assert_fd_closed(
+            input_fd,
+            "unused console input writer must close immediately",
+        );
+        assert_fd_open(output_fd);
+        // A later share/config error drops these locals without a drainer.
+        drop((serial, output));
+        assert_fd_closed(
+            output_fd,
+            "failed setup must close the console output reader",
+        );
     }
 
     /// The cheap, always-run half of the AVF config build: the pure millicore ->
