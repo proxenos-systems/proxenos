@@ -232,13 +232,15 @@ want `git push` today).
    client plumbing as it injects `HTTPS_PROXY` — a system ssh_config stanza
    (`ProxyCommand` → the in-guest relay via `proxenos-agent-entrypoint
    --egress-connect`, `StrictHostKeyChecking yes`, `IdentityAgent` = the
-   brokered socket iff present) and a read-only `known_hosts` DERIVED from
-   the operator's own `~/.ssh/known_hosts` + `/etc/ssh/ssh_known_hosts`,
+   brokered socket iff present) and a `known_hosts` DERIVED from the
+   operator's own `~/.ssh/known_hosts` + `/etc/ssh/ssh_known_hosts`,
    filtered to the declared `(host, port)`s (hashed lines matched by HMAC
    over declared exact names; globs derive nothing and say so). The
    symmetry is the design: the agent socket supplies the operator's keys ∩
-   the grants; the known_hosts mount supplies the operator's host trust ∩
-   the network policy. An empty derivation is a state — the client fails
+   the grants; the known_hosts file supplies the operator's host trust ∩
+   the network policy. The container's control-directory bind is read-only;
+   on the VM tiers the 0644 files live on guest tmpfs and guest root can
+   replace them. An empty derivation is a state — the client fails
    closed on the host and the operator's action is on the host, never
    `StrictHostKeyChecking no`, never sandbox-side TOFU. The stanza is
    overridable by a user config inside the sandbox and bounds nothing: the
@@ -770,12 +772,21 @@ mirrors `proxenos_sandbox::agent::AGENT_PORT`; no port on the wire, no new
 token grammar). **P3-29a the guest shim:** a third relay arm in
 `proxenos-agent-entrypoint`'s daemon loop, VM transports only, gated by
 `PROXENOS_AGENT_LISTEN`; bind under a sibling temp name, chmod 0600, rename
-(a refinement over the plan's bind-then-chmod window); no guest-side
-connection cap; `AgentUpstreamDial` the one test seam (the vsock dial has
-no loopback stand-in). **P3-29b + P3-30c the plumbing frame:**
+(the canonical name is published at 0600; the temporary name can be visible
+with its umask-derived mode before chmod, inside the one root trust domain).
+There is no guest-side connection cap: the daemon broker's 32 driven + 32
+queued connections bound admission to the broker, not the guest threads and
+vsock dials created before admission or the host transport's callback queue.
+When the daemon-to-client copy ends at EOF or an I/O error, the agent relay
+shuts down both directions of the client socket, so an idle client cannot
+retain a worker waiting for client input; the TCP relay arms retain
+write-side half-close. `AgentUpstreamDial` is the one test seam (the vsock
+dial has no loopback stand-in). **P3-29b + P3-30c the plumbing frame:**
 `SshClientFiles` at `SandboxControlFrame.body` tag 17 — `known_hosts`
-BEFORE `ssh_config`, temp+rename at 0644, stop at the first failure —
-sent at handshake step 5b after `CredentialEnv`, before `exec_in`; bounded
+BEFORE `ssh_config`, temp+rename at 0644, stop at the first failure. This
+prevents a stanza without its trust store on the initial install; the two
+renames are not a transaction across repeated frames. The frame is sent once
+at handshake step 5b after `CredentialEnv`, before `exec_in`, and bounded
 by the 16 MiB frame cap, an over-cap derivation refusing `unavailable` at
 create (chosen over `bad_request`: the spec is well-formed; the store and
 the declared destinations are the resource that does not fit). The plan's
@@ -783,8 +794,14 @@ the declared destinations are the resource that does not fit). The plan's
 measured (the table on `GUEST_RUN_DIR_TMPFS_BYTES`), a one-port rsa-4096
 wildcard store crosses the frame cap (37.57 MiB) before the budget clears
 at 52,675 lines, and the two-port shape lands within 100 KiB of it; the
-per-sandbox `/run/proxenos` tmpfs (every VM sandbox, brokered or not) is
-sized `MAX_FRAME_BYTES + 2 pages` so the cap is the ONE limit. **P3-30a/b
+per-sandbox `/run/proxenos` tmpfs (every AVF or Firecracker sandbox, brokered
+or not) is sized `MAX_FRAME_BYTES + 2 pages` so the cap is the ONE limit. AVF and
+Firecracker reserve that declared guest path: both `Bind` modes and `Tmpfs`
+destinations equal to it, above it, or below it are refused `bad_request`
+before starting a VM (`FeatureUnsupported`). The component comparison folds
+`.`/`..` and the shipped `/var/run` → `/run` alias as it walks, including
+`/var/run/..` → `/`; `/run/proxenos-data` is outside this reservation. It does
+not resolve arbitrary guest symlinks or use host filesystem canonicalization. **P3-30a/b
 the host listeners:** AVF's `plan_create → CreatePlan` seam (everything
 `create()` decides before the first AVF call; the listener set `{52000} ∪
 {52001 iff egress wired AND DnsAllowList} ∪ {52002 iff inference wired AND
@@ -797,13 +814,24 @@ gate hoisted from the container backend to both (a sink with an upstream, a
 resolved presence capability, else `unavailable` before any VMM call); no
 `DaemonSocket` precondition on the VM tiers (the socket lives on the
 backend's own tmpfs); `/run/proxenos` in the Firecracker guest's landlock RW
-set unconditionally. **P3-30d/e:** one `agent_sink` per Unix host handed to
-all three backends; the registry's pre-gate narrowed to the Windows-only
+set unconditionally. The independent review found a remaining host admission
+blocker outside the broker's 32+32 bound: the vendored AVF listener queues
+callback connections without a bound and holds their duplicated descriptors
+as raw integers, so dropping queued entries does not close them. A guest burst
+can therefore allocate host descriptors before broker admission, and queued
+descriptors can leak during listener teardown. The vendor implementation is
+unchanged in this review at the operator's direction; bounded callback
+admission and ownership of queued descriptors remain a maintainer merge
+blocker, not a ratified resource-isolation guarantee. The runtime and rig
+corrections in this review require maintainer recollection of both VM
+evidence legs at the final tree before merge; the current record remains
+historical. **P3-30d/e:** one `agent_sink` per Unix host handed to all three
+backends; the registry's pre-gate narrowed to the Windows-only
 door with the codec's verbatim text (`WINDOWS_AGENT_SOCKET_REFUSAL`); the
 refusal/admission table is four pins — two refusals (the registry door on
 the Windows lane, the codec translator everywhere), two admissions (the AVF
 gate table, the Firecracker mux test) — claimed with the Windows CI lane.
-**P3-31 the images:** both VM Containerfiles gain `openssh-client`, the
+**P3-31 the images:** the AVF and Firecracker Containerfiles gain `openssh-client`, the
 `ssh_config.d` Include, the `/usr/local/bin/proxenos-agent-entrypoint`
 symlink (the stanza bytes identical on every tier) and `RUN ssh -V`; the
 AVF `/run/proxenos` mountpoint lives in the `/sbin/proxenos-init`
@@ -849,11 +877,16 @@ un-draft, merge; no version bump (3.4 closes at `0.26.0`).
   `/run/proxenos/agent.sock`, an in-guest relay to the daemon's broker that
   adds no authority and whose absence fails closed; the guest asserts no
   identity — the per-VM listener is the attribution.
-- Every VM sandbox, brokered or not, carries a small `/run/proxenos` tmpfs
-  holding that socket and the two SSH client files, which reach the guest by
+- Every AVF or Firecracker sandbox, brokered or not, carries a small
+  `/run/proxenos` tmpfs holding that socket and the two SSH client files, which reach the guest by
   one control frame (`SshClientFiles`, tag 17; `known_hosts` first); the
-  Firecracker guest's landlock RW set includes it. Both VM guest images carry
-  `openssh-client` and the same `ssh_config.d` Include as the base image.
+  Firecracker guest's landlock RW set includes it. AVF and Firecracker now
+  refuse recipe `Bind` and `Tmpfs` destinations overlapping this reserved
+  directory (`bad_request`), including normalized `/var/run` aliases; move
+  those mounts to a non-overlapping destination.
+  The AVF and Firecracker images carry `openssh-client` and the same `ssh_config.d`
+  Include as the base image. The VM's 0644 client files are writable by guest
+  root; the container's existing control-directory bind remains read-only.
 
 - A broken exchange on an established upstream agent connection closes the
   sandbox client after recording the refusal and sending FAILURE. The

@@ -761,9 +761,11 @@ See also `docs/architecture/sandboxing.md`,
   step 5b — after `credential_env`, before the channel is exposed to `exec_in`
   — and bounded by the 16 MiB frame cap: an over-cap derivation refuses at
   create, typed, never chunked; the guest writes `known_hosts` FIRST, each file
-  temp+rename at 0644, and STOPS at the first failure, so a partial delivery
-  can never yield a stanza without its trust store; empty bytes are still a
-  delivery. Pinned on the wire by `ssh_client_files_frame_round_trips_and_pins_tag_17`,
+  temp+rename at 0644, and STOPS at the first failure, so the initial install
+  cannot publish a stanza without its trust store; empty bytes are still a
+  delivery. The two renames are not a transaction across repeated frames;
+  the daemon sends this frame only once. Pinned on the wire by
+  `ssh_client_files_frame_round_trips_and_pins_tag_17`,
   the order by `ssh_client_files_known_hosts_lands_before_the_stanza_and_a_failure_stops_there`,
   the handshake position by `ready_frame_precedes_client_files_and_client_files_precede_exec`).
   New variants extend the oneof with new tag numbers from 18+; never renumber.
@@ -1120,11 +1122,13 @@ See also `docs/architecture/sandboxing.md`,
   relay through `proxenos-agent-entrypoint --egress-connect`, `StrictHostKeyChecking
   yes`, `IdentityAgent` = the brokered socket iff present) and a per-sandbox
   `known_hosts` DERIVED from the operator's own trust store filtered to the declared
-  `(host, port)`s — written for every `DnsAllowList` sandbox, read-only from the guest,
-  overridable by a user config, and load-bearing for NOTHING: the proxy and the signing
-  broker's destination check are the controls; never `StrictHostKeyChecking no`, never a
-  sandbox-side TOFU. A refused target has no admitting protocol: its rows carry the
-  scheme-default macro's label (`:22` → `ssh`, `:443` → `https`, else `tcp`). The
+  `(host, port)`s — written for every `DnsAllowList` sandbox. The container's
+  control-directory bind is read-only; the VM files are 0644 on the guest's own tmpfs
+  and guest root can replace them. These client defaults bound no authority: the proxy
+  and the signing broker's destination check are the controls; never
+  `StrictHostKeyChecking no`, never a sandbox-side TOFU. A refused target has no
+  admitting protocol: its rows carry the scheme-default macro's label (`:22` →
+  `ssh`, `:443` → `https`, else `tcp`). The
   admission rule is pinned by `admitting_protocol_table` and, at the proxy, by
   `ssh_destination_is_admitted_and_audited_as_ssh`.
 - **Every egress connection is bounded in time before its decision and in count for
@@ -1239,29 +1243,44 @@ See also `docs/architecture/sandboxing.md`,
   (honoured on the VM transports ONLY — the container tier's `SSH_AUTH_SOCK` names
   the bind-mounted daemon listener and a recipe's literal env cannot start the arm
   there; `agent_listen_path_is_honoured_on_vm_transports_only`) binds a 0600 unix
-  socket (bind under a sibling temp name, chmod, rename — never observable wider)
-  and splices each client to vsock/mux 52007 with no agent-protocol parsing in the
-  guest and no guest-side connection cap (the daemon's per-sandbox budget governs;
-  excess reads EOF); its ABSENCE fails closed — no socket ⇒ no `IdentityAgent`
-  target ⇒ no key. Both env vars (`PROXENOS_AGENT_LISTEN`, `SSH_AUTH_SOCK`) are
-  injected iff the spec carries a RESOLVED `AgentSocket` directive, retain-then-push
+  socket at the canonical path (bind under a sibling temp name, chmod, rename;
+  the temporary name can be visible with a wider umask-derived mode before chmod,
+  within the guest's one root trust domain). It splices each client to vsock/mux
+  52007 with no agent-protocol parsing. The daemon broker drives at most 32
+  connections and queues 32 more per sandbox; a refused push drops the stream.
+  This bounds broker admission, not the guest threads and vsock dials created
+  before it, or a transport callback's queue. The guest has no connection cap.
+  When the daemon-to-client copy ends at EOF or an I/O error, the agent relay
+  closes BOTH directions of the guest socket, so an idle client cannot retain
+  a worker waiting for client input. Egress and inference retain their
+  TCP write-side half-close. The agent relay's ABSENCE fails closed — no socket
+  ⇒ no `IdentityAgent` target ⇒ no key. Both env vars (`PROXENOS_AGENT_LISTEN`,
+  `SSH_AUTH_SOCK`) are injected iff the spec carries a RESOLVED `AgentSocket`
+  directive, retain-then-push
   so each appears exactly once (`avf_agent_env_table`, `create_binds_the_agent_mux_iff_the_directive`);
   the create-time gate is the container tier's, hoisted — a sink without an
   upstream (`ssh_agent_socket` unset) or an unresolved presence capability refuses
   `unavailable`, typed, before any VMM or hypervisor call, on every tier
   (`avf_agent_gate_table`, `create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_capability`);
   no `DaemonSocket` precondition on the VM tiers (the socket lives on the backend's
-  own tmpfs, not a control-directory bind). Every VM sandbox, brokered or not, gets
-  `/run/proxenos` as a backend-synthesized tmpfs token (`proxenos.tmpfs.<i>=/run/proxenos:<bytes>`,
+  own tmpfs, not a control-directory bind). Every AVF or Firecracker sandbox,
+  brokered or not, gets `/run/proxenos` as a backend-synthesized tmpfs token (`proxenos.tmpfs.<i>=/run/proxenos:<bytes>`,
   platform plumbing, never recipe content, never in `mount_records`; the size on
   `GUEST_RUN_DIR_TMPFS_BYTES` is decided so the control channel's frame cap is the
   ONE limit an operator meets — the measured table is on the const); the mountpoint
   is the image's: on AVF the `/sbin/proxenos-init` trampoline's `mkdir` (Debian's
   initramfs moves its own tmpfs onto `/run`, so a baked directory is shadowed), on
   Firecracker the rootdisk's baked directory, in the guest's landlock RW set
-  UNCONDITIONALLY (`landlock_env_tokens_table`). The SSH client files reach a VM
-  guest by the `SshClientFiles` frame (tag 17, the oneof-tag bullet above), the
-  SAME `plan_plumbing` derivation the container tier writes — shared code, never
+  UNCONDITIONALLY (`landlock_env_tokens_table`). AVF and Firecracker refuse
+  `Bind` (read-only or writable) and `Tmpfs` destinations that equal, contain,
+  or lie below `/run/proxenos`, before starting the VM, as `bad_request` through
+  the existing `FeatureUnsupported` error. The check compares POSIX path
+  components after folding `.`/`..` and the shipped `/var/run` → `/run` alias
+  as each component is visited, so `/var/run/..` denotes `/`. `/run/proxenos-data`
+  is outside this reservation. This is a declared-path policy; it does not
+  resolve arbitrary guest symlinks or consult the host filesystem. The SSH client
+  files reach a VM guest by the `SshClientFiles` frame (tag 17, the oneof-tag
+  bullet above), the SAME `plan_plumbing` derivation the container tier writes — shared code, never
   forked (`avf_run_dir_and_client_files_table`, `create_delivers_the_client_files_after_ready_iff_dns_allow_list`).
   HCS refuses the directive typed at two doors with one text
   (`WINDOWS_AGENT_SOCKET_REFUSAL`: the registry's Windows-only platform door,

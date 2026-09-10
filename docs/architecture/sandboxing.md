@@ -55,7 +55,7 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   the directive is resolved and the agent sink available: the guest's
   `/run/proxenos/agent.sock` is the entrypoint's relay arm over it, on the
   per-sandbox `/run/proxenos` tmpfs the backend synthesizes
-  (`proxenos.tmpfs.<i>=/run/proxenos:<bytes>`) for every VM sandbox — the
+  (`proxenos.tmpfs.<i>=/run/proxenos:<bytes>`) for every AVF sandbox — the
   mountpoint is the `/sbin/proxenos-init` trampoline's `mkdir` (the initramfs
   tmpfs shadows a baked directory). Mount destinations must be
   pre-provisioned mount points in the guest image (`/workspace`, `/scratch`): the
@@ -86,6 +86,15 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   typed** at two doors with one text (`WINDOWS_AGENT_SOCKET_REFUSAL`: the
   registry's Windows-only platform door and the codec translator) — PRD
   decision 8.
+
+AVF and Firecracker reserve the declared `/run/proxenos` guest path for this
+platform tmpfs. Before starting a VM, either backend refuses `Bind` (read-only
+or writable) and `Tmpfs` destinations equal to, above, or below that path as
+`bad_request` through the existing `FeatureUnsupported` error. Comparison is
+component-wise after folding `.`/`..` and the shipped `/var/run` → `/run` alias
+while walking the path: `/var/run/..` is `/`, so it is also refused. A neighbor
+such as `/run/proxenos-data` is outside this reservation. The declared-path
+check does not resolve arbitrary symlinks in guest shares or consult the host filesystem.
 
 On the read-only-root VM tiers (FC + HCS) the recipe ROLE mounts split per
 `launch_realization` (byzantion/9.5/9.10): harness → writable guest tmpfs
@@ -241,10 +250,14 @@ identities and signatures only. Per PRD decisions 2–6
   and both sizes; the tmpfs is sized so the cap is the one limit); the
   entrypoint writes `known_hosts` FIRST, then `ssh_config`, each
   temp+rename at 0644 on the `/run/proxenos` tmpfs, stopping at the first
-  failure so a stanza never appears without its trust store — a write
-  failure leaves `ssh` with no ProxyCommand and no ambient network,
-  fail-closed. Every VM image carries the same `ssh_config.d` Include and
-  a `/usr/local/bin/proxenos-agent-entrypoint` symlink to its `/sbin`
+  failure so the initial install cannot publish a stanza without its trust
+  store. The daemon sends the frame once; repeated frames would not make the
+  two renames a transaction. An initial write failure leaves `ssh` with no
+  ProxyCommand and no ambient network, fail-closed. Unlike the container's
+  read-only control-directory bind, the VM tmpfs is writable by guest root,
+  which can modify or replace both files. The AVF and Firecracker images carry
+  the same `ssh_config.d` Include and a `/usr/local/bin/proxenos-agent-entrypoint` symlink
+  to its `/sbin`
   install, so the stanza bytes are identical on every tier.
   Pinned by `derive_known_hosts_table` and the revocation, lookup-token,
   terminal-dot and matching-budget regressions (real `ssh-keygen -H`
@@ -265,8 +278,18 @@ number so the guest ABI stays constants-only — each the one production
 guest half is the entrypoint's relay arm (`PROXENOS_AGENT_LISTEN`, VM
 transports only), which adds no authority and whose absence fails closed;
 the create-time gate (a sink with an upstream, a resolved presence
-capability, else `unavailable`) is the container tier's, hoisted. G1 holds
-inside a booted VM on both tiers, the per-request revocation on a
+capability, else `unavailable`) is the container tier's, hoisted. The broker
+runs at most 32 connections and queues 32 more per sandbox; it drops refused
+pushes. That limit does not bound guest relay threads or vsock dials before
+admission, and the guest has no connection cap. In particular, the current
+vendored AVF callback queue is unbounded and does not close the raw duplicated
+descriptors in entries dropped at teardown; this remains a maintainer merge
+blocker, as recorded in the PRD's 3.3 build notes. When the daemon-to-client
+copy ends at EOF or an I/O error, the agent relay shuts down both directions
+of the guest socket, so an idle client cannot retain a worker waiting for
+client input. The TCP egress and inference relays retain write-side
+half-close. G1 holds inside a booted VM on both tiers, the per-request
+revocation on a
 connection held from INSIDE the guest included (`results/M3.3.jsonl`).
 Windows (HCS) refuses the directive typed at two doors — the guest half
 would be free, the host half needs an HvSocket service GUID + SDDL in the
