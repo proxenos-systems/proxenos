@@ -165,12 +165,12 @@ pub(super) struct ActiveVm {
     /// Coordinates wall-clock supervisor vs. destroy() cleanup
     /// path — same shape as `NativeLinuxBackend::ActiveSandbox`.
     gate: Arc<ExitGate>,
-    /// Supervisor task join handle. `destroy()` drops it after
+    /// Supervisor task join handle. `destroy()` aborts it after
     /// the cleanup_in_progress mutex is taken so the supervisor
     /// gets cancelled.
     supervisor: tokio::task::JoinHandle<()>,
     /// Per-VM `VZVirtioSocketListener` accept loop join handle.
-    /// Dropping cancels the loop; the underlying listener +
+    /// Explicitly aborting cancels the loop; the underlying listener +
     /// delegate are released by arcbox-vz's `Drop` impls.
     listener_task: tokio::task::JoinHandle<()>,
     /// Per-VM egress (vsock port 52001) accept loop join handle
@@ -191,6 +191,22 @@ pub(super) struct ActiveVm {
     /// the handle, which cancels every accepted agent connection on the
     /// daemon side too. `destroy()` aborts it.
     agent_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl ActiveVm {
+    /// A dropped JoinHandle detaches its task. Both cleanup owners must abort
+    /// these loops explicitly: stopping the VM does not close arcbox-vz's
+    /// callback queue, whose sender lives until the listener itself drops.
+    /// Do not abort the supervisor here; it may be the caller doing cleanup.
+    pub(super) fn abort_accept_tasks(&self) {
+        self.listener_task.abort();
+        for task in [&self.egress_task, &self.inference_task, &self.agent_task]
+            .into_iter()
+            .flatten()
+        {
+            task.abort();
+        }
+    }
 }
 
 /// What `create()` decides purely from the spec and the wired deps before
@@ -1503,29 +1519,10 @@ impl NativeMacOsVmBackend {
                 .expect("active entry was just rechecked")
         };
 
-        // Cancel the supervisor + listener tasks. The supervisor
-        // will exit silently because destroy_owns_cleanup is set;
-        // the listener task's accept loop terminates when the
-        // underlying VZVirtioSocketListener is dropped (which
-        // happens during stop_vm_async or via Drop on
-        // active.vm).
+        // Abort the supervisor and listener tasks. Releasing the listener
+        // futures drops their channel handles and cancels accepted clients.
         active.supervisor.abort();
-        active.listener_task.abort();
-        if let Some(egress_task) = &active.egress_task {
-            egress_task.abort();
-        }
-        // Aborting the inference accept loop drops the sandbox's
-        // InferenceChannelHandle, which shuts the daemon-side inference
-        // server for this sandbox down (graceful drain).
-        if let Some(inference_task) = &active.inference_task {
-            inference_task.abort();
-        }
-        // Aborting the agent accept loop drops the sandbox's
-        // AgentChannelHandle — its last clone cancels every accepted agent
-        // connection on the daemon side (gortyn/3.3).
-        if let Some(agent_task) = &active.agent_task {
-            agent_task.abort();
-        }
+        active.abort_accept_tasks();
 
         let _ = Self::stop_vm_async(&active.vm).await;
 
@@ -1843,9 +1840,9 @@ async fn run_inference_listener_loop(
 /// EOF at once and its client sees a closed agent. The FIRST refusal per
 /// listener is a WARN naming the sandbox (self-DoS only — no other
 /// sandbox and no other plane is affected), later ones `debug`: the
-/// Linux loop's wording. The loop owns the handle; when it ends (VM
-/// stopped → listener dropped → accept error, or destroy aborts the task)
-/// the handle drops and every accepted connection is cancelled.
+/// Linux loop's wording. The loop owns the handle; destroy and the
+/// supervisor explicitly abort the task at termination, dropping the handle
+/// and cancelling every accepted connection.
 async fn run_agent_listener_loop(
     mut listener: arcbox_vz::VirtioSocketListener,
     handle: crate::agent::AgentChannelHandle,

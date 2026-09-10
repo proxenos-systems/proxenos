@@ -177,7 +177,9 @@ async fn run(ctx: Context) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    if let Some(active) = ctx.active_vms.write().await.remove(&ctx.sandbox_id) {
+        active.abort_accept_tasks();
+    }
     ctx.pending_credentials
         .write()
         .await
