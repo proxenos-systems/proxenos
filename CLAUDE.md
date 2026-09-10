@@ -202,8 +202,7 @@ the privileged sandbox tests cfg-out and false-pass** (the REAL gate runs on a
 native-Linux devbox — [`tools/fleet/README.md`](tools/fleet/README.md)), and a
 `cfg(unix)`-gated item named from a shared file compiles on macOS AND Linux
 but fails on Windows — `scripts/gate.sh win` is the local check (the pre-push
-hook runs it on any Rust change), and a multi-session branch opens its PR
-DRAFT at the FIRST push so every CI lane runs.
+hook runs it); a multi-session branch opens its PR DRAFT at its FIRST push.
 
 CI in `.github/workflows/ci.yml` enforces this on `ubuntu-latest` and
 `macos-14`.

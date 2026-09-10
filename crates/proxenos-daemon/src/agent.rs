@@ -22,9 +22,14 @@
 //!
 //! Backpressure, and the recorded non-goal (gortyn/3.2 S9). `serve` drives
 //! at most 32 connections per sandbox and `open`'s queue holds 32 more, so
-//! a sandbox holding 64 idle connections wedges its OWN door and nothing
-//! else: the listener refuses further connects (dropped at accept — the
-//! guest reads EOF — and WARNed once per listener by the backend). No idle
+//! a sandbox holding 64 idle connections wedges its OWN door: the listener
+//! refuses further connects (dropped at accept — the guest reads EOF — and
+//! WARNed once per listener by the backend). That budget bounds BROKER
+//! admission; what sits in front of it is bounded by the transport (the
+//! IPC descriptor reserve on the Unix listeners, the vendored `arcbox-vz`
+//! backlog on the AVF port — gortyn/3.3), and what sits behind the guest's
+//! socket (its relay threads and dials) is the guest's own, one root trust
+//! domain. No idle
 //! read deadline is applied on purpose: OpenSSH's own agent has none, and
 //! a library client that opens `SSH_AUTH_SOCK` early and signs late
 //! (paramiko's `Agent`, for one) would see EOF on its next request — a

@@ -864,10 +864,24 @@ eleven criteria (`G1.avf.*`, `G1.firecracker.*`, `P3-29-32.pins` — the
 plan's `P3-29-30.pins`, widened because the rig also leans on the images
 and on itself), verdict MET; the validator's 102-mutation self-test and
 `m33-evidence` in the panoptest `evidence` gate
-(20260909-192017Z-84384-000000 met on all five records). Open at this
-cut: the Codex round (S8c) with read-only follow-ups until CLEAR, the
-confirmation pass, re-collection on BOTH hosts at the final code commit,
-un-draft, merge; no version bump (3.4 closes at `0.26.0`).
+(20260909-192017Z-84384-000000 met on all five records). **3.3 review notes
+(S8c, 2026-09-10):** the Codex round over the whole artifact landed eleven
+signed commits (one High, three Medium, seven Low as the reviewer classed
+them; the record's "gortyn/3.3 VM backends — the Codex review round"
+section carries each with its observed discrimination): the AVF supervisor
+now aborts the accept loops it used to detach; both VM creates reserve
+`/run/proxenos` against recipe mounts (`bad_request`, the `/var/run` alias
+folded); the G1 rig and the shared validator join the held refusal to the
+same connection's positive controls; the agent relay reaps both workers on
+upstream EOF; three validator gaps and three test-shape gaps closed; the
+teardown snapshot carries the pending files. The High — the vendored
+`arcbox-vz` accept callback's unbounded queue of bare descriptors — was
+fixed in the vendored patch (above). The confirmation pass re-observed
+every runtime fix by fresh splices on thor and odin, found the AVF gate
+lane had never signed the sandbox test binary (its live-VM tests
+PARITY-SKIPped; the lane now signs and surfaces skips), and re-collected
+M3.3 on both hosts at the final code commit. No version bump (3.4 closes
+at `0.26.0`).
 
 **For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
 

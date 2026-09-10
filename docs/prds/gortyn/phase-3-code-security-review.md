@@ -627,3 +627,137 @@ not observed certificate sessions. Q4 stays open by decision
 hlin-1 runner fix are inherited (3.4; homelab-iac); the
 noncanonical-name tightening is a coordinated v1.0/phase-3 parser +
 matcher change; the wildcard-store capacity is `future/0113`.
+
+## gortyn/3.3 VM backends — the Codex review round (2026-09-10)
+
+The independent review of the VM-tier SSH-agent door (PR #314,
+`gortyn/3.3-vm-backends` at `78ab049` on `main = fc1b76d`; the brief at the
+worktree's `.claude/codex-brief-314.md`, correctness-framed, run
+interactively in the Codex TUI with the brief as its first message) produced
+eleven signed commits `10fb6c8b..a9f4c8be` (ten fixes, one normative
+ratification), a report and a questions file (local, gitignored). Severity as
+the reviewer classed it: one High — the vendored `arcbox-vz` accept callback
+queued guest connections without bound and as bare `i32` descriptors, leaked
+when a listener dropped with entries queued (left for the maintainer, then
+FIXED in the vendored patch below); three Medium — the AVF supervisor's
+termination path dropped the listeners' `JoinHandle`s and so DETACHED the
+accept loops instead of cancelling them, a recipe `Bind`/`Tmpfs` at or around
+`/run/proxenos` was silently over-mounted by the platform tmpfs (or hid its
+mountpoint and killed the boot), and the G1 rig accepted a per-request
+revocation proved on a FRESH connection (the refusal row was never joined to
+the held connection's positive controls); seven Low — the agent relay's
+write-only half-close left both guest workers alive while a refused client
+kept its write half open, three validator gaps (a missing or non-numeric
+holder percentile compared as `NaN`; the sidecar's sample-count knob
+optional; a proof prefix matched inside a wrong-position identifier), the
+Firecracker mux test observing bind-before-start after `create()` returned,
+the control-host ordering test unable to see an early channel publication
+during file delivery, and the teardown snapshot omitting the new pending map.
+No Critical; no attribution or presence-check finding; the derivation
+byte-unchanged and not re-reported. Three questions were asked and answered
+in the session and recorded verbatim: Q1 how VM creates handle recipe
+mounts overlapping `/run/proxenos` — reject all overlaps (equal, ancestor,
+descendant; `bad_request` before a VM starts; POSIX components folded with
+the shipped `/var/run` alias; neighbours admitted); Q2 the vendored queue
+defect under the `third_party/` fence — leave it to the maintainer and
+answer BLOCK; Q3 "Implement the plan" / "Continue" — the fixes, tests, gates
+and signed local commits, no push, no evidence edits. Its six design-choice
+answers (the uniform port valid on both tiers; the PID-1 arm grants no
+authority a binary would remove, at a guest-local availability cost;
+`unavailable` right for the over-cap refusal; the 32+32 budget bounds broker
+admission only; the holder bounds cannot turn a served 14 into a 5; the
+tmpfs sizing sufficient at 4 KiB pages on both guests) are in the questions
+file.
+
+The confirmation pass (the same session, the maintainer) re-read every
+production diff, re-observed the discrimination by FRESH splices rather than
+the stored logs where the fix is runtime code — on thor: the AVF run-dir
+validator call removed → the plan-refusal table red; the rollback helper's
+`pending_client_files` clear removed → both AVF rollback tests red; the
+channel published before step 5b → the blocked-handshake `not_found`
+assertion red; the supervisor's `abort_accept_tasks` removed → the live
+wall-clock test red at the cancellation assertion (12.6 s) and green
+restored (7.6 s), run with the test binary SIGNED (below); on odin: the
+Unix relay's `Shutdown::Both` back to `Write` → the reap test red at its
+worker-completion assertion (5.0 s) — and re-ran both validators'
+self-tests (M3.2 65, M3.3 130 mutations refused) and both records'
+re-derivations (byte-equal); the stored reds for the three validator gaps,
+the mux-at-InstanceStart, the adjacent-publication and the Firecracker
+clears were read from the reviewer's logs (`.claude/codex314-runs/`). The
+hard boundaries were byte-unchanged: `results/`, the transcripts, the
+protos, `Cargo.lock`, `third_party/`, the reason sets, the tag map,
+CLAUDE.md. All eleven commits verify as signed by the operator's key with
+exactly one `Co-Authored-By: GPT-6 <noreply@openai.com>` trailer. The
+`FeatureUnsupported` → `bad_request` mapping the reservation relies on was
+checked at the kernel dispatch. The three Opus lenses hold on the final
+tree: one production `AgentScope` constructor per backend listener; the
+presence check per frame after `driver.next` and before any effect;
+`capability_denied` at two literal sites.
+
+| Commit | Correction | Observed discrimination |
+|---|---|---|
+| `10fb6c8b` | The AVF supervisor's cleanup aborts the four accept loops explicitly (`ActiveVm::abort_accept_tasks`, shared with `destroy`): a dropped `JoinHandle` detaches, and arcbox-vz's callback queue keeps its sender until the listener itself drops, so a stopped VM's idle agent loop retained the sandbox's `AgentChannelHandle` | the live wall-clock test (`vm_wall_clock_exit_cancels_agent_listener`, a 5 s wall clock, a recording sink whose cancellation token the listener owns) red without the supervisor's abort — the reviewer's run and the maintainer's fresh splice (12.6 s at the cancellation assertion) |
+| `c4d263eb` | Both VM creates refuse `Bind` (either mode) and `Tmpfs` destinations equal to, above or below `/run/proxenos` before any VMM call (`validate_guest_run_dir_mounts`: POSIX components, `.`/`..` folded, the shipped `/var/run` → `/run` alias folded as walked, so `/var/run/..` is `/`); `/run/proxenos-data` stays admitted | the validator call removed → the AVF plan table red (thor, twice) and the Firecracker create test red (odin); the alias fold removed → the shared path table red |
+| `f076daec` | The G1 rig and the shared G1 validator join the refused sign to the SAME connection's earlier served identities (11) and served git SSHSIG (13) in audit order, same presence capability, posture and key; the fresh-connection refusal and the close reason stay distinct checks | the holder spliced to reconnect after `go` (its original socket destroyed): the original rig PASSED on AVF (`461cfaec-…`), the strengthened rig failed at "no served identities before its refusal"; six new audit-correlation mutations refused by the validator (the original accepted a refusal reassigned to a new connection id) |
+| `2b8bcf87` | `RelayClient::finish_upstream`: the agent arm's `UnixStream` shuts BOTH directions when the upstream copy ends (the client reader is woken and both workers reap); the TCP arms keep the write-side half-close | odin: `Both` → `Write` red at the worker-completion assertion (the reviewer's and the maintainer's fresh splice); `Write` → `Both` on `TcpStream` red at the upload-after-reply assertion |
+| `3a30b06c` | The M3.3 validator requires finite numeric `p50_us`/`p95_us`/`max_us` before comparing (a missing or text field compared as `NaN` and passed) | the finite guard removed → "holder p50_us missing was not refused" (123 mutations) |
+| `c7bc6298` | The sidecar's `PROXENOS_BASELINE_SAMPLES` is required and type-strict, never optional | the `undefined` bypass restored → "sidecar samples knob missing was not refused"; a coercing inequality → the numeric-string mutation accepted (126) |
+| `6de7abac` | Proof witnesses match whole identifier tokens (an eight-hex abbreviation, or a full nextest UUID beginning with it), Unicode letters/marks/digits kept inside a token | the `\b` matcher restored → `00000000-0000-0000-0000-<prefix>` accepted; an ASCII tokenizer → the Greek-prefixed UUID accepted (M3.2 65, M3.3 130) |
+| `9204c9c0` | The fake VMM probes a live `connect` to `v.sock_52007` while handling `InstanceStart`, before replying, and records the fact; the test asserts it after cleanup | the agent bind moved below `configure.await`: the original test PASSED (`73eba96a-…`), the strengthened test red on the captured `false` |
+| `2e742ad0` | The ordering test parks the REAL handshake at step 5b under the pending-files lock (an exec must be `not_found`), then under the publication lock (the files must arrive before the channel can be exposed), then checks Ready/files/exec on the wire | publication before taking the files: the original test PASSED (`bc71d8fd-…`), the strengthened red at the blocked-handshake assertion (the maintainer's fresh splice too); publication after taking but before sending → red at the arrival assertion |
+| `a9480971` | `TeardownSnapshot.pending_client_files` on all four backends; the AVF serialized-start rollback reuses `rollback_pre_start_registrations`; the fake VMM can refuse `InstanceStart` and record the sandbox id outside the removed directory; Firecracker create-failure, destroy and supervisor tests seed and observe the map | the AVF helper's clear removed → both rollback tests red (the reviewer's and the maintainer's fresh splice); the snapshot hardcoded `false` → both positive controls red; the Firecracker clears removed → all three tests red with `pending_client_files: true` (`fa9c278f-…`) |
+| `a9f4c8be` | Normative ratification: the reservation in invariants.md/sandboxing.md/the PRD; the broker budget scoped to admission; the initial-install ordering and the VM files' guest-root writability stated; ADR 0037 consequence 4 recast per tier | prose; `tracker.mjs lint` clean |
+
+**The maintainer's follow-on (the same session).** The High was fixed in
+the vendored crate rather than deferred: `third_party/arcbox-vz` (ONE patch
+file per crate by the drift checker's rule, so the second fix rides in
+`arcbox-vz-queue-affinity.patch` under its own header section) bounds the
+per-port accept backlog (`LISTENER_BACKLOG = 32` — the agent door's own
+per-sandbox queue depth; the callback answers NO beyond it, so the guest's
+connect fails instead of queueing) and owns each queued descriptor
+(`IncomingConnection.fd: OwnedFd`; a refused entry and every entry still
+queued when the listener drops are closed). The defect predates 52007: the
+same callback serves 52000/52001/52002 since v1.0/3.5. Pinned hermetically
+by `avf_listener_backlog_is_bounded_and_queued_descriptors_close`
+(`native_macos_vm.rs`; the registry + bounded channel + `send_connection`
+are the production path minus the ObjC glue; socketpair peers read
+`WouldBlock` while an entry lives and EOF once it is closed), red under
+three splices: the depth `1 << 20` (the refusal assertion), `mem::forget` on
+`Full` (the refused descriptor stays open), `ManuallyDrop` on the field (the
+same, first). `scripts/check-third-party-drift.sh` passes on the regenerated
+patch. The confirmation pass also found an INSTRUMENT gap: `scripts/gate.sh
+avf` never signed the proxenos-sandbox integration binary with the
+virtualization entitlement, so its three live-VM tests
+(`vm_create_destroy_round_trip` and the two the round added) have
+PARITY-SKIPped in every AVF lane run since the lane existed, reading green
+over nothing — the reviewer signed the binary by hand (`sign-workspace-avf.py`
+in its run logs). The lane now builds, signs the binary
+(`scripts/codesign-proxd-macos.sh`) and keeps passing tests' output so any
+`PARITY-SKIP` prints as a WARN on a green lane. Two doc corrections from the
+questions file landed: the daemon door's "wedges its OWN door and nothing
+else" scoped to broker admission (the transport bound in front, the guest's
+threads behind), and the entrypoint's socket-publication comment (0600 at
+the canonical name; the temp name briefly at the umask's mode).
+
+**P3-30e — CLOSED.** The refusal/admission table's four pins held on CI's
+Windows lane: run 34398449032 at `c7c1ae1`, job 102624107829 (4m55s;
+`agent_socket_platform_door_refuses_on_windows_only` exercised its refusal
+arm on baldur, the codec refusal and the two admissions everywhere), every
+other lane green in the same run. The two earlier runs on the draft
+(`8f05e86`, `0b5e99c`) were red at clippy and never reached the tests —
+the two Windows-only cfg defects `b90b4f3`/`0e8c719` fixed; `scripts/gate.sh
+win` (PR #315, merged into this branch at `78ab049`) is the local check.
+
+Limits: the confirmation pass re-observed the runtime fixes by fresh
+splices and the validator/test-shape fixes from the reviewer's stored logs;
+it did not re-run the holder-reconnect splice on AVF (the reviewer's log
+shows the real audit rows with the refusal on a new connection id). The
+backlog bound is pinned at the channel, not by a live guest flood (the
+callback's ObjC glue is untestable without a VM; the bound's effect on a
+real burst — the guest's connect refused — rests on the framework honouring
+`shouldAcceptNewConnection: NO`). The sandbox live-VM arm's history of
+PARITY-SKIPs means the S8 `gate.sh avf` greens covered the daemon-side AVF
+tests only; the sandbox arm ran for real from this session on. The AVF
+supervisor's pending-files clear is observable in the snapshot but not
+seeded by a live fixture (the Firecracker supervisor fixture covers the
+shape). The vendored fix is not yet upstreamed.

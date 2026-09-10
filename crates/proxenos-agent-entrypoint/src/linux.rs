@@ -2370,10 +2370,13 @@ fn spawn_agent_listener(path: &str, transport: Transport) {
     });
 }
 
-/// Bind a listening Unix socket at `path` that is never observable with
-/// a wider mode than 0600: bind under a sibling temp name, `chmod`, then
-/// `rename` into place (a bound socket inode moves with its name on
-/// Linux), so no client can connect between `bind(2)` and the `chmod`. A
+/// Bind a listening Unix socket that is published at `path` at 0600: bind
+/// under a sibling temp name, `chmod`, then `rename` into place (a bound
+/// socket inode moves with its name on Linux), so the canonical name — the
+/// one `SSH_AUTH_SOCK` and the stanza's `IdentityAgent` point at — never
+/// exists wider than 0600. The temp name is briefly visible at the umask's
+/// mode before the chmod; inside this one-root-trust-domain VM that is the
+/// same defence-in-depth footing as the mode itself. A
 /// stale socket at either name (a previous boot's, on a persistent
 /// directory) is unlinked first; the guest's `/run/proxenos` is a fresh
 /// tmpfs, so this is belt-and-braces. Within the one-trust-domain VM the
