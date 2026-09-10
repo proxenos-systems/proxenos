@@ -20,7 +20,7 @@
 // gortyn/3.3 (P3-32b), shared with the M3.3 validator; this file keeps
 // what is M3.2's alone — the container-tier prefix and test names, the G3
 // proposal, the S7 pin list, the record shape and the verdict prose. The
-// committed record and the 55-mutation self-test are that extraction's
+// committed record and the 61-mutation self-test are that extraction's
 // oracle: both pass unchanged.
 //
 // Inputs (results/transcripts/<prefix>-*, prefix `M3.2-<host>` from the
@@ -258,7 +258,7 @@ function selfTest() {
     }
     base(); w("t/M3.2-s7-pins.txt", pins().replace("3c5058b5", "deleted") + "\n3c5058b5\n"); expectFail("S7 proof moved into another commit", "48004a3 lacks proof run 3c5058b5"); mutations++;
     base(); w("t/M3.2-s7-pins.txt", pins().replace("`ssh -G example.com` exits 0.", "`ssh -G example.com` exits 1.")); expectFail("image observation contradicted", "lacks image observation"); mutations++;
-    if (mutations !== 55) throw new Error(`self-test: ${mutations} mutations, expected 55`);
+    if (mutations !== 61) throw new Error(`self-test: ${mutations} mutations, expected 61`);
     console.log(`self-test: the clean fixture assembles, validates, and ${mutations} mutations are refused`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }

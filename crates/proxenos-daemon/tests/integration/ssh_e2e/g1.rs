@@ -1254,15 +1254,47 @@ pub(super) async fn run_g1(tier: Tier, recipe_name: &str, test_name: &str) -> Re
         .iter()
         .filter(|r| r.reason == "capability_denied")
         .collect();
-    let held_row = denied
+    let (held_index, held_row) = agent_rows
         .iter()
-        .find(|r| r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST))
+        .enumerate()
+        .find(|(_, r)| {
+            r.reason == "capability_denied" && r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST)
+        })
         .ok_or_else(|| anyhow!("the held connection's refused sign row: {denied:?}"))?;
     ensure!(held_row.outcome == "refused", "{held_row:?}");
     ensure!(held_row.posture == "off", "{held_row:?}");
     ensure!(
         held_row.presence_capability == rig.presence_capability,
         "{held_row:?}"
+    );
+    // A fresh connection's first sign also earns FAILURE + EOF. The
+    // audit must join this refusal to the holder's earlier positive controls.
+    ensure!(!held_row.connection_id.is_empty(), "{held_row:?}");
+    let before = &agent_rows[..held_index];
+    let same_held = |r: &audit_proto::AgentRequestPayload| {
+        r.connection_id == held_row.connection_id
+            && r.presence_capability == rig.presence_capability
+            && r.posture == "off"
+            && r.outcome == "served"
+    };
+    let identities_index = before
+        .iter()
+        .position(|r| same_held(r) && r.message_type == u32::from(SSH_AGENTC_REQUEST_IDENTITIES))
+        .ok_or_else(|| {
+            anyhow!(
+                "the held connection has no served identities before its refusal: {agent_rows:?}"
+            )
+        })?;
+    ensure!(
+        before.iter().enumerate().any(|(i, r)| {
+            i > identities_index
+                && same_held(r)
+                && r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST)
+                && r.sign_kind == "sshsig"
+                && r.namespace == "git"
+                && r.key_fingerprint == rig.key_fingerprint.as_str()
+        }),
+        "the held connection has no served git SSHSIG after its identities and before its refusal: {agent_rows:?}"
     );
     let fresh_row = denied
         .iter()

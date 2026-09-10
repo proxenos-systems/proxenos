@@ -158,6 +158,22 @@ export function checkG1Evidence(g1, fail) {
     if (r.presence_capability !== presence) fail("a capability_denied row names another presence capability");
     if (r.outcome !== "refused") fail(`a capability_denied row's outcome is ${r.outcome}`);
   }
+  // Audit rows retain sequence order. Join the refusal to the positive
+  // controls: a fresh connection's first sign can also earn 5 + EOF.
+  if (heldDenied.length === 1) {
+    const held = heldDenied[0];
+    const before = rows.slice(0, rows.indexOf(held));
+    const sameHeld = (r) => typeof held.connection_id === "string" && held.connection_id.length > 0
+      && r.connection_id === held.connection_id && r.presence_capability === presence
+      && r.posture === "off" && r.outcome === "served";
+    const identitiesIndex = before.findIndex((r) => sameHeld(r) && r.message_type === 11);
+    if (identitiesIndex < 0) fail("the held connection has no served identities before its refusal");
+    if (!before.some((r, i) => identitiesIndex >= 0 && i > identitiesIndex && sameHeld(r)
+      && r.message_type === 13 && r.sign_kind === "sshsig" && r.namespace === "git"
+      && r.key_fingerprint === g1.agent_key_fingerprint)) {
+      fail("the held connection has no served git SSHSIG after its identities and before its refusal");
+    }
+  }
   if (heldDenied[0] && freshDenied.some((r) => r.connection_id === heldDenied[0].connection_id)) fail("the fresh connection's refusal shares the held connection's id");
   if (au.held_connection_closed_reason !== "capability_denied") fail(`the held connection closed with reason ${au.held_connection_closed_reason}`);
   if (au.engine_capability_denied_revoked !== true) fail("no engine capability.denied row with reason revoked for the revoked capability");
@@ -293,6 +309,8 @@ export function syntheticG1Evidence(over = {}) {
       agent_rows: [
         { connection_id: "c1", message_type: 13, sign_kind: "userauth", outcome: "served", key_fingerprint: fp, presence_capability: presence, destination_fingerprint: hostfp, client_capability: "destination_bound", bound_by: "session_bind", posture: "off", reason: "" },
         { connection_id: "c2", message_type: 13, sign_kind: "userauth", outcome: "served", key_fingerprint: fp, presence_capability: presence, destination_fingerprint: hostfp, client_capability: "destination_bound", bound_by: "session_bind", posture: "off", reason: "" },
+        { connection_id: "held", message_type: 11, sign_kind: "", outcome: "served", key_fingerprint: "", presence_capability: presence, destination_fingerprint: "", client_capability: "", bound_by: "", posture: "off", reason: "" },
+        { connection_id: "held", message_type: 13, sign_kind: "sshsig", namespace: "git", outcome: "served", key_fingerprint: fp, presence_capability: presence, destination_fingerprint: "", client_capability: "", bound_by: "none", posture: "off", reason: "" },
         { connection_id: "held", message_type: 13, sign_kind: "", outcome: "refused", key_fingerprint: "", presence_capability: presence, destination_fingerprint: "", client_capability: "", bound_by: "", posture: "off", reason: "capability_denied" },
         { connection_id: "fresh", message_type: 11, sign_kind: "", outcome: "refused", key_fingerprint: "", presence_capability: presence, destination_fingerprint: "", client_capability: "", bound_by: "", posture: "off", reason: "capability_denied" },
       ],
@@ -328,6 +346,12 @@ export const G1_EVIDENCE_MUTATIONS = [
   ["wrong recipe protocol", (g) => { g.recipe_policy.allowed_destinations[0].protocols = ["https"]; }, "recipe_policy protocols"],
   ["extra recipe destination", (g) => { g.recipe_policy.allowed_destinations.push({ host: 'Exact("extra.invalid")', ports: [22], protocols: ["ssh"] }); }, "exactly one destination"],
   ["clone URL names another port", (g) => { g.clone_push.url = "ssh://u@localhost:22/tmp/repo.git"; }, "clone url port"],
+  ["held refusal moved to a new connection", (g) => { g.audit.agent_rows.find((r) => r.message_type === 13 && r.reason === "capability_denied").connection_id = "reconnected"; }, "no served identities before its refusal"],
+  ["held positive identities missing", (g) => { g.audit.agent_rows = g.audit.agent_rows.filter((r) => !(r.connection_id === "held" && r.message_type === 11)); }, "no served identities before its refusal"],
+  ["held positive sign missing", (g) => { g.audit.agent_rows = g.audit.agent_rows.filter((r) => !(r.connection_id === "held" && r.sign_kind === "sshsig")); }, "no served git SSHSIG after its identities and before its refusal"],
+  ["held positive sign names another key", (g) => { g.audit.agent_rows.find((r) => r.connection_id === "held" && r.sign_kind === "sshsig").key_fingerprint = "SHA256:other"; }, "no served git SSHSIG after its identities and before its refusal"],
+  ["held positive sign precedes identities", (g) => { const rows = g.audit.agent_rows; const i = rows.findIndex((r) => r.connection_id === "held" && r.message_type === 11); [rows[i], rows[i + 1]] = [rows[i + 1], rows[i]]; }, "no served git SSHSIG after its identities and before its refusal"],
+  ["held positive controls moved after refusal", (g) => { const rows = g.audit.agent_rows; const i = rows.findIndex((r) => r.connection_id === "held" && r.message_type === 11); rows.push(...rows.splice(i, 2)); }, "no served identities before its refusal"],
   ["second listed identity", (g) => { g.ssh_add_l_before.stdout += "\n256 SHA256:other extra (ED25519)"; }, "not exactly one"],
   ["the expected fingerprint is only a comment", (g) => { g.ssh_add_l_before.stdout = `256 SHA256:other ${SYNTHETIC_AGENT_KEY} (ED25519)`; }, "does not list the agent key"],
 ];
