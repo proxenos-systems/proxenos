@@ -85,20 +85,31 @@ if [ "$tier" = avf ]; then
   command -v cargo-nextest >/dev/null 2>&1 || { echo "gate.sh avf needs cargo-nextest" >&2; exit 2; }
   export PROXENOS_LIVE_AVF_TESTS=1
   scripts/warm-macos-test-binaries.sh default || true
-  # The proxenos-sandbox live-VM tests boot AVF inside the TEST process (there
-  # is no proxd to sign), so the test binary itself needs the virtualization
-  # entitlement — unsigned, every one of them PARITY-SKIPs and the lane reads
-  # green over nothing (gortyn/3.3: the supervisor-cancellation pin was found
-  # skipping this way). Sign it after the build, before the run.
+  # The proxenos-sandbox tests that touch AVF do so inside the TEST process
+  # (there is no proxd to sign): the integration binary's live-VM tests and
+  # the library's config-validation smoke test. Each binary needs the
+  # virtualization entitlement — unsigned, the live-VM tests PARITY-SKIP and
+  # the smoke test prints a plain `skipping`, and the lane reads green over
+  # nothing (gortyn/3.3: the supervisor-cancellation pin was found skipping
+  # this way). Sign every proxenos-sandbox test binary after the build,
+  # before the run.
   avf_filter='(package(proxenos-sandbox) & test(native_macos_vm)) | (package(proxenos-daemon) & test(_live_e2e_macos)) | (package(proxenos-daemon) & test(/^ssh_e2e::g1_macos::/))'
   run "avf (build)" cargo nextest run --workspace --no-run -E "$avf_filter"
   # Listed with --workspace, like the run: a `-p proxenos-sandbox` listing
   # resolves features for that package alone and names a DIFFERENT
   # integration-<hash> binary than the workspace-unified build the run execs.
-  sandbox_it="$(cargo nextest list --workspace --list-type binaries-only --message-format json 2>/dev/null \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["rust-binaries"]["proxenos-sandbox::integration"]["binary-path"])')"
-  run "avf (sign the sandbox test binary)" scripts/codesign-proxd-macos.sh "$sandbox_it"
-  # Passing tests keep their output so a PARITY-SKIP is visible on a green lane.
+  # The lib's unit-test binary is listed under the bare package id, the
+  # integration binary under `<package>::integration`; the `::bin/*` helpers
+  # are not in the filter.
+  sandbox_bins="$(cargo nextest list --workspace --list-type binaries-only --message-format json 2>/dev/null \
+    | python3 -c 'import json,sys; b=json.load(sys.stdin)["rust-binaries"]; print("\n".join(b[k]["binary-path"] for k in ("proxenos-sandbox", "proxenos-sandbox::integration")))')"
+  for sandbox_bin in $sandbox_bins; do
+    run "avf (sign $(basename "$sandbox_bin"))" scripts/codesign-proxd-macos.sh "$sandbox_bin"
+  done
+  # Passing tests keep their output so a self-skip is visible on a green lane:
+  # the sandbox arm's PARITY-SKIP, and every daemon-side `skipping <test>: …`
+  # (an opt-in not set — PTY, internet, a provider — or a launch that failed
+  # a live prerequisite). A green lane proves nothing about a listed test.
   avf_log="$(mktemp)"
   if cargo nextest run --workspace --success-output immediate -E "$avf_filter" >"$avf_log" 2>&1; then
     printf 'PASS  %s\n' "avf (nextest)"
@@ -107,9 +118,10 @@ if [ "$tier" = avf ]; then
     echo "----- avf (nextest) output -----"; cat "$avf_log"; echo "----- end avf (nextest) -----"
     failed=1
   fi
-  if grep -q 'PARITY-SKIP' "$avf_log"; then
-    echo "WARN  avf: the sandbox live-VM arm did not run — $(grep -c 'PARITY-SKIP' "$avf_log") PARITY-SKIP line(s):"
-    grep 'PARITY-SKIP' "$avf_log" | sed 's/^/      /' | sort -u
+  avf_skips="$(grep -E 'PARITY-SKIP|^[[:space:]]*skipping ' "$avf_log" | sed -E 's/^[[:space:]]+//' | sort -u || true)"
+  if [ -n "$avf_skips" ]; then
+    echo "WARN  avf: $(printf '%s\n' "$avf_skips" | wc -l | tr -d ' ') test(s) in the filter did not run on this host (a green lane proves nothing about them):"
+    printf '%s\n' "$avf_skips" | sed 's/^/      /'
   fi
   rm -f "$avf_log"
   if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (avf)"; exit 1; fi
