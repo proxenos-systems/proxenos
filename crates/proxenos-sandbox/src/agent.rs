@@ -24,6 +24,17 @@ pub const AGENT_GUEST_SOCKET: &str = "/run/proxenos/agent.sock";
 /// could not verify.
 pub const AGENT_PORT: u32 = 52007;
 
+/// How many connections the daemon's agent broker DRIVES per sandbox at
+/// once (`AgentBroker::open`'s serving loop) …
+pub const AGENT_DRIVEN_LIMIT: usize = 32;
+/// … and how many more its queue holds ahead of them
+/// ([`AgentChannelHandle::push`] is a `try_send`: the next one is refused,
+/// the guest reads EOF). A sandbox holding all 64 idle wedges its OWN door
+/// only (gortyn/3.2 S9). The AVF transport's accept backlog on the agent
+/// port is the queue's depth (`NativeMacOsVmBackend::listener_backlog`): the
+/// transport holds at most what the queue can take.
+pub const AGENT_QUEUE_DEPTH: usize = 32;
+
 /// Byte stream accepted by a sandbox's agent listener.
 pub trait AgentDuplex: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> AgentDuplex for T {}

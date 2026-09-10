@@ -1813,7 +1813,8 @@ impl proxenos_sandbox::inference::InferenceConnectionSink for EndpointInferenceS
         &self,
         sandbox_id: proxenos_types::SandboxId,
     ) -> proxenos_sandbox::inference::InferenceChannelHandle {
-        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let (tx, rx) =
+            tokio::sync::mpsc::channel(proxenos_sandbox::inference::INFERENCE_QUEUE_DEPTH);
         let token = self.shutdown.child_token();
         let listener = proxenos_endpoint::ChannelListener::new(rx, token.clone());
         let state = self.state.clone();

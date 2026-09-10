@@ -821,11 +821,16 @@ descriptors as raw integers, so a guest burst could allocate host descriptors
 before broker admission and a listener dropped with entries queued leaked
 them — on every per-VM port, since v1.0/3.5, not only 52007. Fixed in the
 vendored patch after the round (the operator's call: `third_party/` fixes are
-this repo's own): the callback backlog is bounded (`LISTENER_BACKLOG` = 32,
-the agent door's own queue depth; the callback refuses beyond it) and each
-queued entry owns its descriptor (`OwnedFd`), pinned hermetically by
+this repo's own): the callback backlog is bounded per port at the port's
+own consumer's admission depth (`NativeMacOsVmBackend::listener_backlog`:
+1 handshake on control, `MAX_INFLIGHT_EGRESS` = 256 on egress,
+`INFERENCE_QUEUE_DEPTH` = 16, `AGENT_QUEUE_DEPTH` = 32 — the re-review's
+answer to "is 32 wrong for any port": one depth for all four refused egress
+bursts the daemon would have admitted; the callback refuses beyond the depth)
+and each queued entry owns its descriptor (`OwnedFd`), pinned hermetically by
 `avf_listener_backlog_is_bounded_and_queued_descriptors_close` (red under an
-unbounded depth, a leaked refusal and a never-closing queue). **P3-30d/e:** one `agent_sink` per Unix host handed to all three
+unbounded depth, a leaked refusal and a never-closing queue) and
+`avf_listener_backlog_per_port_is_the_consumers_admission_depth`. **P3-30d/e:** one `agent_sink` per Unix host handed to all three
 backends; the registry's pre-gate narrowed to the Windows-only
 door with the codec's verbatim text (`WINDOWS_AGENT_SOCKET_REFUSAL`); the
 refusal/admission table is four pins — two refusals (the registry door on

@@ -282,11 +282,14 @@ capability, else `unavailable`) is the container tier's, hoisted. The broker
 runs at most 32 connections and queues 32 more per sandbox; it drops refused
 pushes. That limit does not bound guest relay threads or vsock dials before
 admission, and the guest has no connection cap. The AVF transport's accept
-callback is bounded in front of the broker (the vendored `arcbox-vz` holds at
-most `LISTENER_BACKLOG` = 32 guest connections per port and refuses beyond it)
-and each queued entry owns its duplicated descriptor — the independent review
-found upstream's queue unbounded and its entries bare integers, leaked at
-teardown; fixed in the vendored patch (invariants.md, the `arcbox-vz` bullet).
+callback is bounded in front of the broker at the broker's own queue depth
+(the vendored `arcbox-vz` holds at most the depth its consumer passes per
+port — each port's backlog is its daemon-side consumer's admission depth:
+1 handshake on control, 256 egress tunnels, 16 inference, 32 agent — and
+refuses beyond it) and each queued entry owns its duplicated descriptor —
+the independent review found upstream's queue unbounded and its entries bare
+integers, leaked at teardown; fixed in the vendored patch (invariants.md, the
+`arcbox-vz` bullet).
 When the daemon-to-client
 copy ends at EOF or an I/O error, the agent relay shuts down both directions
 of the guest socket, so an idle client cannot retain a worker waiting for

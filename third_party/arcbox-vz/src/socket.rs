@@ -267,6 +267,9 @@ impl VirtioSocketDevice {
     /// # Arguments
     ///
     /// * `port` - The port number to listen on (e.g., 1024 for arcbox-agent)
+    /// * `backlog` - How many guest connections the listener holds between
+    ///   the framework's accept callback and `accept()` (≥ 1); the callback
+    ///   refuses beyond it — see [`crate::listener_channel`].
     ///
     /// # Returns
     ///
@@ -276,7 +279,7 @@ impl VirtioSocketDevice {
     ///
     /// ```rust,no_run
     /// # async fn example(device: &arcbox_vz::VirtioSocketDevice) -> Result<(), arcbox_vz::VZError> {
-    /// let mut listener = device.listen(1024)?;
+    /// let mut listener = device.listen(1024, 16)?;
     /// println!("Listening on port 1024");
     ///
     /// // Accept incoming connection
@@ -285,8 +288,12 @@ impl VirtioSocketDevice {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn listen(&self, port: u32) -> VZResult<VirtioSocketListener> {
-        tracing::debug!("VirtioSocketDevice::listen(port={})", port);
+    pub fn listen(&self, port: u32, backlog: usize) -> VZResult<VirtioSocketListener> {
+        tracing::debug!(
+            "VirtioSocketDevice::listen(port={}, backlog={})",
+            port,
+            backlog
+        );
 
         // SAFETY: All ObjC objects are obtained from valid classes via get_class. ObjC messages
         // use correct selectors and argument types. dispatch_sync_f blocks until completion, so
@@ -307,8 +314,8 @@ impl VirtioSocketDevice {
             }
 
             // Create the bounded channel for incoming connections (the
-            // callback refuses beyond its depth — see `LISTENER_BACKLOG`).
-            let (tx, rx) = listener_channel();
+            // callback refuses beyond its depth — see `listener_channel`).
+            let (tx, rx) = listener_channel(backlog);
 
             // Register listener and get handle
             let handle = register_listener(tx);
@@ -558,6 +565,18 @@ impl VirtioSocketConnection {
     }
 }
 
+impl From<IncomingConnection> for VirtioSocketConnection {
+    /// The queued entry becomes the connection: ownership of the descriptor
+    /// moves whole, and the connection's Drop closes it.
+    fn from(incoming: IncomingConnection) -> Self {
+        Self {
+            fd: incoming.fd.into_raw_fd(),
+            source_port: incoming.source_port,
+            destination_port: incoming.destination_port,
+        }
+    }
+}
+
 impl Drop for VirtioSocketConnection {
     fn drop(&mut self) {
         if self.fd >= 0 {
@@ -582,7 +601,7 @@ impl Drop for VirtioSocketConnection {
 ///
 /// ```rust,no_run
 /// # async fn example(device: &arcbox_vz::VirtioSocketDevice) -> Result<(), arcbox_vz::VZError> {
-/// let mut listener = device.listen(1024)?;
+/// let mut listener = device.listen(1024, 16)?;
 ///
 /// loop {
 ///     let conn = listener.accept().await?;
@@ -655,12 +674,7 @@ impl VirtioSocketListener {
                     incoming.source_port,
                     incoming.destination_port
                 );
-                Ok(VirtioSocketConnection {
-                    // Ownership moves to the connection, whose Drop closes it.
-                    fd: incoming.fd.into_raw_fd(),
-                    source_port: incoming.source_port,
-                    destination_port: incoming.destination_port,
-                })
+                Ok(VirtioSocketConnection::from(incoming))
             }
             None => {
                 // Channel closed
@@ -674,11 +688,7 @@ impl VirtioSocketListener {
     /// Returns `None` if no connection is available.
     pub fn try_accept(&mut self) -> Option<VirtioSocketConnection> {
         match self.receiver.try_recv() {
-            Ok(incoming) => Some(VirtioSocketConnection {
-                fd: incoming.fd.into_raw_fd(),
-                source_port: incoming.source_port,
-                destination_port: incoming.destination_port,
-            }),
+            Ok(incoming) => Some(VirtioSocketConnection::from(incoming)),
             Err(_) => None,
         }
     }

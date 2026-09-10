@@ -82,8 +82,8 @@ pub use socket::{VirtioSocketConnection, VirtioSocketDevice, VirtioSocketListene
 // pin the backlog bound and the queued-descriptor ownership without a VM
 // (`should_accept_connection` is the one production caller of these).
 pub use delegate::{
-    IncomingConnection, LISTENER_BACKLOG, ListenerHandle, listener_channel, register_listener,
-    send_connection, unregister_listener,
+    IncomingConnection, ListenerHandle, admit_connection, listener_channel,
+    listener_registry_is_locked, register_listener, unregister_listener,
 };
 
 pub use vm::{VirtualMachine, VirtualMachineState};

@@ -40,6 +40,15 @@ use proxenos_types::SandboxId;
 /// sequence after control (52000) and egress (52001).
 pub const INFERENCE_PORT: u32 = 52002;
 
+/// How many accepted connections the daemon's per-sandbox inference channel
+/// queues ahead of its server ([`InferenceChannelHandle::push`] is a
+/// `try_send`: the next one is refused, the guest reads EOF). The daemon's
+/// sink builds the channel at this depth, and the AVF transport's accept
+/// backlog on the inference port is the same number
+/// (`NativeMacOsVmBackend::listener_backlog`): the transport holds at most
+/// what the channel can take.
+pub const INFERENCE_QUEUE_DEPTH: usize = 16;
+
 /// In-guest loopback address the agent entrypoint's inference pump
 /// listens on. The `proxenos://broker` base-url sentinel translates to
 /// `http://{INFERENCE_GUEST_ADDR}` (+ the flavor's `/v1` suffix

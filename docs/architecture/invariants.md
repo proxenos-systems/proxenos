@@ -1249,7 +1249,9 @@ See also `docs/architecture/sandboxing.md`,
   52007 with no agent-protocol parsing. The daemon broker drives at most 32
   connections and queues 32 more per sandbox; a refused push drops the stream.
   This bounds broker admission; the AVF transport's accept callback is bounded
-  in front of it (`LISTENER_BACKLOG`, the vendored `arcbox-vz` bullet below) and
+  in front of it at the SAME depth (`AGENT_QUEUE_DEPTH` — each AVF port's
+  backlog is its consumer's own admission depth; the vendored `arcbox-vz`
+  bullet below) and
   the Firecracker mux is an ordinary `UnixListener` with the IPC descriptor
   reserve; neither bounds the guest threads and dials created before admission —
   the guest has no connection cap, in its one root trust domain.
@@ -1798,16 +1800,30 @@ See also `docs/architecture/sandboxing.md`,
   `i32` duplicated descriptor — a guest bursting connects to any per-VM port
   (52000/52001/52002/52007) could consume host descriptors ahead of the daemon's
   own admission, and a listener dropped with entries queued leaked them. The
-  vendored source bounds the backlog (`LISTENER_BACKLOG = 32`, the depth the agent
-  door queues per sandbox; the callback answers NO beyond it, so the guest's
-  connect fails) and owns each queued descriptor (`OwnedFd`: a refused entry and
-  every entry still queued when the listener drops are closed). Pinned by
+  vendored source bounds the backlog PER PORT at the depth the consumer passes
+  to `listen` (`NativeMacOsVmBackend::listener_backlog`: each port's backlog is
+  its daemon-side consumer's own admission depth, so the transport never refuses
+  a connection the consumer would have admitted and never holds more than it
+  would — control `CONTROL_LISTENER_BACKLOG = 1` (one handshake per VM), egress
+  `MAX_INFLIGHT_EGRESS = 256`, inference `INFERENCE_QUEUE_DEPTH = 16`, agent
+  `AGENT_QUEUE_DEPTH = 32`; the Unix tiers keep the kernel's `SOMAXCONN`, where a
+  pending connection costs no host descriptor; the callback answers NO beyond
+  the depth, so the guest's connect fails) and owns each queued descriptor
+  (`OwnedFd`: a refused entry and every entry still queued when the listener
+  drops are closed). A refusal is diagnosed OUTSIDE the registry lock, WARN once
+  per listener then debug (a stalled log sink under the lock would stall every
+  VM's callbacks; a flooding guest must not flood the log). Pinned by
   `avf_listener_backlog_is_bounded_and_queued_descriptors_close` (hermetic; the
-  registry + channel + `send_connection` are the production path minus the ObjC
-  glue), red under an unbounded depth, a leaked refusal, and a never-closing queue.
-  The daemon's per-sandbox budget (32 driven + 32 queued) bounds broker admission;
-  this bounds the transport queue in front of it; the guest's own relay threads and
-  dials remain the guest's (one root trust domain).
+  registry + channel + `admit_connection` — the callback's whole decision once
+  it owns the dup()'d descriptor — are the production path minus the ObjC
+  glue), red under an unbounded depth, a leaked refusal, and a never-closing
+  queue; `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the
+  table and the reviewed numbers); and
+  `avf_listener_refusal_is_logged_once_and_outside_the_registry_lock` (a layer
+  probes the lock from inside the event). The daemon's per-sandbox budget (32
+  driven + 32 queued) bounds broker admission; this bounds the transport queue
+  in front of it; the guest's own relay threads and dials remain the guest's
+  (one root trust domain).
 - **Embedded macOS guest image is hash-validated at unpack.**
   `proxenos-macos-guest.tar.zst` (Debian-trixie arm64 rootfs + vmlinuz +
   initrd.img, ~64MB compressed) embeds via `include_bytes!`.

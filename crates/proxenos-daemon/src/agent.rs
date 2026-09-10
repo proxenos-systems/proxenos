@@ -46,7 +46,8 @@ use proxenos_grants::Requester;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
-    AgentChannelHandle, AgentConnectionSink, AgentScope, BoxedAgentStream,
+    AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentConnectionSink, AgentScope,
+    BoxedAgentStream,
 };
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
@@ -376,7 +377,8 @@ impl AgentConnectionSink for AgentBroker {
     }
 
     fn open(&self, scope: AgentScope) -> AgentChannelHandle {
-        let (sender, mut receiver) = tokio::sync::mpsc::channel::<BoxedAgentStream>(32);
+        let (sender, mut receiver) =
+            tokio::sync::mpsc::channel::<BoxedAgentStream>(AGENT_QUEUE_DEPTH);
         let stop = self.shutdown.child_token();
         let serving_stop = stop.clone();
         let broker = self.clone();
@@ -389,7 +391,7 @@ impl AgentConnectionSink for AgentBroker {
                     Some(done) = tasks.join_next() => {
                         if let Err(error) = done { tracing::error!(%error, "agent connection task failed"); }
                     }
-                    next = receiver.recv(), if tasks.len() < 32 => {
+                    next = receiver.recv(), if tasks.len() < AGENT_DRIVEN_LIMIT => {
                         let Some(socket) = next else { break; };
                         let broker = broker.clone();
                         let stop = serving_stop.clone();

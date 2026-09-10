@@ -111,8 +111,10 @@ const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 /// no host is guaranteed either number and coupling the two would be a lie in
 /// both directions. What 256 buys is that one sandbox's flood cannot starve
 /// the shared IPC accept loop; raise it against a MEASUREMENT, never against a
-/// descriptor budget. (`future/0083`.)
-const MAX_INFLIGHT_EGRESS: usize = 256;
+/// descriptor budget. (`future/0083`.) Also the AVF transport's accept
+/// backlog on the egress port (`NativeMacOsVmBackend::listener_backlog`):
+/// the transport holds at most what this gate can admit at once.
+pub(crate) const MAX_INFLIGHT_EGRESS: usize = 256;
 
 /// Errors from binding or running the egress proxy.
 #[derive(Debug, thiserror::Error)]

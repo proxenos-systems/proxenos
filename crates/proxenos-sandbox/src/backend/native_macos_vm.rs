@@ -525,6 +525,38 @@ impl NativeMacOsVmBackend {
     /// unallocated) so the guest ABI stays constants-only.
     pub const AGENT_VSOCK_PORT: u32 = crate::agent::AGENT_PORT;
 
+    /// The control port's accept backlog: ONE. The guest entrypoint dials
+    /// [`Self::CONTROL_VSOCK_PORT`] once per VM to deliver its hello and
+    /// keeps that connection for the VM's life; a second connect can only be
+    /// a misbehaving guest, and it is refused at the transport instead of
+    /// spending a handshaker to fail at the nonce.
+    pub const CONTROL_LISTENER_BACKLOG: usize = 1;
+
+    /// The AVF transport's accept backlog per port: how many guest
+    /// connections the vendored listener's callback holds for this backend's
+    /// accept loop before answering NO (`arcbox_vz::listener_channel`; the
+    /// guest's connect fails). Each port's depth is its daemon-side
+    /// consumer's OWN admission depth — what that consumer can take at once
+    /// — so the transport never refuses a connection the consumer would have
+    /// admitted and never holds more than the consumer would: control takes
+    /// one handshake ([`Self::CONTROL_LISTENER_BACKLOG`]), egress admits
+    /// `MAX_INFLIGHT_EGRESS` tunnels at once, the inference channel queues
+    /// `INFERENCE_QUEUE_DEPTH`, the agent door queues `AGENT_QUEUE_DEPTH`
+    /// beyond the ones it drives. The Unix tiers' listeners keep the kernel's
+    /// `SOMAXCONN` backlog, where a pending connection costs no host
+    /// descriptor; here every pending one is a dup()'d host descriptor, which
+    /// is why the bound is explicit and per consumer. Pinned by
+    /// `avf_listener_backlog_per_port_is_the_consumers_admission_depth`.
+    pub(super) fn listener_backlog(port: u32) -> usize {
+        match port {
+            Self::CONTROL_VSOCK_PORT => Self::CONTROL_LISTENER_BACKLOG,
+            Self::EGRESS_VSOCK_PORT => crate::egress::MAX_INFLIGHT_EGRESS,
+            Self::INFERENCE_VSOCK_PORT => crate::inference::INFERENCE_QUEUE_DEPTH,
+            Self::AGENT_VSOCK_PORT => crate::agent::AGENT_QUEUE_DEPTH,
+            other => unreachable!("no AVF listener on port {other}"),
+        }
+    }
+
     /// Generate a fresh per-sandbox 256-bit nonce. Returns both
     /// hex-encoded form (for the kernel-cmdline carry) and raw
     /// bytes (for the pending-nonces table that
@@ -1177,7 +1209,10 @@ impl NativeMacOsVmBackend {
         // `accept_control_handshake`. On macOS this is the only
         // way host-side vsock works (see main.rs comment).
         let listener = match vm.socket_devices().first() {
-            Some(dev) => match dev.listen(Self::CONTROL_VSOCK_PORT) {
+            Some(dev) => match dev.listen(
+                Self::CONTROL_VSOCK_PORT,
+                Self::listener_backlog(Self::CONTROL_VSOCK_PORT),
+            ) {
                 Ok(l) => l,
                 Err(e) => {
                     let err = SandboxError::Backend(format!("avf listener install: {e}"));
@@ -1221,7 +1256,9 @@ impl NativeMacOsVmBackend {
                 other => unreachable!("the create plan names no port {other}"),
             };
             let result = match vm.socket_devices().first() {
-                Some(dev) => dev.listen(port).map_err(|e| e.to_string()),
+                Some(dev) => dev
+                    .listen(port, Self::listener_backlog(port))
+                    .map_err(|e| e.to_string()),
                 None => Err(format!("vm has no socket device for {label} listener")),
             };
             let listener = match result {
@@ -3052,23 +3089,29 @@ mod tests {
     /// The per-VM listener's accept-side backpressure (gortyn/3.3, the
     /// Codex round's High, fixed in the vendored `arcbox-vz`): between the
     /// framework's accept callback and this backend's accept loop a listener
-    /// holds at most `LISTENER_BACKLOG` guest connections — the callback
-    /// REFUSES the next one (the guest's connect fails) instead of queueing
-    /// it without bound — and every queued entry OWNS its duplicated host
-    /// descriptor, so a refused entry and every entry still queued when the
-    /// listener drops are closed, never leaked as bare integers. Hermetic:
-    /// the registry, the bounded channel and `send_connection` are the
-    /// production path minus the ObjC glue; each queued descriptor is one
-    /// end of a socketpair whose other end the test reads — `WouldBlock`
-    /// while the entry lives, EOF once it is closed.
+    /// holds at most the depth its consumer passed to `listener_channel` —
+    /// the callback REFUSES the next one (the guest's connect fails) instead
+    /// of queueing it without bound — and every queued entry OWNS its
+    /// duplicated host descriptor, so a refused entry and every entry still
+    /// queued when the listener drops are closed, never leaked as bare
+    /// integers. Hermetic: the registry, the bounded channel and
+    /// `admit_connection` (the callback's whole decision once it owns the
+    /// dup()'d descriptor — above it the ObjC body is the dup and two port
+    /// reads, exercised only by a live VM) are the production path minus the
+    /// ObjC glue; each queued descriptor is one end of a socketpair whose
+    /// other end the test reads — `WouldBlock` while the entry lives, EOF
+    /// once it is closed. The depth is a small test-local number: the
+    /// per-port production depths are pinned by
+    /// `avf_listener_backlog_per_port_is_the_consumers_admission_depth`.
     #[tokio::test]
     async fn avf_listener_backlog_is_bounded_and_queued_descriptors_close() {
         use arcbox_vz::{
-            IncomingConnection, LISTENER_BACKLOG, listener_channel, register_listener,
-            send_connection, unregister_listener,
+            IncomingConnection, admit_connection, listener_channel, register_listener,
+            unregister_listener,
         };
         use std::io::{ErrorKind, Read as _};
 
+        const DEPTH: usize = 4;
         let entry = |fd: std::os::fd::OwnedFd| IncomingConnection {
             fd,
             source_port: 1,
@@ -3085,14 +3128,17 @@ mod tests {
             other => panic!("unexpected peer state: {other:?}"),
         };
 
-        let (tx, rx) = listener_channel();
+        let (tx, rx) = listener_channel(DEPTH);
         let handle = register_listener(tx);
 
         // Fill the backlog: every entry admitted, every descriptor still open.
         let mut peers = Vec::new();
-        for i in 0..LISTENER_BACKLOG {
+        for i in 0..DEPTH {
             let (peer, queued) = pair();
-            assert!(send_connection(handle, entry(queued)), "entry {i} admitted");
+            assert!(
+                admit_connection(handle, entry(queued)),
+                "entry {i} admitted"
+            );
             peers.push(peer);
         }
         for (i, peer) in peers.iter_mut().enumerate() {
@@ -3102,8 +3148,8 @@ mod tests {
         // One past the depth: refused, and its descriptor closed at once.
         let (mut refused, queued) = pair();
         assert!(
-            !send_connection(handle, entry(queued)),
-            "the callback must refuse beyond LISTENER_BACKLOG"
+            !admit_connection(handle, entry(queued)),
+            "the callback must refuse beyond the listener's depth"
         );
         assert_eq!(
             state(&mut refused),
@@ -3124,7 +3170,110 @@ mod tests {
 
         // After unregistering, a send is refused and closed the same way.
         let (mut late, queued) = pair();
-        assert!(!send_connection(handle, entry(queued)));
+        assert!(!admit_connection(handle, entry(queued)));
         assert_eq!(state(&mut late), "closed");
+    }
+
+    /// The AVF transport's per-port accept backlog IS each consumer's own
+    /// admission depth (gortyn/3.3 re-review): the transport never refuses a
+    /// guest connection the daemon-side consumer would have admitted, and
+    /// never holds more than it would. Both halves pinned — the linkage (the
+    /// table reads the consumer's constant) and the reviewed number (a
+    /// consumer's depth that moves must move this row, its doc and the
+    /// review record with it).
+    #[test]
+    fn avf_listener_backlog_per_port_is_the_consumers_admission_depth() {
+        let backlog = NativeMacOsVmBackend::listener_backlog;
+        for (port, depth, expected) in [
+            (
+                NativeMacOsVmBackend::CONTROL_VSOCK_PORT,
+                NativeMacOsVmBackend::CONTROL_LISTENER_BACKLOG,
+                1,
+            ),
+            (
+                NativeMacOsVmBackend::EGRESS_VSOCK_PORT,
+                crate::egress::MAX_INFLIGHT_EGRESS,
+                256,
+            ),
+            (
+                NativeMacOsVmBackend::INFERENCE_VSOCK_PORT,
+                crate::inference::INFERENCE_QUEUE_DEPTH,
+                16,
+            ),
+            (
+                NativeMacOsVmBackend::AGENT_VSOCK_PORT,
+                crate::agent::AGENT_QUEUE_DEPTH,
+                32,
+            ),
+        ] {
+            assert_eq!(backlog(port), depth, "port {port}: the consumer's depth");
+            assert_eq!(backlog(port), expected, "port {port}: the reviewed number");
+            assert!(
+                backlog(port) >= 1,
+                "port {port}: tokio refuses a zero depth"
+            );
+        }
+    }
+
+    /// A full-backlog refusal is diagnosed OUTSIDE the listener registry's
+    /// lock, and loudly once (gortyn/3.3 re-review): the framework runs the
+    /// accept callback per guest connect, per VM, on its own queue, and
+    /// proxd's log sink is synchronous — a WARN written under the global
+    /// registry lock would let one VM's blocked sink stall every other VM's
+    /// callbacks, registrations and teardowns; a WARN per refused connect
+    /// would let a flooding guest flood the host's log. Observed from inside
+    /// the event: a layer records each refusal's level and whether the
+    /// registry lock was held at that moment.
+    #[tokio::test]
+    async fn avf_listener_refusal_is_logged_once_and_outside_the_registry_lock() {
+        use arcbox_vz::{
+            IncomingConnection, admit_connection, listener_channel, listener_registry_is_locked,
+            register_listener, unregister_listener,
+        };
+        use std::sync::Mutex;
+        use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt as _};
+
+        struct Refusals(Arc<Mutex<Vec<(tracing::Level, bool)>>>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Refusals {
+            fn on_event(&self, event: &tracing::Event<'_>, _ctx: LayerContext<'_, S>) {
+                if event.metadata().target().starts_with("arcbox_vz") {
+                    self.0
+                        .lock()
+                        .unwrap()
+                        .push((*event.metadata().level(), listener_registry_is_locked()));
+                }
+            }
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(Refusals(Arc::clone(&seen)));
+
+        let entry = || {
+            let (_peer, queued) = UnixStream::pair().unwrap();
+            IncomingConnection {
+                fd: std::os::fd::OwnedFd::from(queued),
+                source_port: 1,
+                destination_port: NativeMacOsVmBackend::AGENT_VSOCK_PORT,
+            }
+        };
+        let (tx, _rx) = listener_channel(1);
+        let handle = register_listener(tx);
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(admit_connection(handle, entry()), "the one entry admitted");
+            assert!(!admit_connection(handle, entry()), "the second refused");
+            assert!(!admit_connection(handle, entry()), "the third refused");
+        });
+        unregister_listener(handle);
+
+        let seen = seen.lock().unwrap();
+        let levels: Vec<_> = seen.iter().map(|(level, _)| *level).collect();
+        assert_eq!(
+            levels,
+            [tracing::Level::WARN, tracing::Level::DEBUG],
+            "the first refusal WARNs, the next logs at debug: {seen:?}"
+        );
+        assert!(
+            seen.iter().all(|(_, locked)| !locked),
+            "a refusal's diagnostic ran under the registry lock: {seen:?}"
+        );
     }
 }

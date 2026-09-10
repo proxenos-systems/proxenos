@@ -327,8 +327,9 @@ vsock = "0.5"
 # diff + rationale. The SAME patch file (the drift checker admits one per
 # crate) carries the second local fix (gortyn/3.3): the per-port accept
 # callback queued guest connections without bound and as bare `i32`
-# descriptors — the vendored source bounds the backlog (`LISTENER_BACKLOG`,
-# the callback refuses beyond it) and owns each queued descriptor
+# descriptors — the vendored source bounds the backlog per port at the depth
+# the consumer passes to `listen` (the callback refuses beyond it, and logs
+# the refusal outside its registry lock) and owns each queued descriptor
 # (`OwnedFd`, closed on drop). Both fixes must survive a bump.
 arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
 # v1.0/phase-12 (M12.1): Win32 FFI for the cfg(windows) IPC seam — the
