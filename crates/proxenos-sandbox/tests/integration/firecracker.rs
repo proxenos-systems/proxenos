@@ -30,11 +30,11 @@ use proxenos_ipc::Connection;
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc;
 use proxenos_sandbox::agent::{AgentChannelHandle, AgentConnectionSink, AgentScope};
-use proxenos_sandbox::backend::FirecrackerBackend;
 use proxenos_sandbox::backend::firecracker::{
     FcHandle, FirecrackerBackendDeps, read_proc_starttime,
 };
 use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
+use proxenos_sandbox::backend::{FirecrackerBackend, NativeSandboxBackend};
 use proxenos_sandbox::egress::EgressProxy;
 use proxenos_sandbox::inference::{
     BoxedInferenceStream, InferenceChannelHandle, InferenceConnectionSink,
@@ -589,7 +589,7 @@ async fn create_spawns_configures_and_destroy_reaps() {
         .backend
         .create(
             fx.mint_pass().await,
-            native_vm_spec(),
+            dns_spec(github_policy()),
             fx.user,
             None,
             fx.session,
@@ -615,6 +615,16 @@ async fn create_spawns_configures_and_destroy_reaps() {
         );
     }
 
+    // The fake guest never handshakes, so the files are still queued.
+    // This positive control keeps the teardown observation non-vacuous.
+    assert!(
+        fx.backend
+            .teardown_snapshot(sandbox.id)
+            .await
+            .pending_client_files,
+        "DnsAllowList create must retain client files until a handshake"
+    );
+
     // Destroy: killpg + the supervisor reaps → the fake VMM is gone.
     fx.backend
         .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
@@ -635,6 +645,84 @@ async fn create_spawns_configures_and_destroy_reaps() {
     // Linux host, and the parity assertion is never entirely unexercised.
     crate::lifecycle_parity::assert_torn_down(&*fx.backend, sandbox.id).await;
     baseline.assert_returned("native_linux_vm").await;
+}
+
+/// A VMM refusal happens after the files were queued but before the row
+/// exists. The fake records the exact ID outside the directory rollback
+/// removes, so the observation can detect a leaked pre-start map entry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_api_failure_discards_pending_client_files() {
+    let fx = build_fixture().await;
+    std::fs::write(fx.state_dir.join("fc-fake-vmm-refuse-start"), b"").unwrap();
+    let error = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            dns_spec(github_policy()),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect_err("the fake VMM refuses InstanceStart");
+    assert!(error.to_string().contains("500"), "{error}");
+    let id = std::fs::read_to_string(fx.state_dir.join("fc-fake-vmm-refused-sandbox"))
+        .expect("the failure reached InstanceStart with an attributed sandbox ID");
+    let sandbox_id = SandboxId(Uuid::parse_str(&id).unwrap());
+    crate::lifecycle_parity::assert_torn_down(&*fx.backend, sandbox_id).await;
+    assert!(fx.store.get_sandbox(sandbox_id).await.unwrap().is_none());
+    assert!(!fx.state_dir.join("fc").join(id).exists());
+}
+
+/// An unobserved exit before the handshake must clear the same queued
+/// files as explicit destroy, through the supervisor's own cleanup path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn supervisor_discards_pending_client_files_before_handshake() {
+    let fx = build_fixture().await;
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            dns_spec(github_policy()),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        fx.backend
+            .teardown_snapshot(sandbox.id)
+            .await
+            .pending_client_files,
+        "the fake guest must still have queued files before its unobserved exit"
+    );
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+    assert!(handle.identity_matches(), "signal only this fixture's VMM");
+    rustix::process::kill_process_group(
+        rustix::process::Pid::from_raw(handle.pid).unwrap(),
+        rustix::process::Signal::TERM,
+    )
+    .unwrap();
+    // The audit is emitted after map cleanup and the terminal row update.
+    wait_for_kind(&fx.audit, "sandbox.unexpected_termination").await;
+    crate::lifecycle_parity::assert_torn_down(&*fx.backend, sandbox.id).await;
+    assert!(
+        fx.store
+            .get_sandbox(sandbox.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .sandbox
+            .terminated_at
+            .is_some()
+    );
+    assert!(wait_pid_gone(handle.pid, Duration::from_secs(5)).await);
+    baseline.assert_returned("native_linux_vm supervisor").await;
 }
 
 /// byzantion/8.2: the backend must PUT the in-guest-MAC-stack tokens on the

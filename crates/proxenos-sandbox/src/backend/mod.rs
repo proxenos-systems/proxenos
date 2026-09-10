@@ -134,6 +134,8 @@ pub struct TeardownSnapshot {
     pub pending_nonce: bool,
     /// Pre-handshake credential resolutions are still retained.
     pub pending_credentials: bool,
+    /// Pre-handshake SSH client files are still retained.
+    pub pending_client_files: bool,
     /// An egress policy is still registered with the proxy. `None` = this
     /// backend has no egress proxy wired.
     pub egress_policy: Option<bool>,

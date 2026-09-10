@@ -1288,6 +1288,12 @@ impl super::NativeSandboxBackend for NativeLinuxBackend {
                 .read()
                 .await
                 .contains_key(&sandbox_id),
+            pending_client_files: self
+                .control
+                .pending_client_files
+                .read()
+                .await
+                .contains_key(&sandbox_id),
             egress_policy: match &self.egress {
                 Some(egress) => Some(egress.is_registered(sandbox_id).await),
                 None => None,

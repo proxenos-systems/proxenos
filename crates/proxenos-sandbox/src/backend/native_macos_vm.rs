@@ -700,7 +700,7 @@ impl NativeMacOsVmBackend {
     }
 
     /// The VM-free half of [`Self::rollback_started_vm`]: drop the
-    /// vsock attribution and both pending maps `create()` populated
+    /// vsock attribution and all pending maps `create()` populated
     /// BEFORE the start, so a fast-handshaking guest could not race
     /// them. Split out because it is the half a host without the AVF
     /// entitlement can actually test.
@@ -1110,18 +1110,14 @@ impl NativeMacOsVmBackend {
         // overwritten by the next create.
         let start_vm = Arc::clone(&vm);
         let rollback_vm = Arc::clone(&vm);
-        let attribution = Arc::clone(&self.attribution);
-        let pending_nonces = Arc::clone(&self.control.pending_nonces);
-        let pending_credentials = Arc::clone(&self.control.pending_credentials);
-        let pending_client_files = Arc::clone(&self.control.pending_client_files);
+        let rollback_backend = Arc::clone(self);
         let (started, disposition) = spawn_serialized_start(
             Arc::clone(&self.avf_start_lock),
             async move { Self::start_vm_async(&start_vm).await },
             async move {
-                attribution.unregister_vsock(cid).await;
-                pending_nonces.write().await.remove(&sandbox_id);
-                pending_credentials.write().await.remove(&sandbox_id);
-                pending_client_files.write().await.remove(&sandbox_id);
+                rollback_backend
+                    .rollback_pre_start_registrations(sandbox_id, cid)
+                    .await;
                 let _ = Self::stop_vm_async(&rollback_vm).await;
             },
         );
@@ -1610,6 +1606,12 @@ impl super::NativeSandboxBackend for NativeMacOsVmBackend {
                 .read()
                 .await
                 .contains_key(&sandbox_id),
+            pending_client_files: self
+                .control
+                .pending_client_files
+                .read()
+                .await
+                .contains_key(&sandbox_id),
             egress_policy: match &self.egress {
                 Some(egress) => Some(egress.is_registered(sandbox_id).await),
                 None => None,
@@ -1922,6 +1924,7 @@ async fn handshake_one_conn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::NativeSandboxBackend;
     use crate::spec::{NetworkingMode, ResourceLimits, WasiFeatures};
     use proxenos_audit::SqliteAuditLog;
     use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl};
@@ -2102,6 +2105,27 @@ mod tests {
     /// then may a second start install the vendored global sender.
     #[tokio::test]
     async fn timed_out_start_holds_slot_through_completion_and_rollback() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let cid = 11;
+        backend.control.pending_client_files.write().await.insert(
+            sandbox_id,
+            PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
+                ssh_config: "Host *\n".into(),
+                known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
+                matched: 1,
+                skipped: vec![],
+            })
+            .unwrap(),
+        );
+        assert!(
+            backend
+                .teardown_snapshot(sandbox_id)
+                .await
+                .pending_client_files
+        );
+        let rollback_backend = Arc::clone(&backend);
         let lock = Arc::new(tokio::sync::Mutex::new(()));
         let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
         let rollback_done = Arc::new(tokio::sync::Notify::new());
@@ -2112,6 +2136,9 @@ mod tests {
                 let _ = release_first_rx.await;
             },
             async move {
+                rollback_backend
+                    .rollback_pre_start_registrations(sandbox_id, cid)
+                    .await;
                 rollback_signal.notify_one();
             },
         );
@@ -2146,6 +2173,13 @@ mod tests {
             .await
             .unwrap();
         second_disposition.send(StartDisposition::Keep).unwrap();
+        assert!(
+            !backend
+                .teardown_snapshot(sandbox_id)
+                .await
+                .pending_client_files,
+            "serialized-start rollback must discard queued client files"
+        );
     }
 
     /// R22 (repo-correctness hardening), the testable half: the
@@ -2178,9 +2212,31 @@ mod tests {
             },
         );
 
+        backend.control.pending_client_files.write().await.insert(
+            sandbox_id,
+            PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
+                ssh_config: "Host *\n".into(),
+                known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
+                matched: 1,
+                skipped: vec![],
+            })
+            .unwrap(),
+        );
+        assert!(
+            backend
+                .teardown_snapshot(sandbox_id)
+                .await
+                .pending_client_files
+        );
+
         backend
             .rollback_pre_start_registrations(sandbox_id, cid)
             .await;
+        assert_eq!(
+            backend.teardown_snapshot(sandbox_id).await,
+            super::super::TeardownSnapshot::default(),
+            "create rollback must discard every pre-start registration"
+        );
 
         assert!(
             !backend

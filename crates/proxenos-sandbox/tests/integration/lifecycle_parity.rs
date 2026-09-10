@@ -16,9 +16,10 @@
 //!
 //! What it asserts: after `destroy`, a backend holds NOTHING for the sandbox —
 //! no runtime entry (which owns the accept-loop task handles), no live control
-//! channel, no pending nonce, no pending credentials, and no registered egress
-//! policy. Four separate drifts between the four backends' teardown paths were
-//! found in this effort (R17, R19, R20, R22); this is the assertion that keeps
+//! channel, no pending nonce, no pending credentials or SSH client files, and
+//! no registered egress policy. Four separate drifts between the four
+//! backends' teardown paths were found in this effort (R17, R19, R20, R22);
+//! this is the assertion that keeps
 //! a fifth from being invisible.
 //!
 //! **Skips are loud and defeatable.** A backend whose live arm cannot run on
