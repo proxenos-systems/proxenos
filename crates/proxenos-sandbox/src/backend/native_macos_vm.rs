@@ -531,7 +531,9 @@ impl NativeMacOsVmBackend {
     /// that same connection — it never retries here. The backlog bounds
     /// PENDING callbacks only: a second connect while the first is still
     /// queued is refused, but once the accept loop has drained the slot
-    /// another connect is admitted and its handshaker fails at the nonce.
+    /// another connect can be admitted and undergoes the normal handshake
+    /// checks. Accept order does not determine which Hello consumes the
+    /// pending nonce.
     pub const CONTROL_LISTENER_BACKLOG: usize = 1;
 
     /// The AVF transport's accept backlog per port: how many guest
