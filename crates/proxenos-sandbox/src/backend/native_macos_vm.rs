@@ -1332,6 +1332,7 @@ impl NativeMacOsVmBackend {
             listener,
             Arc::clone(self),
             sandbox_id,
+            cid,
         ));
 
         // v1.0/3.5: register the egress policy and spawn the egress
@@ -1690,17 +1691,20 @@ impl PeerAttribution for NativeMacOsVmBackend {
 /// Per-VM `VZVirtioSocketListener` accept loop. The macOS
 /// equivalent of `proxenos-daemon`'s centralized accept loop —
 /// see main.rs's WARN message for why it lives here per-VM
-/// instead. For every guest dial-in:
-///
-/// 1. Wrap the AVF-supplied fd as a `proxenos_ipc::Connection`
-///    with `peer.cid = backend.cid_of(sandbox_id)`.
-/// 2. Spawn a short-lived task that reads the first frame off
-///    the wire. The frame MUST be `SandboxControlHello`; if not,
-///    the connection is rejected with `bad_request` and dropped.
-/// 3. The handshake task hands the connection +
-///    `SandboxControlHello` to `accept_control_handshake` for
-///    nonce + CID verification and installation of the
-///    `LiveControlChannel`.
+/// instead. For every guest dial-in it spawns one
+/// [`control_handshake`] with the accepted connection ITSELF: no
+/// await stands between the accept and the spawn, the accepted
+/// `VirtioSocketConnection` closes on Drop, and the handshake
+/// future owns it from construction, so this loop aborted at any
+/// point closes a descriptor exactly once (the re-review found the
+/// old loop parked on the `active_vms` read lock holding a bare
+/// `into_raw_fd()` integer — the supervisor aborts the loop while
+/// holding that lock's write side, and the cancellation dropped an
+/// `i32`). The VM's CID is the loop's argument: the row lookup the
+/// old loop awaited for it is redundant, since the supervisor and
+/// `destroy` both abort this loop in the critical section that
+/// removes the row, and a connection that still arrives fails the
+/// handshake at the nonce like any unknown hello.
 ///
 /// On listener accept-error the loop logs + breaks. Drop on the
 /// `JoinHandle` cancels the loop.
@@ -1708,6 +1712,7 @@ async fn run_vsock_listener_loop(
     mut listener: arcbox_vz::VirtioSocketListener,
     backend: Arc<NativeMacOsVmBackend>,
     sandbox_id: SandboxId,
+    cid: u32,
 ) {
     loop {
         let conn = match listener.accept().await {
@@ -1721,29 +1726,12 @@ async fn run_vsock_listener_loop(
                 break;
             }
         };
-        let fd = conn.into_raw_fd();
-        let cid = {
-            let active = backend.active_vms.read().await;
-            active.get(&sandbox_id).map(|v| v.cid)
-        };
-        let Some(cid) = cid else {
-            // VM was already torn down; close the inbound fd.
-            // SAFETY: fd is the raw fd from `into_raw_fd`, owned.
-            unsafe {
-                libc::close(fd);
-            }
-            continue;
-        };
-        let backend_clone = Arc::clone(&backend);
-        tokio::spawn(async move {
-            if let Err(e) = handshake_one_conn(backend_clone, sandbox_id, fd, cid).await {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "macOS guest handshake failed"
-                );
-            }
-        });
+        tokio::spawn(control_handshake(
+            Arc::clone(&backend),
+            sandbox_id,
+            cid,
+            conn,
+        ));
     }
 }
 
@@ -1943,19 +1931,47 @@ async fn run_agent_listener_loop(
 /// it's a `SandboxControlHello` bound to THIS listener's sandbox
 /// (the shared [`read_bound_control_hello`] middle), and hand the
 /// connection to the backend's `accept_control_handshake`.
-async fn handshake_one_conn(
+/// One accepted control connection, from the transport's handoff to the
+/// handshake's verdict: the descriptor moves into a `proxenos_ipc::Connection`
+/// (`peer.cid` = the VM's), the first frame MUST be a `SandboxControlHello`
+/// (else `bad_request` and dropped), and `accept_control_handshake` verifies
+/// nonce + CID and installs the `LiveControlChannel`. Takes the accepted
+/// `VirtioSocketConnection` ITSELF, never its raw descriptor: the future
+/// owns a closing handle from the moment it is built, so a future dropped
+/// before its first poll (the runtime shutting down, the accept loop aborted
+/// with a spawn in flight) closes the descriptor exactly once through the
+/// connection's Drop instead of leaking a bare integer; the wrap happens
+/// before the first await, and `Connection` closes on Drop from there on.
+/// Pinned by `avf_control_handshake_future_owns_its_connection_until_polled`.
+async fn control_handshake(
     backend: Arc<NativeMacOsVmBackend>,
     sandbox_id: SandboxId,
-    fd: std::os::fd::RawFd,
     cid: u32,
-) -> Result<(), SandboxError> {
-    // SAFETY: fd came from `arcbox_vz::VirtioSocketConnection::into_raw_fd`,
-    // which transfers ownership exactly once and stops dropping
-    // the wrapper.
-    let mut conn = unsafe { Connection::from_owned_vsock_fd(fd, cid) }
-        .map_err(|e| SandboxError::Backend(format!("wrap vsock fd: {e}")))?;
-    let hello = read_bound_control_hello(&mut conn, sandbox_id, "this listener's VM").await?;
-    backend.accept_control_handshake(conn, hello).await
+    conn: arcbox_vz::VirtioSocketConnection,
+) {
+    let fd = conn.into_raw_fd();
+    // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`, which
+    // transfers ownership exactly once and stops the wrapper's Drop;
+    // `from_owned_vsock_fd` adopts it and, on its own failure, has already
+    // closed it (the stream it built is dropped).
+    let outcome = match unsafe { Connection::from_owned_vsock_fd(fd, cid) } {
+        Ok(mut conn) => {
+            async {
+                let hello =
+                    read_bound_control_hello(&mut conn, sandbox_id, "this listener's VM").await?;
+                backend.accept_control_handshake(conn, hello).await
+            }
+            .await
+        }
+        Err(e) => Err(SandboxError::Backend(format!("wrap vsock fd: {e}"))),
+    };
+    if let Err(e) = outcome {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            error = %e,
+            "macOS guest handshake failed"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -3274,6 +3290,45 @@ mod tests {
         assert!(
             seen.iter().all(|(_, locked)| !locked),
             "a refusal's diagnostic ran under the registry lock: {seen:?}"
+        );
+    }
+
+    /// The control-port handshake future OWNS its accepted connection from
+    /// construction (gortyn/3.3 re-review): the accept loop spawns it with
+    /// no await in between, so a future dropped before its first poll — the
+    /// loop aborted by the supervisor with a spawn in flight, the runtime
+    /// shutting down — closes the guest's descriptor exactly once through
+    /// the connection's Drop. The old loop moved a bare `into_raw_fd()`
+    /// integer across an await and into the task; a cancellation there
+    /// dropped an `i32` and leaked the duplicated descriptor. Observed from
+    /// the guest's side of a socketpair: EOF once the unpolled future is
+    /// dropped (`WouldBlock` would be the leak).
+    #[tokio::test]
+    async fn avf_control_handshake_future_owns_its_connection_until_polled() {
+        use arcbox_vz::{IncomingConnection, VirtioSocketConnection};
+        use std::io::{ErrorKind, Read as _};
+
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let (mut guest, accepted) = UnixStream::pair().unwrap();
+        guest.set_nonblocking(true).unwrap();
+        // The transport's handoff shape: the queued entry becomes the
+        // accepted connection the loop receives from `accept()`.
+        let conn = VirtioSocketConnection::from(IncomingConnection {
+            fd: std::os::fd::OwnedFd::from(accepted),
+            source_port: 1,
+            destination_port: NativeMacOsVmBackend::CONTROL_VSOCK_PORT,
+        });
+
+        let future = control_handshake(backend, SandboxId(Uuid::new_v4()), 7, conn);
+        assert!(
+            matches!(guest.read(&mut [0u8; 1]), Err(e) if e.kind() == ErrorKind::WouldBlock),
+            "the unpolled future holds the connection open"
+        );
+        drop(future);
+        assert!(
+            matches!(guest.read(&mut [0u8; 1]), Ok(0)),
+            "dropping the unpolled future must close the accepted descriptor"
         );
     }
 }
