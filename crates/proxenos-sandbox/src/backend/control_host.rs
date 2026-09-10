@@ -1948,18 +1948,16 @@ mod tests {
         }
     }
 
-    /// The deliver-then-expose invariant for the client files, both
-    /// orderings of "an exec" against "the files" made deterministic:
-    /// (1) an exec attempted BEFORE the handshake finds no channel
-    /// (`not_found`) — nothing can land ahead of the files; (2) after the
-    /// handshake the guest reads `SandboxControlReady` FIRST, the
-    /// `SshClientFiles` SECOND (no credentials pending: the files follow
-    /// Ready directly), and the first exec a caller lands is THIRD on the
-    /// wire — the files were enqueued before `live_control_channels`
-    /// exposed the channel. The exec completes normally once the guest
-    /// answers its `ExitFrame`.
+    /// Pin the race inside the handshake, not just either side of it:
+    /// while pending files are locked, an exec must return `not_found`;
+    /// while publication is locked, the guest must receive the files.
+    /// Then the first successful exec must be third on the wire, after
+    /// Ready and SshClientFiles (there are no pending credentials here).
     #[tokio::test]
     async fn ready_frame_precedes_client_files_and_client_files_precede_exec() {
+        use std::future::{Future, poll_fn};
+        use std::task::Poll;
+
         let tmp = TempDir::new().unwrap();
         let th = test_host(&tmp).await;
         let (user_id, session_id) = seed_user_session(&th.pool).await;
@@ -1997,60 +1995,108 @@ mod tests {
             wall_time: std::time::Duration::from_secs(5),
         };
 
-        // Ordering 1: an exec before the handshake — no channel, nothing
-        // sent, the files still queued.
         let early_pass = exec_pass(&th, user_id, session_id).await;
-        let early = th.host.exec_in(early_pass, sandbox_id, exec()).await;
-        assert!(
-            matches!(early, Err(SandboxError::NotFound)),
-            "before the handshake there is no channel to exec on: {early:?}"
-        );
-        assert!(
-            th.host
-                .pending_client_files
-                .read()
-                .await
-                .contains_key(&sandbox_id)
-        );
-
         let (daemon, mut guest) = conn_pair();
-        th.host
-            .accept_control_handshake(
-                &StubAttribution {
-                    attributed: Some(sandbox_id),
-                },
+        {
+            // Keep the real handshake parked at step 5b. Its newly
+            // created outgoing queue has room for 64 frames, so stalling
+            // the transport cannot block either handshake enqueue.
+            let pending_files = th.host.pending_client_files.write().await;
+            let attribution = StubAttribution {
+                attributed: Some(sandbox_id),
+            };
+            // Disable cooperative-budget yields only for these manually
+            // polled futures: Pending must identify an actual await,
+            // rather than an unrelated scheduler budget checkpoint.
+            let handshake = tokio::task::coop::unconstrained(th.host.accept_control_handshake(
+                &attribution,
                 daemon,
                 SandboxControlHello {
                     sandbox_id,
                     nonce,
                     request_id: 9,
                 },
+            ));
+            tokio::pin!(handshake);
+            let ready = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::select! {
+                    result = &mut handshake => panic!(
+                        "the pending-files lock must prevent handshake completion: {result:?}"
+                    ),
+                    ready = guest.recv::<ServerFrame>() => ready.unwrap().unwrap(),
+                }
+            })
+            .await
+            .expect("Ready arrives before pending files are consumed");
+            assert_eq!(ready.request_id, 9);
+            assert!(matches!(
+                ready.body,
+                Some(server_frame::Body::SandboxControlReady(_))
+            ));
+
+            // Ready has been received, so its write can no longer block.
+            // Poll the handshake through the remaining immediately-ready
+            // steps until it parks on the pending-files lock we hold.
+            assert!(
+                poll_fn(|cx| Poll::Ready(handshake.as_mut().poll(cx)))
+                    .await
+                    .is_pending(),
+                "the handshake is still waiting for the pending files"
+            );
+            assert!(pending_files.contains_key(&sandbox_id));
+            let early =
+                tokio::task::coop::unconstrained(th.host.exec_in(early_pass, sandbox_id, exec()));
+            tokio::pin!(early);
+            let early_result = poll_fn(|cx| Poll::Ready(early.as_mut().poll(cx))).await;
+            assert!(
+                matches!(early_result, Poll::Ready(Err(SandboxError::NotFound))),
+                "an exec during the blocked handshake must immediately return not_found: \
+                 {early_result:?}"
+            );
+
+            // Also pin the adjacent swap: publishing immediately before
+            // send_ssh_client_files would pass the first checkpoint. Hold
+            // publication itself, release the files, and advance the real
+            // handshake until its publication write is blocked. The owner
+            // task must already have the files queued and may deliver them
+            // independently while the handshake remains parked here.
+            let unpublished = th.host.live_control_channels.read().await;
+            assert!(!unpublished.contains_key(&sandbox_id));
+            drop(pending_files);
+            assert!(
+                poll_fn(|cx| Poll::Ready(handshake.as_mut().poll(cx)))
+                    .await
+                    .is_pending(),
+                "the publication lock must prevent handshake completion"
+            );
+            let files_frame = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                guest.recv::<SandboxControlFrame>(),
             )
             .await
-            .expect("handshake should succeed");
-
-        // FIRST frame: Ready.
-        let ready = guest.recv::<ServerFrame>().await.unwrap().unwrap();
-        assert_eq!(ready.request_id, 9);
-        assert!(matches!(
-            ready.body,
-            Some(server_frame::Body::SandboxControlReady(_))
-        ));
-        // SECOND frame: the client files, with no credentials in between.
-        let files_frame = recv_control_frame(&mut guest).await;
-        match files_frame.body {
-            Some(ScfBody::SshClientFiles(files)) => {
-                assert_eq!(files.ssh_config, b"Host *\n    ProxyCommand x\n");
-                assert_eq!(
-                    files.known_hosts,
-                    b"# derived\ngithub.com ssh-ed25519 AAAA\n"
-                );
+            .expect("SshClientFiles must arrive while channel publication is still blocked")
+            .unwrap()
+            .expect("the daemon side is still open");
+            match files_frame.body {
+                Some(ScfBody::SshClientFiles(files)) => {
+                    assert_eq!(files.ssh_config, b"Host *\n    ProxyCommand x\n");
+                    assert_eq!(
+                        files.known_hosts,
+                        b"# derived\ngithub.com ssh-ed25519 AAAA\n"
+                    );
+                }
+                other => panic!("expected SshClientFiles before publication, got {other:?}"),
             }
-            other => panic!("expected SshClientFiles frame, got {other:?}"),
+            assert!(!unpublished.contains_key(&sandbox_id));
+            drop(unpublished);
+            tokio::time::timeout(std::time::Duration::from_secs(5), &mut handshake)
+                .await
+                .expect("releasing publication lets the handshake complete")
+                .expect("handshake should succeed");
         }
         assert!(th.host.has_live_control_channel(sandbox_id).await);
 
-        // Ordering 2: the first exec a caller can land is THIRD on the
+        // The first exec a caller can land is THIRD on the
         // wire; the guest answers its ExitFrame and the exec completes.
         let host = Arc::new(th.host);
         let execing = tokio::spawn({
