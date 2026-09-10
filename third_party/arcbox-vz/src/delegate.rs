@@ -119,10 +119,11 @@ fn get_next_handle() -> ListenerHandle {
 /// connect fails) instead of queueing it without bound while the consumer is
 /// scheduled — the guest is the untrusted side of every listener, and each
 /// queued entry holds a duplicated host descriptor. The consumer chooses the
-/// depth PER PORT: proxenos passes each port's own admission depth (what its
-/// daemon-side consumer can take at once), so the transport never refuses a
-/// connection the consumer would have admitted and never holds more than the
-/// consumer would.
+/// depth PER PORT: proxenos passes a depth chosen from each port's own
+/// daemon-side admission constant. This bounds PENDING callbacks only — the
+/// transport queue and the consumer's queue admit independently, so the
+/// depth neither guarantees equal admission nor a daemon-wide descriptor
+/// budget.
 pub fn listener_channel(
     backlog: usize,
 ) -> (

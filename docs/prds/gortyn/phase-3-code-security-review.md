@@ -780,8 +780,10 @@ shape). The vendored fix is not yet upstreamed.
 the vendored fix and the instruments, then the record's accuracy. The
 reviewer answered BLOCK, from source (no live reproduction), with two
 defects, a pin gap, an instrument gap, five validator gaps and three record
-corrections; the maintainer fixed all of it in four commits, each pinned by
-a fresh red, and re-collected. (1) The depth: one backlog (32) for every
+corrections; the maintainer answered in four commits, each pinned by a
+fresh red, and re-collected — two of the instrument gaps it listed (G1's
+`skip:` line, the oMLX limitation exit) were NOT fixed in that pass and
+went to the second follow-up. (1) The depth: one backlog (32) for every
 per-VM port could refuse bursts the daemon would have admitted — egress's
 gate admits 256 tunnels at once (`MAX_INFLIGHT_EGRESS`, acquired without
 waiting), the inference channel queues 16, the control port takes one
@@ -790,8 +792,11 @@ was not intentional. `listen(port, backlog)` takes the depth from the
 consumer, and `NativeMacOsVmBackend::listener_backlog` passes each port's
 own admission depth (control `CONTROL_LISTENER_BACKLOG = 1`, egress 256,
 inference `INFERENCE_QUEUE_DEPTH = 16`, agent `AGENT_QUEUE_DEPTH = 32`; the
-daemon's two literals became those constants), so the transport never
-refuses what the consumer would admit and never holds more (`00357b6`). (2)
+daemon's two literals became those constants) — a finite pending-callback
+backlog per port chosen from the downstream constant; the queues admit
+independently, so these limits neither guarantee equal admission nor a
+daemon-wide descriptor budget (the second follow-up's correction of this
+paragraph's first wording; `00357b6`). (2)
 The guest sees a refused connect (a virtio RST while connecting maps to
 `ECONNRESET` on Linux, if AVF implements NO that way — unobserved); every
 relay arm drops the client and exits on a dial error, no retry, no spin;
@@ -817,9 +822,10 @@ outside it, WARN once per listener then debug — pinned by
 layer probes `listener_registry_is_locked()` from inside the event), red
 under the diagnostics moved back and under every refusal flagged first.
 (5) The pin's blind spot — `mem::forget(conn); NO` in the callback alone —
-closed by driving `admit_connection` (the callback's whole decision once
-it owns the dup()'d descriptor); the dup and two port reads above it remain
-live-VM-only. (6) 23 tests in the avf filter have non-PARITY skip paths
+NARROWED, not closed: the pin now covers `admit_connection` (the helper the
+callback forwards to), while the Objective-C callback's own forwarding
+(the dup, two port reads, the call) stays untested without a VM — that
+mutation still bypasses the pin (the second follow-up's correction). (6) 23 tests in the avf filter have non-PARITY skip paths
 (the lib's config smoke test on the entitlement; the eleven sandbox-live,
 nine recipe and the PTY tests on architecture/opt-in/create-failure; G1 on
 host tools) and the lane surfaced only PARITY-SKIP: it now signs the

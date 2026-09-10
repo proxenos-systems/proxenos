@@ -525,21 +525,27 @@ impl NativeMacOsVmBackend {
     /// unallocated) so the guest ABI stays constants-only.
     pub const AGENT_VSOCK_PORT: u32 = crate::agent::AGENT_PORT;
 
-    /// The control port's accept backlog: ONE. The guest entrypoint dials
-    /// [`Self::CONTROL_VSOCK_PORT`] once per VM to deliver its hello and
-    /// keeps that connection for the VM's life; a second connect can only be
-    /// a misbehaving guest, and it is refused at the transport instead of
-    /// spending a handshaker to fail at the nonce.
+    /// The control port's accept backlog: ONE pending connection. The
+    /// production guest (PID 1) dials [`Self::CONTROL_VSOCK_PORT`] once per
+    /// VM, exits on a control failure or EOF, and carries PTY traffic on
+    /// that same connection — it never retries here. The backlog bounds
+    /// PENDING callbacks only: a second connect while the first is still
+    /// queued is refused, but once the accept loop has drained the slot
+    /// another connect is admitted and its handshaker fails at the nonce.
     pub const CONTROL_LISTENER_BACKLOG: usize = 1;
 
     /// The AVF transport's accept backlog per port: how many guest
     /// connections the vendored listener's callback holds for this backend's
     /// accept loop before answering NO (`arcbox_vz::listener_channel`; the
-    /// guest's connect fails). Each port's depth is its daemon-side
-    /// consumer's OWN admission depth — what that consumer can take at once
-    /// — so the transport never refuses a connection the consumer would have
-    /// admitted and never holds more than the consumer would: control takes
-    /// one handshake ([`Self::CONTROL_LISTENER_BACKLOG`]), egress admits
+    /// guest's connect fails). Each port's depth is chosen from its
+    /// daemon-side consumer's own admission constant, but the two queues
+    /// admit INDEPENDENTLY: the backlog bounds pending callbacks, and
+    /// neither guarantees equal admission (33 pending agent callbacks refuse
+    /// the 33rd while the broker's 32 + 32 slots may all be free) nor a
+    /// daemon-wide descriptor budget (a fully wired VM can hold 305 pending
+    /// duplicates, N VMs 256·N on egress before their loops run; the egress
+    /// semaphore is taken only after dequeue). The constants: control holds
+    /// one pending ([`Self::CONTROL_LISTENER_BACKLOG`]), egress admits
     /// `MAX_INFLIGHT_EGRESS` tunnels at once, the inference channel queues
     /// `INFERENCE_QUEUE_DEPTH`, the agent door queues `AGENT_QUEUE_DEPTH`
     /// beyond the ones it drives. The Unix tiers' listeners keep the kernel's
@@ -3265,10 +3271,10 @@ mod tests {
         assert_eq!(state(&mut late), "closed");
     }
 
-    /// The AVF transport's per-port accept backlog IS each consumer's own
-    /// admission depth (gortyn/3.3 re-review): the transport never refuses a
-    /// guest connection the daemon-side consumer would have admitted, and
-    /// never holds more than it would. Both halves pinned — the linkage (the
+    /// The AVF transport's per-port accept backlog is chosen from each
+    /// consumer's own admission constant (gortyn/3.3 re-review) — a finite
+    /// pending-callback bound per port, not an admission or descriptor-budget
+    /// guarantee (the queues admit independently). Both halves pinned — the linkage (the
     /// table reads the consumer's constant) and the reviewed number (a
     /// consumer's depth that moves must move this row, its doc and the
     /// review record with it).

@@ -1801,10 +1801,14 @@ See also `docs/architecture/sandboxing.md`,
   (52000/52001/52002/52007) could consume host descriptors ahead of the daemon's
   own admission, and a listener dropped with entries queued leaked them. The
   vendored source bounds the backlog PER PORT at the depth the consumer passes
-  to `listen` (`NativeMacOsVmBackend::listener_backlog`: each port's backlog is
-  its daemon-side consumer's own admission depth, so the transport never refuses
-  a connection the consumer would have admitted and never holds more than it
-  would — control `CONTROL_LISTENER_BACKLOG = 1` (one handshake per VM), egress
+  to `listen` (`NativeMacOsVmBackend::listener_backlog`: each port's backlog is a
+  finite pending-callback backlog chosen from the downstream constant; the
+  queues admit independently — these limits neither guarantee equal admission
+  (33 pending agent callbacks refuse the 33rd while the broker's 32 + 32 slots
+  may all be free) nor a daemon-wide descriptor budget (a fully wired VM can
+  hold 305 pending duplicates, N VMs 256·N on egress before their loops run;
+  the egress semaphore is taken only after dequeue) — control
+  `CONTROL_LISTENER_BACKLOG = 1` (one pending; the guest dials once), egress
   `MAX_INFLIGHT_EGRESS = 256`, inference `INFERENCE_QUEUE_DEPTH = 16`, agent
   `AGENT_QUEUE_DEPTH = 32`; the Unix tiers keep the kernel's `SOMAXCONN`, where a
   pending connection costs no host descriptor; the callback answers NO beyond
