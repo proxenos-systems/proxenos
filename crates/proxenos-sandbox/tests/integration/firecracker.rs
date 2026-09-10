@@ -1128,10 +1128,9 @@ fn capture_of(fx: &Fixture, id: SandboxId) -> String {
 
 /// The mux-set test's agent twin (the `create_spawns_configures_and_destroy_reaps`
 /// shape): a resolved directive on an available sink binds `v.sock_52007`
-/// BEFORE `InstanceStart` (the bind-before-start posture — the fake VMM
-/// has answered the five PUTs by the time `create()` returns, and the
-/// socket is on disk), opens the sink's scope with THIS sandbox + session
-/// + capability, and puts `PROXENOS_AGENT_LISTEN` + `SSH_AUTH_SOCK` (the
+/// BEFORE `InstanceStart` (the fake VMM records the socket's presence while
+/// handling that request, before replying), opens the sink's scope with THIS
+/// sandbox + session + capability, and puts `PROXENOS_AGENT_LISTEN` + `SSH_AUTH_SOCK` (the
 /// guest socket, each exactly once) plus the landlock RW `/run/proxenos`
 /// on the kernel cmdline; the plain spec gets none of the three — no
 /// `_52007` at all (absent, not a drop loop), no scope, no agent env.
@@ -1141,6 +1140,15 @@ async fn create_binds_the_agent_mux_iff_the_directive() {
     let fx = build_agent_fixture(true).await;
     let sink = Arc::clone(fx.agent.as_ref().expect("the agent fixture wires a sink"));
     let cap = proxenos_types::CapabilityId(Uuid::new_v4());
+    let observed_at_start = |id: SandboxId| -> serde_json::Value {
+        let path = fx
+            .state_dir
+            .join("fc")
+            .join(id.to_string())
+            .join("fc-fake-vmm-start.json");
+        serde_json::from_slice(&std::fs::read(path).expect("the fake VMM observed InstanceStart"))
+            .expect("the start observation is JSON")
+    };
 
     let brokered = fx
         .backend
@@ -1158,9 +1166,10 @@ async fn create_binds_the_agent_mux_iff_the_directive() {
     for port in [52000u32, 52001, 52002, 52007] {
         assert!(
             dir.join(format!("v.sock_{port}")).exists(),
-            "mux {port} must be bound before start"
+            "mux {port} must remain bound after create"
         );
     }
+    let brokered_at_start = observed_at_start(brokered.id);
     let opened = sink.opened.lock().unwrap().clone();
     assert_eq!(opened.len(), 1, "one scope per brokered sandbox");
     assert_eq!(opened[0].sandbox, brokered.id);
@@ -1202,6 +1211,7 @@ async fn create_binds_the_agent_mux_iff_the_directive() {
         !plain_dir.join("v.sock_52007").exists(),
         "no directive ⇒ no agent mux at all"
     );
+    let plain_at_start = observed_at_start(plain.id);
     assert_eq!(
         sink.opened.lock().unwrap().len(),
         1,
@@ -1225,6 +1235,18 @@ async fn create_binds_the_agent_mux_iff_the_directive() {
     assert!(
         !dir.exists(),
         "destroy removes the dir and the agent mux with it"
+    );
+    // Assert after cleanup so a bind moved after InstanceStart fails on the
+    // captured fact without leaving fake VMM processes from the splice run.
+    assert_eq!(
+        brokered_at_start["agent_mux_bound"].as_bool(),
+        Some(true),
+        "the requested agent mux must exist when the VMM receives InstanceStart"
+    );
+    assert_eq!(
+        plain_at_start["agent_mux_bound"].as_bool(),
+        Some(false),
+        "an unrequested agent mux must be absent at InstanceStart too"
     );
 }
 
