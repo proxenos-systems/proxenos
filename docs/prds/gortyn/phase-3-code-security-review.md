@@ -850,3 +850,47 @@ a callback NO is source-derived on both sides (Apple's contract names no
 errno; unobserved live); the per-port depths are derived from the
 consumers' bounds, not measured against a burst; the `4030`-class checks
 are exact-token, not a grammar of the refusal line.
+
+**The second follow-up (the same day; the reviewer fixed what it found).**
+Six questions over the re-review's code and its record paragraph. BLOCK:
+three findings, which the reviewer landed itself under the round's contract
+(signed, one GPT-6 trailer each, gates on both hosts, no push, no evidence
+edits), and two overclaims for the maintainer. `7316ada6` — the console:
+`build_vm_config` returned the virtio console's output descriptor as a bare
+integer that crossed configuration failures, create's awaits and a fallible
+drainer-thread spawn, and the unused host input writer had no owner at all
+(the vendored serial configuration never closes either); both endpoints are
+adopted the moment the serial port exists (`own_console_endpoints`: the
+input writer closed, the output reader carried as a `File` into the thread
+closure), pinned by `console_endpoints_close_before_failed_setup_returns`
+(the real constructor; red with either owner forgotten — the maintainer's
+fresh splice on the input owner too) and the signed config test's
+unpolled-create drop. `84baf7c7` — two omissions the first follow-up had
+listed and the maintainer's lane fix did not surface: G1's `skip:` lines
+and the oMLX arm's documented-limitation exit; the matcher covers both,
+pinned by `scripts/avf-gate-table.sh` (the real lane over a faked nextest,
+eight rows, registered in `panoptest.toml`; the old matcher fails two rows).
+`aff49394` — the validator accepted duplicate attempt ids (inflated counts),
+denial and attempt ids both absent (joined as `undefined`) and arrays where
+strings were read; identities must be non-empty strings, attempt ids
+unique, the consumed text fields and sidecar metadata primitive strings
+(M3.2 73 → 90, M3.3 143 → 168; both records byte-equal). The maintainer's
+corrections (`5c28540`): the per-port backlog is a pending-callback bound
+chosen from the downstream constant, not an admission or descriptor-budget
+guarantee — the queues admit independently, a fully wired VM can hold 305
+pending duplicates and N VMs 256·N on egress; backlog 1 refuses a second
+connect only while the first is pending; the pin covers `admit_connection`,
+not the callback's forwarding. Confirmed: no lock-order cycle and no wrong
+YES in the diagnostics; the accepted-vsock ownership paths hold on all four
+ports. M3.3 RE-COLLECTED on both hosts at `5c28540` (run `M3.3-2026-09-10-avf@5c28540+firecracker@5c28540`: thor
+nextest `df8b647b-d99e-45df-98d2-d4b22e185c40`, 11.3 s, p50 964 µs / p95 1086 µs;
+odin `9cae2f77-30cd-4b25-a46a-390b1fe0a633`, 4.9 s, p50 933 µs / p95 1115 µs;
+MET on all eleven; evidence gate `20260910-082024Z-81830-000000`). Limits the reviewer named
+and the maintainer keeps: the descriptor headroom on macOS is undemonstrated
+(the depths are a policy, not a budget); the vendored serial port's
+opposite, guest-facing endpoints are outside the console fix's scope; the
+mirror's `closed` flag is unasserted metadata and the Firecracker transcript
+records real shutdown-close errors, so G1 does not prove complete
+network-close auditing; `403\b` is a token boundary, not HTTP grammar; a
+synchronous log sink can still stall its own callback, now without the
+registry lock.
