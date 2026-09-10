@@ -281,10 +281,13 @@ the create-time gate (a sink with an upstream, a resolved presence
 capability, else `unavailable`) is the container tier's, hoisted. The broker
 runs at most 32 connections and queues 32 more per sandbox; it drops refused
 pushes. That limit does not bound guest relay threads or vsock dials before
-admission, and the guest has no connection cap. In particular, the current
-vendored AVF callback queue is unbounded and does not close the raw duplicated
-descriptors in entries dropped at teardown; this remains a maintainer merge
-blocker, as recorded in the PRD's 3.3 build notes. When the daemon-to-client
+admission, and the guest has no connection cap. The AVF transport's accept
+callback is bounded in front of the broker (the vendored `arcbox-vz` holds at
+most `LISTENER_BACKLOG` = 32 guest connections per port and refuses beyond it)
+and each queued entry owns its duplicated descriptor — the independent review
+found upstream's queue unbounded and its entries bare integers, leaked at
+teardown; fixed in the vendored patch (invariants.md, the `arcbox-vz` bullet).
+When the daemon-to-client
 copy ends at EOF or an I/O error, the agent relay shuts down both directions
 of the guest socket, so an idle client cannot retain a worker waiting for
 client input. The TCP egress and inference relays retain write-side

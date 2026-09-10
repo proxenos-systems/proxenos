@@ -22,8 +22,8 @@
 //! ```
 
 use crate::delegate::{
-    IncomingConnection, ListenerHandle, create_delegate_instance, register_listener,
-    unregister_listener,
+    IncomingConnection, ListenerHandle, create_delegate_instance, listener_channel,
+    register_listener, unregister_listener,
 };
 use crate::error::{VZError, VZResult};
 use crate::ffi::block::{_Block_release, VsockResult, create_vsock_context_block};
@@ -31,6 +31,7 @@ use crate::ffi::get_class;
 use crate::msg_send;
 use objc2::runtime::AnyObject;
 use std::ffi::c_void;
+use std::os::fd::{AsRawFd as _, IntoRawFd as _};
 use std::os::unix::io::RawFd;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -305,8 +306,9 @@ impl VirtioSocketDevice {
                 });
             }
 
-            // Create channel for incoming connections
-            let (tx, rx) = mpsc::unbounded_channel::<IncomingConnection>();
+            // Create the bounded channel for incoming connections (the
+            // callback refuses beyond its depth — see `LISTENER_BACKLOG`).
+            let (tx, rx) = listener_channel();
 
             // Register listener and get handle
             let handle = register_listener(tx);
@@ -601,8 +603,9 @@ pub struct VirtioSocketListener {
     port: u32,
     /// Handle in the listener registry.
     handle: ListenerHandle,
-    /// Channel receiver for incoming connections.
-    receiver: mpsc::UnboundedReceiver<IncomingConnection>,
+    /// Channel receiver for incoming connections (bounded; dropping it
+    /// closes every queued entry's descriptor).
+    receiver: mpsc::Receiver<IncomingConnection>,
     /// `VZVirtioSocketListener` object.
     listener_obj: *mut AnyObject,
     /// Delegate object.
@@ -648,12 +651,13 @@ impl VirtioSocketListener {
             Some(incoming) => {
                 tracing::debug!(
                     "Accepted connection: fd={}, src={}, dst={}",
-                    incoming.fd,
+                    incoming.fd.as_raw_fd(),
                     incoming.source_port,
                     incoming.destination_port
                 );
                 Ok(VirtioSocketConnection {
-                    fd: incoming.fd,
+                    // Ownership moves to the connection, whose Drop closes it.
+                    fd: incoming.fd.into_raw_fd(),
                     source_port: incoming.source_port,
                     destination_port: incoming.destination_port,
                 })
@@ -671,7 +675,7 @@ impl VirtioSocketListener {
     pub fn try_accept(&mut self) -> Option<VirtioSocketConnection> {
         match self.receiver.try_recv() {
             Ok(incoming) => Some(VirtioSocketConnection {
-                fd: incoming.fd,
+                fd: incoming.fd.into_raw_fd(),
                 source_port: incoming.source_port,
                 destination_port: incoming.destination_port,
             }),

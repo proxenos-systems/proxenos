@@ -3048,4 +3048,83 @@ mod tests {
         assert_eq!(run_dir_token(&plan), expected(0));
         assert!(plan.client_files.is_none());
     }
+
+    /// The per-VM listener's accept-side backpressure (gortyn/3.3, the
+    /// Codex round's High, fixed in the vendored `arcbox-vz`): between the
+    /// framework's accept callback and this backend's accept loop a listener
+    /// holds at most `LISTENER_BACKLOG` guest connections — the callback
+    /// REFUSES the next one (the guest's connect fails) instead of queueing
+    /// it without bound — and every queued entry OWNS its duplicated host
+    /// descriptor, so a refused entry and every entry still queued when the
+    /// listener drops are closed, never leaked as bare integers. Hermetic:
+    /// the registry, the bounded channel and `send_connection` are the
+    /// production path minus the ObjC glue; each queued descriptor is one
+    /// end of a socketpair whose other end the test reads — `WouldBlock`
+    /// while the entry lives, EOF once it is closed.
+    #[tokio::test]
+    async fn avf_listener_backlog_is_bounded_and_queued_descriptors_close() {
+        use arcbox_vz::{
+            IncomingConnection, LISTENER_BACKLOG, listener_channel, register_listener,
+            send_connection, unregister_listener,
+        };
+        use std::io::{ErrorKind, Read as _};
+
+        let entry = |fd: std::os::fd::OwnedFd| IncomingConnection {
+            fd,
+            source_port: 1,
+            destination_port: NativeMacOsVmBackend::AGENT_VSOCK_PORT,
+        };
+        let pair = || {
+            let (peer, queued) = UnixStream::pair().unwrap();
+            peer.set_nonblocking(true).unwrap();
+            (peer, std::os::fd::OwnedFd::from(queued))
+        };
+        let state = |peer: &mut UnixStream| match peer.read(&mut [0u8; 1]) {
+            Ok(0) => "closed",
+            Err(e) if e.kind() == ErrorKind::WouldBlock => "open",
+            other => panic!("unexpected peer state: {other:?}"),
+        };
+
+        let (tx, rx) = listener_channel();
+        let handle = register_listener(tx);
+
+        // Fill the backlog: every entry admitted, every descriptor still open.
+        let mut peers = Vec::new();
+        for i in 0..LISTENER_BACKLOG {
+            let (peer, queued) = pair();
+            assert!(send_connection(handle, entry(queued)), "entry {i} admitted");
+            peers.push(peer);
+        }
+        for (i, peer) in peers.iter_mut().enumerate() {
+            assert_eq!(state(peer), "open", "queued entry {i}");
+        }
+
+        // One past the depth: refused, and its descriptor closed at once.
+        let (mut refused, queued) = pair();
+        assert!(
+            !send_connection(handle, entry(queued)),
+            "the callback must refuse beyond LISTENER_BACKLOG"
+        );
+        assert_eq!(
+            state(&mut refused),
+            "closed",
+            "a refused entry's descriptor"
+        );
+
+        // The listener goes away with entries still queued: each is closed.
+        drop(rx);
+        unregister_listener(handle);
+        for (i, peer) in peers.iter_mut().enumerate() {
+            assert_eq!(
+                state(peer),
+                "closed",
+                "queued entry {i} after the listener dropped"
+            );
+        }
+
+        // After unregistering, a send is refused and closed the same way.
+        let (mut late, queued) = pair();
+        assert!(!send_connection(handle, entry(queued)));
+        assert_eq!(state(&mut late), "closed");
+    }
 }

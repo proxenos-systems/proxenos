@@ -1248,8 +1248,11 @@ See also `docs/architecture/sandboxing.md`,
   within the guest's one root trust domain). It splices each client to vsock/mux
   52007 with no agent-protocol parsing. The daemon broker drives at most 32
   connections and queues 32 more per sandbox; a refused push drops the stream.
-  This bounds broker admission, not the guest threads and vsock dials created
-  before it, or a transport callback's queue. The guest has no connection cap.
+  This bounds broker admission; the AVF transport's accept callback is bounded
+  in front of it (`LISTENER_BACKLOG`, the vendored `arcbox-vz` bullet below) and
+  the Firecracker mux is an ordinary `UnixListener` with the IPC descriptor
+  reserve; neither bounds the guest threads and dials created before admission —
+  the guest has no connection cap, in its one root trust domain.
   When the daemon-to-client copy ends at EOF or an I/O error, the agent relay
   closes BOTH directions of the guest socket, so an idle client cannot retain
   a worker waiting for client input. Egress and inference retain their
@@ -1770,8 +1773,9 @@ See also `docs/architecture/sandboxing.md`,
   operate with the macOS AVF backend disabled. No code yet enforces a `target_arch
   = "aarch64"` gate at construction; the disable path is image-driven, not
   architecture-driven.
-- **`arcbox-vz` is pinned to exactly `=0.1.6`, vendored in-repo with a
-  queue-affinity patch.** Pre-1.0 macOS AVF binding; minor-version bumps may break
+- **`arcbox-vz` is pinned to exactly `=0.1.6`, vendored in-repo with ONE patch
+  carrying two local fixes (queue affinity; listener backlog + descriptor
+  ownership).** Pre-1.0 macOS AVF binding; minor-version bumps may break
   the `VirtualMachine` Send assertion (currently load-bearing for the `SendFuture`
   wrapper around `vm.start()` / `vm.stop()`), the `LinuxBootLoader` API,
   socket-device construction, or the `VirtualMachineState` discriminants the
@@ -1789,6 +1793,21 @@ See also `docs/architecture/sandboxing.md`,
   so the fix will likely ship in a later/breaking release, not a 0.1.7 patch — but
   proxenos calls only `vm.{start,stop,state}` (not `request_stop`), so #133 doesn't
   touch our call sites and the eventual bump stays a normal, reviewed migration.
+  The second fix (gortyn/3.3, the independent review's High): upstream's per-port
+  accept callback queued every guest connection on an UNBOUNDED channel as a bare
+  `i32` duplicated descriptor — a guest bursting connects to any per-VM port
+  (52000/52001/52002/52007) could consume host descriptors ahead of the daemon's
+  own admission, and a listener dropped with entries queued leaked them. The
+  vendored source bounds the backlog (`LISTENER_BACKLOG = 32`, the depth the agent
+  door queues per sandbox; the callback answers NO beyond it, so the guest's
+  connect fails) and owns each queued descriptor (`OwnedFd`: a refused entry and
+  every entry still queued when the listener drops are closed). Pinned by
+  `avf_listener_backlog_is_bounded_and_queued_descriptors_close` (hermetic; the
+  registry + channel + `send_connection` are the production path minus the ObjC
+  glue), red under an unbounded depth, a leaked refusal, and a never-closing queue.
+  The daemon's per-sandbox budget (32 driven + 32 queued) bounds broker admission;
+  this bounds the transport queue in front of it; the guest's own relay threads and
+  dials remain the guest's (one root trust domain).
 - **Embedded macOS guest image is hash-validated at unpack.**
   `proxenos-macos-guest.tar.zst` (Debian-trixie arm64 rootfs + vmlinuz +
   initrd.img, ~64MB compressed) embeds via `include_bytes!`.

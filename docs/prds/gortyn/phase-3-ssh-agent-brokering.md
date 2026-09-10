@@ -814,18 +814,18 @@ gate hoisted from the container backend to both (a sink with an upstream, a
 resolved presence capability, else `unavailable` before any VMM call); no
 `DaemonSocket` precondition on the VM tiers (the socket lives on the
 backend's own tmpfs); `/run/proxenos` in the Firecracker guest's landlock RW
-set unconditionally. The independent review found a remaining host admission
-blocker outside the broker's 32+32 bound: the vendored AVF listener queues
-callback connections without a bound and holds their duplicated descriptors
-as raw integers, so dropping queued entries does not close them. A guest burst
-can therefore allocate host descriptors before broker admission, and queued
-descriptors can leak during listener teardown. The vendor implementation is
-unchanged in this review at the operator's direction; bounded callback
-admission and ownership of queued descriptors remain a maintainer merge
-blocker, not a ratified resource-isolation guarantee. The runtime and rig
-corrections in this review require maintainer recollection of both VM
-evidence legs at the final tree before merge; the current record remains
-historical. **P3-30d/e:** one `agent_sink` per Unix host handed to all three
+set unconditionally. The independent review found a host admission gap
+outside the broker's 32+32 bound: the vendored AVF listener (`arcbox-vz`)
+queued callback connections without a bound and held their duplicated
+descriptors as raw integers, so a guest burst could allocate host descriptors
+before broker admission and a listener dropped with entries queued leaked
+them — on every per-VM port, since v1.0/3.5, not only 52007. Fixed in the
+vendored patch after the round (the operator's call: `third_party/` fixes are
+this repo's own): the callback backlog is bounded (`LISTENER_BACKLOG` = 32,
+the agent door's own queue depth; the callback refuses beyond it) and each
+queued entry owns its descriptor (`OwnedFd`), pinned hermetically by
+`avf_listener_backlog_is_bounded_and_queued_descriptors_close` (red under an
+unbounded depth, a leaked refusal and a never-closing queue). **P3-30d/e:** one `agent_sink` per Unix host handed to all three
 backends; the registry's pre-gate narrowed to the Windows-only
 door with the codec's verbatim text (`WINDOWS_AGENT_SOCKET_REFUSAL`); the
 refusal/admission table is four pins — two refusals (the registry door on

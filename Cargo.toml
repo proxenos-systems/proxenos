@@ -10,7 +10,9 @@ members = ["crates/*", "app/src-tauri"]
 # wired in via [patch.crates-io] at the end of this file. Excluded from the
 # workspace so the acceptance gate (clippy -D warnings, test, doc) never
 # lints third-party code. Each carries a sibling .patch file with the diff +
-# rationale: arcbox-vz-queue-affinity.patch, p9-server-hardening.patch.
+# rationale: arcbox-vz-queue-affinity.patch (two fixes: the dispatch-queue
+# affinity of the can_* getters, and the listener backlog bound + owned
+# descriptors — gortyn/3.3), p9-server-hardening.patch.
 # CI asserts vendored tree == pristine tarball + patch:
 # scripts/check-third-party-drift.sh (ci.yml `license` job).
 # crates/proxenos-ssh-agent-broker/fuzz is the cargo-fuzz package (gortyn/3.1
@@ -322,7 +324,12 @@ vsock = "0.5"
 # 0.1.7 patch; proxenos calls only `vm.{start,stop,state}` (not `request_stop`),
 # so #133 doesn't touch our call sites and the eventual bump stays a normal,
 # reviewed migration. See `third_party/arcbox-vz-queue-affinity.patch` for the
-# diff + rationale.
+# diff + rationale. The SAME patch file (the drift checker admits one per
+# crate) carries the second local fix (gortyn/3.3): the per-port accept
+# callback queued guest connections without bound and as bare `i32`
+# descriptors — the vendored source bounds the backlog (`LISTENER_BACKLOG`,
+# the callback refuses beyond it) and owns each queued descriptor
+# (`OwnedFd`, closed on drop). Both fixes must survive a bump.
 arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
 # v1.0/phase-12 (M12.1): Win32 FFI for the cfg(windows) IPC seam — the
 # named-pipe host listener's client-PID attribution
@@ -439,8 +446,9 @@ proxenos-recipes = { path = "crates/proxenos-recipes" }
 proxenos-routing = { path = "crates/proxenos-routing" }
 proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 
-# Interim vendored fix for the arcbox-vz 0.1.6 dispatch-queue-affinity bug
-# (sandbox-teardown SIGTRAP) — see the dep comment above and
+# Interim vendored fixes for arcbox-vz 0.1.6: the dispatch-queue-affinity bug
+# (sandbox-teardown SIGTRAP) and the listener backlog bound + owned
+# descriptors (gortyn/3.3) — see the dep comment above and
 # third_party/arcbox-vz-queue-affinity.patch. The vendored crate keeps
 # version 0.1.6, so the `=0.1.6` requirement above is satisfied by the
 # patched source. Remove this stanza when bumping to a fixed upstream

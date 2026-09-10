@@ -7,6 +7,7 @@ use objc2::ffi::{objc_allocateClassPair, objc_registerClassPair};
 use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
+use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::sync::{Mutex, OnceLock};
 use thiserror::Error;
 use tokio::sync::mpsc;
@@ -70,10 +71,23 @@ unsafe extern "C" {
 /// Handle type for listener callbacks.
 pub type ListenerHandle = u64;
 
+/// How many guest connections one listener holds between the framework's
+/// accept callback and the consumer's `accept()` (proxenos: listener
+/// backpressure). The callback refuses a connection beyond this depth
+/// (`shouldAcceptNewConnection` answers NO, the guest's connect fails) instead
+/// of queueing it without bound while the consumer is scheduled — the guest
+/// is the untrusted side of every listener, and each queued entry holds a
+/// duplicated host descriptor. The same depth the proxenos agent door queues
+/// per sandbox; the consumer takes entries one at a time, so the queue only
+/// ever covers its scheduling latency.
+pub const LISTENER_BACKLOG: usize = 32;
+
 /// Connection info sent through the channel.
 pub struct IncomingConnection {
-    /// File descriptor.
-    pub fd: i32,
+    /// The duplicated file descriptor. Owned: an entry the consumer never
+    /// takes (a refused send, a listener dropped with entries queued) closes
+    /// it on drop instead of leaking the integer.
+    pub fd: OwnedFd,
     /// Source port (from guest).
     pub source_port: u32,
     /// Destination port (host port we're listening on).
@@ -82,8 +96,8 @@ pub struct IncomingConnection {
 
 /// Entry in the listener registry.
 struct ListenerEntry {
-    /// Channel to send incoming connections.
-    sender: mpsc::UnboundedSender<IncomingConnection>,
+    /// Channel to send incoming connections (bounded: [`LISTENER_BACKLOG`]).
+    sender: mpsc::Sender<IncomingConnection>,
 }
 
 /// Global registry mapping listener handles to channels.
@@ -103,8 +117,18 @@ fn get_next_handle() -> ListenerHandle {
     h
 }
 
+/// The bounded accept channel one listener is served through: the sender is
+/// what [`register_listener`] takes, the receiver is what the listener's
+/// `accept()` drains. One constructor so the depth has one home.
+pub fn listener_channel() -> (
+    mpsc::Sender<IncomingConnection>,
+    mpsc::Receiver<IncomingConnection>,
+) {
+    mpsc::channel(LISTENER_BACKLOG)
+}
+
 /// Registers a listener and returns a handle.
-pub fn register_listener(sender: mpsc::UnboundedSender<IncomingConnection>) -> ListenerHandle {
+pub fn register_listener(sender: mpsc::Sender<IncomingConnection>) -> ListenerHandle {
     let handle = get_next_handle();
     let mut registry = get_registry().lock().unwrap();
     registry.insert(handle, ListenerEntry { sender });
@@ -117,14 +141,26 @@ pub fn unregister_listener(handle: ListenerHandle) {
     registry.remove(&handle);
 }
 
-/// Sends a connection to the registered listener.
-fn send_connection(handle: ListenerHandle, conn: IncomingConnection) -> bool {
+/// Sends a connection to the registered listener. `false` refuses it: the
+/// listener is gone, or its backlog is full — either way `conn` is dropped
+/// here and its descriptor closed with it.
+pub fn send_connection(handle: ListenerHandle, conn: IncomingConnection) -> bool {
     let registry = get_registry().lock().unwrap();
-    if let Some(entry) = registry.get(&handle) {
-        entry.sender.send(conn).is_ok()
-    } else {
+    let Some(entry) = registry.get(&handle) else {
         tracing::warn!("Listener handle {} not found in registry", handle);
-        false
+        return false;
+    };
+    match entry.sender.try_send(conn) {
+        Ok(()) => true,
+        Err(mpsc::error::TrySendError::Full(_)) => {
+            tracing::warn!(
+                "Listener handle {} backlog full ({} pending); refusing the connection",
+                handle,
+                LISTENER_BACKLOG
+            );
+            false
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => false,
     }
 }
 
@@ -276,6 +312,9 @@ unsafe extern "C" fn should_accept_connection(
             tracing::error!("Failed to dup fd: {}", std::io::Error::last_os_error());
             return Bool::NO;
         }
+        // SAFETY: `fd` is the freshly dup()'d descriptor this callback owns
+        // exclusively; nothing else closes it.
+        let fd = OwnedFd::from_raw_fd(fd);
 
         // Get ports
         let src_port: u32 = {
@@ -293,7 +332,7 @@ unsafe extern "C" fn should_accept_connection(
 
         tracing::debug!(
             "Incoming connection: fd={} (dup from {}), src_port={}, dst_port={}",
-            fd,
+            fd.as_raw_fd(),
             original_fd,
             src_port,
             dst_port
@@ -306,11 +345,13 @@ unsafe extern "C" fn should_accept_connection(
             destination_port: dst_port,
         };
 
+        // A refused send (listener gone, or its backlog full) dropped `conn`
+        // and closed the duplicated descriptor with it; answer NO so the
+        // framework refuses the guest's connect instead of admitting a
+        // connection nothing will ever read.
         if send_connection(handle, conn) {
             Bool::YES
         } else {
-            // Channel closed, reject connection
-            libc::close(fd);
             Bool::NO
         }
     }
