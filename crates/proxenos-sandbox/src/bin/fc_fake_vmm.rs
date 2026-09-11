@@ -11,7 +11,7 @@
 //! - `--version` → prints a line carrying the pinned version substring
 //!   and exits 0 (so a probe, if a test runs one, is satisfied).
 //! - `--api-sock <path>` → binds a `UnixListener` at `<path>` and
-//!   answers every request with `204 No Content`, then stays alive
+//!   normally answers each request with `204 No Content`, then stays alive
 //!   (blocked in `accept`) as the "running VM" the test can `killpg`.
 //!
 //! It never binds the guest-side vsock muxes (`v.sock_5200x`) — those
@@ -26,6 +26,16 @@
 //! `proxenos.seccomp=allowlist` + `PROXENOS_LANDLOCK_*` tokens. The capture
 //! path is DERIVED from `--api-sock` (a sibling file) rather than an env
 //! var, so the test needs no process-global env mutation.
+//!
+//! On `InstanceStart` it also probes whether the agent mux accepts a connection,
+//! BEFORE replying. Checking the path after backend `create()` returns
+//! cannot prove bind-before-start: a bind moved after the API response would
+//! otherwise satisfy exactly the same assertion.
+//!
+//! A fixture-local `fc-fake-vmm-refuse-start` file under `<state_dir>`
+//! makes InstanceStart return 500. Before replying, the helper writes the
+//! sandbox ID to `fc-fake-vmm-refused-sandbox` there, outside the directory
+//! rollback removes, so the test can inspect cleanup of that exact ID.
 
 #[cfg(unix)]
 fn main() {
@@ -68,6 +78,47 @@ fn main() {
                 .open(cap)
         {
             let _ = f.write_all(&req);
+        }
+        if req.starts_with(b"PUT /actions ") {
+            let body_start = req
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .expect("the complete API request has a header terminator")
+                + 4;
+            let body: serde_json::Value =
+                serde_json::from_slice(&req[body_start..]).expect("the actions body is JSON");
+            if body.get("action_type").and_then(serde_json::Value::as_str) == Some("InstanceStart")
+            {
+                let dir = std::path::Path::new(api_sock)
+                    .parent()
+                    .expect("the API socket has a sandbox directory");
+                // A leftover socket inode is not a live listener. This
+                // connection queues before the backend starts its accept loop.
+                let agent_mux_bound =
+                    std::os::unix::net::UnixStream::connect(dir.join("v.sock_52007")).is_ok();
+                let observation = serde_json::json!({ "agent_mux_bound": agent_mux_bound });
+                std::fs::write(
+                    dir.join("fc-fake-vmm-start.json"),
+                    serde_json::to_vec(&observation).unwrap(),
+                )
+                .expect("record the mux state before acknowledging InstanceStart");
+                if let Some(state_dir) = std::path::Path::new(api_sock).ancestors().nth(3)
+                    && state_dir.join("fc-fake-vmm-refuse-start").exists()
+                {
+                    let sandbox_id = dir
+                        .file_name()
+                        .expect("the API socket has a sandbox directory");
+                    std::fs::write(
+                        state_dir.join("fc-fake-vmm-refused-sandbox"),
+                        sandbox_id.as_encoded_bytes(),
+                    )
+                    .expect("record refused sandbox ID");
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n",
+                    );
+                    continue;
+                }
+            }
         }
         let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
         // Drop closes the connection — the backend reads to EOF.

@@ -52,8 +52,8 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
-    ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
-    orphan_active_rows, read_bound_control_hello,
+    ControlHost, PeerAttribution, PendingClientFiles, PendingCredentialEntry, PendingCredentials,
+    ReconcileReport, orphan_active_rows, read_bound_control_hello,
 };
 use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
@@ -239,24 +239,29 @@ pub fn read_proc_starttime(pid: i32) -> Option<u64> {
 /// 9p-share mountpoints.
 ///
 /// This deliberately does NOT reuse the container tier's
-/// `landlock::compute_paths`: that helper also pushes `/run/proxenos` into
-/// the RW set for `Mount::DaemonSocket` / `Mount::InferenceSocket`, because
-/// on the container tier those are realized as real bind-mounts that CREATE
+/// `landlock::compute_paths`: that helper pushes `/run/proxenos` into the
+/// RW set for `Mount::DaemonSocket` / `Mount::InferenceSocket`, because on
+/// the container tier those are realized as real bind-mounts that CREATE
 /// the directory. On the micro-VM tier they are vsock channels, NOT
-/// filesystem mounts — this backend never creates `/run/proxenos` (it skips
-/// those mounts, see `create`), so a landlock grant for it would make the
-/// entrypoint's `PathFd::new("/run/proxenos")` fail FATALLY (`exit 64`) on a
-/// path the tier never materializes. Every path emitted here is one the FC
-/// guest actually has at landlock time: `/` is the rootfs, and each tmpfs is
-/// mounted (at a pre-baked guest mountpoint) before the landlock pass runs.
+/// filesystem mounts. Every path emitted here is one the FC guest actually
+/// has at landlock time — a grant on a path the guest lacks would make the
+/// entrypoint's `PathFd::new` fail FATALLY (`exit 64`): `/` is the rootfs,
+/// each tmpfs is mounted (at a pre-baked guest mountpoint) before the
+/// landlock pass runs, and (gortyn/3.3) `/run/proxenos` is the guest run
+/// dir every VM sandbox gets as this backend's OWN tmpfs (the
+/// `proxenos.tmpfs.<i>` token `create()` synthesizes, mounted over the
+/// rootdisk's baked empty dir). It is RW for PID 1 — the RW rights are
+/// `AccessFs::from_all` — because the entrypoint must `bind(2)` the agent
+/// socket there (`MAKE_SOCK`) and write the delivered SSH client files
+/// (`MAKE_REG`, `WRITE_FILE`, the temp+rename). Unconditional, like the
+/// tmpfs itself.
 ///
 /// RO is always non-empty (`/`), so the entrypoint's env-gated landlock pass
-/// always arms; an empty RW set yields `PROXENOS_LANDLOCK_RW_PATHS=` (the
-/// entrypoint's `split(':')` filters empty segments). The AVF/HCS backends
-/// emit neither var, keeping their VM-boundary-only posture.
+/// always arms. The AVF/HCS backends emit neither var, keeping their
+/// VM-boundary-only posture.
 fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
     let ro = [PathBuf::from("/")];
-    let rw: Vec<PathBuf> = spec
+    let mut rw: Vec<PathBuf> = spec
         .mounts
         .iter()
         .filter_map(|m| match m {
@@ -264,8 +269,8 @@ fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
             // byzantion/9.3: a writable Bind mounts a 9p share at `guest`;
             // its mountpoint joins the RW set so the in-guest landlock pass
             // admits writes. A read-only Bind is refused at create on this
-            // tier and never reaches here. DaemonSocket / InferenceSocket
-            // are vsock channels, not filesystem mounts.
+            // tier and never reaches here. DaemonSocket / InferenceSocket /
+            // AgentSocket are vsock channels, not filesystem mounts.
             Mount::Bind {
                 guest,
                 readonly: false,
@@ -274,6 +279,7 @@ fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
             _ => None,
         })
         .collect();
+    rw.push(PathBuf::from(super::GUEST_RUN_DIR));
     let join = |paths: &[PathBuf]| {
         paths
             .iter()
@@ -353,6 +359,14 @@ pub(super) struct ActiveVm {
     /// inference channel when wired (`Mount::InferenceSocket` + a
     /// sink); the drop loop otherwise.
     inference_task: Option<tokio::task::JoinHandle<()>>,
+    /// SSH-agent-mux (`_52007`) accept loop (gortyn/3.3 P3-30b): the
+    /// shared [`crate::agent::run_uds_agent_listener_loop`] over the mux
+    /// `UnixListener`, pushing into the sandbox's agent channel. `Some`
+    /// iff the spec carried a resolved `Mount::AgentSocket` (the mux is
+    /// bound only then — no drop loop: an unrequested channel has no
+    /// listener at all). Aborting it drops the sandbox's
+    /// `AgentChannelHandle`, cancelling every accepted agent connection.
+    agent_task: Option<tokio::task::JoinHandle<()>>,
     /// Per-writable-`Bind` 9p-share-mux accept loops (`_5200{3+i}`,
     /// byzantion/9.3). Each serves the `p9::Server` on dedicated
     /// landlocked threads; aborted on teardown like the other mux loops
@@ -376,6 +390,9 @@ impl ActiveVm {
             t.abort();
         }
         if let Some(t) = &self.inference_task {
+            t.abort();
+        }
+        if let Some(t) = &self.agent_task {
             t.abort();
         }
         for t in &self.p9_share_tasks {
@@ -418,6 +435,19 @@ pub struct FirecrackerBackendDeps {
     /// pushes into it iff the spec carries `Mount::InferenceSocket`.
     /// `None` keeps the drop loop.
     pub inference: Option<Arc<dyn InferenceConnectionSink>>,
+    /// Brokered SSH-agent service (gortyn/3.3): the `_52007` mux
+    /// ([`FirecrackerBackend::AGENT_PORT`]) pushes into it iff the spec
+    /// carries a RESOLVED `Mount::AgentSocket`, attributed by the
+    /// listener. `None`, or a sink whose upstream is unset, refuses a
+    /// requested channel `unavailable` at create — never a silent
+    /// sandbox without its socket (the AVF shape).
+    pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// The operator's SSH trust stores a `DnsAllowList` sandbox's
+    /// `known_hosts` is derived from (gortyn/3.3 P3-30c, ADR 0037 D3) —
+    /// the container backend's `operator_known_hosts` verbatim; the
+    /// derived files ride the `SshClientFiles` control frame instead of
+    /// the control-directory bind.
+    pub operator_known_hosts: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for FirecrackerBackendDeps {
@@ -441,6 +471,11 @@ pub struct FirecrackerBackend {
     guest_rootdisk: PathBuf,
     egress: Option<Arc<EgressProxy>>,
     inference: Option<Arc<dyn InferenceConnectionSink>>,
+    /// Brokered SSH-agent service (gortyn/3.3); see
+    /// [`FirecrackerBackendDeps::agent`].
+    agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// See [`FirecrackerBackendDeps::operator_known_hosts`].
+    operator_known_hosts: Vec<PathBuf>,
     active_vms: Arc<RwLock<HashMap<SandboxId, ActiveVm>>>,
     /// Monotonically-increasing CID allocator. Starts at 3 (CIDs 0,
     /// 1, 2 are reserved: any, loopback, host). Process-local; daemon
@@ -505,6 +540,8 @@ impl FirecrackerBackend {
             guest_rootdisk: deps.guest_rootdisk,
             egress: deps.egress,
             inference: deps.inference,
+            agent: deps.agent,
+            operator_known_hosts: deps.operator_known_hosts,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             next_cid: Arc::new(AtomicU32::new(3)),
             control: ControlHost::new("native_linux_vm", deps.audit, deps.broker),
@@ -522,6 +559,31 @@ impl FirecrackerBackend {
     pub const EGRESS_PORT: u32 = 52001;
     /// The inference mux port (see [`Self::CONTROL_PORT`]).
     pub const INFERENCE_PORT: u32 = crate::inference::INFERENCE_PORT;
+    /// The SSH-agent mux port (gortyn/3.3 P3-30b; see
+    /// [`Self::CONTROL_PORT`]) — `v.sock_52007`, bound iff the spec
+    /// carries a resolved `Mount::AgentSocket`, the second justified
+    /// addition after the 9p share plane (52003–52006). The same number
+    /// as the AVF listener ([`crate::agent::AGENT_PORT`], whose doc
+    /// carries the port's justification): one constant on both VM tiers,
+    /// mirrored by the guest relay's `AGENT_VSOCK_PORT`. Like the other
+    /// data-plane muxes it is handshake-free — the per-VM listener is the
+    /// attribution (ADR 0023 decision 2; the monotonic CID allocator keeps
+    /// it sound).
+    pub const AGENT_PORT: u32 = crate::agent::AGENT_PORT;
+    /// The highest mux port this backend ever binds — what bounds the
+    /// per-sandbox `sun_path` check in `create()`. Computed, not
+    /// asserted: 52007 (the agent mux) is above the 9p share plane's
+    /// ceiling (`P9_SHARE_PORT_BASE + MAX_P9_SHARES - 1` = 52006), and a
+    /// future port must move this with it (pinned by
+    /// `max_mux_port_is_the_true_maximum`).
+    pub const MAX_MUX_PORT: u32 = {
+        let p9_ceiling = super::fc_shares::P9_SHARE_PORT_BASE + super::fc_shares::MAX_P9_SHARES - 1;
+        if Self::AGENT_PORT > p9_ceiling {
+            Self::AGENT_PORT
+        } else {
+            p9_ceiling
+        }
+    };
 
     /// Whether the entrypoint inside the VM has completed the
     /// `SandboxControlHello` handshake (test/observability surface,
@@ -577,6 +639,8 @@ impl FirecrackerBackend {
             });
         }
 
+        super::validate_guest_run_dir_mounts(&spec.mounts)?;
+
         // Mount translation (byzantion/9.3, ADR 0026 — the ledger-11
         // "no host mounts" posture relaxed for writable shares): a
         // writable `Bind` is served as a 9p share (`proxenos.mount9p.<i>`
@@ -598,6 +662,36 @@ impl FirecrackerBackend {
         // parsing a kernel version (which passed this gate on a >= 5.19
         // kernel with the LSM off and then served unconfined).
         let landlock_for_shares = self.landlock == LandlockSupport::Enforcing;
+
+        // gortyn/3.3 (P3-30b): the SSH-agent gate, the AVF `plan_create`
+        // arm verbatim — a requested channel needs a wired sink with an
+        // upstream (`available()`) and a RESOLVED presence capability;
+        // both refuse `unavailable`, typed, before the sandbox id is
+        // allocated (no VMM, no row). No `DaemonSocket` precondition: the
+        // guest's `/run/proxenos` is this backend's own tmpfs, not the
+        // control-directory bind. The capability is re-checked per REQUEST
+        // by the daemon door; here it only has to exist.
+        let agent_capability = spec.mounts.iter().find_map(|mount| match mount {
+            Mount::AgentSocket { capability_id } => Some(*capability_id),
+            _ => None,
+        });
+        let agent = match agent_capability {
+            None => None,
+            Some(capability) => {
+                if self.agent.as_ref().is_none_or(|sink| !sink.available()) {
+                    return Err(SandboxError::ResourceUnavailable(
+                        "SSH-agent upstream is not configured; set ssh_agent_socket".into(),
+                    ));
+                }
+                let Some(capability) = capability else {
+                    return Err(SandboxError::ResourceUnavailable(
+                        "SSH-agent presence capability was not resolved".into(),
+                    ));
+                };
+                Some(capability)
+            }
+        };
+
         let mut mount_tokens: Vec<String> = Vec::new();
         let mut tmpfs_n = 0usize;
         // Each writable Bind: (share index, host root). Bound + served
@@ -658,14 +752,20 @@ impl FirecrackerBackend {
                 }
                 Mount::DaemonSocket => {}
                 Mount::InferenceSocket => {}
-                Mount::AgentSocket { .. } => {
-                    return Err(SandboxError::FeatureUnsupported(
-                        "SSH-agent brokering on VM backends is not available until gortyn/3.3"
-                            .into(),
-                    ));
-                }
+                // The agent directive (gortyn/3.3) is a mux, not a mount:
+                // it passed the gate above, binds `_52007` below, and its
+                // guest socket lives on the backend's `/run/proxenos` tmpfs.
+                Mount::AgentSocket { .. } => {}
             }
         }
+        // gortyn/3.3 (P3-30c): the guest run dir — every VM sandbox gets
+        // `/run/proxenos` as its own tmpfs, after the spec's tmpfs tokens
+        // (platform plumbing: never recipe content, never in
+        // `mount_records`), mounted by the prelude over the rootdisk's
+        // baked empty dir before landlock arms (its RW grant is in
+        // `landlock_env_tokens`). The agent socket is bound there and the
+        // client files land there.
+        mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
 
         let p9_fd_reservation = if p9_shares.is_empty() {
             None
@@ -687,6 +787,19 @@ impl FirecrackerBackend {
         let sandbox_id = SandboxId(Uuid::new_v4());
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
         let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
+
+        // gortyn/3.3 (P3-30c): the per-sandbox SSH client plumbing — the
+        // stanza + the derived known_hosts, the container tier's
+        // `plan_plumbing` byte for byte (`DnsAllowList` only;
+        // `IdentityAgent` iff the agent channel), bounded by the control
+        // frame cap HERE (typed, before the VMM exists), and queued for the
+        // post-handshake `SshClientFiles` frame at the registration below.
+        let client_files = PendingClientFiles::plan(
+            sandbox_id,
+            &spec.networking,
+            agent.is_some(),
+            &self.operator_known_hosts,
+        )?;
 
         // Env split: literal entries ride the cmdline as namespaced
         // `proxenos.env.<i>` tokens; credentials NEVER touch the
@@ -741,6 +854,25 @@ impl FirecrackerBackend {
                 crate::inference::INFERENCE_GUEST_ADDR
             ));
         }
+        // gortyn/3.3 (P3-30b): the agent channel's env iff the directive
+        // passed the gate — `PROXENOS_AGENT_LISTEN` gates the entrypoint's
+        // relay arm and names the guest socket it binds, `SSH_AUTH_SOCK`
+        // points every exec child at it; retain-then-push (the container
+        // tier's `oci_spec` shape, the AVF twin verbatim) so each name
+        // appears exactly once.
+        if agent.is_some() {
+            literal_env.retain(|entry| {
+                !entry.starts_with("SSH_AUTH_SOCK=") && !entry.starts_with("PROXENOS_AGENT_LISTEN=")
+            });
+            literal_env.push(format!(
+                "PROXENOS_AGENT_LISTEN={}",
+                crate::agent::AGENT_GUEST_SOCKET
+            ));
+            literal_env.push(format!(
+                "SSH_AUTH_SOCK={}",
+                crate::agent::AGENT_GUEST_SOCKET
+            ));
+        }
 
         // byzantion/8.2: arm the in-guest landlock ruleset. The Firecracker
         // guest runs the FULL in-guest MAC stack (ADR 0023 decision 5), so —
@@ -786,15 +918,12 @@ impl FirecrackerBackend {
         let dir = self.sandbox_dir(sandbox_id);
         let api_sock = dir.join("api.sock");
         let vsock_uds = dir.join("v.sock");
-        // The longest mux socket name is the highest port ever bound. With
-        // 9p shares (byzantion/9.3) that is `v.sock_52006`
-        // (`P9_SHARE_PORT_BASE + MAX_P9_SHARES - 1`); every mux port is 5
-        // digits, so this is the same length as the inference port — an
-        // exact, self-documenting upper bound on the AF_UNIX path.
-        let longest = dir.join(format!(
-            "v.sock_{}",
-            super::fc_shares::P9_SHARE_PORT_BASE + super::fc_shares::MAX_P9_SHARES - 1
-        ));
+        // The longest mux socket name is the highest port ever bound —
+        // `MAX_MUX_PORT` (`v.sock_52007`, the agent mux, above the 9p
+        // plane's 52006 since gortyn/3.3); every mux port is 5 digits, so
+        // this is the same length as the trio's — an exact,
+        // self-documenting upper bound on the AF_UNIX path.
+        let longest = dir.join(format!("v.sock_{}", Self::MAX_MUX_PORT));
         if longest.as_os_str().len() > 107 {
             return Err(SandboxError::Backend(format!(
                 "state dir too deep for the per-sandbox vsock mux socket: {} exceeds the \
@@ -827,6 +956,25 @@ impl FirecrackerBackend {
                     .await;
                 return Err(err);
             }
+        };
+
+        // gortyn/3.3 (P3-30b): the agent mux, `v.sock_52007`, bound BEFORE
+        // InstanceStart like the trio — iff the directive passed the gate
+        // (no listener at all otherwise: an unrequested channel is not a
+        // drop loop, it is absent). The loop that serves it is spawned
+        // after the `sandboxes` row exists, below.
+        let agent_listener = if agent.is_some() {
+            match bind_mux(Self::AGENT_PORT) {
+                Ok(listener) => Some(listener),
+                Err(err) => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
+                        .await;
+                    return Err(err);
+                }
+            }
+        } else {
+            None
         };
 
         // byzantion/9.3: one more mux listener per writable Bind (the 9p
@@ -865,6 +1013,13 @@ impl FirecrackerBackend {
                 },
             );
         }
+        if let Some(files) = client_files {
+            self.control
+                .pending_client_files
+                .write()
+                .await
+                .insert(sandbox_id, files);
+        }
 
         // Roll back every pre-start registration + kill the VMM group
         // if it was spawned — the HCS "every failure path actively
@@ -887,6 +1042,12 @@ impl FirecrackerBackend {
                 backend
                     .control
                     .pending_credentials
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
+                backend
+                    .control
+                    .pending_client_files
                     .write()
                     .await
                     .remove(&sandbox_id);
@@ -1072,6 +1233,7 @@ impl FirecrackerBackend {
             live_control_channels: self.control.live_control_channels.clone(),
             pending_nonces: self.control.pending_nonces.clone(),
             pending_credentials: self.control.pending_credentials.clone(),
+            pending_client_files: self.control.pending_client_files.clone(),
             egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
             sandbox_dir: dir.clone(),
@@ -1124,6 +1286,28 @@ impl FirecrackerBackend {
             }
             _ => tokio::spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
         });
+        // gortyn/3.3 (P3-30b): open the per-sandbox agent channel and serve
+        // the `_52007` mux with the SHARED Linux accept loop — the mux is a
+        // `UnixListener`, exactly what the container tier's `agent.sock`
+        // loop takes, so the refusal posture (queue full ⇒ the guest reads
+        // EOF, WARN once then debug) is one code path on both Linux tiers.
+        // The `sandboxes` row exists (inserted above), so every request's
+        // audit row can carry its FK; the `AgentScope` is fixed HERE, by
+        // this listener — the one production constructor on this tier,
+        // never reachable from a guest byte.
+        let agent_task = match (agent_listener, self.agent.as_ref(), agent) {
+            (Some(listener), Some(sink), Some(capability)) => {
+                let handle = sink.open(crate::agent::AgentScope {
+                    sandbox: sandbox_id,
+                    session: by_session,
+                    capability,
+                });
+                Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
+                    listener, handle, sandbox_id,
+                )))
+            }
+            _ => None,
+        };
 
         // byzantion/9.3: one 9p-share accept loop per writable Bind. Each
         // individual listener admits one live mount connection.
@@ -1146,6 +1330,7 @@ impl FirecrackerBackend {
                 control_accept_task,
                 egress_task,
                 inference_task,
+                agent_task,
                 p9_share_tasks,
                 _p9_fd_reservation: p9_fd_reservation,
                 sandbox_dir: dir,
@@ -1280,6 +1465,11 @@ impl FirecrackerBackend {
             .await
             .remove(&sandbox_id);
         self.control
+            .pending_client_files
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
             .live_control_channels
             .write()
             .await
@@ -1365,6 +1555,12 @@ impl super::NativeSandboxBackend for FirecrackerBackend {
             pending_credentials: self
                 .control
                 .pending_credentials
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_client_files: self
+                .control
+                .pending_client_files
                 .read()
                 .await
                 .contains_key(&sandbox_id),
@@ -1710,6 +1906,112 @@ mod tests {
         assert_eq!(FirecrackerBackend::mem_size_mib(1), 1);
         assert_eq!(FirecrackerBackend::mem_size_mib(128 * 1024 * 1024), 128);
         assert_eq!(FirecrackerBackend::mem_size_mib(128 * 1024 * 1024 + 1), 129);
+    }
+
+    /// gortyn/3.3 P3-30b: the in-guest landlock RW set names every path
+    /// PID 1 writes — each tmpfs, each writable Bind's mountpoint, and
+    /// (unconditionally, the tmpfs every VM sandbox gets) `/run/proxenos`
+    /// where the agent socket is bound and the client files land; RO is
+    /// always exactly `/`. A vsock-channel directive contributes no path.
+    #[test]
+    fn landlock_env_tokens_table() {
+        let spec = |mounts: Vec<Mount>| SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: crate::spec::ResourceLimits {
+                memory_bytes: 128 * 1024 * 1024,
+                cpu_millicores: 1000,
+                pids_max: None,
+                wall_time: std::time::Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts,
+            env: Vec::new(),
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: crate::spec::WasiFeatures {
+                preopened_dirs: Vec::new(),
+                env_vars: Vec::new(),
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "landlock-table".into(),
+            recipe_content_hash: String::new(),
+            name_hint: "landlock-table".into(),
+        };
+        let rw_of = |tokens: [String; 2]| -> Vec<String> {
+            assert_eq!(tokens[0], "PROXENOS_LANDLOCK_RO_PATHS=/");
+            tokens[1]
+                .strip_prefix("PROXENOS_LANDLOCK_RW_PATHS=")
+                .unwrap()
+                .split(':')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let rows: Vec<(&str, Vec<Mount>, Vec<&str>)> = vec![
+            (
+                "no mounts: the run dir alone",
+                vec![],
+                vec!["/run/proxenos"],
+            ),
+            (
+                "the three channel directives add nothing",
+                vec![
+                    Mount::DaemonSocket,
+                    Mount::InferenceSocket,
+                    Mount::AgentSocket {
+                        capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+                    },
+                ],
+                vec!["/run/proxenos"],
+            ),
+            (
+                "a tmpfs and a writable Bind, in mount order, then the run dir",
+                vec![
+                    Mount::Tmpfs {
+                        guest: PathBuf::from("/scratch"),
+                        size_bytes: 1 << 20,
+                    },
+                    Mount::Bind {
+                        host: PathBuf::from("/tmp/ws"),
+                        guest: PathBuf::from("/workspace"),
+                        readonly: false,
+                    },
+                ],
+                vec!["/scratch", "/workspace", "/run/proxenos"],
+            ),
+        ];
+        for (label, mounts, expected) in rows {
+            assert_eq!(
+                rw_of(landlock_env_tokens(&spec(mounts))),
+                expected,
+                "{label}"
+            );
+        }
+    }
+
+    /// gortyn/3.3 P3-30b: `MAX_MUX_PORT` is what bounds the per-sandbox
+    /// `sun_path` check, so it must be the TRUE maximum of every port this
+    /// backend binds — today the agent mux (52007), above the 9p plane's
+    /// ceiling (52006). A new port above it must move the constant.
+    #[test]
+    fn max_mux_port_is_the_true_maximum() {
+        let bound = [
+            FirecrackerBackend::CONTROL_PORT,
+            FirecrackerBackend::EGRESS_PORT,
+            FirecrackerBackend::INFERENCE_PORT,
+            FirecrackerBackend::AGENT_PORT,
+            super::super::fc_shares::P9_SHARE_PORT_BASE + super::super::fc_shares::MAX_P9_SHARES
+                - 1,
+        ];
+        assert_eq!(
+            FirecrackerBackend::MAX_MUX_PORT,
+            bound.into_iter().max().unwrap()
+        );
+        assert_eq!(FirecrackerBackend::MAX_MUX_PORT, 52007);
+        assert_eq!(FirecrackerBackend::AGENT_PORT, crate::agent::AGENT_PORT);
     }
 
     #[test]

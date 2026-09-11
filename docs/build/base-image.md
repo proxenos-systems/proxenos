@@ -16,7 +16,7 @@ they need to:
 
 | Path | Purpose |
 |---|---|
-| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; Node LTS + Bun donor stages; cleanup; entrypoint COPY; `mkdir /run/proxenos`. |
+| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; Node LTS + Bun donor stages; cleanup; entrypoint COPY; `mkdir /run/proxenos`. The VM-guest twins (`assets/macos-guest/`, `assets/firecracker-guest/`) carry the same OpenSSH client + `ssh_config.d` drop-in since gortyn/3.3, plus a `/usr/local/bin/proxenos-agent-entrypoint` symlink to their `/sbin` install. |
 | `assets/base-image/build.sh` | The build pipeline `proxenos-sandbox`'s `build.rs` invokes. Stages the entrypoint, runs `podman build`, exports the rootfs, re-tars deterministically, zstd-compresses. |
 | `crates/proxenos-agent-entrypoint/` | The Rust binary that lives at `/usr/local/bin/proxenos-agent-entrypoint` inside the rootfs. Statically linked against musl. |
 | `crates/proxenos-sandbox/build.rs` | Cargo build hook. On Linux: invokes `build.sh`, drops the artifact in `OUT_DIR`. On non-Linux: writes an empty placeholder. |
@@ -233,6 +233,45 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# gortyn/3.3 rebuild (P3-31) — the VM guests gain openssh-client, the
+# /etc/ssh/ssh_config.d/proxenos.conf Include drop-in, and the
+# /usr/local/bin/proxenos-agent-entrypoint -> /sbin/proxenos-agent-entrypoint
+# symlink (so `ssh_plumbing::GUEST_ENTRYPOINT` and the injected stanza are
+# byte-identical on every tier), with the S7 entrypoint (the agent relay arm
+# + the SshClientFiles handler):
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — CAPTURED 2026-09-09 on
+#     Apple Silicon (thor) by the cargo build.rs OUT_DIR artifact:
+#       20fc39db6c7bae9e1b1884daf52c9d1eb99ebc18c23a92e5c397ef8b7144ef36
+#     149,358,809 bytes (+1,374,004 over the 2026-09-08 pre-3.3 build
+#     30d64dd9…, 147,984,805 bytes — the OpenSSH client). The /run/proxenos
+#     mountpoint for the gortyn/3.3 run-dir tmpfs is made by the
+#     /sbin/proxenos-init trampoline at boot, NOT baked into the rootdisk:
+#     Debian's initramfs-tools mounts a tmpfs on /run and moves it into the
+#     real root before switch_root, so a rootdisk /run/proxenos is shadowed
+#     (observed: the entrypoint's prelude exit 64, `mount "tmpfs" ->
+#     "/run/proxenos": No such file or directory`, on an image that baked
+#     it). Validated by `scripts/gate.sh avf` (13 tests, the four VM-booting
+#     ones green again after the S7b tmpfs token) and the G1 AVF rig
+#     (`ssh_e2e::g1_macos`). Host-CPU-specific like every macOS baseline
+#     (zstd -T0); the runtime net is the .hash sentinel.
+#
+#   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-09-09 on
+#     x86_64 Odin (was 027a9ba2…, 2026-07-21):
+#       7355ca6743fe3401d34c502164085d1a4bf6bbf74db5d1db7eaae79e45d77d03
+#     486,539,264 bytes (unchanged size — the 16 MB-rounded ext4). The SHA
+#     moved for the package set + the S7 entrypoint. /run/proxenos was
+#     already baked (byzantion/8.2) and is the run-dir tmpfs mountpoint on
+#     this tier (no initramfs: the kernel boots the rootdisk directly, so
+#     the baked directory is what the guest sees).
+#
+#   * Firecracker guest archive (proxenos-firecracker-guest.tar.zst) —
+#     RE-CAPTURED 2026-09-09 on x86_64 Odin (was 5dc990a2…, 2026-07-21):
+#       f1b3f4df33e640b3caf2cbcaa69e08014436b78122d51abb7404955f08742313
+#     115,760,318 bytes. vmlinux UNCHANGED (d3ecb779…, below) + the rootdisk
+#     above. Staged at ~/fc-guest-out on Odin (the prebuilt hatch's input);
+#     never embedded for gate runs (the ENOSPC trap, tools/fleet/fleet.env).
+#
 # Bun-bearing rebuild:
 #
 #   * macOS AVF guest (proxenos-macos-guest.tar.zst) — CAPTURED 2026-06-17

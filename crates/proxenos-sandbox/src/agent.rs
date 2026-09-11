@@ -13,6 +13,27 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 pub const AGENT_SOCKET_FILENAME: &str = "agent.sock";
 /// The only agent socket path the Linux backend injects into its guest.
 pub const AGENT_GUEST_SOCKET: &str = "/run/proxenos/agent.sock";
+/// The agent channel's one well-known number on the VM tiers (gortyn/3.3):
+/// the AVF per-VM vsock port and the Firecracker mux port the daemon
+/// listens on, dialled by the in-guest relay
+/// (`proxenos-agent-entrypoint`'s `AGENT_VSOCK_PORT`, the guest half of
+/// the same constant). One number on both tiers so the guest ABI stays
+/// constants-only — no port on the wire, no new cmdline token. AVF
+/// leaves 52003–52006 unallocated: those are the Firecracker 9p share
+/// plane's numbers, and a uniform value beats a per-tier one the guest
+/// could not verify.
+pub const AGENT_PORT: u32 = 52007;
+
+/// How many connections the daemon's agent broker DRIVES per sandbox at
+/// once (`AgentBroker::open`'s serving loop) …
+pub const AGENT_DRIVEN_LIMIT: usize = 32;
+/// … and how many more its queue holds ahead of them
+/// ([`AgentChannelHandle::push`] is a `try_send`: the next one is refused,
+/// the guest reads EOF). A sandbox holding all 64 idle wedges its OWN door
+/// only (gortyn/3.2 S9). The AVF transport's accept backlog on the agent
+/// port is the queue's depth (`NativeMacOsVmBackend::listener_backlog`): the
+/// transport holds at most what the queue can take.
+pub const AGENT_QUEUE_DEPTH: usize = 32;
 
 /// Byte stream accepted by a sandbox's agent listener.
 pub trait AgentDuplex: AsyncRead + AsyncWrite + Send + Unpin {}

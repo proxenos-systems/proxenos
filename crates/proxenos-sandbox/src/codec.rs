@@ -505,6 +505,13 @@ pub(crate) struct Plan9SharePlan {
 /// Pure + platform-neutral (string grammar + a count), so its unit tests run on
 /// every CI lane; the sole caller is the `cfg(windows)` backend, which passes
 /// `proxenos_hcs::PLAN9_PORT` (the single authority for 564). (byzantion/9.7)
+/// The one text both Windows doors answer a `Mount::AgentSocket` with — the
+/// registry pre-gate (`registry_impl::agent_socket_refused_by_platform`)
+/// and [`translate_windows_mounts`]. Pinned verbatim by the codec and
+/// registry tables (gortyn/3.3 P3-30d/e).
+pub(crate) const WINDOWS_AGENT_SOCKET_REFUSAL: &str =
+    "SSH-agent brokering is not available on the Windows backend";
+
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn translate_windows_mounts(
     mounts: &[Mount],
@@ -546,9 +553,16 @@ pub(crate) fn translate_windows_mounts(
                 ));
                 tmpfs_n += 1;
             }
+            // gortyn/3.3: HCS keeps its refusal (the registry pre-gate is the
+            // earlier door with the same text; this one stands as the
+            // translator's own answer). The guest half would be free — the
+            // same entrypoint, and hv_sock presents the AF_VSOCK ABI — but the
+            // host half needs an HvSocket service GUID + SDDL in the helper's
+            // creation document, an accept loop, AND the daemon's upstream
+            // client on a Windows named pipe: a phase of its own.
             Mount::AgentSocket { .. } => {
                 return Err(SandboxError::FeatureUnsupported(
-                    "SSH-agent brokering is not available on the Windows backend".into(),
+                    WINDOWS_AGENT_SOCKET_REFUSAL.into(),
                 ));
             }
             Mount::DaemonSocket | Mount::InferenceSocket => {}
@@ -903,6 +917,40 @@ mod tests {
             tokens,
             vec!["proxenos.mount9p.0=564:proxenos_mount_0:/mnt/c:data:rw".to_string()]
         );
+    }
+
+    /// gortyn/3.3 P3-30d: the Windows translator's `AgentSocket` refusal,
+    /// pinned to its exact text (unpinned before this; the registry
+    /// pre-gate answers with the same constant). Every lane — the
+    /// translator is platform-neutral.
+    #[test]
+    fn translate_windows_mounts_refuses_the_agent_socket_directive_verbatim() {
+        assert_eq!(
+            WINDOWS_AGENT_SOCKET_REFUSAL,
+            "SSH-agent brokering is not available on the Windows backend"
+        );
+        let mounts = vec![
+            Mount::DaemonSocket,
+            Mount::AgentSocket {
+                capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+            },
+        ];
+        match translate_windows_mounts(&mounts, 564) {
+            Err(SandboxError::FeatureUnsupported(text)) => {
+                assert_eq!(text, WINDOWS_AGENT_SOCKET_REFUSAL);
+            }
+            Err(other) => panic!("expected the typed refusal, got {other:?}"),
+            Ok(_) => panic!("expected the typed refusal, got an admission"),
+        }
+        // An unresolved directive is refused the same way — the platform
+        // answers before the capability is looked at.
+        let unresolved = vec![Mount::AgentSocket {
+            capability_id: None,
+        }];
+        assert!(matches!(
+            translate_windows_mounts(&unresolved, 564),
+            Err(SandboxError::FeatureUnsupported(text)) if text == WINDOWS_AGENT_SOCKET_REFUSAL
+        ));
     }
 
     #[test]

@@ -7,6 +7,7 @@ use objc2::ffi::{objc_allocateClassPair, objc_registerClassPair};
 use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
+use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::sync::{Mutex, OnceLock};
 use thiserror::Error;
 use tokio::sync::mpsc;
@@ -72,8 +73,10 @@ pub type ListenerHandle = u64;
 
 /// Connection info sent through the channel.
 pub struct IncomingConnection {
-    /// File descriptor.
-    pub fd: i32,
+    /// The duplicated file descriptor. Owned: an entry the consumer never
+    /// takes (a refused send, a listener dropped with entries queued) closes
+    /// it on drop instead of leaking the integer.
+    pub fd: OwnedFd,
     /// Source port (from guest).
     pub source_port: u32,
     /// Destination port (host port we're listening on).
@@ -82,8 +85,12 @@ pub struct IncomingConnection {
 
 /// Entry in the listener registry.
 struct ListenerEntry {
-    /// Channel to send incoming connections.
-    sender: mpsc::UnboundedSender<IncomingConnection>,
+    /// Channel to send incoming connections (bounded: the depth the consumer
+    /// passed to [`listener_channel`]).
+    sender: mpsc::Sender<IncomingConnection>,
+    /// Whether this listener has refused a connection for a full backlog
+    /// before: the first refusal is logged loudly, the rest quietly.
+    refused_before: bool,
 }
 
 /// Global registry mapping listener handles to channels.
@@ -103,11 +110,40 @@ fn get_next_handle() -> ListenerHandle {
     h
 }
 
+/// The bounded accept channel one listener is served through: the sender is
+/// what [`register_listener`] takes, the receiver is what the listener's
+/// `accept()` drains. `backlog` (≥ 1) is how many guest connections the
+/// listener holds between the framework's accept callback and the consumer's
+/// `accept()` (proxenos: listener backpressure): the callback refuses a
+/// connection beyond it (`shouldAcceptNewConnection` answers NO, the guest's
+/// connect fails) instead of queueing it without bound while the consumer is
+/// scheduled — the guest is the untrusted side of every listener, and each
+/// queued entry holds a duplicated host descriptor. The consumer chooses the
+/// depth PER PORT: proxenos passes a depth chosen from each port's own
+/// daemon-side admission constant. This bounds PENDING callbacks only — the
+/// transport queue and the consumer's queue admit independently, so the
+/// depth neither guarantees equal admission nor a daemon-wide descriptor
+/// budget.
+pub fn listener_channel(
+    backlog: usize,
+) -> (
+    mpsc::Sender<IncomingConnection>,
+    mpsc::Receiver<IncomingConnection>,
+) {
+    mpsc::channel(backlog)
+}
+
 /// Registers a listener and returns a handle.
-pub fn register_listener(sender: mpsc::UnboundedSender<IncomingConnection>) -> ListenerHandle {
+pub fn register_listener(sender: mpsc::Sender<IncomingConnection>) -> ListenerHandle {
     let handle = get_next_handle();
     let mut registry = get_registry().lock().unwrap();
-    registry.insert(handle, ListenerEntry { sender });
+    registry.insert(
+        handle,
+        ListenerEntry {
+            sender,
+            refused_before: false,
+        },
+    );
     handle
 }
 
@@ -117,15 +153,77 @@ pub fn unregister_listener(handle: ListenerHandle) {
     registry.remove(&handle);
 }
 
-/// Sends a connection to the registered listener.
-fn send_connection(handle: ListenerHandle, conn: IncomingConnection) -> bool {
-    let registry = get_registry().lock().unwrap();
-    if let Some(entry) = registry.get(&handle) {
-        entry.sender.send(conn).is_ok()
-    } else {
-        tracing::warn!("Listener handle {} not found in registry", handle);
-        false
+/// Why the registry refused a connection; the callback answers NO for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    /// No listener is registered under the handle (the listener dropped; the
+    /// framework's callback can race its teardown).
+    Unregistered,
+    /// The listener's backlog is full. `first` is set on the FIRST such
+    /// refusal of this listener's life: that one is logged loudly, the rest
+    /// quietly (a flooding guest must not flood the host's log).
+    Full { first: bool },
+    /// The listener's receiver is gone (its accept loop ended) but the
+    /// registration has not been removed yet.
+    Closed,
+}
+
+/// Hands `conn` to the registered listener's channel. `Err` refuses it: the
+/// listener is gone, its receiver dropped, or its backlog is full — either
+/// way `conn` is dropped here and its descriptor closed with it. Holds the
+/// registry lock for the non-blocking `try_send` ONLY: nothing that can
+/// block (a log sink included) runs under it — the framework invokes the
+/// callback per guest connect, per VM, on its own queue, and a callback
+/// stalled under the lock would stall every other VM's callbacks,
+/// registrations and teardowns.
+fn send_connection(handle: ListenerHandle, conn: IncomingConnection) -> Result<(), Refused> {
+    let mut registry = get_registry().lock().unwrap();
+    let Some(entry) = registry.get_mut(&handle) else {
+        return Err(Refused::Unregistered);
+    };
+    match entry.sender.try_send(conn) {
+        Ok(()) => Ok(()),
+        Err(mpsc::error::TrySendError::Full(_)) => {
+            let first = !entry.refused_before;
+            entry.refused_before = true;
+            Err(Refused::Full { first })
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => Err(Refused::Closed),
     }
+}
+
+/// The callback's whole decision once it owns the duplicated descriptor:
+/// hand `conn` to its listener, log a refusal OUTSIDE the registry lock, and
+/// answer whether the framework should accept the connection (`true` ⇒ YES).
+/// Public so the consumer can pin the decision without a VM — above it the
+/// ObjC callback body is the descriptor dup and two port reads.
+pub fn admit_connection(handle: ListenerHandle, conn: IncomingConnection) -> bool {
+    match send_connection(handle, conn) {
+        Ok(()) => true,
+        Err(Refused::Full { first: true }) => {
+            tracing::warn!(
+                "Listener handle {} backlog full; refusing the connection (later refusals \
+                 on this listener log at debug)",
+                handle
+            );
+            false
+        }
+        Err(refusal) => {
+            tracing::debug!(
+                "Listener handle {} refused a connection: {:?}",
+                handle,
+                refusal
+            );
+            false
+        }
+    }
+}
+
+/// Whether the listener registry's lock is held right now (`try_lock`
+/// fails). A test probe: the proxenos pin asserts, from inside the refusal's
+/// log event, that the diagnostics run with the registry unlocked.
+pub fn listener_registry_is_locked() -> bool {
+    get_registry().try_lock().is_err()
 }
 
 // ============================================================================
@@ -276,6 +374,9 @@ unsafe extern "C" fn should_accept_connection(
             tracing::error!("Failed to dup fd: {}", std::io::Error::last_os_error());
             return Bool::NO;
         }
+        // SAFETY: `fd` is the freshly dup()'d descriptor this callback owns
+        // exclusively; nothing else closes it.
+        let fd = OwnedFd::from_raw_fd(fd);
 
         // Get ports
         let src_port: u32 = {
@@ -293,7 +394,7 @@ unsafe extern "C" fn should_accept_connection(
 
         tracing::debug!(
             "Incoming connection: fd={} (dup from {}), src_port={}, dst_port={}",
-            fd,
+            fd.as_raw_fd(),
             original_fd,
             src_port,
             dst_port
@@ -306,11 +407,14 @@ unsafe extern "C" fn should_accept_connection(
             destination_port: dst_port,
         };
 
-        if send_connection(handle, conn) {
+        // `admit_connection` is the rest of the decision (the pin's entry
+        // point): a refusal (listener gone, its backlog full) dropped `conn`
+        // and closed the duplicated descriptor with it; answer NO so the
+        // framework refuses the guest's connect instead of admitting a
+        // connection nothing will ever read.
+        if admit_connection(handle, conn) {
             Bool::YES
         } else {
-            // Channel closed, reject connection
-            libc::close(fd);
             Bool::NO
         }
     }

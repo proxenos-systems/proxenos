@@ -1,0 +1,774 @@
+# gortyn/3.3 pins — git log --format='%H%n%s%n%n%b%n----' bcfe676..621a2e3 (the 3.3 code commits the M3.3 record's P3-29-32.pins criterion names; each body carries its proof run ids or its splice / in-VM observations)
+621a2e3344b05deb07c2e07341daa1a49cf2a264
+test(daemon): the G1 rig tier-parameterized — the AVF + Firecracker twins run the clone/push/refusal/revocation body inside a booted VM over an in-guest holder (gortyn/3.3 P3-32a)
+
+The G1 rig's single container-tier body becomes a shared
+`run_g1(tier, recipe_name, test_name)` over a `Tier` (Container,
+Firecracker, Avf) that supplies the recipe, the launch shape, the
+expected backend kind and the held-connection instrument. The module is
+no longer Linux-gated (`#![cfg(unix)]`; the container-only pieces —
+the host-side raw client, `sandbox_agent_socket`, G3 — stay under
+`cfg(target_os = "linux")`), and two tier tests join the container one:
+`g1_firecracker_clone_push_refusal_and_revocation` (Linux; the micro-VM
+whose agent socket is the guest relay over `v.sock_52007` and whose
+stanza + known_hosts arrived by the SshClientFiles frame; launched in the
+byzantion/9.6 workspace-share shape, the harness role guest tmpfs) and
+`g1_avf_clone_push_refusal_and_revocation` (`g1_macos.rs`; Apple Silicon
++ `PROXENOS_LIVE_AVF_TESTS=1`, the recipes_live_e2e_macos idiom). Steps
+1–3 and 5 are unchanged in substance; the evidence keeps every M3.2
+field name so the shared G1 validator module (S8b) applies unchanged,
+plus `tier`, `launch_kind` and a `revocation.holder` instrument record.
+
+- `Tier`: `expected_kind()` (native_linux / native_linux_vm /
+  native_macos_vm), `recipe()` (the no-internet variant; Firecracker's
+  `NativeVm` kind), `launch()` (Firecracker the share-only twin, the
+  others the two-host-dir launch), `evidence_file()` (`g1.json` — the
+  M3.2 contract, unchanged — / `g1-firecracker.json` / `g1-avf.json`).
+  `G1Rig::boot(recipe_name, tier, test_name)` stores the tier and the
+  workspace TempDir (`project`), which is `/workspace` in every guest.
+- The held-connection instrument, split by tier behind `Held::open` /
+  `Held::finish` over one `HeldOutcome`, so the four facts (identities
+  kind, sign kind before, sign kind after, EOF) are asserted ONCE in the
+  shared body. Container: the rig's host-side raw client on the sandbox's
+  own `agent.sock`, as before. VM tiers: the socket has no host-side path,
+  so the connection is held from INSIDE the guest by `g1_holder.js` — a
+  raw ssh-agent client run detached under `setsid` with its stdio off the
+  exec's pipes (`exec_in` has no stdin and returns at exit; the
+  entrypoint waits for pipe EOF) — which rendezvous with the rig over the
+  writable workspace share: it records 11→12 and 13→14, publishes
+  `ready`, waits for `go` (the rig revokes the presence capability in
+  between), replays the SAME sign bytes, records the kind (5) and the
+  EOF, and publishes `result.json`; every file is write-to-temp + rename.
+  The holder crosses INTO the guest over the share at step 4 — never
+  baked into an image. The happens-before is pinned by the recorded
+  kinds on ONE connection, never by a timeout: the holder's EOF wait
+  (10 s) is deliberately shorter than the rig's wait for `result.json`
+  (30 s), so a broker that serves the post-revoke sign surfaces as
+  `sign_kind_after: 14, eof: false` and the rig fails on the KIND — the
+  first splice run failed on the timeout instead, which is liveness, not
+  the criterion; the bound was moved for that reason.
+- The holder also records 10 extra timed SSHSIG round trips before
+  `ready` as `g3_observation` (µs through the guest relay + the vsock hop
+  + the broker) — an observation in the evidence, never a criterion; G3
+  stays the container-tier proposal until 3.4.
+- Skips: `host_tools_skip_reason()` is the tier-independent half (the
+  OpenSSH tools + git on the host, `ssh-keygen` writing here);
+  `g1_skip_reason()` (Linux) adds the rootless-youki kernel gate for the
+  container + G3 tests; the Firecracker twin self-skips through the
+  launch's `unavailable` on a host without the embedded guest (the FC
+  live lanes' contract — hosted CI and odin's gate, whose embed is empty);
+  the AVF twin self-skips without the opt-in.
+- `.config/nextest.toml`: `ssh_e2e::g1_macos::` joins the `avf-vms`
+  group in BOTH profiles by an override placed BEFORE the
+  serial-sandboxes block (a setting resolves by first match and that
+  block's `ssh_e2e::` prefix would win). `scripts/gate.sh`'s avf lane
+  adds the same filter, so the pre-push hook runs it. `wait_for_path`
+  takes its timeout; the `FrameDecoder` import is split so the relay
+  compiles off Linux; `Tier` allows dead_code because each platform
+  constructs only its own tiers.
+
+Proof (both orderings' facts are the RECORDED kinds; the timeouts bound
+only liveness):
+
+- thor, AVF (nextest ecc4c146-fed3-4f65-bf99-e8520ced058a, 11.4 s):
+  PASS — the five `ssh -G` keywords, `ssh-add -l` the one key, clone +
+  push (pushed == bare head), the undeclared port 403 (exit 255, the
+  helper line), the held connection 12/14 → 5 + EOF with the upstream
+  untouched (17 → 17), the sandbox still active, `ssh-add -l` after
+  `agent refused operation`; 2 served userauth rows, the held and the
+  fresh `capability_denied` rows, `held_connection_closed_reason`
+  capability_denied, 2 ssh-labelled attempts + 1 tcp denial. In-guest
+  vsock-hop observation p50 913 µs / p95 1071 µs (N = 10).
+- odin, Firecracker (nextest d0b7b078-aca5-4a78-95b5-6c0fb8b1e9bd,
+  4.9 s; first green 209be50a-f9c8-452a-8308-01b7cd688314): the same
+  facts; observation p50 1159 µs / p95 1284 µs. Run uncaptured under
+  tools/fleet/fleet-lock.sh with the embedded FC guest
+  (PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE = the P3-31 archive
+  f1b3f4df…) + PROXENOS_FIRECRACKER_BINARY (v1.16.1), never in a gate run.
+- Discrimination, the same splice on both tiers (the M3.2 d85b191e
+  shape: the presence check hoisted to once per connection,
+  `if *requests == 1 && self.capabilities.check(..)`): AVF red
+  `the identical sign after the revoke answers FAILURE: kind 14`
+  (21 s); Firecracker red on the same line (nextest
+  c23fc812-0d97-4fde-a050-162ecf2d2d3c) — the in-guest holder pins
+  PER-REQUEST revocation on the VM tiers the way the host-side client
+  does on the container tier; the fresh-connection step stays green
+  under the splice, as designed. Restored (SPLICE count 0 on both
+  trees) and green again on both.
+- The container test is unchanged in substance and still runs on odin's
+  gate (`tools/fleet/remote-gate fast`); on macOS the module now compiles
+  and the AVF test is the only one that constructs a tier.
+
+Close text P3-32a: shipped as planned; deviations — the holder's EOF
+bound (above) and `g3_observation` recorded per VM run (the plan's
+"optional" loop, kept because it is one exchange loop and the number
+is otherwise unmeasured). The AVF collection on thor (`M3.3-thor-*`)
+follows in the next commit; the Firecracker collection, the m33 runner
+and the record are S8b. No production code, no new dependencies.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the holder-bound rationale, the proof and close-text paragraphs rewritten
+
+----
+33b5b235373522b08bacbb77d1cd8380d7af6dc0
+build(guest): the VM images gain openssh-client, the ssh_config.d Include, the entrypoint symlink and the AVF run-dir mountpoint (gortyn/3.3 P3-31)
+
+Both VM guest Containerfiles (macOS AVF and Firecracker) now install
+`openssh-client` and a `/etc/ssh/ssh_config.d/proxenos.conf` drop-in
+whose sole line is `Include /run/proxenos/ssh_config`, making Git-
+over-SSH and SSHSIG commit signing available through the brokered
+`SSH_AUTH_SOCK` (ADR 0037 clause 4, the VM-tier realization: the
+stanza arrives by the SshClientFiles frame into the /run/proxenos
+tmpfs instead of the container tier's bind-mounted control directory).
+The container tier has had this since 3.2; these were the last two
+rootfs shapes without it. `RUN ssh -V` fails the image build if the
+SSH transport is not runnable in the packaged rootfs.
+
+Each VM guest also gains a symlink
+`/usr/local/bin/proxenos-agent-entrypoint` -> `/sbin/proxenos-agent-entrypoint`,
+so the `ProxyCommand` path named by `ssh_plumbing::GUEST_ENTRYPOINT`
+(rendered by ONE derivation for every tier) resolves identically on
+every tier instead of forking the stanza bytes per VM backend.
+
+The /run/proxenos mountpoint for the gortyn/3.3 run-dir tmpfs (P3-30c:
+the agent socket + the two SSH client files) is handled per boot path:
+
+- Firecracker: the directory stays baked into the rootdisk (byzantion/8.2;
+  the kernel boots the rootdisk directly, no initramfs to shadow /run);
+  its comment is recast to the as-built role (the landlock RW set names
+  it too).
+- AVF: the rootdisk does NOT get a /run/proxenos directory because
+  Debian's initramfs-tools mounts a tmpfs on /run and moves it into the
+  real root before switch_root, shadowing anything baked there. The
+  trampoline `/sbin/proxenos-init` gains `mkdir -p /run/proxenos` after
+  the module loads, so the mountpoint exists in the tmpfs the guest
+  actually sees. The entrypoint still creates no mountpoints (a missing
+  one is the prelude exit 64).
+
+Deviation from the plan ("AVF additionally `mkdir -p /run/proxenos`" in
+the Containerfile): a baked directory was tried first and PROVEN
+ineffective on the rebuilt image — the entrypoint died at the prelude
+with `mount "tmpfs" -> "/run/proxenos" (type tmpfs): No such file or
+directory` and the kernel panicked killing init (exit 64), the S7b
+failure shape unchanged — before the initramfs shadowing was found; the
+build.sh staging step is untouched (its `./run/*` exclude is moot).
+
+Validated:
+
+- `scripts/gate.sh avf` GREEN on the rebuilt image (13 tests; the four
+  VM-booting ones — dns_allow_list egress allows/denies, the daemon
+  restart reconcile, the recipe-launch provisions — green again after
+  the S7b unconditional tmpfs token had killed every boot). Image
+  20fc39db6c7bae9e1b1884daf52c9d1eb99ebc18c23a92e5c397ef8b7144ef36,
+  149,358,809 bytes (+1,374,004 over the 2026-09-08 build: the OpenSSH
+  client); observed unpacked by proxd at that hash.
+- Inside a BOOTED AVF VM on thor (the S8a G1 rig, committed next as
+  P3-32a; nextest run ecc4c146-fed3-4f65-bf99-e8520ced058a):
+  `ssh -V` OpenSSH_10.0p2 Debian-7+deb13u4; `ssh -G localhost` reports
+  proxycommand `/usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p`,
+  identityagent /run/proxenos/agent.sock, globalknownhostsfile
+  /run/proxenos/known_hosts, userknownhostsfile /dev/null,
+  stricthostkeychecking true — the five stanza keywords through the
+  Include, over the frame-delivered files; `ssh-add -l` lists the one
+  brokered key; an unmodified git clone + push succeed.
+- Inside a BOOTED Firecracker VM on odin (the same rig; nextest run
+  d0b7b078-aca5-4a78-95b5-6c0fb8b1e9bd): the same `ssh -V` and the same
+  five `ssh -G` values; clone + push succeed. The rootdisk was rebuilt by
+  hand on odin (assets/firecracker-guest/build.sh, OUT_DIR
+  ~/fc-guest-out, vmlinux cached and UNCHANGED at d3ecb779…):
+  rootdisk.ext4 7355ca6743fe3401d34c502164085d1a4bf6bbf74db5d1db7eaae79e45d77d03
+  (486,539,264 bytes), archive
+  f1b3f4df33e640b3caf2cbcaa69e08014436b78122d51abb7404955f08742313
+  (115,760,318 bytes); debugfs on the rootdisk shows the drop-in's one
+  line, the symlink (mode 120777, 31 bytes), /run/proxenos, and
+  /usr/bin/ssh, ssh-add, ssh-agent, ssh-keygen. Never embedded for gate
+  runs (the ENOSPC trap; the previous archive kept as *.jul21.bak).
+
+docs/build/base-image.md: the table row names the VM-guest twins' new
+contents; the "Verifying a rebuild" block gains the three re-captured
+baselines with the initramfs-shadowing observation.
+
+Close text P3-31: shipped; the ONE deviation is the AVF mountpoint's
+home (the trampoline, for the reason above). Pinned by the AVF live
+suite + the G1 rig's step 1 on both VM tiers (the next commit), each
+observed in a booted VM; the negative shape was observed on the same
+suite (the baked-directory image: every VM boot dead at the prelude).
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the deviation, the validation record and the close text rewritten
+
+----
+ef534e9ff06c75f0cd5e29c1d9b3fc3e49d06a92
+docs(sandbox): the SSH-agent refusal/admission table as four pins, one per door; the registry door's doc recast as-built (gortyn/3.3 P3-30e)
+
+The table P3-30d left half-written is complete: the four previously
+unpinned `Mount::AgentSocket` outcomes are two pinned refusals and two
+pinned admissions, one per door, each in the file that owns the door —
+this commit writes the cross-reference on the registry door and recasts
+its doc as-built (the VM backends no longer "refuse it typed until
+P3-30a/b"; each tier's own create-time gate decides).
+
+- Refusals: the registry's Windows-only platform door
+  (`registry_impl::tests::agent_socket_platform_door_refuses_on_windows_only`
+  — the refusal arm runs on the Windows lane, the admission arm on Linux
+  and macOS) and the codec translator
+  (`codec::tests::translate_windows_mounts_refuses_the_agent_socket_directive_verbatim`,
+  every lane), both answering `WINDOWS_AGENT_SOCKET_REFUSAL` verbatim.
+- Admissions: AVF
+  (`backend::native_macos_vm::tests::avf_agent_gate_table` — the resolved
+  directive on an available sink opens a scope and installs 52007; the
+  three `unavailable` rows beside it) and Firecracker
+  (`integration::firecracker::create_binds_the_agent_mux_iff_the_directive`
+  — the same directive binds `v.sock_52007` before InstanceStart; the
+  refusal rows in `create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_capability`).
+- HCS is the one tier that refuses typed, and it does so at two doors.
+
+No code change. The per-item close is claimed only with the Windows
+lane green (the refusal arm is exercised nowhere else) — this push is
+what runs it. Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+
+----
+50e918418a4f089b122deb60cfef221f29e6a64e
+feat(sandbox): the VM guest run dir + the SSH client files' delivery — a /run/proxenos tmpfs on every VM sandbox, plan_plumbing on both VM tiers, the SshClientFiles frame at handshake step 5b (gortyn/3.3 P3-30c)
+
+Every VM sandbox (AVF and Firecracker, brokered or not) now gets
+`/run/proxenos` as its own tmpfs, and a `DnsAllowList` VM sandbox gets
+the same SSH client plumbing the container tier writes into its
+control directory — the `ssh_config` stanza and the `known_hosts`
+derived from the operator's trust store — delivered as ONE
+`SshClientFiles` control frame (tag 17, P3-29b's guest handler) right
+after `CredentialEnv` and before the channel is exposed to `exec_in`.
+The derivation is shared code, not forked: both VM backends call
+`plan_plumbing` byte for byte; `ssh_plumbing`'s off-Linux dead-code
+allow (the P3-30d deviation) is gone.
+
+- `backend::GUEST_RUN_DIR` (now on both Unix VM tiers) +
+  `GUEST_RUN_DIR_TMPFS_BYTES` + `guest_run_dir_tmpfs_token(index)`: a
+  `proxenos.tmpfs.<i>=/run/proxenos:<bytes>` prelude token each VM
+  backend synthesizes AFTER the spec's own tmpfs tokens (platform
+  plumbing — never recipe content, never in `mount_records`); the
+  image provides only the empty mountpoint. The size is decided so
+  that the control channel's frame cap is the ONE limit an operator
+  ever meets: `MAX_FRAME_BYTES + 2 * 4096` — anything the daemon can
+  send (bounded below) fits, each file rounded up to a page, the
+  temp+rename never holding two copies, the socket inode holding no
+  blocks. The constant's doc carries the measured table (2026-09-09,
+  release build, honest `host,ip <key>` lines against a wildcard
+  destination): the 64M matching budget clears at 22,304 lines for a
+  two-port wildcard (ed25519 2.20 MiB · ecdsa-256 3.9 MiB · rsa-4096
+  15.90 MiB derived) and at 52,675 lines for a one-port wildcard
+  (rsa-4096: 37.57 MiB); 200 exact hosts against a 25k-line store
+  derive 20 KB. So the budget is NOT always the binding limit — the
+  plan assumed it was; the one-port rsa-4096 shape crosses the 16 MiB
+  frame cap well before the budget, and the two-port shape lands
+  within 100 KiB of it. The create-time refusal is therefore
+  reachable, and the tmpfs must never be a third limit below either.
+- `control_host::PendingClientFiles`: `plan(sandbox_id, networking,
+  agent_socket, sources)` (`None` unless `DnsAllowList`; the gaps
+  logged) → `bounded(plumbing)` — the frame measured EXACTLY as the
+  codec frames it (`encoded_frame_len`: the tag-17 key + the length
+  delimiter + the message, computed with prost's own arithmetic, never
+  built) against `MAX_FRAME_BYTES`; over the cap refuses
+  `ResourceUnavailable` → `unavailable` naming both files and both
+  sizes. `unavailable`, not `bad_request`: the spec is well-formed —
+  the operator's store and the declared destinations together are the
+  resource that does not fit on this tier, and either side can fix it
+  (declare exact hosts / trim the store). `ControlHost` gains the
+  `pending_client_files` map; the handshake's step 5b pops it and
+  `send_ssh_client_files` pushes the frame after the credentials and
+  before step 6's insert; a failed send is a WARN — the stanza stays
+  absent and `ssh` in the guest fails closed. Cleared everywhere
+  `pending_credentials` is: both backends' create rollback, destroy,
+  and the two supervisor walk-backs (`vm_supervisor_task`,
+  `fc_supervisor_task` Context).
+- `ssh_plumbing::log_derivation`: the four `Skipped` WARN arms + the
+  empty-store WARN / the matched headline, moved verbatim out of
+  `native_linux.rs` into one function all three backends call (the
+  third caller justifies it); the headline now reads "prepared"
+  rather than "written" (the VM tiers deliver, not write).
+  `write_plumbing` and the two file-name consts keep a narrow
+  container-tier allow.
+- AVF: `plan_create` takes the sandbox id, pushes the run-dir token
+  after the mount loop and plans the client files into
+  `CreatePlan.client_files`; `create()` queues them with the nonce and
+  the credentials. Firecracker: the token after its mount loop; the
+  plan right after the sandbox id, before the VMM (the refusal
+  precedes the spawn). Both deps gain `operator_known_hosts`, wired in
+  the daemon from `operator_known_hosts_sources()` — un-gated from
+  Linux-only to `cfg(unix)`.
+
+Deviation, recorded: none from the settled design; the plan's "the
+64M matching budget, not the frame, is the binding limit" is corrected
+by the measurement above (the frame cap binds first for one-port
+wildcard stores with large keys).
+
+Pins — every Unix lane (`control_host`, hermetic over a socketpair):
+`ready_frame_precedes_client_files_and_client_files_precede_exec`
+(both orderings of an exec against the files made deterministic — an
+exec BEFORE the handshake finds no channel; after it the guest reads
+Ready, then the files, and the first exec a caller lands is THIRD on
+the wire, completing on the guest's ExitFrame);
+`ready_frame_precedes_credential_env` extended (the files are the
+THIRD frame, after CredentialEnv; the queue entry consumed);
+`client_files_plan_table` (the VM rows of the plumbing injection
+table: files iff DnsAllowList, IdentityAgent iff the agent, a missing
+source empty, no source the header alone; nothing for None /
+DaemonOnly / Host); `client_files_over_the_frame_cap_refuse_typed_at_the_exact_boundary`
+(exactly `MAX_FRAME_BYTES` admitted, one byte over refuses with both
+sizes); `client_files_frame_len_matches_the_encoder` (the computed
+length equals prost's `encoded_len` at nine sizes across every varint
+width). macOS lane: `native_macos_vm::tests::avf_run_dir_and_client_files_table`
+(one run-dir token in every plan at the shared size, indexed after the
+spec's tmpfs; the files iff DnsAllowList, IdentityAgent iff the
+agent; the agent alone still gets the tmpfs). Linux lane:
+`integration::firecracker::create_delivers_the_client_files_after_ready_iff_dns_allow_list`
+— end to end over the real `v.sock_52000` mux with a fake guest
+holding the create-internal nonce read back from the fake VMM's
+capture: the run-dir token at index 1 exactly once; ONE
+`SshClientFiles` right after `SandboxControlReady` whose stanza names
+the ProxyCommand, `GlobalKnownHostsFile /run/proxenos/known_hosts` and
+`IdentityAgent /run/proxenos/agent.sock`, and whose known_hosts is
+the fixture's store filtered to `github.com` (gitlab.com absent); the
+plain sandbox has the token, no frame — the exec is next on the wire
+and completes. Every guest read is bounded (5 s) so a missing frame
+fails at once rather than parking the test.
+
+Proof: eight splices, each red, every tree restored (`grep -c SPLICE`
+= 0). Local (from the index): step 5b never sends → both ordering
+tests fail at the bounded read; the files sent BEFORE the credentials
+→ the credential twin's second frame is wrong; the cap check `>=` →
+the exact-boundary test refuses an admitted frame; the AVF run-dir
+token at index 0 → the AVF table's index-1 row fails; `plan` passing
+`false` for the agent → the plan table AND the AVF table fail. On
+odin (re-rsynced after each): the token not emitted → the delivery
+test's capture assertion fails; the files never queued → the delivery
+test fails at the bounded read (the first run of this splice parked
+60 s on an unbounded read — the reads were bounded after); the stanza
+planned without the agent → the IdentityAgent assertion fails.
+`scripts/gate.sh fast` PASSED on macOS; odin `remote-gate fast` PASSED
+(the first run failed clippy on a doc line beginning with `+`, read as
+a list item — reworded); the FC pins proved to RUN uncaptured on odin
+under the fleet lock (runs `298495f1-063f-48d0-b5c6-4eb5797ec59b`
+2/2 and `06dbc44b-16e4-40c8-a69c-f2d5f1aaa1f6` 1/1). The AVF live
+suite is not this commit's proof: the AVF guest image has no
+`/run/proxenos` mountpoint until P3-31 (S8a), so an AVF boot on the
+current image exits 64 at the prelude — expected until the rebuild.
+Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the size decision, the deviation, the pins and the proof paragraph rewritten
+
+----
+e0d4d5a63e6eceec22ed5dc3f926c276a2c7c6c1
+feat(sandbox): the Firecracker SSH-agent mux — v.sock_52007 before InstanceStart, the shared Linux accept loop, /run/proxenos in the guest's landlock RW set (gortyn/3.3 P3-30b)
+
+The Firecracker backend gets its agent mux: `v.sock_52007`, bound BEFORE
+`InstanceStart` like the trio (the bind-before-start posture), iff the
+spec carries a resolved `Mount::AgentSocket` — an unrequested channel
+has no listener at all (absent, not a drop loop). The typed "not
+available until gortyn/3.3" refusal is gone from this backend; the
+mux is served by the container tier's OWN accept loop
+(`crate::agent::run_uds_agent_listener_loop` — the mux is a
+`UnixListener`, exactly what the `agent.sock` loop takes), so the
+refusal posture (queue full ⇒ the guest reads EOF; WARN once, then
+debug) is one code path on both Linux tiers. This is the AVF twin of
+P3-30a, port for port.
+
+- `AGENT_PORT = crate::agent::AGENT_PORT` (52007) beside the trio; the
+  port's justification lives on the AVF const, this doc points at it.
+  `MAX_MUX_PORT` is the TRUE maximum of every mux port this backend
+  binds — computed as a const from the agent port and the 9p plane's
+  ceiling (`P9_SHARE_PORT_BASE + MAX_P9_SHARES - 1` = 52006), so the
+  per-sandbox `sun_path` check in `create()` bounds on `v.sock_52007`,
+  not on a number that stopped being the maximum.
+- The create-time gate, the AVF `plan_create` arm verbatim, before the
+  mount loop: a wired sink with an upstream (`available()`) and a
+  RESOLVED presence capability, each refusing `ResourceUnavailable`
+  (`unavailable`) before the sandbox id is allocated — no VMM, no dir,
+  no row. The env iff the gate passed: `PROXENOS_AGENT_LISTEN=` and
+  `SSH_AUTH_SOCK=/run/proxenos/agent.sock`, retain-then-push (each
+  exactly once). `bind_mux(AGENT_PORT)` after the trio, with the trio's
+  `fc_listener_bind` audit reason on failure; after the `sandboxes` row
+  exists, `AgentScope { sandbox, session, capability }` is fixed HERE —
+  the one production constructor on this tier, listener-side — and the
+  shared loop is spawned into `ActiveVm.agent_task`, which
+  `abort_accept_tasks` covers (destroy and the supervisor's walk-back).
+  `new_with_landlock` now stores `deps.agent` (S7a left it dropped).
+- `landlock_env_tokens`: the RW set gains `/run/proxenos`
+  UNCONDITIONALLY — PID 1 is landlocked in the prelude (the RW rights
+  are `AccessFs::from_all`) and must `bind(2)` the agent socket there
+  and write the delivered client files (`MAKE_SOCK`, `MAKE_REG`,
+  `WRITE_FILE`, the temp+rename). Its doc is recast as-built: the path
+  IS one the guest has at landlock time (the rootdisk bakes it as an
+  empty dir; P3-30c's per-sandbox tmpfs mounts over it). The RO set is
+  unchanged (`/`). `backend::GUEST_RUN_DIR = "/run/proxenos"` is
+  introduced (Linux-only until P3-30c's AVF token uses it too).
+
+Deviations, recorded: no `DaemonSocket` precondition in the gate (the
+AVF reasoning — the socket lives on the backend's tmpfs, not the
+control-directory bind); the landlock grant lands one commit before
+the tmpfs that makes the path writable — on the RO rootdisk between
+the two, a guest `bind(2)` there fails EROFS, which is fail-closed.
+
+Pins (Linux lane; hermetic — the fake VMM, no KVM):
+`backend::firecracker::tests::landlock_env_tokens_table` (RO is exactly
+`/`; RW is each tmpfs, each writable Bind, then the run dir, always;
+the three channel directives contribute no path);
+`max_mux_port_is_the_true_maximum` (the const equals the max of every
+port the backend binds, is 52007, and `AGENT_PORT` is the shared
+constant); `integration::firecracker::create_binds_the_agent_mux_iff_the_directive`
+(the `create_spawns_configures_and_destroy_reaps` twin: a resolved
+directive on an available sink binds all four muxes before start,
+opens ONE scope with this sandbox + session + capability, puts both
+agent env vars on the captured cmdline exactly once and
+`/run/proxenos` last in the landlock RW set; the plain spec has no
+`v.sock_52007` at all, no scope, no agent env; destroy removes the dir
+with the socket);
+`create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_capability`
+(the P3-30e refusal rows on this tier — no sink / sink without
+upstream / unset + unresolved (the sink answers first) / available +
+unresolved — each `unavailable` with its text, no `fc/` dir, no row,
+no scope; the admission row is the mux test). The `StubAgentSink`
+double records `open` scopes and answers `available()` by
+configuration; every fixture flavour takes it (the live fixture passes
+`None`).
+
+Proof: odin `remote-gate fast` PASSED (fmt, clippy, nextest — the
+first run failed on the live fixture's missed sixth argument, fixed);
+the four pins proved to RUN uncaptured on odin under the fleet lock
+(nextest run `3c75bda3-008f-4fc1-b371-61db06cab312`, 4/4). Three
+splices on odin's tree, each red, the tree re-rsynced and `grep -c
+SPLICE` = 0 after each: the agent mux bound unconditionally (`if
+true`) → the mux test fails on the plain spec's `v.sock_52007`; the
+gate reduced to `self.agent.is_none()` → the refusal table fails
+("sink without upstream" admitted); `rw.push(GUEST_RUN_DIR)` removed →
+the landlock table AND the mux test's cmdline capture fail. Local
+`scripts/gate.sh fast` PASSED on macOS (this backend is Linux-only
+there; `mod.rs` compiles on both). Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the deviations, the pins and the proof paragraph rewritten
+
+----
+c31d8b1bec6c417d42294c91054ab5f6e5f0bf76
+feat(sandbox): the AVF SSH-agent listener — vsock 52007 behind a create-plan seam (gortyn/3.3 P3-30a)
+
+The AVF backend gets its fourth per-VM vsock listener (the third
+data-plane port after egress 52001 and inference 52002), on 52007: each
+accepted connection is one client of the guest's
+`/run/proxenos/agent.sock` that the in-guest relay arm (P3-29a) spliced
+through, pushed into the daemon's agent door and attributed by THIS
+listener. The typed "not available until gortyn/3.3" refusal for
+`Mount::AgentSocket` is gone from this backend. To make the gate, the
+env and the listener set testable without the entitlement (AVF refuses
+to build any configuration without it, so nothing past `build_vm_config`
+runs in the everyday gate), everything `create()` decides from the spec
+and the wired deps is split out into `plan_create()` → `CreatePlan`,
+which runs before the first AVF call.
+
+- `AGENT_VSOCK_PORT = crate::agent::AGENT_PORT` (52007), the daemon
+  half of the guest's `AGENT_VSOCK_PORT`: one number on both VM tiers
+  so the guest ABI stays constants-only (AVF leaves 52003–52006, the
+  Firecracker 9p share plane's numbers, unallocated). Its doc carries
+  the justification CLAUDE.md asks of every data-plane port after
+  52001/52002 — per-CONNECTION agent state (the session-bind
+  destination, the forwarding taint) would mean a stream mux inside
+  the frame protocol, which the pure broker crate refuses; the
+  sandbox's `ssh` is the adversary, so its bytes must not share the
+  connection that carries credential delivery and exec framing; and
+  the guest must expose a filesystem unix socket, which no `oneof` can
+  be. Throughput is not the argument. No nonce handshake: the listener
+  is the attribution, the guest asserts nothing, the presence
+  capability is re-checked per request by the door.
+- `plan_create()` + `CreatePlan`: the create-time gate hoisted from the
+  container backend (a requested channel needs a wired sink whose
+  upstream is set — `available()` — and a RESOLVED presence
+  capability; both refuse `ResourceUnavailable` / `unavailable`, typed,
+  before any AVF call), the guest env, the mount plan, and the per-VM
+  listener set. `CreatePlan::listener_ports()` — `{52000} ∪ {52001 iff
+  egress wired AND DnsAllowList} ∪ {52002 iff inference wired AND the
+  directive} ∪ {52007 iff the agent sink available AND a resolved
+  directive}` — is the ONE authority for the set: `create()` installs
+  the data-plane listeners in a single loop over it (the two separate
+  egress/inference install blocks folded in; the per-port audit
+  reasons and error texts are byte-identical, `avf_agent_listener_install`
+  the new one; a failed install still rolls the started VM back).
+- The env, iff the directive passed the gate: `PROXENOS_AGENT_LISTEN=`
+  and `SSH_AUTH_SOCK=/run/proxenos/agent.sock`, retain-then-push (the
+  container tier's `oci_spec` shape), so each name appears exactly once
+  — a caller literal of either name is replaced, never duplicated; a
+  caller-supplied `SSH_AUTH_SOCK` is already refused `bad_request` at
+  the daemon door, this is belt-and-braces.
+- After the `sandboxes` row exists (the audit-FK ordering), `create()`
+  opens the channel with `AgentScope { sandbox, session, capability }`
+  — the one production constructor on this tier, listener-side, never
+  reachable from a guest byte — and spawns `run_agent_listener_loop`
+  (the inference loop's shape over the AVF fd: each accepted vsock fd
+  wrapped as `AsyncVsockStream` and pushed; a refused push — the
+  sandbox's queue full or the door closed — drops the stream so the
+  guest relay reads EOF, the FIRST refusal per listener a WARN naming
+  the sandbox, later ones debug: the Linux loop's wording).
+  `ActiveVm.agent_task` holds it; `destroy()` aborts it, which drops
+  the last handle and cancels every accepted agent connection
+  daemon-side. `new()` now stores `deps.agent` (S7a left it dropped).
+
+Deviations from the plan, recorded: (1) no `DaemonSocket` precondition
+in the VM gate — on the container tier that mount IS the control
+directory the socket lives in; on AVF the socket lives on the
+backend's own `/run/proxenos` tmpfs (P3-30c), so the precondition has
+no referent; (2) the listener install is one plan-driven loop rather
+than a fourth copy of the install block — so the listener-set table is
+structural, not by-inspection; the loop's `unreachable!` arm covers a
+closed set the plan itself authors. Not in this commit: the
+`/run/proxenos` tmpfs token, `plan_plumbing` + the `SshClientFiles`
+queue (P3-30c); the Firecracker twin (P3-30b) still refuses typed.
+
+Pins (macOS lane; hermetic — no VM, no entitlement — each a table over
+`plan_create` with `StubAgentSink` / `NullInferenceSink` doubles):
+`native_macos_vm::tests::avf_listener_set_table` (the first pin of
+this backend's port set, seven rows in install order);
+`avf_agent_env_table` (both vars exactly once iff the directive;
+caller literals replaced; nothing injected without it);
+`avf_agent_gate_table` (no sink / sink without upstream / unresolved
+capability each refuse `unavailable` with their text; the sink is
+checked before the capability; resolved + available ADMITS — the
+P3-30e admission row for this tier — and installs 52007; no directive
+is never the gate's business under any wiring).
+
+Proof: three local splices, each red, the tree restored from the
+index: the gate reduced to `self.agent.is_none()` (ignores
+`available()`) → the gate table fails ("sink without upstream:
+expected unavailable, got an admission"); the 52007 push removed from
+`listener_ports()` → the listener-set AND gate tables fail; the
+retain removed before the env push → the env table fails (SSH_AUTH_SOCK
+twice). `scripts/gate.sh fast` PASSED on macOS (fmt, clippy, nextest —
+the 3 new tables green; the crate's existing AVF handshake tests
+unchanged). The AVF live suite is not this commit's proof: the guest
+image has no `/run/proxenos` mountpoint until P3-31 (S8a). Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the justification, the deviations, the pins and the proof paragraph rewritten
+
+----
+fd5a2aa20f3c40923a7190d989aab1315ad05f30
+feat(daemon): ONE SSH-agent broker for every Unix sandbox backend; the registry's platform door narrows to Windows (gortyn/3.3 P3-30d)
+
+The daemon un-gate: `AgentBroker` is constructed once on every Unix host
+and handed to all three Unix backends — the container backend that has
+consumed it since gortyn/3.2, and the AVF and Firecracker deps, which
+gain the field this session (the listeners that consume it are P3-30a/b,
+S7b). The registry's pre-gate, which refused the directive everywhere
+but a Linux container, is now the Windows-only platform door with the
+codec translator's verbatim text; Linux and macOS admit the directive to
+their backends, where the two VM backends still refuse it typed until
+S7b replaces those refusals with their listeners.
+
+- daemon main: `agent_sink` built beside `ssh_pins`, `#[cfg(unix)]`,
+  before any backend (the inference-sink injection pattern), cloned into
+  the container, Firecracker and AVF deps. `mod agent`'s off-Linux
+  `allow(dead_code)` is gone — the door is constructed on macOS now. The
+  door's 15 unit tests already ran on macOS (`test(agent::)` in the
+  `proxd` binary); what changes is that the binary now CONSTRUCTS the
+  door there, so a macOS-only compile break in its wiring cannot hide
+  behind the Linux block.
+- agent (sandbox): `AGENT_PORT = 52007`, the daemon-side half of the
+  guest's `AGENT_VSOCK_PORT` — one number on both VM tiers so the guest
+  ABI stays constants-only (AVF leaves 52003–52006, the Firecracker 9p
+  share plane's numbers, unallocated). Unused until S7b's listeners; a
+  documented `pub const` in a public module.
+- native_macos_vm / firecracker: `NativeMacOsVmBackendDeps` and
+  `FirecrackerBackendDeps` gain `agent: Option<Arc<dyn
+  AgentConnectionSink>>`, documented as consumed at P3-30a/b; `new()`
+  does not store it yet (a stored-but-unread private field would be a
+  dead-code error, and the create-time gate that reads it is S7b's).
+  The three test constructors pass `agent: None`.
+- codec: `WINDOWS_AGENT_SOCKET_REFUSAL` is the one text both Windows
+  doors answer with; `translate_windows_mounts` uses it and its comment
+  records why HCS is not cheap (an HvSocket service GUID + SDDL in the
+  helper's creation document, an accept loop, AND the daemon's upstream
+  client on a named pipe — a phase of its own).
+- registry: `agent_socket_refused_by_platform(&mounts)` — pure over the
+  mounts, `cfg!(windows)`-gated — replaces the inline check in
+  `create()`; the old "requires a native Linux container; VM transports
+  land in gortyn/3.3" text (pinned by nothing) is retired.
+- Deviation, recorded: `ssh_plumbing`'s off-Linux `allow(dead_code)`
+  STAYS this session — its only caller is still the container backend,
+  so removing the allow now would fail the macOS clippy gate; P3-30c
+  removes it when both VM backends call `plan_plumbing`.
+
+Pins (every lane; both predicates are platform-neutral):
+`registry_impl::tests::agent_socket_platform_door_refuses_on_windows_only`
+— a resolved AND an unresolved directive are refused iff Windows, with
+the codec's verbatim text, and a spec without the directive is never
+this door's business (Windows pins the refusal arm on baldur; Linux and
+macOS pin the admission);
+`codec::tests::translate_windows_mounts_refuses_the_agent_socket_directive_verbatim`
+— the translator's refusal text, pinned for the first time. P3-30e
+completes the refusal/admission table when the VM admissions land.
+
+Proof: two local splices, each red, the tree restored from the index:
+the door made platform-blind (`requested.then(..)`) → the registry table
+fails on macOS ("resolved: Some(FeatureUnsupported(..))"); the refusal
+text drifted by one word → the codec pin fails. `cargo clippy` clean on
+macOS; local `scripts/gate.sh fast` PASSED (the 15 door tests + the two
+new pins green); `docs_cite_*` unchanged (kinds stay 60, no audit
+change). The odin `remote-gate fast` first FAILED on
+`g1_container_clone_push_refusal_and_revocation` (`ssh -V` returned
+nothing) — an environment fault, not this change: odin's cached
+`proxenos-base-image-real.tar.zst` (Jul 16) predates 3.2's
+`openssh-client` image change and has no `usr/bin/ssh`; 3.2's own gate
+ran on an image rebuilt inside its tree's target. The cache was rebuilt
+from this tree with `assets/base-image/build.sh` (this branch's
+entrypoint baked in; `usr/bin/ssh` and the ssh_config.d Include
+present; sha256 1f459df9…9be73f6, 109,252,902 bytes; the Jul 16 file
+kept as `.jul16.bak`) and `remote-gate fast` re-run: fmt, clippy,
+nextest all PASS, the G1 container rig included. Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the deviation bullet, the pins and the proof paragraph rewritten
+
+----
+e087bf15ceacee247a1ce6c74a93f1c81edbc462
+feat(entrypoint): the SshClientFiles frame (tag 17) installs the VM tiers' SSH client files under /run/proxenos (gortyn/3.3 P3-29b)
+
+The VM tiers have no control-directory bind, so the entrypoint receives
+the rendered `ssh_config` and `known_hosts` over the control channel and
+writes them to the guest tmpfs, keeping the stanza's own paths
+byte-identical on every tier (the derivation is shared code; nothing is
+forked). The frame arrives once at the CredentialEnv point, before any
+exec, so the first `ssh` sees both files or neither. Guest half only:
+the daemon's step-5 send (`PendingClientFiles`) is P3-30c (S7b).
+
+- proto: `SshClientFiles` at `SandboxControlFrame.body` tag 17 (append-
+  only; 8–11 stay reserved; 18+ free), fields `ssh_config` (1) and
+  `known_hosts` (2); the message doc records the normative write order
+  (known_hosts first), temp+rename at 0644, the fail-closed rule, the
+  16 MiB frame bound (an over-cap derivation refuses at create, typed —
+  no chunking) and that empty bytes are still a delivery. Every daemon-
+  side `Body` match already carries a wildcard arm, so no consumer
+  changes.
+- linux: the inbound loop is extracted verbatim as `control_loop`,
+  taking the `client_files_dir` (`CLIENT_FILES_DIR = "/run/proxenos"` in
+  production) so the socketpair tests can pass a tempdir; the new
+  `SshClientFiles` arm calls `write_ssh_client_files`, whose failure is
+  loud and leaves the stanza absent — no ProxyCommand, no ambient
+  network, so `ssh` fails closed.
+- linux: `write_ssh_client_files` writes each file to a sibling temp
+  name, chmods 0644 explicitly (PID 1's umask is irrelevant), then
+  renames into place; the first failure cleans up its temp name and
+  STOPS, so a partial delivery never yields a stanza without its trust
+  store (a stanza alone would point `GlobalKnownHostsFile` at nothing).
+- Tests (Linux-only file): `spawn_control_loop` drives the REAL loop
+  over a socketpair, and `assert_loop_still_serves` proves liveness
+  after each frame by data (an exec of `/bin/true` answers its
+  ExitFrame, then ShutdownRequest returns `Ok(())`), never by a timeout.
+  Four frame tests: the happy path at 0644 with no staged names; the
+  order OBSERVED rather than inferred (a directory squats on
+  `ssh_config`, so its rename fails EISDIR after `known_hosts` landed);
+  a trust-store failure withholding the stanza (the "stop" half, which
+  the order test alone cannot see); a target that is a regular file
+  (ENOTDIR — uid-independent, unlike the kickoff's read-only directory,
+  which root ignores) leaving neither file. The tempdir helper is
+  renamed `scratch_dir` (shared with the P3-29a tests).
+- codec (every lane; the proto crate is cfg-free):
+  `ssh_client_files_frame_round_trips_and_pins_tag_17` pins the body
+  key on the wire (`0x8a 0x01`), the inner field numbers, and that an
+  empty derivation crosses as empty bytes, never an absent field.
+
+Proof: the four frame tests RAN on odin uncaptured under
+`fleet-lock.sh` (nextest run 7786f4df-2416-4e02-a8e9-ce129775bcf4, 4/4
+pass; each failure path's loud line observed). Three hand splices on
+odin, each red, the tree restored (0 SPLICE markers): the write order
+swapped → the order test AND the withhold test fail; `return Err`
+replaced by a log (continue past a failure) → the withhold test fails
+alone; 0644 → 0600 → the mode test fails. `cargo clippy --target
+x86_64-unknown-linux-musl` clean; the codec pin green on macOS; local
+`scripts/gate.sh fast` PASSED. Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the S7b pointer, the proof paragraph and the ENOTDIR/liveness notes added
+
+----
+4533dfd6e4b58bbffd505f0cf57ae5e0fecb3f26
+feat(entrypoint): the SSH-agent relay arm — VM transports only, vsock 52007 (gortyn/3.3 P3-29a)
+
+The gortyn/3.3 agent relay is the third relay arm in the entrypoint's
+daemon loop and the fourth per-VM port: it splices each accepted
+`SSH_AUTH_SOCK` client to the daemon's agent door over vsock 52007, so
+the guest needs no agent-protocol parsing and the daemon still
+attributes the connection by its per-VM listener. Not a CLI mode, not a
+binary: the `PROXENOS_INFERENCE_LISTEN` precedent, gated by
+`PROXENOS_AGENT_LISTEN` through the existing `proxenos.env.<i>` tokens.
+
+- `AGENT_VSOCK_PORT` = 52007: AVF leaves 52003-52006 to the Firecracker
+  9p share plane, so one number serves both VM tiers and the guest ABI
+  stays constants-only, mirroring the daemon-side
+  `proxenos_sandbox::agent::AGENT_PORT` (lands with P3-30d in this PR).
+- `start_relays`: `PROXENOS_AGENT_LISTEN` is read and the early return
+  now also checks the agent gate; the `lo` bring-up runs only for the two
+  TCP relays (the agent arm is a filesystem socket) — a VM with only the
+  agent arm wired no longer brings `lo` up, which matches the unwired VM
+  today; the cap-drop comment notes that on the container transport
+  `agent_path` is `None` by construction, so the grant condition there is
+  unchanged.
+- `agent_listen_path`: the transport is the gate, not the variable — the
+  VM tiers honour the configured path (empty or unset is no gate) and the
+  container tier always returns `None`, since `SSH_AUTH_SOCK` there names
+  the daemon's bind-mounted listener directly. A recipe's literal env
+  cannot start the arm in a container.
+- `spawn_agent_listener` / `serve_agent_listener`: thread-per-connection
+  accept loop, each client spliced by `relay_pump` to a fresh upstream;
+  a refused dial drops the client (it reads EOF at once) and transient
+  accept faults log and keep the listener. No guest-side connection cap:
+  the daemon's 64-per-sandbox budget governs.
+- `bind_agent_socket`: bind under a sibling temp name, chmod 0600, then
+  rename into place so no client can connect between bind and chmod (a
+  refinement over the plan's bind-then-chmod, which has that window);
+  stale names at either path are unlinked first; on publish failure the
+  staged name is cleaned up. Within the one-trust-domain VM the mode is
+  defence in depth, not the boundary.
+- `connect_agent_upstream`: vsock on the host CID for either VM tier; the
+  container arm is unreachable by design and refuses rather than dials.
+- `RelayClient` trait (try_clone + shutdown_write) with impls for
+  `TcpStream` and `UnixStream`: `relay_pump` is now generic over it and
+  takes a `label` for the failure log (it said "egress" for the inference
+  pump too), so the existing TCP relays and the new Unix agent arm share
+  one byte pump. Two implementers, two call sites — the plan's "trait or
+  twin" call.
+- `AgentUpstreamDial` (`Arc<dyn Fn>`): the one deviation from the TCP
+  relays' fn-pointer shape, confined to the agent arm. The vsock dial has
+  no loopback stand-in on a test host, so the accept loop is only
+  exercisable through a substitutable dial; production passes
+  `connect_agent_upstream`.
+- No seccomp change: `socket`/`bind`/`listen`/`accept4`/`unlink(at)`/
+  `rename(at)`/`chmod`/`fchmodat` are already in `SECCOMP_ALLOWLIST`. The
+  Firecracker guest's landlock RW set gains `/run/proxenos` at P3-30b
+  (S7b); the RW rights are `AccessFs::from_all`, which covers MakeSock,
+  MakeReg, RemoveFile and Refer for the bind and the temp+rename.
+- Panic profile, confirmed: no `panic = "abort"` anywhere (the workspace
+  Cargo.toml profiles, this crate's `.cargo/config.toml`, the three image
+  build scripts) — the default is unwind, so a relay-thread panic unwinds
+  that thread only and cannot take PID 1 down; the pump is panic-free I/O
+  regardless.
+
+Tests (Linux-only file; proved to RUN on odin uncaptured under
+`fleet-lock.sh`, nextest run 13b2f3c3-875d-48d3-a9f4-6bab488b8b1f,
+4/4 pass): `agent_listen_path_is_honoured_on_vm_transports_only` (the
+gate table); `agent_relay_forwards_bytes_both_directions` (the real
+`bind_agent_socket` + `serve_agent_listener` with a tempdir echo
+upstream; two sequential clients; 0600; no staged name left);
+`agent_relay_closes_the_client_on_upstream_eof_or_refused_dial`;
+`bind_agent_socket_replaces_a_stale_name`. Three hand splices on odin,
+each red, the tree restored (0 SPLICE markers): the gate inverted →
+the table test fails; mode 0644 → "agent socket mode" fails; the
+client-side half-close removed → the EOF test times out at 20 s
+(WouldBlock). `cargo clippy --target x86_64-unknown-linux-musl` clean;
+local `scripts/gate.sh fast` PASSED (the Linux-only code is invisible on
+macOS). Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the two deviation bullets, the seccomp/panic notes and the odin proof paragraph added
+
+----

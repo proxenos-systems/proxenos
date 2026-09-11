@@ -36,8 +36,8 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
-    ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
-    orphan_active_rows, read_bound_control_hello,
+    ControlHost, PeerAttribution, PendingClientFiles, PendingCredentialEntry, PendingCredentials,
+    ReconcileReport, orphan_active_rows, read_bound_control_hello,
 };
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
@@ -165,12 +165,12 @@ pub(super) struct ActiveVm {
     /// Coordinates wall-clock supervisor vs. destroy() cleanup
     /// path — same shape as `NativeLinuxBackend::ActiveSandbox`.
     gate: Arc<ExitGate>,
-    /// Supervisor task join handle. `destroy()` drops it after
+    /// Supervisor task join handle. `destroy()` aborts it after
     /// the cleanup_in_progress mutex is taken so the supervisor
     /// gets cancelled.
     supervisor: tokio::task::JoinHandle<()>,
     /// Per-VM `VZVirtioSocketListener` accept loop join handle.
-    /// Dropping cancels the loop; the underlying listener +
+    /// Explicitly aborting cancels the loop; the underlying listener +
     /// delegate are released by arcbox-vz's `Drop` impls.
     listener_task: tokio::task::JoinHandle<()>,
     /// Per-VM egress (vsock port 52001) accept loop join handle
@@ -184,6 +184,82 @@ pub(super) struct ActiveVm {
     /// listener dropping) releases the handle and shuts the daemon-side
     /// server down. `destroy()` aborts it.
     inference_task: Option<tokio::task::JoinHandle<()>>,
+    /// Per-VM SSH-agent (vsock port 52007) accept loop join handle
+    /// (gortyn/3.3 P3-30a). `Some` only when the spec carries a resolved
+    /// `Mount::AgentSocket` and the sink is wired. The loop owns the
+    /// sandbox's [`crate::agent::AgentChannelHandle`]; aborting it drops
+    /// the handle, which cancels every accepted agent connection on the
+    /// daemon side too. `destroy()` aborts it.
+    agent_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl ActiveVm {
+    /// A dropped JoinHandle detaches its task. Both cleanup owners must abort
+    /// these loops explicitly: stopping the VM does not close arcbox-vz's
+    /// callback queue, whose sender lives until the listener itself drops.
+    /// Do not abort the supervisor here; it may be the caller doing cleanup.
+    pub(super) fn abort_accept_tasks(&self) {
+        self.listener_task.abort();
+        for task in [&self.egress_task, &self.inference_task, &self.agent_task]
+            .into_iter()
+            .flatten()
+        {
+            task.abort();
+        }
+    }
+}
+
+/// What `create()` decides purely from the spec and the wired deps before
+/// the first AVF call (gortyn/3.3 P3-30a): the create-time gates have
+/// passed, and these are the guest env, the mount plan and the per-VM
+/// listener set. Built by [`NativeMacOsVmBackend::plan_create`]; the
+/// listener-set, env and gate tables in this file's tests pin it without
+/// a VM or the entitlement.
+struct CreatePlan {
+    /// `proxenos.env.<i>` payloads, in cmdline order.
+    literal_env: Vec<String>,
+    /// `EnvValue::Credential` entries deferred to the post-handshake
+    /// `CredentialEnv` frame (H.3).
+    pending_creds: Vec<PendingCredentialEntry>,
+    /// The virtio-fs shares `build_vm_config` materializes, in tag order.
+    shares: Vec<VirtioShare>,
+    /// `proxenos.mount.<i>` / `proxenos.tmpfs.<i>` cmdline tokens.
+    mount_tokens: Vec<String>,
+    /// The egress listener (52001) installs and the proxy env is injected.
+    egress_wired: bool,
+    /// The inference listener (52002) installs and its env is injected.
+    inference_wired: bool,
+    /// The agent listener (52007) installs, its env is injected, and the
+    /// channel opens under this presence capability — `Some` iff the spec
+    /// carries a RESOLVED `Mount::AgentSocket` and the sink is available
+    /// (the gate refuses typed otherwise, so `None` means the directive is
+    /// absent).
+    agent: Option<CapabilityId>,
+    /// The SSH client files queued for the post-handshake `SshClientFiles`
+    /// frame (gortyn/3.3 P3-30c) — `Some` iff the sandbox is
+    /// `DnsAllowList` (the `plan_plumbing` rule), already bounded by the
+    /// frame cap.
+    client_files: Option<PendingClientFiles>,
+}
+
+impl CreatePlan {
+    /// The per-VM vsock ports `create()` listens on after `vm.start()`,
+    /// in install order: control always, then each data-plane port iff
+    /// its channel is wired — `{52000} ∪ {52001 iff egress_wired} ∪
+    /// {52002 iff inference_wired} ∪ {52007 iff agent}`.
+    fn listener_ports(&self) -> Vec<u32> {
+        let mut ports = vec![NativeMacOsVmBackend::CONTROL_VSOCK_PORT];
+        if self.egress_wired {
+            ports.push(NativeMacOsVmBackend::EGRESS_VSOCK_PORT);
+        }
+        if self.inference_wired {
+            ports.push(NativeMacOsVmBackend::INFERENCE_VSOCK_PORT);
+        }
+        if self.agent.is_some() {
+            ports.push(NativeMacOsVmBackend::AGENT_VSOCK_PORT);
+        }
+        ports
+    }
 }
 
 /// A spec [`Mount::Bind`] resolved into an arcbox-vz virtio-fs share:
@@ -251,6 +327,21 @@ pub struct NativeMacOsVmBackendDeps {
     /// connections are pushed through the sink (the `egress` injection
     /// pattern). `None` disables the channel entirely.
     pub inference: Option<Arc<dyn InferenceConnectionSink>>,
+    /// Brokered SSH-agent service (gortyn/3.3). `Some` wires the
+    /// per-sandbox agent channel: a spec carrying a resolved
+    /// `Mount::AgentSocket` gets a fourth per-VM vsock listener on
+    /// [`NativeMacOsVmBackend::AGENT_VSOCK_PORT`] whose accepted
+    /// connections are pushed through the sink (the `inference`
+    /// injection pattern), attributed by the listener. `None`, or a sink
+    /// whose upstream is unset, refuses a requested channel `unavailable`
+    /// at create — never a silent sandbox without its socket.
+    pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// The operator's SSH trust stores a `DnsAllowList` sandbox's
+    /// `known_hosts` is derived from (gortyn/3.3 P3-30c, ADR 0037 D3) —
+    /// the container backend's `operator_known_hosts` verbatim; the
+    /// derived files ride the `SshClientFiles` control frame instead of
+    /// the control-directory bind.
+    pub operator_known_hosts: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for NativeMacOsVmBackendDeps {
@@ -294,6 +385,11 @@ pub struct NativeMacOsVmBackend {
     /// Daemon-side inference-channel sink (v1.0/phase-7); see
     /// [`NativeMacOsVmBackendDeps::inference`].
     inference: Option<Arc<dyn InferenceConnectionSink>>,
+    /// Brokered SSH-agent service (gortyn/3.3); see
+    /// [`NativeMacOsVmBackendDeps::agent`].
+    agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    /// See [`NativeMacOsVmBackendDeps::operator_known_hosts`].
+    operator_known_hosts: Vec<PathBuf>,
     /// Per-sandbox runtime state after a successful `create()`.
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
@@ -358,6 +454,8 @@ impl NativeMacOsVmBackend {
             guest_rootdisk: deps.guest_rootdisk,
             egress: deps.egress,
             inference: deps.inference,
+            agent: deps.agent,
+            operator_known_hosts: deps.operator_known_hosts,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             avf_start_lock: Arc::new(tokio::sync::Mutex::new(())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
@@ -400,6 +498,73 @@ impl NativeMacOsVmBackend {
     /// attribution (the guest asserts nothing).
     pub const INFERENCE_VSOCK_PORT: u32 = crate::inference::INFERENCE_PORT;
 
+    /// Vsock port the per-VM SSH-agent `VZVirtioSocketListener` listens
+    /// on (gortyn/3.3 P3-30a) — the fourth per-VM port and the THIRD
+    /// data-plane listener after egress + inference. The in-guest agent
+    /// relay (`proxenos-agent-entrypoint`'s `AGENT_VSOCK_PORT`, the guest
+    /// half of the same constant) dials it once per client of the guest's
+    /// `/run/proxenos/agent.sock`. Only installed when the spec carries a
+    /// resolved `Mount::AgentSocket` and the sink is wired.
+    ///
+    /// Why a port of its own rather than a stream over the control
+    /// channel (the justification CLAUDE.md asks of every data-plane port
+    /// after 52001/52002): OpenSSH opens its agent socket once per
+    /// process and holds it for the session with per-CONNECTION state
+    /// (the session-bind destination, the forwarding taint), so carrying
+    /// it inside the control channel would mean a stream mux inside the
+    /// frame protocol — the framing `proxenos-ssh-agent-broker` refuses;
+    /// the sandbox's `ssh` is the adversary, so its raw bytes must not
+    /// share the connection that carries credential delivery and exec
+    /// framing; and the guest must expose a filesystem unix socket, which
+    /// no `oneof` can be. Throughput is not the argument. Like egress and
+    /// inference the port has **no nonce handshake**: the per-VM listener
+    /// is the attribution, the guest asserts nothing (a request names a
+    /// KEY, never a sandbox), and the presence capability is re-checked
+    /// per request by the daemon door. One number on both VM tiers
+    /// (AVF leaves 52003–52006, the Firecracker 9p share plane's numbers,
+    /// unallocated) so the guest ABI stays constants-only.
+    pub const AGENT_VSOCK_PORT: u32 = crate::agent::AGENT_PORT;
+
+    /// The control port's accept backlog: ONE pending connection. The
+    /// production guest (PID 1) dials [`Self::CONTROL_VSOCK_PORT`] once per
+    /// VM, exits on a control failure or EOF, and carries PTY traffic on
+    /// that same connection — it never retries here. The backlog bounds
+    /// PENDING callbacks only: a second connect while the first is still
+    /// queued is refused, but once the accept loop has drained the slot
+    /// another connect can be admitted and undergoes the normal handshake
+    /// checks. Accept order does not determine which Hello consumes the
+    /// pending nonce.
+    pub const CONTROL_LISTENER_BACKLOG: usize = 1;
+
+    /// The AVF transport's accept backlog per port: how many guest
+    /// connections the vendored listener's callback holds for this backend's
+    /// accept loop before answering NO (`arcbox_vz::listener_channel`; the
+    /// guest's connect fails). Each port's depth is chosen from its
+    /// daemon-side consumer's own admission constant, but the two queues
+    /// admit INDEPENDENTLY: the backlog bounds pending callbacks, and
+    /// neither guarantees equal admission (33 pending agent callbacks refuse
+    /// the 33rd while the broker's 32 + 32 slots may all be free) nor a
+    /// daemon-wide descriptor budget (a fully wired VM can hold 305 pending
+    /// duplicates, N VMs 256·N on egress before their loops run; the egress
+    /// semaphore is taken only after dequeue). The constants: control holds
+    /// one pending ([`Self::CONTROL_LISTENER_BACKLOG`]), egress admits
+    /// `MAX_INFLIGHT_EGRESS` tunnels at once, the inference channel queues
+    /// `INFERENCE_QUEUE_DEPTH`, the agent door queues `AGENT_QUEUE_DEPTH`
+    /// beyond the ones it drives. The Unix tiers' listeners keep the kernel's
+    /// `SOMAXCONN` backlog, where a pending connection costs no host
+    /// descriptor; here every pending one is a dup()'d host descriptor, which
+    /// is why the bound is explicit and per consumer. Pinned by
+    /// `avf_listener_backlog_per_port_is_the_consumers_admission_depth`.
+    pub(super) fn listener_backlog(port: u32) -> usize {
+        match port {
+            Self::CONTROL_VSOCK_PORT => Self::CONTROL_LISTENER_BACKLOG,
+            Self::EGRESS_VSOCK_PORT => crate::egress::MAX_INFLIGHT_EGRESS,
+            Self::INFERENCE_VSOCK_PORT => crate::inference::INFERENCE_QUEUE_DEPTH,
+            Self::AGENT_VSOCK_PORT => crate::agent::AGENT_QUEUE_DEPTH,
+            other => unreachable!("no AVF listener on port {other}"),
+        }
+    }
+
     /// Generate a fresh per-sandbox 256-bit nonce. Returns both
     /// hex-encoded form (for the kernel-cmdline carry) and raw
     /// bytes (for the pending-nonces table that
@@ -424,6 +589,31 @@ impl NativeMacOsVmBackend {
         (count, count as u32 * 1000)
     }
 
+    /// Adopt the caller-owned ends of a successfully created console exactly
+    /// once. arcbox-vz keeps raw numbers for these endpoints and never closes
+    /// them. They are distinct from the opposite, guest-facing endpoints
+    /// attached through NSFileHandles.
+    /// Console input is unused, so close its host writer immediately. The
+    /// output reader stays owned across config failures, create cancellation,
+    /// and a failed drainer-thread spawn.
+    fn own_console_endpoints(
+        serial: arcbox_vz::SerialPortConfiguration,
+    ) -> (arcbox_vz::SerialPortConfiguration, Option<std::fs::File>) {
+        use std::os::fd::{FromRawFd, OwnedFd};
+
+        // SAFETY: virtio_console returned these two distinct host endpoints
+        // for its caller to own. The serial configuration never closes them;
+        // this consuming helper adopts each once before any fallible work.
+        let output = serial
+            .read_fd()
+            .map(|fd| unsafe { std::fs::File::from_raw_fd(fd) });
+        let input = serial
+            .write_fd()
+            .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
+        drop(input);
+        (serial, output)
+    }
+
     /// Build a VM configuration from the spec + image paths + the
     /// per-create kernel-cmdline carry. Validates the config
     /// before returning. Used by `create()`; isolated so the unit
@@ -443,7 +633,7 @@ impl NativeMacOsVmBackend {
         (
             arcbox_vz::VirtualMachineConfiguration,
             u32,
-            Option<std::os::fd::RawFd>,
+            Option<std::fs::File>,
         ),
         SandboxError,
     > {
@@ -491,14 +681,13 @@ impl NativeMacOsVmBackend {
 
         // VirtIO console (hvc0 in the guest) — captures kernel boot
         // messages + entrypoint stderr/stdout for observability.
-        // The read end of the host-side pipe is returned to
-        // `create()`, which spawns a drainer thread that emits
-        // `tracing::info!` per line tagged with sandbox_id. The
-        // write fd lives inside arcbox-vz's NSFileHandle and stays
-        // open until the VM tears down.
+        // Adopt both host endpoints before share setup or validation can
+        // fail. The output File reaches create's drainer with ownership; the
+        // unused host input writer closes now. The console attachment uses
+        // the separate, opposite endpoints.
         let serial = SerialPortConfiguration::virtio_console()
             .map_err(|e| SandboxError::Backend(format!("avf serial port: {e}")))?;
-        let console_read_fd = serial.read_fd();
+        let (serial, console_output) = Self::own_console_endpoints(serial);
         config.add_serial_port(serial);
 
         // Per-bind virtio-fs shares: each `VirtioShare` exposes a host
@@ -530,7 +719,7 @@ impl NativeMacOsVmBackend {
             .validate()
             .map_err(|e| SandboxError::Backend(format!("avf config validate: {e}")))?;
 
-        Ok((config, effective_cpu_millicores, console_read_fd))
+        Ok((config, effective_cpu_millicores, console_output))
     }
 
     /// Run the actual AVF start callback to completion. The caller-facing
@@ -575,7 +764,7 @@ impl NativeMacOsVmBackend {
     }
 
     /// The VM-free half of [`Self::rollback_started_vm`]: drop the
-    /// vsock attribution and both pending maps `create()` populated
+    /// vsock attribution and all pending maps `create()` populated
     /// BEFORE the start, so a fast-handshaking guest could not race
     /// them. Split out because it is the half a host without the AVF
     /// entitlement can actually test.
@@ -588,6 +777,11 @@ impl NativeMacOsVmBackend {
             .remove(&sandbox_id);
         self.control
             .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_client_files
             .write()
             .await
             .remove(&sandbox_id);
@@ -612,31 +806,49 @@ impl NativeMacOsVmBackend {
         }
     }
 
-    /// Create a macOS-VM sandbox (4.5c lifecycle).
-    pub async fn create(
-        self: &Arc<Self>,
-        pass: CapabilityCheckPass,
-        spec: SandboxSpec,
-        owner: UserId,
-        owning_task: Option<TaskId>,
-        by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
-    ) -> Result<Sandbox, SandboxError> {
-        if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
-            return Err(SandboxError::KindMismatch {
-                operation: "create",
-                expected: SandboxKind::NativeMacOsVm,
-                actual: SandboxKind::WasmInstance,
-            });
-        }
+    /// Everything `create()` decides purely from the spec and the wired
+    /// deps, BEFORE the first AVF call (gortyn/3.3 P3-30a — the
+    /// create-plan seam): the create-time gates, the guest env, the mount
+    /// plan and the per-VM listener set. Split out because AVF refuses to
+    /// build a configuration without the entitlement, so nothing past this
+    /// point can run in the everyday gate; the listener-set, env and gate
+    /// tables pin this function instead (`create()` installs each
+    /// data-plane listener on the same field the tables read).
+    fn plan_create(
+        &self,
+        sandbox_id: SandboxId,
+        spec: &SandboxSpec,
+    ) -> Result<CreatePlan, SandboxError> {
+        super::validate_guest_run_dir_mounts(&spec.mounts)?;
 
-        let guest_kernel = self.guest_kernel.as_path();
-        let guest_initrd = self.guest_initrd.as_path();
-        let guest_rootdisk = self.guest_rootdisk.as_path();
-
-        let sandbox_id = SandboxId(Uuid::new_v4());
-        let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
-        let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
+        // gortyn/3.3 (P3-30a): the SSH-agent gate, hoisted from the
+        // container backend. A requested channel needs a wired sink with
+        // an upstream (`available()`) and a RESOLVED presence capability;
+        // both refuse `unavailable`, typed, before any AVF call. Unlike the
+        // container tier there is no `DaemonSocket` precondition: the
+        // guest's `/run/proxenos` is the backend's own tmpfs, not the
+        // control-directory bind. The capability is checked again per
+        // REQUEST by the daemon door; here it only has to exist.
+        let agent_capability = spec.mounts.iter().find_map(|mount| match mount {
+            Mount::AgentSocket { capability_id } => Some(*capability_id),
+            _ => None,
+        });
+        let agent = match agent_capability {
+            None => None,
+            Some(capability) => {
+                if self.agent.as_ref().is_none_or(|sink| !sink.available()) {
+                    return Err(SandboxError::ResourceUnavailable(
+                        "SSH-agent upstream is not configured; set ssh_agent_socket".into(),
+                    ));
+                }
+                let Some(capability) = capability else {
+                    return Err(SandboxError::ResourceUnavailable(
+                        "SSH-agent presence capability was not resolved".into(),
+                    ));
+                };
+                Some(capability)
+            }
+        };
 
         // H.3 of v1-prelim-housekeeping: credentials are NO LONGER
         // resolved at create-time and NO LONGER baked into the
@@ -679,8 +891,12 @@ impl NativeMacOsVmBackend {
         // `http(s)_proxy` vars the harness's HTTP clients read. They ride
         // the kernel cmdline as literal env, exactly like `spec.env`, so
         // they reach the entrypoint and every exec child identically. The
-        // address is the single shared `EGRESS_RELAY_ADDR` const.
-        if self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
+        // address is the single shared `EGRESS_RELAY_ADDR` const. One
+        // flag, two consumers — the env here and the 52001 listener in
+        // `create()` — so the guest relay and the mux feed arm together.
+        let egress_wired =
+            self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_));
+        if egress_wired {
             literal_env.push(format!(
                 "PROXENOS_EGRESS_PROXY={}",
                 crate::egress::EGRESS_RELAY_ADDR
@@ -708,7 +924,7 @@ impl NativeMacOsVmBackend {
         // entrypoint's pump startup and tells it where to bind (the
         // `PROXENOS_EGRESS_PROXY` precedent). Injected iff the spec
         // carries the directive AND the sink is wired, matching the
-        // listener install below.
+        // listener install in `create()`.
         let inference_wired =
             self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket);
         if inference_wired {
@@ -716,6 +932,28 @@ impl NativeMacOsVmBackend {
                 "{}={}",
                 crate::inference::INFERENCE_LISTEN_ENV,
                 crate::inference::INFERENCE_GUEST_ADDR
+            ));
+        }
+
+        // gortyn/3.3 (P3-30a): the agent channel's env, iff the directive
+        // passed the gate above — `PROXENOS_AGENT_LISTEN` gates the
+        // entrypoint's relay arm and names the guest socket it binds (the
+        // `PROXENOS_INFERENCE_LISTEN` precedent); `SSH_AUTH_SOCK` points
+        // every exec child at it (the container tier's `oci_spec` shape:
+        // retain-then-push, so each name appears exactly once — a
+        // caller-supplied `SSH_AUTH_SOCK` was already refused at the
+        // daemon door; this is belt-and-braces).
+        if agent.is_some() {
+            literal_env.retain(|entry| {
+                !entry.starts_with("SSH_AUTH_SOCK=") && !entry.starts_with("PROXENOS_AGENT_LISTEN=")
+            });
+            literal_env.push(format!(
+                "PROXENOS_AGENT_LISTEN={}",
+                crate::agent::AGENT_GUEST_SOCKET
+            ));
+            literal_env.push(format!(
+                "SSH_AUTH_SOCK={}",
+                crate::agent::AGENT_GUEST_SOCKET
             ));
         }
 
@@ -763,18 +1001,78 @@ impl NativeMacOsVmBackend {
                 Mount::DaemonSocket => {}
                 // The inference-channel directive (v1.0/phase-7) is not a
                 // guest mount on AVF: it gates the third per-VM vsock
-                // listener (INFERENCE_VSOCK_PORT) installed below, the
-                // same way control + egress ride vsock rather than
+                // listener (INFERENCE_VSOCK_PORT) installed in `create()`,
+                // the same way control + egress ride vsock rather than
                 // bind-mounted sockets.
                 Mount::InferenceSocket => {}
-                Mount::AgentSocket { .. } => {
-                    return Err(SandboxError::FeatureUnsupported(
-                        "SSH-agent brokering on VM backends is not available until gortyn/3.3"
-                            .into(),
-                    ));
-                }
+                // The agent directive (gortyn/3.3) is the same shape: it
+                // gated the fourth listener + the env above, and the guest
+                // socket lives on the backend's own `/run/proxenos` tmpfs.
+                Mount::AgentSocket { .. } => {}
             }
         }
+        // gortyn/3.3 (P3-30c): the guest run dir — every VM sandbox gets
+        // `/run/proxenos` as its own tmpfs, after the spec's tmpfs tokens
+        // (platform plumbing: never recipe content, never in
+        // `mount_records`). The agent socket is bound there and the
+        // client files below land there; the image only provides the
+        // empty mountpoint.
+        mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
+
+        // gortyn/3.3 (P3-30c): the per-sandbox SSH client plumbing — the
+        // stanza + the derived known_hosts, the container tier's
+        // `plan_plumbing` byte for byte (`DnsAllowList` only; `IdentityAgent`
+        // iff the agent channel), bounded by the control frame cap here,
+        // and queued for the post-handshake `SshClientFiles` frame.
+        let client_files = PendingClientFiles::plan(
+            sandbox_id,
+            &spec.networking,
+            agent.is_some(),
+            &self.operator_known_hosts,
+        )?;
+
+        Ok(CreatePlan {
+            literal_env,
+            pending_creds,
+            shares,
+            mount_tokens,
+            egress_wired,
+            inference_wired,
+            agent,
+            client_files,
+        })
+    }
+
+    /// Create a macOS-VM sandbox (4.5c lifecycle).
+    pub async fn create(
+        self: &Arc<Self>,
+        pass: CapabilityCheckPass,
+        spec: SandboxSpec,
+        owner: UserId,
+        owning_task: Option<TaskId>,
+        by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
+    ) -> Result<Sandbox, SandboxError> {
+        if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
+            return Err(SandboxError::KindMismatch {
+                operation: "create",
+                expected: SandboxKind::NativeMacOsVm,
+                actual: SandboxKind::WasmInstance,
+            });
+        }
+
+        let guest_kernel = self.guest_kernel.as_path();
+        let guest_initrd = self.guest_initrd.as_path();
+        let guest_rootdisk = self.guest_rootdisk.as_path();
+
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
+        let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
+
+        // Everything decided from the spec + the wired deps, before the
+        // first AVF call — the gates, the guest env, the mount plan, the
+        // listener set (gortyn/3.3 P3-30a, the create-plan seam).
+        let mut plan = self.plan_create(sandbox_id, &spec)?;
 
         // `proxenos.transport=vsock` tells the entrypoint to ignore
         // the env-var identity path and connect via AF_VSOCK to
@@ -804,24 +1102,24 @@ impl NativeMacOsVmBackend {
         // `proxenos.*` tokens survive in /proc/cmdline, where the
         // entrypoint's `apply_env_from_cmdline` applies them before any
         // exec.
-        for (i, lit) in literal_env.iter().enumerate() {
+        for (i, lit) in plan.literal_env.iter().enumerate() {
             cmdline.push(' ');
             cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
         }
-        for tok in &mount_tokens {
+        for tok in &plan.mount_tokens {
             cmdline.push(' ');
             cmdline.push_str(tok);
         }
         // R24: bound the assembled command line before the VM exists.
         super::check_kernel_cmdline_budget(&cmdline)?;
 
-        let (config, effective_cpu_millicores, console_read_fd) = match Self::build_vm_config(
+        let (config, effective_cpu_millicores, console_output) = match Self::build_vm_config(
             &spec,
             guest_kernel,
             guest_initrd,
             guest_rootdisk,
             &cmdline,
-            &shares,
+            &plan.shares,
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -850,14 +1148,23 @@ impl NativeMacOsVmBackend {
             .write()
             .await
             .insert(sandbox_id, nonce_bytes);
-        if !pending_creds.is_empty() {
+        if !plan.pending_creds.is_empty() {
+            // `take` (not a move) so the plan stays whole for the listener
+            // loop below.
             self.control.pending_credentials.write().await.insert(
                 sandbox_id,
                 PendingCredentials {
                     owning_task,
-                    entries: pending_creds,
+                    entries: std::mem::take(&mut plan.pending_creds),
                 },
             );
+        }
+        if let Some(files) = plan.client_files.take() {
+            self.control
+                .pending_client_files
+                .write()
+                .await
+                .insert(sandbox_id, files);
         }
 
         // R23: the spawned task, not this caller future, owns the start slot
@@ -867,16 +1174,14 @@ impl NativeMacOsVmBackend {
         // overwritten by the next create.
         let start_vm = Arc::clone(&vm);
         let rollback_vm = Arc::clone(&vm);
-        let attribution = Arc::clone(&self.attribution);
-        let pending_nonces = Arc::clone(&self.control.pending_nonces);
-        let pending_credentials = Arc::clone(&self.control.pending_credentials);
+        let rollback_backend = Arc::clone(self);
         let (started, disposition) = spawn_serialized_start(
             Arc::clone(&self.avf_start_lock),
             async move { Self::start_vm_async(&start_vm).await },
             async move {
-                attribution.unregister_vsock(cid).await;
-                pending_nonces.write().await.remove(&sandbox_id);
-                pending_credentials.write().await.remove(&sandbox_id);
+                rollback_backend
+                    .rollback_pre_start_registrations(sandbox_id, cid)
+                    .await;
                 let _ = Self::stop_vm_async(&rollback_vm).await;
             },
         );
@@ -901,20 +1206,16 @@ impl NativeMacOsVmBackend {
         // the virtio_console fd, emit each as `tracing::info!`
         // tagged with sandbox_id. Lets `cargo test` (with
         // `RUST_LOG=info`) and production daemons surface guest
-        // kernel + entrypoint output. Thread terminates on EOF
-        // (VM destroy closes the pipe).
-        if let Some(fd) = console_read_fd {
+        // kernel + entrypoint output. The thread drains until the
+        // console output pipe reaches EOF.
+        if let Some(file) = console_output {
             let sid = sandbox_id;
             std::thread::Builder::new()
                 .name(format!("proxenos-vm-console-{cid}"))
                 .spawn(move || {
                     use std::io::BufRead;
-                    use std::os::fd::FromRawFd;
-                    // SAFETY: fd produced by
-                    // SerialPortConfiguration::virtio_console(); not
-                    // held elsewhere; ownership transferred to File
-                    // which closes on drop.
-                    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+                    // The closure owns the File before spawn: a spawn error
+                    // drops it even though this body never runs.
                     let reader = std::io::BufReader::new(file);
                     for line in reader.lines() {
                         match line {
@@ -936,7 +1237,10 @@ impl NativeMacOsVmBackend {
         // `accept_control_handshake`. On macOS this is the only
         // way host-side vsock works (see main.rs comment).
         let listener = match vm.socket_devices().first() {
-            Some(dev) => match dev.listen(Self::CONTROL_VSOCK_PORT) {
+            Some(dev) => match dev.listen(
+                Self::CONTROL_VSOCK_PORT,
+                Self::listener_backlog(Self::CONTROL_VSOCK_PORT),
+            ) {
                 Ok(l) => l,
                 Err(e) => {
                     let err = SandboxError::Backend(format!("avf listener install: {e}"));
@@ -957,71 +1261,51 @@ impl NativeMacOsVmBackend {
             }
         };
 
-        // v1.0/3.5: a second per-VM listener on EGRESS_VSOCK_PORT (52001)
-        // for mediated egress, installed only for `DnsAllowList`
-        // sandboxes when the proxy is wired. It shares the VM's single
+        // The data-plane listeners, in the plan's order — egress (52001,
+        // v1.0/3.5) iff mediated egress is wired for a `DnsAllowList`
+        // sandbox, inference (52002, v1.0/phase-7) iff the directive + the
+        // sink, agent (52007, gortyn/3.3) iff the resolved directive + the
+        // sink. `CreatePlan::listener_ports` is the ONE authority for the
+        // set (the listener-set table pins it); each shares the VM's single
         // socket device with the control listener (arcbox-vz multiplexes
-        // ports per device — `listen` takes `&self`), and the control
-        // `listen` above already proved the device is present.
-        let egress_listener = if self.egress.is_some()
-            && matches!(spec.networking, NetworkingMode::DnsAllowList(_))
-        {
+        // ports per device — `listen` takes `&self`), which the control
+        // `listen` above already proved present. A failed install rolls
+        // the started VM back and audits `sandbox.create_failed` with the
+        // port's own reason.
+        let mut egress_listener = None;
+        let mut inference_listener = None;
+        let mut agent_listener = None;
+        for port in plan.listener_ports() {
+            let (label, reason) = match port {
+                Self::CONTROL_VSOCK_PORT => continue, // installed above
+                Self::EGRESS_VSOCK_PORT => ("egress", "avf_egress_listener_install"),
+                Self::INFERENCE_VSOCK_PORT => ("inference", "avf_inference_listener_install"),
+                Self::AGENT_VSOCK_PORT => ("agent", "avf_agent_listener_install"),
+                other => unreachable!("the create plan names no port {other}"),
+            };
             let result = match vm.socket_devices().first() {
                 Some(dev) => dev
-                    .listen(Self::EGRESS_VSOCK_PORT)
+                    .listen(port, Self::listener_backlog(port))
                     .map_err(|e| e.to_string()),
-                None => Err("vm has no socket device for egress listener".to_string()),
+                None => Err(format!("vm has no socket device for {label} listener")),
             };
-            match result {
-                Ok(l) => Some(l),
+            let listener = match result {
+                Ok(l) => l,
                 Err(detail) => {
                     let err =
-                        SandboxError::Backend(format!("avf egress listener install: {detail}"));
+                        SandboxError::Backend(format!("avf {label} listener install: {detail}"));
                     self.rollback_started_vm(sandbox_id, cid, &vm).await;
-                    self.audit_create_failed(
-                        &spec,
-                        "avf_egress_listener_install",
-                        &err.to_string(),
-                        pass,
-                    )
-                    .await;
+                    self.audit_create_failed(&spec, reason, &err.to_string(), pass)
+                        .await;
                     return Err(err);
                 }
-            }
-        } else {
-            None
-        };
-
-        // v1.0/phase-7: the third per-VM listener, on
-        // INFERENCE_VSOCK_PORT (52002) — same data-plane shape as the
-        // egress listener above, gated on the spec's
-        // `Mount::InferenceSocket` directive + the wired sink.
-        let inference_listener = if inference_wired {
-            let result = match vm.socket_devices().first() {
-                Some(dev) => dev
-                    .listen(Self::INFERENCE_VSOCK_PORT)
-                    .map_err(|e| e.to_string()),
-                None => Err("vm has no socket device for inference listener".to_string()),
             };
-            match result {
-                Ok(l) => Some(l),
-                Err(detail) => {
-                    let err =
-                        SandboxError::Backend(format!("avf inference listener install: {detail}"));
-                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
-                    self.audit_create_failed(
-                        &spec,
-                        "avf_inference_listener_install",
-                        &err.to_string(),
-                        pass,
-                    )
-                    .await;
-                    return Err(err);
-                }
+            match port {
+                Self::EGRESS_VSOCK_PORT => egress_listener = Some(listener),
+                Self::INFERENCE_VSOCK_PORT => inference_listener = Some(listener),
+                _ => agent_listener = Some(listener),
             }
-        } else {
-            None
-        };
+        }
 
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
@@ -1068,6 +1352,7 @@ impl NativeMacOsVmBackend {
             live_control_channels: self.control.live_control_channels.clone(),
             pending_nonces: self.control.pending_nonces.clone(),
             pending_credentials: self.control.pending_credentials.clone(),
+            pending_client_files: self.control.pending_client_files.clone(),
             egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
         });
@@ -1075,6 +1360,7 @@ impl NativeMacOsVmBackend {
             listener,
             Arc::clone(self),
             sandbox_id,
+            cid,
         ));
 
         // v1.0/3.5: register the egress policy and spawn the egress
@@ -1119,6 +1405,27 @@ impl NativeMacOsVmBackend {
             _ => None,
         };
 
+        // gortyn/3.3 (P3-30a): open the per-sandbox agent channel and spawn
+        // its accept loop. The `sandboxes` row exists (inserted above), so
+        // every request's audit row can carry its FK; the `AgentScope` is
+        // fixed HERE, by this listener — the one production constructor on
+        // this tier, never reachable from a guest byte.
+        let agent_task = match (agent_listener, self.agent.as_ref(), plan.agent) {
+            (Some(agent_listener), Some(sink), Some(capability)) => {
+                let handle = sink.open(crate::agent::AgentScope {
+                    sandbox: sandbox_id,
+                    session: by_session,
+                    capability,
+                });
+                Some(tokio::spawn(run_agent_listener_loop(
+                    agent_listener,
+                    handle,
+                    sandbox_id,
+                )))
+            }
+            _ => None,
+        };
+
         self.active_vms.write().await.insert(
             sandbox_id,
             ActiveVm {
@@ -1129,6 +1436,7 @@ impl NativeMacOsVmBackend {
                 listener_task,
                 egress_task,
                 inference_task,
+                agent_task,
             },
         );
 
@@ -1139,7 +1447,7 @@ impl NativeMacOsVmBackend {
         // literal env vars for the VM's lifetime; literals are not
         // credential material, so the retention is no longer a
         // zeroization concern.
-        drop(literal_env);
+        drop(plan.literal_env);
 
         // Mount records are backend truth (byzantion/9.1): AVF realizes
         // Bind as a virtio-fs share.
@@ -1275,23 +1583,10 @@ impl NativeMacOsVmBackend {
                 .expect("active entry was just rechecked")
         };
 
-        // Cancel the supervisor + listener tasks. The supervisor
-        // will exit silently because destroy_owns_cleanup is set;
-        // the listener task's accept loop terminates when the
-        // underlying VZVirtioSocketListener is dropped (which
-        // happens during stop_vm_async or via Drop on
-        // active.vm).
+        // Abort the supervisor and listener tasks. Releasing the listener
+        // futures drops their channel handles and cancels accepted clients.
         active.supervisor.abort();
-        active.listener_task.abort();
-        if let Some(egress_task) = &active.egress_task {
-            egress_task.abort();
-        }
-        // Aborting the inference accept loop drops the sandbox's
-        // InferenceChannelHandle, which shuts the daemon-side inference
-        // server for this sandbox down (graceful drain).
-        if let Some(inference_task) = &active.inference_task {
-            inference_task.abort();
-        }
+        active.abort_accept_tasks();
 
         let _ = Self::stop_vm_async(&active.vm).await;
 
@@ -1303,6 +1598,11 @@ impl NativeMacOsVmBackend {
             .remove(&sandbox_id);
         self.control
             .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_client_files
             .write()
             .await
             .remove(&sandbox_id);
@@ -1372,6 +1672,12 @@ impl super::NativeSandboxBackend for NativeMacOsVmBackend {
                 .read()
                 .await
                 .contains_key(&sandbox_id),
+            pending_client_files: self
+                .control
+                .pending_client_files
+                .read()
+                .await
+                .contains_key(&sandbox_id),
             egress_policy: match &self.egress {
                 Some(egress) => Some(egress.is_registered(sandbox_id).await),
                 None => None,
@@ -1413,17 +1719,20 @@ impl PeerAttribution for NativeMacOsVmBackend {
 /// Per-VM `VZVirtioSocketListener` accept loop. The macOS
 /// equivalent of `proxenos-daemon`'s centralized accept loop —
 /// see main.rs's WARN message for why it lives here per-VM
-/// instead. For every guest dial-in:
-///
-/// 1. Wrap the AVF-supplied fd as a `proxenos_ipc::Connection`
-///    with `peer.cid = backend.cid_of(sandbox_id)`.
-/// 2. Spawn a short-lived task that reads the first frame off
-///    the wire. The frame MUST be `SandboxControlHello`; if not,
-///    the connection is rejected with `bad_request` and dropped.
-/// 3. The handshake task hands the connection +
-///    `SandboxControlHello` to `accept_control_handshake` for
-///    nonce + CID verification and installation of the
-///    `LiveControlChannel`.
+/// instead. For every guest dial-in it spawns one
+/// [`control_handshake`] with the accepted connection ITSELF: no
+/// await stands between the accept and the spawn, the accepted
+/// `VirtioSocketConnection` closes on Drop, and the handshake
+/// future owns it from construction, so this loop aborted at any
+/// point closes a descriptor exactly once (the re-review found the
+/// old loop parked on the `active_vms` read lock holding a bare
+/// `into_raw_fd()` integer — the supervisor aborts the loop while
+/// holding that lock's write side, and the cancellation dropped an
+/// `i32`). The VM's CID is the loop's argument: the row lookup the
+/// old loop awaited for it is redundant, since the supervisor and
+/// `destroy` both abort this loop in the critical section that
+/// removes the row, and a connection that still arrives fails the
+/// handshake at the nonce like any unknown hello.
 ///
 /// On listener accept-error the loop logs + breaks. Drop on the
 /// `JoinHandle` cancels the loop.
@@ -1431,6 +1740,7 @@ async fn run_vsock_listener_loop(
     mut listener: arcbox_vz::VirtioSocketListener,
     backend: Arc<NativeMacOsVmBackend>,
     sandbox_id: SandboxId,
+    cid: u32,
 ) {
     loop {
         let conn = match listener.accept().await {
@@ -1444,29 +1754,12 @@ async fn run_vsock_listener_loop(
                 break;
             }
         };
-        let fd = conn.into_raw_fd();
-        let cid = {
-            let active = backend.active_vms.read().await;
-            active.get(&sandbox_id).map(|v| v.cid)
-        };
-        let Some(cid) = cid else {
-            // VM was already torn down; close the inbound fd.
-            // SAFETY: fd is the raw fd from `into_raw_fd`, owned.
-            unsafe {
-                libc::close(fd);
-            }
-            continue;
-        };
-        let backend_clone = Arc::clone(&backend);
-        tokio::spawn(async move {
-            if let Err(e) = handshake_one_conn(backend_clone, sandbox_id, fd, cid).await {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "macOS guest handshake failed"
-                );
-            }
-        });
+        tokio::spawn(control_handshake(
+            Arc::clone(&backend),
+            sandbox_id,
+            cid,
+            conn,
+        ));
     }
 }
 
@@ -1588,28 +1881,131 @@ async fn run_inference_listener_loop(
     }
 }
 
+/// Per-VM SSH-agent accept loop (gortyn/3.3 P3-30a). The fourth instance
+/// of the per-VM listener pattern, on
+/// [`NativeMacOsVmBackend::AGENT_VSOCK_PORT`]. Each guest dial-in is one
+/// client of the guest's `/run/proxenos/agent.sock` that the in-guest
+/// relay spliced through; the AVF-supplied fd is wrapped as a raw
+/// [`AsyncVsockStream`] and pushed through the sandbox's
+/// [`crate::agent::AgentChannelHandle`], which attributes it by THIS
+/// listener — the `AgentScope` was fixed at create; no handshake, no
+/// peer credential, the vsock twin of the Linux peer-less listener.
+///
+/// A refused push — the daemon's queue for this sandbox is full (the
+/// sandbox holds its own door's whole connection budget) or the daemon
+/// side is gone at shutdown — drops the stream, so the guest relay reads
+/// EOF at once and its client sees a closed agent. The FIRST refusal per
+/// listener is a WARN naming the sandbox (self-DoS only — no other
+/// sandbox and no other plane is affected), later ones `debug`: the
+/// Linux loop's wording. The loop owns the handle; destroy and the
+/// supervisor explicitly abort the task at termination, dropping the handle
+/// and cancelling every accepted connection.
+async fn run_agent_listener_loop(
+    mut listener: arcbox_vz::VirtioSocketListener,
+    handle: crate::agent::AgentChannelHandle,
+    sandbox_id: SandboxId,
+) {
+    let mut warned = false;
+    loop {
+        let conn = match listener.accept().await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "macOS per-VM agent listener accept loop ending"
+                );
+                break;
+            }
+        };
+        let fd = conn.into_raw_fd();
+        // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`,
+        // which transfers ownership exactly once. `from_owned_raw_fd`
+        // adopts it; on error it has already closed the fd (the
+        // `VsockStream` it built is dropped), so we must NOT close it
+        // again here.
+        let stream = match unsafe { AsyncVsockStream::from_owned_raw_fd(fd) } {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "wrap agent vsock fd failed; dropping connection"
+                );
+                continue;
+            }
+        };
+        if !handle.push(Box::new(stream)) {
+            if warned {
+                tracing::debug!(
+                    %sandbox_id,
+                    "agent connection refused again (queue full or door closed); dropped"
+                );
+            } else {
+                warned = true;
+                tracing::warn!(
+                    %sandbox_id,
+                    "agent connection refused: the daemon's agent queue for this sandbox \
+                     is full (the sandbox holds its own door's whole connection budget) \
+                     or the door is closed; the connection is dropped and the guest \
+                     reads EOF. Later refusals on this listener log at debug"
+                );
+            }
+        }
+    }
+}
+
 /// Wrap an AVF-supplied vsock fd, read the first frame, ensure
 /// it's a `SandboxControlHello` bound to THIS listener's sandbox
 /// (the shared [`read_bound_control_hello`] middle), and hand the
 /// connection to the backend's `accept_control_handshake`.
-async fn handshake_one_conn(
+/// One accepted control connection, from the transport's handoff to the
+/// handshake's verdict: the descriptor moves into a `proxenos_ipc::Connection`
+/// (`peer.cid` = the VM's), the first frame MUST be a `SandboxControlHello`
+/// (else `bad_request` and dropped), and `accept_control_handshake` verifies
+/// nonce + CID and installs the `LiveControlChannel`. Takes the accepted
+/// `VirtioSocketConnection` ITSELF, never its raw descriptor: the future
+/// owns a closing handle from the moment it is built, so a future dropped
+/// before its first poll (the runtime shutting down, the accept loop aborted
+/// with a spawn in flight) closes the descriptor exactly once through the
+/// connection's Drop instead of leaking a bare integer; the wrap happens
+/// before the first await, and `Connection` closes on Drop from there on.
+/// Pinned by `avf_control_handshake_future_owns_its_connection_until_polled`.
+async fn control_handshake(
     backend: Arc<NativeMacOsVmBackend>,
     sandbox_id: SandboxId,
-    fd: std::os::fd::RawFd,
     cid: u32,
-) -> Result<(), SandboxError> {
-    // SAFETY: fd came from `arcbox_vz::VirtioSocketConnection::into_raw_fd`,
-    // which transfers ownership exactly once and stops dropping
-    // the wrapper.
-    let mut conn = unsafe { Connection::from_owned_vsock_fd(fd, cid) }
-        .map_err(|e| SandboxError::Backend(format!("wrap vsock fd: {e}")))?;
-    let hello = read_bound_control_hello(&mut conn, sandbox_id, "this listener's VM").await?;
-    backend.accept_control_handshake(conn, hello).await
+    conn: arcbox_vz::VirtioSocketConnection,
+) {
+    let fd = conn.into_raw_fd();
+    // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`, which
+    // transfers ownership exactly once and stops the wrapper's Drop;
+    // `from_owned_vsock_fd` adopts it and, on its own failure, has already
+    // closed it (the stream it built is dropped).
+    let outcome = match unsafe { Connection::from_owned_vsock_fd(fd, cid) } {
+        Ok(mut conn) => {
+            async {
+                let hello =
+                    read_bound_control_hello(&mut conn, sandbox_id, "this listener's VM").await?;
+                backend.accept_control_handshake(conn, hello).await
+            }
+            .await
+        }
+        Err(e) => Err(SandboxError::Backend(format!("wrap vsock fd: {e}"))),
+    };
+    if let Err(e) = outcome {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            error = %e,
+            "macOS guest handshake failed"
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::NativeSandboxBackend;
     use crate::spec::{NetworkingMode, ResourceLimits, WasiFeatures};
     use proxenos_audit::SqliteAuditLog;
     use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl};
@@ -1689,9 +2085,25 @@ mod tests {
             cmdline,
             &[],
         ) {
-            Ok((_config, effective, _console_fd)) => {
+            Ok((config, effective, console_output)) => {
+                use std::os::fd::AsRawFd;
+
                 // 1500 millicores → 2 whole cores → 2000 effective.
                 assert_eq!(effective, 2000);
+                let console_output = console_output.expect("virtio console has an output pipe");
+                let fd = console_output.as_raw_fd();
+                assert_fd_open(fd);
+                // create retains this owner while it awaits registration and
+                // start. Dropping such an unpolled future must close it too.
+                let cancelled_create = async move {
+                    std::future::pending::<()>().await;
+                    drop((config, console_output));
+                };
+                drop(cancelled_create);
+                assert_fd_closed(
+                    fd,
+                    "config output must remain owned before create is polled",
+                );
             }
             Err(SandboxError::Backend(msg))
                 if msg.contains("com.apple.security.virtualization") =>
@@ -1705,6 +2117,45 @@ mod tests {
             }
             Err(other) => panic!("build_vm_config failed with unexpected error: {other}"),
         }
+    }
+
+    fn assert_fd_open(fd: std::os::fd::RawFd) {
+        // SAFETY: F_GETFD only observes the descriptor; it neither closes it
+        // nor borrows memory through an argument.
+        assert_ne!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1);
+    }
+
+    fn assert_fd_closed(fd: std::os::fd::RawFd, why: &str) {
+        // SAFETY: as above; a closed descriptor must report EBADF.
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1, "{why}");
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EBADF)
+        );
+    }
+
+    /// The actual serial constructor yields two caller-owned endpoints.
+    /// Pin their production adoption before any later configuration error,
+    /// including the input endpoint no drainer ever uses.
+    #[test]
+    fn console_endpoints_close_before_failed_setup_returns() {
+        let serial = arcbox_vz::SerialPortConfiguration::virtio_console().unwrap();
+        let output_fd = serial.read_fd().unwrap();
+        let input_fd = serial.write_fd().unwrap();
+        assert_fd_open(output_fd);
+        assert_fd_open(input_fd);
+        let (serial, output) = NativeMacOsVmBackend::own_console_endpoints(serial);
+        assert_fd_closed(
+            input_fd,
+            "unused console input writer must close immediately",
+        );
+        assert_fd_open(output_fd);
+        // A later share/config error drops these locals without a drainer.
+        drop((serial, output));
+        assert_fd_closed(
+            output_fd,
+            "failed setup must close the console output reader",
+        );
     }
 
     /// The cheap, always-run half of the AVF config build: the pure millicore ->
@@ -1757,6 +2208,8 @@ mod tests {
             guest_rootdisk: tmp.path().join("rootdisk.raw"),
             egress: None,
             inference: None,
+            agent: None,
+            operator_known_hosts: Vec::new(),
         }))
     }
 
@@ -1788,6 +2241,27 @@ mod tests {
     /// then may a second start install the vendored global sender.
     #[tokio::test]
     async fn timed_out_start_holds_slot_through_completion_and_rollback() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let cid = 11;
+        backend.control.pending_client_files.write().await.insert(
+            sandbox_id,
+            PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
+                ssh_config: "Host *\n".into(),
+                known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
+                matched: 1,
+                skipped: vec![],
+            })
+            .unwrap(),
+        );
+        assert!(
+            backend
+                .teardown_snapshot(sandbox_id)
+                .await
+                .pending_client_files
+        );
+        let rollback_backend = Arc::clone(&backend);
         let lock = Arc::new(tokio::sync::Mutex::new(()));
         let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
         let rollback_done = Arc::new(tokio::sync::Notify::new());
@@ -1798,6 +2272,9 @@ mod tests {
                 let _ = release_first_rx.await;
             },
             async move {
+                rollback_backend
+                    .rollback_pre_start_registrations(sandbox_id, cid)
+                    .await;
                 rollback_signal.notify_one();
             },
         );
@@ -1832,6 +2309,13 @@ mod tests {
             .await
             .unwrap();
         second_disposition.send(StartDisposition::Keep).unwrap();
+        assert!(
+            !backend
+                .teardown_snapshot(sandbox_id)
+                .await
+                .pending_client_files,
+            "serialized-start rollback must discard queued client files"
+        );
     }
 
     /// R22 (repo-correctness hardening), the testable half: the
@@ -1864,9 +2348,31 @@ mod tests {
             },
         );
 
+        backend.control.pending_client_files.write().await.insert(
+            sandbox_id,
+            PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
+                ssh_config: "Host *\n".into(),
+                known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
+                matched: 1,
+                skipped: vec![],
+            })
+            .unwrap(),
+        );
+        assert!(
+            backend
+                .teardown_snapshot(sandbox_id)
+                .await
+                .pending_client_files
+        );
+
         backend
             .rollback_pre_start_registrations(sandbox_id, cid)
             .await;
+        assert_eq!(
+            backend.teardown_snapshot(sandbox_id).await,
+            super::super::TeardownSnapshot::default(),
+            "create rollback must discard every pre-start registration"
+        );
 
         assert!(
             !backend
@@ -2019,5 +2525,893 @@ mod tests {
         let frame = guest.recv::<ServerFrame>().await.unwrap().unwrap();
         assert!(matches!(frame.body, Some(server_frame::Body::Error(_))));
         assert!(!backend.has_live_control_channel(sandbox_id).await);
+    }
+
+    // ---- gortyn/3.3 P3-30a: the create-plan seam's three tables ----------
+
+    /// Test double for the daemon's agent door: `available()` is the
+    /// configured answer; `open` records each scope and hands back a
+    /// handle over a channel nobody drains (the plan never pushes into
+    /// it — no VM boots here).
+    struct StubAgentSink {
+        available: bool,
+        opened: std::sync::Mutex<Vec<crate::agent::AgentScope>>,
+    }
+
+    impl StubAgentSink {
+        fn new(available: bool) -> Arc<Self> {
+            Arc::new(Self {
+                available,
+                opened: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl crate::agent::AgentConnectionSink for StubAgentSink {
+        fn available(&self) -> bool {
+            self.available
+        }
+        fn open(&self, scope: crate::agent::AgentScope) -> crate::agent::AgentChannelHandle {
+            self.opened.lock().unwrap().push(scope);
+            let (tx, _rx) = tokio::sync::mpsc::channel(1);
+            crate::agent::AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())
+        }
+    }
+
+    /// A no-op inference sink: the plan only asks whether one is wired.
+    struct NullInferenceSink;
+
+    impl InferenceConnectionSink for NullInferenceSink {
+        fn open(&self, _sandbox_id: SandboxId) -> InferenceChannelHandle {
+            let (tx, _rx) = tokio::sync::mpsc::channel(1);
+            InferenceChannelHandle::new(tx)
+        }
+    }
+
+    /// Which daemon-side deps the backend under test has wired.
+    struct Wiring {
+        egress: bool,
+        inference: bool,
+        agent: Option<Arc<StubAgentSink>>,
+        /// The operator known_hosts sources (a tempdir file per test).
+        known_hosts: Vec<PathBuf>,
+    }
+
+    /// [`test_env`] with the three data-plane deps chosen per test — the
+    /// plan's gates read them, so the tables need both arms of each.
+    async fn test_env_wired(tmp: &TempDir, wiring: Wiring) -> Arc<NativeMacOsVmBackend> {
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities.clone(),
+            audit.clone(),
+        ));
+        let sandbox_store = Arc::new(SandboxStore::new(pool));
+        let attribution = Arc::new(Attribution::new());
+        Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            store: sandbox_store.clone(),
+            audit: audit.clone(),
+            attribution: attribution.clone(),
+            broker,
+            guest_kernel: tmp.path().join("vmlinuz"),
+            guest_initrd: tmp.path().join("initrd.img"),
+            guest_rootdisk: tmp.path().join("rootdisk.raw"),
+            egress: wiring.egress.then(|| {
+                Arc::new(EgressProxy::new(
+                    capabilities,
+                    audit,
+                    attribution,
+                    sandbox_store,
+                ))
+            }),
+            inference: wiring
+                .inference
+                .then(|| Arc::new(NullInferenceSink) as Arc<dyn InferenceConnectionSink>),
+            agent: wiring
+                .agent
+                .map(|s| s as Arc<dyn crate::agent::AgentConnectionSink>),
+            operator_known_hosts: wiring.known_hosts.clone(),
+        }))
+    }
+
+    /// A native spec with the given mounts / networking / literal env —
+    /// everything else the minimum `plan_create` needs.
+    fn plan_spec(
+        mounts: Vec<Mount>,
+        networking: NetworkingMode,
+        env: Vec<(&str, &str)>,
+    ) -> SandboxSpec {
+        SandboxSpec {
+            kind_requested: SandboxKindRequest::Native,
+            limits: ResourceLimits {
+                memory_bytes: 256 * 1024 * 1024,
+                cpu_millicores: 1000,
+                pids_max: None,
+                wall_time: StdDuration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts,
+            env: env
+                .into_iter()
+                .map(|(name, value)| crate::spec::EnvEntry {
+                    name: name.into(),
+                    value: EnvValue::Literal(value.into()),
+                })
+                .collect(),
+            networking,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: Vec::new(),
+                env_vars: Vec::new(),
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "plan-test".into(),
+            recipe_content_hash: String::new(),
+            name_hint: "plan-test".into(),
+        }
+    }
+
+    fn dns_allow_list() -> NetworkingMode {
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+        NetworkingMode::DnsAllowList(
+            NetworkPolicy::new(
+                vec![
+                    AllowedDestination::new(
+                        DnsHostPattern::parse("github.com").unwrap(),
+                        vec![],
+                        vec![Protocol::Ssh],
+                    )
+                    .unwrap(),
+                ],
+                false,
+                false,
+                None,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn agent_mount(resolved: bool) -> Mount {
+        Mount::AgentSocket {
+            capability_id: resolved.then(|| CapabilityId(Uuid::new_v4())),
+        }
+    }
+
+    /// The reservation is a create gate even without an agent directive. The
+    /// platform tmpfs exists on every VM and must not replace recipe storage.
+    #[tokio::test]
+    async fn avf_create_plan_refuses_mounts_overlapping_the_guest_run_dir() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        for guest in [
+            "/run",
+            "/run/proxenos",
+            "/var/run/..",
+            "/var/run/proxenos/work",
+        ] {
+            for mount in [
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: guest.into(),
+                    readonly: false,
+                },
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: guest.into(),
+                    readonly: true,
+                },
+                Mount::Tmpfs {
+                    guest: guest.into(),
+                    size_bytes: 1 << 20,
+                },
+            ] {
+                let result = backend.plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(vec![mount], NetworkingMode::None, vec![]),
+                );
+                assert!(
+                    matches!(result, Err(SandboxError::FeatureUnsupported(ref message))
+                        if message.contains("reserved guest run directory /run/proxenos")),
+                    "{guest}: the create plan must refuse before any AVF call"
+                );
+            }
+        }
+        let plan = backend
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![Mount::Tmpfs {
+                        guest: "/run/proxenos-data".into(),
+                        size_bytes: 1 << 20,
+                    }],
+                    NetworkingMode::None,
+                    vec![],
+                ),
+            )
+            .expect("a neighboring name does not overlap the reserved directory");
+        assert!(plan.mount_tokens[0].starts_with("proxenos.tmpfs.0=/run/proxenos-data:"));
+        assert_eq!(
+            plan.mount_tokens[1],
+            super::super::guest_run_dir_tmpfs_token(1)
+        );
+    }
+
+    /// The AVF listener-set table (gortyn/3.3 P3-30a) — the first pin of
+    /// this backend's per-VM port set: `{52000} ∪ {52001 iff egress wired
+    /// AND DnsAllowList} ∪ {52002 iff inference wired AND the directive}
+    /// ∪ {52007 iff the agent sink available AND a resolved directive}`,
+    /// in install order. Hermetic: `plan_create` is everything before the
+    /// first AVF call, and `create()` installs from the same list.
+    #[tokio::test]
+    async fn avf_listener_set_table() {
+        let tmp = TempDir::new().unwrap();
+        let all = test_env_wired(
+            &tmp,
+            Wiring {
+                egress: true,
+                inference: true,
+                agent: Some(StubAgentSink::new(true)),
+                known_hosts: vec![],
+            },
+        )
+        .await;
+        let none = test_env_wired(
+            &TempDir::new().unwrap(),
+            Wiring {
+                egress: false,
+                inference: false,
+                agent: None,
+                known_hosts: vec![],
+            },
+        )
+        .await;
+        type Row<'a> = (
+            &'static str,
+            &'a Arc<NativeMacOsVmBackend>,
+            Vec<Mount>,
+            NetworkingMode,
+            Vec<u32>,
+        );
+        let rows: Vec<Row<'_>> = vec![
+            (
+                "nothing wired, plain spec",
+                &none,
+                vec![],
+                NetworkingMode::None,
+                vec![52000],
+            ),
+            (
+                "everything wired, plain spec: only control",
+                &all,
+                vec![],
+                NetworkingMode::None,
+                vec![52000],
+            ),
+            (
+                "DnsAllowList alone: + egress",
+                &all,
+                vec![],
+                dns_allow_list(),
+                vec![52000, 52001],
+            ),
+            (
+                "the inference directive alone: + inference",
+                &all,
+                vec![Mount::InferenceSocket],
+                NetworkingMode::None,
+                vec![52000, 52002],
+            ),
+            (
+                "the agent directive alone: + agent",
+                &all,
+                vec![agent_mount(true)],
+                NetworkingMode::None,
+                vec![52000, 52007],
+            ),
+            (
+                "all three: the full data plane, in port order",
+                &all,
+                vec![
+                    Mount::DaemonSocket,
+                    Mount::InferenceSocket,
+                    agent_mount(true),
+                ],
+                dns_allow_list(),
+                vec![52000, 52001, 52002, 52007],
+            ),
+            (
+                "DnsAllowList + the inference directive with nothing wired: control only",
+                &none,
+                vec![Mount::InferenceSocket],
+                dns_allow_list(),
+                vec![52000],
+            ),
+        ];
+        for (label, backend, mounts, networking, expected) in rows {
+            let plan = backend
+                .plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(mounts, networking, vec![]),
+                )
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert_eq!(plan.listener_ports(), expected, "{label}");
+            assert_eq!(
+                plan.agent.is_some(),
+                expected.contains(&NativeMacOsVmBackend::AGENT_VSOCK_PORT),
+                "{label}: the agent listener installs iff the plan opens a scope"
+            );
+        }
+        assert_eq!(NativeMacOsVmBackend::AGENT_VSOCK_PORT, 52007);
+        assert_eq!(
+            NativeMacOsVmBackend::AGENT_VSOCK_PORT,
+            crate::agent::AGENT_PORT
+        );
+    }
+
+    /// The `literal_env` table (gortyn/3.3 P3-30a): with the directive,
+    /// `PROXENOS_AGENT_LISTEN` and `SSH_AUTH_SOCK` each name the guest
+    /// socket EXACTLY once (a caller literal of either name is replaced,
+    /// not duplicated — the container tier's retain-then-push); without
+    /// it, neither is injected and a caller literal passes through
+    /// untouched. The inference and proxy env are unaffected either way.
+    #[tokio::test]
+    async fn avf_agent_env_table() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env_wired(
+            &tmp,
+            Wiring {
+                egress: true,
+                inference: true,
+                agent: Some(StubAgentSink::new(true)),
+                known_hosts: vec![],
+            },
+        )
+        .await;
+        let count = |env: &[String], name: &str| {
+            env.iter()
+                .filter(|e| e.starts_with(&format!("{name}=")))
+                .count()
+        };
+        let socket = crate::agent::AGENT_GUEST_SOCKET;
+
+        // With the directive: both, exactly once, the guest socket.
+        let plan = backend
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![Mount::InferenceSocket, agent_mount(true)],
+                    dns_allow_list(),
+                    vec![("FOO", "bar")],
+                ),
+            )
+            .unwrap();
+        assert_eq!(count(&plan.literal_env, "PROXENOS_AGENT_LISTEN"), 1);
+        assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 1);
+        assert!(
+            plan.literal_env
+                .contains(&format!("PROXENOS_AGENT_LISTEN={socket}"))
+        );
+        assert!(
+            plan.literal_env
+                .contains(&format!("SSH_AUTH_SOCK={socket}"))
+        );
+        assert!(plan.literal_env.contains(&"FOO=bar".to_string()));
+        assert_eq!(count(&plan.literal_env, "PROXENOS_INFERENCE_LISTEN"), 1);
+        assert_eq!(count(&plan.literal_env, "PROXENOS_EGRESS_PROXY"), 1);
+
+        // With the directive AND caller literals of both names: replaced,
+        // still exactly once, still the guest socket.
+        let plan = backend
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![agent_mount(true)],
+                    NetworkingMode::None,
+                    vec![
+                        ("SSH_AUTH_SOCK", "/tmp/elsewhere.sock"),
+                        ("PROXENOS_AGENT_LISTEN", "/tmp/other.sock"),
+                    ],
+                ),
+            )
+            .unwrap();
+        assert_eq!(count(&plan.literal_env, "PROXENOS_AGENT_LISTEN"), 1);
+        assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 1);
+        assert!(
+            plan.literal_env
+                .contains(&format!("SSH_AUTH_SOCK={socket}"))
+        );
+        assert!(
+            plan.literal_env
+                .contains(&format!("PROXENOS_AGENT_LISTEN={socket}"))
+        );
+        assert!(!plan.literal_env.iter().any(|e| e.contains("/tmp/")));
+
+        // Without the directive: neither injected; a caller literal is
+        // the caller's business (the daemon door refuses SSH_AUTH_SOCK
+        // upstream; this backend adds nothing).
+        let plan = backend
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![Mount::InferenceSocket],
+                    dns_allow_list(),
+                    vec![("PROXENOS_AGENT_LISTEN", "/tmp/other.sock")],
+                ),
+            )
+            .unwrap();
+        assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 0);
+        assert_eq!(
+            plan.literal_env,
+            plan.literal_env.clone(),
+            "sanity: the vector is deterministic"
+        );
+        assert!(
+            plan.literal_env
+                .contains(&"PROXENOS_AGENT_LISTEN=/tmp/other.sock".to_string())
+        );
+        assert_eq!(count(&plan.literal_env, "PROXENOS_INFERENCE_LISTEN"), 1);
+    }
+
+    /// The create-time gate table (gortyn/3.3 P3-30a), hoisted from the
+    /// container backend: a requested channel refuses `unavailable`
+    /// (typed, before any AVF call) when the sink is absent, when its
+    /// upstream is unset (`available() == false`), or when the presence
+    /// capability was not resolved; it is ADMITTED — the plan opens a
+    /// scope and installs 52007 — only when the sink is available and the
+    /// capability resolved (the P3-30e admission row for this tier). A
+    /// spec without the directive is never the gate's business, whatever
+    /// the wiring.
+    #[tokio::test]
+    async fn avf_agent_gate_table() {
+        let absent = test_env_wired(
+            &TempDir::new().unwrap(),
+            Wiring {
+                egress: false,
+                inference: false,
+                agent: None,
+                known_hosts: vec![],
+            },
+        )
+        .await;
+        let unset = test_env_wired(
+            &TempDir::new().unwrap(),
+            Wiring {
+                egress: false,
+                inference: false,
+                agent: Some(StubAgentSink::new(false)),
+                known_hosts: vec![],
+            },
+        )
+        .await;
+        let ready = test_env_wired(
+            &TempDir::new().unwrap(),
+            Wiring {
+                egress: false,
+                inference: false,
+                agent: Some(StubAgentSink::new(true)),
+                known_hosts: vec![],
+            },
+        )
+        .await;
+        let unavailable =
+            |result: Result<CreatePlan, SandboxError>, label: &str, needle: &str| match result {
+                Err(SandboxError::ResourceUnavailable(text)) => {
+                    assert!(text.contains(needle), "{label}: {text}");
+                }
+                Err(other) => panic!("{label}: expected unavailable, got {other:?}"),
+                Ok(plan) => panic!(
+                    "{label}: expected unavailable, got an admission with {:?}",
+                    plan.listener_ports()
+                ),
+            };
+
+        for (label, backend) in [("no sink", &absent), ("sink without upstream", &unset)] {
+            unavailable(
+                backend.plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(vec![agent_mount(true)], NetworkingMode::None, vec![]),
+                ),
+                label,
+                "set ssh_agent_socket",
+            );
+            // The sink is checked before the capability: an unresolved
+            // directive on an unwired host names the upstream, not the cap.
+            unavailable(
+                backend.plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(vec![agent_mount(false)], NetworkingMode::None, vec![]),
+                ),
+                &format!("{label}, unresolved"),
+                "set ssh_agent_socket",
+            );
+        }
+        unavailable(
+            ready.plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(vec![agent_mount(false)], NetworkingMode::None, vec![]),
+            ),
+            "ready sink, unresolved capability",
+            "presence capability was not resolved",
+        );
+
+        // Admission: the resolved directive on an available sink.
+        let cap = CapabilityId(Uuid::new_v4());
+        let plan = ready
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(
+                    vec![Mount::AgentSocket {
+                        capability_id: Some(cap),
+                    }],
+                    NetworkingMode::None,
+                    vec![],
+                ),
+            )
+            .expect("admitted");
+        assert_eq!(plan.agent, Some(cap));
+        assert!(plan.listener_ports().contains(&52007));
+
+        // No directive: never the gate's business.
+        for (label, backend) in [("no sink", &absent), ("unset", &unset), ("ready", &ready)] {
+            let plan = backend
+                .plan_create(
+                    SandboxId(Uuid::new_v4()),
+                    &plan_spec(vec![Mount::DaemonSocket], NetworkingMode::None, vec![]),
+                )
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert_eq!(plan.agent, None, "{label}");
+            assert_eq!(plan.listener_ports(), vec![52000], "{label}");
+        }
+    }
+
+    /// The guest run dir + the client files (gortyn/3.3 P3-30c) on this
+    /// tier: EVERY plan carries exactly one `proxenos.tmpfs.<i>` token for
+    /// `/run/proxenos` at the shared size, indexed AFTER the spec's own
+    /// tmpfs tokens (the entrypoint mounts by index) — brokered or not,
+    /// DnsAllowList or not; and the client files are planned iff the
+    /// sandbox is `DnsAllowList`, with `IdentityAgent` iff the agent
+    /// channel (the container tier's `plan_plumbing`, byte for byte, from
+    /// this backend's operator sources).
+    #[tokio::test]
+    async fn avf_run_dir_and_client_files_table() {
+        let tmp = TempDir::new().unwrap();
+        let source = tmp.path().join("known_hosts");
+        std::fs::write(
+            &source,
+            "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n",
+        )
+        .unwrap();
+        let backend = test_env_wired(
+            &tmp,
+            Wiring {
+                egress: true,
+                inference: true,
+                agent: Some(StubAgentSink::new(true)),
+                known_hosts: vec![source],
+            },
+        )
+        .await;
+        let run_dir_token = |plan: &CreatePlan| -> Vec<String> {
+            plan.mount_tokens
+                .iter()
+                .filter(|t| t.contains("=/run/proxenos:"))
+                .cloned()
+                .collect()
+        };
+        let expected = |index: usize| {
+            vec![format!(
+                "proxenos.tmpfs.{index}=/run/proxenos:{}",
+                super::super::GUEST_RUN_DIR_TMPFS_BYTES
+            )]
+        };
+        let id = SandboxId(Uuid::new_v4());
+
+        // Plain sandbox: the run dir at index 0, no client files.
+        let plan = backend
+            .plan_create(id, &plan_spec(vec![], NetworkingMode::None, vec![]))
+            .unwrap();
+        assert_eq!(run_dir_token(&plan), expected(0));
+        assert!(plan.client_files.is_none());
+
+        // A spec tmpfs first: the run dir follows it at index 1.
+        let plan = backend
+            .plan_create(
+                id,
+                &plan_spec(
+                    vec![Mount::Tmpfs {
+                        guest: PathBuf::from("/scratch"),
+                        size_bytes: 1 << 20,
+                    }],
+                    NetworkingMode::None,
+                    vec![],
+                ),
+            )
+            .unwrap();
+        assert_eq!(run_dir_token(&plan), expected(1));
+        assert!(plan.mount_tokens[0].starts_with("proxenos.tmpfs.0=/scratch:"));
+        assert_eq!(plan.mount_tokens.len(), 2);
+
+        // DnsAllowList without the agent: both files, no IdentityAgent.
+        let plan = backend
+            .plan_create(id, &plan_spec(vec![], dns_allow_list(), vec![]))
+            .unwrap();
+        assert_eq!(run_dir_token(&plan), expected(0));
+        let files = plan
+            .client_files
+            .as_ref()
+            .expect("DnsAllowList plans the files");
+        let stanza = std::str::from_utf8(files.ssh_config()).unwrap();
+        assert!(stanza.contains("ProxyCommand /usr/local/bin/proxenos-agent-entrypoint"));
+        assert!(!stanza.contains("IdentityAgent"));
+        assert!(
+            std::str::from_utf8(files.known_hosts())
+                .unwrap()
+                .contains("\ngithub.com ssh-ed25519 ")
+        );
+
+        // DnsAllowList with the agent: IdentityAgent names the guest socket.
+        let plan = backend
+            .plan_create(
+                id,
+                &plan_spec(vec![agent_mount(true)], dns_allow_list(), vec![]),
+            )
+            .unwrap();
+        let files = plan.client_files.as_ref().unwrap();
+        assert!(
+            std::str::from_utf8(files.ssh_config())
+                .unwrap()
+                .ends_with("    IdentityAgent /run/proxenos/agent.sock\n")
+        );
+        assert_eq!(run_dir_token(&plan), expected(0));
+
+        // The agent alone (no DnsAllowList): the run dir, no files — the
+        // socket needs the tmpfs even when nothing routes off-box.
+        let plan = backend
+            .plan_create(
+                id,
+                &plan_spec(vec![agent_mount(true)], NetworkingMode::None, vec![]),
+            )
+            .unwrap();
+        assert_eq!(run_dir_token(&plan), expected(0));
+        assert!(plan.client_files.is_none());
+    }
+
+    /// The per-VM listener's accept-side backpressure (gortyn/3.3, the
+    /// Codex round's High, fixed in the vendored `arcbox-vz`): between the
+    /// framework's accept callback and this backend's accept loop a listener
+    /// holds at most the depth its consumer passed to `listener_channel` —
+    /// the callback REFUSES the next one (the guest's connect fails) instead
+    /// of queueing it without bound — and every queued entry OWNS its
+    /// duplicated host descriptor, so a refused entry and every entry still
+    /// queued when the listener drops are closed, never leaked as bare
+    /// integers. Hermetic: the registry, the bounded channel and
+    /// `admit_connection` (the callback's whole decision once it owns the
+    /// dup()'d descriptor — above it the ObjC body is the dup and two port
+    /// reads, exercised only by a live VM) are the production path minus the
+    /// ObjC glue; each queued descriptor is one end of a socketpair whose
+    /// other end the test reads — `WouldBlock` while the entry lives, EOF
+    /// once it is closed. The depth is a small test-local number: the
+    /// per-port production depths are pinned by
+    /// `avf_listener_backlog_per_port_is_the_consumers_admission_depth`.
+    #[tokio::test]
+    async fn avf_listener_backlog_is_bounded_and_queued_descriptors_close() {
+        use arcbox_vz::{
+            IncomingConnection, admit_connection, listener_channel, register_listener,
+            unregister_listener,
+        };
+        use std::io::{ErrorKind, Read as _};
+
+        const DEPTH: usize = 4;
+        let entry = |fd: std::os::fd::OwnedFd| IncomingConnection {
+            fd,
+            source_port: 1,
+            destination_port: NativeMacOsVmBackend::AGENT_VSOCK_PORT,
+        };
+        let pair = || {
+            let (peer, queued) = UnixStream::pair().unwrap();
+            peer.set_nonblocking(true).unwrap();
+            (peer, std::os::fd::OwnedFd::from(queued))
+        };
+        let state = |peer: &mut UnixStream| match peer.read(&mut [0u8; 1]) {
+            Ok(0) => "closed",
+            Err(e) if e.kind() == ErrorKind::WouldBlock => "open",
+            other => panic!("unexpected peer state: {other:?}"),
+        };
+
+        let (tx, rx) = listener_channel(DEPTH);
+        let handle = register_listener(tx);
+
+        // Fill the backlog: every entry admitted, every descriptor still open.
+        let mut peers = Vec::new();
+        for i in 0..DEPTH {
+            let (peer, queued) = pair();
+            assert!(
+                admit_connection(handle, entry(queued)),
+                "entry {i} admitted"
+            );
+            peers.push(peer);
+        }
+        for (i, peer) in peers.iter_mut().enumerate() {
+            assert_eq!(state(peer), "open", "queued entry {i}");
+        }
+
+        // One past the depth: refused, and its descriptor closed at once.
+        let (mut refused, queued) = pair();
+        assert!(
+            !admit_connection(handle, entry(queued)),
+            "the callback must refuse beyond the listener's depth"
+        );
+        assert_eq!(
+            state(&mut refused),
+            "closed",
+            "a refused entry's descriptor"
+        );
+
+        // The listener goes away with entries still queued: each is closed.
+        drop(rx);
+        unregister_listener(handle);
+        for (i, peer) in peers.iter_mut().enumerate() {
+            assert_eq!(
+                state(peer),
+                "closed",
+                "queued entry {i} after the listener dropped"
+            );
+        }
+
+        // After unregistering, a send is refused and closed the same way.
+        let (mut late, queued) = pair();
+        assert!(!admit_connection(handle, entry(queued)));
+        assert_eq!(state(&mut late), "closed");
+    }
+
+    /// The AVF transport's per-port accept backlog is chosen from each
+    /// consumer's own admission constant (gortyn/3.3 re-review) — a finite
+    /// pending-callback bound per port, not an admission or descriptor-budget
+    /// guarantee (the queues admit independently). Both halves pinned — the linkage (the
+    /// table reads the consumer's constant) and the reviewed number (a
+    /// consumer's depth that moves must move this row, its doc and the
+    /// review record with it).
+    #[test]
+    fn avf_listener_backlog_per_port_is_the_consumers_admission_depth() {
+        let backlog = NativeMacOsVmBackend::listener_backlog;
+        for (port, depth, expected) in [
+            (
+                NativeMacOsVmBackend::CONTROL_VSOCK_PORT,
+                NativeMacOsVmBackend::CONTROL_LISTENER_BACKLOG,
+                1,
+            ),
+            (
+                NativeMacOsVmBackend::EGRESS_VSOCK_PORT,
+                crate::egress::MAX_INFLIGHT_EGRESS,
+                256,
+            ),
+            (
+                NativeMacOsVmBackend::INFERENCE_VSOCK_PORT,
+                crate::inference::INFERENCE_QUEUE_DEPTH,
+                16,
+            ),
+            (
+                NativeMacOsVmBackend::AGENT_VSOCK_PORT,
+                crate::agent::AGENT_QUEUE_DEPTH,
+                32,
+            ),
+        ] {
+            assert_eq!(backlog(port), depth, "port {port}: the consumer's depth");
+            assert_eq!(backlog(port), expected, "port {port}: the reviewed number");
+            assert!(
+                backlog(port) >= 1,
+                "port {port}: tokio refuses a zero depth"
+            );
+        }
+    }
+
+    /// A full-backlog refusal is diagnosed OUTSIDE the listener registry's
+    /// lock, and loudly once (gortyn/3.3 re-review): the framework runs the
+    /// accept callback per guest connect, per VM, on its own queue, and
+    /// proxd's log sink is synchronous — a WARN written under the global
+    /// registry lock would let one VM's blocked sink stall every other VM's
+    /// callbacks, registrations and teardowns; a WARN per refused connect
+    /// would let a flooding guest flood the host's log. Observed from inside
+    /// the event: a layer records each refusal's level and whether the
+    /// registry lock was held at that moment.
+    #[tokio::test]
+    async fn avf_listener_refusal_is_logged_once_and_outside_the_registry_lock() {
+        use arcbox_vz::{
+            IncomingConnection, admit_connection, listener_channel, listener_registry_is_locked,
+            register_listener, unregister_listener,
+        };
+        use std::sync::Mutex;
+        use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt as _};
+
+        struct Refusals(Arc<Mutex<Vec<(tracing::Level, bool)>>>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Refusals {
+            fn on_event(&self, event: &tracing::Event<'_>, _ctx: LayerContext<'_, S>) {
+                if event.metadata().target().starts_with("arcbox_vz") {
+                    self.0
+                        .lock()
+                        .unwrap()
+                        .push((*event.metadata().level(), listener_registry_is_locked()));
+                }
+            }
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(Refusals(Arc::clone(&seen)));
+
+        let entry = || {
+            let (_peer, queued) = UnixStream::pair().unwrap();
+            IncomingConnection {
+                fd: std::os::fd::OwnedFd::from(queued),
+                source_port: 1,
+                destination_port: NativeMacOsVmBackend::AGENT_VSOCK_PORT,
+            }
+        };
+        let (tx, _rx) = listener_channel(1);
+        let handle = register_listener(tx);
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(admit_connection(handle, entry()), "the one entry admitted");
+            assert!(!admit_connection(handle, entry()), "the second refused");
+            assert!(!admit_connection(handle, entry()), "the third refused");
+        });
+        unregister_listener(handle);
+
+        let seen = seen.lock().unwrap();
+        let levels: Vec<_> = seen.iter().map(|(level, _)| *level).collect();
+        assert_eq!(
+            levels,
+            [tracing::Level::WARN, tracing::Level::DEBUG],
+            "the first refusal WARNs, the next logs at debug: {seen:?}"
+        );
+        assert!(
+            seen.iter().all(|(_, locked)| !locked),
+            "a refusal's diagnostic ran under the registry lock: {seen:?}"
+        );
+    }
+
+    /// The control-port handshake future OWNS its accepted connection from
+    /// construction (gortyn/3.3 re-review): the accept loop spawns it with
+    /// no await in between, so a future dropped before its first poll — the
+    /// loop aborted by the supervisor with a spawn in flight, the runtime
+    /// shutting down — closes the guest's descriptor exactly once through
+    /// the connection's Drop. The old loop moved a bare `into_raw_fd()`
+    /// integer across an await and into the task; a cancellation there
+    /// dropped an `i32` and leaked the duplicated descriptor. Observed from
+    /// the guest's side of a socketpair: EOF once the unpolled future is
+    /// dropped (`WouldBlock` would be the leak).
+    #[tokio::test]
+    async fn avf_control_handshake_future_owns_its_connection_until_polled() {
+        use arcbox_vz::{IncomingConnection, VirtioSocketConnection};
+        use std::io::{ErrorKind, Read as _};
+
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let (mut guest, accepted) = UnixStream::pair().unwrap();
+        guest.set_nonblocking(true).unwrap();
+        // The transport's handoff shape: the queued entry becomes the
+        // accepted connection the loop receives from `accept()`.
+        let conn = VirtioSocketConnection::from(IncomingConnection {
+            fd: std::os::fd::OwnedFd::from(accepted),
+            source_port: 1,
+            destination_port: NativeMacOsVmBackend::CONTROL_VSOCK_PORT,
+        });
+
+        let future = control_handshake(backend, SandboxId(Uuid::new_v4()), 7, conn);
+        assert!(
+            matches!(guest.read(&mut [0u8; 1]), Err(e) if e.kind() == ErrorKind::WouldBlock),
+            "the unpolled future holds the connection open"
+        );
+        drop(future);
+        assert!(
+            matches!(guest.read(&mut [0u8; 1]), Ok(0)),
+            "dropping the unpolled future must close the accepted descriptor"
+        );
     }
 }

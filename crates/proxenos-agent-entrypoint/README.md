@@ -58,8 +58,15 @@ This README is the per-crate quickstart.
   - `run_daemon()` — the control handshake (`SandboxControlHello` →
     `…Ready`, then `EntrypointHello`) and the inbound frame loop:
     `ExecRequest` (spawn a child + stream output), `SignalRequest`,
-    `ShutdownRequest`, and `CredentialEnv` (tag 12 — credential env vars
-    delivered post-handshake, applied via `setenv` for child execs).
+    `ShutdownRequest`, `CredentialEnv` (tag 12 — credential env vars
+    delivered post-handshake, applied via `setenv` for child execs), and
+    `SshClientFiles` (tag 17, gortyn/3.3 — the VM tiers' `ssh_config`
+    stanza + derived `known_hosts`, written under `/run/proxenos`:
+    `known_hosts` FIRST, temp+rename at 0644, stop at the first failure).
+    On the VM transports `start_relays` also runs the SSH-agent relay arm
+    (`PROXENOS_AGENT_LISTEN=/run/proxenos/agent.sock` ↔ vsock 52007, the
+    `AGENT_VSOCK_PORT` mirror of the daemon's `AGENT_PORT`) beside the
+    egress and inference relays.
   - `apply_landlock_from_env()` — builds a landlock ruleset from
     `PROXENOS_LANDLOCK_RO_PATHS` / `_RW_PATHS` (colon-separated), after
     verifying `PR_GET_NO_NEW_PRIVS`. Empty/unset = opt out (dev runs and
@@ -112,6 +119,7 @@ guest images (`proxenos-sandbox`'s `build.rs`).
   invariants this crate enforces (control-channel-only reach,
   credential-ordering, rootless rootfs-RO via landlock).
 - `proto/sandbox_control.proto` — the control-frame wire schema
-  (`SandboxControlFrame.body`, including `credential_env = 12`).
+  (`SandboxControlFrame.body`, including `credential_env = 12` and
+  `ssh_client_files = 17`).
 - Sibling crate `proxenos-sandbox` — the host side that launches this
   binary and drives the control channel.

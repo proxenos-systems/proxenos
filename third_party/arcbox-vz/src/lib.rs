@@ -78,6 +78,13 @@ pub use device::{
 };
 
 pub use socket::{VirtioSocketConnection, VirtioSocketDevice, VirtioSocketListener};
+// proxenos: the listener's accept-side plumbing, exposed so the consumer can
+// pin the backlog bound and the queued-descriptor ownership without a VM
+// (`should_accept_connection` is the one production caller of these).
+pub use delegate::{
+    IncomingConnection, ListenerHandle, admit_connection, listener_channel,
+    listener_registry_is_locked, register_listener, unregister_listener,
+};
 
 pub use vm::{VirtualMachine, VirtualMachineState};
 

@@ -22,9 +22,14 @@
 //!
 //! Backpressure, and the recorded non-goal (gortyn/3.2 S9). `serve` drives
 //! at most 32 connections per sandbox and `open`'s queue holds 32 more, so
-//! a sandbox holding 64 idle connections wedges its OWN door and nothing
-//! else: the listener refuses further connects (dropped at accept — the
-//! guest reads EOF — and WARNed once per listener by the backend). No idle
+//! a sandbox holding 64 idle connections wedges its OWN door: the listener
+//! refuses further connects (dropped at accept — the guest reads EOF — and
+//! WARNed once per listener by the backend). That budget bounds BROKER
+//! admission; what sits in front of it is bounded by the transport (the
+//! IPC descriptor reserve on the Unix listeners, the vendored `arcbox-vz`
+//! backlog on the AVF port — gortyn/3.3), and what sits behind the guest's
+//! socket (its relay threads and dials) is the guest's own, one root trust
+//! domain. No idle
 //! read deadline is applied on purpose: OpenSSH's own agent has none, and
 //! a library client that opens `SSH_AUTH_SOCK` early and signs late
 //! (paramiko's `Agent`, for one) would see EOF on its next request — a
@@ -41,7 +46,8 @@ use proxenos_grants::Requester;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
-    AgentChannelHandle, AgentConnectionSink, AgentScope, BoxedAgentStream,
+    AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentConnectionSink, AgentScope,
+    BoxedAgentStream,
 };
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
@@ -371,7 +377,8 @@ impl AgentConnectionSink for AgentBroker {
     }
 
     fn open(&self, scope: AgentScope) -> AgentChannelHandle {
-        let (sender, mut receiver) = tokio::sync::mpsc::channel::<BoxedAgentStream>(32);
+        let (sender, mut receiver) =
+            tokio::sync::mpsc::channel::<BoxedAgentStream>(AGENT_QUEUE_DEPTH);
         let stop = self.shutdown.child_token();
         let serving_stop = stop.clone();
         let broker = self.clone();
@@ -384,7 +391,7 @@ impl AgentConnectionSink for AgentBroker {
                     Some(done) = tasks.join_next() => {
                         if let Err(error) = done { tracing::error!(%error, "agent connection task failed"); }
                     }
-                    next = receiver.recv(), if tasks.len() < 32 => {
+                    next = receiver.recv(), if tasks.len() < AGENT_DRIVEN_LIMIT => {
                         let Some(socket) = next else { break; };
                         let broker = broker.clone();
                         let stop = serving_stop.clone();

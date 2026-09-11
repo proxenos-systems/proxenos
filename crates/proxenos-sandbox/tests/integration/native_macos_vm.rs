@@ -38,12 +38,13 @@ use proxenos_credentials::BrokerImpl;
 use proxenos_credentials::backend::MemoryBackend;
 use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
 use proxenos_sandbox::SandboxStore;
+use proxenos_sandbox::agent::{AgentChannelHandle, AgentConnectionSink, AgentScope};
 use proxenos_sandbox::attribution::Attribution;
 use proxenos_sandbox::backend::NativeMacOsVmBackend;
 use proxenos_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
 use proxenos_sandbox::error::SandboxError;
 use proxenos_sandbox::spec::{
-    NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
+    Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
 use proxenos_store::Store;
 use std::path::PathBuf;
@@ -60,9 +61,10 @@ struct Harness {
     capabilities: Arc<dyn CapabilityEngine>,
     broker: Arc<proxenos_credentials::BrokerImpl>,
     backend: Arc<NativeMacOsVmBackend>,
+    sandbox_store: Arc<SandboxStore>,
 }
 
-async fn build_harness() -> Option<Harness> {
+async fn build_harness(agent: Option<Arc<dyn AgentConnectionSink>>) -> Option<Harness> {
     // Initialize tracing once per test process so the backend's
     // guest-console drainer thread's `tracing::info!` events
     // surface in `cargo test --nocapture` output. Idempotent —
@@ -116,7 +118,7 @@ async fn build_harness() -> Option<Harness> {
     let attribution = Arc::new(Attribution::new());
     let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
         state_dir: state_dir.clone(),
-        store: sandbox_store,
+        store: sandbox_store.clone(),
         audit: audit.clone(),
         attribution,
         broker: broker.clone(),
@@ -125,6 +127,8 @@ async fn build_harness() -> Option<Harness> {
         guest_rootdisk: rootdisk,
         egress: None,
         inference: None,
+        agent,
+        operator_known_hosts: Vec::new(),
     }));
 
     Some(Harness {
@@ -135,6 +139,7 @@ async fn build_harness() -> Option<Harness> {
         capabilities,
         broker,
         backend,
+        sandbox_store,
     })
 }
 
@@ -247,7 +252,7 @@ async fn vm_create_destroy_round_trip() {
         );
         return;
     }
-    let Some(harness) = build_harness().await else {
+    let Some(harness) = build_harness(None).await else {
         crate::lifecycle_parity::parity_skip(
             "native_macos_vm",
             "embedded macOS guest image is empty. Build with a working Colima/Docker \
@@ -323,4 +328,95 @@ async fn vm_create_destroy_round_trip() {
     // clause. Post-destroy the backend must hold NOTHING for the sandbox.
     crate::lifecycle_parity::assert_torn_down(&*harness.backend, sandbox.id).await;
     baseline.assert_returned("native_macos_vm").await;
+}
+
+/// An idle listener must release the same cancellation guard as a busy one.
+/// Keeping only the token lets this test observe the real listener's lifetime
+/// without accidentally retaining an AgentChannelHandle itself.
+struct RecordingAgentSink {
+    stop: tokio_util::sync::CancellationToken,
+    opened: std::sync::atomic::AtomicBool,
+}
+
+impl AgentConnectionSink for RecordingAgentSink {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn open(&self, _: AgentScope) -> AgentChannelHandle {
+        self.opened
+            .store(true, std::sync::atomic::Ordering::Release);
+        let (sender, _receiver) = tokio::sync::mpsc::channel(1);
+        AgentChannelHandle::new(sender, self.stop.clone())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn vm_wall_clock_exit_cancels_agent_listener() {
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "live AVF tests are opt-in");
+        return;
+    }
+    let sink = Arc::new(RecordingAgentSink {
+        stop: tokio_util::sync::CancellationToken::new(),
+        opened: std::sync::atomic::AtomicBool::new(false),
+    });
+    let Some(harness) = build_harness(Some(sink.clone())).await else {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "embedded guest image is empty");
+        return;
+    };
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let mut spec = minimal_spec();
+    spec.limits.wall_time = Duration::from_secs(5);
+    spec.mounts.push(Mount::AgentSocket {
+        capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::new_v4())),
+    });
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
+    let sandbox = match harness
+        .backend
+        .create(pass, spec, user, None, session, None)
+        .await
+    {
+        Ok(sandbox) => sandbox,
+        Err(SandboxError::Backend(message))
+            if message.contains("com.apple.security.virtualization") =>
+        {
+            crate::lifecycle_parity::parity_skip(
+                "native_macos_vm",
+                "test binary lacks virtualization entitlement",
+            );
+            return;
+        }
+        Err(error) => panic!("create failed: {error}"),
+    };
+    assert!(sink.opened.load(std::sync::atomic::Ordering::Acquire));
+    assert!(
+        !sink.stop.is_cancelled(),
+        "the live listener owns the agent channel"
+    );
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let row = harness
+                .sandbox_store
+                .get_sandbox(sandbox.id)
+                .await
+                .unwrap()
+                .unwrap();
+            if row.sandbox.terminated_at.is_some() {
+                assert_eq!(
+                    row.sandbox.termination_reason,
+                    Some(proxenos_sandbox::TerminationReason::WallClockExceeded)
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("supervisor records wall-clock termination");
+    tokio::time::timeout(Duration::from_secs(5), sink.stop.cancelled())
+        .await
+        .expect("supervisor must cancel the idle agent listener and its accepted connections");
+    crate::lifecycle_parity::assert_torn_down(&*harness.backend, sandbox.id).await;
+    baseline.assert_returned("native_macos_vm supervisor").await;
 }

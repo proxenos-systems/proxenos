@@ -85,8 +85,45 @@ if [ "$tier" = avf ]; then
   command -v cargo-nextest >/dev/null 2>&1 || { echo "gate.sh avf needs cargo-nextest" >&2; exit 2; }
   export PROXENOS_LIVE_AVF_TESTS=1
   scripts/warm-macos-test-binaries.sh default || true
-  run "avf (nextest)" cargo nextest run --workspace -E \
-    '(package(proxenos-sandbox) & test(native_macos_vm)) | (package(proxenos-daemon) & test(_live_e2e_macos))'
+  # The proxenos-sandbox tests that touch AVF do so inside the TEST process
+  # (there is no proxd to sign): the integration binary's live-VM tests and
+  # the library's config-validation smoke test. Each binary needs the
+  # virtualization entitlement — unsigned, the live-VM tests PARITY-SKIP and
+  # the smoke test prints a plain `skipping`, and the lane reads green over
+  # nothing (gortyn/3.3: the supervisor-cancellation pin was found skipping
+  # this way). Sign every proxenos-sandbox test binary after the build,
+  # before the run.
+  avf_filter='(package(proxenos-sandbox) & test(native_macos_vm)) | (package(proxenos-daemon) & test(_live_e2e_macos)) | (package(proxenos-daemon) & test(/^ssh_e2e::g1_macos::/))'
+  run "avf (build)" cargo nextest run --workspace --no-run -E "$avf_filter"
+  # Listed with --workspace, like the run: a `-p proxenos-sandbox` listing
+  # resolves features for that package alone and names a DIFFERENT
+  # integration-<hash> binary than the workspace-unified build the run execs.
+  # The lib's unit-test binary is listed under the bare package id, the
+  # integration binary under `<package>::integration`; the `::bin/*` helpers
+  # are not in the filter.
+  sandbox_bins="$(cargo nextest list --workspace --list-type binaries-only --message-format json 2>/dev/null \
+    | python3 -c 'import json,sys; b=json.load(sys.stdin)["rust-binaries"]; print("\n".join(b[k]["binary-path"] for k in ("proxenos-sandbox", "proxenos-sandbox::integration")))')"
+  for sandbox_bin in $sandbox_bins; do
+    run "avf (sign $(basename "$sandbox_bin"))" scripts/codesign-proxd-macos.sh "$sandbox_bin"
+  done
+  # Passing tests keep their output so a self-skip is visible on a green lane:
+  # the sandbox arm's PARITY-SKIP, daemon-side `skipping <test>: …`, G1's
+  # `skip: <test>: …`, and the direct oMLX arm's documented-limitation exit.
+  # These can all return success without completing the arm's assertions.
+  avf_log="$(mktemp)"
+  if cargo nextest run --workspace --success-output immediate -E "$avf_filter" >"$avf_log" 2>&1; then
+    printf 'PASS  %s\n' "avf (nextest)"
+  else
+    printf 'FAIL  %s\n' "avf (nextest)"
+    echo "----- avf (nextest) output -----"; cat "$avf_log"; echo "----- end avf (nextest) -----"
+    failed=1
+  fi
+  avf_skips="$(grep -E 'PARITY-SKIP|^[[:space:]]*(skipping |skip: |live_macos_recipe_launch_claude_code_against_omlx: REACHED the documented )' "$avf_log" | sed -E 's/^[[:space:]]+//' | sort -u || true)"
+  if [ -n "$avf_skips" ]; then
+    echo "WARN  avf: $(printf '%s\n' "$avf_skips" | wc -l | tr -d ' ') skip/limitation diagnostic(s) in the filter (the affected test arms did not complete):"
+    printf '%s\n' "$avf_skips" | sed 's/^/      /'
+  fi
+  rm -f "$avf_log"
   if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (avf)"; exit 1; fi
   echo "GATE: PASSED (avf)"; exit 0
 fi

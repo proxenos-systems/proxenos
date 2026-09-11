@@ -29,11 +29,12 @@ use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentitySto
 use proxenos_ipc::Connection;
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc;
-use proxenos_sandbox::backend::FirecrackerBackend;
+use proxenos_sandbox::agent::{AgentChannelHandle, AgentConnectionSink, AgentScope};
 use proxenos_sandbox::backend::firecracker::{
     FcHandle, FirecrackerBackendDeps, read_proc_starttime,
 };
 use proxenos_sandbox::backend::kernel_features::{LandlockSupport, probe_landlock_support};
+use proxenos_sandbox::backend::{FirecrackerBackend, NativeSandboxBackend};
 use proxenos_sandbox::egress::EgressProxy;
 use proxenos_sandbox::inference::{
     BoxedInferenceStream, InferenceChannelHandle, InferenceConnectionSink,
@@ -59,6 +60,13 @@ use uuid::Uuid;
 /// integration tests of this crate).
 const FAKE_VMM: &str = env!("CARGO_BIN_EXE_fc-fake-vmm");
 
+/// Two real `ssh-keygen -t ed25519` public lines (the ssh_plumbing
+/// fixtures') for the fixture's operator known_hosts.
+const GITHUB_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+const GITLAB_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHcmTMk+mN+A3ncWSLOU68/cBwjsoR+YvcVl3EoEpOw";
+
 struct Fixture {
     _tmp: TempDir,
     state_dir: PathBuf,
@@ -75,6 +83,8 @@ struct Fixture {
     /// The recording inference sink (byzantion/8.4 fixtures), for
     /// `open`-call + delivered-stream assertions.
     sink: Option<Arc<RecordingSink>>,
+    /// The stub agent sink (gortyn/3.3 fixtures), for scope assertions.
+    agent: Option<Arc<StubAgentSink>>,
 }
 
 /// The shared dep set behind every fixture flavor — hermetic, wired
@@ -93,6 +103,10 @@ struct FixtureDeps {
     cap_id: proxenos_types::CapabilityId,
     guest_kernel: PathBuf,
     guest_rootdisk: PathBuf,
+    /// The operator known_hosts sources (gortyn/3.3): one file in the
+    /// state dir vouching for `github.com`, so a `DnsAllowList` create
+    /// derives a non-empty trust store.
+    operator_known_hosts: Vec<PathBuf>,
 }
 
 /// Build the hermetic dep set: real `Store`/audit/identity/engine/
@@ -155,6 +169,12 @@ async fn build_deps() -> FixtureDeps {
     let guest_rootdisk = state_dir.join("rootdisk.ext4");
     std::fs::write(&guest_kernel, b"fake").unwrap();
     std::fs::write(&guest_rootdisk, b"fake").unwrap();
+    let known_hosts = state_dir.join("operator_known_hosts");
+    std::fs::write(
+        &known_hosts,
+        format!("github.com {GITHUB_KEY}\ngitlab.com {GITLAB_KEY}\n"),
+    )
+    .unwrap();
 
     FixtureDeps {
         tmp,
@@ -169,6 +189,7 @@ async fn build_deps() -> FixtureDeps {
         cap_id: cap.id,
         guest_kernel,
         guest_rootdisk,
+        operator_known_hosts: vec![known_hosts],
     }
 }
 
@@ -176,6 +197,7 @@ async fn build_fixture() -> Fixture {
     build_fixture_with(
         build_deps().await,
         PathBuf::from(FAKE_VMM),
+        None,
         None,
         None,
         probe_landlock_support(),
@@ -194,6 +216,7 @@ async fn build_fixture_with_landlock(landlock: LandlockSupport) -> Fixture {
     build_fixture_with(
         build_deps().await,
         PathBuf::from(FAKE_VMM),
+        None,
         None,
         None,
         landlock,
@@ -218,6 +241,20 @@ async fn build_wired_fixture() -> Fixture {
         PathBuf::from(FAKE_VMM),
         Some(egress),
         Some(sink),
+        None,
+        probe_landlock_support(),
+    )
+}
+
+/// gortyn/3.3 P3-30b: the fake VMM plus a [`StubAgentSink`] whose
+/// `available()` answer is `available` — the create-time gate reads it.
+async fn build_agent_fixture(available: bool) -> Fixture {
+    build_fixture_with(
+        build_deps().await,
+        PathBuf::from(FAKE_VMM),
+        None,
+        None,
+        Some(Arc::new(StubAgentSink::new(available))),
         probe_landlock_support(),
     )
 }
@@ -232,6 +269,7 @@ fn build_fixture_with(
     firecracker_binary: PathBuf,
     egress: Option<Arc<EgressProxy>>,
     sink: Option<Arc<RecordingSink>>,
+    agent: Option<Arc<StubAgentSink>>,
     landlock: LandlockSupport,
 ) -> Fixture {
     // Mirror the daemon composition: share admission is intentionally derived
@@ -248,8 +286,10 @@ fn build_fixture_with(
             firecracker_binary,
             guest_kernel: deps.guest_kernel,
             guest_rootdisk: deps.guest_rootdisk,
+            operator_known_hosts: deps.operator_known_hosts,
             egress: egress.clone(),
             inference: sink.clone().map(|s| s as Arc<dyn InferenceConnectionSink>),
+            agent: agent.clone().map(|s| s as Arc<dyn AgentConnectionSink>),
         },
         landlock,
     ));
@@ -266,6 +306,7 @@ fn build_fixture_with(
         cap_id: deps.cap_id,
         egress,
         sink,
+        agent,
     }
 }
 
@@ -304,6 +345,35 @@ impl InferenceConnectionSink for RecordingSink {
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         self.opened.lock().unwrap().push((sandbox_id, rx));
         InferenceChannelHandle::new(tx)
+    }
+}
+
+/// Test double for the daemon's SSH-agent door (gortyn/3.3 P3-30b):
+/// `available()` is the configured answer; `open` records each scope and
+/// hands back a handle over a channel nobody drains (the fake VMM never
+/// dials the mux, so nothing is ever pushed).
+struct StubAgentSink {
+    available: bool,
+    opened: std::sync::Mutex<Vec<AgentScope>>,
+}
+
+impl StubAgentSink {
+    fn new(available: bool) -> Self {
+        Self {
+            available,
+            opened: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl AgentConnectionSink for StubAgentSink {
+    fn available(&self) -> bool {
+        self.available
+    }
+    fn open(&self, scope: AgentScope) -> AgentChannelHandle {
+        self.opened.lock().unwrap().push(scope);
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())
     }
 }
 
@@ -401,6 +471,7 @@ async fn build_live_fixture() -> Option<Fixture> {
         cap_id: cap.id,
         guest_kernel,
         guest_rootdisk,
+        operator_known_hosts: Vec::new(),
     };
     // byzantion/8.4: the live lane runs data-plane-wired, like the
     // daemon — a REAL EgressProxy (the live egress arms tunnel real
@@ -417,6 +488,7 @@ async fn build_live_fixture() -> Option<Fixture> {
         binary,
         Some(egress),
         Some(sink),
+        None,
         probe_landlock_support(),
     ))
 }
@@ -517,7 +589,7 @@ async fn create_spawns_configures_and_destroy_reaps() {
         .backend
         .create(
             fx.mint_pass().await,
-            native_vm_spec(),
+            dns_spec(github_policy()),
             fx.user,
             None,
             fx.session,
@@ -543,6 +615,16 @@ async fn create_spawns_configures_and_destroy_reaps() {
         );
     }
 
+    // The fake guest never handshakes, so the files are still queued.
+    // This positive control keeps the teardown observation non-vacuous.
+    assert!(
+        fx.backend
+            .teardown_snapshot(sandbox.id)
+            .await
+            .pending_client_files,
+        "DnsAllowList create must retain client files until a handshake"
+    );
+
     // Destroy: killpg + the supervisor reaps → the fake VMM is gone.
     fx.backend
         .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
@@ -563,6 +645,84 @@ async fn create_spawns_configures_and_destroy_reaps() {
     // Linux host, and the parity assertion is never entirely unexercised.
     crate::lifecycle_parity::assert_torn_down(&*fx.backend, sandbox.id).await;
     baseline.assert_returned("native_linux_vm").await;
+}
+
+/// A VMM refusal happens after the files were queued but before the row
+/// exists. The fake records the exact ID outside the directory rollback
+/// removes, so the observation can detect a leaked pre-start map entry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_api_failure_discards_pending_client_files() {
+    let fx = build_fixture().await;
+    std::fs::write(fx.state_dir.join("fc-fake-vmm-refuse-start"), b"").unwrap();
+    let error = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            dns_spec(github_policy()),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect_err("the fake VMM refuses InstanceStart");
+    assert!(error.to_string().contains("500"), "{error}");
+    let id = std::fs::read_to_string(fx.state_dir.join("fc-fake-vmm-refused-sandbox"))
+        .expect("the failure reached InstanceStart with an attributed sandbox ID");
+    let sandbox_id = SandboxId(Uuid::parse_str(&id).unwrap());
+    crate::lifecycle_parity::assert_torn_down(&*fx.backend, sandbox_id).await;
+    assert!(fx.store.get_sandbox(sandbox_id).await.unwrap().is_none());
+    assert!(!fx.state_dir.join("fc").join(id).exists());
+}
+
+/// An unobserved exit before the handshake must clear the same queued
+/// files as explicit destroy, through the supervisor's own cleanup path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn supervisor_discards_pending_client_files_before_handshake() {
+    let fx = build_fixture().await;
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            dns_spec(github_policy()),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        fx.backend
+            .teardown_snapshot(sandbox.id)
+            .await
+            .pending_client_files,
+        "the fake guest must still have queued files before its unobserved exit"
+    );
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+    assert!(handle.identity_matches(), "signal only this fixture's VMM");
+    rustix::process::kill_process_group(
+        rustix::process::Pid::from_raw(handle.pid).unwrap(),
+        rustix::process::Signal::TERM,
+    )
+    .unwrap();
+    // The audit is emitted after map cleanup and the terminal row update.
+    wait_for_kind(&fx.audit, "sandbox.unexpected_termination").await;
+    crate::lifecycle_parity::assert_torn_down(&*fx.backend, sandbox.id).await;
+    assert!(
+        fx.store
+            .get_sandbox(sandbox.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .sandbox
+            .terminated_at
+            .is_some()
+    );
+    assert!(wait_pid_gone(handle.pid, Duration::from_secs(5)).await);
+    baseline.assert_returned("native_linux_vm supervisor").await;
 }
 
 /// byzantion/8.2: the backend must PUT the in-guest-MAC-stack tokens on the
@@ -1032,6 +1192,534 @@ async fn create_injects_data_plane_env_iff_wired_and_gated() {
         .destroy(fx.mint_pass().await, plain.id, "done".into())
         .await
         .unwrap();
+}
+
+// gortyn/3.3 P3-30b — the SSH-agent mux (`v.sock_52007`) + its env.
+
+/// A native-VM spec carrying the agent directive (resolved iff `cap` is
+/// `Some`), beside the plain spec's tmpfs.
+fn agent_spec(cap: Option<proxenos_types::CapabilityId>) -> SandboxSpec {
+    let mut spec = native_vm_spec();
+    spec.mounts.push(Mount::AgentSocket { capability_id: cap });
+    spec
+}
+
+fn capture_of(fx: &Fixture, id: SandboxId) -> String {
+    std::fs::read_to_string(
+        fx.state_dir
+            .join("fc")
+            .join(id.to_string())
+            .join("fc-fake-vmm-capture.log"),
+    )
+    .expect("the fake VMM captured the API requests")
+}
+
+/// The mux-set test's agent twin (the `create_spawns_configures_and_destroy_reaps`
+/// shape): a resolved directive on an available sink binds `v.sock_52007`
+/// BEFORE `InstanceStart` (the fake VMM records the socket's presence while
+/// handling that request, before replying), opens the sink's scope with THIS
+/// sandbox + session + capability, and puts `PROXENOS_AGENT_LISTEN` + `SSH_AUTH_SOCK` (the
+/// guest socket, each exactly once) plus the landlock RW `/run/proxenos`
+/// on the kernel cmdline; the plain spec gets none of the three — no
+/// `_52007` at all (absent, not a drop loop), no scope, no agent env.
+/// Destroy removes the dir with the socket in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_binds_the_agent_mux_iff_the_directive() {
+    let fx = build_agent_fixture(true).await;
+    let sink = Arc::clone(fx.agent.as_ref().expect("the agent fixture wires a sink"));
+    let cap = proxenos_types::CapabilityId(Uuid::new_v4());
+    let observed_at_start = |id: SandboxId| -> serde_json::Value {
+        let path = fx
+            .state_dir
+            .join("fc")
+            .join(id.to_string())
+            .join("fc-fake-vmm-start.json");
+        serde_json::from_slice(&std::fs::read(path).expect("the fake VMM observed InstanceStart"))
+            .expect("the start observation is JSON")
+    };
+
+    let brokered = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            agent_spec(Some(cap)),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("a resolved directive on an available sink is admitted");
+    let dir = fx.state_dir.join("fc").join(brokered.id.to_string());
+    for port in [52000u32, 52001, 52002, 52007] {
+        assert!(
+            dir.join(format!("v.sock_{port}")).exists(),
+            "mux {port} must remain bound after create"
+        );
+    }
+    let brokered_at_start = observed_at_start(brokered.id);
+    let opened = sink.opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 1, "one scope per brokered sandbox");
+    assert_eq!(opened[0].sandbox, brokered.id);
+    assert_eq!(opened[0].session, fx.session);
+    assert_eq!(opened[0].capability, cap);
+    let capture = capture_of(&fx, brokered.id);
+    for needle in [
+        "PROXENOS_AGENT_LISTEN=/run/proxenos/agent.sock",
+        "SSH_AUTH_SOCK=/run/proxenos/agent.sock",
+    ] {
+        assert_eq!(
+            capture.matches(needle).count(),
+            1,
+            "the cmdline must carry {needle} exactly once; captured:\n{capture}"
+        );
+    }
+    assert!(
+        capture.contains("PROXENOS_LANDLOCK_RW_PATHS=/tmp:/run/proxenos"),
+        "the run dir joins the landlock RW set after the spec's tmpfs; captured:\n{capture}"
+    );
+
+    let plain = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .unwrap();
+    let plain_dir = fx.state_dir.join("fc").join(plain.id.to_string());
+    for port in [52000u32, 52001, 52002] {
+        assert!(plain_dir.join(format!("v.sock_{port}")).exists());
+    }
+    assert!(
+        !plain_dir.join("v.sock_52007").exists(),
+        "no directive ⇒ no agent mux at all"
+    );
+    let plain_at_start = observed_at_start(plain.id);
+    assert_eq!(
+        sink.opened.lock().unwrap().len(),
+        1,
+        "the plain sandbox opened no scope"
+    );
+    let capture = capture_of(&fx, plain.id);
+    for needle in ["PROXENOS_AGENT_LISTEN", "SSH_AUTH_SOCK"] {
+        assert!(
+            !capture.contains(needle),
+            "an unrequested channel injects no {needle}; captured:\n{capture}"
+        );
+    }
+    assert!(capture.contains("PROXENOS_LANDLOCK_RW_PATHS=/tmp:/run/proxenos"));
+
+    for id in [brokered.id, plain.id] {
+        fx.backend
+            .destroy(fx.mint_pass().await, id, "done".into())
+            .await
+            .unwrap();
+    }
+    assert!(
+        !dir.exists(),
+        "destroy removes the dir and the agent mux with it"
+    );
+    // Assert after cleanup so a bind moved after InstanceStart fails on the
+    // captured fact without leaving fake VMM processes from the splice run.
+    assert_eq!(
+        brokered_at_start["agent_mux_bound"].as_bool(),
+        Some(true),
+        "the requested agent mux must exist when the VMM receives InstanceStart"
+    );
+    assert_eq!(
+        plain_at_start["agent_mux_bound"].as_bool(),
+        Some(false),
+        "an unrequested agent mux must be absent at InstanceStart too"
+    );
+}
+
+/// The P3-30e refusal rows on this tier (the AVF `avf_agent_gate_table`
+/// twin): a requested channel is refused `unavailable`, typed, BEFORE the
+/// sandbox id is allocated — no VMM spawned, no `fc/<id>` dir, no row —
+/// when the sink is absent, when its upstream is unset, or when the
+/// presence capability was not resolved (the sink is checked first). The
+/// admission row is `create_binds_the_agent_mux_iff_the_directive`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_capability() {
+    let cap = proxenos_types::CapabilityId(Uuid::new_v4());
+    let rows: Vec<(&str, Fixture, Option<proxenos_types::CapabilityId>, &str)> = vec![
+        (
+            "no sink",
+            build_fixture().await,
+            Some(cap),
+            "set ssh_agent_socket",
+        ),
+        (
+            "sink without upstream",
+            build_agent_fixture(false).await,
+            Some(cap),
+            "set ssh_agent_socket",
+        ),
+        (
+            "sink without upstream, unresolved: the sink answers first",
+            build_agent_fixture(false).await,
+            None,
+            "set ssh_agent_socket",
+        ),
+        (
+            "available sink, unresolved capability",
+            build_agent_fixture(true).await,
+            None,
+            "presence capability was not resolved",
+        ),
+    ];
+    for (label, fx, cap, needle) in rows {
+        let err = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                agent_spec(cap),
+                fx.user,
+                None,
+                fx.session,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, proxenos_sandbox::SandboxError::ResourceUnavailable(m) if m.contains(needle)),
+            "{label}: expected a typed unavailable naming {needle:?}, got {err:?}"
+        );
+        let fc_dir = fx.state_dir.join("fc");
+        assert!(
+            !fc_dir.exists() || std::fs::read_dir(&fc_dir).unwrap().next().is_none(),
+            "{label}: the refusal precedes the sandbox dir (no VMM was spawned)"
+        );
+        assert!(
+            fx.store
+                .list_active_native_linux_vm()
+                .await
+                .unwrap()
+                .is_empty(),
+            "{label}: no row"
+        );
+        if let Some(sink) = &fx.agent {
+            assert!(
+                sink.opened.lock().unwrap().is_empty(),
+                "{label}: no scope opened"
+            );
+        }
+    }
+}
+
+// gortyn/3.3 P3-30c — the guest run dir + the client files' delivery.
+
+/// The synthesized run-dir mount must never hide an accepted recipe mount or
+/// lose its mountpoint underneath a recipe tmpfs. Refusals precede the VMM and
+/// its row, including on a host whose separate Bind gate would reject Landlock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_refuses_mounts_overlapping_the_guest_run_dir() {
+    let fx = build_fixture_with_landlock(LandlockSupport::Unavailable).await;
+    for guest in [
+        "/run",
+        "/run/proxenos",
+        "/var/run/..",
+        "/var/run/proxenos/work",
+    ] {
+        for mount in [
+            Mount::Bind {
+                host: fx.state_dir.clone(),
+                guest: guest.into(),
+                readonly: false,
+            },
+            Mount::Bind {
+                host: fx.state_dir.clone(),
+                guest: guest.into(),
+                readonly: true,
+            },
+            Mount::Tmpfs {
+                guest: guest.into(),
+                size_bytes: 1 << 20,
+            },
+        ] {
+            let mut spec = native_vm_spec();
+            spec.mounts = vec![mount];
+            let result = fx
+                .backend
+                .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+                .await;
+            // A removed create gate must fail this assertion without leaving
+            // the fake VMM alive after the discrimination run.
+            if let Ok(sandbox) = &result {
+                fx.backend
+                    .destroy(
+                        fx.mint_pass().await,
+                        sandbox.id,
+                        "unexpected admission".into(),
+                    )
+                    .await
+                    .unwrap();
+            }
+            assert!(
+                matches!(result, Err(proxenos_sandbox::SandboxError::FeatureUnsupported(ref message))
+                    if message.contains("reserved guest run directory /run/proxenos")),
+                "{guest}: expected the reserved run-dir refusal"
+            );
+        }
+    }
+    assert!(
+        fx.store
+            .list_active_native_linux_vm()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !fx.state_dir.join("fc").exists(),
+        "refusal precedes VMM setup"
+    );
+
+    let mut neighboring = native_vm_spec();
+    neighboring.mounts = vec![Mount::Tmpfs {
+        guest: "/run/proxenos-data".into(),
+        size_bytes: 1 << 20,
+    }];
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            neighboring,
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("a neighboring path must remain admitted");
+    let capture = capture_of(&fx, sandbox.id);
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "done".into())
+        .await
+        .unwrap();
+    assert!(capture.contains("proxenos.tmpfs.0=/run/proxenos-data:"));
+    assert!(capture.contains("proxenos.tmpfs.1=/run/proxenos:"));
+}
+
+/// A `DnsAllowList` policy for `github.com` over ssh, which the fixture's
+/// operator known_hosts vouches for.
+fn github_policy() -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse("github.com").unwrap(),
+                vec![],
+                vec![Protocol::Ssh],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+/// The create-internal nonce, read back from the fake VMM's capture of
+/// the `/boot-source` PUT (`proxenos.nonce=<64 hex>` on the cmdline) —
+/// what the real guest reads from `/proc/cmdline`.
+fn nonce_from_capture(capture: &str) -> [u8; 32] {
+    let hex = capture
+        .split("proxenos.nonce=")
+        .nth(1)
+        .expect("the boot_args carry the nonce");
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
+    }
+    out
+}
+
+/// A fake guest completing the handshake over the real `v.sock_52000`
+/// mux with the create-internal nonce: returns the connection after the
+/// `SandboxControlReady`, positioned on whatever the daemon enqueued next.
+async fn handshake_as_guest(fx: &Fixture, id: SandboxId) -> Connection {
+    let capture = capture_of(fx, id);
+    let nonce = nonce_from_capture(&capture);
+    let mut conn = Connection::connect(&mux_path(fx, id, 52000)).await.unwrap();
+    conn.send(&ipc::ClientFrame {
+        request_id: 11,
+        body: Some(ipc::client_frame::Body::SandboxControlHello(
+            ipc::SandboxControlHello {
+                sandbox_id_bytes: id.0.as_bytes().to_vec(),
+                nonce: nonce.to_vec(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let ready: ipc::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert_eq!(ready.request_id, 11);
+    assert!(
+        matches!(
+            ready.body,
+            Some(ipc::server_frame::Body::SandboxControlReady(_))
+        ),
+        "the right nonce is accepted; got {:?}",
+        ready.body
+    );
+    conn
+}
+
+/// The delivery, end to end over the real control mux with a fake guest
+/// (the fake VMM never dials, so the test plays the guest): every VM
+/// sandbox's cmdline carries the `/run/proxenos` tmpfs token at the
+/// shared size, indexed after the spec's own tmpfs; a `DnsAllowList`
+/// sandbox with the agent directive reads, right after
+/// `SandboxControlReady`, ONE `SshClientFiles` frame whose stanza names
+/// the ProxyCommand and the guest agent socket and whose known_hosts is
+/// the operator's store filtered to the declared destination; a plain
+/// sandbox reads no such frame — the first thing after Ready is the
+/// exec a caller lands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_delivers_the_client_files_after_ready_iff_dns_allow_list() {
+    let fx = build_agent_fixture(true).await;
+    let policy = github_policy();
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    let mut spec = dns_spec(policy);
+    spec.mounts.push(Mount::AgentSocket {
+        capability_id: Some(proxenos_types::CapabilityId(Uuid::new_v4())),
+    });
+    let brokered = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            Some(np_cap),
+        )
+        .await
+        .unwrap();
+    let capture = capture_of(&fx, brokered.id);
+    let run_dir_token = format!(
+        "proxenos.tmpfs.1=/run/proxenos:{}",
+        proxenos_ipc::MAX_FRAME_BYTES + 2 * 4096
+    );
+    assert_eq!(
+        capture.matches(&run_dir_token).count(),
+        1,
+        "the run dir tmpfs follows the spec's own tmpfs (index 0) exactly once; captured:\n{capture}"
+    );
+
+    let mut guest = handshake_as_guest(&fx, brokered.id).await;
+    // A bounded read: with no frame queued this would otherwise block for
+    // the test's whole slow-timeout instead of failing at once.
+    let frame: proxenos_proto::sandbox_control::SandboxControlFrame =
+        tokio::time::timeout(Duration::from_secs(5), guest.recv())
+            .await
+            .expect("the client files frame follows Ready promptly")
+            .unwrap()
+            .unwrap();
+    let files = match frame.body {
+        Some(proxenos_proto::sandbox_control::sandbox_control_frame::Body::SshClientFiles(f)) => f,
+        other => panic!("expected SshClientFiles right after Ready, got {other:?}"),
+    };
+    let stanza = String::from_utf8(files.ssh_config).unwrap();
+    assert!(stanza.contains("\nHost *\n"), "{stanza}");
+    assert!(
+        stanza.contains(
+            "    ProxyCommand /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p\n"
+        ),
+        "{stanza}"
+    );
+    assert!(stanza.contains("    GlobalKnownHostsFile /run/proxenos/known_hosts\n"));
+    assert!(
+        stanza.ends_with("    IdentityAgent /run/proxenos/agent.sock\n"),
+        "{stanza}"
+    );
+    let trust = String::from_utf8(files.known_hosts).unwrap();
+    assert!(
+        trust.contains(&format!("\ngithub.com {GITHUB_KEY}\n")),
+        "{trust}"
+    );
+    assert!(
+        !trust.contains("gitlab.com"),
+        "only the declared destination crosses: {trust}"
+    );
+    assert!(fx.backend.has_live_control_channel(brokered.id).await);
+
+    // The plain sandbox: the run dir token (the socket needs it even with
+    // nothing off-box), and NO files frame — an exec is next on the wire.
+    let plain = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(capture_of(&fx, plain.id).contains(&run_dir_token));
+    let mut guest = handshake_as_guest(&fx, plain.id).await;
+    let backend = Arc::clone(&fx.backend);
+    let pass = fx.mint_pass().await;
+    let plain_id = plain.id;
+    let execing = tokio::spawn(async move {
+        backend
+            .exec_in(
+                pass,
+                plain_id,
+                ExecCommand {
+                    argv: vec!["/bin/true".into()],
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: false,
+                    capture_stderr: false,
+                    wall_time: Duration::from_secs(5),
+                },
+            )
+            .await
+    });
+    let frame: proxenos_proto::sandbox_control::SandboxControlFrame =
+        guest.recv().await.unwrap().unwrap();
+    let exec_id = match frame.body {
+        Some(proxenos_proto::sandbox_control::sandbox_control_frame::Body::ExecRequest(req)) => {
+            req.exec_id
+        }
+        other => panic!("a plain sandbox gets no client files: expected the exec, got {other:?}"),
+    };
+    guest
+        .send(&proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(
+                proxenos_proto::sandbox_control::sandbox_control_frame::Body::ExitFrame(
+                    proxenos_proto::sandbox_control::ExitFrame {
+                        exec_id,
+                        exit_code: 0,
+                        signal: 0,
+                    },
+                ),
+            ),
+        })
+        .await
+        .unwrap();
+    let report = tokio::time::timeout(Duration::from_secs(5), execing)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.exit_code, Some(0));
+
+    for id in [brokered.id, plain.id] {
+        fx.backend
+            .destroy(fx.mint_pass().await, id, "done".into())
+            .await
+            .unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

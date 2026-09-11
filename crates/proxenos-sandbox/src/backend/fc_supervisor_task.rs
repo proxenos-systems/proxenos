@@ -33,7 +33,7 @@
 
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
-use crate::backend::control_host::PendingCredentials;
+use crate::backend::control_host::{PendingClientFiles, PendingCredentials};
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
@@ -74,6 +74,9 @@ pub(super) struct Context {
     /// (R20) — before this, only `destroy()` cleared them, on any of
     /// the four backends.
     pub pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    /// The VM tier's queued SSH client files (gortyn/3.3), cleared with the
+    /// credentials so an unobserved exit before the handshake leaves none.
+    pub pending_client_files: Arc<RwLock<HashMap<SandboxId, PendingClientFiles>>>,
     /// Egress proxy, when wired. The sandbox's policy registration is
     /// removed here so an unobserved exit does not leak it — the three
     /// `unregister_sandbox_policy` call sites used to be in `destroy()`
@@ -244,6 +247,10 @@ async fn run(mut ctx: Context) {
         .remove(&ctx.sandbox_id);
     let _ = std::fs::remove_dir_all(&ctx.sandbox_dir);
     ctx.pending_credentials
+        .write()
+        .await
+        .remove(&ctx.sandbox_id);
+    ctx.pending_client_files
         .write()
         .await
         .remove(&ctx.sandbox_id);

@@ -14,18 +14,11 @@
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
 #[cfg(feature = "mesh")]
 mod a2a;
-// gortyn/3.2: the sandbox SSH-agent door. Compiled on every Unix host so
-// its socket tests run on macOS, but constructed only beside its one
-// consumer, the Linux container backend, until gortyn/3.3 wires the VM
-// transports.
+// gortyn/3.2: the sandbox SSH-agent door. Compiled and constructed on every
+// Unix host (gortyn/3.3): the container backend has consumed it since 3.2,
+// the AVF and Firecracker backends take it from their deps at 3.3. Windows
+// has no agent transport (the HCS tier refuses the directive typed).
 #[cfg(unix)]
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(
-        dead_code,
-        reason = "no agent transport on the VM backends until gortyn/3.3"
-    )
-)]
 mod agent;
 mod cli;
 mod config;
@@ -637,6 +630,24 @@ async fn main() -> anyhow::Result<()> {
         });
 
     let ssh_pins = Arc::new(proxenos_kernel::ssh::SshPinStore::new(&state_dir));
+
+    // gortyn/3.2 + 3.3: the sandbox SSH-agent door, ONE broker handed to
+    // every Unix sandbox backend (the container backend, Firecracker, AVF)
+    // — the inference-sink injection pattern. Each backend's per-sandbox
+    // listener attributes a connection by itself and pushes it here; the
+    // broker re-checks the presence capability per request. `upstream`
+    // unset ⇒ `available()` is false ⇒ a requested channel refuses
+    // `unavailable` at create on every tier.
+    #[cfg(unix)]
+    let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
+        Arc::new(agent::AgentBroker {
+            upstream: launch.ssh_agent_socket.clone(),
+            plane: grant_plane.clone(),
+            audit: audit.clone(),
+            capabilities: capabilities.clone(),
+            shutdown: shutdown.clone(),
+            pins: ssh_pins.clone(),
+        });
     // Compute the daemon's listen path here (before constructing
     // the native-Linux backend) so the backend can record it for
     // the bind-mount into every sandbox at
@@ -664,18 +675,6 @@ async fn main() -> anyhow::Result<()> {
 
         let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
         let attribution = Arc::new(Attribution::new());
-
-        // gortyn/3.2: the sandbox SSH-agent door, constructed beside its only
-        // consumer; the VM backends refuse the directive until 3.3.
-        let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
-            Arc::new(agent::AgentBroker {
-                upstream: launch.ssh_agent_socket.clone(),
-                plane: grant_plane.clone(),
-                audit: audit.clone(),
-                capabilities: capabilities.clone(),
-                shutdown: shutdown.clone(),
-                pins: ssh_pins.clone(),
-            });
 
         // Egress proxy (v1.0/3.4). Construct over the shared
         // capability engine + audit log and the SAME Attribution the
@@ -709,7 +708,7 @@ async fn main() -> anyhow::Result<()> {
             egress: Some(egress.clone()),
             egress_socket_path: Some(egress_socket_path),
             inference: Some(inference_sink.clone()),
-            agent: Some(agent_sink),
+            agent: Some(agent_sink.clone()),
             operator_known_hosts: operator_known_hosts_sources(),
         }));
         let report = backend
@@ -788,6 +787,11 @@ async fn main() -> anyhow::Result<()> {
                         // endpoint dispatch; the per-VM muxes feed them).
                         egress: Some(egress),
                         inference: Some(inference_sink.clone()),
+                        // gortyn/3.3: the same door the container backend
+                        // gets, fed by the `_52007` mux; the same trust
+                        // stores, delivered over the control channel.
+                        agent: Some(agent_sink.clone()),
+                        operator_known_hosts: operator_known_hosts_sources(),
                     }));
                     let fc_report = fc
                         .reconcile_at_startup()
@@ -883,6 +887,11 @@ async fn main() -> anyhow::Result<()> {
                 guest_rootdisk: paths.rootdisk,
                 egress: Some(egress),
                 inference: Some(inference_sink.clone()),
+                // gortyn/3.3: the same door the Linux backends get, fed by
+                // the fourth per-VM vsock listener; the same trust stores,
+                // delivered over the control channel.
+                agent: Some(agent_sink.clone()),
+                operator_known_hosts: operator_known_hosts_sources(),
             }));
             let report = backend
                 .reconcile_at_startup()
@@ -1804,7 +1813,8 @@ impl proxenos_sandbox::inference::InferenceConnectionSink for EndpointInferenceS
         &self,
         sandbox_id: proxenos_types::SandboxId,
     ) -> proxenos_sandbox::inference::InferenceChannelHandle {
-        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let (tx, rx) =
+            tokio::sync::mpsc::channel(proxenos_sandbox::inference::INFERENCE_QUEUE_DEPTH);
         let token = self.shutdown.child_token();
         let listener = proxenos_endpoint::ChannelListener::new(rx, token.clone());
         let state = self.state.clone();
@@ -1936,12 +1946,13 @@ async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The operator's SSH trust stores the Linux backend derives a sandbox's
-/// `known_hosts` from (gortyn/3.2, ADR 0037 D3): OpenSSH's own defaults —
-/// the daemon user's `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`.
-/// No config key until one is asked for; `HOME` is the same resolution
-/// the kernel's `.ssh`-bind warn uses.
-#[cfg(target_os = "linux")]
+/// The operator's SSH trust stores every Unix backend derives a sandbox's
+/// `known_hosts` from (gortyn/3.2, ADR 0037 D3; the VM tiers at
+/// gortyn/3.3): OpenSSH's own defaults — the daemon user's
+/// `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`. No config key
+/// until one is asked for; `HOME` is the same resolution the kernel's
+/// `.ssh`-bind warn uses.
+#[cfg(unix)]
 fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
     let mut sources = Vec::new();
     if let Some(home) = std::env::var_os("HOME") {
