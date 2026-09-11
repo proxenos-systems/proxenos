@@ -869,7 +869,8 @@ unpolled-create drop. `84baf7c7` — two omissions the first follow-up had
 listed and the maintainer's lane fix did not surface: G1's `skip:` lines
 and the oMLX arm's documented-limitation exit; the matcher covers both,
 pinned by `scripts/avf-gate-table.sh` (the real lane over a faked nextest,
-eight rows, registered in `panoptest.toml`; the old matcher fails two rows).
+eight rows, registered in `panoptest.toml`; the old matcher fails three
+rows — the two direct diagnostics and the mixed case carrying them).
 `aff49394` — the validator accepted duplicate attempt ids (inflated counts),
 denial and attempt ids both absent (joined as `undefined`) and arrays where
 strings were read; identities must be non-empty strings, attempt ids
@@ -889,8 +890,30 @@ MET on all eleven; evidence gate `20260910-082024Z-81830-000000`). Limits the re
 and the maintainer keeps: the descriptor headroom on macOS is undemonstrated
 (the depths are a policy, not a budget); the vendored serial port's
 opposite, guest-facing endpoints are outside the console fix's scope; the
-mirror's `closed` flag is unasserted metadata and the Firecracker transcript
-records real shutdown-close errors, so G1 does not prove complete
+earlier `c8a6f62` Firecracker collection recorded real shutdown-close
+errors (the `5c28540` re-collection does not), and the mirror's `closed`
+flag stays unasserted metadata, so G1 does not prove complete
 network-close auditing; `403\b` is a token boundary, not HTTP grammar; a
 synchronous log sink can still stall its own callback, now without the
 registry lock.
+
+**The third follow-up (the same day; short).** Three questions over the
+maintainer's corrections, this paragraph's predecessor and the reviewer's
+three commits. BLOCK, for one factual attribution: the shutdown-close
+errors above were the `c8a6f62` Firecracker collection's (its transcript's
+two `ERROR` lines — `network.connection_closed` lost, the finish row left
+in flight, both on a closed pool), not the `5c28540` transcript's, whose
+two allowed mirror rows read `closed: true` — corrected above, with the
+matcher's red count (three rows, not two; the reviewer's recorded run of
+the table under the original matcher). The reviewer landed one comment
+correction itself (`9927b46e`): `CONTROL_LISTENER_BACKLOG`'s doc promised
+that a second control connect admitted after the first was drained fails
+at the nonce — not so: accept A and leave it silent, accept B carrying the
+valid unused nonce, and B's handshaker can consume it first; the code
+already permits that order (each handshaker is spawned, reads its own
+Hello, and `ControlHost` removes the pending nonce), so the doc now says
+accept order does not decide which Hello consumes it. Comment-only, no
+runtime change and no red claimed; gates fast, win, avf and full on thor,
+fleet fast on odin. Nothing further in the three commits; the limits above
+stand. M3.3 was NOT re-collected: the only source change since `5c28540`
+is that doc comment, so the record's pin still names the shipped code.
