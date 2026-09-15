@@ -20,7 +20,48 @@
 > Per-item close texts P3-1 … P3-25 and P3-29 … P3-33: the dated "Close texts
 > (gortyn/3.4)" list under §Milestones and gates, which also carries the
 > per-gate G1–G4 rulings; the 3.4 items (P3-26 … P3-28, P3-34):
-> `results/M3.4-real-fleet.md` §Close texts. Owner: DD.
+> `results/M3.4-real-fleet.md` §Close texts.
+> Deferred, named (honest-close). **`Requester::Peer` leaves inert** — the
+> `ssh-signing` binding's requester dimension is built and tested, but the
+> door passes `Requester::SelfSeat` on every production path and nothing
+> constructs a peer requester; phase 4 supplies it from the
+> mutually-authenticated mesh connection. **The presence grant cannot be
+> attenuated to a subset of sandboxes** — tag 28 is a `UnitGrant` whose
+> `Attenuable` matches itself, so a holder's recipe-launched sandbox gets the
+> door or does not. **The prompt verdict is a refusal, not a prompt**: a
+> record with `human_in_loop` denies `prompt_unavailable`, because no factor
+> channel exists to ask on (that channel is the live-factor-channel phase's).
+> **Windows/HCS has no tier** (decision 8) — the directive refuses typed at
+> the registry door and in the codec, proved on the Windows lane, and stays
+> that way. **Counted `ssh-signing` budgets are unexercised live**: the
+> machinery denies `budget_exhausted`, but the seq-4 signing record carries no
+> budget, so nothing has ever spent one on the fleet (carried from phase 1
+> with the tag-99 spent-count read). **Coordinator carriage of grant sets**
+> remains `future/0102` — the courier is still out-of-band. **Firecracker's G1
+> line is the M3.3 rig record, not a fleet line**: no Firecracker dogfood leg
+> ran, and the fleet ratification covers the container tier (odin-dev) and the
+> AVF tier (mac-dev) only. **The field-27 derived seat NAME is decided
+> AGAINST**, not deferred (plan D2); reopening trigger: a phone-signed naming
+> artifact, and even then render-at-read is preferred. **P3-25's fulla leg is
+> HELD** — fulla's `remote_login_was=on` rollback has not run (fulla had no
+> Screen Sharing at P0), and the loopback runbook's §7 emergency-revert note
+> applies until it does. Tracked, each with its own doc: `future/0111` (the
+> `counted` audit flag can follow a newer set), `0112` (noncanonical admitted
+> host names), `0113` (a wildcard-heavy `known_hosts` exhausts the matching
+> budget), `0114` (an audit row lost to a cancelled caller after a durable
+> spend), and `0116` (the aging warning names only the set's age, so it fires
+> on every boot of a fleet whose certs are shorter than half the ceiling).
+> Process and infrastructure: the **hlin-1 CI runner** still cannot write an
+> sshd host key from its service domain, so the G1 rig self-skips in CI and is
+> real only on odin's `remote-gate` (the fix is homelab-iac's); the
+> **`arcbox-vz` backlog fix lives in our vendored patch** and has not been
+> offered upstream; and the **P3-10 startup line arrived at 3.4, not 3.2**.
+> Two collection-shaped findings stand by decision: **mac-dev's
+> `proxenos/default` cannot serve `claude -p`** (HTTP 400, "failed to parse
+> grammar"), so the dogfood leg pinned `gpt-oss-120b-MXFP4-Q8`; and
+> **Bitwarden's per-operation approval blocks an unattended collection** —
+> custody by design, but it shapes any future automated fleet run, which needs
+> the operator present. Owner: DD.
 > Increment 2 (mesh agent forwarding, ALPN `proxenos/agent/1`, gates G5–G6)
 > and the joint demo phase 2 assigned to "the agent phase" moved to
 > [gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (PLANNED); gate numbers
