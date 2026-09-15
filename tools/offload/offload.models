@@ -42,6 +42,10 @@ profile local/digest     chat_template_kwargs.enable_thinking=false
 # GPU first: the named ids are the calibrated picks (gpt-oss-120b runs solo on odin's
 # card, so it and the Qwen pair are never up together — their order is moot); *-vllm
 # catches any other vLLM unit the fleet serves; the Mac's oMLX alias is the floor.
+# frigg's llama.cpp gpt-oss-20b (Arc B50) is absent on purpose: measured 2026-09-15 it
+# lost to the floor on critic score for every task and on speed for large inputs, and it
+# runs 2–8× slower than the Mac's own gpt-oss-20b. To keep load off a laptop anyway, put
+# it in the per-machine layer, e.g. `task draft-commit … gpt-oss-20b local/draft`.
 
 task draft-commit    gpt-oss-120b-vllm  qwen3.8-27b-vllm  *-vllm  local/draft
 task draft-pr        gpt-oss-120b-vllm  qwen3.8-27b-vllm  *-vllm  local/draft
