@@ -51,8 +51,12 @@
 
 #[cfg(target_os = "linux")]
 use super::baselines::{knob, stats};
+#[cfg(target_os = "linux")]
+use super::rig::G3_SIGNING_GRANT_ID;
 use super::rig::{
-    LiveSshd, PATIENCE, emit_evidence, free_port, keygen, spawn_live_sshd, sshd_path, which,
+    LiveSshd, PATIENCE, SNAPSHOT_POLL_SECS, TARGET, emit_evidence, free_port, keygen,
+    signing_grant_set_bytes, snapshot_bytes_for, spawn_live_sshd, sshd_path, wait_grant_seq,
+    wait_installed, which, write_config,
 };
 #[cfg(target_os = "linux")]
 use crate::common::kernel_skip_reason;
@@ -418,8 +422,35 @@ impl Exec {
 /// `proxd` with the operator-side fixtures in ITS env, and the launched
 /// sandbox with its plumbing written (container) or delivered (VM) by the
 /// backend.
+/// The daemon's grant-plane posture a G1 run boots (gortyn/3.4). `Off` is
+/// the M3.2/M3.3 shape: no `config.toml`, so no `[mesh]` table and no
+/// verdict. `On` arms the daemon as a one-seat dev-software mesh member
+/// (`[mesh]` + `[grants] enforce = "on"`) with a seq-1 set covering the
+/// rig key for `sshsig`/`git` only — the armed G3 leg, where every served
+/// signature is a verdict the plane computed and honoured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) enum Posture {
+    Off,
+    On,
+}
+
+impl Posture {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On => "on",
+        }
+    }
+}
+
 pub(super) struct G1Rig {
     pub(super) tier: Tier,
+    /// The posture the daemon booted at (`Posture::label` is the audit
+    /// row's `posture` field); read by the Linux-only G3 leg.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(super) posture: Posture,
     pub(super) daemon: LiveDaemon,
     pub(super) launch: proto::LaunchRecipeResponse,
     pub(super) sshd: LiveSshd,
@@ -456,6 +487,7 @@ impl G1Rig {
         recipe_name: &str,
         tier: Tier,
         test_name: &str,
+        posture: Posture,
     ) -> Result<Option<Self>> {
         let dir = TempDir::new().context("rig tempdir")?;
         let user = std::env::var("USER").context("USER is unset")?;
@@ -572,21 +604,69 @@ impl G1Rig {
             ),
         )?;
 
-        // The daemon, at enforcement posture `off` (no [mesh] table), with
-        // the two operator-side facts in its env: HOME for the known_hosts
-        // derivation, SSH_AUTH_SOCK for the broker's upstream.
+        // The daemon, with the two operator-side facts in its env: HOME for
+        // the known_hosts derivation, SSH_AUTH_SOCK for the broker's
+        // upstream. At `Off` there is no config.toml (no [mesh] table, so no
+        // verdict); at `On` the state dir is prepared the way the two-proxd
+        // rig prepares a seat (transport key → one-member snapshot → [mesh])
+        // plus `[grants] enforce = "on"`, and the seq-1 signing set lands
+        // AFTER the first session latches the plane's subject user.
         ensure!(
             upstream_socket.exists(),
             "the relay socket must exist before proxd starts, or the create's \
              `unavailable` would masquerade as a base-image self-skip"
         );
-        let mut daemon = LiveDaemon::spawn_with_env(&[
-            ("HOME", &home.to_string_lossy()),
-            ("SSH_AUTH_SOCK", &upstream_socket.to_string_lossy()),
-        ])
-        .await?;
+        let env = [
+            ("HOME", home.to_string_lossy().into_owned()),
+            (
+                "SSH_AUTH_SOCK",
+                upstream_socket.to_string_lossy().into_owned(),
+            ),
+        ];
+        let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let (mut daemon, root) = match posture {
+            Posture::Off => (LiveDaemon::spawn_with_env(&env_refs).await?, None),
+            Posture::On => {
+                let state_dir = TempDir::new().context("armed state dir")?;
+                let mesh_dir = state_dir.path().join("mesh");
+                std::fs::create_dir_all(&mesh_dir)?;
+                let endpoint =
+                    proxenos_mesh::load_or_create_transport_key(&mesh_dir.join("transport.key"))?
+                        .endpoint_id();
+                let root = proxenos_mesh_cert::MeshRoot::generate();
+                let root_pub = mesh_dir.join("root-pub.sec1");
+                let snapshot = mesh_dir.join("snapshot.bin");
+                std::fs::write(&root_pub, root.root_public_sec1())?;
+                std::fs::write(&snapshot, snapshot_bytes_for(&root, &[(endpoint, TARGET)]))?;
+                write_config(
+                    state_dir.path(),
+                    &format!(
+                        "[mesh]\nroot_pub_path = {root_pub:?}\nsnapshot_path = {snapshot:?}\n\
+                         snapshot_poll_secs = {SNAPSHOT_POLL_SECS}\n\
+                         verifier_policy = \"allow-dev-software\"\nrelay_urls = []\n\
+                         lan_discovery = false\n\n[grants]\nenforce = \"on\"\n"
+                    ),
+                )?;
+                (
+                    LiveDaemon::spawn_prepared(state_dir, &env_refs).await?,
+                    Some(root),
+                )
+            }
+        };
         let open = open_session(&mut daemon).await?;
         ensure!(open.bindings[0].role_id == "owner");
+        if let Some(root) = root {
+            // The first session latched the subject; the seat must own its
+            // uuid (tag 98) before a set naming it can authorize anything.
+            wait_installed(&mut daemon, TARGET).await?;
+            let grant_set_path = daemon.state_dir.path().join("mesh/grant-set.bin");
+            let delivery_started = std::time::Instant::now();
+            std::fs::write(
+                &grant_set_path,
+                signing_grant_set_bytes(&root, &open.user_id, 1, key_fingerprint.as_str()),
+            )?;
+            wait_grant_seq(&mut daemon, 1, delivery_started).await?;
+        }
         let caps = list_capabilities(&mut daemon, "session").await?;
         let recipe_cap = find_cap(&caps, "recipe_manage")?;
 
@@ -654,6 +734,7 @@ impl G1Rig {
 
         Ok(Some(Self {
             tier,
+            posture,
             daemon,
             launch,
             sshd,
@@ -971,7 +1052,7 @@ impl Held {
 /// broker's and the proxy's audit rows for all of it. `Ok(())` after a
 /// printed skip when the launch's prerequisites are missing.
 pub(super) async fn run_g1(tier: Tier, recipe_name: &str, test_name: &str) -> Result<()> {
-    let Some(mut rig) = G1Rig::boot(recipe_name, tier, test_name).await? else {
+    let Some(mut rig) = G1Rig::boot(recipe_name, tier, test_name, Posture::Off).await? else {
         return Ok(());
     };
     let sandbox_id = rig.launch.sandbox_id.clone();
@@ -1494,37 +1575,39 @@ async fn timed_sign_samples(socket: &Path, key_blob: &[u8], n: usize) -> Result<
     Ok(samples)
 }
 
-/// G3 (P3-18, a PROPOSAL): the broker's added latency per signature —
-/// the same raw client timing the same SSHSIG request N times through the
-/// sandbox's brokered `agent.sock` and N times straight at the rig's
-/// upstream relay. Both legs cross the relay and the real `ssh-agent`, so
-/// the delta is the door alone (presence check, TBS parse, verdict, the
-/// audit row). Nothing is asserted about the numbers: the record carries
-/// them and the `< 5 ms` bracket stays a proposal until the fleet at 3.4.
-/// Posture `off` (no `[mesh]` table here), which is the limit the record
-/// states. Container tier only: the VM tiers' in-guest holder records the
-/// vsock hop as an observation instead.
+/// One G3 series: boot a container-tier rig at `posture`, time N SSHSIG
+/// requests through the sandbox's brokered `agent.sock` and N straight at
+/// the rig's upstream relay, prove every sample reached the real agent
+/// exactly once and every brokered one is a served `sshsig`/`git` row, and
+/// return the series as the M3.2 `g3.json` object (`posture` inside it). At
+/// `On` the series additionally carries the verdict rows: exactly one
+/// `grant.posture_resolved{on}` for the boot, one `grant.allowed` per
+/// brokered signature naming the rig's grant, and every served row at
+/// posture `on` with that `grant_id` and `key_covered == Some(true)`.
 #[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn g3_brokered_sign_latency_vs_direct_upstream() -> Result<()> {
-    let _serial = serial_guard().await;
-    let test_name = "g3_brokered_sign_latency_vs_direct_upstream";
-    if let Some(reason) = g1_skip_reason() {
-        eprintln!("skip: {test_name}: {reason}");
-        return Ok(());
-    }
-    let Some(mut rig) = G1Rig::boot("g3-baseline", Tier::Container, test_name).await? else {
-        return Ok(());
+async fn g3_series(
+    posture: Posture,
+    n: usize,
+    test_name: &str,
+) -> Result<Option<serde_json::Value>> {
+    let recipe_name = format!("g3-baseline-{}", posture.label());
+    let Some(mut rig) = G1Rig::boot(&recipe_name, Tier::Container, test_name, posture).await?
+    else {
+        return Ok(None);
     };
+    ensure!(
+        rig.posture == posture,
+        "the rig booted at the requested posture"
+    );
     let sandbox_id = rig.launch.sandbox_id.clone();
-    let n = knob("PROXENOS_BASELINE_SAMPLES", 30);
     let upstream_before = upstream_sign_requests(&rig.seen);
 
     let brokered = timed_sign_samples(&rig.sandbox_agent_socket(), &rig.key_blob, n).await?;
     let direct = timed_sign_samples(&rig.upstream_socket, &rig.key_blob, n).await?;
     ensure!(
         upstream_sign_requests(&rig.seen) == upstream_before + 2 * n,
-        "every sample of both legs reached the real agent exactly once"
+        "{}: every sample of both legs reached the real agent exactly once",
+        posture.label()
     );
 
     sandbox_destroy(
@@ -1539,50 +1622,147 @@ async fn g3_brokered_sign_latency_vs_direct_upstream() -> Result<()> {
         "audit chain invalid"
     );
     let entries = audit.query(AuditQuery::default()).await?;
-    let served_sshsig = rows_of(&entries, "agent.request", &sandbox_id)
-        .filter_map(|e| audit_proto::AgentRequestPayload::decode(&e.payload[..]).ok())
-        .filter(|r| {
-            r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST)
-                && r.outcome == "served"
-                && r.sign_kind == "sshsig"
-                && r.namespace == "git"
-                && r.key_fingerprint == rig.key_fingerprint.as_str()
-        })
-        .count();
+    let served: Vec<audit_proto::AgentRequestPayload> =
+        rows_of(&entries, "agent.request", &sandbox_id)
+            .filter_map(|e| audit_proto::AgentRequestPayload::decode(&e.payload[..]).ok())
+            .filter(|r| {
+                r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST)
+                    && r.outcome == "served"
+                    && r.sign_kind == "sshsig"
+                    && r.namespace == "git"
+                    && r.key_fingerprint == rig.key_fingerprint.as_str()
+            })
+            .collect();
     ensure!(
-        served_sshsig == n,
-        "the brokered leg's {n} signatures are {served_sshsig} served sshsig/git rows"
+        served.len() == n,
+        "{}: the brokered leg's {n} signatures are {} served sshsig/git rows",
+        posture.label(),
+        served.len()
+    );
+    ensure!(
+        served.iter().all(|r| r.posture == posture.label()),
+        "{}: every served row names the booted posture",
+        posture.label()
     );
 
-    let brokered_stats = stats(&brokered);
-    let direct_stats = stats(&direct);
+    let mut series = serde_json::json!({
+        "n": n,
+        "posture": posture.label(),
+        "sandbox_id": sandbox_id,
+        "recipe_content_hash": rig.recipe_content_hash,
+        "key_fingerprint": rig.key_fingerprint.as_str(),
+        "samples_us": { "brokered": brokered, "direct": direct },
+        "brokered": stats(&brokered),
+        "direct": stats(&direct),
+        "served_sshsig_rows": served.len(),
+    });
     let p95 = |v: &serde_json::Value| v["p95"].as_f64().unwrap_or(f64::NAN);
-    let delta_p95_us = p95(&brokered_stats) - p95(&direct_stats);
+    series["delta_p95_us"] = (p95(&series["brokered"]) - p95(&series["direct"])).into();
+
+    if posture == Posture::On {
+        // The verdict rows: the plane resolved `on` at boot, and every
+        // brokered signature was allowed by the rig's one grant (the
+        // `grant.allowed` row precedes its `agent.request` row — the
+        // signing path awaits the append). `key_covered` is `Some(true)`
+        // because a coverage check ran (at `off` the field is absent).
+        let posture_rows: Vec<_> = entries
+            .iter()
+            .filter(|e| e.event_kind == "grant.posture_resolved")
+            .filter_map(|e| audit_proto::GrantPostureResolvedPayload::decode(&e.payload[..]).ok())
+            .collect();
+        ensure!(
+            posture_rows.len() == 1 && posture_rows[0].posture == "on",
+            "one grant.posture_resolved{{on}} for the boot: {posture_rows:?}"
+        );
+        let allowed: Vec<_> = entries
+            .iter()
+            .filter(|e| e.event_kind == "grant.allowed")
+            .filter_map(|e| audit_proto::GrantAllowedPayload::decode(&e.payload[..]).ok())
+            .collect();
+        ensure!(
+            allowed.len() == n,
+            "{n} brokered signatures are {} grant.allowed rows",
+            allowed.len()
+        );
+        ensure!(
+            allowed.iter().all(|g| g.grant_id == G3_SIGNING_GRANT_ID
+                && g.class == "ssh-signing"
+                && g.enforcement_point == "ssh_signing"
+                && !g.advisory
+                && !g.counted),
+            "every grant.allowed names the rig grant, ssh_signing, advisory false, uncounted: {allowed:?}"
+        );
+        ensure!(
+            served
+                .iter()
+                .all(|r| r.grant_id == G3_SIGNING_GRANT_ID && r.key_covered == Some(true)),
+            "every served row carries the grant id and a positive coverage check"
+        );
+        ensure!(
+            !entries.iter().any(|e| e.event_kind == "grant.denied"),
+            "no grant.denied row in the armed series"
+        );
+        series["grant_id"] = G3_SIGNING_GRANT_ID.into();
+        series["grant_seq"] = 1.into();
+        series["grant_allowed_rows"] = allowed.len().into();
+        series["posture_resolved_rows"] = posture_rows.len().into();
+    }
+    Ok(Some(series))
+}
+
+/// G3 (P3-18, a PROPOSAL): the broker's added latency per signature —
+/// the same raw client timing the same SSHSIG request N times through the
+/// sandbox's brokered `agent.sock` and N times straight at the rig's
+/// upstream relay. Both legs cross the relay and the real `ssh-agent`, so
+/// the delta is the door alone (presence check, TBS parse, verdict, the
+/// audit row). Two series in ONE run on ONE host (gortyn/3.4): posture
+/// `off` (no `[mesh]` table — the M3.2 comparability anchor) and posture
+/// `on` (the daemon armed as a one-seat dev-software mesh member with a
+/// seq-1 signing set covering the rig key), so `on − off` is the verdict's
+/// own cost. Nothing is asserted about the numbers: the record carries
+/// them and the `< 5 ms` bracket is ruled on at the 3.4 close (D5).
+/// Container tier only: the VM tiers' in-guest holder records the vsock
+/// hop as an observation instead.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn g3_brokered_sign_latency_vs_direct_upstream() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "g3_brokered_sign_latency_vs_direct_upstream";
+    if let Some(reason) = g1_skip_reason() {
+        eprintln!("skip: {test_name}: {reason}");
+        return Ok(());
+    }
+    let n = knob("PROXENOS_BASELINE_SAMPLES", 30);
+    let Some(mut off) = g3_series(Posture::Off, n, test_name).await? else {
+        return Ok(());
+    };
+    let Some(on) = g3_series(Posture::On, n, test_name).await? else {
+        return Ok(());
+    };
+    let delta = |v: &serde_json::Value| v["delta_p95_us"].as_f64().unwrap_or(f64::NAN);
+    let verdict_cost_p95_us = delta(&on) - delta(&off);
     eprintln!(
-        "evidence: G3 brokered p95 {:.0} µs / direct p95 {:.0} µs / delta {delta_p95_us:.0} µs (N = {n}, posture off)",
-        p95(&brokered_stats),
-        p95(&direct_stats)
+        "evidence: G3 off: brokered p95 {:.0} µs / direct p95 {:.0} µs / delta {:.0} µs; \
+         on: brokered p95 {:.0} µs / direct p95 {:.0} µs / delta {:.0} µs; \
+         verdict cost (on − off) {verdict_cost_p95_us:.0} µs (N = {n} per leg)",
+        off["brokered"]["p95"].as_f64().unwrap_or(f64::NAN),
+        off["direct"]["p95"].as_f64().unwrap_or(f64::NAN),
+        delta(&off),
+        on["brokered"]["p95"].as_f64().unwrap_or(f64::NAN),
+        on["direct"]["p95"].as_f64().unwrap_or(f64::NAN),
+        delta(&on),
     );
-    emit_evidence(
-        "g3.json",
-        &serde_json::json!({
-            "n": n,
-            "posture": "off",
-            "sandbox_id": sandbox_id,
-            "recipe_content_hash": rig.recipe_content_hash,
-            "key_fingerprint": rig.key_fingerprint.as_str(),
-            "samples_us": { "brokered": brokered, "direct": direct },
-            "brokered": brokered_stats,
-            "direct": direct_stats,
-            "delta_p95_us": delta_p95_us,
-            "served_sshsig_rows": served_sshsig,
-            "notes": [
-                "nearest-rank percentiles; no latency is asserted — the < 5 ms bracket is a PROPOSAL",
-                "both legs dial the rig's recording relay in front of the real ssh-agent, so the relay hop cancels and the delta is the broker alone",
-                "the brokered leg includes the presence-capability check, the TBS parse and verdict, and the hash-chained agent.request audit row",
-                "posture off (no [mesh] table): the on-posture verdict cost is unmeasured until the fleet at 3.4",
-            ],
-        }),
-    );
+    // The file keeps the M3.2 top-level shape for the `off` series (the
+    // closed m32 tooling still reads it) and adds the `on` series beside
+    // it; the m34 validator reads both.
+    off["on"] = on;
+    off["verdict_cost_p95_us"] = verdict_cost_p95_us.into();
+    off["notes"] = serde_json::json!([
+        "nearest-rank percentiles; no latency is asserted — the < 5 ms bracket is a PROPOSAL ruled on at the 3.4 close",
+        "both legs dial the rig's recording relay in front of the real ssh-agent, so the relay hop cancels and the delta is the broker alone",
+        "the brokered leg includes the presence-capability check, the TBS parse and verdict, and the hash-chained agent.request audit row",
+        "the top-level series is posture off (no [mesh] table); `on` is the same rig armed (one-seat dev-software mesh, a seq-1 signing set covering the rig key), same run and host, so verdict_cost_p95_us = on.delta_p95_us − delta_p95_us is the verdict's cost",
+    ]);
+    emit_evidence("g3.json", &off);
     Ok(())
 }

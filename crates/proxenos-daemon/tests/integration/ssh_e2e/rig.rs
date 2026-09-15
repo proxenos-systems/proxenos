@@ -12,11 +12,12 @@ use crate::common::{LiveDaemon, open_session, round_trip};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use prost::Message as _;
 use proxenos_audit::{AuditEntry, AuditLog, AuditQuery};
-use proxenos_grants::binding::SshAdmissionBindingV1;
+use proxenos_grants::binding::{SshAdmissionBindingV1, SshSigningBindingV1};
 use proxenos_grants::{Binding, GrantClass, encode_binding};
 use proxenos_mesh::load_or_create_transport_key;
 use proxenos_mesh_cert::{
-    CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1, GrantRecordPayload, MeshRoot,
+    CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
+    GRANT_SSH_SIGNING_PROFILE_V1, GrantRecordPayload, MeshRoot,
 };
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
@@ -51,7 +52,15 @@ pub(super) fn now_unix() -> u64 {
 /// The two-member snapshot over the LIVE endpoint ids (spike.rs's
 /// fixture, wall-clock windows).
 pub(super) fn snapshot_bytes(root: &MeshRoot, target_ep: [u8; 32], dialer_ep: [u8; 32]) -> Vec<u8> {
-    let certs: Vec<_> = [(target_ep, TARGET), (dialer_ep, DIALER)]
+    snapshot_bytes_for(root, &[(target_ep, TARGET), (dialer_ep, DIALER)])
+}
+
+/// A snapshot at epoch 1 over `members` (`(endpoint id, device uuid)`), each
+/// bound by a fresh dev_software cert — the pair rig's two seats, or the
+/// armed G3 rig's one (gortyn/3.4: a seat names itself by SOLE binding, so
+/// one member is exactly the shape a single armed daemon needs).
+pub(super) fn snapshot_bytes_for(root: &MeshRoot, members: &[([u8; 32], &str)]) -> Vec<u8> {
+    let certs: Vec<_> = members
         .iter()
         .map(|(ep, dev)| {
             root.mint(CertPayload {
@@ -76,6 +85,57 @@ pub(super) fn snapshot_bytes(root: &MeshRoot, target_ep: [u8; 32], dialer_ep: [u
         .expect("sign snapshot")
         .encode_to_vec()
 }
+
+/// A grant set at `seq` holding ONE uncounted `SshSigningV1` record for the
+/// seat `TARGET`: self-requester, the one key `key_fingerprint`, `sshsig`
+/// only under the `git` namespace — exactly what the armed G3 leg's
+/// signatures need and nothing a userauth sign could match (gortyn/3.4).
+pub(super) fn signing_grant_set_bytes(
+    root: &MeshRoot,
+    subject_user: &str,
+    seq: u64,
+    key_fingerprint: &str,
+) -> Vec<u8> {
+    let binding = encode_binding(&Binding::SshSigningV1(SshSigningBindingV1 {
+        allow_self_requester: true,
+        key_fingerprints: vec![key_fingerprint.to_owned()],
+        kinds: vec!["sshsig".into()],
+        sshsig_namespaces: vec!["git".into()],
+        ..Default::default()
+    }))
+    .expect("fixture signing binding");
+    let record = root
+        .mint_grant_record(
+            GRANT_SSH_SIGNING_PROFILE_V1,
+            GrantRecordPayload {
+                format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                grant_id: G3_SIGNING_GRANT_ID.to_owned(),
+                subject_user: subject_user.to_owned(),
+                seat_device_uuid: TARGET.into(),
+                class: GRANT_SSH_SIGNING_PROFILE_V1.class(),
+                binding,
+                not_before_unix: now_unix() - 60,
+                expires_at_unix: now_unix() + 3600,
+                use_count: None,
+                human_in_loop: false,
+            },
+        )
+        .expect("mint signing record");
+    root.sign_grant_set(
+        GRANT_SET_PROFILE_V1,
+        seq,
+        now_unix(),
+        None,
+        None,
+        vec![record],
+    )
+    .expect("sign set")
+    .encode_to_vec()
+}
+
+/// The armed G3 rig's one signing grant — the `grant_id` its served rows
+/// and `grant.allowed` rows must both name.
+pub(super) const G3_SIGNING_GRANT_ID: &str = "g-e2e-g3-signing";
 
 /// A grant set at `seq`: with the ONE uncounted `SshAdmissionV1 {
 /// [DIALER] → "ssh" }` record for the target (subject = the target plane's
