@@ -19,29 +19,7 @@
 use crate::common::*;
 use anyhow::Result;
 use serde_json::Value;
-use std::path::Path;
 use std::process::Output;
-
-/// Run the CLI against the live daemon's state dir (it discovers the socket from
-/// `<state_dir>/socket-path`), returning the raw process output.
-fn run_cli(state_dir: &Path, args: &[&str]) -> Output {
-    let bin = locate_test_client_bin().expect("test-client bin located by the caller");
-    std::process::Command::new(&bin)
-        .arg("--state-dir")
-        .arg(state_dir)
-        .args(args)
-        .output()
-        .expect("spawn proxenos-test-client")
-}
-
-fn cli_ok(out: &Output) -> Value {
-    assert!(
-        out.status.success(),
-        "expected success; stderr={}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_slice(&out.stdout).expect("parse CLI stdout as JSON")
-}
 
 fn cli_err(out: &Output) -> String {
     assert!(

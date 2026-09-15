@@ -676,6 +676,26 @@ pub enum RecipeCommand {
         /// limitation; the app's long-lived session is the real consumer).
         #[arg(long = "async")]
         submit_async: bool,
+        /// Run this shell command in the launched sandbox (repeatable, in
+        /// order; gortyn/3.4). Each value runs as `/bin/sh -c VALUE` through
+        /// the launch-returned exec capability, over THIS process's one IPC
+        /// session — those capabilities are session-bound, so a separate
+        /// `sandbox exec` invocation could never use them. One JSON record
+        /// per step; the sandbox is destroyed at the end unless `--keep`.
+        /// The process exits nonzero if any step exits nonzero. Refused with
+        /// `--async` (a job returns only an id; there is no sandbox here).
+        #[arg(
+            long = "exec",
+            value_name = "SHELL_CMD",
+            conflicts_with = "submit_async"
+        )]
+        exec: Vec<String>,
+        /// Per-step wall-time ceiling in ms (the `sandbox exec` default).
+        #[arg(long, default_value_t = 30_000)]
+        exec_wall_ms: u64,
+        /// Leave the sandbox running after the last `--exec` step.
+        #[arg(long, requires = "exec")]
+        keep: bool,
     },
 }
 
@@ -1194,6 +1214,80 @@ mod tests {
             Command::Recipe(RecipeCommand::Register { ssh, .. }) => assert!(ssh.is_empty()),
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_recipe_launch_with_repeatable_exec_keep_and_wall_ms() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "launch",
+            "r1",
+            "--workspace",
+            "/w",
+            "--exec",
+            "echo one",
+            "--exec",
+            "printf two; exit 3",
+            "--exec-wall-ms",
+            "600000",
+            "--keep",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Recipe(RecipeCommand::Launch {
+                recipe_id,
+                exec,
+                exec_wall_ms,
+                keep,
+                submit_async,
+                ..
+            }) => {
+                assert_eq!(recipe_id, "r1");
+                assert_eq!(exec, ["echo one", "printf two; exit 3"]);
+                assert_eq!(exec_wall_ms, 600_000);
+                assert!(keep);
+                assert!(!submit_async);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let plain =
+            Args::try_parse_from(["proxenos-test-client", "recipe", "launch", "r1"]).unwrap();
+        match plain.command {
+            Command::Recipe(RecipeCommand::Launch {
+                exec,
+                exec_wall_ms,
+                keep,
+                ..
+            }) => {
+                assert!(exec.is_empty());
+                assert_eq!(exec_wall_ms, 30_000);
+                assert!(!keep);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn recipe_launch_refuses_exec_with_async_and_keep_without_exec() {
+        assert!(
+            Args::try_parse_from([
+                "proxenos-test-client",
+                "recipe",
+                "launch",
+                "r1",
+                "--async",
+                "--exec",
+                "true"
+            ])
+            .is_err(),
+            "--exec needs a sandbox in this process; a job returns only an id"
+        );
+        assert!(
+            Args::try_parse_from(["proxenos-test-client", "recipe", "launch", "r1", "--keep"])
+                .is_err(),
+            "--keep only means something after --exec"
+        );
     }
 
     #[test]

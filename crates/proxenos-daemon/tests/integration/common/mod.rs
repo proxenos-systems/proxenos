@@ -308,6 +308,28 @@ pub fn locate_test_client_bin() -> Option<PathBuf> {
     bin.exists().then_some(bin)
 }
 
+/// Run the CLI against the live daemon's state dir (it discovers the socket
+/// from `<state_dir>/socket-path`), returning the raw process output. Shared
+/// by the CLI e2e legs and the gortyn/3.4 exec-driver smoke.
+pub fn run_cli(state_dir: &Path, args: &[&str]) -> std::process::Output {
+    let bin = locate_test_client_bin().expect("test-client bin located by the caller");
+    std::process::Command::new(&bin)
+        .arg("--state-dir")
+        .arg(state_dir)
+        .args(args)
+        .output()
+        .expect("spawn proxenos-test-client")
+}
+
+pub fn cli_ok(out: &std::process::Output) -> serde_json::Value {
+    assert!(
+        out.status.success(),
+        "expected success; stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("parse CLI stdout as JSON")
+}
+
 /// The `proxenos-ssh` ProxyCommand client (gortyn/2.2), located exactly as
 /// [`locate_test_client_bin`] — a sibling of `proxd` in `target/<profile>/`,
 /// present under the workspace gate, absent under a narrow `-p` run (the

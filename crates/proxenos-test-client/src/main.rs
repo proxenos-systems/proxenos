@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<std::process::ExitCode> {
     let args = cli::Args::parse();
     // The daemon listens on a UDS on Unix (discovered via state-dir/socket) and a
     // named pipe on Windows (well-known name; no on-disk discovery file).
@@ -88,7 +88,14 @@ async fn main() -> anyhow::Result<()> {
     let _ = close_session(&mut conn).await;
 
     println!("{}", serde_json::to_string_pretty(&result)?);
-    Ok(())
+    // The one command that reports a run rather than a value: the exec
+    // driver's verdict rides the exit status so a runner can gate on it
+    // without parsing stdout (the record is still printed in full).
+    Ok(if result.get("all_steps_ok") == Some(&Value::Bool(false)) {
+        std::process::ExitCode::FAILURE
+    } else {
+        std::process::ExitCode::SUCCESS
+    })
 }
 
 #[cfg(unix)]
@@ -1239,6 +1246,18 @@ async fn sandbox_exec(
     command_payload: Vec<u8>,
     exec_capability_id: &str,
 ) -> anyhow::Result<Value> {
+    let report = sandbox_exec_report(conn, sandbox_id, command_payload, exec_capability_id).await?;
+    Ok(execution_report_to_json(&report))
+}
+
+/// One tag-45 exec, returning the decoded report (the exec driver reads the
+/// report itself; `sandbox exec` renders it).
+async fn sandbox_exec_report(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    command_payload: Vec<u8>,
+    exec_capability_id: &str,
+) -> anyhow::Result<sbx::ExecutionReportProto> {
     let frame = proto::ClientFrame {
         request_id: 45,
         body: Some(proto::client_frame::Body::SandboxExec(
@@ -1254,11 +1273,8 @@ async fn sandbox_exec(
         frame,
         "SandboxExec",
         proto::server_frame::Body::SandboxExec,
-        r => {
-            let report = sbx::ExecutionReportProto::decode(r.report_payload.as_slice())
-                .context("decode ExecutionReport")?;
-            Ok(execution_report_to_json(&report))
-        }
+        r => sbx::ExecutionReportProto::decode(r.report_payload.as_slice())
+            .context("decode ExecutionReport")
     )
 }
 
@@ -2512,6 +2528,9 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             workspace,
             harness,
             submit_async,
+            exec,
+            exec_wall_ms,
+            keep,
         } => {
             recipe_launch(
                 conn,
@@ -2519,6 +2538,11 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 workspace.as_deref(),
                 harness.as_deref(),
                 *submit_async,
+                &ExecDriver {
+                    steps: exec,
+                    wall_time_ms: *exec_wall_ms,
+                    keep: *keep,
+                },
             )
             .await
         }
@@ -2812,12 +2836,28 @@ async fn recipe_policy(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
     )
 }
 
+/// The `--exec` steps of a `recipe launch` (gortyn/3.4): the one-session
+/// driver the m34 dogfood runs through. Empty `steps` ⇒ the plain launch.
+struct ExecDriver<'a> {
+    steps: &'a [String],
+    wall_time_ms: u64,
+    keep: bool,
+}
+
+/// How long the FIRST step retries `not_found` while the in-guest
+/// entrypoint completes its control-channel handshake (the live rig's
+/// `sandbox_exec_when_ready` contract). A later `not_found` means the
+/// sandbox is gone and fails fast.
+const EXEC_READY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
+const EXEC_READY_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+
 async fn recipe_launch(
     conn: &mut Connection,
     recipe_id: &str,
     workspace: Option<&str>,
     harness: Option<&str>,
     submit_async: bool,
+    driver: &ExecDriver<'_>,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // Both roles are optional at the CLI (byzantion/9.5). The daemon decides
@@ -2868,13 +2908,131 @@ async fn recipe_launch(
         request_id: 84,
         body: Some(proto::client_frame::Body::LaunchRecipe(request)),
     };
-    send_and_match!(
+    let launched = send_and_match!(
         conn,
         frame,
         "LaunchRecipe",
         proto::server_frame::Body::LaunchRecipe,
-        r => launch_response_to_json(&r)
-    )
+        r => Ok(r)
+    )?;
+    if driver.steps.is_empty() {
+        return launch_response_to_json(&launched);
+    }
+    drive_exec_steps(conn, &launched, driver).await
+}
+
+/// Run every `--exec` step in order over the open session, then destroy
+/// unless `--keep`. A nonzero exit is a REPORT (the step ran); a transport
+/// or daemon error is recorded on the step and the run continues, so the
+/// record always names every step that was asked for. The verdict is
+/// `all_steps_ok`, which `main` folds into the exit status.
+async fn drive_exec_steps(
+    conn: &mut Connection,
+    launched: &proto::LaunchRecipeResponse,
+    driver: &ExecDriver<'_>,
+) -> anyhow::Result<Value> {
+    let mut steps = Vec::with_capacity(driver.steps.len());
+    let mut all_ok = true;
+    for (index, step) in driver.steps.iter().enumerate() {
+        let argv = exec_step_argv(step);
+        let started_ns = unix_nanos();
+        let outcome = loop {
+            let payload = build_exec_command_payload(argv.clone(), driver.wall_time_ms);
+            match sandbox_exec_report(
+                conn,
+                &launched.sandbox_id,
+                payload,
+                &launched.exec_capability_id,
+            )
+            .await
+            {
+                Ok(report) => break Ok(report),
+                Err(e)
+                    if index == 0
+                        && e.to_string().contains("code=not_found")
+                        && unix_nanos().saturating_sub(started_ns)
+                            < EXEC_READY_DEADLINE.as_nanos() as u64 =>
+                {
+                    tokio::time::sleep(EXEC_READY_POLL).await;
+                }
+                Err(e) => break Err(e),
+            }
+        };
+        let ended_ns = unix_nanos();
+        all_ok &= matches!(&outcome, Ok(r) if r.has_exit_code && r.exit_code == 0);
+        let outcome = outcome.map_err(|e| e.to_string());
+        steps.push(exec_step_to_json(
+            &argv,
+            outcome.as_ref(),
+            started_ns,
+            ended_ns,
+        ));
+    }
+    let destroyed = if driver.keep {
+        false
+    } else {
+        sandbox_destroy(
+            conn,
+            &launched.sandbox_id,
+            "recipe launch --exec driver finished",
+            &launched.lifecycle_capability_id,
+        )
+        .await?;
+        true
+    };
+    Ok(json!({
+        "launch": launch_response_to_json(launched)?,
+        "steps": steps,
+        "destroyed": destroyed,
+        "kept": driver.keep,
+        "all_steps_ok": all_ok,
+    }))
+}
+
+/// Each `--exec` value is ONE shell command, run verbatim under `sh -c`
+/// (the live rig's `recipe_sh` shape): the m34 steps carry nested quoting
+/// (`claude -p '…' --output-format stream-json`) that a word-splitter would
+/// mangle, and `-c` rather than `-lc` keeps a login profile from clobbering
+/// the env the daemon injected.
+fn exec_step_argv(step: &str) -> Vec<String> {
+    vec!["/bin/sh".into(), "-c".into(), step.into()]
+}
+
+/// One step's record: the argv as run, the report (or the error that
+/// replaced it) and the host-side bracket, in Unix ns. stdout/stderr stay
+/// base64 — `sandbox exec`'s contract, and lossless for stream-json.
+fn exec_step_to_json(
+    argv: &[String],
+    outcome: Result<&sbx::ExecutionReportProto, &String>,
+    started_ns: u64,
+    ended_ns: u64,
+) -> Value {
+    let mut record = match outcome {
+        Ok(report) => execution_report_to_json(report),
+        Err(_) => json!({
+            "exit_code": Value::Null,
+            "termination_reason": Value::Null,
+            "stdout_base64": Value::Null,
+            "stderr_base64": Value::Null,
+            "wall_time_elapsed_ms": Value::Null,
+            "peak_memory_bytes": Value::Null,
+        }),
+    };
+    record["argv"] = json!(argv);
+    record["error"] = match outcome {
+        Ok(_) => Value::Null,
+        Err(e) => Value::String(e.clone()),
+    };
+    record["started_ns"] = json!(started_ns);
+    record["ended_ns"] = json!(ended_ns);
+    record
+}
+
+fn unix_nanos() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
 }
 
 /// The LaunchRecipeResponse JSON shape, shared by the sync door and a
@@ -3458,6 +3616,49 @@ mod ssh_destination_tests {
         assert_ne!(
             proxenos_recipes::content_hash(&plain).unwrap(),
             proxenos_recipes::content_hash(&with_ssh).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod exec_driver_tests {
+    //! `recipe launch --exec` (gortyn/3.4): one step = one `sh -c` argv and
+    //! one record carrying the report or the error, plus the host bracket.
+
+    use super::*;
+
+    #[test]
+    fn exec_step_record_carries_argv_report_and_timestamps() {
+        let argv = exec_step_argv("printf two; exit 3");
+        assert_eq!(argv, ["/bin/sh", "-c", "printf two; exit 3"]);
+        let report = sbx::ExecutionReportProto {
+            has_exit_code: true,
+            exit_code: 3,
+            termination_reason: String::new(),
+            has_stdout: true,
+            stdout: b"two".to_vec(),
+            has_stderr: true,
+            stderr: vec![],
+            wall_time_elapsed_ms: 12,
+            peak_memory_bytes: 4096,
+        };
+        let v = exec_step_to_json(&argv, Ok(&report), 1_000, 2_000);
+        assert_eq!(v["argv"], json!(["/bin/sh", "-c", "printf two; exit 3"]));
+        assert_eq!(v["exit_code"], 3);
+        assert_eq!(v["stdout_base64"], B64.encode(b"two"));
+        assert_eq!(v["started_ns"], 1_000);
+        assert_eq!(v["ended_ns"], 2_000);
+        assert!(v["error"].is_null(), "{v}");
+
+        let err = "daemon error: code=not_found message=gone".to_string();
+        let v = exec_step_to_json(&argv, Err(&err), 5, 9);
+        assert!(v["exit_code"].is_null(), "{v}");
+        assert!(v["stdout_base64"].is_null(), "{v}");
+        assert_eq!(v["error"], err);
+        assert_eq!(v["argv"], json!(argv));
+        assert_eq!(
+            (v["started_ns"].as_u64(), v["ended_ns"].as_u64()),
+            (Some(5), Some(9))
         );
     }
 }
