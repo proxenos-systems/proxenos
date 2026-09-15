@@ -24,15 +24,17 @@
 #       PROXENOS_PREBUILT_BASE_IMAGE passes through.
 #
 #   tools/gortyn-m34/run-m34.sh seat --leg <thor|odin> --test-client PATH
-#       --state-dir DIR --since SEQ --head SHA --proxd-current SHORT
+#       --state-dir DIR --since SEQ --until SEQ --head SHA --proxd-current SHORT
 #       [--ssh TARGET] [--out DIR] --evidence FILE [--evidence FILE...]
 #       A seat leg AFTER the hand-driven collection: harvests the seat's
-#       audit log from `--since` (exclusive) to its end with
-#       harvest-m34.mjs (paged, all kinds, contiguous) into
+#       audit log over `--since` (exclusive) .. `--until` (inclusive, REQUIRED:
+#       every read appends rows of its own, so "to the end" is a moving
+#       target) with harvest-m34.mjs (paged, all kinds, contiguous) into
 #       `M3.4-<leg>-audit.jsonl`, copies the operator-supplied payloads
 #       (`--evidence`: the driver record as `M3.4-<leg>-driver.json`, the
-#       recipe as `-recipe.json`, the facts as `-facts.json`, thor's
-#       pre-arm `-backends.json` — each named by its FINAL basename) into
+#       delete's second launch as `-driver-delete.json`, the recipe as
+#       `-recipe.json`, the facts as `-facts.json`, thor's pre-arm
+#       `-backends.json` — each named by its FINAL basename) into
 #       the out dir, and writes the seat sidecar `M3.4-<leg>-run.json`
 #       LAST: {leg, host, os, kernel, ssh, proxd_current, head, tree_clean,
 #       dirty, started, ended, sequence_range, evidence_files}. `--head`
@@ -71,12 +73,19 @@ case "$leg" in
 esac
 
 stage="$(mktemp -d)"
+# bash 3.2 (macOS /bin/bash) hands the EXIT trap `$?` = 0 after a failed
+# `${x:?}` expansion, so a missing argument or an empty probe used to end
+# the run "successfully" with nothing written. Success is therefore the
+# flag each leg sets on its last line, never the status alone.
+completed=0
 finish() {
   local rc="$1"
-  if [[ "$rc" == 0 ]]; then
+  if [[ "$rc" == 0 && "$completed" == 1 ]]; then
     rm -rf "$stage"
   else
+    [[ "$rc" == 0 ]] && rc=1
     echo "error: collection failed (exit $rc); its staging directory is retained for diagnosis: $stage" >&2
+    exit "$rc"
   fi
 }
 trap 'finish "$?"' EXIT
@@ -183,12 +192,13 @@ process.stdout.write(JSON.stringify({ leg: "g3", host, os, kernel, ssh, proxd_cu
   cp "$stage/g3-run.json" "$out/M3.4-g3-run.json"
   echo "== collected =="
   ls -l "$prefix"* "$out/M3.4-g3-run.json"
+  completed=1
   exit 0
 fi
 
 # --- the seat leg -----------------------------------------------------------
 
-seat_leg="" test_client="" state_dir="" since="" head="" proxd_current="" ssh_target="" out="docs/prds/gortyn/results/transcripts"
+seat_leg="" test_client="" state_dir="" since="" until_seq="" head="" proxd_current="" ssh_target="" out="docs/prds/gortyn/results/transcripts"
 evidence=()
 while (($#)); do
   case "$1" in
@@ -196,6 +206,7 @@ while (($#)); do
     --test-client) test_client="${2:?}"; shift 2 ;;
     --state-dir) state_dir="${2:?}"; shift 2 ;;
     --since) since="${2:?}"; shift 2 ;;
+    --until) until_seq="${2:?}"; shift 2 ;;
     --head) head="${2:?}"; shift 2 ;;
     --proxd-current) proxd_current="${2:?}"; shift 2 ;;
     --ssh) ssh_target="${2:?}"; shift 2 ;;
@@ -205,8 +216,9 @@ while (($#)); do
   esac
 done
 case "$seat_leg" in thor|odin) ;; *) echo "error: --leg must be thor or odin" >&2; exit 2 ;; esac
-: "${test_client:?--test-client is required}" "${state_dir:?--state-dir is required}" "${since:?--since is required}" \
+: "${test_client:?--test-client is required}" "${state_dir:?--state-dir is required}" "${since:?--since is required}" "${until_seq:?--until is required}" \
   "${head:?--head is required}" "${proxd_current:?--proxd-current is required}"
+if [[ ! "$since" =~ ^[0-9]+$ || ! "$until_seq" =~ ^[0-9]+$ || "$until_seq" -le "$since" ]]; then echo "error: --since and --until must be decimal sequences with --until > --since (got $since..$until_seq)" >&2; exit 2; fi
 if [[ ! "$head" =~ ^[0-9a-f]{40}$ ]]; then echo "error: --head must be the FULL sha (got $head)" >&2; exit 2; fi
 if [[ ${#proxd_current} -lt 7 || "$head" != "$proxd_current"* ]]; then echo "error: --proxd-current must be a >= 7-char prefix of --head" >&2; exit 2; fi
 if ((${#evidence[@]} == 0)); then echo "error: at least one --evidence file (the driver record)" >&2; exit 2; fi
@@ -226,8 +238,8 @@ for f in "${evidence[@]}"; do
   files+=("$base")
 done
 
-echo "== $seat_leg: harvest from sequence $since (exclusive) =="
-harvest_args=(--test-client "$test_client" --state-dir "$state_dir" --since "$since" --out "$stage/$prefix-audit.jsonl")
+echo "== $seat_leg: harvest sequences $since (exclusive) .. $until_seq (inclusive) =="
+harvest_args=(--test-client "$test_client" --state-dir "$state_dir" --since "$since" --until "$until_seq" --out "$stage/$prefix-audit.jsonl")
 [[ -n "$ssh_target" ]] && harvest_args+=(--ssh "$ssh_target")
 "$js_runtime" "$harvest" "${harvest_args[@]}"
 first="$(head -n 1 "$stage/$prefix-audit.jsonl" | "$js_runtime" -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0,"utf8")).sequence))')"
@@ -252,3 +264,4 @@ for f in "${files[@]}"; do cp "$stage/$f" "$out/$f"; done
 cp "$stage/$prefix-run.json" "$out/$prefix-run.json"
 echo "== collected =="
 ls -l "$out/$prefix"*
+completed=1

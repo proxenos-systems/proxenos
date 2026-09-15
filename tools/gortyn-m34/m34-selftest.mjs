@@ -39,20 +39,26 @@ const BINDING = { allow_self_requester: true, requester_device_uuids: [], key_fi
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
 
 const STEPS = {
-  thor: ["ssh-add -l", "git clone git@github.com:proxenos-systems/agent-door-scratch.git w", "cd w && claude -p 'commit run-id and push' --output-format stream-json", "cd w && git rev-parse HEAD", "ssh -v -T -o BatchMode=yes -p 2222 git@localhost true", "cd w && git push origin --delete m34/mac-dev-r1"],
-  odin: ["ssh-add -l", "git clone git@github.com:proxenos-systems/agent-door-scratch.git w", "cd w && claude -p 'commit run-id and push' --output-format stream-json", "cd w && git rev-parse HEAD", "cd w && git push origin --delete m34/odin-dev-r1"],
+  thor: ["ssh-add -l", "git clone git@github.com:proxenos-systems/agent-door-scratch.git w", "cd w && claude -p 'commit run-id and push' --output-format stream-json", "cd w && git rev-parse HEAD", "ssh -v -T -o BatchMode=yes -p 2222 git@localhost true"],
+  odin: ["ssh-add -l", "git clone git@github.com:proxenos-systems/agent-door-scratch.git w", "cd w && claude -p 'commit run-id and push' --output-format stream-json", "cd w && git rev-parse HEAD"],
+};
+/// The delete's second launch (one step): after the first sandbox is gone.
+const DELETE_STEP = {
+  thor: "cd /workspace && git init -q d && cd d && git push git@github.com:proxenos-systems/agent-door-scratch.git --delete m34/mac-dev-r1",
+  odin: "cd /workspace && git init -q d && cd d && git push git@github.com:proxenos-systems/agent-door-scratch.git --delete m34/odin-dev-r1",
 };
 const ROLES = {
-  thor: { ssh_add: 0, clone: 1, harness: 2, head: 3, g4: 4, delete: 5 },
-  odin: { ssh_add: 0, clone: 1, harness: 2, head: 3, delete: 4 },
+  thor: { ssh_add: 0, clone: 1, harness: 2, head: 3, g4: 4, delete: 0 },
+  odin: { ssh_add: 0, clone: 1, harness: 2, head: 3, delete: 0 },
 };
 
 /// A dogfood-shaped harvest for one seat: the boots, the sandbox, one
 /// bracket per step, a bound agent connection per ssh dial with its
-/// verdict row (at `on`) beside the sign, the egress chain around it.
+/// verdict row (at `on`) beside the sign, the egress chain around it; then
+/// the delete's second launch after the first sandbox is destroyed.
 export function seatRows(host) {
   const on = host === "thor";
-  const sb = `sb-${host}`;
+  let sb = `sb-${host}`;
   let seq = host === "thor" ? 1000 : 2000;
   const rows = [];
   const row = (kind, payload) => { rows.push({ sequence: seq++, event_kind: kind, payload }); return rows.at(-1); };
@@ -71,8 +77,8 @@ export function seatRows(host) {
     row("agent.connection_closed", { sandbox_id: sb, connection_id: conn, reason: "eof", requests: 3, duration_us: 5000 });
     row("network.connection_closed", { event_id: id, bytes_uploaded: 1200, bytes_downloaded: 3400, duration_ms: 40, clean_close: true });
   };
-  const step = (i, body, exit = 0) => {
-    const hash = sha256nul(["/bin/sh", "-c", STEPS[host][i]]);
+  const step = (cmd, body, exit = 0) => {
+    const hash = sha256nul(["/bin/sh", "-c", cmd]);
     row("sandbox.exec_started", { sandbox_id: sb, argv_hash: hash, authorizing_capability: "cap-exec", wall_time_ms: 30000, tty: false });
     body();
     if (exit === 0) row("sandbox.exec_completed", { sandbox_id: sb, argv_hash: hash, exit_code: 0, wall_time_elapsed_ms: 10, peak_memory_bytes: 0 });
@@ -86,13 +92,19 @@ export function seatRows(host) {
   row("grant.set_aging", { seq: 4, issued_at_unix: F1_ISSUED, age_secs: 1, effective_ceiling_secs: 7776000, ceiling_source: "local", cert_not_after_unix: 1791999617 });
   row("recipe.launched", { recipe_id: "r1", name: "m34", sandbox_id: sb });
   row("sandbox.created", { sandbox_id: sb, kind: on ? "native_macos_vm" : "native_linux", recipe_content_hash: "h" });
-  step(0, () => { row("agent.request", ids("c-add")); row("agent.connection_closed", { sandbox_id: sb, connection_id: "c-add", reason: "eof", requests: 1, duration_us: 100 }); });
-  step(1, () => dial("c-clone", "github.com", 22, GH[0], true));
-  step(2, () => { dial("c-fetch", "github.com", 22, GH[1], true); dial("c-push", "github.com", 22, GH[0], true); });
-  step(3, () => {});
-  if (on) step(4, () => dial("c-g4", "localhost", 2222, FRESH, false), 255);
-  step(on ? 5 : 4, () => dial("c-del", "github.com", 22, GH[2], true));
+  const S = STEPS[host];
+  step(S[0], () => { row("agent.request", ids("c-add")); row("agent.connection_closed", { sandbox_id: sb, connection_id: "c-add", reason: "eof", requests: 1, duration_us: 100 }); });
+  step(S[1], () => dial("c-clone", "github.com", 22, GH[0], true));
+  step(S[2], () => { dial("c-fetch", "github.com", 22, GH[1], true); dial("c-push", "github.com", 22, GH[0], true); });
+  step(S[3], () => {});
+  if (on) step(S[4], () => dial("c-g4", "localhost", 2222, FRESH, false), 255);
   row("sandbox.destroyed", { sandbox_id: sb, reason: "recipe launch --exec driver finished", authorizing_capability: "cap-life" });
+  // The host-side ls-remote happens here, between the two launches.
+  sb = `sb-${host}-del`;
+  row("recipe.launched", { recipe_id: "r1", name: "m34", sandbox_id: sb });
+  row("sandbox.created", { sandbox_id: sb, kind: on ? "native_macos_vm" : "native_linux", recipe_content_hash: "h" });
+  step(DELETE_STEP[host], () => dial("c-del", "github.com", 22, GH[2], true));
+  row("sandbox.destroyed", { sandbox_id: sb, reason: "recipe launch --exec driver finished", authorizing_capability: "cap-life-del" });
   return rows;
 }
 
@@ -104,6 +116,12 @@ function driver(host) {
   return { launch: { sandbox_id: `sb-${host}`, kind: on ? "native_macos_vm" : "native_linux", lifecycle_capability_id: "cap-life", exec_capability_id: "cap-exec" }, steps, destroyed: true, kept: false, all_steps_ok: !on };
 }
 
+function driverDelete(host) {
+  const on = host === "thor";
+  const steps = [{ argv: ["/bin/sh", "-c", DELETE_STEP[host]], exit_code: 0, termination_reason: "exited", stdout_base64: b64(""), stderr_base64: b64(`To github.com:proxenos-systems/agent-door-scratch.git\n - [deleted]         m34/${SEAT[host]}-r1\n`), wall_time_elapsed_ms: 10, peak_memory_bytes: 0, error: null, started_ns: 1, ended_ns: 2 }];
+  return { launch: { sandbox_id: `sb-${host}-del`, kind: on ? "native_macos_vm" : "native_linux", lifecycle_capability_id: "cap-life-del", exec_capability_id: "cap-exec-del" }, steps, destroyed: true, kept: false, all_steps_ok: true };
+}
+
 function recipe(host) {
   const dests = [{ host: "github.com", ports: [], protocols: ["ssh"] }];
   if (host === "thor") dests.push({ host: "localhost", ports: [2222], protocols: ["ssh"] });
@@ -111,7 +129,7 @@ function recipe(host) {
 }
 
 function facts(host) {
-  const f = { seat: SEAT[host], posture: host === "thor" ? "on" : "off", key_fingerprint: KEY[host], github_fingerprints: [...GH], branch: `m34/${SEAT[host]}-r1`, ls_remote_sha: SHAS[host], steps: { ...ROLES[host] } };
+  const f = { seat: SEAT[host], posture: host === "thor" ? "on" : "off", key_fingerprint: KEY[host], github_fingerprints: [...GH], branch: `m34/${SEAT[host]}-r1`, ls_remote_sha: SHAS[host], steps: { ...ROLES[host] }, delete_driver: `${PREFIX}-${host}-driver-delete.json` };
   if (host === "thor") Object.assign(f, { g4_host_key_fingerprint: FRESH, grant_id: G, audit_step: false, f1_issued_at_unix: F1_ISSUED, seq4_binding: structuredClone(BINDING) });
   return f;
 }
@@ -164,10 +182,11 @@ const pins = () => PIN_BODIES.map(([sha, body]) => `${sha}${"0".repeat(32)}\n${b
 export function syntheticTranscripts() {
   const T = {};
   for (const host of ["thor", "odin"]) {
-    const files = [`${PREFIX}-${host}-audit.jsonl`, `${PREFIX}-${host}-driver.json`, `${PREFIX}-${host}-recipe.json`, `${PREFIX}-${host}-facts.json`];
+    const files = [`${PREFIX}-${host}-audit.jsonl`, `${PREFIX}-${host}-driver.json`, `${PREFIX}-${host}-driver-delete.json`, `${PREFIX}-${host}-recipe.json`, `${PREFIX}-${host}-facts.json`];
     if (host === "thor") files.push(`${PREFIX}-thor-backends.json`);
     T[`${PREFIX}-${host}-audit.jsonl`] = seatRows(host);
     T[`${PREFIX}-${host}-driver.json`] = driver(host);
+    T[`${PREFIX}-${host}-driver-delete.json`] = driverDelete(host);
     T[`${PREFIX}-${host}-recipe.json`] = recipe(host);
     T[`${PREFIX}-${host}-facts.json`] = facts(host);
     T[`${PREFIX}-${host}-run.json`] = seatSidecar(host, files);
@@ -206,6 +225,7 @@ const conn = (id) => (r) => r.payload?.connection_id === id;
 const g4 = (T) => findRow(T, "thor", refused);
 const facts_ = (T, host) => T[`${PREFIX}-${host}-facts.json`];
 const driver_ = (T, host) => T[`${PREFIX}-${host}-driver.json`];
+const driverDelete_ = (T, host) => T[`${PREFIX}-${host}-driver-delete.json`];
 const recipe_ = (T, host) => T[`${PREFIX}-${host}-recipe.json`];
 const run_ = (T, host) => T[`${PREFIX}-${host}-run.json`];
 const g3_ = (T) => T[`${PREFIX}-odin-g3.json`];
@@ -254,9 +274,20 @@ export const MUTATIONS = [
   ["the clone exited 1", (T) => { driver_(T, "thor").steps[1].exit_code = 1; }, "(clone) exited 1, not 0"],
   ["the G4 ssh exited 0", (T) => { driver_(T, "thor").steps[4].exit_code = 0; }, "(g4) exited 0, not 255"],
   ["the sandbox kept", (T) => { driver_(T, "thor").destroyed = false; driver_(T, "thor").kept = true; }, "was not destroyed"],
-  ["two roles on one step", (T) => { facts_(T, "odin").steps.delete = 3; }, "two roles name the same step"],
+  ["two roles on one step", (T) => { facts_(T, "odin").steps.head = 2; }, "two roles name the same step"],
   ["ssh-add -l inside lists two keys", (T) => { driver_(T, "thor").steps[0].stdout_base64 = b64(`256 ${K} a\n256 ${K2} b\n`); }, "ssh-add -l inside lists 2 key(s)"],
   ["the sandbox HEAD differs from ls-remote", (T) => { driver_(T, "odin").steps[3].stdout_base64 = b64(`${HEADS.odin}\n`); }, "!= the host-side ls-remote sha"],
+  // The delete's second launch.
+  ["the delete launch's record missing", (T) => { delete T[`${PREFIX}-odin-driver-delete.json`]; }, "odin delete driver record missing"],
+  ["facts name the first launch as the delete record", (T) => { facts_(T, "thor").delete_driver = `${PREFIX}-thor-driver.json`; }, "thor facts: delete_driver"],
+  ["the delete role missing", (T) => { delete facts_(T, "odin").steps.delete; }, "steps.delete is not a step index"],
+  ["the delete exited 1", (T) => { driverDelete_(T, "thor").steps[0].exit_code = 1; }, "delete driver: step 0 (delete) exited 1, not 0"],
+  ["the delete launch kept", (T) => { driverDelete_(T, "odin").destroyed = false; driverDelete_(T, "odin").kept = true; }, "delete driver: the sandbox was not destroyed"],
+  ["the delete launch with a second step", (T) => { const dd = driverDelete_(T, "odin"); dd.steps.push({ ...dd.steps[0] }); }, "delete driver: 2 steps, not exactly one"],
+  ["the delete launch as a VM on the container seat", (T) => { driverDelete_(T, "odin").launch.kind = "native_linux_vm"; }, "delete driver: launch kind"],
+  ["the delete rides the first sandbox", (T) => { driverDelete_(T, "thor").launch.sandbox_id = "sb-thor"; }, "reuses the first launch's sandbox"],
+  ["the delete launch created before the first sandbox is destroyed", (T) => { const first = findRow(T, "odin", (r) => r.event_kind === "sandbox.destroyed" && r.payload.sandbox_id === "sb-odin"); dropRow(T, "odin", (r) => r === first); insertAfter(T, "odin", (r) => r.event_kind === "sandbox.created" && r.payload.sandbox_id === "sb-odin-del", "sandbox.destroyed", first.payload); }, "precedes the first launch's sandbox.destroyed"],
+  ["a boot between the two launches", (T) => { insertAfter(T, "odin", (r) => r.event_kind === "sandbox.destroyed" && r.payload.sandbox_id === "sb-odin", "grant.posture_resolved", { posture: "off", max_set_staleness_secs: 7776000, subject_user: "u" }); }, "a boot between the two launches"],
   // The harvest's shape.
   ["a sequence gap in the harvest", (T) => { rowsOf(T, "thor")[5].sequence += 10; for (let i = 6; i < rowsOf(T, "thor").length; i++) rowsOf(T, "thor")[i].sequence += 10; }, "harvest: gap"],
   ["a descending sequence", (T) => { rowsOf(T, "odin")[4].sequence = 1; }, "not strictly ascending"],
@@ -381,7 +412,7 @@ export const RECORD_MUTATIONS = [
   ["the hypothesis edited", (r) => { r.hypothesis = "M3.3"; }, "hypothesis is"],
 ];
 
-export const EXPECTED_MUTATIONS = 155;
+export const EXPECTED_MUTATIONS = 165;
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m34-"));

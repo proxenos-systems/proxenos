@@ -26,6 +26,10 @@
 //   seat legs (thor = mac-dev at `on`, odin = odin-dev at `off`):
 //     M3.4-<host>-audit.jsonl   the harvest (contiguous sequences, all kinds)
 //     M3.4-<host>-driver.json   the `recipe launch --exec` record (one session)
+//     M3.4-<host>-driver-delete.json  the delete's SECOND launch (one step): the
+//                               host-side ls-remote falls between the push and
+//                               the delete in chain order (the first sandbox's
+//                               destroy precedes this one's create)
 //     M3.4-<host>-recipe.json   `recipe get` of the launched recipe
 //     M3.4-<host>-facts.json    the operator-recorded facts (step roles, keys,
 //                               the GitHub fps, the fresh G4 host fp, the
@@ -92,9 +96,16 @@ const SEAT_ORDER = ["thor", "odin"];
 /// The m34 sidecars (`leg` names one of these); any other `*-run.json` is a
 /// payload (the g3 rig's m23-shape sidecar).
 const LEGS = ["thor", "odin", "g3", "f1"];
-/// The step roles a seat's driver record must declare (indexes into
-/// `steps[]`); `g4` on the armed seat only.
-const STEP_ROLES = ["ssh_add", "clone", "harness", "head", "delete"];
+/// The step roles of a seat's first launch (indexes into its `steps[]`);
+/// `g4` on the armed seat only.
+const LAUNCH_ROLES = ["ssh_add", "clone", "harness", "head"];
+/// The step roles of the second launch (`M3.4-<host>-driver-delete.json`).
+/// `--exec` steps share ONE session, so a delete inside the first launch
+/// would leave no point between the push and the delete for the host-side
+/// `ls-remote`; a second launch puts one there, provable by chain order
+/// (the first sandbox's `sandbox.destroyed` < this one's `sandbox.created`)
+/// rather than by a wall-clock sleep.
+const DELETE_ROLES = ["delete"];
 
 /// The S9a/S9b commits the record leans on, with the witnesses their own
 /// bodies carry (panoptest run ids and nextest run ids as whole tokens).
@@ -270,12 +281,13 @@ function readSeat(transcripts, host, fail) {
   const prefix = `${PREFIX}-${host}`;
   const rows = readJsonl(join(transcripts, `${prefix}-audit.jsonl`), fail, `${host} audit harvest`);
   const driver = readJson(join(transcripts, `${prefix}-driver.json`), fail, `${host} driver record`);
+  const driverDelete = readJson(join(transcripts, `${prefix}-driver-delete.json`), fail, `${host} delete driver record`);
   const recipe = readJson(join(transcripts, `${prefix}-recipe.json`), fail, `${host} recipe`);
   const facts = readJson(join(transcripts, `${prefix}-facts.json`), fail, `${host} facts`);
   const run = readJson(join(transcripts, `${prefix}-run.json`), fail, `${host} seat sidecar`);
   const backends = host === "thor" ? readJson(join(transcripts, `${prefix}-backends.json`), fail, "thor pre-arm backend list") : null;
-  if (!rows || !driver || !recipe || !facts || !run || (host === "thor" && !backends)) return null;
-  return { prefix, rows, driver, recipe, facts, run, backends };
+  if (!rows || !driver || !driverDelete || !recipe || !facts || !run || (host === "thor" && !backends)) return null;
+  return { prefix, rows, driver, driverDelete, recipe, facts, run, backends };
 }
 
 /// The facts a seat leg's criteria are read against — the shape is closed
@@ -289,8 +301,10 @@ function checkFacts(facts, host, fail) {
   if (typeof facts.branch !== "string" || !facts.branch.startsWith(`m34/${spec.seat}-`)) fail(`${host} facts: branch ${JSON.stringify(facts.branch)} is not m34/${spec.seat}-<run_id>`);
   if (!SHA.test(facts.ls_remote_sha ?? "")) fail(`${host} facts: ls_remote_sha is not a full sha`);
   const roles = facts.steps ?? {};
-  const wanted = host === "thor" ? [...STEP_ROLES, "g4"] : STEP_ROLES;
+  const wanted = [...LAUNCH_ROLES, ...(host === "thor" ? ["g4"] : []), ...DELETE_ROLES];
   for (const r of wanted) if (!Number.isSafeInteger(roles[r])) fail(`${host} facts: steps.${r} is not a step index`);
+  const deleteDriver = `${PREFIX}-${host}-driver-delete.json`;
+  if (facts.delete_driver !== deleteDriver) fail(`${host} facts: delete_driver ${JSON.stringify(facts.delete_driver)} is not ${deleteDriver}`);
   if (host === "thor") {
     if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(facts.g4_host_key_fingerprint ?? "")) fail("thor facts: g4_host_key_fingerprint is not a SHA256 fingerprint");
     if ((facts.github_fingerprints ?? []).includes(facts.g4_host_key_fingerprint)) fail("thor facts: the G4 host key is one of GitHub's — not uncovered by construction");
@@ -298,7 +312,9 @@ function checkFacts(facts, host, fail) {
     if (typeof facts.audit_step !== "boolean") fail("thor facts: audit_step must be a boolean");
     if (typeof facts.f1_issued_at_unix !== "number") fail("thor facts: f1_issued_at_unix missing (the seq-4 set's issued_at)");
   } else if (Object.hasOwn(roles, "g4")) fail("odin facts: a g4 step on the off seat (G4 exists only at on)");
-  return { roles };
+  const launchRoles = Object.fromEntries(Object.entries(roles).filter(([r]) => !DELETE_ROLES.includes(r)));
+  const deleteRoles = Object.fromEntries(Object.entries(roles).filter(([r]) => DELETE_ROLES.includes(r)));
+  return { roles, launchRoles, deleteRoles };
 }
 
 function checkRecipe(recipe, host, fail) {
@@ -315,23 +331,24 @@ function checkRecipe(recipe, host, fail) {
   return { destinations: dests.map((d) => `${d.host}${(d.ports ?? []).length ? `:${d.ports.join(",")}` : ""}/${(d.protocols ?? []).join(",")}`), content_hash: recipe.content_hash };
 }
 
-function checkDriver(driver, host, roles, fail) {
+function checkDriver(driver, host, roles, fail, { label = "driver", exactSteps = null } = {}) {
   const spec = SEATS[host];
   const launch = driver.launch ?? {};
-  if (typeof launch.sandbox_id !== "string" || launch.sandbox_id === "") fail(`${host} driver: no launch.sandbox_id`);
-  if (launch.kind !== spec.kind) fail(`${host} driver: launch kind ${JSON.stringify(launch.kind)}, not ${spec.kind}`);
-  const steps = Array.isArray(driver.steps) ? driver.steps : (fail(`${host} driver: no steps`), []);
+  if (typeof launch.sandbox_id !== "string" || launch.sandbox_id === "") fail(`${host} ${label}: no launch.sandbox_id`);
+  if (launch.kind !== spec.kind) fail(`${host} ${label}: launch kind ${JSON.stringify(launch.kind)}, not ${spec.kind}`);
+  const steps = Array.isArray(driver.steps) ? driver.steps : (fail(`${host} ${label}: no steps`), []);
+  if (exactSteps != null && steps.length !== exactSteps) fail(`${host} ${label}: ${steps.length} steps, not exactly ${exactSteps === 1 ? "one" : exactSteps}`);
   const indexes = Object.values(roles);
   if (new Set(indexes).size !== indexes.length) fail(`${host} facts: two roles name the same step`);
   for (const [role, i] of Object.entries(roles)) {
     const s = steps[i];
-    if (!s) { fail(`${host} driver: step ${i} (${role}) missing`); continue; }
-    if (!Array.isArray(s.argv) || s.argv[0] !== "/bin/sh" || s.argv[1] !== "-c" || s.argv.length !== 3) fail(`${host} driver: step ${i} (${role}) argv is not [/bin/sh, -c, STEP]`);
-    if (s.error != null) fail(`${host} driver: step ${i} (${role}) carries a transport error: ${s.error}`);
+    if (!s) { fail(`${host} ${label}: step ${i} (${role}) missing`); continue; }
+    if (!Array.isArray(s.argv) || s.argv[0] !== "/bin/sh" || s.argv[1] !== "-c" || s.argv.length !== 3) fail(`${host} ${label}: step ${i} (${role}) argv is not [/bin/sh, -c, STEP]`);
+    if (s.error != null) fail(`${host} ${label}: step ${i} (${role}) carries a transport error: ${s.error}`);
     const wantExit = role === "g4" ? 255 : 0;
-    if (s.exit_code !== wantExit) fail(`${host} driver: step ${i} (${role}) exited ${s.exit_code}, not ${wantExit}`);
+    if (s.exit_code !== wantExit) fail(`${host} ${label}: step ${i} (${role}) exited ${s.exit_code}, not ${wantExit}`);
   }
-  if (driver.destroyed !== true || driver.kept !== false) fail(`${host} driver: the sandbox was not destroyed at the end (destroyed ${driver.destroyed}, kept ${driver.kept})`);
+  if (driver.destroyed !== true || driver.kept !== false) fail(`${host} ${label}: the sandbox was not destroyed at the end (destroyed ${driver.destroyed}, kept ${driver.kept})`);
   return { sandbox_id: launch.sandbox_id, kind: launch.kind, steps };
 }
 
@@ -351,36 +368,52 @@ function deriveSeat(transcripts, host, fail) {
   const spec = SEATS[host];
   const t = readSeat(transcripts, host, fail);
   if (!t) return null;
-  const { rows, driver, recipe, facts, run, backends } = t;
+  const { rows, driver, driverDelete, recipe, facts, run, backends } = t;
   const { head } = checkSeatSidecar(run, fail, host);
   if (run.leg !== host) fail(`${host} sidecar leg is ${JSON.stringify(run.leg)}`);
-  const { roles } = checkFacts(facts, host, fail);
+  const { roles, launchRoles, deleteRoles } = checkFacts(facts, host, fail);
   const recipeFacts = checkRecipe(recipe, host, fail);
-  const d = checkDriver(driver, host, roles, fail);
+  const d = checkDriver(driver, host, launchRoles, fail);
+  const dd = checkDriver(driverDelete, host, deleteRoles, fail, { label: "delete driver", exactSteps: 1 });
+  if (d.sandbox_id && d.sandbox_id === dd.sandbox_id) fail(`${host}: the delete launch reuses the first launch's sandbox ${d.sandbox_id} — it must be a second launch`);
   let observations = {};
-  const derived = { evidence_prefix: t.prefix, head, seat: spec.seat, posture: spec.posture, sandbox_id: d.sandbox_id, launch_kind: d.kind, recipe: recipeFacts, harvest: { rows: rows.length, first_seq: rows[0]?.sequence ?? null, last_seq: rows.at(-1)?.sequence ?? null } };
+  const derived = { evidence_prefix: t.prefix, head, seat: spec.seat, posture: spec.posture, sandbox_id: d.sandbox_id, delete_sandbox_id: dd.sandbox_id, launch_kind: d.kind, recipe: recipeFacts, harvest: { rows: rows.length, first_seq: rows[0]?.sequence ?? null, last_seq: rows.at(-1)?.sequence ?? null } };
   const out = { derived, observations, facts, criteria: {} };
   try { orderedRows(rows); } catch (e) { fail(`${host} harvest: ${e.message}`); return out; }
   for (let i = 1; i < rows.length; i++) if (rows[i].sequence !== rows[i - 1].sequence + 1) { fail(`${host} harvest: gap between ${rows[i - 1].sequence} and ${rows[i].sequence}`); return out; }
-  const wantedRoles = host === "thor" ? [...STEP_ROLES, "g4"] : STEP_ROLES;
-  if (!d.sandbox_id || wantedRoles.some((r) => !d.steps[roles[r]])) return out;
+  const wantedRoles = host === "thor" ? [...LAUNCH_ROLES, "g4"] : LAUNCH_ROLES;
+  if (!d.sandbox_id || !dd.sandbox_id || d.sandbox_id === dd.sandbox_id || wantedRoles.some((r) => !d.steps[roles[r]]) || DELETE_ROLES.some((r) => !dd.steps[roles[r]])) return out;
 
-  // The joins. A throw is the criterion's red, reported once.
-  let brackets, conns;
+  // The joins, per launch. A throw is the criterion's red, reported once.
+  let brackets, conns, delBrackets, delConns;
   try {
     brackets = execBrackets(rows, d.sandbox_id, d.steps);
     conns = connections(rows, d.sandbox_id);
+    delBrackets = execBrackets(rows, dd.sandbox_id, dd.steps);
+    delConns = connections(rows, dd.sandbox_id);
   } catch (e) { fail(`${host}: ${e.message}`); return out; }
-  const bracketOf = (role) => brackets[roles[role]];
-  const created = rows.find((r) => r.event_kind === "sandbox.created" && r.payload.sandbox_id === d.sandbox_id);
-  const destroyed = rows.find((r) => r.event_kind === "sandbox.destroyed" && r.payload.sandbox_id === d.sandbox_id);
+  const bracketOf = (role) => (DELETE_ROLES.includes(role) ? delBrackets : brackets)[roles[role]];
+  const sandboxIds = [d.sandbox_id, dd.sandbox_id];
+  const lifecycle = (kind, id) => rows.find((r) => r.event_kind === kind && r.payload.sandbox_id === id);
+  const created = lifecycle("sandbox.created", d.sandbox_id);
+  const destroyed = lifecycle("sandbox.destroyed", d.sandbox_id);
+  const delCreated = lifecycle("sandbox.created", dd.sandbox_id);
+  const delDestroyed = lifecycle("sandbox.destroyed", dd.sandbox_id);
   if (!created) fail(`${host}: no sandbox.created for ${d.sandbox_id}`);
   if (!destroyed) fail(`${host}: no sandbox.destroyed for ${d.sandbox_id}`);
-  const agentRows = rows.filter((r) => r.event_kind === "agent.request" && r.payload.sandbox_id === d.sandbox_id);
+  if (!delCreated) fail(`${host}: no sandbox.created for the delete launch ${dd.sandbox_id}`);
+  if (!delDestroyed) fail(`${host}: no sandbox.destroyed for the delete launch ${dd.sandbox_id}`);
+  // The ordering the second launch exists for: the first sandbox is gone
+  // before the delete's sandbox exists, so the host-side ls-remote taken
+  // between the two launches saw the pushed branch and nothing after it.
+  if (destroyed && delCreated && !(delCreated.sequence > destroyed.sequence)) fail(`${host}: the delete launch's sandbox.created (${delCreated.sequence}) precedes the first launch's sandbox.destroyed (${destroyed.sequence}) — no point between the push and the delete for the host-side ls-remote`);
+  const bootsAcross = created && delDestroyed ? bootBoundaries(rows).filter((r) => r.sequence > created.sequence && r.sequence < delDestroyed.sequence) : [];
+  if (bootsAcross.length) fail(`${host}: a boot between the two launches (grant.posture_resolved at ${bootsAcross.map((r) => r.sequence).join(", ")}) — the push and the delete must share one daemon lifetime`);
+  const agentRows = rows.filter((r) => r.event_kind === "agent.request" && sandboxIds.includes(r.payload.sandbox_id));
   const servedSigns = agentRows.filter((r) => r.payload.message_type === SSH_AGENTC_SIGN_REQUEST && r.payload.outcome === "served");
   const identities = agentRows.filter((r) => r.payload.message_type === SSH_AGENTC_REQUEST_IDENTITIES);
   const pairsByConn = new Map();
-  for (const c of conns) { try { pairsByConn.set(c.connection_id, pairGrantToSign(rows, c)); } catch (e) { fail(`${host}: ${e.message}`); } }
+  for (const c of [...conns, ...delConns]) { try { pairsByConn.set(c.connection_id, pairGrantToSign(rows, c)); } catch (e) { fail(`${host}: ${e.message}`); } }
   const pairOf = (sign) => [...pairsByConn.values()].flat().find((p) => p.sign.sequence === sign.sequence) ?? null;
 
   // ssh-add -l inside: exactly the leg's key.
@@ -390,7 +423,7 @@ function deriveSeat(transcripts, host, fail) {
   const headOut = b64(d.steps[roles.head].stdout_base64).trim();
   if (headOut !== facts.ls_remote_sha) fail(`${host}: the sandbox HEAD ${headOut} != the host-side ls-remote sha ${facts.ls_remote_sha}`);
 
-  // Every served sign of the sandbox, conjunct by conjunct, from its own row.
+  // Every served sign of both launches, conjunct by conjunct, from its own row.
   for (const r of servedSigns) servedSignConjuncts(r, facts, spec.posture, fail, `${host} served sign ${r.sequence}`);
   // The clone and the delete each signed at least once; the harness bracket's
   // github.com:22 SIGN count == its CONNECT count (a fetch/dry-run must not
@@ -408,7 +441,7 @@ function deriveSeat(transcripts, host, fail) {
   // window (the client hung up after "successfully authenticated"), while
   // the VERIFIED bind inside it had already proved the destination.
   for (const c of ghChains) if (c.verdict !== "allowed") fail(`${host}: github chain ${c.event_id} ${c.verdict ?? "unjudged"}, closed ${c.closed_seq}`);
-  const https = rows.filter((r) => r.event_kind === "network.connection_attempted" && r.payload.sandbox_id === d.sandbox_id && r.payload.destination_host === "github.com" && r.payload.destination_port === 443);
+  const https = rows.filter((r) => r.event_kind === "network.connection_attempted" && sandboxIds.includes(r.payload.sandbox_id) && r.payload.destination_host === "github.com" && r.payload.destination_port === 443);
   if (https.length !== 0) fail(`${host}: ${https.length} github.com:443 attempt(s) — the push must ride the brokered ssh channel only`);
   // Every identities answer on this sandbox lists exactly the leg's one key.
   for (const r of identities) if (r.payload.outcome === "served" && r.payload.identities_answered !== 1) fail(`${host}: identities row ${r.sequence} answered ${r.payload.identities_answered}, not 1`);
@@ -425,7 +458,7 @@ function deriveSeat(transcripts, host, fail) {
     boots_in_harvest: boots.length,
   };
   out.observations = observations;
-  Object.assign(derived, { brackets: brackets.map((b) => ({ index: b.index, start_seq: b.start_seq, end_seq: b.end_seq, outcome: b.outcome, exit_code: b.exit_code })), connections: conns.length, served_signs: servedSigns.length, harness_signs: harnessSigns.length, harness_github_chains: ghChains.length });
+  Object.assign(derived, { brackets: brackets.map((b) => ({ index: b.index, start_seq: b.start_seq, end_seq: b.end_seq, outcome: b.outcome, exit_code: b.exit_code })), connections: conns.length, served_signs: servedSigns.length, harness_signs: harnessSigns.length, harness_github_chains: ghChains.length, delete_launch: { created_seq: delCreated?.sequence ?? null, destroyed_seq: delDestroyed?.sequence ?? null, first_destroyed_seq: destroyed?.sequence ?? null, brackets: delBrackets.map((b) => ({ index: b.index, start_seq: b.start_seq, end_seq: b.end_seq, outcome: b.outcome, exit_code: b.exit_code })), connections: delConns.length } });
 
   if (host === "thor") {
     // ARM.mac_dev_on — the pre-arm read, the one on-posture boot, seq 4 in that
@@ -462,8 +495,8 @@ function deriveSeat(transcripts, host, fail) {
       if (r.payload.key_covered !== true) fail(`thor served sign ${r.sequence}: key_covered ${JSON.stringify(r.payload.key_covered)}, not true`);
     }
     out.criteria["DOGFOOD.avf_on"] = {
-      expected: "inside the claude -p bracket on the AVF seat at on: the github.com:22 SIGN count equals the CONNECT chain count, each SIGN with K, user git, destination one of GitHub's three host keys, posture on, its adjacent grant.allowed{G, advisory false}; zero github.com:443 attempts; ssh-add -l inside lists only K; the sandbox HEAD equals the host-side ls-remote sha of the pushed branch",
-      actual: `${harnessSigns.length} served github.com:22 signs / ${ghChains.length} CONNECT chains in the harness bracket (${bracketOf("harness").start_seq}..${bracketOf("harness").end_seq}); ${servedSigns.length} served signs for the sandbox, each K ${facts.key_fingerprint} / git / a GitHub host key / posture on / grant ${facts.grant_id}; ${https.length} github.com:443 attempts; ssh-add -l inside: ${sshAddOut.length} key; HEAD ${headOut.slice(0, 12)} == ls-remote ${facts.ls_remote_sha.slice(0, 12)} on ${facts.branch}`,
+      expected: "inside the claude -p bracket on the AVF seat at on: the github.com:22 SIGN count equals the CONNECT chain count, each SIGN with K, user git, destination one of GitHub's three host keys, posture on, its adjacent grant.allowed{G, advisory false}; zero github.com:443 attempts; ssh-add -l inside lists only K; the sandbox HEAD equals the host-side ls-remote sha of the pushed branch; the delete rides a second launch whose sandbox.created follows the first sandbox's sandbox.destroyed in one daemon lifetime (the ls-remote falls between, in chain order) and signs with K",
+      actual: `${harnessSigns.length} served github.com:22 signs / ${ghChains.length} CONNECT chains in the harness bracket (${bracketOf("harness").start_seq}..${bracketOf("harness").end_seq}); ${servedSigns.length} served signs across the two launches, each K ${facts.key_fingerprint} / git / a GitHub host key / posture on / grant ${facts.grant_id}; ${https.length} github.com:443 attempts; ssh-add -l inside: ${sshAddOut.length} key; HEAD ${headOut.slice(0, 12)} == ls-remote ${facts.ls_remote_sha.slice(0, 12)} on ${facts.branch}; the delete launch ${delCreated?.sequence ?? "?"}..${delDestroyed?.sequence ?? "?"} after the first sandbox's destroy at ${destroyed?.sequence ?? "?"}`,
     };
 
     // G4.denied_uncovered_destination — the one destination-shaped denial.
@@ -549,8 +582,8 @@ function deriveSeat(transcripts, host, fail) {
     for (const r of agentRows) if (r.payload.key_covered != null) fail(`odin row ${r.sequence}: key_covered is ${JSON.stringify(r.payload.key_covered)} — at off no coverage check runs, the field must be ABSENT`);
     if (!lastBootBefore || lastBootBefore.payload.posture !== "off") fail(`odin: the boot before the sandbox resolved posture ${JSON.stringify(lastBootBefore?.payload.posture)}, not off`);
     out.criteria["DOGFOOD.container_off"] = {
-      expected: "the odin push at off claims transport, the GitHub channel and the row shape only: a dedicated agent holding ONLY K2 (ssh-add -l inside lists one key; every identities answer counts 1), every served SIGN with K2 / git / a GitHub host key / posture off, the harness bracket's SIGN count == its CONNECT count, zero github.com:443, the sandbox HEAD == the host-side ls-remote sha; key_covered ABSENT on every row and no grant verdict row — the door signs any key at off, so no verdict is claimed",
-      actual: `${harnessSigns.length} served github.com:22 signs / ${ghChains.length} CONNECT chains in the harness bracket; ${servedSigns.length} served signs, each K2 ${facts.key_fingerprint} / git / a GitHub host key / posture off; identities answered ${[...new Set(identities.map((r) => r.payload.identities_answered))].join(",")}; key_covered absent on ${observations.key_covered.absent}/${agentRows.length} rows; ${grantRows.length} verdict rows; ${https.length} github.com:443 attempts; HEAD ${headOut.slice(0, 12)} == ls-remote ${facts.ls_remote_sha.slice(0, 12)} on ${facts.branch}`,
+      expected: "the odin push at off claims transport, the GitHub channel and the row shape only: a dedicated agent holding ONLY K2 (ssh-add -l inside lists one key; every identities answer counts 1), every served SIGN with K2 / git / a GitHub host key / posture off, the harness bracket's SIGN count == its CONNECT count, zero github.com:443, the sandbox HEAD == the host-side ls-remote sha; the delete a second launch after the first sandbox's destroy in one daemon lifetime; key_covered ABSENT on every row and no grant verdict row — the door signs any key at off, so no verdict is claimed",
+      actual: `${harnessSigns.length} served github.com:22 signs / ${ghChains.length} CONNECT chains in the harness bracket; ${servedSigns.length} served signs, each K2 ${facts.key_fingerprint} / git / a GitHub host key / posture off; identities answered ${[...new Set(identities.map((r) => r.payload.identities_answered))].join(",")}; key_covered absent on ${observations.key_covered.absent}/${agentRows.length} rows; ${grantRows.length} verdict rows; ${https.length} github.com:443 attempts; HEAD ${headOut.slice(0, 12)} == ls-remote ${facts.ls_remote_sha.slice(0, 12)} on ${facts.branch}; the delete launch ${delCreated?.sequence ?? "?"}..${delDestroyed?.sequence ?? "?"} after the first sandbox's destroy at ${destroyed?.sequence ?? "?"}`,
     };
   }
   return out;
