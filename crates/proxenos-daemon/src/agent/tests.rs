@@ -213,6 +213,16 @@ impl Rig {
         (client, stop, task)
     }
 
+    /// Every row in chain order, all kinds — for the pins that need the
+    /// ORDER of a door row against its verdict row, not one kind's rows.
+    async fn entries(&self) -> Vec<proxenos_audit::AuditEntry> {
+        self.broker
+            .audit
+            .query(AuditQuery::default())
+            .await
+            .unwrap()
+    }
+
     async fn rows(&self) -> Vec<AgentRequestPayload> {
         self.broker
             .audit
@@ -1288,6 +1298,130 @@ async fn initial_upstream_dial_failure_allows_the_first_connection_to_recover() 
         assert_eq!(closed.requests, 3);
         assert_eq!(closed.connection_id, rows[0].connection_id);
     }
+}
+
+/// The fleet-shaped G4 refusal, pinned hermetically (gortyn/3.4 plan D4,
+/// lens 1): a VERDICT-refused sign — the key IS covered, the proved
+/// destination is not — must leave the row an evaluator can join on and a
+/// `grant.denied` beside it, and must never reach the upstream. No other
+/// door test looked at a refused sign's row fields: the pre-check refuses
+/// an UNCOVERED key with no `grant.denied` at all (`connection.rs`), so
+/// bind(H) + hostbound(H) with K covered and H outside the grant is the one
+/// shape that reaches the plane. Not bind(A) + hostbound(B): that fails
+/// earlier at `destination_disagreement` and would mask the splice.
+///
+/// Also the D2 decoration pair for a refusal: H pinned in the store under a
+/// seat uuid ⇒ `derived_device_uuid` names that seat on the refused row.
+/// Splice: `b.any_destination ||` → `true ||` in `verify.rs`'s proved-
+/// destination branch (the narrow one; unbound stays denied) serves the
+/// sign and turns every assertion below red.
+#[tokio::test]
+async fn verdict_refused_sign_records_destination_binding_and_denial_without_reaching_upstream() {
+    use base64::Engine as _;
+    use proxenos_proto::audit::GrantDeniedPayload;
+    const PINNED_SEAT: &str = "00000000-0000-4000-8000-00000000d0e5";
+    // The grant covers `rig.key` for destination `rig.host` only; `rig.other`
+    // is the uncovered host H.
+    let rig = Rig::new(EnforcePosture::On, true).await;
+    let host_fp = Fingerprint::of_blob(&rig.other.public_blob());
+    let pin = format!(
+        "ssh-ed25519 {}",
+        base64::engine::general_purpose::STANDARD.encode(rig.other.public_blob())
+    );
+    rig.broker.pins.pin_or_verify(PINNED_SEAT, &[pin]).unwrap();
+    let (mut client, stop, task) = rig.connect();
+    let bind = encode_session_bind(
+        &rig.other.public_blob(),
+        &[8; 32],
+        &rig.other.sign(&[8; 32]),
+        0,
+    );
+    assert_eq!(
+        exchange(&mut client, &encode_frame(27, &bind.bytes).unwrap())
+            .await
+            .kind(),
+        6
+    );
+    assert_eq!(
+        exchange(
+            &mut client,
+            &sign_request(&rig.key, &userauth(&rig.key, Some(&rig.other), "git"))
+        )
+        .await
+        .kind(),
+        5
+    );
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "a verdict-refused sign never reaches the upstream"
+    );
+
+    let rows = rig.rows().await;
+    assert_eq!(
+        rows.len(),
+        2,
+        "the served bind row and the refused sign row"
+    );
+    let refused = &rows[1];
+    assert_eq!(refused.outcome, "refused");
+    assert_eq!(refused.reason, "no_matching_grant");
+    assert_eq!(refused.sign_kind, "userauth");
+    assert_eq!(refused.user, "git");
+    assert_eq!(refused.destination_fingerprint, host_fp.as_str());
+    assert_eq!(refused.bound_by, "both");
+    assert_eq!(refused.bind_attempt, "verified");
+    assert_eq!(refused.key_covered, Some(true));
+    assert_eq!(refused.posture, "on");
+    assert!(refused.grant_id.is_empty());
+    assert!(refused.advisory_denial.is_empty());
+    assert_eq!(refused.derived_device_uuid, PINNED_SEAT);
+
+    // Chain order: the served bind row, then the verdict's own row, then
+    // the refused sign's row — `signing_verdict` awaits its audit write
+    // before the door records the request, so adjacency is deterministic
+    // and an evaluator may pair the grant row to the sign by SEQUENCE.
+    let entries = rig.entries().await;
+    let seq_of = |predicate: &dyn Fn(&proxenos_audit::AuditEntry) -> bool| {
+        entries
+            .iter()
+            .filter(|e| predicate(e))
+            .map(|e| e.sequence)
+            .collect::<Vec<_>>()
+    };
+    let agent_rows = seq_of(&|e| e.event_kind == "agent.request");
+    let grant_rows: Vec<_> = entries
+        .iter()
+        .filter(|e| e.event_kind.starts_with("grant."))
+        .collect();
+    assert_eq!(agent_rows.len(), 2);
+    assert_eq!(
+        grant_rows
+            .iter()
+            .map(|e| e.event_kind.as_str())
+            .collect::<Vec<_>>(),
+        ["grant.denied"],
+        "exactly one grant-plane row, and it is a denial (the rig installs \
+         its set directly, so no `set_installed` row precedes it)"
+    );
+    let denied_entry = grant_rows[0];
+    assert!(
+        agent_rows[0] < denied_entry.sequence && denied_entry.sequence < agent_rows[1],
+        "the denial sits strictly between the bind row ({}) and the sign row ({}): {}",
+        agent_rows[0],
+        agent_rows[1],
+        denied_entry.sequence
+    );
+    let denied = GrantDeniedPayload::decode(denied_entry.payload.as_slice()).unwrap();
+    assert_eq!(denied.reason, "no_matching_grant");
+    assert!(!denied.advisory, "posture `on` refuses for real");
+    assert_eq!(denied.class, "ssh-signing");
+    assert_eq!(denied.enforcement_point, "ssh_signing");
+    assert!(
+        denied.peer_device_uuid.is_empty(),
+        "the seat signing for itself"
+    );
+    stop.cancel();
+    task.await.unwrap();
 }
 
 /// The P3-10 startup probe tells a live listener from the two launcher-side
