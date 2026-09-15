@@ -11,22 +11,31 @@
 // page is `proxenos-test-client query-audit --kind "" --limit L --since
 // <last sequence>` (`--since` is exclusive; the server caps a page at
 // 10 000 rows and answers oldest first), locally or over `ssh <target>`.
-// Paging stops on an EMPTY page, not a short one: each query opens its own
-// session and trips a `capability.checked` row, so the reader's own rows
-// keep the tail of the log moving and a short page proves nothing. The
-// pages must be strictly ascending and contiguous (a gap is a refusal — a
-// row the daemon assigned and the harvest did not see), every m34 kind must
-// decode (a `raw_payload_bytes` stub is a pre-S9a test-client, refused by
-// name), and fewer than `--min-rows` rows is a refusal: an empty harvest is
-// a finding to surface, not a file.
+// Paging stops on a SHORT page (fewer rows than `--limit`): the log was
+// drained up to that query. It cannot stop on an empty page — each query
+// opens its own session, and a session APPENDS rows of its own
+// (`session.opened`, the seven `capability.issued`, the `capability.checked`
+// of the read, `session.closed`), so the tail never empties and an
+// empty-page rule loops forever, inflating the log it reads (S9b's dry run
+// found this the hard way: two runaway readers wrote 10 000+ rows). The
+// harvest's last page therefore carries the reader's OWN first rows — a
+// documented property, filtered by no one. `--max-pages` (default 1 000 —
+// ten million rows at the server cap) is the backstop. The pages must be
+// strictly ascending and contiguous (a gap is a refusal — a row the daemon
+// assigned and the harvest did not see), every m34 kind must decode (a
+// `raw_payload_bytes` stub is a pre-S9a test-client, refused by name), and
+// fewer than `--min-rows` rows is a refusal: an empty harvest is a finding
+// to surface, not a file.
 //
 //   harvest-m34.mjs --test-client PATH --state-dir DIR --since SEQ --out FILE
 //                   [--ssh TARGET] [--until SEQ] [--limit N] [--min-rows N]
+//                   [--max-pages N]
 //   harvest-m34.mjs --self-test
 //
 // `--until` keeps rows with `sequence <= SEQ` (inclusive) and stops paging
-// once passed. Every value that reaches a remote shell is one word
-// (`shellWord`).
+// once passed — the shape a leg's collection uses (the window around one
+// sandbox), never the whole log. Every value that reaches a remote shell is
+// one word (`shellWord`).
 
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -67,15 +76,15 @@ function fetchPage(spec, since, { ssh = null, env } = {}) {
   return entries;
 }
 
-/** Every row of `(since, until]` in one array, paged until an empty page. */
-export function harvestRows(spec, { ssh = null, env, until = null } = {}) {
+/** Every row of `(since, until]` in one array, paged until a SHORT page. */
+export function harvestRows(spec, { ssh = null, env, until = null, maxPages = 1000 } = {}) {
   const rows = [];
   let since = spec.since;
   let pages = 0;
   for (;;) {
+    assert(pages < maxPages, `${pages} pages and the log is still not drained — --max-pages ${maxPages} reached (a reader that never sees a short page inflates the log it reads)`);
     const page = fetchPage(spec, since, { ssh, env });
     pages++;
-    if (page.length === 0) break;
     assert(page.length <= spec.limit, `page ${pages} carries ${page.length} rows, more than --limit ${spec.limit}`);
     for (const e of page) {
       assert(Number.isSafeInteger(e.sequence), `a row without a sequence: ${JSON.stringify(e).slice(0, 120)}`);
@@ -85,8 +94,8 @@ export function harvestRows(spec, { ssh = null, env, until = null } = {}) {
       if (until != null && e.sequence > until) return { rows, pages };
       rows.push(e);
     }
+    if (page.length < spec.limit) break;
     if (until != null && since >= until) break;
-    assert(pages < 100_000, "unbounded paging");
   }
   return { rows, pages };
 }
@@ -101,7 +110,7 @@ export function checkDecoded(rows) {
 }
 
 function parseSpec(options) {
-  requireOptions(options, ["test-client", "state-dir", "since", "out"], ["ssh", "until", "limit", "min-rows"]);
+  requireOptions(options, ["test-client", "state-dir", "since", "out"], ["ssh", "until", "limit", "min-rows", "max-pages"]);
   const limit = options.limit == null ? SERVER_PAGE_CAP : positiveInteger(options.limit, 1, "--limit");
   assert(limit <= SERVER_PAGE_CAP, `--limit must be <= the server cap ${SERVER_PAGE_CAP}`);
   return {
@@ -115,12 +124,13 @@ function parseSpec(options) {
     ssh: options.ssh == null ? null : shellWord(options.ssh, "--ssh"),
     until: options.until == null ? null : positiveInteger(options.until, 1, "--until"),
     minRows: options["min-rows"] == null ? 1 : positiveInteger(options["min-rows"], 0, "--min-rows"),
+    maxPages: options["max-pages"] == null ? 1000 : positiveInteger(options["max-pages"], 1, "--max-pages"),
   };
 }
 
 export function harvest(options, { env } = {}) {
-  const { spec, out, ssh, until, minRows } = parseSpec(options);
-  const { rows, pages } = harvestRows(spec, { ssh, env, until });
+  const { spec, out, ssh, until, minRows, maxPages } = parseSpec(options);
+  const { rows, pages } = harvestRows(spec, { ssh, env, until, maxPages });
   checkDecoded(rows);
   assert(rows.length >= minRows, `harvested ${rows.length} rows, fewer than --min-rows ${minRows}: an empty harvest is a finding, not a file`);
   writeJsonl(out, rows);
@@ -165,7 +175,7 @@ printf ']'
 `);
   const out = join(root, "out.jsonl");
   const r = harvest({ "test-client": canned, "state-dir": stateDir, since: "0", out, limit: "3" });
-  assert.deepEqual(r, { rows: 7, first: 1, last: 7, pages: 4 }); checks++;
+  assert.deepEqual(r, { rows: 7, first: 1, last: 7, pages: 3 }); checks++;
   assert.equal(readJsonl(out).length, 7); checks++;
   const r2 = harvest({ "test-client": canned, "state-dir": stateDir, since: "2", out, limit: "3", until: "5" });
   assert.deepEqual([r2.first, r2.last, r2.rows], [3, 5, 3]); checks++;
@@ -179,6 +189,16 @@ printf ']'
   // A client that ignores --since (the same page forever) is refused, not looped.
   const stuck = shim("stuck", `printf '[{"sequence":1,"event_kind":"x","payload":{}}]'`);
   assert.throws(() => harvest({ "test-client": stuck, "state-dir": stateDir, since: "1", out }), /did not advance/); checks++;
+  // The reader's-own-rows shape: every query appends rows, so a full page is
+  // ALWAYS followed by more — the short-page rule ends it, an empty-page rule
+  // never would. This client answers exactly --limit rows after any --since
+  // for 5 queries, then a short one; the harvest must stop there.
+  const calls = join(root, "calls");
+  const endless = shim("endless", `since="$9"; limit="$7"; n=$((since+1)); c=$(cat "${calls}" 2>/dev/null || echo 0); echo $((c+1)) > "${calls}"; printf '['; i=0; want=$limit; [ "$c" -ge 5 ] && want=1; while [ $i -lt $want ]; do [ $i -gt 0 ] && printf ','; printf '{"sequence":%d,"event_kind":"session.opened","payload":{}}' $((n+i)); i=$((i+1)); done; printf ']'`);
+  const r3 = harvest({ "test-client": endless, "state-dir": stateDir, since: "0", out, limit: "4" });
+  assert.deepEqual([r3.pages, r3.rows, r3.last], [6, 21, 21]); checks++;
+  writeFileSync(calls, "0");
+  assert.throws(() => harvest({ "test-client": endless, "state-dir": stateDir, since: "0", out, limit: "4", "max-pages": "3" }), /--max-pages 3 reached/); checks++;
   // A gap in the sequence is a refusal.
   const gap = shim("gap", `[ "$9" = "0" ] && printf '[{"sequence":1,"event_kind":"x","payload":{}},{"sequence":3,"event_kind":"x","payload":{}}]' || printf '[]'`);
   assert.throws(() => harvest({ "test-client": gap, "state-dir": stateDir, since: "0", out }), /sequence gap/); checks++;

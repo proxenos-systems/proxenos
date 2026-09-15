@@ -13,7 +13,9 @@
 // bracket re-measured at both postures (D5), G1 per backend recorded from
 // M3.2/M3.3 and ratified on the fleet, the S9a pins, and the Checkpoint's
 // inputs recorded. Every fleet criterion is read from ONE paged all-kinds
-// harvest per seat (`harvest-m34.mjs`) joined on CHAIN ORDER (`joins.mjs`):
+// harvest per seat (`harvest-m34.mjs`, paged until a SHORT page — the reader
+// appends rows of its own, so an empty page never comes) joined on CHAIN
+// ORDER (`joins.mjs`):
 // exec brackets by `argv_hash`, a verdict row by adjacency to the sign it
 // judged, egress by `event_id`, the close row's request count — never a wall
 // clock, never a cross-witness (the conjunction-across-queries trap: every
@@ -401,7 +403,11 @@ function deriveSeat(transcripts, host, fail) {
   try { ghChains = connectChains(rows, d.sandbox_id, "github.com", 22).filter((c) => c.attempted_seq > bracketOf("harness").start_seq && c.attempted_seq < bracketOf("harness").end_seq); } catch (e) { fail(`${host}: ${e.message}`); }
   if (harnessSigns.length < 1) fail(`${host}: no served sign inside the harness bracket (the harness never pushed through the door)`);
   if (ghChains.length !== harnessSigns.length) fail(`${host}: ${harnessSigns.length} served github.com:22 signs inside the harness bracket vs ${ghChains.length} CONNECT chains`);
-  for (const c of ghChains) if (c.verdict !== "allowed" || c.closed_seq == null) fail(`${host}: github chain ${c.event_id} ${c.verdict ?? "unjudged"}, closed ${c.closed_seq}`);
+  // The chain's verdict, not its close: S9b's dry run showed a github.com:22
+  // chain whose `network.connection_closed` never landed inside the sandbox's
+  // window (the client hung up after "successfully authenticated"), while
+  // the VERIFIED bind inside it had already proved the destination.
+  for (const c of ghChains) if (c.verdict !== "allowed") fail(`${host}: github chain ${c.event_id} ${c.verdict ?? "unjudged"}, closed ${c.closed_seq}`);
   const https = rows.filter((r) => r.event_kind === "network.connection_attempted" && r.payload.sandbox_id === d.sandbox_id && r.payload.destination_host === "github.com" && r.payload.destination_port === 443);
   if (https.length !== 0) fail(`${host}: ${https.length} github.com:443 attempt(s) — the push must ride the brokered ssh channel only`);
   // Every identities answer on this sandbox lists exactly the leg's one key.

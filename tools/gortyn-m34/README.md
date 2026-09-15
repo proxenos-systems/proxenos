@@ -32,8 +32,12 @@ node tools/gortyn-m34/harvest-m34.mjs \
 ```
 
 Each page is `proxenos-test-client --state-dir D query-audit --kind "" --limit
-10000 --since <last>`; the loop stops on an empty page because every query
-appends its own `session.*` + `capability.checked` rows.
+10000 --since <last>`; the loop stops on a SHORT page, never an empty one:
+every query opens a session that appends rows of its own (`session.opened`,
+seven `capability.issued`, `capability.checked`, `session.closed`), so the tail
+never empties and an empty-page rule would loop forever, inflating the log it
+reads. `--max-pages` (default 1000) is the backstop; a leg's collection always
+passes `--until` (the window around one sandbox).
 
 panoptest: `m34-selftest` (the three self-tests) is registered and not in any
 gate; `m34-evidence` joins the `evidence` gate in the commit that lands the
