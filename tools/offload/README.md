@@ -98,7 +98,12 @@ But a different model on another seat or backend is reachable only through an ex
 or a glob that matches a naming convention; several glob matches are tried in list order,
 not by speed or quality; and a glob can't tell a remote GPU model from a local one of the
 same family. So a new seat or backend needs a config line — a llama.cpp seat's
-`gpt-oss-20b`, say, sits in the list without matching any default line.
+`gpt-oss-20b`, say, sits in the list without matching any default line. That one is
+deliberate: measured against the defaults it scored lower on every task and was slower on
+large inputs, and it runs 2–8× slower than the Mac's own `gpt-oss-20b` — add it in the
+per-machine layer when keeping inference off a laptop (heat, battery) matters more than
+speed. Why the list carries no seat, backend, or speed metadata to select on instead:
+[`docs/future/0115`](../../docs/future/0115-model-listing-metadata-for-client-side-selection.md).
 
 ## One-time setup: the local aliases & pinning
 
