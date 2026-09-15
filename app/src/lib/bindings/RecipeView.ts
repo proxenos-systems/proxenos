@@ -55,7 +55,7 @@ allow_http: boolean,
  */
 bandwidth_cap_bps: number | null, 
 /**
- * Explicit SSH-agent brokering opt-in; currently Linux containers only.
+ * Explicit SSH-agent brokering opt-in; every Unix tier since gortyn/3.3.
  */
 agent_brokering: boolean, credential_handles: Array<CredentialHandleRefView>, endpoint_config: EndpointConfigView, 
 /**

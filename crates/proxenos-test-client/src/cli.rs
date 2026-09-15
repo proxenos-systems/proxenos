@@ -625,7 +625,8 @@ pub enum RecipeCommand {
         /// `--interactive` (that runbook is recorded container-only).
         #[arg(long, value_enum, default_value = "container")]
         tier: TierArg,
-        /// Broker the operator's SSH agent into this recipe's Linux container.
+        /// Broker the operator's SSH agent into this recipe's sandbox (every
+        /// Unix tier since gortyn/3.3: container, Firecracker, AVF).
         #[arg(long, default_value_t = false)]
         agent_brokering: bool,
         /// Append an `Ssh` egress destination (repeatable; gortyn/3.4). A

@@ -75,8 +75,9 @@ request. Private keys remain in the operator's agent.
 Enable **Allow SSH-agent brokering** on a recipe, or register one with
 `proxenos-test-client recipe register --name my-agent --agent-brokering`.
 This adds a presence capability and a private per-sandbox socket, exposed as
-`SSH_AUTH_SOCK=/run/proxenos/agent.sock`. Only Linux containers support this
-transport in 3.2; VM launches refuse it until the 3.3 transport lands.
+`SSH_AUTH_SOCK=/run/proxenos/agent.sock` on every Unix tier — the Linux
+container (gortyn/3.2), Firecracker and the macOS VM (gortyn/3.3, over the
+per-VM agent port 52007). Windows (HCS) refuses it typed.
 Existing recipes do not opt in automatically.
 
 The existing grant posture applies: `off` bypasses grant evaluation, `audit`
