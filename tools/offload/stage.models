@@ -4,14 +4,17 @@
 # Override per-run with `--models a,b,c` or `OFFLOAD_STAGE_MODELS=a,b,c`.
 # The Claude reference is added separately (--reference); see the README.
 #
-# Use exact oMLX ids (run `offload models` to list) or your own local/* aliases.
+# Use exact model ids (run `offload models` to list) or your own local/* aliases. Each
+# arm gets its family's request knobs from the profiles in offload.models (thinking off
+# for the Qwens, reasoning effort + budget for gpt-oss on vLLM); an inline `id@k=v`
+# still overrides one arm.
 # A bigger set is fine for exploring; trim to a fast few once you've calibrated.
 
 Qwen3-30B-A3B-Instruct-2507-8bit     # 30B MoE / 3B active — fast, strong all-rounder
-Qwen3.6-35B-A3B-OptiQ-4bit           # 35B MoE — fast, top local drafter; needs thinking OFF in oMLX
-Qwen3.5-9B-OptiQ-4bit                # small Qwen; needs thinking OFF in oMLX
+Qwen3.6-35B-A3B-OptiQ-4bit           # 35B MoE — fast, top local drafter
+Qwen3.5-9B-OptiQ-4bit                # small Qwen
 gpt-oss-120b-MXFP4-Q8                # reasoning — strong on code diffs, slower; needs --max-tokens >= ~1500
-gpt-oss-120b-vllm@reasoning_effort=high@max_tokens=4096  # vLLM on Odin's RTX 6000 (LAN), harmony HIGH reasoning — the @k=v parts land in the request body
+gpt-oss-120b-vllm                    # vLLM on odin's RTX 6000 over the mesh; harmony HIGH reasoning via its profile
 
 # Dropped — not pulling their weight on draft-commit (stage-measured; uncomment to retry):
 # Llama-3.3-70B-Instruct-4bit        # weak draft + ~69 s/run; kept as the local/digest summary alias, just not for drafting

@@ -24,12 +24,16 @@ const USAGE = `offload — delegate summaries/drafts to local models via Proxeno
 
 USAGE
   offload models
-  offload run     --task <name> --model <alias|id> [--input FILE|-] [--text STR] [opts]
+  offload which   --task <name> [--variant NAME] [--model LIST]
+  offload run     --task <name> [--variant NAME] [--model LIST] [--input FILE|-] [--text STR] [opts]
   offload stage   --task <name> [--models a,b,c] [--input FILE|-] [--reference <mode>] [--critic] [opts]
 
 COMMANDS
   models    List the routable aliases + model ids the endpoint exposes (GET /v1/models).
-  run       Send one task to one model; print the result to stdout (stats to stderr).
+  which     Show the candidates a run would try, in order, with the request knobs each
+            one gets (from offload.models). Sends nothing to a model.
+  run       Send one task to the first candidate that serves; print the result to stdout
+            (stats and any fallback notes to stderr).
   stage     Run one task across several models side-by-side for calibration. Drafts get
             a deterministic style-lint, and (by default) a Claude reference via your
             subscription (claude -p).
@@ -38,9 +42,12 @@ TASKS (templates/<name>.md is the system prompt)
   summarize · draft-commit · draft-pr
 
 OPTIONS
-  --task NAME            Selects templates/NAME.md as the system prompt.
-  --model ALIAS|ID       Route target: an alias (local/digest, local/draft, proxenos/default)
-                         or an exact oMLX model id. (run)
+  --task NAME            Selects templates/NAME.md as the system prompt, and the task's
+                         candidate line in offload.models.
+  --variant NAME         Use the config line <task>.<NAME> instead (e.g. summarize.long).
+  --model LIST           Candidates to try in order, comma-separated: aliases (local/draft),
+                         exact model ids, or globs over the live model list (*-vllm).
+                         Overrides the config line. (run, which)
   --models A,B,C         Comma-separated route targets to compare (stage). Omit to use
                          OFFLOAD_STAGE_MODELS or the editable stage.models file.
   --input FILE|-         Read the user message from a file, or '-' / omitted for stdin.
@@ -57,7 +64,8 @@ OPTIONS
                          configured Claude Code model. (Not the --reference-model list.)
   --critic-via MODE      Where the critic runs: 'claude-cli' (default, subscription) or
                          'proxenos' (a local/endpoint model — strictly-local critique).
-  --max-tokens N         Output cap (default 2048).
+  --max-tokens N         Output cap. Default 2048 (8192 for summarize), raised to a matching
+                         profile's max_tokens floor; an explicit value always wins.
   --temperature F        Sampling temperature (optional).
   --stream               Stream tokens as they arrive (run only).
   --json                 stage: emit one machine-readable JSON object to stdout instead
@@ -65,8 +73,19 @@ OPTIONS
   --endpoint URL         Override PROXENOS_ENDPOINT (default ${DEFAULT_ENDPOINT}).
   -h, --help             This help.
 
+MODEL CONFIG (offload.models)
+  The repo default beside this script, with \${XDG_CONFIG_HOME:-~/.config}/proxenos/offload.models
+  layered on top per machine (its task lines replace, its profiles add).
+    profile <glob> key=value …   request-body knobs for model ids matching <glob>
+    task <name> <candidate> …    candidates in preference order; the first that serves wins
+  A candidate hands over to the next when it can't serve right now (no eligible pool,
+  backends unreachable, an engine 5xx, context too long) — never on a malformed request,
+  and not when proxd itself is unreachable.
+
 ENV
   PROXENOS_ENDPOINT      Base URL of the Proxenos endpoint (host listener or sandbox broker).
+  OFFLOAD_MODEL          Candidate list for run/which (comma-separated); overrides the config.
+  OFFLOAD_MODELS_FILE    Use only this config file (instead of the repo default + per-machine).
   OFFLOAD_CLAUDE_CMD     Override the 'claude' binary used for the stage reference.
   OFFLOAD_STAGE_MODELS   Default stage set (comma-separated); overrides stage.models.
   ANTHROPIC_API_KEY      Sent as x-api-key if set; Proxenos strips it (harmless).`;
@@ -76,6 +95,7 @@ const options = {
   task: { type: 'string' },
   model: { type: 'string' },
   models: { type: 'string' },
+  variant: { type: 'string' },
   input: { type: 'string' },
   text: { type: 'string' },
   'max-tokens': { type: 'string' },
@@ -90,7 +110,18 @@ const options = {
   help: { type: 'boolean', short: 'h' },
 };
 
-class OffloadError extends Error {}
+// `status`/`body` carry an HTTP refusal so a run can tell "this candidate can't serve"
+// from "this request is wrong"; `unreachable` marks proxd itself being down;
+// `streamError` an error event inside a streamed response.
+class OffloadError extends Error {
+  constructor(message, { status, body, unreachable, streamError } = {}) {
+    super(message);
+    this.status = status;
+    this.body = body;
+    this.unreachable = unreachable === true;
+    this.streamError = streamError === true;
+  }
+}
 
 function fail(msg) {
   process.stderr.write(`offload: ${msg}\n`);
@@ -263,6 +294,11 @@ async function consumeSSE(res, onDelta) {
       if (evt.type === 'content_block_delta' && evt.delta?.text) {
         text += evt.delta.text;
         onDelta?.(evt.delta.text);
+      } else if (evt.type === 'error') {
+        // An in-stream error must not pass as a finished answer: whatever arrived before
+        // it is partial. Before any token it is a refusal like any other (the run may
+        // hand over); after one, the run refuses to hand over (see cmdRun).
+        throw new OffloadError(`stream error: ${evt.error?.message ?? JSON.stringify(evt)}`, { streamError: true, body: payload });
       } else if (evt.usage) {
         usage = { ...(usage || {}), ...evt.usage };
       } else if (evt.message) {
@@ -274,56 +310,216 @@ async function consumeSSE(res, onDelta) {
   return { text: stripTrailers(normalizePunct(stripThinking(text))), usage, model };
 }
 
-// Per-arm body annotations on a model id: `id@k=v[@k=v…]`, e.g.
-// `gpt-oss-120b-vllm@reasoning_effort=high` or
-// `local/draft@chat_template_kwargs.enable_thinking=false`. The bare id goes
-// on the wire as `model`; each k=v lands in the request body (numeric and
-// true/false values coerced), so an arm can carry engine-specific knobs
-// without a new CLI surface. A DOTTED key builds a nested object — oMLX's
-// only working thinking switch is the nested
-// `chat_template_kwargs.enable_thinking` (top-level is silently ignored), so
-// a flat surface cannot reach it. A part WITHOUT '=' stays part of the id —
-// LM Studio variant ids legitimately contain '@' (`…@4bit`).
+// Set a DOTTED body key to a coerced value (numbers and true/false coerced) — a dotted key
+// builds a nested object, because oMLX's only working thinking switch is the nested
+// `chat_template_kwargs.enable_thinking` (top-level is silently ignored). Refuses the
+// prototype-reaching segments: on a plain object `o.__proto__` IS a non-null object
+// (Object.prototype), so the "create it if missing" walk would land the final assignment
+// on the global prototype for the whole process. Refused rather than skipped: no request
+// body has a key by these names, so one is a mistake or an attack, and a silently-dropped
+// knob is the failure mode this file already warns about elsewhere.
+function setKnob(target, dottedKey, raw, label) {
+  const segs = dottedKey.split('.');
+  if (segs.some((seg) => seg === '__proto__' || seg === 'constructor' || seg === 'prototype')) {
+    throw new OffloadError(`${label} targets a prototype path — refusing`);
+  }
+  let o = target;
+  for (const seg of segs.slice(0, -1)) {
+    if (typeof o[seg] !== 'object' || o[seg] === null) o[seg] = {};
+    o = o[seg];
+  }
+  o[segs[segs.length - 1]] = /^\d+$/.test(raw) ? Number(raw) : raw === 'true' ? true : raw === 'false' ? false : raw;
+}
+
+// Per-candidate body annotations on a model id: `id@k=v[@k=v…]`, e.g.
+// `gpt-oss-120b-vllm@reasoning_effort=high`. The bare id goes on the wire as `model`;
+// each k=v lands in the request body, so a one-off run can carry an engine knob without
+// touching offload.models. A part WITHOUT '=' stays part of the id — LM Studio variant
+// ids legitimately contain '@' (`…@4bit`). `suffix` is the annotation text, re-attached
+// when a glob candidate expands to concrete ids.
 function parseModelAnnotations(model) {
   const parts = String(model).split('@');
   const idParts = [parts[0]];
+  const kvParts = [];
   const extras = {};
   for (const p of parts.slice(1)) {
     const eq = p.indexOf('=');
     if (eq > 0) {
-      const v = p.slice(eq + 1);
-      const coerced = /^\d+$/.test(v) ? Number(v) : v === 'true' ? true : v === 'false' ? false : v;
-      const path = p.slice(0, eq).split('.');
-      // Refuse the prototype-reaching segments. On a plain object `o.__proto__`
-      // IS a non-null object (Object.prototype), so the "create it if missing"
-      // guard below happily walks onto it and the final assignment lands on the
-      // global prototype for the whole process. Refused rather than skipped:
-      // no request body has a key by these names, so one here is a mistake or
-      // an attack, and a silently-dropped knob is the failure mode this file
-      // already warns about elsewhere.
-      if (path.some((seg) => seg === '__proto__' || seg === 'constructor' || seg === 'prototype')) {
-        throw new OffloadError(`model annotation '${p}' targets a prototype path — refusing`);
-      }
-      let o = extras;
-      for (const seg of path.slice(0, -1)) {
-        if (typeof o[seg] !== 'object' || o[seg] === null) o[seg] = {};
-        o = o[seg];
-      }
-      o[path[path.length - 1]] = coerced;
+      setKnob(extras, p.slice(0, eq), p.slice(eq + 1), `model annotation '${p}'`);
+      kvParts.push(p);
     } else {
       idParts.push(p);
     }
   }
-  return { wireModel: idParts.join('@'), extras };
+  return { wireModel: idParts.join('@'), extras, suffix: kvParts.map((p) => `@${p}`).join('') };
 }
 
-async function callModel({ endpoint, model, system, user, maxTokens, temperature, stream, onDelta }) {
-  const url = `${endpoint}/v1/messages`;
+function mergeKnobs(into, from) {
+  for (const [k, v] of Object.entries(from)) {
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      if (typeof into[k] !== 'object' || into[k] === null) into[k] = {};
+      mergeKnobs(into[k], v);
+    } else {
+      into[k] = v;
+    }
+  }
+  return into;
+}
+
+// Case-insensitive whole-string glob, path-style: `*` stays inside one `/`-segment and `**`
+// crosses them, so `*-vllm` names engine model ids without also catching an alias such as
+// `local/critic-vllm` (the listing mixes aliases in, and an alias hides its model's knobs).
+function globRe(glob) {
+  const esc = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${glob.split('**').map((part) => part.split('*').map(esc).join('[^/]*')).join('.*')}$`, 'i');
+}
+
+// The model config — which candidates serve each task, and the request knobs each model
+// family needs — so nothing model-specific lives in this code or in the commands that
+// call it: a new unit, seat, or family is a config line, or nothing at all via a glob.
+// Layers: the repo default beside this script, then the per-machine file (its task lines
+// replace, its profiles add); OFFLOAD_MODELS_FILE names one file used instead of both.
+async function loadModelsConfig() {
+  const only = process.env.OFFLOAD_MODELS_FILE;
+  const xdg = process.env.XDG_CONFIG_HOME || (process.env.HOME ? path.join(process.env.HOME, '.config') : null);
+  const files = only ? [only] : [path.join(SCRIPT_DIR, 'offload.models'), ...(xdg ? [path.join(xdg, 'proxenos', 'offload.models')] : [])];
+  const config = { files: [], profiles: [], tasks: new Map() };
+  for (const file of files) {
+    let text;
+    try {
+      text = await readFile(file, 'utf8');
+    } catch (e) {
+      // A named file must exist; the layered ones are optional (a sandbox guest has no
+      // per-machine layer, and a checkout may predate the repo default).
+      if (only) throw new OffloadError(`OFFLOAD_MODELS_FILE: ${e.message}`);
+      continue;
+    }
+    config.files.push(file);
+    text.split('\n').forEach((raw, i) => {
+      const line = raw.replace(/#.*/, '').trim();
+      if (!line) return;
+      const [kind, name, ...rest] = line.split(/\s+/);
+      const where = `${file}:${i + 1}`;
+      if (kind === 'profile' && name && rest.length) {
+        const knobs = {};
+        for (const kv of rest) {
+          const eq = kv.indexOf('=');
+          if (eq <= 0) throw new OffloadError(`${where}: profile knob '${kv}' is not key=value`);
+          setKnob(knobs, kv.slice(0, eq), kv.slice(eq + 1), `${where}: profile knob '${kv}'`);
+        }
+        config.profiles.push({ glob: name, re: globRe(name), knobs });
+      } else if (kind === 'task' && name && rest.length) {
+        config.tasks.set(name, { candidates: rest, where });
+      } else {
+        throw new OffloadError(`${where}: expected 'profile <glob> key=value …' or 'task <name> <candidate> …'`);
+      }
+    });
+  }
+  return config;
+}
+
+// The request body for one candidate. Knobs stack: every profile whose glob matches the
+// model id (in config order), then the candidate's inline @k=v. A profile's max_tokens is a
+// FLOOR over the task budget — a reasoning family needs room to answer, but must never
+// shrink a larger budget — while an inline max_tokens is exact and --max-tokens beats all.
+function requestBody({ model, system, user, maxTokens, explicitMaxTokens, temperature, stream, config }) {
   const { wireModel, extras } = parseModelAnnotations(model);
-  const body = { model: wireModel, max_tokens: maxTokens, messages: [{ role: 'user', content: user }], ...extras };
+  const knobs = {};
+  for (const p of config?.profiles ?? []) if (p.re.test(wireModel)) mergeKnobs(knobs, p.knobs);
+  const floor = typeof knobs.max_tokens === 'number' ? knobs.max_tokens : 0;
+  delete knobs.max_tokens;
+  const body = { model: wireModel, max_tokens: Math.max(maxTokens, floor), messages: [{ role: 'user', content: user }], ...mergeKnobs(knobs, extras) };
+  if (explicitMaxTokens != null) body.max_tokens = explicitMaxTokens;
   if (system) body.system = system;
   if (temperature != null) body.temperature = temperature;
   if (stream) body.stream = true;
+  return body;
+}
+
+async function listModelIds(endpoint) {
+  let res;
+  try {
+    res = await fetch(`${endpoint}/v1/models`);
+  } catch (e) {
+    throw new OffloadError(`cannot reach ${endpoint} (${e.message}). Is proxd running with http_listen set?`, { unreachable: true });
+  }
+  if (!res.ok) throw new OffloadError(`HTTP ${res.status} from ${endpoint}/v1/models`, { status: res.status });
+  const data = await res.json();
+  return (data.data ?? data.models ?? []).map((m) => m.id ?? m.name).filter(Boolean);
+}
+
+// The candidates a run tries, in order: --model, else OFFLOAD_MODEL, else the task's config
+// line. A glob (`*-vllm`) expands over the endpoint's live model list in list order — the
+// list is a hint (a vanished peer's models linger in it), which is why a candidate that
+// can't serve falls through at call time rather than being trusted here. An id reached
+// twice is tried once.
+async function resolveCandidates(opts, config, endpoint) {
+  const key = opts.variant ? `${opts.task}.${opts.variant}` : opts.task;
+  let list;
+  let source;
+  if (opts.model) [list, source] = [opts.model.split(','), '--model'];
+  else if (process.env.OFFLOAD_MODEL) [list, source] = [process.env.OFFLOAD_MODEL.split(','), 'OFFLOAD_MODEL'];
+  else {
+    const entry = key ? config.tasks.get(key) : undefined;
+    if (!entry) {
+      throw new OffloadError(
+        `no candidates for task '${key ?? ''}': add 'task ${key || '<name>'} <candidate> …' to offload.models (loaded: ${config.files.join(', ') || 'none'}) or pass --model`,
+      );
+    }
+    [list, source] = [entry.candidates, entry.where];
+  }
+  let listed = null;
+  const seen = new Set();
+  const candidates = [];
+  const notes = [];
+  for (const cand of list.map((s) => s.trim()).filter(Boolean)) {
+    const { wireModel, suffix } = parseModelAnnotations(cand);
+    let ids = [wireModel];
+    if (wireModel.includes('*')) {
+      listed ??= await listModelIds(endpoint);
+      const re = globRe(wireModel);
+      ids = listed.filter((id) => re.test(id));
+      if (!ids.length) notes.push(`${wireModel}: nothing listed matches`);
+    }
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      candidates.push({ label: id, wireModel: id, model: `${id}${suffix}` });
+    }
+  }
+  return { candidates, source, notes };
+}
+
+// Whether a failed candidate hands over to the next. Proxenos answers "not servable here"
+// with 404 (no eligible pool / not a known model — a stopped unit, in milliseconds) or 502
+// (every candidate backend unreachable, a peer refusal); an engine's own 5xx, a 403 grant
+// denial, a 429, or a context-window refusal mean THIS model can't take the request. The
+// window refusal is matched on its text whatever the status: vLLM's /v1/messages relays it
+// as a 500 `internal_error` (measured 2026-09-15), other engines as a 400. 413 is proxd's
+// own body cap and binds every candidate alike. A malformed request fails every candidate
+// alike too, and proxd itself being down leaves nothing to fall back to, so those stay
+// fatal. Returns a short reason, or null when fatal.
+const CONTEXT_OVERFLOW = /maximum context length|context (length|window)|prompt is too long|too many (input )?tokens/i;
+function fallbackReason(e) {
+  if (e instanceof OffloadError && e.streamError) return truncate(e.message, 160);
+  if (!(e instanceof OffloadError) || e.unreachable || e.status == null) return null;
+  if (e.status !== 413 && CONTEXT_OVERFLOW.test(e.body ?? '')) {
+    return `context too long for this model (HTTP ${e.status})`;
+  }
+  if ([400, 401, 405, 413, 415, 422].includes(e.status)) return null;
+  let detail = '';
+  try {
+    const j = JSON.parse(e.body);
+    detail = String(j?.error?.message ?? j?.message ?? '');
+  } catch {
+    detail = (e.body ?? '').trim();
+  }
+  return `HTTP ${e.status}${detail ? `: ${truncate(detail, 140)}` : ''}`;
+}
+
+async function callModel({ endpoint, model, system, user, maxTokens, explicitMaxTokens, temperature, stream, onDelta, config }) {
+  const url = `${endpoint}/v1/messages`;
+  const body = requestBody({ model, system, user, maxTokens, explicitMaxTokens, temperature, stream, config });
   const headers = { 'content-type': 'application/json', 'anthropic-version': ANTHROPIC_VERSION };
   if (process.env.ANTHROPIC_API_KEY) headers['x-api-key'] = process.env.ANTHROPIC_API_KEY;
 
@@ -334,15 +530,16 @@ async function callModel({ endpoint, model, system, user, maxTokens, temperature
   } catch (e) {
     throw new OffloadError(
       `cannot reach Proxenos at ${endpoint} (${e.message}). Is proxd running with http_listen set? Override with PROXENOS_ENDPOINT.`,
+      { unreachable: true },
     );
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new OffloadError(`HTTP ${res.status} from ${url}: ${truncate(errText, 600)}`);
+    throw new OffloadError(`HTTP ${res.status} from ${url}: ${truncate(errText, 600)}`, { status: res.status, body: errText });
   }
   if (stream) {
     const { text, usage, model } = await consumeSSE(res, onDelta);
-    return { text, usage, model, latencyMs: Math.round(performance.now() - t0) };
+    return { text, usage, model, latencyMs: Math.round(performance.now() - t0), maxTokens: body.max_tokens };
   }
   const data = await res.json();
   let text = extractText(data);
@@ -356,7 +553,7 @@ async function callModel({ endpoint, model, system, user, maxTokens, temperature
   // Surface truncation explicitly (Anthropic `stop_reason` / OpenAI `finish_reason`) — a
   // capped summary silently loses content, which is otherwise only caught by the cut-off.
   const truncated = data.stop_reason === 'max_tokens' || data.choices?.[0]?.finish_reason === 'length';
-  return { text, usage: data.usage ?? null, model: data.model ?? null, latencyMs: Math.round(performance.now() - t0), truncated };
+  return { text, usage: data.usage ?? null, model: data.model ?? null, latencyMs: Math.round(performance.now() - t0), truncated, maxTokens: body.max_tokens };
 }
 
 // The stage "reference": a fresh Claude draft via the user's subscription (claude -p),
@@ -505,48 +702,77 @@ function stageJson({ task, lintCommit, results, references, critic }, { models, 
 }
 
 async function cmdModels(opts) {
-  const endpoint = resolveEndpoint(opts);
-  let res;
-  try {
-    res = await fetch(`${endpoint}/v1/models`);
-  } catch (e) {
-    throw new OffloadError(`cannot reach ${endpoint} (${e.message}). Is proxd running with http_listen set?`);
-  }
-  if (!res.ok) throw new OffloadError(`HTTP ${res.status} from ${endpoint}/v1/models`);
-  const data = await res.json();
-  const items = data.data ?? data.models ?? [];
-  if (!items.length) {
+  const ids = await listModelIds(resolveEndpoint(opts));
+  if (!ids.length) {
     process.stderr.write('(no models — register an oMLX backend and wait for the probe)\n');
     return;
   }
-  for (const m of items) console.log(m.id ?? m.name ?? JSON.stringify(m));
+  for (const id of ids) console.log(id);
+}
+
+function tokenBudget(opts, fallback) {
+  const explicitMaxTokens = opts['max-tokens'] != null ? parseInt(opts['max-tokens'], 10) : undefined;
+  return { explicitMaxTokens, maxTokens: explicitMaxTokens ?? fallback };
+}
+
+// `offload which` — the dry run for offload.models: the candidates a `run` would try, in
+// order, and the request knobs each one gets. Sends nothing to a model (a glob still
+// reads the live model list, which is what makes its expansion honest).
+async function cmdWhich(opts) {
+  const endpoint = resolveEndpoint(opts);
+  const config = await loadModelsConfig();
+  const { candidates, source, notes } = await resolveCandidates(opts, config, endpoint);
+  const { explicitMaxTokens, maxTokens } = tokenBudget(opts, defaultMaxTokens(opts.task));
+  console.log(`config: ${config.files.join(' < ') || '(none loaded)'}`);
+  console.log(`candidates (${source}), tried in order:`);
+  for (const c of candidates) {
+    const { model: _m, messages: _msgs, ...knobs } = requestBody({ model: c.model, user: '', maxTokens, explicitMaxTokens, config });
+    console.log(`  ${c.label}  ${JSON.stringify(knobs)}`);
+  }
+  for (const n of notes) console.log(`  (${n})`);
 }
 
 async function cmdRun(opts) {
   const endpoint = resolveEndpoint(opts);
-  if (!opts.model) throw new OffloadError('run: --model <alias|id> is required (e.g. local/digest, local/draft)');
   const system = opts.task ? await loadTemplate(opts.task) : null;
   const user = await readInput(opts);
   if (!user.trim()) throw new OffloadError('run: empty input');
-  const maxTokens = parseInt(opts['max-tokens'] ?? String(defaultMaxTokens(opts.task)), 10);
+  const { explicitMaxTokens, maxTokens } = tokenBudget(opts, defaultMaxTokens(opts.task));
   const temperature = opts.temperature != null ? parseFloat(opts.temperature) : undefined;
+  const config = await loadModelsConfig();
+  const { candidates, notes } = await resolveCandidates(opts, config, endpoint);
+  for (const n of notes) process.stderr.write(`[${n} — skipped]\n`);
+  if (!candidates.length) throw new OffloadError('run: no candidate to try (see the notes above)');
 
-  if (opts.stream) {
-    const { model, latencyMs } = await callModel({
-      endpoint, model: opts.model, system, user, maxTokens, temperature,
-      stream: true, onDelta: (t) => process.stdout.write(t),
-    });
-    process.stdout.write('\n');
-    const resolved = model && model !== opts.model ? ` → ${model}` : '';
-    process.stderr.write(`[${opts.model}${resolved} · ${latencyMs} ms]\n`);
-    return;
+  for (const [i, c] of candidates.entries()) {
+    // A stream that has already written tokens cannot hand over: the partial answer is
+    // on stdout, and a second model's answer after it would be a corrupted draft.
+    let wrote = false;
+    try {
+      const r = await callModel({
+        endpoint, model: c.model, system, user, maxTokens, explicitMaxTokens, temperature, config,
+        stream: opts.stream,
+        onDelta: (t) => {
+          wrote = true;
+          process.stdout.write(t);
+        },
+      });
+      if (opts.stream) {
+        process.stdout.write('\n');
+      } else {
+        if (r.truncated) process.stderr.write(`⚠ output truncated at the ${r.maxTokens}-token cap — raise --max-tokens for full output\n`);
+        process.stdout.write(r.text.endsWith('\n') ? r.text : `${r.text}\n`);
+      }
+      const u = r.usage ? ` · in/out ${r.usage.input_tokens ?? '?'}/${r.usage.output_tokens ?? '?'}` : '';
+      const resolved = r.model && r.model !== c.wireModel ? ` → ${r.model}` : '';
+      process.stderr.write(`[${c.label}${resolved} · ${r.latencyMs} ms${u}]\n`);
+      return;
+    } catch (e) {
+      const why = wrote ? null : fallbackReason(e);
+      if (!why || i === candidates.length - 1) throw e;
+      process.stderr.write(`[${c.label}: ${why} — trying the next candidate]\n`);
+    }
   }
-  const { text, usage, model, latencyMs, truncated } = await callModel({ endpoint, model: opts.model, system, user, maxTokens, temperature });
-  if (truncated) process.stderr.write(`⚠ output truncated at the ${maxTokens}-token cap — raise --max-tokens for full output\n`);
-  process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
-  const u = usage ? ` · in/out ${usage.input_tokens ?? '?'}/${usage.output_tokens ?? '?'}` : '';
-  const resolved = model && model !== opts.model ? ` → ${model}` : '';
-  process.stderr.write(`[${opts.model}${resolved} · ${latencyMs} ms${u}]\n`);
 }
 
 // The critic's format criteria are task-specific: a commit message and a PR description
@@ -594,11 +820,11 @@ Use the EXACT model labels shown after "### " in the candidates. Rank best-first
 
 // Dispatch the critic call to the subscription (claude -p) or a local/endpoint
 // model (`--critic-via proxenos`) so strictly-local users can critique too.
-async function callCritic({ via, model, system, user, endpoint, maxTokens }) {
+async function callCritic({ via, model, system, user, endpoint, maxTokens, explicitMaxTokens, config }) {
   if (via === 'proxenos') {
     if (!model) return { text: '(critic error: a local critic needs --critic-model)', error: true };
     try {
-      const r = await callModel({ endpoint, model, system, user, maxTokens });
+      const r = await callModel({ endpoint, model, system, user, maxTokens, explicitMaxTokens, config });
       return { text: r.text, latencyMs: r.latencyMs, model: r.model };
     } catch (e) {
       return { text: `(critic error: ${e.message})`, error: true };
@@ -634,7 +860,10 @@ async function cmdStage(opts) {
   const system = await loadTemplate(opts.task);
   const user = await readInput(opts);
   if (!user.trim()) throw new OffloadError('stage: empty input');
-  const maxTokens = parseInt(opts['max-tokens'] ?? String(defaultMaxTokens(opts.task)), 10);
+  const { explicitMaxTokens, maxTokens } = tokenBudget(opts, defaultMaxTokens(opts.task));
+  // Stage arms stay explicit (no fallback — a comparison wants every arm's own result),
+  // but they get the same per-family profile knobs a run does.
+  const config = await loadModelsConfig();
   const refMode = opts.reference ?? 'claude-cli';
   const lintCommit = opts.task === 'draft-commit';
 
@@ -679,7 +908,7 @@ async function cmdStage(opts) {
     process.stderr.write(`  → ${model}\n`);
     let resp;
     try {
-      resp = { label: model, kind: 'local', ...(await callModel({ endpoint, model, system, user, maxTokens })) };
+      resp = { label: model, kind: 'local', ...(await callModel({ endpoint, model, system, user, maxTokens, explicitMaxTokens, config })) };
     } catch (e) {
       resp = { label: model, kind: 'local', text: `(error: ${e.message})`, error: true };
     }
@@ -693,7 +922,7 @@ async function cmdStage(opts) {
     process.stderr.write(`  → reference: ${refMode} (via Proxenos)\n`);
     let resp;
     try {
-      resp = { label: `${refMode} (via Proxenos)`, kind: 'reference', ...(await callModel({ endpoint, model: refMode, system, user, maxTokens })) };
+      resp = { label: `${refMode} (via Proxenos)`, kind: 'reference', ...(await callModel({ endpoint, model: refMode, system, user, maxTokens, explicitMaxTokens, config })) };
     } catch (e) {
       resp = { label: refMode, kind: 'reference', text: `(error: ${e.message})`, error: true };
     }
@@ -723,6 +952,8 @@ async function cmdStage(opts) {
           user: `THE CHANGE (the diff the messages describe):\n\n${user}\n\nCANDIDATES:\n\n${candidates}`,
           endpoint,
           maxTokens,
+          explicitMaxTokens,
+          config,
         })),
         criticModel: opts['critic-model'],
       };
@@ -753,7 +984,8 @@ async function cmdCritic(opts) {
   const candidates = Array.isArray(payload?.candidates) ? payload.candidates : [];
   if (!candidates.length) throw new OffloadError('critic: no candidates provided');
   const via = opts['critic-via'] === 'proxenos' ? 'proxenos' : 'claude-cli';
-  const maxTokens = parseInt(opts['max-tokens'] ?? '2048', 10);
+  const { explicitMaxTokens, maxTokens } = tokenBudget(opts, 2048);
+  const config = via === 'proxenos' ? await loadModelsConfig() : null;
   process.stderr.write(`  ⚖️  critic (${opts['critic-model'] || (via === 'proxenos' ? 'local' : 'claude default')}, via ${via})…\n`);
   const candidatesText = candidates.map((c) => `### ${c.label}\n${c.text}`).join('\n\n');
   const r = await callCritic({
@@ -763,6 +995,8 @@ async function cmdCritic(opts) {
     user: `THE CHANGE (the diff the messages describe):\n\n${payload.input ?? ''}\n\nCANDIDATES:\n\n${candidatesText}`,
     endpoint,
     maxTokens,
+    explicitMaxTokens,
+    config,
   });
   const parsed = parseCriticJson(r.text);
   process.stdout.write(
@@ -793,6 +1027,7 @@ async function main() {
   }
   try {
     if (cmd === 'models') await cmdModels(opts);
+    else if (cmd === 'which') await cmdWhich(opts);
     else if (cmd === 'run') await cmdRun(opts);
     else if (cmd === 'stage') await cmdStage(opts);
     else if (cmd === 'critic') await cmdCritic(opts);
