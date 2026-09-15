@@ -127,8 +127,16 @@ The script detects this and records what it decided in
 `/etc/ssh/sshd_config.d/.loopback-state`; `--owner service|socket` overrides.
 An empty, unknown, transitional, or transport-error answer from `systemctl
 is-active` is inconclusive and the script refuses before publishing flip
-state. `--owner` is an explicit operator override after inspecting the unit;
-it is not an automatic fallback from a failed systemd query.
+state. A unit that does not *exist* is different: systemd prints `inactive`
+and exits 4 (LSB code 4, "no such unit" in `systemctl(1)`'s table), and the
+script reads that as inactive — Fedora has no `ssh.socket`, Debian no
+`sshd.socket`, and a cancelled legacy dead-man is gone. (gortyn/3.4 F1
+finding D1, 2026-09-14: the 2.4 close-review hardening read code 4 as
+inconclusive, so `status`, `arm`, `deadman` and the legacy `revert` all
+refused on the four 2.4-flipped seats; the self-test now holds the premise
+against a live systemd wherever one answers.) `--owner` is an explicit
+operator override after inspecting the unit; it is not an automatic fallback
+from a failed systemd query.
 
 ```sh
 sudo ./loopback-sshd-linux.sh deadman --deadman-minutes 15   # FIRST (§5)
@@ -406,6 +414,13 @@ sudo bash /tmp/loopback-sshd-linux.sh revert
 
 That copy is valid only while the seat still carries the legacy layout — once
 a generation has been armed there, only the current script understands it.
+
+This path was USED on odin at gortyn/3.4 F1 (2026-09-14, finding D1 in §3):
+the revised script's legacy `revert` restored the listener and then kept the
+marker and state guards, the `1fa31ac` `revert` cleared them, and the
+`1fa31ac` `deadman → arm → verify` re-flipped odin to its 2.4 posture for
+the pause. The classification is fixed in gortyn/3.4; this note stands
+until the §10 rehearsal has run on the fixed script.
 
 Legacy callbacks have no generation decision. Their marker and state are
 therefore retained until cancellation is proved: Linux stops and observes
