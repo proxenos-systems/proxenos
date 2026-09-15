@@ -1348,7 +1348,11 @@ place, no number moved):*
   2026-09-04 correction required; the seat-name half is decided against
   (P3-16).
 
-**For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
+**For the `0.26.0` release notes.** Consolidated at the 3.4 close
+(2026-09-15) from the S5 disclosure block, the 3.3 additions and the plan's
+§Disclosure — one list, so nothing user-visible in this phase is disclosed
+only in a milestone note. Nothing in CI reads this block; it is the
+authoring source for the release body.
 
 - The agent socket and the SSH client plumbing are live on the AVF and
   Firecracker tiers (gortyn/3.3; ONE port, 52007, on both; HCS refuses the
@@ -1405,13 +1409,62 @@ place, no number moved):*
   empty and WARNs (the budget clears fleet-sized stores).
 - `SandboxSummary` (List/Get) gains `recipe_content_hash`.
 
-Open at this cut: un-draft and merge only. Inherited beyond 3.2: the
-`derived` seat name (3.4, with G4); the hlin-1 runner fix (homelab-iac,
-not this repo); `future/0111` + `0114` (the counted audit flag; the
-audit row a cancelled caller loses — one patch PR); `future/0112`
-(noncanonical admitted names — a coordinated v1.0/phase-3 parser +
-matcher change); `future/0113` (a wildcard-heavy known_hosts exhausts
-the matching budget).
+*Added at the 3.4 close:*
+
+- **The agent door is live on every Unix tier**: Linux containers (3.2),
+  and the AVF and Firecracker micro-VMs (3.3). Windows/HCS refuses the
+  directive typed — there is no Windows agent tier and none is planned in
+  this phase (decision 8). A brokered sandbox's `SSH_AUTH_SOCK` is a
+  filtered, audited socket onto the operator's OWN upstream agent: the
+  sandbox never holds a key, every signature is judged on its own, and the
+  identities answer lists only keys a grant covers, with each comment
+  rewritten to the key's fingerprint.
+- **Posture, stated exactly.** `[grants].enforce` defaults to `off`, and at
+  `off` the signing door is an UNFILTERED signing oracle to every brokered
+  sandbox: it forwards to the upstream agent without a `ssh-signing`
+  verdict. That is not the same as "nothing enforces" — ssh ADMISSION is
+  evaluated and enforced at every posture, `off` included. To filter
+  signing, arm the seat per
+  [the grant arming runbook](phase-1-grant-arming-runbook.md); configuring
+  `ssh_agent_socket` on an unarmed seat is the shape to avoid.
+- **The operator CLI** (`proxenos-test-client`) gains `recipe register
+  --ssh`, which registers a recipe declaring `agent_brokering` and its
+  `Ssh` destinations, and `recipe launch --exec`, which runs a scripted
+  series of steps over ONE sandbox session and records a single transcript
+  (each step `sh -c`).
+- **A startup line names the upstream agent socket** and whether the
+  daemon could reach it: the configured path, or the one inherited from
+  the daemon's own `SSH_AUTH_SOCK`, or unset — and the daemon
+  PROBE-CONNECTS, so an unreachable socket is visible at boot rather than
+  at the first signature. Read it: a service manager can inject an agent
+  the operator did not configure (launchd's per-user agent on macOS,
+  `/run/user/<uid>/ssh-agent.socket` under systemd), and unsetting the
+  config key alone therefore does NOT close the door.
+- **The arming runbook** gains a scoped audit step — a soak at
+  `enforce = "audit"` is REQUIRED before `on` for a seat with any
+  non-local-sovereignty backend, because a mis-scoped `endpoint_host`
+  binding fails SILENTLY there; an all-local, ssh-only seat arms directly,
+  with a positive control at `on`. It also warns that `audit` WIDENS ssh
+  admission rather than narrowing it: an uncovered member dial that `off`
+  refuses is admitted advisory, and revocation teardown is suspended for
+  the window. The admission stop is `serve_ssh = false` plus a restart.
+- **Added sign latency is ratified at `< 5 ms`** (G3): measured on the
+  container tier at both postures, the brokered path's added p95 is
+  650 µs unarmed and 712 µs armed, so the enforcement verdict itself costs
+  about 62 µs. Qualified to that instrument — a real `ssh-agent` behind a
+  recording relay, N = 30, one host; an agent that prompts a human (a
+  hardware-backed vault, for instance) is bounded by the human, not by
+  this number.
+
+Open at this cut: the Codex round, then un-draft and merge. Inherited
+beyond 3.2: the hlin-1 runner fix (homelab-iac, not this repo);
+`future/0111` + `0114` (the counted audit flag; the audit row a cancelled
+caller loses — one patch PR); `future/0112` (noncanonical admitted names —
+a coordinated v1.0/phase-3 parser + matcher change); `future/0113` (a
+wildcard-heavy known_hosts exhausts the matching budget); `future/0116`
+(the aging warning names only the set's age). The `derived` seat NAME is
+no longer inherited — it is decided against at 3.4 (plan D2); the row
+carries `derived_device_uuid` and nothing else.
 
 New deps, flagged per convention: `ssh-agent-lib` + RustCrypto `ssh-key`
 (absent from the lock today; both Apache-2.0/MIT — AGPL-outbound compatible;
