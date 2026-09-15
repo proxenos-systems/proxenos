@@ -30,7 +30,9 @@
 //                               host-side ls-remote falls between the push and
 //                               the delete in chain order (the first sandbox's
 //                               destroy precedes this one's create)
-//     M3.4-<host>-recipe.json   `recipe get` of the launched recipe
+//     M3.4-<host>-recipe.json   `recipe get` of the launched recipe (it renders no
+//                               content hash: the launches' recipe.launched rows
+//                               bind it by id and carry the hash)
 //     M3.4-<host>-facts.json    the operator-recorded facts (step roles, keys,
 //                               the GitHub fps, the fresh G4 host fp, the
 //                               host-side ls-remote sha, the branch)
@@ -327,8 +329,8 @@ function checkRecipe(recipe, host, fail) {
   if (!has("github.com", null)) fail(`${host} recipe: no {github.com, ssh} destination`);
   if (host === "thor" && !has("localhost", 2222)) fail("thor recipe: no {localhost:2222, ssh} destination (the G4 sshd)");
   if (host === "odin" && dests.some((d) => d.host === "localhost")) fail("odin recipe: a localhost destination on the off seat");
-  if (typeof recipe.content_hash !== "string" || recipe.content_hash === "") fail(`${host} recipe: no content_hash`);
-  return { destinations: dests.map((d) => `${d.host}${(d.ports ?? []).length ? `:${d.ports.join(",")}` : ""}/${(d.protocols ?? []).join(",")}`), content_hash: recipe.content_hash };
+  if (typeof recipe.id !== "string" || recipe.id === "") fail(`${host} recipe: no id`);
+  return { destinations: dests.map((d) => `${d.host}${(d.ports ?? []).length ? `:${d.ports.join(",")}` : ""}/${(d.protocols ?? []).join(",")}`), content_hash: null };
 }
 
 function checkDriver(driver, host, roles, fail, { label = "driver", exactSteps = null } = {}) {
@@ -407,6 +409,22 @@ function deriveSeat(transcripts, host, fail) {
   // before the delete's sandbox exists, so the host-side ls-remote taken
   // between the two launches saw the pushed branch and nothing after it.
   if (destroyed && delCreated && !(delCreated.sequence > destroyed.sequence)) fail(`${host}: the delete launch's sandbox.created (${delCreated.sequence}) precedes the first launch's sandbox.destroyed (${destroyed.sequence}) — no point between the push and the delete for the host-side ls-remote`);
+  // The recipe on file is the one both launches ran. `recipe get` renders no
+  // content hash, so the binding is the daemon's own rows: each launch's
+  // recipe.launched names the recipe id and carries the hash its
+  // sandbox.created also carries, and the two launches agree.
+  const hashes = [];
+  for (const [label, id, cr] of [["first", d.sandbox_id, created], ["delete", dd.sandbox_id, delCreated]]) {
+    const launched = lifecycle("recipe.launched", id);
+    if (!launched) { fail(`${host}: no recipe.launched for the ${label} launch ${id}`); continue; }
+    if (launched.payload.recipe_id !== recipe.id) fail(`${host}: the ${label} launch ran recipe ${launched.payload.recipe_id}, not the recipe on file ${recipe.id}`);
+    const h = launched.payload.recipe_content_hash;
+    if (typeof h !== "string" || h === "") fail(`${host}: the ${label} launch's recipe.launched carries no recipe_content_hash`);
+    if (cr && cr.payload.recipe_content_hash !== h) fail(`${host}: the ${label} launch's sandbox.created hash ${JSON.stringify(cr.payload.recipe_content_hash)} != its recipe.launched hash ${JSON.stringify(h)}`);
+    hashes.push(h);
+  }
+  if (hashes.length === 2 && hashes[0] !== hashes[1]) fail(`${host}: the two launches ran different recipe contents (${hashes[0]} vs ${hashes[1]})`);
+  recipeFacts.content_hash = hashes[0] ?? null;
   const bootsAcross = created && delDestroyed ? bootBoundaries(rows).filter((r) => r.sequence > created.sequence && r.sequence < delDestroyed.sequence) : [];
   if (bootsAcross.length) fail(`${host}: a boot between the two launches (grant.posture_resolved at ${bootsAcross.map((r) => r.sequence).join(", ")}) — the push and the delete must share one daemon lifetime`);
   const agentRows = rows.filter((r) => r.event_kind === "agent.request" && sandboxIds.includes(r.payload.sandbox_id));

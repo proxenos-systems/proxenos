@@ -90,8 +90,9 @@ export function seatRows(host) {
   row("grant.posture_resolved", { posture: on ? "on" : "off", max_set_staleness_secs: 7776000, subject_user: "u" });
   row("grant.set_installed", { seq: 4, issued_at_unix: F1_ISSUED, records_verified: 6, revoked_grant_ids: [], seat_device_uuid: "seat", source: "file" });
   row("grant.set_aging", { seq: 4, issued_at_unix: F1_ISSUED, age_secs: 1, effective_ceiling_secs: 7776000, ceiling_source: "local", cert_not_after_unix: 1791999617 });
-  row("recipe.launched", { recipe_id: "r1", name: "m34", sandbox_id: sb });
-  row("sandbox.created", { sandbox_id: sb, kind: on ? "native_macos_vm" : "native_linux", recipe_content_hash: "h" });
+  // The daemon's order: sandbox.created, then recipe.launched once setup ran.
+  row("sandbox.created", { sandbox_id: sb, kind: on ? "native_macos_vm" : "native_linux", recipe_content_hash: `h-${host}` });
+  row("recipe.launched", { recipe_id: "r1", name: "m34", sandbox_id: sb, recipe_content_hash: `h-${host}` });
   const S = STEPS[host];
   step(S[0], () => { row("agent.request", ids("c-add")); row("agent.connection_closed", { sandbox_id: sb, connection_id: "c-add", reason: "eof", requests: 1, duration_us: 100 }); });
   step(S[1], () => dial("c-clone", "github.com", 22, GH[0], true));
@@ -101,8 +102,8 @@ export function seatRows(host) {
   row("sandbox.destroyed", { sandbox_id: sb, reason: "recipe launch --exec driver finished", authorizing_capability: "cap-life" });
   // The host-side ls-remote happens here, between the two launches.
   sb = `sb-${host}-del`;
-  row("recipe.launched", { recipe_id: "r1", name: "m34", sandbox_id: sb });
-  row("sandbox.created", { sandbox_id: sb, kind: on ? "native_macos_vm" : "native_linux", recipe_content_hash: "h" });
+  row("sandbox.created", { sandbox_id: sb, kind: on ? "native_macos_vm" : "native_linux", recipe_content_hash: `h-${host}` });
+  row("recipe.launched", { recipe_id: "r1", name: "m34", sandbox_id: sb, recipe_content_hash: `h-${host}` });
   step(DELETE_STEP[host], () => dial("c-del", "github.com", 22, GH[2], true));
   row("sandbox.destroyed", { sandbox_id: sb, reason: "recipe launch --exec driver finished", authorizing_capability: "cap-life-del" });
   return rows;
@@ -125,7 +126,7 @@ function driverDelete(host) {
 function recipe(host) {
   const dests = [{ host: "github.com", ports: [], protocols: ["ssh"] }];
   if (host === "thor") dests.push({ host: "localhost", ports: [2222], protocols: ["ssh"] });
-  return { id: "r1", name: "m34", agent_brokering: true, content_hash: `hash-${host}`, network_policy: { allowed_destinations: dests, allow_http: false, mitm_enabled: false } };
+  return { id: "r1", name: "m34", agent_brokering: true, network_policy: { allowed_destinations: dests, allow_http: false, mitm_enabled: false } };
 }
 
 function facts(host) {
@@ -265,7 +266,11 @@ export const MUTATIONS = [
   ["odin recipe without github", (T) => { recipe_(T, "odin").network_policy.allowed_destinations = []; }, "no {github.com, ssh} destination"],
   ["thor recipe without the G4 sshd", (T) => { recipe_(T, "thor").network_policy.allowed_destinations.pop(); }, "no {localhost:2222, ssh} destination"],
   ["odin recipe with a localhost destination", (T) => { recipe_(T, "odin").network_policy.allowed_destinations.push({ host: "localhost", ports: [2222], protocols: ["ssh"] }); }, "a localhost destination on the off seat"],
-  ["thor recipe without a content hash", (T) => { delete recipe_(T, "thor").content_hash; }, "no content_hash"],
+  ["the recipe on file without an id", (T) => { delete recipe_(T, "thor").id; }, "thor recipe: no id"],
+  ["the launch ran another recipe", (T) => { findRow(T, "odin", (r) => r.event_kind === "recipe.launched" && r.payload.sandbox_id === "sb-odin").payload.recipe_id = "r2"; }, "not the recipe on file"],
+  ["a recipe.launched without a hash", (T) => { delete findRow(T, "thor", (r) => r.event_kind === "recipe.launched" && r.payload.sandbox_id === "sb-thor").payload.recipe_content_hash; }, "carries no recipe_content_hash"],
+  ["sandbox.created's hash differs from recipe.launched's", (T) => { findRow(T, "thor", (r) => r.event_kind === "sandbox.created" && r.payload.sandbox_id === "sb-thor-del").payload.recipe_content_hash = "h-other"; }, "!= its recipe.launched hash"],
+  ["the two launches ran different recipe contents", (T) => { for (const r of rowsOf(T, "odin")) if ((r.event_kind === "recipe.launched" || r.event_kind === "sandbox.created") && r.payload.sandbox_id === "sb-odin-del") r.payload.recipe_content_hash = "h-other"; }, "ran different recipe contents"],
   ["thor recipe with mitm", (T) => { recipe_(T, "thor").network_policy.mitm_enabled = true; }, "mitm_enabled"],
   // Driver record.
   ["odin launched as a VM", (T) => { driver_(T, "odin").launch.kind = "native_linux_vm"; }, "launch kind"],
@@ -412,7 +417,7 @@ export const RECORD_MUTATIONS = [
   ["the hypothesis edited", (r) => { r.hypothesis = "M3.3"; }, "hypothesis is"],
 ];
 
-export const EXPECTED_MUTATIONS = 165;
+export const EXPECTED_MUTATIONS = 169;
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m34-"));
