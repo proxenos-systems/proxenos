@@ -532,7 +532,7 @@ fn opt_string(s: &str) -> Value {
 fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
     // Falls back to a length-only stub on decode failure or unknown kind
     // so the test client keeps working when the daemon ships a new
-    // payload type ahead of this binary. The four gortyn kinds below are
+    // payload type ahead of this binary. The first four gortyn kinds are
     // decoded because the real-fleet evidence is read THROUGH this binary
     // (gortyn/2.4): a ceremony's read-back (`mesh.snapshot_installed`,
     // `grant.set_installed`, `grant.set_rejected`) and the ssh flow rows,
@@ -613,8 +613,259 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
             }),
             Err(_) => unknown_payload(bytes),
         },
+        // gortyn/3.4: the m34 evidence is read THROUGH this binary too — the
+        // door rows, the verdict rows, the egress chain, the exec brackets and
+        // the launch provenance (`docs/prds/gortyn/phase-3-ssh-agent-brokering.md`
+        // 3.4). proto3 `optional` fields are written as the Option itself:
+        // `None` renders `null`, never a default — `key_covered` absent means
+        // no coverage check ran, `Some(false)` means one ran and said no, and
+        // the validator's DOGFOOD.container_off criterion is exactly that
+        // distinction.
+        "agent.request" => match audit_proto::AgentRequestPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "connection_id": p.connection_id,
+                "message_type": p.message_type,
+                "outcome": p.outcome,
+                "reason": p.reason,
+                "detail": p.detail,
+                "key_fingerprint": p.key_fingerprint,
+                "sign_kind": p.sign_kind,
+                "user": p.user,
+                "service": p.service,
+                "namespace": p.namespace,
+                "destination_fingerprint": p.destination_fingerprint,
+                "bound_by": p.bound_by,
+                "derived_device_uuid": p.derived_device_uuid,
+                "key_covered": p.key_covered,
+                "tainted": p.tainted,
+                "posture": p.posture,
+                "grant_id": p.grant_id,
+                "advisory_denial": p.advisory_denial,
+                "duration_us": p.duration_us,
+                "identities_answered": p.identities_answered,
+                "identities_withheld": p.identities_withheld,
+                "client_capability": p.client_capability,
+                "bind_attempt": p.bind_attempt,
+                "is_forwarding": p.is_forwarding,
+                "presence_capability": p.presence_capability,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "agent.connection_closed" => match audit_proto::AgentConnectionClosedPayload::decode(bytes)
+        {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "connection_id": p.connection_id,
+                "reason": p.reason,
+                "requests": p.requests,
+                "duration_us": p.duration_us,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "grant.allowed" => match audit_proto::GrantAllowedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "grant_id": p.grant_id,
+                "class": p.class,
+                "enforcement_point": p.enforcement_point,
+                "counted": p.counted,
+                "advisory": p.advisory,
+                "peer_device_uuid": p.peer_device_uuid,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "grant.denied" => match audit_proto::GrantDeniedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "reason": p.reason,
+                "class": p.class,
+                "enforcement_point": p.enforcement_point,
+                "advisory": p.advisory,
+                "peer_device_uuid": p.peer_device_uuid,
+                "presenting_endpoint_id": p.presenting_endpoint_id,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "grant.posture_resolved" => match audit_proto::GrantPostureResolvedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "posture": p.posture,
+                "max_set_staleness_secs": p.max_set_staleness_secs,
+                "subject_user": p.subject_user,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "grant.set_aging" => match audit_proto::GrantSetAgingPayload::decode(bytes) {
+            Ok(p) => json!({
+                "seq": p.seq,
+                "issued_at_unix": p.issued_at_unix,
+                "age_secs": p.age_secs,
+                "effective_ceiling_secs": p.effective_ceiling_secs,
+                "ceiling_source": p.ceiling_source,
+                "cert_not_after_unix": p.cert_not_after_unix,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "network.connection_attempted" => {
+            match audit_proto::NetworkConnectionAttemptedPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "sandbox_id": p.sandbox_id,
+                    "recipe_id": p.recipe_id,
+                    "destination_host": p.destination_host,
+                    "destination_port": p.destination_port,
+                    "protocol": p.protocol,
+                    "event_id": p.event_id,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "network.connection_allowed" => {
+            match audit_proto::NetworkConnectionAllowedPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "event_id": p.event_id,
+                    "policy_capability_id": p.policy_capability_id,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "network.connection_denied" => {
+            match audit_proto::NetworkConnectionDeniedPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "event_id": p.event_id,
+                    "denial_reason": p.denial_reason,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "network.connection_closed" => {
+            match audit_proto::NetworkConnectionClosedPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "event_id": p.event_id,
+                    "bytes_uploaded": p.bytes_uploaded,
+                    "bytes_downloaded": p.bytes_downloaded,
+                    "duration_ms": p.duration_ms,
+                    "clean_close": p.clean_close,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "sandbox.created" => match audit_proto::SandboxCreatedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "kind": p.kind,
+                "owner_user": p.owner_user,
+                "owning_task": p.owning_task,
+                "authorizing_capability": p.authorizing_capability,
+                "effective_cpu_millicores": p.effective_cpu_millicores,
+                "label": p.label,
+                "recipe_content_hash": p.recipe_content_hash,
+                "mounts": mount_records_to_json(&p.mounts),
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.create_failed" => match audit_proto::SandboxCreateFailedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "spec_kind": p.spec_kind,
+                "reason": p.reason,
+                "detail": p.detail,
+                "authorizing_capability": p.authorizing_capability,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.exec_started" => match audit_proto::SandboxExecStartedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "argv_hash": p.argv_hash,
+                "authorizing_capability": p.authorizing_capability,
+                "wall_time_ms": p.wall_time_ms,
+                "tty": p.tty,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.exec_completed" => match audit_proto::SandboxExecCompletedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "argv_hash": p.argv_hash,
+                "exit_code": p.exit_code,
+                "wall_time_elapsed_ms": p.wall_time_elapsed_ms,
+                "peak_memory_bytes": p.peak_memory_bytes,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.exec_failed" => match audit_proto::SandboxExecFailedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "argv_hash": p.argv_hash,
+                "reason": p.reason,
+                "detail": p.detail,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.signal_sent" => match audit_proto::SandboxSignalSentPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "signal": p.signal,
+                "authorizing_capability": p.authorizing_capability,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.destroyed" => match audit_proto::SandboxDestroyedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "reason": p.reason,
+                "authorizing_capability": p.authorizing_capability,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.unexpected_termination" => {
+            match audit_proto::SandboxUnexpectedTerminationPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "sandbox_id": p.sandbox_id,
+                    "termination_reason": p.termination_reason,
+                    "exit_code": p.exit_code,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "sandbox.orphan_reconciled" => {
+            match audit_proto::SandboxOrphanReconciledPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "sandbox_id": p.sandbox_id,
+                    "reason": p.reason,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "recipe.launched" => match audit_proto::RecipeLaunchedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "recipe_id": p.recipe_id,
+                "name": p.name,
+                "sandbox_id": p.sandbox_id,
+                "lifecycle_capability_id": p.lifecycle_capability_id,
+                "network_policy_capability_id": p.network_policy_capability_id,
+                "exec_capability_id": p.exec_capability_id,
+                "recipe_content_hash": p.recipe_content_hash,
+                "mounts": mount_records_to_json(&p.mounts),
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
         _ => unknown_payload(bytes),
     }
+}
+
+/// The shared mount record on `sandbox.created` and `recipe.launched`
+/// (`MountRecordProto` — backend truth since byzantion/9.1).
+fn mount_records_to_json(mounts: &[audit_proto::MountRecordProto]) -> Vec<Value> {
+    mounts
+        .iter()
+        .map(|m| {
+            json!({
+                "guest_path": m.guest_path,
+                "host_path": m.host_path,
+                "read_write": m.read_write,
+                "realization": m.realization,
+                "role": m.role,
+            })
+        })
+        .collect()
 }
 
 fn unknown_payload(bytes: &[u8]) -> Value {
@@ -4045,5 +4296,356 @@ mod audit_payload_tests {
             decode_payload("ssh.stream_closed", &[0x0f]),
             json!({ "raw_payload_bytes": 1 })
         );
+    }
+
+    fn no_stub(v: &Value) {
+        assert!(v.get("raw_payload_bytes").is_none(), "{v}");
+    }
+
+    /// The door rows (gortyn/3.4). The four proto3 `optional` fields keep
+    /// their PRESENCE: `None` renders `null` (no coverage check ran — the
+    /// `off`-posture shape the DOGFOOD.container_off criterion reads),
+    /// `Some(false)` renders `false`, and a zero count present renders `0`.
+    #[test]
+    fn decode_payload_renders_agent_kinds_and_keeps_optional_presence() {
+        let unchecked = audit_proto::AgentRequestPayload {
+            sandbox_id: "sb-1".into(),
+            connection_id: "c-1".into(),
+            message_type: 13,
+            outcome: "served".into(),
+            reason: String::new(),
+            detail: String::new(),
+            key_fingerprint: "SHA256:k".into(),
+            sign_kind: "userauth".into(),
+            user: "git".into(),
+            service: "ssh-connection".into(),
+            namespace: String::new(),
+            destination_fingerprint: "SHA256:h".into(),
+            bound_by: "both".into(),
+            derived_device_uuid: String::new(),
+            key_covered: None,
+            tainted: false,
+            posture: "off".into(),
+            grant_id: String::new(),
+            advisory_denial: String::new(),
+            duration_us: 987,
+            identities_answered: None,
+            identities_withheld: Some(0),
+            client_capability: "destination_bound".into(),
+            bind_attempt: "verified".into(),
+            is_forwarding: None,
+            presence_capability: "cap-p".into(),
+        };
+        let v = decode_payload("agent.request", &unchecked.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["sandbox_id"], "sb-1");
+        assert_eq!(v["message_type"], 13);
+        assert_eq!(v["outcome"], "served");
+        assert_eq!(v["destination_fingerprint"], "SHA256:h");
+        assert_eq!(v["bound_by"], "both");
+        assert_eq!(v["posture"], "off");
+        assert_eq!(v["duration_us"], 987);
+        assert_eq!(v["client_capability"], "destination_bound");
+        assert_eq!(v["bind_attempt"], "verified");
+        assert_eq!(v["presence_capability"], "cap-p");
+        assert!(v["key_covered"].is_null(), "absent must stay absent: {v}");
+        assert!(v["identities_answered"].is_null(), "{v}");
+        assert_eq!(v["identities_withheld"], 0, "present zero is a zero: {v}");
+        assert!(v["is_forwarding"].is_null(), "{v}");
+        assert_eq!(v["tainted"], false);
+
+        let refused = audit_proto::AgentRequestPayload {
+            outcome: "refused".into(),
+            reason: "no_matching_grant".into(),
+            key_covered: Some(false),
+            posture: "on".into(),
+            identities_answered: Some(1),
+            is_forwarding: Some(false),
+            derived_device_uuid: "00000000-0000-4000-8000-000000005ea7".into(),
+            ..unchecked
+        };
+        let v = decode_payload("agent.request", &refused.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["reason"], "no_matching_grant");
+        assert_eq!(v["key_covered"], false, "checked-and-no is false: {v}");
+        assert_eq!(v["identities_answered"], 1);
+        assert_eq!(v["is_forwarding"], false);
+        assert_eq!(
+            v["derived_device_uuid"],
+            "00000000-0000-4000-8000-000000005ea7"
+        );
+
+        let closed = audit_proto::AgentConnectionClosedPayload {
+            sandbox_id: "sb-1".into(),
+            connection_id: "c-1".into(),
+            reason: "eof".into(),
+            requests: 4,
+            duration_us: 12_345,
+        };
+        let v = decode_payload("agent.connection_closed", &closed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["connection_id"], "c-1");
+        assert_eq!(v["reason"], "eof");
+        assert_eq!(v["requests"], 4);
+        assert_eq!(v["duration_us"], 12_345);
+    }
+
+    #[test]
+    fn decode_payload_renders_grant_verdict_kinds() {
+        let allowed = audit_proto::GrantAllowedPayload {
+            grant_id: "ssh-signing-mac-dev-github".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            counted: false,
+            advisory: false,
+            peer_device_uuid: String::new(),
+        };
+        let v = decode_payload("grant.allowed", &allowed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["grant_id"], "ssh-signing-mac-dev-github");
+        assert_eq!(v["class"], "ssh-signing");
+        assert_eq!(v["enforcement_point"], "ssh_signing");
+        assert_eq!(v["counted"], false);
+        assert_eq!(v["advisory"], false);
+
+        let denied = audit_proto::GrantDeniedPayload {
+            reason: "no_matching_grant".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            advisory: true,
+            peer_device_uuid: "peer".into(),
+            presenting_endpoint_id: "ep".into(),
+        };
+        let v = decode_payload("grant.denied", &denied.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["reason"], "no_matching_grant");
+        assert_eq!(v["advisory"], true);
+        assert_eq!(v["peer_device_uuid"], "peer");
+        assert_eq!(v["presenting_endpoint_id"], "ep");
+
+        let posture = audit_proto::GrantPostureResolvedPayload {
+            posture: "on".into(),
+            max_set_staleness_secs: 7_776_000,
+            subject_user: "u".into(),
+        };
+        let v = decode_payload("grant.posture_resolved", &posture.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["posture"], "on");
+        assert_eq!(v["max_set_staleness_secs"], 7_776_000);
+        assert_eq!(v["subject_user"], "u");
+
+        let aging = audit_proto::GrantSetAgingPayload {
+            seq: 4,
+            issued_at_unix: 1_789_400_000,
+            age_secs: 86_400,
+            effective_ceiling_secs: 7_776_000,
+            ceiling_source: "signer".into(),
+            cert_not_after_unix: 1_791_992_417,
+        };
+        let v = decode_payload("grant.set_aging", &aging.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["seq"], 4);
+        assert_eq!(v["age_secs"], 86_400);
+        assert_eq!(v["ceiling_source"], "signer");
+        assert_eq!(v["cert_not_after_unix"], 1_791_992_417u64);
+    }
+
+    #[test]
+    fn decode_payload_renders_network_connection_kinds() {
+        let attempted = audit_proto::NetworkConnectionAttemptedPayload {
+            sandbox_id: "sb-1".into(),
+            recipe_id: "r-1".into(),
+            destination_host: "github.com".into(),
+            destination_port: 22,
+            protocol: "ssh".into(),
+            event_id: "ev-1".into(),
+        };
+        let v = decode_payload("network.connection_attempted", &attempted.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["destination_host"], "github.com");
+        assert_eq!(v["destination_port"], 22);
+        assert_eq!(v["protocol"], "ssh");
+        assert_eq!(v["event_id"], "ev-1");
+        assert_eq!(v["recipe_id"], "r-1");
+
+        let allowed = audit_proto::NetworkConnectionAllowedPayload {
+            event_id: "ev-1".into(),
+            policy_capability_id: "cap-n".into(),
+        };
+        let v = decode_payload("network.connection_allowed", &allowed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["event_id"], "ev-1");
+        assert_eq!(v["policy_capability_id"], "cap-n");
+
+        let denied = audit_proto::NetworkConnectionDeniedPayload {
+            event_id: "ev-2".into(),
+            denial_reason: "destination_not_in_policy".into(),
+        };
+        let v = decode_payload("network.connection_denied", &denied.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["denial_reason"], "destination_not_in_policy");
+
+        let closed = audit_proto::NetworkConnectionClosedPayload {
+            event_id: "ev-1".into(),
+            bytes_uploaded: 3_000,
+            bytes_downloaded: 4_000,
+            duration_ms: 250,
+            clean_close: true,
+        };
+        let v = decode_payload("network.connection_closed", &closed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["bytes_uploaded"], 3_000);
+        assert_eq!(v["bytes_downloaded"], 4_000);
+        assert_eq!(v["duration_ms"], 250);
+        assert_eq!(v["clean_close"], true);
+    }
+
+    #[test]
+    fn decode_payload_renders_sandbox_lifecycle_kinds() {
+        let mount = audit_proto::MountRecordProto {
+            guest_path: "/workspace".into(),
+            host_path: "/tmp/w".into(),
+            read_write: true,
+            realization: "virtiofs".into(),
+            role: String::new(),
+        };
+        let created = audit_proto::SandboxCreatedPayload {
+            sandbox_id: "sb-1".into(),
+            kind: "native_macos_vm".into(),
+            owner_user: "u".into(),
+            owning_task: String::new(),
+            authorizing_capability: "cap-l".into(),
+            effective_cpu_millicores: 2000,
+            label: "m34".into(),
+            mounts: vec![mount],
+            recipe_content_hash: "abc".into(),
+        };
+        let v = decode_payload("sandbox.created", &created.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["kind"], "native_macos_vm");
+        assert_eq!(v["effective_cpu_millicores"], 2000);
+        assert_eq!(v["recipe_content_hash"], "abc");
+        assert_eq!(v["mounts"][0]["guest_path"], "/workspace");
+        assert_eq!(v["mounts"][0]["host_path"], "/tmp/w");
+        assert_eq!(v["mounts"][0]["read_write"], true);
+        assert_eq!(v["mounts"][0]["realization"], "virtiofs");
+        assert_eq!(v["mounts"][0]["role"], "");
+
+        let failed = audit_proto::SandboxCreateFailedPayload {
+            spec_kind: "native_linux".into(),
+            reason: "unavailable".into(),
+            detail: "d".into(),
+            authorizing_capability: "cap-l".into(),
+        };
+        let v = decode_payload("sandbox.create_failed", &failed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["spec_kind"], "native_linux");
+        assert_eq!(v["reason"], "unavailable");
+
+        let started = audit_proto::SandboxExecStartedPayload {
+            sandbox_id: "sb-1".into(),
+            argv_hash: "h1".into(),
+            authorizing_capability: "cap-e".into(),
+            wall_time_ms: 30_000,
+            tty: false,
+        };
+        let v = decode_payload("sandbox.exec_started", &started.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["argv_hash"], "h1");
+        assert_eq!(v["wall_time_ms"], 30_000);
+        assert_eq!(v["tty"], false);
+
+        let completed = audit_proto::SandboxExecCompletedPayload {
+            sandbox_id: "sb-1".into(),
+            argv_hash: "h1".into(),
+            exit_code: 3,
+            wall_time_elapsed_ms: 12,
+            peak_memory_bytes: 4096,
+        };
+        let v = decode_payload("sandbox.exec_completed", &completed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["argv_hash"], "h1");
+        assert_eq!(v["exit_code"], 3);
+        assert_eq!(v["peak_memory_bytes"], 4096);
+
+        let exec_failed = audit_proto::SandboxExecFailedPayload {
+            sandbox_id: "sb-1".into(),
+            argv_hash: "h2".into(),
+            reason: "timeout".into(),
+            detail: String::new(),
+        };
+        let v = decode_payload("sandbox.exec_failed", &exec_failed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["argv_hash"], "h2");
+        assert_eq!(v["reason"], "timeout");
+
+        let signal = audit_proto::SandboxSignalSentPayload {
+            sandbox_id: "sb-1".into(),
+            signal: "SIGTERM".into(),
+            authorizing_capability: "cap-l".into(),
+        };
+        let v = decode_payload("sandbox.signal_sent", &signal.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["signal"], "SIGTERM");
+
+        let destroyed = audit_proto::SandboxDestroyedPayload {
+            sandbox_id: "sb-1".into(),
+            reason: "driver finished".into(),
+            authorizing_capability: "cap-l".into(),
+        };
+        let v = decode_payload("sandbox.destroyed", &destroyed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["reason"], "driver finished");
+        assert_eq!(v["authorizing_capability"], "cap-l");
+
+        let unexpected = audit_proto::SandboxUnexpectedTerminationPayload {
+            sandbox_id: "sb-1".into(),
+            termination_reason: "signaled".into(),
+            exit_code: -1,
+        };
+        let v = decode_payload(
+            "sandbox.unexpected_termination",
+            &unexpected.encode_to_vec(),
+        );
+        no_stub(&v);
+        assert_eq!(v["termination_reason"], "signaled");
+        assert_eq!(v["exit_code"], -1);
+
+        let orphan = audit_proto::SandboxOrphanReconciledPayload {
+            sandbox_id: "sb-9".into(),
+            reason: "daemon_restart".into(),
+        };
+        let v = decode_payload("sandbox.orphan_reconciled", &orphan.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["sandbox_id"], "sb-9");
+        assert_eq!(v["reason"], "daemon_restart");
+    }
+
+    #[test]
+    fn decode_payload_renders_recipe_launched_with_mounts() {
+        let launched = audit_proto::RecipeLaunchedPayload {
+            recipe_id: "r-1".into(),
+            name: "m34".into(),
+            sandbox_id: "sb-1".into(),
+            lifecycle_capability_id: "cap-l".into(),
+            network_policy_capability_id: "cap-n".into(),
+            exec_capability_id: "cap-e".into(),
+            mounts: vec![audit_proto::MountRecordProto {
+                guest_path: "/harness".into(),
+                host_path: String::new(),
+                read_write: true,
+                realization: "tmpfs".into(),
+                role: "harness".into(),
+            }],
+            recipe_content_hash: "abc".into(),
+        };
+        let v = decode_payload("recipe.launched", &launched.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["name"], "m34");
+        assert_eq!(v["exec_capability_id"], "cap-e");
+        assert_eq!(v["recipe_content_hash"], "abc");
+        assert_eq!(v["mounts"][0]["role"], "harness");
+        assert_eq!(v["mounts"][0]["realization"], "tmpfs");
+        assert_eq!(v["mounts"][0]["host_path"], "");
     }
 }
