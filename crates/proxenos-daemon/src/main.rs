@@ -638,6 +638,39 @@ async fn main() -> anyhow::Result<()> {
     // broker re-checks the presence capability per request. `upstream`
     // unset ⇒ `available()` is false ⇒ a requested channel refuses
     // `unavailable` at create on every tier.
+    // gortyn/3.4 P3-10: say where the upstream came from and whether it
+    // answers, ONCE at startup. The door itself never probes — an
+    // unreachable upstream is a per-request refusal — but a launcher-side
+    // fault (a stale `SSH_AUTH_SOCK`, a macOS privacy denial that returns
+    // with every re-signed build) would otherwise show up only as an
+    // undetailed `upstream_unavailable` on the first sandbox sign, long
+    // after the operator has walked away from the restart.
+    #[cfg(unix)]
+    match &launch.ssh_agent_socket {
+        None => tracing::info!(
+            target: "agent",
+            source = launch.ssh_agent_socket_source.describe(),
+            "upstream agent socket"
+        ),
+        Some(path) => match agent::probe_upstream(path).await {
+            Ok(()) => tracing::info!(
+                target: "agent",
+                source = launch.ssh_agent_socket_source.describe(),
+                path = %path.display(),
+                probe = "ok",
+                "upstream agent socket"
+            ),
+            Err(error) => tracing::warn!(
+                target: "agent",
+                source = launch.ssh_agent_socket_source.describe(),
+                path = %path.display(),
+                probe = "failed",
+                %error,
+                "upstream agent socket unreachable — the door will answer upstream_unavailable \
+                 (macOS: check System Settings › Privacy & Security for proxd)"
+            ),
+        },
+    }
     #[cfg(unix)]
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
         Arc::new(agent::AgentBroker {

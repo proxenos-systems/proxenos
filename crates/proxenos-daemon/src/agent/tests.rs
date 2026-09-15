@@ -1289,3 +1289,34 @@ async fn initial_upstream_dial_failure_allows_the_first_connection_to_recover() 
         assert_eq!(closed.connection_id, rows[0].connection_id);
     }
 }
+
+/// The P3-10 startup probe tells a live listener from the two launcher-side
+/// faults the startup line exists to surface: a socket file whose agent has
+/// gone (bound then dropped — the "agent not running" shape) and a path that
+/// was never there. Each is a distinct `io::ErrorKind`, so a restart log can
+/// name which one the operator is looking at.
+#[tokio::test]
+async fn probe_upstream_distinguishes_listener_refused_and_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("live.sock");
+    let _listener = UnixListener::bind(&live).unwrap();
+    probe_upstream(&live)
+        .await
+        .expect("a bound listener answers");
+
+    let stale = dir.path().join("stale.sock");
+    drop(UnixListener::bind(&stale).unwrap());
+    assert!(stale.exists(), "the socket file outlives its listener");
+    assert_eq!(
+        probe_upstream(&stale).await.unwrap_err().kind(),
+        std::io::ErrorKind::ConnectionRefused
+    );
+
+    assert_eq!(
+        probe_upstream(&dir.path().join("absent.sock"))
+            .await
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+}
