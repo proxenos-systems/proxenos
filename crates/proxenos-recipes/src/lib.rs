@@ -52,6 +52,10 @@ pub use proxenos_types::{CredentialId, RecipeId};
 // callers that build/adjust descriptors need it without a direct
 // proxenos-sandbox edge (byzantion/8.3 — the CLI's `--tier` mapper).
 pub use proxenos_sandbox::SandboxKindRequest;
+// Part of `HarnessRecipe`'s public `network_policy` surface, so a caller
+// that appends a destination (gortyn/3.4 — the CLI's `--ssh` rows) needs
+// the types without a direct proxenos-capabilities edge.
+pub use proxenos_capabilities::{AllowedDestination, DnsHostPattern, Protocol};
 
 /// SHA-256 of the validated, canonical stored recipe descriptor. Computing
 /// this at launch records the exact recipe revision that created a sandbox.

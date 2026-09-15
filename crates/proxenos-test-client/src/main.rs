@@ -2487,6 +2487,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             interactive,
             tier,
             agent_brokering,
+            ssh,
         } => {
             recipe_register(
                 conn,
@@ -2498,6 +2499,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 *interactive,
                 *tier,
                 *agent_brokering,
+                ssh,
             )
             .await
         }
@@ -2534,6 +2536,7 @@ async fn recipe_register(
     interactive: bool,
     tier: cli::TierArg,
     agent_brokering: bool,
+    ssh: &[String],
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // byzantion/8.3: the interactive runbook is the config-dir Bind-mount
@@ -2566,7 +2569,7 @@ async fn recipe_register(
     // take none of Claude Code's variant knobs. `--model` overrides the brokered
     // alias; everything else is rejected loudly. OpenCode is registerable here
     // but is NOT a seeded default (best-effort local tool-calling).
-    if let cli::HarnessArg::Pi | cli::HarnessArg::Opencode = harness {
+    let mut recipe = if let cli::HarnessArg::Pi | cli::HarnessArg::Opencode = harness {
         if base_url.is_some() {
             return Err(anyhow!(
                 "--harness {} is broker-only; do not pass --base-url",
@@ -2596,15 +2599,13 @@ async fn recipe_register(
         // REGISTERED copy carries the operator's explicit `--tier` choice
         // (default: container — the escape-hatch posture).
         r.kind_requested = kind_for_tier;
-        r.agent_brokering = agent_brokering;
         if let Some(m) = model {
             r.endpoint_config.model_override = Some(m.to_string());
         }
         r.validate()
             .map_err(|e| anyhow!("the built-in harness recipe is invalid: {e}"))?;
-        return register_built_recipe(conn, &capability_id, &r).await;
-    }
-    let mut recipe = if interactive {
+        r
+    } else if interactive {
         // The interactive-broker variant (future/0030): broker-only (reject
         // --base-url) and credential-required (claude's own startup auth gate
         // needs the key — see claude_code_interactive_broker_variant).
@@ -2643,8 +2644,51 @@ async fn recipe_register(
         r
     };
     recipe.agent_brokering = agent_brokering;
+    // The builders' policies are validated already; a validated destination
+    // pushed onto a validated policy stays valid, and `validate()` re-checks
+    // the whole descriptor below regardless.
+    recipe
+        .network_policy
+        .allowed_destinations
+        .extend(ssh_destinations(ssh)?);
     recipe.validate()?;
     register_built_recipe(conn, &capability_id, &recipe).await
+}
+
+/// `--ssh HOST[:PORT]` → one `Ssh` destination each (gortyn/3.4). A bare
+/// host carries NO port so the policy admits the scheme default (22) —
+/// the ADR 0037 shape; a nonstandard port is explicit. The split is on the
+/// LAST colon and a host still holding one is refused: an IPv6 literal
+/// would parse as host `::1` port `2222` or `::` port `1`, and neither is
+/// what was typed.
+fn ssh_destinations(specs: &[String]) -> anyhow::Result<Vec<proxenos_recipes::AllowedDestination>> {
+    specs
+        .iter()
+        .map(|spec| {
+            let (host, ports) = match spec.rsplit_once(':') {
+                Some((host, port)) => {
+                    let port: u16 = port
+                        .parse()
+                        .map_err(|e| anyhow!("--ssh {spec}: port {port:?} is not a u16: {e}"))?;
+                    (host, vec![port])
+                }
+                None => (spec.as_str(), vec![]),
+            };
+            if host.contains(':') {
+                return Err(anyhow!(
+                    "--ssh {spec}: IPv6 literals are not accepted — use a hostname"
+                ));
+            }
+            let pattern = proxenos_recipes::DnsHostPattern::parse(host)
+                .map_err(|e| anyhow!("--ssh {spec}: {e}"))?;
+            proxenos_recipes::AllowedDestination::new(
+                pattern,
+                ports,
+                vec![proxenos_recipes::Protocol::Ssh],
+            )
+            .map_err(|e| anyhow!("--ssh {spec}: {e}"))
+        })
+        .collect()
 }
 
 /// Encode a built-in recipe descriptor, register it (the daemon ignores the
@@ -2984,6 +3028,9 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             })
             .collect::<Vec<_>>(),
         "endpoint": endpoint,
+        // gortyn/3.2's opt-in, surfaced at 3.4 so a registered recipe's
+        // brokering posture is readable from the CLI's own output.
+        "agent_brokering": r.agent_brokering,
         // Handle REFS only — a credential id + target env var; a recipe row
         // (and so this dump) never holds key material.
         "credential_handles": r
@@ -3348,6 +3395,70 @@ fn filter_stage_str(i: i32) -> &'static str {
         P::FilterStagePeerUnreachable => "peer_unreachable",
         P::FilterStageCapabilityGate => "capability_gate",
         P::FilterStageUnspecified => "unspecified",
+    }
+}
+
+#[cfg(test)]
+mod ssh_destination_tests {
+    //! `--ssh HOST[:PORT]` (gortyn/3.4): the ADR 0037 shape — a bare host
+    //! carries no port (the policy admits the scheme default 22), a
+    //! nonstandard port is explicit, and the row lands in the descriptor
+    //! the content hash covers.
+
+    use super::*;
+    use proxenos_recipes::{AllowedDestination, DnsHostPattern, Protocol};
+
+    fn row(d: &AllowedDestination) -> (String, Vec<u16>, Vec<Protocol>) {
+        let host = match &d.host_pattern {
+            DnsHostPattern::Exact(h) => h.clone(),
+            DnsHostPattern::SubdomainGlob(h) => format!("*.{h}"),
+            other => panic!("unexpected host pattern {other:?}"),
+        };
+        (host, d.ports.clone(), d.protocols.clone())
+    }
+
+    #[test]
+    fn ssh_destinations_parses_host_and_host_port_and_refuses_bad_specs() {
+        let ok = ssh_destinations(&[
+            "github.com".into(),
+            "localhost:2222".into(),
+            "*.corp.example".into(),
+        ])
+        .unwrap();
+        let rows: Vec<_> = ok.iter().map(row).collect();
+        assert_eq!(
+            rows,
+            [
+                ("github.com".to_string(), vec![], vec![Protocol::Ssh]),
+                ("localhost".to_string(), vec![2222], vec![Protocol::Ssh]),
+                ("*.corp.example".to_string(), vec![], vec![Protocol::Ssh]),
+            ]
+        );
+        assert!(ssh_destinations(&[]).unwrap().is_empty());
+        for bad in ["x:0", "x:abc", "x:1:2", "::1", "[::1]:22", ":22", "x:", ""] {
+            let err = ssh_destinations(&[bad.to_string()])
+                .expect_err(bad)
+                .to_string();
+            assert!(err.starts_with("--ssh "), "{bad}: {err}");
+        }
+    }
+
+    /// Nothing else in the tree pins that the recipe hash moves with the
+    /// policy — the m34 record relies on it (each seat's hash is recorded,
+    /// thor's differs from odin's BY DESIGN because of its extra `--ssh`).
+    #[test]
+    fn ssh_destinations_change_the_recipe_content_hash() {
+        let plain = proxenos_recipes::claude_code_variant("m34", None, None, None).unwrap();
+        let mut with_ssh = proxenos_recipes::claude_code_variant("m34", None, None, None).unwrap();
+        with_ssh
+            .network_policy
+            .allowed_destinations
+            .extend(ssh_destinations(&["localhost:2222".into()]).unwrap());
+        with_ssh.validate().unwrap();
+        assert_ne!(
+            proxenos_recipes::content_hash(&plain).unwrap(),
+            proxenos_recipes::content_hash(&with_ssh).unwrap()
+        );
     }
 }
 

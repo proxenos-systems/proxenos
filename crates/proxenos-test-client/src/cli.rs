@@ -628,6 +628,15 @@ pub enum RecipeCommand {
         /// Broker the operator's SSH agent into this recipe's Linux container.
         #[arg(long, default_value_t = false)]
         agent_brokering: bool,
+        /// Append an `Ssh` egress destination (repeatable; gortyn/3.4). A
+        /// bare `HOST` admits the scheme default, port 22; a nonstandard port
+        /// is declared explicitly as `HOST:PORT` (ADR 0037 — the label is a
+        /// declaration, host+port are enforced). Hostnames and IPv4 literals
+        /// only. The row is added beside the harness Https rows, so
+        /// `--ssh github.com` is a SEPARATE row from the seeded
+        /// `github.com:443 https` one.
+        #[arg(long = "ssh", value_name = "HOST[:PORT]")]
+        ssh: Vec<String>,
     },
     /// Remove a recipe by id.
     Remove { recipe_id: String },
@@ -1147,6 +1156,43 @@ mod tests {
                 );
             }
             other => panic!("expected Sandbox Create, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_recipe_register_with_repeatable_ssh() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "register",
+            "--name",
+            "m34",
+            "--agent-brokering",
+            "--ssh",
+            "github.com",
+            "--ssh",
+            "localhost:2222",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Recipe(RecipeCommand::Register {
+                name,
+                agent_brokering,
+                ssh,
+                ..
+            }) => {
+                assert_eq!(name, "m34");
+                assert!(agent_brokering);
+                assert_eq!(ssh, ["github.com", "localhost:2222"]);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let bare =
+            Args::try_parse_from(["proxenos-test-client", "recipe", "register", "--name", "x"])
+                .unwrap();
+        match bare.command {
+            Command::Recipe(RecipeCommand::Register { ssh, .. }) => assert!(ssh.is_empty()),
+            other => panic!("unexpected: {other:?}"),
         }
     }
 
