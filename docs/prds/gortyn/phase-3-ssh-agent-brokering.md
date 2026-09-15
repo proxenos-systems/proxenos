@@ -147,6 +147,11 @@ want `git push` today).
      field. A seat name may be DERIVED at audit time when the daemon's ssh
      pin store maps the host key to a fleet `device_uuid`, recorded as
      derived; otherwise absent — a public host is named by its key alone.
+     *As built (2026-09-15, gortyn/3.4 plan D2):* "recorded as derived" is
+     the row's `derived_device_uuid` (`agent.request` field 14) — the seat's
+     identity under ADR 0030 — never a name; a human-readable name is
+     rendered by the READER from its own petnames, not written into the
+     chain.
    - *Renderable-scalar note (as-built 2026-09-07, gortyn/3.2 — the code
      review's C21 handoff):* the parsed `user` and `namespace` obey the grant
      format's renderable-scalar rule (no C0/C1 controls, no bidi-format or
@@ -563,7 +568,13 @@ host, wrong protocol" case exists (network-policy.md says so); the
 `derived` seat NAME on the agent row is placed at 3.4 with G4 (field 27 by
 append; `derived_device_uuid` = 14 is the uuid half today; the name needs
 the fleet view's uuid→name binding, which G4's real-fleet evaluation
-supplies). The as-built re-read: `signing_verdict`'s "no production caller
+supplies). *Recast 2026-09-15 (gortyn/3.4 plan D2): field 27 is decided
+AGAINST, not deferred — no authoritative seat-side name exists (ADR 0030
+decision 6 removed wire labels; tag 98 carries none; the "fleet view's
+uuid→name binding" has no code), and a name in a fleet-readable hash chain is
+written forever. The decoration stays `derived_device_uuid` (14). Reopening
+trigger: a phone-signed naming artifact — and even then render-at-read is
+preferred.* The as-built re-read: `signing_verdict`'s "no production caller
 until phase-3" (invariants.md, `ssh.rs`) → the door; the tag-28 bullet's
 "per-accept check" → per-request (it contradicted its own "every REQUEST"
 clause); `future/0109`'s per-connection stream marked as built; the sandbox
@@ -991,9 +1002,10 @@ bracket stays UNRATIFIED — ratified or retained at 3.4.* **G4** auth attempt t
 non-granted host from an OpenSSH ≥ 8.9 client is denied with a
 host-key-fingerprint-bearing audit line (corrected 2026-09-04 from
 "hostname-bearing"; a seat name beside it, marked derived, when the daemon's
-pin store maps that key to a fleet `device_uuid`, else absent) — on the real
-fleet at 3.4, with the dogfood, recording which channel bound the
-destination.
+pin store maps that key to a fleet `device_uuid`, else absent; read as the
+row's `derived_device_uuid`, not a name — 3.4 as-built, 2026-09-15, plan D2)
+— on the real fleet at 3.4, with the dogfood, recording which channel bound
+the destination.
 
 **Mesh agent forwarding — moved to
 [gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (2026-09-04).** The agent
@@ -1097,7 +1109,9 @@ above collapses into `agent.request`'s fields, with `bound_by` realized as
 `hostbound | session_bind | both | none`, the client's capability as
 `client_capability` (`destination_bound | destination_unbound` — observed
 protocol behaviour, never a version guess), and the derived seat as a
-pin-store lookup that decorates only a unique match. Spike and capstone
+pin-store lookup that decorates only a unique match. *3.4 (2026-09-15):*
+that lookup IS the seat field — `derived_device_uuid`; no name field follows
+(the S9 note's field 27, decided against). Spike and capstone
 evidence JSONL stays separate under `results/` — evidence files, not the
 audit stream.
 

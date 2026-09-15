@@ -4209,12 +4209,20 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
 
 - **Enforcement posture is three-valued and defaults OFF.** `[grants].enforce`
   is `off` | `audit` | `on`; an absent table means `off`, which computes no
-  verdict at all and leaves request handling byte-identical to a daemon built
-  before the plane existed. `audit` computes the whole verdict, records it, and
-  serves anyway — it is not a nicety but the instrument that finds a
-  string-matching defect on a live seat without an outage, and the arming
-  runbook (`docs/prds/gortyn/phase-1-grant-arming-runbook.md`) makes it a
-  REQUIRED step rather than an optional one. `enforce !=
+  SIGNING or EGRESS verdict — those two paths serve as a daemon built before
+  the plane existed would. ssh ADMISSION is the exception on every posture: a
+  serving seat (`serve_ssh = true`) evaluates and enforces admission at `off`
+  and `on` alike (gortyn/2.4 recorded its real-fleet posture at `off`), and
+  `audit` WIDENS it (an uncovered member dial is admitted advisory; the
+  revocation sweep's retention clause collapses to keep). `audit` computes the
+  whole verdict, records it, and serves anyway — it is not a nicety but the
+  instrument that finds a string-matching defect on a live seat without an
+  outage, and the arming runbook
+  (`docs/prds/gortyn/phase-1-grant-arming-runbook.md`) makes it a REQUIRED
+  step for a seat with a non-local-sovereignty backend; an all-local,
+  ssh-only seat arms directly with a positive control at `on` (a mis-composed
+  signing grant fails silently there — filtered + pre-check refused, no
+  `grant.denied`). `enforce !=
   "off"` with no `[mesh]` table REFUSES STARTUP (the
   `refuse_mesh_config_if_unbuilt` precedent): ADR 0029 decision 3 makes current
   fleet enrollment a precondition for every class, so arming without it could

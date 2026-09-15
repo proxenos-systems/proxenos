@@ -426,9 +426,10 @@ layout. Linux has `owner=`, `socket_unit=`, `service_unit=`, and `port=` in
 updating the script does not take rollback away from odin, frigg, thor, or
 fulla. New `arm`/`verify` operations require the generation layout.
 
-**Until the §10 rehearsal has run, an EMERGENCY revert on one of those four
-seats uses the pre-generation script that actually flipped them**, which
-reads their layout natively:
+**Until the §10 rehearsal has run on it — frigg is the one seat left
+(2026-09-15) — an EMERGENCY revert on a legacy-layout seat uses the
+pre-generation script that actually flipped them**, which reads their layout
+natively:
 
 ```sh
 git show 1fa31ac:tools/gortyn-m24/loopback-sshd-linux.sh > /tmp/loopback-sshd-linux.sh   # or -macos.sh
@@ -442,16 +443,19 @@ This path was USED on odin at gortyn/3.4 F1 (2026-09-14, finding D1 in §3):
 the revised script's legacy `revert` restored the listener and then kept the
 marker and state guards, the `1fa31ac` `revert` cleared them, and the
 `1fa31ac` `deadman → arm → verify` re-flipped odin to its 2.4 posture for
-the pause. The classification is fixed in gortyn/3.4; this note stands
-until the §10 rehearsal has run on the fixed script.
+the pause. The classification is fixed in gortyn/3.4 (`62e2ed56`), and
+odin's §10 rehearsal ran on the fixed script the same day, so this note no
+longer applies to odin.
 
 The macOS twin surfaced at the same rehearsal (thor, 2026-09-15, finding D2
 in §4): the revised script's legacy `revert` removed the loopback job and
 plist, then refused at the absence proof and kept the guards. The `1fa31ac`
 path was NOT needed — the check is idempotent and a second `revert`
 completed the cleanup — but a dead-man callback would not have had a second
-run. Fixed in gortyn/3.4 (the proof polls); the note stands for thor, fulla
-and frigg until their rehearsals run on the fixed script.
+run. Fixed in gortyn/3.4 (`4b0a4c71`; the proof polls — §4's `launchctl
+bootout` paragraph); thor's and fulla's rehearsals ran on the fixed script on
+2026-09-15 (fulla's included the `remote_login_was=on` rollback across a real
+reboot), so the note now stands for **frigg only** until its rehearsal runs.
 
 Legacy callbacks have no generation decision. Their marker and state are
 therefore retained until cancellation is proved: Linux stops and observes
@@ -581,3 +585,12 @@ Linux callback path has never been observed firing on a Fedora seat (both
 real timers were cancelled within seconds and no boot unit ever ran, so the
 durable copy's execution under SELinux enforcing is untested); odin's KVM is
 the safety net. Until both rehearsals, §7's emergency-revert note applies.
+
+*Rehearsed 2026-09-15 (gortyn/3.4 F1, P3-25), each on the fixed script with
+both findings (D1 §3, D2 §4) fixed first: odin — gen A timer, gen B boot unit
+across a real reboot under SELinux enforcing, gen C verify, stale-callback
+no-op; thor — gen A timer fired at 180 s, gen B verified by password over
+`ssh 127.0.0.1` with the host keys pre-pinned; fulla — legacy `revert` with
+the `remote_login_was=on` rollback, gen B boot plist across a real reboot,
+gen C verified over the mesh. frigg has not rehearsed; §7's emergency-revert
+note applies to frigg only.*

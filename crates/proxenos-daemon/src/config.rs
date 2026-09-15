@@ -85,8 +85,10 @@ pub struct FileConfig {
 pub struct GrantsFileConfig {
     /// `"off"` (the default) | `"audit"` | `"on"`.
     ///
-    /// - **off** — no verdict is computed; request handling is byte-identical
-    ///   to a daemon built before the plane existed.
+    /// - **off** — no signing or egress verdict is computed; those paths
+    ///   behave as a daemon built before the plane existed. ssh admission on
+    ///   a serving seat is the exception: it evaluates and refuses at every
+    ///   posture (`serve_ssh`'s doc below).
     /// - **audit** — the full verdict is computed and recorded, and the
     ///   operation proceeds regardless.
     /// - **on** — the verdict is honoured.
