@@ -1,0 +1,44 @@
+{
+  "admitted": [
+    {
+      "confirmation_words": "bulldog-oranges-vermont-oregon",
+      "device_uuid": "23ce9d5d-e370-4b66-94c0-76ee83475710"
+    },
+    {
+      "confirmation_words": "jersey-stairway-georgia-oregon",
+      "device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    },
+    {
+      "confirmation_words": "sweet-delaware-hot-earth",
+      "device_uuid": "605462cd-ae0f-474f-8e31-a2f4e9b9c8c2"
+    },
+    {
+      "confirmation_words": "venus-white-robin-seven",
+      "device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4"
+    },
+    {
+      "confirmation_words": "bulldog-network-seven-robert",
+      "device_uuid": "7498fc38-675a-44c5-855a-3bfe6c8f5291"
+    },
+    {
+      "confirmation_words": "india-queen-paris-summer",
+      "device_uuid": "9b412944-0cff-47cc-a1d8-9da529b81d41"
+    },
+    {
+      "confirmation_words": "georgia-high-cola-sweet",
+      "device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+    },
+    {
+      "confirmation_words": "edward-mississippi-kitten-wolfram",
+      "device_uuid": "cf1ebff8-bbb2-4092-9e15-757a3ee240bf"
+    },
+    {
+      "confirmation_words": "cola-twenty-tango-bulldog",
+      "device_uuid": "e1f22cd0-d1a9-400d-96c3-15a3c756f2bf"
+    }
+  ],
+  "epoch": 22,
+  "member_count": 9,
+  "policy": "production",
+  "verified": true
+}

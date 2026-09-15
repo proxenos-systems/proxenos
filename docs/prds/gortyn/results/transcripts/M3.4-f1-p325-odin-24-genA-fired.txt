@@ -1,0 +1,57 @@
+=== observed at 2026-09-15T00:40:47Z after 16 polls
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+=== timer service journal
+2026-09-14T17:40:46-07:00 odin systemd[1]: Started proxenos-loopback-deadman-20260915T003727Z-131221-24411.service - [systemd-run] /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411 --port 22 --generation 20260915T003727Z-131221-24411 revert.
+2026-09-14T17:40:46-07:00 odin proxenos-loopback-sshd-20260915T003727Z-131221-24411[138508]: REMOVED /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+2026-09-14T17:40:46-07:00 odin systemctl[138575]: Removed '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot-20260915T003727Z-131221-24411.service'.
+2026-09-14T17:40:46-07:00 odin proxenos-loopback-sshd-20260915T003727Z-131221-24411[138508]: REMOVED /etc/systemd/system/proxenos-loopback-deadman-boot-20260915T003727Z-131221-24411.service
+2026-09-14T17:40:46-07:00 odin proxenos-loopback-sshd-20260915T003727Z-131221-24411[138508]: REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-ready
+2026-09-14T17:40:46-07:00 odin proxenos-loopback-sshd-20260915T003727Z-131221-24411[138508]: REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-state
+2026-09-14T17:40:46-07:00 odin proxenos-loopback-sshd-20260915T003727Z-131221-24411[138508]: REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-claim
+2026-09-14T17:40:46-07:00 odin proxenos-loopback-sshd-20260915T003727Z-131221-24411[138508]: REMOVED /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411
+2026-09-14T17:40:46-07:00 odin proxenos-loopback-sshd-20260915T003727Z-131221-24411[138508]: dead-man cancelled
+2026-09-14T17:40:46-07:00 odin proxenos-loopback-sshd-20260915T003727Z-131221-24411[138508]: REMOVED /etc/ssh/sshd_config.d/.loopback-state
+2026-09-14T17:40:46-07:00 odin proxenos-loopback-sshd-20260915T003727Z-131221-24411[138508]: REVERTED (the LAN listener is back)
+2026-09-14T17:40:46-07:00 odin systemd[1]: proxenos-loopback-deadman-20260915T003727Z-131221-24411.service: Deactivated successfully.
+=== timer journal
+2026-09-14T17:37:27-07:00 odin systemd[1]: Started proxenos-loopback-deadman-20260915T003727Z-131221-24411.timer - [systemd-run] /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411 --port 22 --generation 20260915T003727Z-131221-24411 revert.
+2026-09-14T17:40:46-07:00 odin systemd[1]: proxenos-loopback-deadman-20260915T003727Z-131221-24411.timer: Deactivated successfully.
+2026-09-14T17:40:46-07:00 odin systemd[1]: Stopped proxenos-loopback-deadman-20260915T003727Z-131221-24411.timer - [systemd-run] /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411 --port 22 --generation 20260915T003727Z-131221-24411 revert.
+=== units now
+=== boot unit file
+=== durable
+ls: cannot access '/usr/local/sbin/proxenos-loopback-sshd-*': No such file or directory
+=== sshd_config.d
+total 12
+drwxr-xr-x. 1 root root 192 Sep 14 17:40 .
+drwxr-xr-x. 1 root root 344 Sep  2 10:42 ..
+-rw-r--r--. 1 root root 200 Aug 31 02:42 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root 412 Sep  2 04:10 40-redhat-crypto-policies.conf
+-rw-------. 1 root root 360 Sep  2 04:10 50-redhat.conf
+drwxr-xr-x. 1 root root 204 Sep 14 17:40 .loopback-decisions
+=== decisions
+total 12
+drwxr-xr-x. 1 root root 204 Sep 14 17:40 .
+drwxr-xr-x. 1 root root 192 Sep 14 17:40 ..
+-rw-------. 1 root root  91 Sep 14 17:40 20260915T003727Z-131221-24411
+-rw-------. 1 root root  87 Sep 14 17:37 .armed-20260915T003727Z-131221-24411
+-rw-------. 1 root root 208 Sep 14 17:37 .arming-20260915T003727Z-131221-24411
+=== AVC since arm
+Error opening config file (Permission denied)
+NOTE - using built-in end_of_event_timeout: 2
+NOTE - using built-in logs: /var/log/audit/audit.log
+<no matches>
+=== sshd journal since arm
+2026-09-14T17:37:41-07:00 odin sshd-session[132321]: pam_unix(sshd:session): session opened for user dustin(uid=1000) by dustin(uid=0)
+2026-09-14T17:37:41-07:00 odin sshd-session[132321]: pam_unix(sshd:session): session closed for user dustin
+2026-09-14T17:38:07-07:00 odin sshd-session[133392]: Accepted publickey for dustin from 127.0.0.1 port 48298 ssh2: ED25519 SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk
+2026-09-14T17:38:07-07:00 odin sshd-session[133392]: pam_unix(sshd:session): session opened for user dustin(uid=1000) by dustin(uid=0)
+2026-09-14T17:40:46-07:00 odin systemd[1]: Stopping sshd.service - OpenSSH server daemon...
+2026-09-14T17:40:46-07:00 odin sshd[131686]: Received signal 15; terminating.
+2026-09-14T17:40:46-07:00 odin systemd[1]: sshd.service: Deactivated successfully.
+2026-09-14T17:40:46-07:00 odin systemd[1]: Stopped sshd.service - OpenSSH server daemon.
+2026-09-14T17:40:46-07:00 odin systemd[1]: Starting sshd.service - OpenSSH server daemon...
+2026-09-14T17:40:46-07:00 odin sshd[138568]: Server listening on 0.0.0.0 port 22.
+2026-09-14T17:40:46-07:00 odin sshd[138568]: Server listening on :: port 22.
+2026-09-14T17:40:46-07:00 odin systemd[1]: Started sshd.service - OpenSSH server daemon.

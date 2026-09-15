@@ -1,0 +1,7 @@
+# M3.4-f1-p325-fulla-20-restage — the current script staged BESIDE fulla's 1fa31ac copy (the §7 emergency tool for a legacy-layout seat)
+date=2026-09-15T03:17:56Z head=4b0a4c71
+thor: 30876084f8f61534d9562fdee80f9589641c51d67320859c85c9226aab8cd8dd  tools/gortyn-m24/loopback-sshd-macos.sh
+fulla: 30876084f8f61534d9562fdee80f9589641c51d67320859c85c9226aab8cd8dd  /Users/proxenos/loopback-sshd-macos-current.sh
+fulla 1fa31ac copy (kept): 6de070812863dc296289879b2e99f4d4a299a6f02121a4de13660820e5e6b1c2  /Users/proxenos/loopback-sshd-macos.sh    22692 B
+-rwxr-xr-x  1 proxenos  staff  111502 Sep 14 20:17 /Users/proxenos/loopback-sshd-macos-current.sh
+-rwxr-xr-x  1 proxenos  staff   22692 Sep  1 11:44 /Users/proxenos/loopback-sshd-macos.sh

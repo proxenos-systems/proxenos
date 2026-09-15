@@ -1,0 +1,83 @@
+# M3.4-f1-p325-fulla-27-genB-lan-probe-armed — off-box from thor with fulla's gen B armed (loopback daemon up, dead-man 15 min, boot plist installed)
+date=2026-09-15T03:26:06Z
+nc_rc=1
+--- mesh alias:
+Fulla.local
+SSH_CONNECTION=127.0.0.1 58685 127.0.0.1 22
+
+===== ~/p325-fulla/25-genA-deadman.txt (sha256 94f731b4ac213bd3...)
+Tue Sep 15 03:25:03 UTC 2026
+WROTE /var/db/proxenos-loopback-sshd/deadman-state.env
+WROTE /usr/local/sbin/proxenos-loopback-sshd-20260915T032504Z-45203-22741
+WROTE /var/db/proxenos-loopback-sshd/deadman-20260915T032504Z-45203-22741.pid
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T032504Z-45203-22741.plist
+WROTE /var/db/proxenos-loopback-sshd/.deadman-ready
+DEAD-MAN armed: revert in 3 min unless verified, and again at boot.
+Generation 20260915T032504Z-45203-22741 is complete; both paths execute /usr/local/sbin/proxenos-loopback-sshd-20260915T032504Z-45203-22741.
+rc=0
+
+===== ~/p325-fulla/25a-genA-id.txt (sha256 5b5f0fc4c26bccae...)
+GA=20260915T032504Z-45203-22741
+
+===== ~/p325-fulla/25b-genA-cancel.txt (sha256 a27afed0e7c93f90...)
+Tue Sep 15 03:25:04 UTC 2026
+REMOVED /var/db/proxenos-loopback-sshd/deadman-20260915T032504Z-45203-22741.pid
+Boot-out failed: 3: No such process
+REMOVED /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T032504Z-45203-22741.plist
+REMOVED /var/db/proxenos-loopback-sshd/.deadman-ready
+REMOVED /var/db/proxenos-loopback-sshd/deadman-state.env
+REMOVED /var/db/proxenos-loopback-sshd/.deadman-claim
+REMOVED /var/db/proxenos-loopback-sshd/.deadman-20260915T032504Z-45203-22741.handshake
+REMOVED /usr/local/sbin/proxenos-loopback-sshd-20260915T032504Z-45203-22741
+dead-man cancelled
+REVERTED (no flip state was present)
+rc=0
+generation=20260915T032504Z-45203-22741
+outcome=reverting
+at=2026-09-15T03:25:04Z
+port=22
+
+total 0
+drwxr-xr-x@   3 root  wheel    96 Sep 14 20:25 .
+drwxr-xr-x  129 root  wheel  4128 Sep  5 23:45 ..
+drwxr-xr-x@   4 root  wheel   128 Sep 14 20:25 decisions
+ls: /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T032504Z-45203-22741.plist: No such file or directory
+ls: /usr/local/sbin/proxenos-loopback-sshd-20260915T032504Z-45203-22741: No such file or directory
+
+===== ~/p325-fulla/26-genB-prereads.txt (sha256 92ed0f86917a0df6...)
+Tue Sep 15 03:25:40 UTC 2026
+kern.boottime: { sec = 1788371072, usec = 753994 } Wed Sep  2 10:44:32 2026
+proxenos         console      Sep  2 10:45 
+proxenos         ttys000      Sep 14 20:22 
+
+===== ~/p325-fulla/26-genB-deadman-arm.txt (sha256 806e2ebdc2bcd695...)
+Tue Sep 15 03:25:40 UTC 2026
+WROTE /var/db/proxenos-loopback-sshd/deadman-state.env
+WROTE /usr/local/sbin/proxenos-loopback-sshd-20260915T032541Z-45481-22253
+WROTE /var/db/proxenos-loopback-sshd/deadman-20260915T032541Z-45481-22253.pid
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T032541Z-45481-22253.plist
+WROTE /var/db/proxenos-loopback-sshd/.deadman-ready
+DEAD-MAN armed: revert in 15 min unless verified, and again at boot.
+Generation 20260915T032541Z-45481-22253 is complete; both paths execute /usr/local/sbin/proxenos-loopback-sshd-20260915T032541Z-45481-22253.
+WROTE /var/db/proxenos-loopback-sshd/state.env
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+WROTE /var/db/proxenos-loopback-sshd/decisions/.armed-20260915T032541Z-45481-22253
+ARMED (Remote Login was on); now run: verify
+rc=0
+
+===== ~/p325-fulla/26a-genB-id.txt (sha256 88222e5695175254...)
+GB=20260915T032541Z-45481-22253
+
+===== ~/p325-fulla/26b-genB-armed.txt (sha256 2f9f4d11221459b6...)
+Tue Sep 15 03:25:41 UTC 2026
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+-rw-r--r--@ 1 root  wheel     689 Sep 14 20:25 /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T032541Z-45481-22253.plist
+-rwx------  1 root  wheel  111502 Sep 14 20:25 /usr/local/sbin/proxenos-loopback-sshd-20260915T032541Z-45481-22253
+remote login:  Remote Login: Off
+loopback plist: present
+generation:    20260915T032541Z-45481-22253
+verified:      no
+dead-man:      armed
+on-node class: loopback
+mesh_ssh_rc=0

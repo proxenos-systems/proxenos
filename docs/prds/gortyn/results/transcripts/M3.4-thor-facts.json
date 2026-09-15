@@ -1,0 +1,47 @@
+{
+  "seat": "mac-dev",
+  "posture": "on",
+  "key_fingerprint": "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY",
+  "github_fingerprints": [
+    "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+    "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+    "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+  ],
+  "branch": "m34/mac-dev-s9c1",
+  "ls_remote_sha": "182281a0b7dfb9d66080673c8d3a5b224ab8ae21",
+  "steps": {
+    "ssh_add": 0,
+    "clone": 1,
+    "harness": 2,
+    "head": 3,
+    "g4": 4,
+    "delete": 0
+  },
+  "delete_driver": "M3.4-thor-driver-delete.json",
+  "g4_host_key_fingerprint": "SHA256:5v9jKIafTXJaZ1LP+NNNHTCkhvn+Dfva6QrH8ZDDSBg",
+  "grant_id": "ssh-signing-mac-dev-github",
+  "audit_step": false,
+  "f1_issued_at_unix": 1789407617,
+  "seq4_binding": {
+    "allow_self_requester": true,
+    "allow_unbound_destination": false,
+    "any_destination": false,
+    "any_user": false,
+    "dest_hostkey_fingerprints": [
+      "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+      "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+      "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+    ],
+    "key_fingerprints": [
+      "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+    ],
+    "kinds": [
+      "userauth"
+    ],
+    "requester_device_uuids": [],
+    "sshsig_namespaces": [],
+    "users": [
+      "git"
+    ]
+  }
+}

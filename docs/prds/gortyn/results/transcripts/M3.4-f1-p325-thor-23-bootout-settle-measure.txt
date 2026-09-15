@@ -1,0 +1,14 @@
+Tue Sep 15 02:07:01 UTC 2026
+round 1: loaded before bootout
+round 1: printable for 0 polls after bootout returned; 21.6 ms bootout->not-found
+round 2: loaded before bootout
+round 2: printable for 0 polls after bootout returned; 28.1 ms bootout->not-found
+round 3: loaded before bootout
+round 3: printable for 0 polls after bootout returned; 28.5 ms bootout->not-found
+round 4: loaded before bootout
+round 4: printable for 0 polls after bootout returned; 28.0 ms bootout->not-found
+round 5: loaded before bootout
+round 5: printable for 0 polls after bootout returned; 27.6 ms bootout->not-found
+cleanup: job absent, plist removed
+
+# session note: a SIGTERM-instant daemon (sleep) is gone 22-28 ms after bootout is ISSUED, 0 polls — the launchd floor. The loopback sshd on thor (which logs its shutdown) was still printable on the next print (~/p325-thor/23-revert-legacy.txt), so its teardown exceeds the ~tens of ms between bootout and the script's next print. The fix's own 'unloaded after N polls' line on every real revert is the running measurement; fulla's revert is the first sshd sample.

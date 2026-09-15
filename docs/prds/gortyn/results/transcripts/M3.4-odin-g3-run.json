@@ -1,0 +1,25 @@
+{
+  "leg": "run",
+  "host": "odin",
+  "os": "linux",
+  "kernel": "Linux 7.1.12-200.fc44.x86_64",
+  "head": "b3f0c5681f148b10e65f46cc46886e73f5cdfc9b",
+  "tree_clean": true,
+  "dirty": [],
+  "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
+  "cargo_nextest": "cargo-nextest 0.9.143",
+  "ssh": "OpenSSH_10.2p1, OpenSSL 3.6.4 25 Aug 2026",
+  "js_runtime": "v22.23.2 (node)",
+  "started": "2026-09-15T22:04:17Z",
+  "ended": "2026-09-15T22:04:39Z",
+  "knobs": {
+    "PROXENOS_BASELINE_SAMPLES": 30,
+    "PROXENOS_BASELINE_BOOTS": 2,
+    "PROXENOS_LIVE_SSH_TESTS": "1",
+    "nextest": "--no-capture --no-fail-fast (one test at a time)"
+  },
+  "nextest_summary": "Summary [  14.392s] 1 test run: 1 passed, 205 skipped",
+  "evidence_files": [
+    "g3.json"
+  ]
+}

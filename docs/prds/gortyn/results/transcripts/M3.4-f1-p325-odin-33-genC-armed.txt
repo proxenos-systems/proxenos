@@ -1,0 +1,23 @@
+2026-09-15T00:50:46Z
+=== 28-genC-deadman.txt (2026-09-14 17:50:32)
+WROTE /etc/ssh/sshd_config.d/.loopback-deadman-state
+WROTE /usr/local/sbin/proxenos-loopback-sshd-20260915T005031Z-10977-11488
+Running timer as unit: proxenos-loopback-deadman-20260915T005031Z-10977-11488.timer
+Will run service as unit: proxenos-loopback-deadman-20260915T005031Z-10977-11488.service
+WROTE /etc/systemd/system/proxenos-loopback-deadman-boot-20260915T005031Z-10977-11488.service
+Created symlink '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot-20260915T005031Z-10977-11488.service' → '/etc/systemd/system/proxenos-loopback-deadman-boot-20260915T005031Z-10977-11488.service'.
+WROTE /etc/ssh/sshd_config.d/.loopback-deadman-ready
+DEAD-MAN armed: revert in 15 min unless verified, and again at boot.
+Generation 20260915T005031Z-10977-11488 is complete; both paths execute /usr/local/sbin/proxenos-loopback-sshd-20260915T005031Z-10977-11488.
+=== 28-genC-arm.txt (2026-09-14 17:50:32)
+WROTE /etc/ssh/sshd_config.d/.loopback-state
+WROTE /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+WROTE /etc/ssh/sshd_config.d/.loopback-decisions/.armed-20260915T005031Z-10977-11488
+ARMED (service owns the bind); now run: verify
+=== G=20260915T005031Z-10977-11488
+Mon 2026-09-14 18:05:32 PDT 14min - - proxenos-loopback-deadman-20260915T005031Z-10977-11488.timer proxenos-loopback-deadman-20260915T005031Z-10977-11488.service
+enabled
+-rwx------. 1 root root unconfined_u:object_r:bin_t:s0 89101 Sep 14 17:50 /usr/local/sbin/proxenos-loopback-sshd-20260915T005031Z-10977-11488
+=== ss
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*

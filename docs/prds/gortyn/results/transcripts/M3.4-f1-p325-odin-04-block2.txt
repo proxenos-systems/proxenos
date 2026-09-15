@@ -1,0 +1,36 @@
+error: systemd state for proxenos-loopback-deadman.timer is inconclusive (status=4, output='inactive')
+error: cannot prove legacy dead-man unit proxenos-loopback-deadman.timer is quiescent; run revert before arming a new generation
+error: no complete dead-man generation; run deadman before arm
+ls: cannot access '/usr/local/sbin/proxenos-loopback-sshd-*': No such file or directory
+/usr/local/sbin/proxenos-loopback-sshd-*        system_u:object_r:bin_t:s0
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+=== p325 files
+0 00-ostree-cleanup.txt
+113 00-selftest.txt
+180 01-status-before.txt
+84 02b-listener-after-revert.txt
+115 02c-1fa31ac-sha.txt
+372 02c-revert-1fa31ac.txt
+299 02d-sshd-config-d-after.txt
+358 02e-status-owner-service.txt
+462 02-revert-legacy.txt
+68 03b-genA-label.txt
+84 03c-genA-listener-armed.txt
+63 03-genA-arm.txt
+232 03-genA-deadman.txt
+22860 loopback-sshd-linux-1fa31ac.sh
+=== listener
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+=== units
+=== timers
+=== durable
+=== sshd_config.d
+total 12
+drwxr-xr-x. 1 root root 154 Sep 14 11:09 .
+drwxr-xr-x. 1 root root 344 Sep  2 10:42 ..
+-rw-r--r--. 1 root root 200 Aug 31 02:42 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root 412 Sep  2 04:10 40-redhat-crypto-policies.conf
+-rw-------. 1 root root 360 Sep  2 04:10 50-redhat.conf
+ls: cannot access '/etc/ssh/sshd_config.d/.loopback-decisions/': No such file or directory

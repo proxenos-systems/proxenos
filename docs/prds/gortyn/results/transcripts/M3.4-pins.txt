@@ -1,0 +1,568 @@
+# gortyn/3.4 pins — git log --format='%H%n%s%n%n%b%n----' 4b0a4c71..5fc98613 (the S9a/S9b commits the M3.4 record's P3-34.pins criterion names; each body carries its proof run ids or its splice observations)
+5fc9861390512522c93c8cad35de894a80645cf3
+fix(gortyn-m34): the harvest stops on a SHORT page, never an empty one — the reader appends its own rows (gortyn/3.4 S9b dry run)
+
+The thor dry run ran the new harvest against a live throwaway daemon and
+it never terminated: every `query-audit` process opens a session, and a
+session APPENDS rows of its own — `session.opened`, the seven
+`capability.issued` of the owner set, the `capability.checked` of the read,
+`session.closed` — so the page after "the last row" is never empty. Two
+runaway readers wrote 10 000+ rows into the log they were reading before
+they were killed. The commit-2 rule ("stop on an EMPTY page, a short page
+proves nothing") had the property backwards: a short page is exactly the
+proof that the log was drained up to that query; what follows it is the
+reader's own tail, which the harvest carries and no one filters.
+
+- `harvest-m34.mjs`: stop when a page is shorter than `--limit`; continue
+  only on a full page; `--max-pages` (default 1 000 — ten million rows at
+  the server cap) as the backstop, refused loudly. The header states the
+  mechanism and that a leg's collection always passes `--until` (the window
+  around one sandbox), never the whole log. Self-test: the canned 7-row log
+  now drains in 3 pages; a new "endless" client answers exactly `--limit`
+  rows after any `--since` for five queries, then a short one — the harvest
+  stops at 6 pages / 21 rows (an empty-page rule never would); the same
+  client under `--max-pages 3` is refused (17 checks).
+- `validate-m34-evidence.mjs`: a github.com:22 chain in the harness bracket
+  needs its `allowed` verdict, not its `closed` row — the dry run's `ssh -T
+  git@github.com` chain never closed inside the sandbox's window (the client
+  hung up after "successfully authenticated") while the VERIFIED bind inside
+  it had already proved the destination. Header wording follows the harvest.
+- `README.md` + the `m34-selftest` description: the short-page rule stated.
+
+Observed on the real rows (the dry-run sandbox's window, 80 rows): five
+brackets in order (the `ssh -T` step closes as `exec_failed{child_spawn,
+exit_code=1}` — the bracket layer takes it), four connections each closed
+`eof` with the close row's count equal to the harvested rows, every sign at
+`off` with `key_covered null` and `bound_by both`, the G4 chain enclosing
+the connection whose verified bind names the fresh host key.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+
+----
+a4263fd70631cc0b471ad15db8ce7123f62a795b
+panoptest: register `m34-evidence` + `m34-selftest` — the self-test met, the evidence suite held out of the gate until the record (gortyn/3.4 S9b)
+
+Two entries after `m33-selftest`, the m33 shape (`cmd`, `parser =
+"generic"`, `expect = "pass"`, a timeout, a description stating what a
+green means):
+
+- `m34-evidence` — `validate-m34-evidence.mjs` in its default mode. NOT
+  added to `[gate.evidence]`: the record it checks does not exist until
+  S9c collects on the CI-green head, and it joins the gate in the commit
+  that lands the record, the way m24/m31/m32/m33 did (the gate's comment
+  says why — a known red must not hide a genuine regression). Until then
+  its red is "record missing", stated in the description.
+- `m34-selftest` — one `sh -c` loop over the three tools' `--self-test`
+  (joins 34 checks, harvest 15, the validator's 155-mutation literal), the
+  m24-selftests shape. Not in any gate: node is not a gate prerequisite;
+  this is the recorded "did it run".
+
+Proof: panoptest run 20260915-054635Z-63219-000000 (`root_source = call`,
+the worktree's registry, branch `gortyn/3.4-close`) — `m34-selftest` met,
+tool exit 0.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+
+----
+27d6521aeeb9154971053572c7c278956453c2af
+tools(gortyn-m34): the collector, the validator and its self-test — 9 criteria, 155 mutations refused (gortyn/3.4 S9b)
+
+The M3.4 instrument's other half: `run-m34.sh` collects a leg, and
+`validate-m34-evidence.mjs` turns the whole transcript set into the one
+record line (`--assemble`) and, by default, proves the committed line
+still says what the files say. Nothing here runs against the fleet yet —
+the record lands at S9c on the CI-green head; today the default mode
+reports "record missing", which is the expected state.
+
+- `validate-m34-evidence.mjs`: the legs are the g3 rig leg (odin;
+  `g3.json` with both series, the nextest transcript, the m23 sidecar, a
+  host line naming the image), the two seat legs (thor = mac-dev at `on`,
+  AVF; odin = odin-dev at `off`, container — each an all-kinds audit
+  harvest, the driver record, the recipe, the operator-recorded facts, a
+  seat sidecar; thor also the pre-arm backend list), the F1 import (the
+  install rows, the boot rows, the verified seq-4 set, GitHub's meta, the
+  tag-98 read-back, the fingerprint and ceremony transcripts), and the
+  pins. The nine criterion ids, final: `F1.seq4_ceremony`,
+  `ARM.mac_dev_on`, `DOGFOOD.avf_on`, `G4.denied_uncovered_destination`,
+  `DOGFOOD.container_off`, `G3.ratification`, `G1.per_backend`,
+  `P3-34.pins`, `CHECKPOINT.inputs` (recorded, `pass: null`). Every fleet
+  conjunct is read from the row it judges through `joins.mjs` — exec
+  brackets by `argv_hash`, the verdict row by adjacency, the egress chain
+  by `event_id`, the close row's count; G4 additionally re-evaluates the
+  decoded seq-4 binding over the refused row and both served controls
+  (every conjunct must hold except `dest_ok`), requires `bound_by == both`
+  with the served bind row on the same connection naming the fresh key,
+  the fresh key absent from every earlier row, and a quiet plane between
+  the controls. `key_covered`, `client_capability`, `bound_by` per
+  destination and empty `derived_device_uuid` are observations in the
+  derivation, never conjuncts; `grant.set_aging` rows are counted. F1's
+  fingerprint check is mechanical (the record's destinations == the meta's
+  declared set, the `SHA256:` prefix normalised). `G1.per_backend` re-runs
+  the M3.2 and M3.3 validators by import. The verdict is three-valued
+  (M2.4's rule): FAIL on any hard problem, FINDINGS when only the G3
+  bracket (`on` delta p95 < 5000 µs) is unmet, else PASS. The partition
+  rule and the content root are the M2.4 checks re-stated (≈40 lines,
+  copied — that validator is M2.4-shaped): every `M3.4-*` payload claimed
+  by exactly one m34 sidecar, the pins file outside the partition, the g3
+  rig's m23-shape sidecar a payload of the g3 leg's own.
+- `m34-selftest.mjs` (runnable; `--self-test` spawns it — it imports the
+  validator, so a cyclic dynamic import would deadlock): a synthetic
+  transcript set for every leg, the seat harvests built from a dogfood-
+  shaped row generator (boots, brackets, a bound connection per dial with
+  its verdict row beside the sign, the chain around it); assembles,
+  validates PASS, FINDINGS on an unmet G3 bracket, the audit-step branch;
+  then 155 mutations refused, each by the check that owns it — the
+  partition, both sidecar shapes, the facts, the recipe, the driver
+  record, the harvest's order, every served-sign conjunct, ARM, AVF-on,
+  twenty-three G4 shapes, container-off, F1, G3 (both series, the
+  transcript, the sidecar), the pins, and the record line itself. The
+  count is a literal.
+- `run-m34.sh g3` — the m33 shape (staging, `PIPESTATUS`, both self-skip
+  shapes, a PASS line, `write-run-sidecar.mjs --capture-tree` with the
+  `PROXENOS_BASELINE_*` fallbacks for odin's `.git`-less tree, `--boots 2`,
+  the sidecar last) plus a host line (image, kernel, OpenSSH) and the
+  leg's m34 sidecar. `run-m34.sh seat --leg <thor|odin> …` — the harvest
+  from `--since` through `harvest-m34.mjs`, the operator payloads copied
+  under their final names, the seat sidecar (`head` a full sha,
+  `proxd_current` its ≥ 7-char prefix) written last. Exercised against a
+  shim client; shellcheck clean.
+- `README.md`: the file roles, the transcript layout, the harvest command
+  spelled out, the panoptest note.
+
+No dep; node ≥ 18, zero-dependency like its siblings. The `--self-test`
+hook is a child process, not an import (the cycle).
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted bullets that ran past its output budget; the subject and the body rewritten from them
+
+----
+72b30cd68ddfce8273bacb5abea1e8b027aadf13
+tools(gortyn-m34): the chain-order join layer + the paged all-kinds harvest (gortyn/3.4 S9b)
+
+Two new tools under `tools/gortyn-m34/` for the M3.4 validator (the next
+commit — it imports both, which is why they land first): a paged,
+all-kinds audit harvest and the join layer that reads a harvested log by
+sequence order. The M3.4 legs are judged by chain order ACROSS kinds, so a
+seat's log is read once over a contiguous sequence range with no kind
+filter — the m24 tool (`harvest-audit-rows.mjs`) takes one kind per query
+and never pages, which cannot produce that.
+
+- `harvest-m34.mjs`: pages `proxenos-test-client query-audit --kind ""
+  --limit L --since <last>` (locally or over `ssh <target>`) until an EMPTY
+  page, not a short one — each query opens its own session and trips a
+  `capability.checked` row, so the reader's own rows keep the tail moving
+  and a short page proves nothing. Enforces strictly ascending, contiguous
+  sequences (a gap is a refusal — a row the daemon assigned and the harvest
+  did not see), every m34 kind decoded (a `raw_payload_bytes` stub is a
+  pre-S9a test-client, refused by name), and `--min-rows` (default 1: an
+  empty harvest is a finding, not a file). `--until` is inclusive and stops
+  paging once passed; `--limit` may not exceed the server's 10 000 cap.
+  Every word that reaches a remote shell passes m24's `shellWord`; the one
+  empty word (`--kind ""`) travels as `''`. The self-test shims the client
+  and a fake `ssh` to pin the argv shape, the remote quoting, the paging,
+  the `--until` cut and each refusal (15 checks).
+- `joins.mjs` (import-only; `--self-test` runs 34 checks over a canned
+  dogfood-shaped log): the log carries no cross-field key tying a
+  signature to the exec step that caused it or to the verdict row the
+  plane wrote for it — only `sequence` and the daemon's append discipline.
+  `sha256nul` recomputes `argv_hash` (NUL-joined, `control_channel.rs`);
+  `execBrackets` walks the driver record's steps IN ORDER through
+  `exec_started` … `exec_completed | exec_failed` by hash (identical steps
+  hash identically, order disambiguates; a nonzero exit closes as
+  `exec_failed{child_spawn, exit_code=N}` and is a closed bracket, not a
+  missing one; a nested `exec_started` refuses); `connections` groups
+  `agent.request` by `connection_id` and requires the close row's
+  `requests` to equal the harvested count with a reason other than
+  `sandbox_closed` (the no-lost-row proof); `pairGrantToSign` pairs each
+  sign with the ONE `ssh-signing` verdict row strictly between the
+  connection's previous request (or its served bind) and the sign — the
+  daemon awaits the verdict append before the request append, so the pair
+  is adjacent; zero candidates is `null` (posture off, or the pre-check
+  refusal a G4 criterion must NOT read as "the verdict refused it"), two is
+  not provable and refuses; a paired `grant.allowed` must name the row's
+  `grant_id`, a paired `grant.denied` the row's `reason`. `connectChains`
+  joins the four `network.*` rows by `event_id` (only `attempted` names
+  host/port/sandbox) and `connectionsInsideChain` finds the agent
+  connection a chain encloses — the VERIFIED bind inside it, not the
+  `allowed` row written before the dial, is what proves the destination
+  answered. `bootBoundaries` (the per-boot `grant.posture_resolved`) and
+  `planeChangesBetween` (`grant.set_*`, `mesh.snapshot_installed`,
+  `posture_resolved`) give the "G4 between two served controls in ONE
+  quiet boot" range check. `M34_KINDS` / `PLANE_CHANGE_KINDS` exported.
+
+Every join returns plain data and THROWS on a shape it cannot join; the
+validator turns a throw into the criterion's red.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the ordering note, the per-function detail and the trailers rewritten
+
+----
+ca45fe90bb59b7f91528414feade1cfd9b779594
+test(daemon): the G3 rig measures posture `on` beside `off` — the verdict's own cost in one run (gortyn/3.4 S9b)
+
+The G3 baseline now runs two series on one host in one test: the M3.2
+`off` comparability anchor and a new `on` leg with the daemon armed as a
+one-seat dev-software mesh member. The verdict's own cost is their p95
+delta — `on − off` — measured with the same client, relay and agent, so
+nothing but the plane differs between the series.
+
+- `rig.rs`: `snapshot_bytes_for` (a member slice; `snapshot_bytes` now
+  delegates) and `signing_grant_set_bytes`, minting ONE uncounted
+  `SshSigningV1` record for seat `TARGET` covering the rig key for
+  `sshsig`/`git` only — nothing a userauth sign could match.
+  `G3_SIGNING_GRANT_ID` so the series pins `grant.allowed` and the served
+  rows to the same id.
+- `g1.rs`: `Posture { Off, On }` on `G1Rig`; `boot` takes it (every other
+  caller passes `Off`). At `On` the state dir is prepared the way the
+  two-proxd rig prepares a seat — transport key → one-member snapshot →
+  `[mesh]` (`allow-dev-software`, no relays) — plus `[grants] enforce =
+  "on"`, spawned through `spawn_prepared` with the same HOME/SSH_AUTH_SOCK
+  env; the seq-1 signing set lands AFTER the first session latches the
+  plane's subject user and tag 98 shows the seat owning its uuid, and is
+  awaited on tag 99 before the launch. The kickoff's hypothesis held: one
+  rig extension, no second daemon.
+- `g3_series(posture, n, test_name)` is the timing body, returning the
+  series as the M3.2 `g3.json` object. At `On` it also asserts exactly one
+  `grant.posture_resolved{on}` for the boot, one `grant.allowed{ssh-signing,
+  ssh_signing, advisory false, uncounted}` per brokered signature naming
+  the rig grant, every served row at posture `on` with that `grant_id` and
+  `key_covered == Some(true)`, and no `grant.denied`.
+- The test runs `Off` then `On`, prints both, and emits ONE `g3.json`: the
+  `off` series stays the M3.2 top-level shape (the closed m32 tooling still
+  reads it), `on` is nested beside it with `grant_id`/`grant_seq`/
+  `grant_allowed_rows`/`posture_resolved_rows`, and `verdict_cost_p95_us =
+  on.delta_p95_us − delta_p95_us`. No latency is asserted — D5 rules at the
+  close. The recipe names are now `g3-baseline-off` / `-on`, so the content
+  hash differs from M3.2's (never compared across records).
+
+Proof, on odin (the rsynced tree, under fleet-lock): nextest run
+82245a93-1d48-4497-928a-99155557e62f PASS — off: brokered p95 834 µs /
+direct 322 µs / delta 511 µs; on: 1286 / 505 / 781 µs; verdict cost
+(on − off) 270 µs, N = 30 per leg. Two hand-splices, each red, the tree
+restored: `enforce = "audit"` → "every served row names the booted
+posture" (the advisory rows carry `posture: audit`); the set's namespace
+`git` → `file` → sample 0 answers kind 5 ("a refusal is not a latency
+sample") — the armed daemon refuses an uncovered signature. Observed as
+lens 3 predicted: the seq-1 install fires `grant.set_aging` at age 1 s
+(the 1-day cert is under half the 90-day ceiling), so the m34 validator
+expects that row on every install.
+
+macOS: the G3 test cfg-outs; `Posture::On`, `label` and the `posture`
+field carry the rig's `cfg_attr(not(linux), allow(dead_code))` pattern.
+`gate.sh fast` + `gate.sh win` green locally; `remote-gate fast` green on
+odin.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the bullets' detail, the proof paragraph, the macOS note and the trailers rewritten
+
+----
+bf4d436620ae56aa3459daa8c43b9779123416c2
+chore: retire the stale "container only" agent-socket text — every Unix tier since gortyn/3.3 (gortyn/3.4 S9a)
+
+The "Linux containers only" claim survived into the UI, the type docs,
+the daemon README and the CLI help after gortyn/3.3 extended the agent
+door to Firecracker and the macOS VM (`sandboxing.md`: the per-VM agent
+port 52007 on both); a VM launch that sets the opt-in read a false
+requirement. Reword every site and name the Windows (HCS) refusal.
+
+- app `types.rs` + the regenerated `bindings/RecipeView.ts` (ts-rs; the
+  CI codegen-drift check): `agent_brokering`'s doc reads "every Unix
+  tier since gortyn/3.3".
+- `RecipesPane.svelte`: the opt-in hint drops "Requires a Linux
+  container" for "Works on every Unix tier (container and VM) and needs
+  a configured upstream agent" (svelte-check clean, 179 files).
+- `crates/proxenos-daemon/README.md`: the brokering paragraph no longer
+  says VM launches refuse it until 3.3 lands; it lists the tiers, the
+  port, and that Windows refuses it typed.
+- `proxenos-test-client` `cli.rs`: `--agent-brokering`'s help names the
+  three Unix tiers.
+
+Left alone, because they are true tier facts rather than this claim:
+the interactive-runbook "container-only" rule (`defaults.rs`, `cli.rs`
+`--interactive`, `main.rs`), the g1 rig's "container tier only" holder
+notes, and `ssh_plumbing.rs`'s "container tier's writer".
+
+Tests: none (text only). `gate.sh fast` + `gate.sh win` green;
+`cargo test -p proxenos-app --lib` regenerated the bindings. Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the left-alone list, the checks paragraph and the trailers added
+
+----
+a6898b0d9c4aaff73124aeea2e86253291b4b7fd
+test(agent): the fleet-shaped verdict-refusal door pin — a covered key, an uncovered proved destination, the denial row beside it, no upstream (gortyn/3.4 S9a)
+
+No door test looked at a VERDICT-refused sign's row fields or at the
+`grant.denied` the plane writes beside it (lens 1): the pre-check
+refuses an UNCOVERED key with no grant row at all, the broker crate's
+driver table injects a scripted `NoMatchingGrant`, and the daemon's only
+`no_matching_grant` assertion is on the egress point. The 3.4 G4 record
+joins exactly these fields on the real fleet, so the shape is pinned
+here first, hermetically.
+
+`verdict_refused_sign_records_destination_binding_and_denial_without_reaching_upstream`
+(agent/tests.rs, posture `on`): the rig's grant covers K for `rig.host`
+only; H = `rig.other` is pinned in the store under a distinct seat uuid;
+bind(H) served, then a hostbound sign with K to H → kind 5. Asserts on
+the refused row: `no_matching_grant`, `destination_fingerprint == H`,
+`bound_by == both`, `bind_attempt == verified`, `key_covered ==
+Some(true)`, `posture == on`, empty `grant_id`/`advisory_denial`, and
+(D2) `derived_device_uuid == PINNED_SEAT`; on the chain: exactly one
+`grant.*` row, a `grant.denied{no_matching_grant, advisory: false,
+ssh-signing, ssh_signing}` whose sequence sits strictly between the bind
+row and the sign row (`signing_verdict` awaits its audit write before
+the door records — adjacency is deterministic, so an evaluator may pair
+by SEQUENCE); and `seen` empty. Not bind(A)+hostbound(B): that fails
+earlier at `destination_disagreement` and would mask the splice. A new
+`Rig::entries()` reads all kinds in chain order.
+
+Discriminate proof: `b.any_destination ||` → `true ||` in verify.rs's
+proved-destination branch (the NARROW splice — unbound stays denied,
+`dest_hostkey_fp` still read), run through panoptest's `discriminate`
+suite: run `20260915-043418Z-43183-000000`, verdict met, the pin red at
+agent/tests.rs:1345 (the sign SERVED: kind 14, expected 5). Splice
+reverted (verify.rs byte-identical). `gate.sh fast` + `gate.sh win`
+green. Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+
+----
+0094302edecf8e3558799760339d879f78fd8d8f
+feat(test-client): decoders for the m34 audit kinds — door rows, verdicts, the egress chain, exec brackets, launch provenance (gortyn/3.4 S9a)
+
+The m34 evidence is read through this binary, but the 20 kinds it reads
+(door rows, verdict rows, the egress chain, the exec brackets, launch
+provenance) fell through to the length-only stub — the 2.3 gap again,
+one phase later. Add a decoder arm for each in `decode_payload`, and a
+shared `mount_records_to_json` for the `MountRecordProto` repeated on
+`sandbox.created` and `recipe.launched`. The four proto3 `optional`
+fields on `agent.request` are written as the Option itself, so
+`key_covered` absent stays `null` while `Some(false)` reads `false` and
+a present zero count reads `0` — the distinction the validator's
+DOGFOOD.container_off criterion relies on (absent = no coverage check
+ran, the `off` shape; false = one ran and said no).
+
+- agent.request, agent.connection_closed: the door's per-message and
+  per-connection rows (fingerprint, bound_by, posture, identities,
+  capability, advisory denial, duration, derived seat).
+- grant.allowed, grant.denied, grant.posture_resolved, grant.set_aging:
+  the verdict, posture and set-aging rows (aging rows are expected every
+  boot on 30-day certs — lens 3).
+- network.connection_{attempted,allowed,denied,closed}: the egress chain
+  keyed by `event_id`, with the closed row's byte counts + clean_close.
+- sandbox.{created,create_failed,exec_started,exec_completed,exec_failed,
+  signal_sent,destroyed,unexpected_termination,orphan_reconciled}: the
+  lifecycle rows; created carries cpu/label/hash/mounts.
+- recipe.launched: the launch provenance with its three capability ids,
+  mounts and content hash.
+- Per-arm `json!` stays the style: prost carries no serde derives, and
+  the field names ARE the CLI's output contract the tests pin.
+- Tests (audit_payload_tests): a `no_stub` guard plus five cases —
+  `decode_payload_renders_agent_kinds_and_keeps_optional_presence`
+  (`None` → null, `Some(false)` → false, `Some(0)` → 0),
+  `…_grant_verdict_kinds`, `…_network_connection_kinds`,
+  `…_sandbox_lifecycle_kinds`, `…_recipe_launched_with_mounts`.
+
+Discriminate proofs (hand-spliced, restored): `p.key_covered
+.unwrap_or(false)` → the agent test red at main.rs:4351 ("absent must
+stay absent"); deleting the `network.connection_denied` arm → the
+network test red (the stub answered). `gate.sh fast` + `gate.sh win`
+green. Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the arm count, the style note, the proof paragraph and the trailers rewritten
+
+----
+eba26925f61dab3261907a58ec44f4d709d2a96f
+feat(test-client): `recipe launch --exec CMD` (repeatable) runs steps over ONE IPC session — the m34 driver (gortyn/3.4 S9a)
+
+The m34 dogfood drives a launched sandbox through several shell commands
+and inspects each one's output and exit, but the launch-returned exec
+capability is session-bound (harness-recipes.md's cascade-revoke note):
+a separate `sandbox exec` invocation from another process could never
+use it. `--exec` closes that gap — the CLI launches, then runs every
+step through the same connection before destroying the sandbox.
+
+- cli.rs: `recipe launch` gains `--exec SHELL_CMD` (repeatable, in order;
+  each value runs verbatim under `/bin/sh -c` — the live rig's
+  `recipe_sh` shape; no word-splitter, so the m34 steps' nested quoting
+  survives, and `-c` not `-lc` so a login profile cannot clobber the
+  injected env), `--exec-wall-ms` (default 30000, `sandbox exec`'s) and
+  `--keep` (requires `--exec`). `--exec` conflicts with `--async` — a job
+  returns only an id, so there is no sandbox to exec into.
+- main.rs: `ExecDriver` carries the steps into `recipe_launch`; when the
+  list is non-empty `drive_exec_steps` runs each step over the open
+  session (retrying a FIRST-step `not_found` for up to 15 s while the
+  in-guest entrypoint finishes its handshake — the rig's
+  `sandbox_exec_when_ready` contract — then failing fast), records the
+  per-step argv, exit, base64 output and host-side ns bracket (or the
+  transport error that replaced the report), destroys the sandbox unless
+  `--keep`, and prints one record: `launch`, `steps`, `destroyed`,
+  `kept`, `all_steps_ok`. A nonzero step exit is a report, not a
+  failure: the run continues so the record names every step asked for.
+  `main` folds `all_steps_ok == false` into `ExitCode::FAILURE` so a
+  runner can gate on the status without parsing stdout. `sandbox_exec`
+  is split so `sandbox_exec_report` returns the decoded
+  `ExecutionReportProto` for the driver.
+- tests/integration/common: `run_cli` + `cli_ok` move out of
+  recipes_cli_e2e.rs (their second user is the new smoke).
+- Tests: `parses_recipe_launch_with_repeatable_exec_keep_and_wall_ms`,
+  `recipe_launch_refuses_exec_with_async_and_keep_without_exec` (cli);
+  `exec_step_record_carries_argv_report_and_timestamps` (the record for
+  a report and for an error); the live smoke
+  `live_recipe_launch_exec_driver_keeps_one_session` (Linux, youki)
+  registers a claude-code recipe, runs `--exec "cat /workspace/marker.txt"
+  --exec "printf two; exit 3"`, and asserts step two ran at all (the
+  session held), each step's output/exit/argv, ordered brackets,
+  `all_steps_ok == false`, `destroyed == true` (tag-44 shows
+  `terminated_at`), and a nonzero process status.
+
+Discriminate proofs (hand-spliced, restored): `-c` → `-lc` → the record
+test red at main.rs:3633; dropping `started_ns` from the record → red at
+main.rs:3649. Observed live on odin (`remote-gate fast` green;
+`live_recipe_launch_exec_driver_keeps_one_session` PASS 6.46 s beside
+`recipe_management_through_cli` PASS, under fleet-lock). Locally the
+smoke is cfg'd out (Linux-only); `gate.sh fast` + `gate.sh win` green.
+Note: the CLI e2e legs run against the SIBLING `proxenos-test-client`
+binary — nextest builds it for the crate's own `tests/cli_help.rs`, so
+it is fresh in a gate run; a hand-run `nextest -p proxenos-daemon` after
+a CLI change must rebuild it first or it tests the old flags. Deps:
+none (tokio `time` was already enabled through the workspace).
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the sh -c rationale, the proof + odin paragraph and the trailers rewritten
+
+----
+3eaf13a17482f09c03ff0c61bd78c172d562972a
+feat(test-client): `recipe register --ssh HOST[:PORT]` (repeatable) appends Ssh egress rows; `agent_brokering` rendered (gortyn/3.4 S9a)
+
+The m34 dogfood recipe needs `{github.com, Ssh}` (and on thor
+`{localhost, Ssh, ports: [2222]}` for the G4 container) beside the seeded
+harness Https rows, and no registration path could add a destination
+without editing the builders. `--ssh` is the ADR 0037 shape: a bare host
+carries NO port (the policy admits the scheme default, 22); a nonstandard
+port is declared explicitly. `--ssh github.com` is a SEPARATE row from the
+seeded `github.com:443 https` one.
+
+- cli.rs: `--ssh HOST[:PORT]` (`Vec<String>`, repeatable) on `Register`.
+- main.rs: `ssh_destinations` splits on the LAST colon, parses the port as
+  `u16`, refuses a host still holding `:` (an IPv6 literal would parse as
+  host `::1` port `2222`, or `::` port `1`), and builds the
+  `DnsHostPattern` + `Protocol::Ssh` row (`AllowedDestination::new`
+  refuses port 0). `recipe_register`'s pi/opencode branch no longer
+  early-returns: all three builders fall through to ONE tail that sets
+  `agent_brokering`, pushes the Ssh rows onto the validated policy and
+  runs `validate()`. `recipe_summary_json` gains `agent_brokering`
+  (gortyn/3.2's opt-in was unreadable from the CLI's own output; the m34
+  record needs it visible).
+- proxenos-recipes: re-exports `AllowedDestination`, `DnsHostPattern`,
+  `Protocol` (the `SandboxKindRequest` precedent) — no new dep edge.
+- Tests: `parses_recipe_register_with_repeatable_ssh` (cli);
+  `ssh_destinations_parses_host_and_host_port_and_refuses_bad_specs`
+  (bare host → `[]`, `localhost:2222` → `[2222]`, a subdomain glob; the
+  refused list `x:0 x:abc x:1:2 ::1 [::1]:22 :22 x: ""`);
+  `ssh_destinations_change_the_recipe_content_hash` — nothing else in the
+  tree pinned that the hash moves with the policy, and the m34 record
+  relies on it (thor's hash differs from odin's BY DESIGN);
+  `recipe_management_through_cli` gains a `cli-test-ssh` leg asserting
+  both Ssh rows, the seeded Https rows and `agent_brokering == true` in
+  the printed descriptor.
+
+Discriminate proofs (hand-spliced, restored): emitting `ports = vec![]`
+for every spec → the table test red at main.rs:3430 (`localhost` row
+`[]` not `[2222]`); dropping the `extend` in the tail → the e2e leg red.
+`gate.sh fast` + `gate.sh win` green. Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the ADR 0037 framing, the proof paragraph and the trailers rewritten
+
+----
+6923c01b16e4220843e94470d2bb563fe904721e
+feat(daemon): the P3-10 upstream-socket startup line, probe-connecting (gortyn/3.4 S9a)
+
+Surface where `ssh_agent_socket` came from and whether it answers, once,
+at daemon startup. A launcher-side fault (a stale `SSH_AUTH_SOCK`, a macOS
+privacy denial that returns with every re-signed build) previously showed up
+only as an undetailed `upstream_unavailable` on the first sandbox sign.
+
+- config.rs: new `AgentSocketSource` enum (Explicit / File / SshAuthSock /
+  Unset) with `describe()` giving the verbatim startup-line text. The
+  layering in `resolve` is refactored from a chained `.or()` into a single
+  if/else that yields the path and its source together so the two cannot
+  drift; `ResolvedLaunchDefaults` gains `ssh_agent_socket_source`. The flag
+  and its `PROXENOS_SSH_AGENT_SOCKET` env leg are ONE variant — clap layers
+  them into the same value and nothing downstream separates them.
+- agent.rs: `probe_upstream` performs a connect-only reachability check with
+  a 2 s deadline (LOG-ONLY; `available()` semantics unchanged — "configured",
+  never "reachable" — the door still refuses per request). Sending nothing
+  avoids raising an upstream prompt on the operator's behalf; the stream is
+  dropped unread.
+- main.rs: a startup log line (target `agent`) prints `source` plus, when a
+  path is set, `path` and `probe = ok|failed` with the error. The macOS
+  privacy hint is included on failure. Startup continues in every case.
+- Tests: `probe_upstream_distinguishes_listener_refused_and_absent`
+  (a bound-then-dropped socket → ConnectionRefused; an absent path →
+  NotFound) and `agent_socket_flag_and_environment_override_the_file_and_fallback`
+  extended to pin the source for each layering leg and the four
+  `describe()` strings.
+
+Discriminate proofs (hand-spliced, both restored): swapping the file leg's
+label to `SshAuthSock` in `resolve` → the config test red at
+config.rs:505 (`left: SshAuthSock, right: File`); making `probe_upstream`
+return `Ok(())` → the probe test red at agent/tests.rs:1311
+(`unwrap_err()` on an `Ok`). The log sentence itself is unpinned (no
+log-capture rig in this repo); the pin is `describe()` + the probe's
+error kinds. `gate.sh fast` + `gate.sh win` green. Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Draft-Provenance: local/draft (Qwen3.8-27B-bf16) drafted the body; the subject, the one-variant note, the proof paragraph and the trailers added
+
+----
+cb0c0c85a0c7a16d3b79a740c72d7861262cfb82
+docs(gortyn): the posture, arming-runbook and D2 amendments — `off` enforces ssh admission, the audit step is scoped, no field 27 (gortyn/3.4 S9a)
+
+Docs + two comment-only code edits; no behaviour change.
+
+The `off`-posture overstatement (gortyn/3.4 lens 3). Three places said
+`off` "computes no verdict at all" / is "byte-identical to a daemon built
+before the plane existed". That is true of the SIGNING and EGRESS paths
+and false of ssh ADMISSION: `serve_ssh`'s handler evaluates the same
+verdict at `off` and `on` (`ssh.rs` `admit` — only `audit` is advisory),
+and gortyn/2.4's real-fleet record was collected at `off`. Corrected:
+invariants.md §"Factor-signed grant plane" (the posture bullet), the
+arming runbook §0/§4/§5 tier 2, `GrantsFileConfig::enforce`'s doc
+(config.rs), and `retains`'s "never reaches here" comment (ssh.rs; the
+sweep DOES see an `off` seat's admitted streams).
+
+The audit step is scoped, not dropped. §3 is REQUIRED for a seat whose
+pool registry carries a non-local-sovereignty backend (the silent
+`endpoint_host` outage is egress-shaped) — at arming and when such a
+backend is added later. An all-local, ssh-only seat arms directly WITH a
+positive control at `on`: a mis-composed signing grant fails SILENTLY
+under `on` (the uncovered key is filtered from the identities answer and
+refused by the pre-check with no `grant.denied` row), which is exactly
+what a soak cannot see and one served sign can. §4 gains the arming
+ordering (plan D1 / lens 3 H2-H3): promote a post-72a7709 build first,
+write `ssh_agent_socket` in the SAME restart as `enforce = "on"`, and a
+tier-2 disarm on a real-upstream seat also unsets the socket (at `off`
+the door is an unfiltered signing oracle).
+
+The loopback runbook's §7 emergency-revert note narrows to frigg only:
+odin, thor and fulla rehearsed §10 on the fixed script on 2026-09-15
+(D1 62e2ed56, D2 4b0a4c71); §10 records the three rehearsals.
+
+D2 (no field 27). The phase-3 PRD's decision-3 destination note, §Audit
+and G4 now read "seat — derived" as the row's `derived_device_uuid`
+(field 14); the S9 note's "field 27 by append" is recast as decided
+AGAINST (no authoritative seat-side name exists — ADR 0030 d6, tag 98)
+with its reopening trigger (a phone-signed naming artifact; render-at-
+read still preferred). ADR 0037 consequence 4 gets a dated as-built:
+no hostname is derived on either row.
+
+Tests: none added (docs + comments). `tracker.mjs lint` + `cite` clean;
+`scripts/gate.sh fast` green (the `docs_cite_*` tests re-read
+invariants.md). Deps: none.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+
+----

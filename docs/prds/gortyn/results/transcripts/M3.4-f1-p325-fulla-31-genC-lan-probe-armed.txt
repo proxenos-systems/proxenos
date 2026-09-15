@@ -1,0 +1,36 @@
+# M3.4-f1-p325-fulla-31-genC-lan-probe-armed — off-box from thor with fulla's gen C armed (the final flip)
+date=2026-09-15T03:29:01Z
+nc_rc=1
+Fulla.local
+SSH_CONNECTION=127.0.0.1 49210 127.0.0.1 22
+
+===== ~/p325-fulla/30-genC-deadman-arm.txt (sha256 da777f8120ed4a0b...)
+Tue Sep 15 03:28:45 UTC 2026
+WROTE /var/db/proxenos-loopback-sshd/deadman-state.env
+WROTE /usr/local/sbin/proxenos-loopback-sshd-20260915T032845Z-1012-1018
+WROTE /var/db/proxenos-loopback-sshd/deadman-20260915T032845Z-1012-1018.pid
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T032845Z-1012-1018.plist
+WROTE /var/db/proxenos-loopback-sshd/.deadman-ready
+DEAD-MAN armed: revert in 15 min unless verified, and again at boot.
+Generation 20260915T032845Z-1012-1018 is complete; both paths execute /usr/local/sbin/proxenos-loopback-sshd-20260915T032845Z-1012-1018.
+WROTE /var/db/proxenos-loopback-sshd/state.env
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+WROTE /var/db/proxenos-loopback-sshd/decisions/.armed-20260915T032845Z-1012-1018
+ARMED (Remote Login was on); now run: verify
+rc=0
+
+===== ~/p325-fulla/30a-genC-id.txt (sha256 54e850b024e2bce1...)
+GC=20260915T032845Z-1012-1018
+
+===== ~/p325-fulla/30b-genC-armed.txt (sha256 0747f9d49086ae44...)
+Tue Sep 15 03:28:46 UTC 2026
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+		"com.openssh.sshd" => disabled
+remote login:  Remote Login: Off
+loopback plist: present
+generation:    20260915T032845Z-1012-1018
+verified:      no
+dead-man:      armed
+on-node class: loopback
+mesh_ssh_rc=0

@@ -1,0 +1,19 @@
+# M3.4-f1-p325-fulla-36-offbox-probe-and-tcc — off-box after fulla's verify + the TCC probe (daemon-mode sshd vs Remote Login's TCC grant)
+date=2026-09-15T03:32:23Z
+nc_rc=1
+Fulla.local
+SSH_CONNECTION=127.0.0.1 49245 127.0.0.1 22
+--- listeners
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+--- print-disabled
+		"com.openssh.sshd" => disabled
+--- TCC probe (ls of the three TCC-protected dirs over the daemon-mode sshd; do NOT grant FDA)
+Desktop: REFUSED: ls: /Users/proxenos/Desktop: Operation not permitted
+Documents: REFUSED: ls: /Users/proxenos/Documents: Operation not permitted
+Downloads: REFUSED: ls: /Users/proxenos/Downloads: Operation not permitted
+--- a write into ~ (not TCC-protected) for contrast
+home write ok
+--- sshd process
+ 1262 sshd: /usr/sbin/sshd -D -e -f /etc/ssh/sshd_config -o ListenAddress=127.0.0.1 -o ListenAddress=::1 -p 22 [listener
+mesh_ssh_rc=0

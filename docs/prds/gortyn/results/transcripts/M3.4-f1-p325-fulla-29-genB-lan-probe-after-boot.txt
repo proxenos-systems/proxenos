@@ -1,0 +1,105 @@
+# M3.4-f1-p325-fulla-29-genB-lan-probe-after-boot — off-box from thor after fulla's reboot (the boot plist should have reverted: LAN :22 OPEN again)
+date=2026-09-15T03:28:05Z
+Connection to 192.168.1.25 port 22 [tcp/ssh] succeeded!
+nc_rc=0
+--- mesh alias (the seat came back?):
+Fulla.local
+SSH_CONNECTION=127.0.0.1 49190 127.0.0.1 22
+kern.boottime: { sec = 1789442814, usec = 134185 } Mon Sep 14 20:26:54 2026
+mesh_ssh_rc=0
+--- LAN alias readback of the operator files:
+
+===== ~/p325-fulla/26d-genB-reboot-at.txt (sha256 c09f961a8f544600...)
+Tue Sep 15 03:26:34 UTC 2026
+
+===== ~/p325-fulla/28-genB-after-boot.txt (sha256 a27dd112de13af1f...)
+Tue Sep 15 03:27:42 UTC 2026
+kern.boottime: { sec = 1789442814, usec = 134185 } Mon Sep 14 20:26:54 2026
+		"com.openssh.sshd" => enabled
+tcp4       0      0  *.22                   *.*                    LISTEN     
+tcp6       0      0  *.22                   *.*                    LISTEN     
+Remote Login: On
+remote login:  Remote Login: On
+loopback plist: absent
+generation:    legacy-or-none
+verified:      no
+dead-man:      absent
+on-node class: wildcard
+--- decisions
+generation=20260915T032541Z-45481-22253
+outcome=reverting
+at=2026-09-15T03:27:01Z
+port=22
+
+generation=20260915T032541Z-45481-22253
+outcome=arming
+pid=45634
+owner_boot=1788371072.753994
+owner_start=Mon Sep 14 20:25:41 2026
+nonce=20260915T032541Z-45634-21466-1888
+at=2026-09-15T03:25:41Z
+port=22
+
+/var/db/proxenos-loopback-sshd:
+total 0
+drwxr-xr-x@   3 root  wheel    96 Sep 14 20:27 .
+drwxr-xr-x  129 root  wheel  4128 Sep 14 20:27 ..
+drwxr-xr-x@   7 root  wheel   224 Sep 14 20:27 decisions
+
+/var/db/proxenos-loopback-sshd/decisions:
+total 40
+drwxr-xr-x@ 7 root  wheel  224 Sep 14 20:27 .
+drwxr-xr-x@ 3 root  wheel   96 Sep 14 20:27 ..
+-rw-------@ 1 root  wheel   86 Sep 14 20:25 .armed-20260915T032541Z-45481-22253
+-rw-------@ 1 root  wheel  100 Sep 14 20:25 .arming-20260915T032504Z-45203-22741
+-rw-------@ 1 root  wheel  203 Sep 14 20:25 .arming-20260915T032541Z-45481-22253
+-rw-------@ 1 root  wheel   90 Sep 14 20:25 20260915T032504Z-45203-22741
+-rw-------@ 1 root  wheel   90 Sep 14 20:27 20260915T032541Z-45481-22253
+ls: /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T032541Z-45481-22253.plist: No such file or directory
+ls: /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist: No such file or directory
+ls: /usr/local/sbin/proxenos-loopback-sshd-20260915T032541Z-45481-22253: No such file or directory
+system/systems.proxenos.sshd-loopback-deadman.20260915T032541Z-45481-22253 = {
+	active count = 0
+
+===== ~/p325-fulla/28c-genB-launchd-log.txt (sha256 7286a3988a4cff95...)
+Tue Sep 15 03:27:46 UTC 2026
+2026-09-14 20:01:56.096256-0700 0x70637f   Default     0x7d4615             470    0    runningboardd: (RunningBoard) [com.apple.runningboard:process] Resolved pid 657 to [osservice<systems.proxenos.sshd-loopback>:657]
+2026-09-14 20:01:56.098092-0700 0x70637f   Default     0x7d4615             470    0    runningboardd: (RunningBoard) [com.apple.runningboard:process] [osservice<systems.proxenos.sshd-loopback>:657] is not RunningBoard j
+2026-09-14 20:01:56.098100-0700 0x70637f   Default     0x7d4615             470    0    runningboardd: (RunningBoard) [com.apple.runningboard:process] [osservice<systems.proxenos.sshd-loopback>:657] This process will not
+2026-09-14 20:23:45.006783-0700 0x70b042   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [657]:] bootout initiated by: launchctl[45117]<-bash[45091]<-sudo[45090]<-sudo[45089
+2026-09-14 20:23:45.006810-0700 0x70b042   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [657]:] signaled service: Terminated: 15
+2026-09-14 20:23:45.006811-0700 0x70b042   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [657]:] service state: SIGTERMed
+2026-09-14 20:23:45.006812-0700 0x70b042   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [657]:] scheduling cleanup in 5 sec after sending Terminated: 15
+2026-09-14 20:23:45.010666-0700 0x70b043   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [657]:] exited due to exit(0), ran for 1071478530ms
+2026-09-14 20:23:45.010681-0700 0x70b043   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [657]:] service state: exited
+2026-09-14 20:23:45.010689-0700 0x70b043   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [657]:] internal event: EXITED, code = 0
+2026-09-14 20:23:45.010693-0700 0x70b043   Default     0x0                  1      0    launchd: [system:] service inactive: systems.proxenos.sshd-loopback
+2026-09-14 20:23:45.010695-0700 0x70b043   Default     0x0                  1      0    launchd: [system:] removing service: systems.proxenos.sshd-loopback
+2026-09-14 20:23:45.010712-0700 0x70b043   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [657]:] internal event: PETRIFIED, code = 0
+2026-09-14 20:23:45.010715-0700 0x70b043   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [657]:] service state: not running
+2026-09-14 20:24:46.205794-0700 0x70b1ea   Default     0x7dc168             558    0    backgroundtaskmanagementd: [com.apple.backgroundtaskmanagement:gc] UserIdentifier: FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE: removing uu
+2026-09-14 20:25:04.368726-0700 0x70b55c   Default     0x7dcae1             558    0    backgroundtaskmanagementd: [com.apple.backgroundtaskmanagement:main] effectiveItemDisposition: appURL=(null), type=legacy daemon, ur
+        "/usr/local/sbin/proxenos-loopback-sshd-20260915T032504Z-45203-22741",
+    BTMConfigExecutablePath = "/usr/local/sbin/proxenos-loopback-sshd-20260915T032504Z-45203-22741";
+    BTMConfigLabel = "systems.proxenos.sshd-loopback-deadman.20260915T032504Z-45203-22741";
+2026-09-14 20:25:41.642953-0700 0x70babd   Default     0x0                  1      0    launchd: [systems.proxenos.sshd-loopback:] This service is defined to be constantly running and is inherently inefficient.
+2026-09-14 20:25:41.642976-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback:] internal event: WILL_SPAWN, code = 0
+2026-09-14 20:25:41.642978-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback:] service state: spawn scheduled
+2026-09-14 20:25:41.642979-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback:] service state: spawning
+2026-09-14 20:25:41.643033-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback:] launching: speculative
+2026-09-14 20:25:41.643837-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [45731]:] xpcproxy spawned with pid 45731
+2026-09-14 20:25:41.643856-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [45731]:] internal event: SPAWNED, code = 0
+2026-09-14 20:25:41.643858-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [45731]:] service state: xpcproxy
+2026-09-14 20:25:41.644002-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [45731]:] internal event: SOURCE_ATTACH, code = 0
+2026-09-14 20:25:41.651590-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [45731]:] service state: running
+2026-09-14 20:25:41.651613-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [45731]:] internal event: INIT, code = 0
+2026-09-14 20:25:41.651637-0700 0x70babd   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [45731]:] Successfully spawned sshd[45731] because speculative
+2026-09-14 20:25:41.732516-0700 0x70b8d2   Default     0x7dcaeb             558    0    backgroundtaskmanagementd: [com.apple.backgroundtaskmanagement:main] effectiveItemDisposition: appURL=(null), type=legacy daemon, ur
+        "/usr/local/sbin/proxenos-loopback-sshd-20260915T032541Z-45481-22253",
+    BTMConfigExecutablePath = "/usr/local/sbin/proxenos-loopback-sshd-20260915T032541Z-45481-22253";
+    BTMConfigLabel = "systems.proxenos.sshd-loopback-deadman.20260915T032541Z-45481-22253";
+2026-09-14 20:25:41.743996-0700 0x70b8d2   Default     0x7dcaed             558    0    backgroundtaskmanagementd: [com.apple.backgroundtaskmanagement:main] effectiveItemDisposition: appURL=(null), type=legacy daemon, ur
+    BTMConfigLabel = "systems.proxenos.sshd-loopback";
+2026-09-14 20:26:34.697795-0700 0x70bf87   Default     0x0                  1      0    launchd: [system:] removing active service: systems.proxenos.sshd-loopback
+2026-09-14 20:26:34.697806-0700 0x70bf87   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [45731]:] signaled service: Terminated: 15
+2026-09-14 20:26:34.697808-0700 0x70bf87   Default     0x0                  1      0    launchd: [system/systems.proxenos.sshd-loopback [45731]:] service state: SIGTERMed

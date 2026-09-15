@@ -1,0 +1,48 @@
+# M3.4-f1-p325-thor-25-block1-fixed — the FIXED legacy revert (4b0a4c71, sha 30876084…) + the clean-box self-test (readback of the operator's tee files)
+date=2026-09-15T02:26:30Z
+
+===== ~/p325-thor/23d-revert-rerun.txt (sha256 29d9ca7b90e9ad6d…)
+Tue Sep 15 02:03:20 UTC 2026
+error: legacy dead-man callback process 50026 is still live; keeping its guards
+rc=1
+total 16
+drwxr-xr-x    4 root  wheel   128 Aug 29 20:44 .
+drwxr-xr-x  133 root  wheel  4256 Sep 14 17:15 ..
+-rw-r--r--    1 root  wheel    38 Aug 29 20:44 .loopback-verified
+-rw-r--r--    1 root  wheel    56 Aug 29 20:44 state.env
+remote login:  Remote Login: Off
+loopback plist: absent
+generation:    legacy-or-none
+verified:      yes (legacy)
+dead-man:      absent
+on-node class: none
+
+===== ~/p325-thor/23f-head-fixed.txt (sha256 5ba18b66189f93e7…)
+Tue Sep 15 02:25:21 UTC 2026
+30876084f8f61534d9562fdee80f9589641c51d67320859c85c9226aab8cd8dd  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.4/tools/gortyn-m24/loopback-sshd-macos.sh
+4b0a4c71 fix(gortyn-m24): the macOS revert proves job absence after an asynchronous bootout, and stops reading its own fork as a legacy callback (gortyn/3.4 F1 finding D2)
+
+===== ~/p325-thor/23g-revert-fixed.txt (sha256 36f37c678125138d…)
+Tue Sep 15 02:25:27 UTC 2026
+legacy dead-man cancelled
+REMOVED /var/db/proxenos-loopback-sshd/.loopback-verified
+REMOVED /var/db/proxenos-loopback-sshd/state.env
+REVERTED (Remote Login back to off)
+rc=0
+total 0
+drwxr-xr-x    2 root  wheel    64 Sep 14 19:25 .
+drwxr-xr-x  133 root  wheel  4256 Sep 14 17:15 ..
+remote login:  Remote Login: Off
+loopback plist: absent
+generation:    legacy-or-none
+verified:      no
+dead-man:      absent
+on-node class: none
+
+===== ~/p325-thor/23h-selftest-fixed.txt (sha256 547d01e48ad02fd4…)
+Tue Sep 15 02:25:37 UTC 2026
+PASS  an aborted self-test exits through the sentinel
+156:loopback-sshd-macos self-test: 153 checks (0 skipped), OK
+157:rc=0
+
+note: 23d (02:03:20Z) is the SECOND refusal on 62e2ed56 (D2 half 2, the own-fork match). 23g (02:25:27Z) is the first real-box macOS legacy revert to COMPLETE on the revised script — on the fixed one. No 'unloaded after N polls' line: the loopback job had been gone since 01:55Z, so the poll never engaged (0 polls prints nothing by design). The self-test count is 153 (0 skipped) on a clean box vs 150 (1 skipped) with the plist present — the bare-preview block's three checks ran here.

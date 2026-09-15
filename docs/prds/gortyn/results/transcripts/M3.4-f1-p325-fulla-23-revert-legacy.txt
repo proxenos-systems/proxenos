@@ -1,0 +1,48 @@
+# M3.4-f1-p325-fulla-23-revert-legacy — fulla's LEGACY REVERT on the fixed script (readback of the operator's tee files over the LAN alias; the mesh alias is down until arm)
+date=2026-09-15T03:24:25Z
+
+===== ~/p325-fulla/22-status-before.txt (sha256 adf218ef65874b02...)
+Tue Sep 15 03:23:05 UTC 2026
+remote login:  Remote Login: Off
+loopback plist: present
+generation:    legacy-or-none
+verified:      yes (legacy)
+dead-man:      absent
+on-node class: loopback
+/Library/LaunchDaemons:
+total 8
+-rw-r--r--@  1 root  wheel   757 Sep  1 12:50 systems.proxenos.sshd-loopback.plist
+/usr/local/sbin:
+total 0
+/var/db/proxenos-loopback-sshd:
+total 16
+		"com.openssh.sshd" => disabled
+proxenos         console      Sep  2 10:45 
+proxenos         ttys000      Sep 14 20:22 
+
+===== ~/p325-fulla/23-revert-legacy.txt (sha256 7541a49d390e884c...)
+Tue Sep 15 03:23:44 UTC 2026
+REMOVED /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+legacy dead-man cancelled
+REMOVED /var/db/proxenos-loopback-sshd/.loopback-verified
+REMOVED /var/db/proxenos-loopback-sshd/state.env
+REVERTED (Remote Login back to on)
+rc=0
+
+===== ~/p325-fulla/23b-after-revert.txt (sha256 b6f869d13ed13035...)
+Tue Sep 15 03:23:45 UTC 2026
+		"com.openssh.sshd" => enabled
+tcp4       0      0  *.22                   *.*                    LISTEN     
+tcp6       0      0  *.22                   *.*                    LISTEN     
+Remote Login: On
+total 0
+drwxr-xr-x@   2 root  wheel    64 Sep 14 20:23 .
+drwxr-xr-x  129 root  wheel  4128 Sep  5 23:45 ..
+remote login:  Remote Login: On
+loopback plist: absent
+generation:    legacy-or-none
+verified:      no
+dead-man:      absent
+on-node class: wildcard
+
+note: T_open (window 1 start, LAN :22 open) = 03:23:44Z. No 'unloaded after N polls' line: on fulla the loopback job was gone by the first print (0 polls prints nothing) — the poll engaged only as a guard here.

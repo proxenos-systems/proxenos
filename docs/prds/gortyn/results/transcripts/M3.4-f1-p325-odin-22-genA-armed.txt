@@ -1,0 +1,51 @@
+2026-09-15T00:37:41Z
+=== 24-genA-deadman.txt (2026-09-14 17:37:27)
+WROTE /etc/ssh/sshd_config.d/.loopback-deadman-state
+WROTE /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411
+Running timer as unit: proxenos-loopback-deadman-20260915T003727Z-131221-24411.timer
+Will run service as unit: proxenos-loopback-deadman-20260915T003727Z-131221-24411.service
+WROTE /etc/systemd/system/proxenos-loopback-deadman-boot-20260915T003727Z-131221-24411.service
+Created symlink '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot-20260915T003727Z-131221-24411.service' → '/etc/systemd/system/proxenos-loopback-deadman-boot-20260915T003727Z-131221-24411.service'.
+WROTE /etc/ssh/sshd_config.d/.loopback-deadman-ready
+DEAD-MAN armed: revert in 3 min unless verified, and again at boot.
+Generation 20260915T003727Z-131221-24411 is complete; both paths execute /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411.
+=== 24-genA-arm.txt (2026-09-14 17:37:27)
+WROTE /etc/ssh/sshd_config.d/.loopback-state
+WROTE /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+WROTE /etc/ssh/sshd_config.d/.loopback-decisions/.armed-20260915T003727Z-131221-24411
+ARMED (service owns the bind); now run: verify
+=== 24b-genA-label.txt (2026-09-14 17:37:27)
+unconfined_u:object_r:bin_t:s0 /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411
+/usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411	system_u:object_r:bin_t:s0
+=== 24c-genA-listener-armed.txt (2026-09-14 17:37:27)
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+=== timers
+NEXT                            LEFT LAST PASSED UNIT                                                          ACTIVATES
+Mon 2026-09-14 17:40:27 PDT 2min 45s -         - proxenos-loopback-deadman-20260915T003727Z-131221-24411.timer proxenos-loopback-deadman-20260915T003727Z-131221-24411.service
+
+1 timers listed.
+=== units
+  proxenos-loopback-deadman-20260915T003727Z-131221-24411.service      loaded inactive dead    [systemd-run] /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411 --port 22 --generation 20260915T003727Z-131221-24411 revert
+  proxenos-loopback-deadman-boot-20260915T003727Z-131221-24411.service loaded inactive dead    Proxenos loopback-sshd dead-man (revert an unverified flip at boot)
+  proxenos-loopback-deadman-20260915T003727Z-131221-24411.timer        loaded active   waiting [systemd-run] /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411 --port 22 --generation 20260915T003727Z-131221-24411 revert
+=== boot unit
+proxenos-loopback-deadman-boot-20260915T003727Z-131221-24411.service enabled disabled
+=== durable
+-rwx------. 1 root root unconfined_u:object_r:bin_t:s0 89101 Sep 14 17:37 /usr/local/sbin/proxenos-loopback-sshd-20260915T003727Z-131221-24411
+=== ss
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+=== state files
+total 32
+drwxr-xr-x. 1 root root 410 Sep 14 17:37 .
+drwxr-xr-x. 1 root root 344 Sep  2 10:42 ..
+-rw-r--r--. 1 root root 176 Sep 14 17:37 10-proxenos-loopback.conf
+-rw-r--r--. 1 root root 200 Aug 31 02:42 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root 412 Sep  2 04:10 40-redhat-crypto-policies.conf
+-rw-------. 1 root root 360 Sep  2 04:10 50-redhat.conf
+-rw-------. 1 root root  76 Sep 14 17:37 .loopback-deadman-claim
+-rw-------. 1 root root  68 Sep 14 17:37 .loopback-deadman-ready
+-rw-------. 1 root root  78 Sep 14 17:37 .loopback-deadman-state
+drwxr-xr-x. 1 root root 146 Sep 14 17:37 .loopback-decisions
+-rw-------. 1 root root 129 Sep 14 17:37 .loopback-state

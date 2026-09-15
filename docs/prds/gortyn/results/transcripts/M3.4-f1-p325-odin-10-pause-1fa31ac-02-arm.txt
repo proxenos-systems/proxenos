@@ -1,0 +1,3 @@
+WROTE /etc/ssh/sshd_config.d/.loopback-state
+WROTE /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+ARMED (service owns the bind); now run: verify

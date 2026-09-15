@@ -1,0 +1,9 @@
+on-node class: loopback
+WROTE /etc/ssh/sshd_config.d/.loopback-verified
+Failed to reset failed state of unit proxenos-loopback-deadman.service: Unit proxenos-loopback-deadman.service not loaded.
+Removed '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot.service'.
+REMOVED /etc/systemd/system/proxenos-loopback-deadman-boot.service
+REMOVED /usr/local/sbin/proxenos-loopback-sshd
+dead-man cancelled
+VERIFIED loopback-only; the dead-man is cancelled.
+The GATE is off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback

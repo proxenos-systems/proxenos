@@ -1,0 +1,31 @@
+# M3.4-f1-p325-thor-27-genB-armed — G1 deadman (15 min) + arm: the real flip (readback of the operator's tee files; script 4b0a4c71)
+date=2026-09-15T03:17:05Z
+
+===== ~/p325-thor/27-genB-deadman-arm.txt (sha256 ba0af71a23d77ced…)
+Tue Sep 15 03:14:38 UTC 2026
+WROTE /var/db/proxenos-loopback-sshd/deadman-state.env
+WROTE /usr/local/sbin/proxenos-loopback-sshd-20260915T031438Z-74242-21505
+WROTE /var/db/proxenos-loopback-sshd/deadman-20260915T031438Z-74242-21505.pid
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T031438Z-74242-21505.plist
+WROTE /var/db/proxenos-loopback-sshd/.deadman-ready
+DEAD-MAN armed: revert in 15 min unless verified, and again at boot.
+Generation 20260915T031438Z-74242-21505 is complete; both paths execute /usr/local/sbin/proxenos-loopback-sshd-20260915T031438Z-74242-21505.
+WROTE /var/db/proxenos-loopback-sshd/state.env
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+WROTE /var/db/proxenos-loopback-sshd/decisions/.armed-20260915T031438Z-74242-21505
+ARMED (Remote Login was off); now run: verify
+rc=0
+
+===== ~/p325-thor/27a-genB-id.txt (sha256 02bd0fd005b251a1…)
+G1=20260915T031438Z-74242-21505
+
+===== ~/p325-thor/27b-genB-listener-armed.txt (sha256 c2b2c0e487967f4d…)
+Tue Sep 15 03:14:39 UTC 2026
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+remote login:  Remote Login: Off
+loopback plist: present
+generation:    20260915T031438Z-74242-21505
+verified:      no
+dead-man:      armed
+on-node class: loopback

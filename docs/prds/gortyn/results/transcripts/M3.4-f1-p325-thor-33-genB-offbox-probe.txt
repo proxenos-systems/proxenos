@@ -1,0 +1,12 @@
+# M3.4-f1-p325-thor-33-genB-offbox-probe — off-box after thor's verify (G1=20260915T031438Z-74242-21505)
+date=2026-09-15T03:16:51Z
+Tue Sep 15 03:16:51 AM UTC 2026
+nc_rc=1
+--- mesh dial odin-dev -> mac-dev (expected REFUSED: no ssh-admission record admits odin-dev at seq 4; ssh-mac-dev-from-odin-dev revoked at seq 3, the G4 proof)
+proxenos-ssh: permission_denied: target 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 refused the ssh dial: no_matching_grant
+Connection closed by UNKNOWN port 65535
+ssh_mac_dev_rc=255
+--- thor listeners
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+note: thor has no admitted inbound dialer at seq 4 (every ssh-admission record dials FROM mac-dev), so the mesh-path proof for thor is structurally unavailable this session; the exposure proof is the off-box refusal + the scanner gate (thor-34).

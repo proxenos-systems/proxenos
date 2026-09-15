@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "a4537bf0-e5ff-46c1-bd25-45f5215a3e1b",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "ef6380e1-a46b-469f-8335-046c35c92566",
+    "network_policy_capability_id": "fc16638c-6965-4794-ba35-3879d1fb63b4",
+    "sandbox_id": "0860fecd-f09e-4d15-b118-d6f98e479aad",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "CmNoYW5nZWQgMiBwYWNrYWdlcyBpbiAzcwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5808
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cd /workspace && git init -q d && cd d && git push git@github.com:proxenos-systems/agent-door-scratch.git --delete m34/mac-dev-s9c1"
+      ],
+      "ended_ns": 1789509558755835000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1789509557254501000,
+      "stderr_base64": "VG8gZ2l0aHViLmNvbTpwcm94ZW5vcy1zeXN0ZW1zL2FnZW50LWRvb3Itc2NyYXRjaC5naXQKIC0gW2RlbGV0ZWRdICAgICAgICAgbTM0L21hYy1kZXYtczljMQo=",
+      "stdout_base64": "",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1498
+    }
+  ]
+}

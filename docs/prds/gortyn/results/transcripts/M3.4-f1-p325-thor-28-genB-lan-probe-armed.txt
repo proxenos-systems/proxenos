@@ -1,0 +1,7 @@
+# M3.4-f1-p325-thor-28-genB-lan-probe-armed — off-box from odin with G1 armed (loopback daemon up, dead-man 15 min)
+date=2026-09-15T03:14:53Z G1=20260915T031438Z-74242-21505
+Tue Sep 15 03:14:53 AM UTC 2026
+nc_rc=1
+--- thor listeners
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     

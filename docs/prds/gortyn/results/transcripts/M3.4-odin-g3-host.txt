@@ -1,0 +1,1 @@
+Aurora (Version: latest-44.20260902.1) aurora-dx-nvidia-open latest-44.20260902.1; Linux 7.1.12-200.fc44.x86_64; OpenSSH_10.2p1, OpenSSL 3.6.4 25 Aug 2026

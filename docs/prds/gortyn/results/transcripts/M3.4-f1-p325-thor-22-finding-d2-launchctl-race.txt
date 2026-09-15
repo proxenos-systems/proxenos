@@ -1,0 +1,54 @@
+# M3.4-f1-p325-thor-22 — FINDING D2 (the macOS twin of D1): the revised macOS script proves job absence IMMEDIATELY after an asynchronous `launchctl bootout`, so a real-box revert refuses and keeps its guards
+date=2026-09-15T01:56:49Z  host=thor  macOS 26.6.2  script=tools/gortyn-m24/loopback-sshd-macos.sh @ 62e2ed56 (sha 7affaf79…)
+
+OBSERVED (~/p325-thor/23-revert-legacy.txt, 01:54:57Z, the first real-box macOS revert on the revised script):
+  REMOVED /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+  error: launchd job systems.proxenos.sshd-loopback is still loaded; keeping its guards
+  rc=1
+Same second: no :22 listener (23b), status "loopback plist: absent / verified: yes (legacy) / on-node class: none" (23c) —
+the listener was already gone; state.env + .loopback-verified RETAINED. ~70 s later `launchctl print system/systems.proxenos.sshd-loopback`
+answers "Could not find service" and /var/log/proxenos-sshd-loopback.log ends "Received signal 15; terminating." — the job DID unload.
+
+CAUSE (code, not operator): do_revert L1090-1092 —
+  launchctl_call bootout "system/$LABEL" >/dev/null 2>&1 || true
+  remove_file "$PLIST"
+  launchctl_job_absent "$LABEL" || return 1
+`bootout` of a running KeepAlive daemon returns once SIGTERM is delivered; the job stays printable (rc 0) until sshd exits.
+launchctl_job_absent (L655-670) reads ONE `launchctl print` with no wait and treats rc 0 as "still loaded". The Linux twin and
+this script's own stop_legacy_pid (L1258-1286) POLL (100 x 10 ms); this check does not. The 1fa31ac script (the one that flipped
+the seats) never checked absence at all (`run_ok launchctl bootout`, :249) — the check was ADDED in the 2.4 close review and, like D1,
+ran only against hermetic fixtures, every one of which answers "Could not find service" on the first print (self-test L2036-2102).
+No real-box macOS revert had run on the revised script before today.
+
+CONSEQUENCES:
+  1. Operator revert on a legacy or armed box: refuses after removing the listener; guards retained. IDEMPOTENT — a second `revert`
+     finds the job gone and completes (thor: to be shown by the re-run). Annoying, not stranding, for remote_login_was=off.
+  2. The DEAD-MAN callbacks (timer L875, boot plist L764) run the SAME do_revert once and never retry: on an armed box the callback
+     boots out the loopback daemon, removes its plist, then refuses at L1092 BEFORE restore_system_sshd (L1093-1095). For a
+     remote_login_was=on seat (fulla) that is the stranded box the dead-man exists to prevent — no sshd of any kind, guards kept.
+     The boot path MAY pass by accident (at RunAtLoad the loopback job might not be loaded yet, so bootout fails and print says
+     not-found), which makes the outcome order-dependent, not safe.
+  3. `arm` L995-1000 (fulla, remote_login_was=on) boots out com.openssh.sshd and does NOT prove its absence (it bootstraps a
+     different label next) — arm is unaffected; only do_revert's L1092 check carries the race.
+
+DISPOSITION: the D1 precedent (option A, 2026-09-15): fix on gortyn/3.4-close (poll for absence after bootout, bounded, the
+stop_legacy_pid shape; a seam fixture that answers "loaded" N times then not-found; runbook §4/§7 note), push, CI-green,
+then rehearse thor's G0/G1 and fulla on the fixed head. thor's Block 1 evidence stands as D2's proof. §7's emergency note stays
+in force for thor, fulla and frigg.
+
+---- D2, SECOND HALF (the re-run, ~/p325-thor/23d-revert-rerun.txt, 02:03:20Z) ----
+With the loopback job gone, the same legacy `revert` got past the launchd check and refused at the NEXT guard:
+  error: legacy dead-man callback process 50026 is still live; keeping its guards
+  rc=1
+PID 50026 was gone seconds later and no proxenos-loopback process exists. CAUSE (deterministic, reproduced unprivileged with a
+throwaway /tmp/proxenos-loopback-sshd.XXXXXX script): legacy_callback_processes_absent reads `rows="$(process_rows)"` — a command
+substitution — and that FORKED SUBSHELL is listed by `ps -axww` under its own pid (ppid = $$) with the script's argv,
+`/bin/bash /tmp/proxenos-loopback-sshd.XXXXXX revert`, which is exactly command_is_legacy_callback's temp-self-copy shape (L420-426).
+The `$$` exclusion (L433) does not cover the fork. Every real-box legacy `revert` from the temp self-copy therefore refuses here;
+the self-test never sees it because self-test mode skips the self-copy (L234) and every --process-list-cmd fixture feeds a row
+under $$ (L1517) or under a foreign path. Blast radius: the legacy revert only (all four 2.4-flipped seats' first step onto the
+generation layout); generation callbacks run the durable copy `…-<G> --generation … revert` (no match) and do not call this scan.
+FIX (same commit): skip rows naming THIS invocation's `PROXENOS_LOOPBACK_SELF_COPY` (its own forks); a different mktemp name still
+refuses. Self-test twins: own-fork row under another pid → admitted; a foreign self-copy row → refused.
+thor's guards (state.env + .loopback-verified) stay until the fixed script's `revert` runs — the rehearsal of the fixed legacy
+revert. No sshd on thor meanwhile; nothing armed.

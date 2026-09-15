@@ -1,0 +1,28 @@
+# M3.4-f1-p325-fulla-22-prereads — unprivileged pre-reads before fulla's leg (the sudo status is the operator's 22-status-before at the keyboard)
+date=2026-09-15T03:17:57Z
+hostname=Fulla.local macos=26.6.2 user=proxenos
+--- listeners
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+--- print-disabled sshd
+		"com.openssh.sshd" => disabled
+--- legacy artifacts (unprivileged view)
+/Library/LaunchDaemons/:
+total 8
+-rw-r--r--@  1 root  wheel   757 Sep  1 12:50 systems.proxenos.sshd-loopback.plist
+/var/db/proxenos-loopback-sshd/:
+total 16
+--- processes
+--- sessions
+proxenos         console      Sep  2 10:45 
+--- runner idle?
+ 1146 /Users/proxenos/actions-runner/bin/Runner.Listener run --startuptype service
+--- stealth
+Firewall stealth mode is off
+--- pmset
+ standby              0
+ sleep                0
+--- boottime
+kern.boottime: { sec = 1788371072, usec = 753994 } Wed Sep  2 10:44:32 2026
+--- sudo
+sudo: a password is required

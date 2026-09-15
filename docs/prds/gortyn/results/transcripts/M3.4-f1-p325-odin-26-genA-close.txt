@@ -1,0 +1,40 @@
+2026-09-15T00:43:53Z
+=== 25-genA-status-after-fire.txt (2026-09-14 17:42:03)
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      absent
+socket drop-in: absent
+generation:   legacy-or-none
+verified:     no
+dead-man:     absent
+on-node class: wildcard
+=== 25b-genA-decision.txt (2026-09-14 17:43:33)
+generation=20260915T003727Z-131221-24411
+outcome=reverting
+at=2026-09-15T00:40:46Z
+port=22
+=== rpm-ostree
+pending-exit=0
+State: idle
+AutomaticUpdates: stage; rpm-ostreed-automatic.timer: inactive
+Deployments:
+● ostree-image-signed:docker://ghcr.io/ublue-os/aurora-dx-nvidia-open:latest
+                   Digest: sha256:81399b9138fd1a2a32ad2403cc8f48958f90646c9e041fbdf152f5162e565791
+                  Version: latest-44.20260902.1 (2026-09-02T04:03:49Z)
+
+  ostree-image-signed:docker://ghcr.io/ublue-os/aurora-dx-nvidia-open:latest
+                   Digest: sha256:4826fc9b5b6e12a15392c486b6c59079f073bde2e6d1e194cadac31ed9784e17
+                  Version: latest-44.20260811.1 (2026-08-11T04:34:01Z)
+
+  ostree-image-signed:docker://ghcr.io/ublue-os/bazzite-nvidia-open:stable
+=== ss
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+=== units
+=== sshd_config.d
+total 12
+drwxr-xr-x. 1 root root 192 Sep 14 17:40 .
+drwxr-xr-x. 1 root root 344 Sep  2 10:42 ..
+-rw-r--r--. 1 root root 200 Aug 31 02:42 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root 412 Sep  2 04:10 40-redhat-crypto-policies.conf
+-rw-------. 1 root root 360 Sep  2 04:10 50-redhat.conf
+drwxr-xr-x. 1 root root 204 Sep 14 17:40 .loopback-decisions

@@ -1,0 +1,24 @@
+{
+  "leg": "odin",
+  "host": "odin",
+  "os": "Linux  Aurora (Version: latest-44.20260902.1)",
+  "kernel": "Linux 7.1.12-200.fc44.x86_64",
+  "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026",
+  "proxd_current": "9130ce2",
+  "head": "9130ce21f83f9405c7576b8b57eba2e7a134bfd6",
+  "tree_clean": true,
+  "dirty": [],
+  "started": "2026-09-15T22:12:41Z",
+  "ended": "2026-09-15T22:12:42Z",
+  "sequence_range": [
+    21525,
+    21783
+  ],
+  "evidence_files": [
+    "M3.4-odin-audit.jsonl",
+    "M3.4-odin-driver.json",
+    "M3.4-odin-driver-delete.json",
+    "M3.4-odin-recipe.json",
+    "M3.4-odin-facts.json"
+  ]
+}

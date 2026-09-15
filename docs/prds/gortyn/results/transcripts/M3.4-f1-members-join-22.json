@@ -1,0 +1,19 @@
+{
+  "epoch_from": 21,
+  "epoch_to": 22,
+  "format_version": 3,
+  "carried_identical": [
+    "cf1ebff8-bbb2-4092-9e15-757a3ee240bf",
+    "7498fc38-675a-44c5-855a-3bfe6c8f5291",
+    "23ce9d5d-e370-4b66-94c0-76ee83475710",
+    "e1f22cd0-d1a9-400d-96c3-15a3c756f2bf",
+    "605462cd-ae0f-474f-8e31-a2f4e9b9c8c2",
+    "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+    "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+    "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+    "9b412944-0cff-47cc-a1d8-9da529b81d41"
+  ],
+  "new": [],
+  "dropped": [],
+  "revoked_device_uuids": []
+}

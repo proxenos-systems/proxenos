@@ -1,0 +1,56 @@
+# M3.4-f1-p325-thor-21-block1 — self-test, status, LEGACY REVERT (readback of the operator's tee files; script @ 62e2ed56, sha 7affaf79…)
+date=2026-09-15T01:56:49Z
+
+===== ~/p325-thor/21-selftest.txt (sha256 9d837afe054e5bee…)
+# 21-selftest — thor, unprivileged, from the worktree @ 62e2ed56
+date=2026-09-15T01:47:19Z
+139:SKIP  bare --dry-run writes nothing (this box already has /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist)
+148:loopback-sshd-macos self-test: 143 checks (1 skipped), OK
+149:rc=0
+
+===== ~/p325-thor/20c-print-disabled-wording.txt (sha256 f6cd28480c9b3d6d…)
+Tue Sep 15 01:54:31 UTC 2026
+(map redacted to the sshd + enabled-wording lines)
+7:		"com.docker.socket" => enabled
+8:		"com.docker.vmnetd" => enabled
+10:		"com.apple.ftp-proxy" => enabled
+11:		"com.microsoft.autoupdate.helper" => enabled
+enabled_count=4 disabled_count=4
+
+===== ~/p325-thor/22-status-before.txt (sha256 b5d72e629cd53d48…)
+Tue Sep 15 01:54:44 UTC 2026
+remote login:  Remote Login: Off
+loopback plist: present
+generation:    legacy-or-none
+verified:      yes (legacy)
+dead-man:      absent
+on-node class: loopback
+
+===== ~/p325-thor/23-revert-legacy.txt (sha256 f128aaa1c901b197…)
+Tue Sep 15 01:54:57 UTC 2026
+REMOVED /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+error: launchd job systems.proxenos.sshd-loopback is still loaded; keeping its guards
+rc=1
+
+===== ~/p325-thor/23b-listener-after-revert.txt (sha256 43a22277ee263349…)
+Tue Sep 15 01:54:57 UTC 2026
+zsh: no matches found: /Library/LaunchDaemons/systems.proxenos.sshd-loopback*
+Remote Login: Off
+
+===== ~/p325-thor/23c-status-after-revert.txt (sha256 45be61eaae72e34a…)
+Tue Sep 15 01:54:57 UTC 2026
+remote login:  Remote Login: Off
+loopback plist: absent
+generation:    legacy-or-none
+verified:      yes (legacy)
+dead-man:      absent
+on-node class: none
+
+===== state after the refused revert (session read, 01:56:49Z)
+"/Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist": No such file or directory (os error 2)
+.rw-r--r-- 38 root 29 Aug 20:44 .loopback-verified
+.rw-r--r-- 56 root 29 Aug 20:44 state.env
+Bad request.
+Could not find service "systems.proxenos.sshd-loopback" in domain for system
+listeners_22=0
+Received signal 15; terminating.

@@ -1,0 +1,2 @@
+# off-box probe after Block 1 (odin reverted to wildcard by the new script's partial revert) — 2026-09-14T18:06:54Z from thor 192.168.1.35
+odin LAN :22 OPEN (pre-flip state, as expected after revert)

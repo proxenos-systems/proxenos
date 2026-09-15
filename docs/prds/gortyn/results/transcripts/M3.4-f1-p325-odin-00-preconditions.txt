@@ -1,0 +1,13 @@
+# odin P3-25 preconditions — 2026-09-14T17:56:00Z
+KillMode: KillMode=process
+sshd units: active inactive 
+checkout: e02e0a54 porcelain=0
+fleet-lock: ls: cannot access '/tmp/proxenos-fleet.lock.d': No such file or directory
+pending-ostree exit: 77
+script skipped-init present: 0
+legacy state: sudo: a password is required 
+drop-in: system_u:object_r:etc_t:s0 /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+durable copies: ls: cannot access '/usr/local/sbin/proxenos-loopback-sshd*': No such file or directory 
+journal readable as user: yes
+listener: LISTEN 0      128    127.0.0.1:22 0.0.0.0:* LISTEN 0      128        [::1]:22    [::]:* 
+usrlocal: /var/usrlocal

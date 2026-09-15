@@ -1,0 +1,6 @@
+]10;?\[6n]11;?\[6nARRIVED=127.0.0.1 56088 127.0.0.1 22
+[sudo] password for dustin: 
+]3008;start=be7d756fbc084f07aba8d1e285ef0c88;user=dustin;hostname=odin;machineid=a9ec6ceb17ec4d3391ce5d9f08c7f8d7;bootid=491f2f1583054793b2cdf88683c15f3e;pid=26049;pidfdid=50075;comm=sudo;targetuser=root;type=session\on-node class: loopback
+Loopback bind verified, but this command did not arrive through the loopback listener; leaving the dead-man armed.
+Reconnect through the mesh alias (or ssh 127.0.0.1 from the console) and verify again.
+]3008;end=be7d756fbc084f07aba8d1e285ef0c88\Connection to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh closed.

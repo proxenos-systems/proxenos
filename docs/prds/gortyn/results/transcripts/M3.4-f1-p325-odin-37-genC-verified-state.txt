@@ -1,0 +1,18 @@
+2026-09-15T00:58:02Z
+--- marker
+ls: cannot access '/etc/ssh/sshd_config.d/.loopback-verified': No such file or directory
+cat: /etc/ssh/sshd_config.d/.loopback-verified: No such file or directory
+--- ready (should be gone if verified)
+-rw-------. 1 root root 67 Sep 14 17:50 /etc/ssh/sshd_config.d/.loopback-deadman-ready
+--- timer (should be gone)
+Mon 2026-09-14 18:05:32 PDT 7min - - proxenos-loopback-deadman-20260915T005031Z-10977-11488.timer proxenos-loopback-deadman-20260915T005031Z-10977-11488.service
+(none listed = cancelled)
+--- units
+  proxenos-loopback-deadman-20260915T005031Z-10977-11488.service      loaded inactive dead    [systemd-run] /usr/local/sbin/proxenos-loopback-sshd-20260915T005031Z-10977-11488 --port 22 --generation 20260915T005031Z-10977-11488 revert
+  proxenos-loopback-deadman-boot-20260915T005031Z-10977-11488.service loaded inactive dead    Proxenos loopback-sshd dead-man (revert an unverified flip at boot)
+  proxenos-loopback-deadman-20260915T005031Z-10977-11488.timer        loaded active   waiting [systemd-run] /usr/local/sbin/proxenos-loopback-sshd-20260915T005031Z-10977-11488 --port 22 --generation 20260915T005031Z-10977-11488 revert
+--- ss
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+--- durable
+/usr/local/sbin/proxenos-loopback-sshd-20260915T005031Z-10977-11488
