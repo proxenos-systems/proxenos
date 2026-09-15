@@ -1,15 +1,15 @@
 ---
-description: Draft a PR description from HEAD vs a base branch, on a local model (for review).
+description: Draft a PR description from HEAD vs a base branch, on a local/fleet model (for review).
 argument-hint: [base-branch (default main)]
 ---
 Draft a pull-request description for HEAD vs the base branch `$ARGUMENTS` (if blank, use
-`main`) using the LOCAL model, then show it to me for review. Do NOT open a PR.
+`main`) using the offload models, then show it to me for review. Do NOT open a PR.
 
 Run this pipeline (substitute `<base>` with the base branch; the diff goes straight to
-the local model — keep it out of your context):
+the model — keep it out of your context):
 
 ```
-tools/offload/git-context <base> | tools/offload/offload run --task draft-pr --model 'local/draft@chat_template_kwargs.enable_thinking=false' --input -
+tools/offload/git-context <base> | tools/offload/offload run --task draft-pr --input -
 ```
 
-Show me the draft verbatim.
+Which model drafts comes from `tools/offload/offload.models`. Show me the draft verbatim.
