@@ -2,11 +2,11 @@
 
 A small, dependency-free CLI (plus Claude Code skills and slash-commands) that offloads
 two categories of work — **summaries/digests** and **user-facing drafts** (commit
-messages, PR descriptions) — to local oMLX models, routed through Proxenos's own
-inference endpoint. It dogfoods the v1.0 path (host listener / broker → routing →
-aliases → oMLX adapter) on real daily work, and keeps large sources and diffs **out of
-the main model's context** (and off metered tokens): content is piped straight to a
-local model, and only the result comes back.
+messages, PR descriptions) — to local oMLX models or a fleet seat's GPU units, routed
+through Proxenos's own inference endpoint. It dogfoods the path (host listener / broker →
+routing → aliases → oMLX adapter, or the mesh to another seat's vLLM) on real daily work,
+and keeps large sources and diffs **out of the main model's context** (and off metered
+tokens): content is piped straight to the model, and only the result comes back.
 
 > Why a CLI and not a subagent? Claude Code has no per-subagent base-URL override
 > (`ANTHROPIC_BASE_URL` is session-global), so "send *this* to a local model while the
@@ -23,8 +23,9 @@ Claude Code (main loop = Claude)
    │  skill / slash-command runs:
    ▼
 offload.mjs ──POST /v1/messages──► PROXENOS_ENDPOINT (default 127.0.0.1:8645)
-   │                                  flavor filter → alias routing → model rewrite
-   └─ prints result / side-by-side  → oMLX :8000 (local models)
+   │  candidates + knobs               flavor filter → alias routing → model rewrite
+   │  from offload.models            → oMLX :8000 (local models)
+   └─ prints result / side-by-side   → mesh → another seat's vLLM (fleet GPU units)
 ```
 
 The endpoint is **env-driven** (`PROXENOS_ENDPOINT`), never hardcoded — on the host it's
@@ -48,9 +49,60 @@ broker `:52002`, same code.
    ```
 3. **`bun`** (preferred) or **`node`** on `PATH`. No npm install — zero deps.
 
-## One-time setup: aliases & pinning
+## Which model serves a task — `offload.models`
 
-The CLI routes by **alias**. Point the curated `local/*` aliases at your models
+Nothing model-specific lives in the CLI or in the commands that call it. **`offload.models`**
+(beside the CLI) is the one place model names live, in two kinds of line:
+
+```
+profile gpt-oss-*-vllm   reasoning_effort=high max_tokens=4096
+profile *qwen3*          chat_template_kwargs.enable_thinking=false
+task    draft-commit     gpt-oss-120b-vllm  qwen3.8-27b-vllm  *-vllm  local/draft
+```
+
+- **`task <name>[.<variant>] <candidate> …`** — candidates in preference order; the first
+  that serves wins. A candidate is a Proxenos alias, an exact model id, or a **glob over
+  the endpoint's live model list** (`*-vllm`, expanded in list order), so a GPU unit that
+  nobody listed joins on its own. The defaults put the fleet's vLLM units first and the
+  Mac's oMLX alias last.
+- **`profile <glob> key=value …`** — the request-body knobs a model family needs, defined
+  once and applied to every matching id (dotted keys nest; every matching profile stacks,
+  then any inline `id@k=v` on top). A profile's `max_tokens` is a **floor** over the task
+  budget; `--max-tokens` always wins. An alias hides its model, so an alias gets a profile
+  under its own name (`profile local/draft …`).
+- **Globs are path-style**: `*` stays within one `/`-segment and `**` crosses them — so
+  `*-vllm` never matches an alias like `local/critic-vllm`.
+
+**Fallback.** When a candidate can't serve *right now*, the run notes it on stderr and
+hands over to the next: no eligible pool (a vLLM unit stopped — a millisecond 404), every
+backend unreachable (502), a grant denial or saturation, an engine's own 5xx, a
+context-window refusal (a 32K GPU unit handing a big summary to a longer-context model),
+or an error event before the first streamed token. It does **not** hand over on a
+malformed request (400/413/422 — every candidate would refuse it), when proxd itself is
+unreachable, or once any output has been written. One gap to know: if a seat vanishes
+before the mesh notices (~40–70 s), a request can wait out the 30 s dial timeout before it
+hands over.
+
+**Layers.** The repo default, then `${XDG_CONFIG_HOME:-~/.config}/proxenos/offload.models`
+per machine on top — its task lines replace, its profiles add (a seat whose aliases differ
+overrides only what differs). `OFFLOAD_MODELS_FILE` names one file used instead of both;
+`--model a,b` or `OFFLOAD_MODEL` overrides a single run's candidates.
+
+**Check it without sending anything:** `offload which --task draft-commit` prints the
+config files consulted and every candidate in order with the knobs it would get.
+
+**What it can't see.** Selection is by name: the endpoint's model list carries ids only —
+no seat, backend, class, context window, or speed. The same id served by several seats is
+fine (Proxenos routing picks the pool, local first, and walks on before the first byte).
+But a different model on another seat or backend is reachable only through an explicit id
+or a glob that matches a naming convention; several glob matches are tried in list order,
+not by speed or quality; and a glob can't tell a remote GPU model from a local one of the
+same family. So a new seat or backend needs a config line — a llama.cpp seat's
+`gpt-oss-20b`, say, sits in the list without matching any default line.
+
+## One-time setup: the local aliases & pinning
+
+The local floor routes by **alias**. Point the curated `local/*` aliases at your models
 (`route-alias set` upserts; `--model` is the exact oMLX model id from `pool routable`):
 
 ```
@@ -64,7 +116,7 @@ proxenos-test-client route local/digest        # dry-run: confirm a local, decid
 |---|---|---|
 | `local/digest` | Qwen3.6-35B-A3B-OptiQ-4bit | Summaries — top local summarizer (stage-validated); needs oMLX thinking-off |
 | `local/digest-long` | Qwen3-30B-A3B-Instruct-2507-8bit | Very long inputs (256K ctx, intrinsically non-thinking) |
-| `local/draft` | Qwen3.8-27B-bf16 | Commit/PR drafts (thinking model — callers force thinking off per-request via `@chat_template_kwargs.enable_thinking=false`; see below) |
+| `local/draft` | Qwen3.8-27B-bf16 | Commit/PR drafts (thinking model — the `local/draft` profile forces thinking off per-request; see below) |
 
 All `local/*` aliases keep `allow_hosted = false` (the default), so offloaded work
 **never** leaks to a hosted backend even if one is registered. Prefer **non-thinking
@@ -75,10 +127,9 @@ alias targets in oMLX keeps them warm (removes first-call load latency).
 than the 4-bit 35B MoE on the same diffs. It is a thinking model with thinking ON by
 default, and oMLX's only working switch is the nested
 `chat_template_kwargs.enable_thinking` — proxd passes it through on both flavor planes
-(the model rewrite is the only body mutation), so callers force it off per-request with
-the dotted annotation `local/draft@chat_template_kwargs.enable_thinking=false` (all
-in-repo call sites carry it). With thinking on it burns the whole token cap on
-chain-of-thought and emits no draft. **Qwen3.6-35B-A3B** stays the summarize champion
+(the model rewrite is the only body mutation), so the `local/draft` profile in
+`offload.models` forces it off per-request. With thinking on it burns the whole token cap
+on chain-of-thought and emits no draft. **Qwen3.6-35B-A3B** stays the summarize champion
 (stage-validated against opus/sonnet/haiku) and backs `local/digest`; it needs oMLX-side
 thinking off, so `local/digest-long` stays on `Qwen3-30B-A3B-Instruct-2507`
 (intrinsically non-thinking, 256K ctx), serving as both the long-input tier and the
@@ -91,14 +142,19 @@ so a `Draft-Provenance` trailer always names the real model, not the alias.
 
 ```
 offload models                                            # list routable aliases/ids
-offload run --task summarize    --model local/digest --input FILE
-offload run --task draft-commit --model 'local/draft@chat_template_kwargs.enable_thinking=false' --input -   # read stdin
+offload which --task draft-commit                         # the candidates + knobs a run would use
+offload run --task summarize --input FILE                 # candidates from offload.models
+offload run --task summarize --variant long --input FILE  # the summarize.long line
+offload run --task draft-commit --input -                 # read stdin
+offload run --task draft-commit --model 'qwen3.8-27b-vllm,local/draft' --input -   # one-off list
 offload stage --task draft-commit --models a,b --reference claude-cli --input -
 ```
 
-`run` prints the result to stdout (stats to stderr), so it pipes cleanly. Tasks map to
-`templates/<task>.md` system prompts: `summarize`, `draft-commit`, `draft-pr`.
-`--stream` streams tokens; `--max-tokens`, `--temperature`, `--endpoint` as expected.
+`run` prints the result to stdout (stats and fallback notes to stderr), so it pipes
+cleanly. Tasks map to `templates/<task>.md` system prompts: `summarize`, `draft-commit`,
+`draft-pr`. `--stream` streams tokens; `--max-tokens`, `--temperature`, `--endpoint` as
+expected. `node --test tools/offload/` (or `bun test tools/offload/`) runs the CLI's
+black-box tests against a stub endpoint.
 
 ## Usage — Claude Code surfaces
 
@@ -188,11 +244,14 @@ Proxenos alias or `none` there).
   proxd and confirm `config.toml` has `http_listen`. Test: `curl -s 127.0.0.1:8645/healthz`.
 - **Output contains "Thinking Process" / `<think>` noise, or the run burns the whole
   token cap and emits nothing** — you routed to a *thinking* model with thinking on.
-  Force it off per-request with the dotted annotation
-  (`--model 'id@chat_template_kwargs.enable_thinking=false'` — the only switch oMLX
-  honors; top-level `enable_thinking` is silently ignored), or use a non-thinking
-  instruct alias (`local/digest`). The CLI strips `<think>` tags but can't strip
-  free-text reasoning.
+  Add a `profile` for the model (or its alias) in `offload.models` with
+  `chat_template_kwargs.enable_thinking=false` — the only switch oMLX honors; top-level
+  `enable_thinking` is silently ignored — or pass it inline for one run
+  (`--model 'id@chat_template_kwargs.enable_thinking=false'`). `offload which` shows
+  whether a candidate gets it. The CLI strips `<think>` tags but can't strip free-text
+  reasoning.
+- **`[gpt-oss-120b-vllm: HTTP 404: no eligible pool …]` before the result** — expected:
+  that GPU unit is stopped, and the run handed over to the next candidate.
 - **`NoEligiblePool` from `route <alias>`** — the alias' model isn't discovered yet (wait
   for the ≤30 s probe) or isn't enabled. Check `proxenos-test-client pool routable`.
 - **First call is slow** — the model loads on demand (~0.16 s/GB). Pin the alias targets

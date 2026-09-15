@@ -1,0 +1,49 @@
+# offload.models — which model serves each offload task, and the request knobs each
+# model family needs. The ONE place model names live: the CLI and the slash commands
+# that call it carry none, so a new unit, seat, or family is a line here — or nothing,
+# when a glob already covers it. `offload which --task <name>` shows what a run would do.
+#
+# Layers: this repo default, then ${XDG_CONFIG_HOME:-~/.config}/proxenos/offload.models
+# on top for one machine (its task lines replace these, its profiles add to them).
+# OFFLOAD_MODELS_FILE names a single file used instead of both; --model or OFFLOAD_MODEL
+# overrides the candidate list for one run.
+#
+#   profile <glob> key=value …
+#     Request-body knobs for every model id matching <glob> (case-insensitive; `*`
+#     matches within one /-segment, `**` across them — so `*qwen3*` skips the
+#     `qwen/…` ids an LM Studio backend uses; write `**qwen3*` to cover those). Dotted
+#     keys nest. Every matching profile applies, in file order. max_tokens here is a
+#     FLOOR over the task's budget, never a cap.
+#     An alias hides its model, so an alias needs a profile under its own name.
+#
+#   task <name>[.<variant>] <candidate> …
+#     Candidates in preference order; the first that serves wins. A candidate is a
+#     Proxenos alias, an exact model id, or a glob over the endpoint's live model list
+#     (expanded in list order). One that can't serve right now — no eligible pool
+#     (e.g. a vLLM unit stopped), backends unreachable, an engine 5xx, context too
+#     long — hands over to the next; a malformed request or proxd being down does not.
+
+# --- profiles ----------------------------------------------------------------------
+
+# gpt-oss on vLLM: harmony reasoning lands in a separate field, and HIGH effort needs
+# room left to answer. Scoped to -vllm ids: whether oMLX honors reasoning_effort is
+# unmeasured, so its gpt-oss arm keeps its old request shape.
+profile gpt-oss-*-vllm   reasoning_effort=high max_tokens=4096
+
+# Qwen3.x thinking models: the nested template switch is the one oMLX honors (top-level
+# enable_thinking is silently ignored). Harmless on the non-thinking Qwen3 instructs.
+profile *qwen3*          chat_template_kwargs.enable_thinking=false
+
+# The local aliases' models are thinking Qwens (Qwen3.8-27B-bf16, Qwen3.6-35B-A3B).
+profile local/draft      chat_template_kwargs.enable_thinking=false
+profile local/digest     chat_template_kwargs.enable_thinking=false
+
+# --- tasks -------------------------------------------------------------------------
+# GPU first: the named ids are the calibrated picks (gpt-oss-120b runs solo on odin's
+# card, so it and the Qwen pair are never up together — their order is moot); *-vllm
+# catches any other vLLM unit the fleet serves; the Mac's oMLX alias is the floor.
+
+task draft-commit    gpt-oss-120b-vllm  qwen3.8-27b-vllm  *-vllm  local/draft
+task draft-pr        gpt-oss-120b-vllm  qwen3.8-27b-vllm  *-vllm  local/draft
+task summarize       qwen3.6-35b-a3b-vllm  *-vllm  local/digest
+task summarize.long  local/digest-long
