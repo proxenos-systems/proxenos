@@ -217,6 +217,29 @@ end-state. A failure after the loopback job has been removed can leave the
 seat without network SSH but with all recovery guards intact; use Screen
 Sharing rather than deleting those guards.
 
+**`launchctl bootout` returns before the job is gone.** It returns once the
+job's process has been signalled; `launchctl print system/<label>` keeps
+answering (exit 0) for the whole teardown. The script's absence proof after a
+bootout therefore POLLS, bounded (`JOB_ABSENT_POLLS` × `JOB_ABSENT_POLL_SECONDS`),
+and prints `launchd job <label> unloaded after N polls` so every real revert
+records what launchd took. gortyn/3.4 F1 finding D2 (thor, 2026-09-15): the
+first real-box `revert` on the revised script read the loopback job as loaded
+on the very next `print` and refused with the listener already removed and
+the state + marker guards kept — recoverable for an operator (a second
+`revert` completes), but a dead-man callback runs `revert` once and never
+retries, so on a `remote_login_was=on` seat the callback would have stopped
+BEFORE `restore_system_sshd`: no sshd at all, the stranding the dead-man
+exists to prevent. The 2.4 script never proved absence; the proof was added in
+the 2.4 close review against fixtures that answer not-found on the first
+`print`. The same rehearsal's re-run hit the second half of D2: the legacy
+process scan reads `ps` through a command substitution, and that forked
+subshell is listed under its own pid with the script's argv (the temp
+self-copy path + `revert`), so excluding `$$` alone made every real-box
+legacy `revert` read its own fork as a surviving legacy callback ("legacy
+dead-man callback process N is still live; keeping its guards"). The scan
+now also skips any row naming THIS invocation's self-copy path; an older
+callback runs from a different mktemp name and is still caught.
+
 **fulla is the dangerous one.** `launchctl bootout system/com.openssh.sshd`
 kills in-flight sessions — LAN and mesh alike — so fulla's flip is ONE
 detached run with the dead-man already armed, driven from Screen Sharing or
@@ -421,6 +444,14 @@ marker and state guards, the `1fa31ac` `revert` cleared them, and the
 `1fa31ac` `deadman → arm → verify` re-flipped odin to its 2.4 posture for
 the pause. The classification is fixed in gortyn/3.4; this note stands
 until the §10 rehearsal has run on the fixed script.
+
+The macOS twin surfaced at the same rehearsal (thor, 2026-09-15, finding D2
+in §4): the revised script's legacy `revert` removed the loopback job and
+plist, then refused at the absence proof and kept the guards. The `1fa31ac`
+path was NOT needed — the check is idempotent and a second `revert`
+completed the cleanup — but a dead-man callback would not have had a second
+run. Fixed in gortyn/3.4 (the proof polls); the note stands for thor, fulla
+and frigg until their rehearsals run on the fixed script.
 
 Legacy callbacks have no generation decision. Their marker and state are
 therefore retained until cancellation is proved: Linux stops and observes
