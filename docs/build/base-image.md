@@ -233,6 +233,44 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# gortyn/3.4 close (2026-09-15) — the images the REAL FLEET ran for the M3.4
+# collection. The gortyn/3.3 entries below predate the two entrypoint
+# commits of the 3.3 codex round — `2b8bcf87` (reap idle relay workers after
+# agent EOF) and `c652c338` — the only changes to an image input
+# (proxenos-agent-entrypoint, assets/) between that capture and `9130ce21`,
+# so those entries no longer name what shipped. These are the baselines the
+# 3.4-branch bundles actually embedded:
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — RE-CAPTURED
+#     2026-09-15 on Apple Silicon (thor) by the cargo build.rs OUT_DIR
+#     artifact, at the 3.4 branch head:
+#       0dc7b26ac4e039b3c62bc36505667d5a8597252f8cdadcbc871d21befb73225e
+#     149,358,813 bytes (+4 over the 2026-09-09 gortyn/3.3 build
+#     20fc39db…, 149,358,809 bytes — the guest binary is what moved, per
+#     the two commits above; the 4-byte size delta is recorded, not
+#     explained). This is the image thor's seat-built, Developer-ID-signed
+#     `proxd-9130ce21` carried for the M3.4 AVF dogfood leg; SUPERSEDES the
+#     20fc39db… baseline in the gortyn/3.3 block below for anything
+#     comparing against what actually ran.
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst) — CAPTURED 2026-09-15 on
+#     x86_64 Odin, rebuilt from the tree at `b3f0c568` for the G3 rig:
+#       a21f21ce011d6614a6810e8a3d114359d25c7d5c37617ec55f2a1edf3185c627
+#     The first Linux rootfs baseline recorded since 2026-06-17
+#     (05d3f2b7…, the Bun-bearing rebuild below); the intervening rebuilds
+#     were never captured here. Byte count NOT captured at the collection —
+#     the rig consumed the artifact on odin and this record carries the
+#     hash only; a later rebuild that wants a size delta must re-measure.
+#
+#   * Linux rootfs as SHIPPED to the odin seat — the unattested
+#     branch-bundle run 35024467810 at `9130ce21` embeds an image whose
+#     .hash sentinel reads:
+#       7311e240c98fb1fd5bec4e751256f138b6a73b74c3f895e68c0e023b6634de04
+#     This is the CI-built artifact, not a local rebuild, which is why it
+#     differs from the a21f21ce… above at a neighbouring commit: a
+#     different builder, not a different recipe. odin's seat unpacks this
+#     one. Byte count not captured; read from the seat's sentinel.
+#
 # gortyn/3.3 rebuild (P3-31) — the VM guests gain openssh-client, the
 # /etc/ssh/ssh_config.d/proxenos.conf Include drop-in, and the
 # /usr/local/bin/proxenos-agent-entrypoint -> /sbin/proxenos-agent-entrypoint

@@ -178,11 +178,21 @@ the grant.
 ssh admission on a serving seat still evaluates and refuses (§0). With a real
 upstream agent configured, `off` is the WIDEST signing posture — every
 brokered sandbox can sign with every key the upstream holds — so a tier-2
-disarm on such a seat ALSO unsets `ssh_agent_socket` in the same edit
-(unsetting alone falls back to the daemon's own `SSH_AUTH_SOCK`; on a launchd
-seat point it at a path that does not exist, so the door answers
-`upstream_unavailable`). Use this when the evidence is already captured and
-you want the verdicts out of the picture.
+disarm on such a seat ALSO unsets `ssh_agent_socket` in the same edit — and
+unsetting it is NOT by itself a disarm: the door falls back to the daemon's
+own `SSH_AUTH_SOCK`, and a service-managed daemon is handed one it never
+asked for. *Observed on both seats at the gortyn/3.4 collection
+(2026-09-15): before arming, mac-dev read `source="from SSH_AUTH_SOCK"` for
+launchd's per-user agent (`/var/run/com.apple.launchd.*/Listeners`) and
+odin-dev for the systemd user agent (`/run/user/1000/ssh-agent.socket`),
+each probing ok. Both agents were empty and no sandbox was live, so nothing
+was exposed — but an inherited agent holding keys is a door nobody opened.*
+So: point `ssh_agent_socket` at a path that does not exist, so the door
+answers `upstream_unavailable` whatever the service manager injects, and
+CHECK it — the daemon's startup line names the resolved socket, its source
+(configured / from `SSH_AUTH_SOCK` / unset) and whether it probe-connected.
+Use this tier when the evidence is already captured and you want the
+verdicts out of the picture.
 
 **Tier 3 — a corrected set.** The only way to change a verdict. Sign at
 `seq + 1` (the signer owns the sequence) and deliver; install-iff-greater
