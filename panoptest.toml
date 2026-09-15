@@ -253,6 +253,20 @@ expect = "pass"
 timeout = "2m"
 description = "the M3.3 validator's hermetic self-test: a complete synthetic two-tier transcript set (AVF + Firecracker) assembles and validates, then 168 mutations are refused — the M3.2 G1 families on each tier (via the shared tools/gortyn-evidence/g1-criteria.mjs), tier omission (a tier's evidence, sidecar or transcript gone; its block dropped from the record), launch-kind and tier-label mismatch, the in-guest holder's record and recomputed observation, both self-skip shapes, the sidecar's evidence list, provenance prose, and the 3.3 pin witnesses bound to each commit body"
 
+[suite.m34-evidence]
+cmd = ["node", "tools/gortyn-m34/validate-m34-evidence.mjs"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the committed M3.4 record re-derives byte-equal from its transcripts: the F1 seq-4 ceremony (a seq-3 install before seq 4 in one boot, six records, the signing record's destinations == api.github.com/meta mechanically, every epoch-22 cert past the close window), mac-dev armed off → on (the pre-arm backend read, one posture_resolved{on}, the seq-4 install in that boot, the positive control before G4), the AVF dogfood at on (harness-bracket SIGN count == CONNECT count, each K / git / a GitHub host key / posture on with its adjacent grant.allowed, zero :443, ssh-add -l lists only K, HEAD == ls-remote), the G4 denial (one refused userauth SIGN, no_matching_grant, the ADJACENT grant.denied, bound_by both with the verified bind naming the fresh key, the controls before/after differing only in destination, the seq-4 binding re-evaluated on the judged rows), the container dogfood at off (K2 only, key_covered ABSENT, no verdict row), G3 at both postures recomputed nearest-rank from the raw samples (the on delta p95 under 5000 µs, else FINDINGS), G1 per backend via the M3.2/M3.3 validators re-run, the 3.4 pins, the partition + content root over the exact M3.4 file set; every fleet conjunct joined on CHAIN ORDER from one paged all-kinds harvest per seat. Registered at S9b; joins this gate in the commit that lands the record (S9c) — a red before then is 'record missing', not a regression"
+
+[suite.m34-selftest]
+cmd = ["sh", "-c", "set -e; for s in joins harvest-m34 validate-m34-evidence; do node tools/gortyn-m34/$s.mjs --self-test; done"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the M3.4 instrument's hermetic self-tests: the join layer (34 checks — brackets by argv_hash in order, the close row's count, grant↔sign adjacency incl. the two-candidate refusal, the event_id chain, boot boundaries), the paged all-kinds harvest (15 checks over shimmed clients and a fake ssh — the empty-page stop, the gap refusal, the stub refusal, the remote quoting of the empty kind), and the validator (a synthetic transcript set for every leg assembles and validates PASS, FINDINGS on an unmet G3 bracket, the audit-step branch; then 155 mutations refused, the count a literal — the partition, both sidecar shapes, the facts, the recipe, the driver record, the harvest's order, every served-sign conjunct, ARM, AVF-on, the G4 shapes, container-off, F1, both G3 series, the pins, the record line). Not in any gate (node is not a gate prerequisite); the recorded 'did it run'"
+
 [suite.m24-selftests]
 cmd = ["sh", "-c", "set -e; for s in harvest-audit-rows fleet-sidecar g1-client-matrix g5-real-pair g6-real-pair assemble-m24-record validate-m24-evidence; do node tools/gortyn-m24/$s.mjs --self-test; done; bash tools/gortyn-m24/loopback-sshd-linux.sh --self-test; bash tools/gortyn-m24/loopback-sshd-macos.sh --self-test"]
 parser = "generic"
