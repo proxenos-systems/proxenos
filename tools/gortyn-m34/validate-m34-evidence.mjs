@@ -595,13 +595,25 @@ function deriveSeat(transcripts, host, fail) {
   } else {
     // DOGFOOD.container_off — the odin push at off: transport + the GitHub
     // channel + the row shape, and nothing a verdict could claim.
-    const grantRows = rows.filter((r) => r.event_kind.startsWith("grant.") && r.event_kind !== "grant.set_installed" && r.event_kind !== "grant.set_aging" && r.event_kind !== "grant.posture_resolved" && r.event_kind !== "grant.set_rejected");
-    if (grantRows.length) fail(`odin: ${grantRows.length} grant verdict row(s) at off`);
+    // The claim is about the SIGNING door: no ssh-signing verdict at off. A
+    // serving seat's ssh ADMISSION enforces at every posture, so the
+    // operator's own mesh sessions into odin-dev during the leg write
+    // grant.allowed{ssh-admission} rows (S9c: 16 in the window); those are
+    // recorded by class, never judged here. Any other grant.* kind this
+    // list does not name is still a red.
+    const bookkeeping = ["grant.set_installed", "grant.set_aging", "grant.posture_resolved", "grant.set_rejected"];
+    const grantRows = rows.filter((r) => r.event_kind.startsWith("grant.") && !bookkeeping.includes(r.event_kind));
+    const isVerdict = (r) => r.event_kind === "grant.allowed" || r.event_kind === "grant.denied";
+    const signingVerdicts = grantRows.filter((r) => !isVerdict(r) || r.payload.class === "ssh-signing" || r.payload.enforcement_point === "ssh_signing");
+    const otherVerdicts = {};
+    for (const r of grantRows) if (!signingVerdicts.includes(r)) otherVerdicts[`${r.event_kind}{${r.payload.class}}`] = (otherVerdicts[`${r.event_kind}{${r.payload.class}}`] ?? 0) + 1;
+    if (signingVerdicts.length) fail(`odin: ${signingVerdicts.length} ssh-signing verdict row(s) at off (${[...new Set(signingVerdicts.map((r) => `${r.event_kind}{${r.payload.class}, ${r.payload.enforcement_point}}`))].join(", ")})`);
+    out.observations.other_class_grant_verdicts = otherVerdicts;
     for (const r of agentRows) if (r.payload.key_covered != null) fail(`odin row ${r.sequence}: key_covered is ${JSON.stringify(r.payload.key_covered)} — at off no coverage check runs, the field must be ABSENT`);
     if (!lastBootBefore || lastBootBefore.payload.posture !== "off") fail(`odin: the boot before the sandbox resolved posture ${JSON.stringify(lastBootBefore?.payload.posture)}, not off`);
     out.criteria["DOGFOOD.container_off"] = {
-      expected: "the odin push at off claims transport, the GitHub channel and the row shape only: a dedicated agent holding ONLY K2 (ssh-add -l inside lists one key; every identities answer counts 1), every served SIGN with K2 / git / a GitHub host key / posture off, the harness bracket's SIGN count == its CONNECT count, zero github.com:443, the sandbox HEAD == the host-side ls-remote sha; the delete a second launch after the first sandbox's destroy in one daemon lifetime; key_covered ABSENT on every row and no grant verdict row — the door signs any key at off, so no verdict is claimed",
-      actual: `${harnessSigns.length} served github.com:22 signs / ${ghChains.length} CONNECT chains in the harness bracket; ${servedSigns.length} served signs, each K2 ${facts.key_fingerprint} / git / a GitHub host key / posture off; identities answered ${[...new Set(identities.map((r) => r.payload.identities_answered))].join(",")}; key_covered absent on ${observations.key_covered.absent}/${agentRows.length} rows; ${grantRows.length} verdict rows; ${https.length} github.com:443 attempts; HEAD ${headOut.slice(0, 12)} == ls-remote ${facts.ls_remote_sha.slice(0, 12)} on ${facts.branch}; the delete launch ${delCreated?.sequence ?? "?"}..${delDestroyed?.sequence ?? "?"} after the first sandbox's destroy at ${destroyed?.sequence ?? "?"}`,
+      expected: "the odin push at off claims transport, the GitHub channel and the row shape only: a dedicated agent holding ONLY K2 (ssh-add -l inside lists one key; every identities answer counts 1), every served SIGN with K2 / git / a GitHub host key / posture off, the harness bracket's SIGN count == its CONNECT count, zero github.com:443, the sandbox HEAD == the host-side ls-remote sha; the delete a second launch after the first sandbox's destroy in one daemon lifetime; key_covered ABSENT on every row and no ssh-signing verdict row — the door signs any key at off, so no verdict is claimed (other classes' verdicts, e.g. the operator's own mesh ssh-admission into the seat, which enforces at every posture, are recorded, not judged)",
+      actual: `${harnessSigns.length} served github.com:22 signs / ${ghChains.length} CONNECT chains in the harness bracket; ${servedSigns.length} served signs, each K2 ${facts.key_fingerprint} / git / a GitHub host key / posture off; identities answered ${[...new Set(identities.map((r) => r.payload.identities_answered))].join(",")}; key_covered absent on ${observations.key_covered.absent}/${agentRows.length} rows; ${signingVerdicts.length} ssh-signing verdict rows (other classes recorded: ${JSON.stringify(otherVerdicts)}); ${https.length} github.com:443 attempts; HEAD ${headOut.slice(0, 12)} == ls-remote ${facts.ls_remote_sha.slice(0, 12)} on ${facts.branch}; the delete launch ${delCreated?.sequence ?? "?"}..${delDestroyed?.sequence ?? "?"} after the first sandbox's destroy at ${destroyed?.sequence ?? "?"}`,
     };
   }
   return out;

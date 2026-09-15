@@ -90,6 +90,9 @@ export function seatRows(host) {
   row("grant.posture_resolved", { posture: on ? "on" : "off", max_set_staleness_secs: 7776000, subject_user: "u" });
   row("grant.set_installed", { seq: 4, issued_at_unix: F1_ISSUED, records_verified: 6, revoked_grant_ids: [], seat_device_uuid: "seat", source: "file" });
   row("grant.set_aging", { seq: 4, issued_at_unix: F1_ISSUED, age_secs: 1, effective_ceiling_secs: 7776000, ceiling_source: "local", cert_not_after_unix: 1791999617 });
+  // The operator's own mesh ssh session into the seat: an ADMISSION verdict,
+  // written at every posture — the off seat's check must not count it.
+  if (!on) row("grant.allowed", { grant_id: "ssh-odin-dev-from-mac-dev", class: "ssh-admission", enforcement_point: "ssh_admission", counted: false, advisory: false, peer_device_uuid: "47a22b92" });
   // The daemon's order: sandbox.created, then recipe.launched once setup ran.
   row("sandbox.created", { sandbox_id: sb, kind: on ? "native_macos_vm" : "native_linux", recipe_content_hash: `h-${host}` });
   row("recipe.launched", { recipe_id: "r1", name: "m34", sandbox_id: sb, recipe_content_hash: `h-${host}` });
@@ -350,7 +353,10 @@ export const MUTATIONS = [
   ["the binding re-evaluated covers another key", (T) => { facts_(T, "thor").seq4_binding.key_fingerprints = [K2]; }, "every conjunct must hold except dest_ok"],
   ["the decoded binding missing from the facts", (T) => { delete facts_(T, "thor").seq4_binding; }, "seq4_binding (the decoded ssh-signing binding) missing"],
   // DOGFOOD.container_off.
-  ["a verdict row on the off seat", (T) => { insertAfter(T, "odin", (r) => r.event_kind === "sandbox.created", "grant.allowed", { grant_id: "x", class: "ssh-signing", enforcement_point: "ssh_signing", advisory: false }); }, "grant verdict row(s) at off"],
+  ["a verdict row on the off seat", (T) => { insertAfter(T, "odin", (r) => r.event_kind === "sandbox.created", "grant.allowed", { grant_id: "x", class: "ssh-signing", enforcement_point: "ssh_signing", advisory: false }); }, "ssh-signing verdict row(s) at off"],
+  ["the admission verdict relabelled ssh-signing", (T) => { findRow(T, "odin", (r) => r.event_kind === "grant.allowed" && r.payload.class === "ssh-admission").payload.class = "ssh-signing"; }, "ssh-signing verdict row(s) at off"],
+  ["an admission-class verdict at the signing enforcement point", (T) => { findRow(T, "odin", (r) => r.event_kind === "grant.allowed" && r.payload.class === "ssh-admission").payload.enforcement_point = "ssh_signing"; }, "ssh-signing verdict row(s) at off"],
+  ["an unnamed grant kind on the off seat", (T) => { findRow(T, "odin", (r) => r.event_kind === "grant.allowed" && r.payload.class === "ssh-admission").event_kind = "grant.observed"; }, "ssh-signing verdict row(s) at off"],
   ["key_covered present on the off seat", (T) => { findRow(T, "odin", (r) => served(r) && conn("c-clone")(r)).payload.key_covered = true; }, "the field must be ABSENT"],
   ["the odin boot at on", (T) => { for (const r of rowsOf(T, "odin")) if (r.event_kind === "grant.posture_resolved") r.payload.posture = "on"; }, "not off"],
   // F1.
@@ -417,7 +423,7 @@ export const RECORD_MUTATIONS = [
   ["the hypothesis edited", (r) => { r.hypothesis = "M3.3"; }, "hypothesis is"],
 ];
 
-export const EXPECTED_MUTATIONS = 169;
+export const EXPECTED_MUTATIONS = 172;
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m34-"));
