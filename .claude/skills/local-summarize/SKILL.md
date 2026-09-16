@@ -1,6 +1,7 @@
 ---
 name: local-summarize
 description: Summarize or digest a large file, diff, log, or block of text on a LOCAL or fleet model (via Proxenos — a fleet vLLM GPU unit when one is up, else the Mac's oMLX) instead of spending main-context tokens. Use when asked to summarize/condense something sizable, or when you need the gist of a large file you don't need verbatim. The source is piped straight to the model and never enters your context.
+argument-hint: <path> [--long]
 ---
 
 # local-summarize

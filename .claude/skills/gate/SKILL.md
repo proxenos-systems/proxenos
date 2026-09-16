@@ -1,5 +1,7 @@
 ---
+name: gate
 description: Run the Proxenos acceptance gate (fmt, clippy, nextest, doctests, doc) with compact PASS/FAIL output.
+disable-model-invocation: true
 ---
 Run `scripts/gate.sh` from the workspace root. It prints one PASS/FAIL line per
 gate and shows full output only for failures, so a green run is a few lines.

@@ -1,6 +1,8 @@
 ---
+name: draft-pr
 description: Draft a PR description from HEAD vs a base branch, on a local/fleet model (for review).
 argument-hint: [base-branch (default main)]
+disable-model-invocation: true
 ---
 Draft a pull-request description for HEAD vs the base branch `$ARGUMENTS` (if blank, use
 `main`) using the offload models, then show it to me for review. Do NOT open a PR.
