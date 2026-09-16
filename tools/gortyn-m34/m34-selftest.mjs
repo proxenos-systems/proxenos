@@ -297,6 +297,33 @@ export const MUTATIONS = [
   ["the delete launch created before the first sandbox is destroyed", (T) => { const first = findRow(T, "odin", (r) => r.event_kind === "sandbox.destroyed" && r.payload.sandbox_id === "sb-odin"); dropRow(T, "odin", (r) => r === first); insertAfter(T, "odin", (r) => r.event_kind === "sandbox.created" && r.payload.sandbox_id === "sb-odin-del", "sandbox.destroyed", first.payload); }, "precedes the first launch's sandbox.destroyed"],
   ["a boot between the two launches", (T) => { insertAfter(T, "odin", (r) => r.event_kind === "sandbox.destroyed" && r.payload.sandbox_id === "sb-odin", "grant.posture_resolved", { posture: "off", max_set_staleness_secs: 7776000, subject_user: "u" }); }, "a boot between the two launches"],
   // The harvest's shape.
+  ["G4 audit exit succeeds while its driver reports refusal", (T) => {
+    const r = findRow(T, "thor", (r) => r.event_kind === "sandbox.exec_failed");
+    r.event_kind = "sandbox.exec_completed";
+    r.payload.exit_code = 0;
+    delete r.payload.reason; delete r.payload.detail;
+  }, "audit outcome disagrees with driver"],
+  ["clone audit exit fails while its driver reports success", (T) => {
+    const r = findRow(T, "odin", (r) => r.event_kind === "sandbox.exec_completed" && r.payload.argv_hash === sha256nul(["/bin/sh", "-c", STEPS.odin[1]]));
+    r.event_kind = "sandbox.exec_failed";
+    r.payload.reason = "child_spawn"; r.payload.detail = "exit_code=1";
+    delete r.payload.exit_code;
+  }, "audit outcome disagrees with driver"],
+  ["delete audit exit fails while its driver reports success", (T) => {
+    const r = findRow(T, "thor", (r) => r.event_kind === "sandbox.exec_completed" && r.payload.sandbox_id === "sb-thor-del");
+    r.event_kind = "sandbox.exec_failed";
+    r.payload.reason = "child_spawn"; r.payload.detail = "exit_code=1";
+    delete r.payload.exit_code;
+  }, "audit outcome disagrees with driver"],
+  ["G4 audit failure has no exit status", (T) => {
+    const r = findRow(T, "thor", (r) => r.event_kind === "sandbox.exec_failed");
+    r.payload.reason = "timeout"; r.payload.detail = "deadline elapsed";
+  }, "audit outcome disagrees with driver"],
+  ["G4 completed kind carries the driver's nonzero exit", (T) => {
+    const r = findRow(T, "thor", (r) => r.event_kind === "sandbox.exec_failed");
+    r.event_kind = "sandbox.exec_completed"; r.payload.exit_code = 255;
+    delete r.payload.reason; delete r.payload.detail;
+  }, "audit outcome disagrees with driver"],
   ["a sequence gap in the harvest", (T) => { rowsOf(T, "thor")[5].sequence += 10; for (let i = 6; i < rowsOf(T, "thor").length; i++) rowsOf(T, "thor")[i].sequence += 10; }, "harvest: gap"],
   ["a descending sequence", (T) => { rowsOf(T, "odin")[4].sequence = 1; }, "not strictly ascending"],
   ["an exec bracket never closed", (T) => { dropRow(T, "odin", (r) => r.event_kind === "sandbox.exec_completed" && r.payload.argv_hash === sha256nul(["/bin/sh", "-c", STEPS.odin[1]])); }, "never closed"],
@@ -440,7 +467,7 @@ export const RECORD_MUTATIONS = [
   ["the hypothesis edited", (r) => { r.hypothesis = "M3.3"; }, "hypothesis is"],
 ];
 
-export const EXPECTED_MUTATIONS = 176;
+export const EXPECTED_MUTATIONS = 181;
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m34-"));

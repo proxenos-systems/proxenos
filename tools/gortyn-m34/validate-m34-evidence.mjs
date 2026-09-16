@@ -394,6 +394,17 @@ function deriveSeat(transcripts, host, fail) {
     delBrackets = execBrackets(rows, dd.sandbox_id, dd.steps);
     delConns = connections(rows, dd.sandbox_id);
   } catch (e) { fail(`${host}: ${e.message}`); return out; }
+  // The driver and daemon are independent witnesses of each step's result.
+  // Merely finding matching argv hashes must not certify a successful audit
+  // completion as the driver's expected refusal (or vice versa).
+  for (const [label, joined, steps] of [["first", brackets, d.steps], ["delete", delBrackets, dd.steps]]) {
+    for (const b of joined) {
+      const exit = steps[b.index].exit_code;
+      if (!Number.isSafeInteger(exit) || b.exit_code !== exit || b.outcome !== (exit === 0 ? "completed" : "failed")) {
+        fail(`${host} ${label} step ${b.index}: audit outcome disagrees with driver (${b.outcome}, exit ${b.exit_code}; driver exit ${exit})`);
+      }
+    }
+  }
   const bracketOf = (role) => (DELETE_ROLES.includes(role) ? delBrackets : brackets)[roles[role]];
   const sandboxIds = [d.sandbox_id, dd.sandbox_id];
   const lifecycle = (kind, id) => rows.find((r) => r.event_kind === kind && r.payload.sandbox_id === id);
