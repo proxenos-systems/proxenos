@@ -18,7 +18,8 @@ $ProgressPreference = 'SilentlyContinue'
 # --- Pins -------------------------------------------------------------------
 $ExpectedArch = 'AMD64'
 # CurrentBuildNumber of the provisioned Windows 11 (26200 = the 25H2-era
-# build baldur and Mjolnir run). A feature update bumps this: deliberate,
+# build Mjolnir runs and the retired baldur runner ran; dormant while no
+# Windows runner is registered). A feature update bumps this: deliberate,
 # with the pin bumped in the same change.
 $ExpectedBuild = '26200'
 $ProtocMinMajor = 35

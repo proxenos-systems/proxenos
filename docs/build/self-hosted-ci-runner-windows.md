@@ -1,4 +1,24 @@
-# Self-hosted Windows CI runner (baldur)
+# Windows CI lane (hosted; self-hosted runner baldur retired)
+
+> **Current state (2026-09-16).** The `windows` lane runs the FULL hermetic
+> gate on hosted `windows-latest` — full-workspace clippy with
+> `proxenos-prover`, nextest, doctests, rustdoc and the §5.1 report — the
+> same commands the self-hosted arm ran (#321). `vars.WINDOWS_RUNNER` is
+> UNSET and **no self-hosted Windows runner is registered**: baldur (runner
+> id 26) was retired for hardware reclamation — service disabled through
+> Windows service APIs, registration deleted through the GitHub API (M6.5
+> below). The self-hosted steps stay in `ci.yml`, `if:`-guarded and dormant,
+> along with `scripts/runner-bootstrap-assert-windows.ps1` and
+> `runner-selftest-windows.yml` (which now has no runner to land on).
+>
+> §5.1 stays satisfied: hermetic `cfg(windows)` tests execute on every PR.
+> What retiring the box cost is wall time, not coverage — 2m26s warm on
+> baldur against 37.6 min cold hosted. Re-adding Windows hardware is
+> therefore a speed call; the operator's spare machine (saga) is the named
+> candidate, provisioned from a clean install per "Adding a box" in
+> [`ci-runners.md`](ci-runners.md). Everything below the next paragraph is
+> the M6 design and ledger as it stood, kept because its security findings
+> (the rejected SYSTEM task, the one-shot registration) bind any successor.
 
 The Windows sibling of [`self-hosted-ci-runner.md`](self-hosted-ci-runner.md)
 (frigg) and [`self-hosted-ci-runner-macos.md`](self-hosted-ci-runner-macos.md)
@@ -16,8 +36,9 @@ gap: before this lane, no Windows test had ever executed in CI.
 ## Decision
 
 - **Exactly one CI job moves: `windows`** (the gate lane), and it CHANGES
-  SHAPE when routed: hosted it stays the byzantion/7.3 check/clippy
-  tripwire (§5.1.6, prover excluded — no libz3 on the hosted image);
+  SHAPE when routed: hosted it stayed the byzantion/7.3 check/clippy
+  tripwire (§5.1.6, prover excluded — no libz3 on the hosted image) until
+  #321 installed the same pinned z3 there and gave both arms the full gate;
   self-hosted it runs the FULL hermetic gate — clippy WITH
   `proxenos-prover` (z3 5.1.0 provisioned; §5.1.2 says the exclusion may
   never be silent), `cargo nextest run --workspace --profile ci`,
@@ -92,8 +113,9 @@ gap: before this lane, no Windows test had ever executed in CI.
   named pipes and the loopback socket seam, store locks, HCS pure modules,
   kernel dispatch, …). The routed lane sets
   `PROXENOS_RUN_WINDOWS_IPC_TESTS=1`, so all three `windows_seam` assertions
-  execute; the genuinely live HCS opt-ins stay unset. Runs on every routed
-  PR/main push.
+  execute; the genuinely live HCS opt-ins stay unset. Runs on every PR, on
+  either arm (main's post-merge run is usually skipped by `preflight` when
+  the merge tree equals the tested PR head).
 - **Live HCS/UVM** — env-gated and currently manual (never the gate lane):
   `native_windows_vm::*` (`PROXENOS_RUN_WINDOWS_HCS_TESTS` + staged
   `PROXENOS_WINDOWS_GUEST_KERNEL`/`_ROOTDISK`) and
@@ -123,19 +145,31 @@ passwordless sudo" analog is the both-directions elevation assert.
 
 ## Divergences from the hosted windows job
 
-Hosted-only (guarded on `runner.environment`): `Swatinem/rust-cache`,
-the protoc install, and the prover-excluded clippy. Self-hosted gains:
-the no-clean checkout + tree reset, the bootstrap assertions (AFTER the
-rustup step — pin-bump ordering), full-workspace clippy, nextest,
-doctests, rustdoc, and the §5.1 report step (three executed hermetic IPC
-tests counted separately from the twelve collected live-gated cases).
-Every step carries an explicit shell:
-baldur has no pwsh 7; `bash` comes from Git for Windows, provisioned.
+Since #321 the two arms issue **identical cargo invocations** —
+full-workspace clippy, nextest, doctests, rustdoc — and both run the §5.1
+report step (three executed hermetic IPC tests counted separately from the
+twelve collected live-gated cases). What differs is mechanical, never
+coverage. Hosted-only (guarded on `runner.environment`):
+`Swatinem/rust-cache`, the cargo-nextest and protoc installs, and the z3
+install — the upstream `z3-5.1.0-x64-win.zip`, SHA-256-verified against the
+same pin the provisioner uses, so both arms link the same solver bytes.
+Self-hosted-only: the no-clean checkout + tree reset and the bootstrap
+assertions (AFTER the rustup step — pin-bump ordering). Every step carries
+an explicit shell, because the self-hosted box had no pwsh 7; `bash` comes
+from Git for Windows on both.
+
+Running the hermetic suite under a second identity was worth something on
+its own: `reconcile_deadline_retains_even_unattempted_survivors` had only
+ever run as `NT AUTHORITY\NETWORK SERVICE` on dedicated hardware, and on
+the first hosted run it reported FLAKY 2/2. It raced a real named-pipe
+round trip against a deadline consumed under `tokio::time::pause()`; fixed
+in #321 and proved to discriminate with a surgical mutant.
 
 ## Live-HCS redesign gate (post-M6)
 
-Do not choose another privileged bridge until a manual baldur experiment
-establishes the actual privilege floor for `HcsCreateComputeSystem`. Use a
+Do not choose another privileged bridge until a manual experiment on a
+dedicated, never-exposed Windows box (baldur, the original candidate, is
+retired) establishes the actual privilege floor for `HcsCreateComputeSystem`. Use a
 dedicated test identity: first as an ordinary user, then (only if needed) as a
 member of Hyper-V Administrators (`S-1-5-32-578`). Never add the Actions
 runner's Network Service identity to that group. The earlier HvSocket result
@@ -233,18 +267,18 @@ distinguished the two.
   Before go-public, `WINDOWS_RUNNER` is unset, the service is disabled through
   trusted Windows APIs, and the recorded repo runner id is deleted through
   GitHub's API — never by executing runner-root `config.cmd` after exposure.
-  Public PR/merge-queue Windows checks use the hosted `windows-latest`
-  tripwire. The full hermetic gate runs only in an
-  organization-group-restricted reviewed-main/manual workflow until a fresh
-  disposable Windows machine can be provisioned per job. `hcs` remains
-  unclaimed and live HCS remains manual. If losing the pre-merge hermetic gate
-  is unacceptable, the disposable worker is a prerequisite to public launch;
-  no guard or privilege boundary is relaxed to preserve coverage.
+  **Done at M6.5, ahead of go-public:** the variable is unset, the service
+  disabled, the registration deleted. Public PR/merge-queue Windows checks
+  already run the FULL hermetic gate hosted (#321), so go-public loses no
+  Windows coverage and needs no disposable worker for it. `hcs` remains
+  unclaimed and live HCS remains manual. Any returning Windows hardware
+  re-enters under the reviewed-main/manual or disposable-worker tier; no
+  guard or privilege boundary is relaxed to bring it back.
 
 ## M6 rollout ledger
 
 Each row is independently revertible. M6.0, M6.1, M6.2, and M6.4 are the
-serial **runner** rollout. M6.3 exercises the separately hosted-produced bundle
+serial **runner** rollout; M6.5 is its retirement. M6.3 exercises the separately hosted-produced bundle
 on Mjolnir, an interactive Windows artifact-consumer seat that has never been a
 GitHub Actions runner; it is useful release-path acceptance but is not a baldur
 routing prerequisite. The automated scope delivered here remains the hermetic
@@ -258,6 +292,7 @@ privileged verdict.
 | M6.2 | runner registered once (`--register`), var still unset, privileged task/tree/helper absent — **DONE 2026-08-23**: runner id 26 online; package sha256 `d59123a4…` matched the pin before the sole elevated `config.cmd`; service `actions.runner.proxenos-systems-proxenos.baldur` Running/Auto as `NT AUTHORITY\NETWORK SERVICE` from `C:\ProgramData\pxr\bin\RunnerService.exe`; sole member of `GITHUB_ActionsRunner_Gb00f1` is S-1-5-20; Hyper-V Administrators empty | private transaction label binds one API id; exact Network Service service/group checks pass before final labels become `[self-hosted, proxenos-ci, windows, x64]`; `runner-selftest-windows.yml` green — 31/31 assertions under a real Network Service runner session (run `32610894807`); no `hcs`. GitHub renders the built-in label as `X64`; `runs-on` matching is case-insensitive, so the workflow's `x64` selects it | keep/unset the var; disable/stop through trusted Windows APIs and delete only the recorded API id, then inspect/reimage — never execute runner-root `config.cmd` after exposure |
 | M6.3 | **INDEPENDENT FOLLOW-UP — Windows artifact consumer not implemented** | `tools/selfhost/selfhost` gains reviewed Windows install/update/rollback/promote support; then Mjolnir, as a non-runner consumer host, completes update → health → rollback to LKG → health → reinstall/promote against a real published bundle and the negative controls refuse | revert the consumer PR; baldur routing is independent |
 | M6.4 | **FLIP** `vars.WINDOWS_RUNNER` — after M6.2 is green; **FLIPPED 2026-08-23**, `["self-hosted","proxenos-ci","windows","x64"]`. **VERIFIED 2026-08-23**: the routed job is green end to end in **2 minutes warm** — bootstrap assertions, full-workspace clippy INCLUDING `proxenos-prover` (so §5.1.2 needs no documented blocker: z3 5.1.0 links on this box), `1688 tests run: 1688 passed, 12 skipped`, doctests, rustdoc, and all three report lines. Well inside the 30-minute bound | **kill criterion (written before the flip)**: the routed job runs clippy AND the full test gate, so the bound is absolute, not vs the 3m24s clippy-only hosted baseline — routed warm wall ≤ 30 min; no systematic queueing beyond ~15 min; wedged/offline ⇒ immediate unset (the required-check lane queues forever on a dead runner) | unset the var — instant, independent of the other levers |
+| M6.5 | **RETIRE baldur; hosted reaches parity** — **DONE 2026-09-16**. (a) #321 gave the hosted arm the full gate: the pinned z3 zip (URL, SHA-256 `6ff368ea…` and the `bin/libz3.lib` + `bin/libz3.dll` + `include/` layout verified against upstream before any run), a hosted cargo-nextest install, and the self-hosted guards dropped from clippy/nextest/doctests/rustdoc/report. Proved on BOTH arms from one branch: a temporary `runs-on: windows-latest` pin gave run `35062377592` (hosted, **37.6 min cold** — clippy 7.2, nextest 22.2, rustdoc 2.8, cache save 3.9; 1974 tests passed, `windows_seam 3/3`, live-gated 12/12, `proxenos-prover::lattice_differential` executed), and restoring the lever gave a **2m26s** self-hosted run on the identical tree. A cache-hit rerun cut clippy to 2.6 min after a 55 s restore; its nextest leg was cancelled by a same-ref push before finishing. (b) The hosted run exposed `reconcile_deadline_retains_even_unattempted_survivors` as FLAKY 2/2; fixed in #321 and proved to discriminate — a first mutant failed at an earlier assertion in 0.091 s and was discarded; a surgical one (helper receives but never records) failed via the added wait at 30.074 s, 1973 passed / 1 failed. (c) `gh variable delete WINDOWS_RUNNER` with the runner idle; `Set-Service -StartupType Disabled` then `Stop-Service` over SSH (`-EncodedCommand`; inline quoting ate the `$n` variable on the first attempt, which changed nothing and was verified unchanged) → Stopped/Disabled, 0 Runner processes; runner id 26 reported offline, then `DELETE /repos/.../actions/runners/26`; zero Windows-labelled runners remain. The box left for hardware reclamation; no replacement | `runners` lists no Windows entry; the next PR's `windows` job runs on `windows-latest` and passes the full gate | re-add hardware from a clean install per `ci-runners.md` "Adding a box" (saga is the named candidate); never restore baldur's exposed tree |
 
 Follow-ons, not M6: a reviewed narrow HCS elevation design + unforgeable
 recorded verdict, then the recurring live-HCS CI job (§5.1.4's "second job

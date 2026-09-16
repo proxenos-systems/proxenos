@@ -6,7 +6,7 @@ design, trust reasoning, and rollout ledgers live in the deep-dives:
 pool), [`self-hosted-ci-runner-macos.md`](self-hosted-ci-runner-macos.md)
 (the Mac), and
 [`self-hosted-ci-runner-windows.md`](self-hosted-ci-runner-windows.md)
-(the Windows box). This page only answers: which lane runs where, which lever moves
+(the Windows lane, and the retired Windows box). This page only answers: which lane runs where, which lever moves
 it, and what to check when something queues.
 
 ## Lanes and levers
@@ -16,7 +16,7 @@ it, and what to check when something queues.
 | `linux` | guest pool on frigg (hlin/syn) | `vars.LINUX_RUNNER` | `ubuntu-latest` |
 | `linux-app-build` | guest pool (ubuntu-22.04 container) | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
 | `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-14` |
-| `windows` | baldur (full hermetic gate when routed; hosted = clippy tripwire) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
+| `windows` | hosted `windows-latest` — the FULL hermetic gate on either arm (#321); **no self-hosted Windows runner is registered** (baldur retired 2026-09-16) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) — **UNSET** | `windows-latest` |
 | `preflight`, `app`, `license`, `ee`, `docs-tracker`, `agent-hooks` | hosted always | — | — |
 | `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware) | — | — |
 | the same five jobs (`branch-bundles.yml`, `workflow_dispatch` only) | HOSTED permanently (same producer trust tier; opt-in, UNATTESTED by design — the deliberate contrast with the attested producer row above) | — | — |
@@ -42,7 +42,15 @@ untrusted code.
 | frigg (bare metal) | `[self-hosted, Linux, X64, frigg-ci]` | legacy label, cutover complete to the guests | `self-hosted-ci-runner.md` |
 | hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux`, `linux-app-build`, nightly refresh | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
 | fulla (Mac mini, arm64) | `[self-hosted, proxenos-ci, macos, arm64, avf]` (`avf` claimed on the recorded 2026-08-21 verdict) | `macos` gate lane | `self-hosted-ci-runner-macos.md` |
-| baldur (Windows 11 Pro, x64; registered 2026-08-23, runner id 26) | `[self-hosted, proxenos-ci, windows, x64]` (`hcs` remains unclaimed pending a reviewed elevation design) | `windows` gate lane (the §5.1 hermetic tests) | `self-hosted-ci-runner-windows.md` |
+
+No Windows box: baldur (runner id 26) served the `windows` lane
+2026-08-23 → 2026-09-16 and was retired for hardware reclamation once the
+hosted arm reached parity; its registration is deleted. The lane's
+self-hosted steps stay in `ci.yml`, `if:`-guarded and dormant. **Re-adding
+Windows hardware** is a speed decision, not a coverage one — hosted runs the
+same five commands — and follows "Adding a box" below from a clean install;
+the operator's spare Windows machine (saga) is the named candidate if hosted
+wall time becomes the bottleneck.
 
 Labels are CAPABILITIES, never hostnames (a hostname appears only in ops
 docs). `.github/actionlint.yaml` mirrors the label set for local linting.
@@ -58,11 +66,19 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   redesigned. A dispatch that sits QUEUED means no online runner carries the
   label set — the runner is offline or mislabeled; cancel and look there
   (GitHub queues forever rather than failing an unsatisfiable runs-on).
-- **Windows rollout boundary:** baldur routing depends on its own M6.2
-  registration and real runner-session selftest, not on Mjolnir. Mjolnir is a
-  separate Windows artifact-consumer seat; its missing
-  install/update/rollback/promote support remains an independent follow-up.
-  Live HCS remains manual and `hcs` remains unclaimed.
+  **`runner-selftest-windows.yml` currently has no runner to land on** —
+  a dispatch will queue until a Windows box is registered again.
+- **Windows:** hosted only. Mjolnir is a separate Windows artifact-consumer
+  seat, never a runner; its missing install/update/rollback/promote support
+  remains an independent follow-up. Live HCS remains manual on Mjolnir and
+  `hcs` remains unclaimed.
+- **Actions cache budget:** 10 GB per repository, LRU-evicted, each entry
+  scoped to the ref that wrote it. `cache-cleanup.yml` deletes a pull
+  request's entries when it closes, since a closed PR's cache can never be
+  restored again but would otherwise out-rank older live entries under LRU.
+  The gate jobs do NOT cache on main: `preflight` skips their post-merge run
+  whenever the merge tree equals the tested PR-head tree, so a PR's first
+  push is cold and later pushes restore its own entries.
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45,
   macos gate 60, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.
@@ -91,8 +107,12 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
 - **Measured baselines:** `linux` warm 472–625s on the pool vs 1585s hosted;
   `macos` on fulla 3m27s first routed run (target part-warmed by the avf
   selftest; a truly cold sample was not taken) and 1m42s warm rerun, vs the
-  11m48s hosted control (run `32461472516`). Kill criteria and samples: the
-  per-box ledgers.
+  11m48s hosted control (run `32461472516`). `windows` on baldur 2m26s
+  warm; hosted 37.6 min cold (run `35062377592`: clippy 7.2, nextest 22.2 of
+  which 5.4 is test execution, rustdoc 2.8, cache save 3.9), and on a cache
+  hit clippy fell to 2.6 min with a 55 s restore — the warm nextest sample
+  was cancelled before completing. Kill criteria and samples: the per-box
+  ledgers.
 
 ## Adding a box (the shape to follow)
 
