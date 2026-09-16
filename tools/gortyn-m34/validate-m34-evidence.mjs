@@ -365,7 +365,11 @@ function servedSignConjuncts(r, facts, posture, fail, label) {
   if (p.user !== "git") fail(`${label}: user ${JSON.stringify(p.user)}, not git`);
   if (!facts.github_fingerprints.includes(p.destination_fingerprint)) fail(`${label}: destination ${p.destination_fingerprint} is not one of GitHub's`);
   if (p.posture !== posture) fail(`${label}: posture ${p.posture}, not ${posture}`);
-  if (p.bound_by === "none" || p.bound_by === "") fail(`${label}: bound_by ${JSON.stringify(p.bound_by)} — the destination was not proved`);
+  // `bound_by` is NOT a conjunct here: plan §D4 demotes `bound_by ≠ none` to an
+  // OBSERVATION on an ordinary served sign, because it follows from reason +
+  // posture + destination. It stays a CRITERION where §D4 makes it one — G4's
+  // `bound_by == both` and the control equality that proves the controls differ
+  // from G4 in destination alone. The histogram is in `observations`.
 }
 
 function deriveSeat(transcripts, host, fail) {
@@ -523,7 +527,12 @@ function deriveSeat(transcripts, host, fail) {
       const pair = pairOf(r);
       if (!pair?.grant || pair.grant.event_kind !== "grant.allowed" || pair.grant.payload.grant_id !== facts.grant_id || pair.grant.payload.advisory !== false || pair.grant.payload.enforcement_point !== "ssh_signing") fail(`thor served sign ${r.sequence}: no adjacent grant.allowed{${facts.grant_id}, ssh_signing, advisory false}`);
       if (r.payload.grant_id !== facts.grant_id) fail(`thor served sign ${r.sequence}: grant_id ${JSON.stringify(r.payload.grant_id)}`);
-      if (r.payload.key_covered !== true) fail(`thor served sign ${r.sequence}: key_covered ${JSON.stringify(r.payload.key_covered)}, not true`);
+      // NOT `key_covered`: §D4 demotes it to an OBSERVATION on this criterion —
+      // the adjacent `grant.allowed` above already proves the verdict ran and
+      // allowed, which is what coverage would have been standing in for. It
+      // remains a criterion under `G4.denied_uncovered_destination` (the
+      // refusal is the verdict's, not the pre-check's) and under
+      // `DOGFOOD.container_off` (absent, because no coverage check runs at off).
     }
     out.criteria["DOGFOOD.avf_on"] = {
       expected: "inside the claude -p bracket on the AVF seat at on: the github.com:22 SIGN count equals the CONNECT chain count, each SIGN with K, user git, destination one of GitHub's three host keys, posture on, its adjacent grant.allowed{G, advisory false}; zero github.com:443 attempts; ssh-add -l inside lists only K; the sandbox HEAD equals the host-side ls-remote sha of the pushed branch; the delete rides a second launch whose sandbox.created follows the first sandbox's sandbox.destroyed in one daemon lifetime (the ls-remote falls between, in chain order) and signs with K",

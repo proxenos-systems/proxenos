@@ -344,7 +344,6 @@ export const MUTATIONS = [
   ["a served sign for another user", (T) => { findRow(T, "odin", (r) => served(r) && conn("c-clone")(r)).payload.user = "root"; }, "not git"],
   ["a served sign to a non-GitHub destination", (T) => { findRow(T, "thor", (r) => served(r) && conn("c-del")(r)).payload.destination_fingerprint = FRESH; }, "is not one of GitHub's"],
   ["a served sign at the other posture", (T) => { findRow(T, "thor", (r) => served(r) && conn("c-fetch")(r)).payload.posture = "audit"; }, "posture audit, not on"],
-  ["a served sign with bound_by none", (T) => { findRow(T, "odin", (r) => served(r) && conn("c-push")(r)).payload.bound_by = "none"; }, "the destination was not proved"],
   ["no sign in the clone bracket", (T) => { const r = findRow(T, "odin", (r) => served(r) && conn("c-clone")(r)); r.payload.outcome = "refused"; r.payload.reason = "upstream_unavailable"; }, "no served sign inside the clone bracket"],
   ["no sign in the delete bracket", (T) => { const r = findRow(T, "thor", (r) => served(r) && conn("c-del")(r)); r.payload.outcome = "refused"; r.payload.reason = "upstream_unavailable"; }, "no served sign inside the delete bracket"],
   ["a harness fetch without a sign", (T) => { const r = findRow(T, "odin", (r) => served(r) && conn("c-fetch")(r)); r.payload.outcome = "refused"; r.payload.reason = "upstream_unavailable"; }, "signs inside the harness bracket vs"],
@@ -360,7 +359,6 @@ export const MUTATIONS = [
   ["the positive control's grant.allowed missing", (T) => { dropRow(T, "thor", (r) => r.event_kind === "grant.allowed" && rowsOf(T, "thor").indexOf(r) < rowsOf(T, "thor").findIndex((x) => served(x) && conn("c-clone")(x))); }, "positive control"],
   // DOGFOOD.avf_on.
   ["a served sign naming another grant", (T) => { findRow(T, "thor", (r) => served(r) && conn("c-push")(r)).payload.grant_id = "other"; }, "grant_id \"other\""],
-  ["a served sign at on without a coverage check", (T) => { findRow(T, "thor", (r) => served(r) && conn("c-fetch")(r)).payload.key_covered = null; }, "key_covered null, not true"],
   ["a grant.allowed that was advisory", (T) => { const rows = rowsOf(T, "thor"); const i = rows.findIndex((r) => served(r) && conn("c-push")(r)); rows[i - 1].payload.advisory = true; }, "advisory false}"],
   // G4.
   ...["before", "after"].flatMap((order) => [false, true].map((sameSandbox) => [
@@ -481,7 +479,7 @@ export const RECORD_MUTATIONS = [
   ["the hypothesis edited", (r) => { r.hypothesis = "M3.3"; }, "hypothesis is"],
 ];
 
-export const EXPECTED_MUTATIONS = 208;
+export const EXPECTED_MUTATIONS = 206;
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m34-"));

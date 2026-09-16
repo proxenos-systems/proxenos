@@ -1819,7 +1819,7 @@ net, the shared `UnixAcceptSupport` accept loops, `results/M3.2.jsonl` +
 operator CLI's `recipe register --ssh` and `recipe launch --exec` with 20
 audit decoders, the probe-connecting P3-10 startup line, the fleet-shaped
 verdict-refusal door pin, `tools/gortyn-m34/` (the chain-order joins, the
-paged all-kinds harvest, the validator and its 172-mutation self-test) with
+paged all-kinds harvest, the validator and its 206-mutation self-test) with
 the `m34-evidence` and `m34-selftest` suites, `results/M3.4.jsonl` +
 `M3.4-real-fleet.md` + 121 transcripts, the arming-runbook and
 loopback-runbook amendments, and this close text.
