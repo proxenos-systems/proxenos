@@ -9,12 +9,13 @@ Read the specs this file points at before making non-trivial changes.
 
 <!--
 Maintainer notes (stripped from agent context; visible on Read):
-- Structure: a checklist bullet is a 1–2-line headline (clauses beyond that go
-  into docs/architecture/invariants.md, same commit); a closed phase gets no
-  status line (the phase↔version table in docs/versioning.md is the record);
-  subtree-only conventions overflow into path-scoped .claude/rules/ files,
-  never into new sections here; a new checklist H3 is a deliberate edit of
-  CLAUDE_MD_CHECKLIST_H3 in tools/tracker/tracker.mjs.
+- Structure: a checklist bullet is a headline of ≤ 4 wrapped lines
+  (clauses beyond that go into docs/architecture/invariants.md, same commit);
+  a closed phase gets no status line (the phase↔version table in
+  docs/versioning.md is the record); subtree-only conventions overflow into
+  path-scoped .claude/rules/ files, never into new sections here; a new
+  checklist H3 is a deliberate edit of CLAUDE_MD_CHECKLIST_H3 in
+  tools/tracker/tracker.mjs.
 - The authoritative material: README.md; docs/foundation/phase-*-*.md +
   phase-*-summary.md (substrate); docs/architecture/principles.md +
   amendments/ (design-level); docs/architecture/invariants.md (the complete
@@ -51,15 +52,17 @@ Pre-1.0 compromises and the soft-public-availability gate:
   bootstrap helpers) · **`proxenos-*`** every other workspace crate, binary,
   and in-guest component. NOT `Proxenus` / `Proxeny` / `Proxenia` / `Proxen`.
 - **Generation codenames** are Greek **poleis in Greek-alphabet order**
-  (`argos` Α · `byzantion` Β · `gortyn` Γ); full story: `docs/naming.md`.
+  (`argos` Α · `byzantion` Β · `gortyn` Γ): lowercase in qualifiers/paths,
+  Title-case in prose; `vX.Y` is reserved for SemVer; **`πρόξενος`** is doc
+  flavor only, never spec text. Full story: `docs/naming.md`.
 
 ## Phase & milestone references
 
 **Never write a bare "Phase N"** — qualify the track: `foundation/phase-4`,
 `v1.0/phase-8`, `byzantion/phase-9`, `gortyn/phase-4`. Milestones are dotted
-`phase.milestone`, qualified outside their own phase doc (`v1.0/3.4`).
-Track tables: `docs/prds/*/README.md`. `v1.0` names the product generation,
-not the SemVer version (we are pre-`1.0`).
+`phase.milestone`, qualified outside their own phase doc (`v1.0/3.4`). Track
+tables: `docs/prds/*/README.md` + `docs/foundation/`. `v1.0` names the product
+generation, not the SemVer version (we are pre-`1.0`).
 
 ## Versioning conventions
 
@@ -73,6 +76,8 @@ Full text + the phase↔version table: [`docs/versioning.md`](docs/versioning.md
   its artifacts**; a bump updates the Status citation in the same commit.
 - **The minor is a monotonic progress marker, NOT a phase index**; **roadmap
   generations map to SemVer majors** (argos → `1.0.0`; byzantion → `2.0.0`).
+- `capability_templates.introduced_in_version` is forensic-only — nothing
+  branches on it at runtime.
 - A phase close's docs commit runs `tools/context-footprint/measure.py
   --claude-md` and moves that phase's subtree headlines into its
   `.claude/rules/` file.
@@ -313,12 +318,15 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   fan out to author, integrate into ONE branch; `main` still moves once.
 - **A numbered normative item does not close without a per-item close-text
   line** (what shipped, the deviation, the pinning test *proved to
-  discriminate* — mutant-shaped proofs via `panoptest check integrity-file`).
+  discriminate*). A named test alone is not proof. Mutant-shaped proofs run via
+  `panoptest check integrity-file`; semantic mutations no generator emits stay
+  hand-spliced, observed through the `discriminate` suite.
 - **Show the commit message for review before running `git commit`**; bodies
   are verbose (what changed, tests, deps, deviations).
 - **Draft commit messages on a local model by default**: the `local-draft`
   skill (the user's `/draft-commit`); a kept local draft adds a
-  `Draft-Provenance:` trailer (`tools/offload/README.md`).
+  `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code
+  (`tools/offload/README.md`).
 - Run `/code-review` and other review workflows from an **Opus 5** session
   unless the review is what the budget is for — workflow agents inherit the
   session model (129 security-review agents ran on Fable in 30 days).
@@ -347,14 +355,18 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   `sqlx::migrate!` is fine). `Store::open` is the only migrations/lock path
   (tests: `tempfile::TempDir`); never bypass `SqliteAuditLog::open` (the
   genesis-hash check).
-- **Property tests** live in `crates/<name>/tests/*_proptest.rs` (commit
-  `proptest-regressions/`) with table-driven twins in `*_table.rs`.
+- **Property tests** live in `crates/<name>/tests/*_proptest.rs` (case count in
+  code, `ProptestConfig::cases`; `PROPTEST_CASES` overrides; commit
+  `proptest-regressions/`); table-driven twins live in `*_table.rs`. Both kinds
+  should exist for any non-trivial invariant.
 - **Run the full affected crate (or the workspace) before claiming the gate is
   green — never just `--lib`** (it skips `tests/*.rs`).
 
 ## Where to look
 
 `README.md` (overview, crate layout, deps) · `docs/architecture/invariants.md`
-and the per-subsystem deep-dives beside it · `docs/decisions/` (ADRs) ·
+and the per-subsystem deep-dives beside it · `principles.md` + `amendments/` ·
+`docs/foundation/` (substrate summaries) · `docs/prds/*/README.md` (phase
+plans) · `crates/*/README.md` · `docs/decisions/` (ADRs) ·
 `docs/future/` (known minor issues; header schema in
 `tools/tracker/README.md`) · `git log` + `git show <sha>` (verbose by design).
