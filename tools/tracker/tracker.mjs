@@ -762,6 +762,13 @@ async function cmdSync({ dryRun, expectClean }) {
 
 const CITE_SCOPE = ['CLAUDE.md', '.claude/rules', 'docs/architecture', 'docs/decisions'];
 
+// CLAUDE.md is loaded into every agent session, so its checklist has a shape,
+// not a byte budget (a budget fails whoever touches the file last): a closed
+// set of cross-cutting H3s — subtree headlines go in .claude/rules/ — and
+// headline-sized bullets.
+const CLAUDE_MD_CHECKLIST_H3 = ['Audit & identity', 'Capabilities', 'Credentials', 'Sandboxing', 'Backends, pools & recipes', 'Routing & inference endpoint'];
+const CLAUDE_MD_BULLET_MAX_LINES = 4; // measured 2026-09-16: mode 3, p95 4 — a 5+-line bullet is two rules
+
 // The code index is DERIVED, not curated: every tracked non-markdown text file,
 // per `git ls-files`. That inherits .gitignore (no target/, no node_modules/),
 // needs no root list and no extension allow-list, picks up a new crate the day
@@ -1042,6 +1049,46 @@ function citeSummary(s) {
   );
 }
 
+async function lintClaudeMdShape(findings) {
+  const rel = 'CLAUDE.md';
+  const lines = (await readFile(path.join(REPO_ROOT, rel), 'utf8')).split('\n');
+  const start = lines.findIndex((l) => l.startsWith('## Normative invariants (checklist)'));
+  if (start === -1) {
+    findings.push({ rel, line: 0, msg: 'no "## Normative invariants (checklist)" section' });
+    return;
+  }
+  let bullet = null; // { line, count }
+  const close = () => {
+    if (bullet && bullet.count > CLAUDE_MD_BULLET_MAX_LINES) {
+      findings.push({
+        rel,
+        line: bullet.line,
+        msg: `checklist bullet is ${bullet.count} lines (max ${CLAUDE_MD_BULLET_MAX_LINES}): split it, or move the clauses into docs/architecture/invariants.md`,
+      });
+    }
+    bullet = null;
+  };
+  for (let i = start + 1; i < lines.length && !lines[i].startsWith('## '); i += 1) {
+    const l = lines[i];
+    if (l.startsWith('- ')) {
+      close();
+      bullet = { line: i + 1, count: 1 };
+    } else if (bullet && l.startsWith('  ') && l.trim()) {
+      bullet.count += 1;
+    } else {
+      close();
+    }
+    if (l.startsWith('### ') && !CLAUDE_MD_CHECKLIST_H3.includes(l.slice(4))) {
+      findings.push({
+        rel,
+        line: i + 1,
+        msg: `checklist H3 "${l.slice(4)}" is not in CLAUDE_MD_CHECKLIST_H3: new subsystem headlines go in .claude/rules/<subtree>.md; adding a checklist H3 is a deliberate edit of CLAUDE_MD_CHECKLIST_H3`,
+      });
+    }
+  }
+  close();
+}
+
 // --- commands ---------------------------------------------------------------
 
 function report(findings) {
@@ -1059,13 +1106,15 @@ async function cmdLint() {
     await checkOrWriteIndex(scope, docs, { write: false }, findings);
   }
   const cite = await runCite(findings);
+  await lintClaudeMdShape(findings);
   if (findings.length > 0) {
     report(findings);
-    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, cite`);
+    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, cite, claude-md shape`);
     process.exit(1);
   }
   console.log(`tracker lint: OK (${total} docs across ${SCOPES.join(', ')})`);
   console.log(`tracker cite: OK (${citeSummary(cite)})`);
+  console.log('tracker claude-md shape: OK');
 }
 
 async function cmdCite() {
