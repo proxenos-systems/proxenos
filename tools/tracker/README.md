@@ -146,7 +146,10 @@ treat a phase that lowers it as having traded an assertion for a green.
 `lint` also checks CLAUDE.md's `## Normative invariants (checklist)`: every
 `###` must be in `CLAUDE_MD_CHECKLIST_H3` (subtree headlines go in
 `.claude/rules/`), and every bullet is at most `CLAUDE_MD_BULLET_MAX_LINES`
-lines. It checks shape, never a byte budget.
+nonblank lines, including lazy continuations, continued paragraphs, and nested
+content. Fenced examples cannot introduce headings or terminate the checklist;
+LF and CRLF are equivalent. It checks shape, never a byte budget.
+Run `node --test tools/tracker/shape.test.mjs` for its boundary fixtures.
 
 ## Generated index regions
 

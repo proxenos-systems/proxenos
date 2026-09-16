@@ -1051,42 +1051,62 @@ function citeSummary(s) {
 
 async function lintClaudeMdShape(findings) {
   const rel = 'CLAUDE.md';
-  const lines = (await readFile(path.join(REPO_ROOT, rel), 'utf8')).split('\n');
-  const start = lines.findIndex((l) => l.startsWith('## Normative invariants (checklist)'));
-  if (start === -1) {
-    findings.push({ rel, line: 0, msg: 'no "## Normative invariants (checklist)" section' });
-    return;
-  }
-  let bullet = null; // { line, count }
+  const lines = (await readFile(path.join(REPO_ROOT, rel), 'utf8')).split(/\r?\n/);
+  let active = false;
+  let found = false;
+  let fence = null;
+  let bullet = null; // { line, count, indent }
+  let blank = false;
   const close = () => {
     if (bullet && bullet.count > CLAUDE_MD_BULLET_MAX_LINES) {
-      findings.push({
-        rel,
-        line: bullet.line,
-        msg: `checklist bullet is ${bullet.count} lines (max ${CLAUDE_MD_BULLET_MAX_LINES}): split it, or move the clauses into docs/architecture/invariants.md`,
-      });
+      findings.push({ rel, line: bullet.line,
+        msg: `checklist bullet is ${bullet.count} lines (max ${CLAUDE_MD_BULLET_MAX_LINES}): split it, or move the clauses into docs/architecture/invariants.md` });
     }
     bullet = null;
   };
-  for (let i = start + 1; i < lines.length && !lines[i].startsWith('## '); i += 1) {
+  for (let i = 0; i < lines.length; i += 1) {
     const l = lines[i];
-    if (l.startsWith('- ')) {
-      close();
-      bullet = { line: i + 1, count: 1 };
-    } else if (bullet && l.startsWith('  ') && l.trim()) {
-      bullet.count += 1;
-    } else {
-      close();
+    const marker = l.match(/^ *(\`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (active && bullet && l.trim()) bullet.count += 1;
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      continue;
     }
-    if (l.startsWith('### ') && !CLAUDE_MD_CHECKLIST_H3.includes(l.slice(4))) {
-      findings.push({
-        rel,
-        line: i + 1,
-        msg: `checklist H3 "${l.slice(4)}" is not in CLAUDE_MD_CHECKLIST_H3: new subsystem headlines go in .claude/rules/<subtree>.md; adding a checklist H3 is a deliberate edit of CLAUDE_MD_CHECKLIST_H3`,
-      });
+    if (marker) {
+      fence = marker[1];
+      if (active && bullet) bullet.count += 1;
+      continue;
     }
+    const heading = l.match(/^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/);
+    if (heading) {
+      if (active) close();
+      if (heading[1].length <= 2) {
+        if (active) break;
+        active = heading[1] === '##' && heading[2] === 'Normative invariants (checklist)';
+        found ||= active;
+      } else if (active && heading[1] === '###' && !CLAUDE_MD_CHECKLIST_H3.includes(heading[2])) {
+        findings.push({ rel, line: i + 1,
+          msg: `checklist H3 "${heading[2]}" is not in CLAUDE_MD_CHECKLIST_H3: new subsystem headlines go in .claude/rules/<subtree>.md; adding a checklist H3 is a deliberate edit of CLAUDE_MD_CHECKLIST_H3` });
+      }
+      blank = false;
+      continue;
+    }
+    if (!active) continue;
+    if (!l.trim()) { blank = true; continue; }
+    const lead = l.match(/^( {0,3})[-*+][ \t]+/);
+    if (lead && (!bullet || lead[1].length <= bullet.indent)) {
+      close();
+      bullet = { line: i + 1, count: 1, indent: lead[1].length };
+    } else if (bullet) {
+      // Lazy paragraph continuations need no indent. After a blank, only
+      // indented content continues the list; nested content belongs to it too.
+      if (blank && !/^\s/.test(l)) close();
+      else bullet.count += 1;
+    }
+    blank = false;
   }
   close();
+  if (!found) findings.push({ rel, line: 0, msg: 'no "## Normative invariants (checklist)" section' });
 }
 
 // --- commands ---------------------------------------------------------------
