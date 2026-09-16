@@ -60,8 +60,8 @@ nothing links. Once per host: `rustup target add x86_64-pc-windows-gnu` and
 `brew install mingw-w64` (`apt install mingw-w64` / `dnf install mingw64-gcc`).
 The pre-push hook runs it on any push touching `crates/`, `proto/` or the
 manifests; a host without the toolchain gets a loud SKIP, never a silent pass.
-It is not the lane — msvc-only surfaces and the tests themselves still run on
-baldur — so a multi-session branch also opens its PR as a DRAFT at the FIRST
+It is not the lane — msvc-only surfaces and the tests themselves still run in
+the `windows` CI job — so a multi-session branch also opens its PR as a DRAFT at the FIRST
 push (the review lane skips drafts; every other lane runs). Proven to
 discriminate on gortyn/3.3's two real defects (the `cfg(unix)` module gate,
 the `unused_imports` it uncovered), each red under the splice.

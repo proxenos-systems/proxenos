@@ -303,22 +303,26 @@ links here rather than carrying the detail inline.
   changing visibility, perform one fail-closed cutover:
 
   1. Delete/unset **all four routing variables**: `LINUX_RUNNER`,
-     `LINUX_APP_RUNNER`, `MACOS_RUNNER`, and `WINDOWS_RUNNER`; also delete or
-     clear `LINUX_POOL_MEMBERS` so the scheduled matrix cannot address pool
-     members directly.
+     `LINUX_APP_RUNNER`, `MACOS_RUNNER`, and `WINDOWS_RUNNER` (the last
+     already unset, 2026-09-16); also delete or clear `LINUX_POOL_MEMBERS` so
+     the scheduled matrix cannot address pool members directly.
   2. Make every `pull_request` and `merge_group` gate structurally
      GitHub-hosted; do not rely only on an unset variable. Verify `linux` →
      `ubuntu-latest`, `linux-app-build` → `ubuntu-22.04`, `macos` → `macos-14`,
-     and `windows` → `windows-latest`. The hosted Windows fallback is only the
-     prover-excluded check/clippy tripwire; the full hermetic Windows gate must
-     move to the trusted-hardware tier below or to a clean disposable Windows
-     worker, and that coverage change must be recorded rather than hidden.
+     and `windows` → `windows-latest`. **Windows loses no coverage at the
+     flip:** the hosted arm has run the full hermetic gate — clippy with the
+     prover, nextest, doctests, rustdoc — since #321, so no trusted-hardware
+     tier or disposable worker is needed to preserve it. Any OTHER lane whose
+     hosted fallback is weaker must still record that coverage change rather
+     than hide it.
   3. Stop/disable each runner through the trusted OS service manager and remove
      every **repository-scoped** runner registration through GitHub Settings or
      API. Clearing labels or variables is scheduling, not authorization. After
      a runner has executed workflow code, do not execute its writable
-     `config.sh`/`config.cmd` as an administrator merely to remove it; baldur
-     specifically uses its trusted OS/API retirement path.
+     `config.sh`/`config.cmd` as an administrator merely to remove it. **The
+     Windows half is done:** baldur was retired this way on 2026-09-16 —
+     service disabled via `Set-Service`/`Stop-Service`, runner id 26 deleted
+     through the API (`docs/build/self-hosted-ci-runner-windows.md` M6.5).
   4. Owned hardware may return only as an organization runner-group tier
      restricted to exact reviewed workflows and code already on protected
      `main` (protected-main `push`, or `workflow_dispatch` hard-bound to

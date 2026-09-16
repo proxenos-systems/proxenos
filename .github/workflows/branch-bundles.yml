@@ -362,7 +362,7 @@ jobs:
 
   proxd-artifact-windows:
     # Copy of ci.yml's proxd-artifact-windows (see its header for the full
-    # WHY: hosted windows-latest never baldur, the hcs-helper seat
+    # WHY: hosted windows-latest, never a self-hosted gate runner; the hcs-helper seat
     # contract). Branch-lane deltas are in the DRIFT CONTRACT at the top of
     # this file.
     needs: guest-image-windows

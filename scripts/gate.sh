@@ -51,10 +51,10 @@ run() {
 # target instead of the msvc one: `cfg(windows)`, `cfg(unix)` and every lint
 # resolve identically, and the gnu target cross-compiles here (mingw-w64 builds
 # the C `-sys` crates; the msvc target dies in zstd-sys without the Windows CRT
-# headers). The FULL workspace is in, the prover included — the lane's
-# self-hosted job (baldur) runs it that way; `cargo clippy` links nothing, so
+# headers). The FULL workspace is in, the prover included — the `windows`
+# lane runs it that way on both arms; `cargo clippy` links nothing, so
 # z3-sys only emits its link flags. Not a substitute for the lane (msvc-only
-# surfaces and the tests themselves still need baldur), but it turns a
+# surfaces and the tests themselves still need the lane), but it turns a
 # five-minute CI round trip into thirty seconds before the push. Prerequisites:
 #   rustup target add x86_64-pc-windows-gnu
 #   brew install mingw-w64   |   apt install mingw-w64   |   dnf install mingw64-gcc

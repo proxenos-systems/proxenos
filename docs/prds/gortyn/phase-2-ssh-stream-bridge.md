@@ -19,7 +19,8 @@
 > annotations (gortyn/2.4)" list under §Increments and gates; per-item close
 > texts P2-15 … P2-18a: `results/M2.4-real-fleet.md` §Close texts. Deferred,
 > named (honest-close): the Windows TARGET (mjolnir, baldur — until OV
-> signing) and the Windows CLIENT (untested live); baldur's enrollment;
+> signing) and the Windows CLIENT (untested live); baldur's enrollment (moot:
+> baldur retired 2026-09-16, `docs/build/self-hosted-ci-runner-windows.md`);
 > counted budgets on ssh-admission and the tag-99 spent-count read (carried
 > from phase 1); coordinator carriage of grant sets (`future/0102` — takes the
 > courier out of G4's delivery phase; the poll interval is the other lever);

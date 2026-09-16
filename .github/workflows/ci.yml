@@ -1243,8 +1243,8 @@ jobs:
     # same gates, same bundle contract — see the linux job's header for the
     # full WHY. Windows deltas only:
     #
-    # HOSTED windows-latest, never baldur. The windows gate lane runs every
-    # PR's unreviewed code on the self-hosted runner and deliberately
+    # HOSTED windows-latest, never a self-hosted runner. When routed to one,
+    # the windows gate lane runs every PR's unreviewed code there and deliberately
     # preserves a warm target/ across runs — that machine must never attest
     # a bundle (the same call as both sibling producers). The bundle
     # additionally carries proxenos-hcs-helper.exe: the narrow LocalSystem

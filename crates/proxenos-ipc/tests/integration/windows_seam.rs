@@ -14,9 +14,9 @@
 //!     the socketpair proves the constructor + `PeerInfo.vm_id` wiring + the
 //!     async-stream adoption without it.
 //!
-//! Windows-only and **opt-in** (`PROXENOS_RUN_WINDOWS_IPC_TESTS=1`). The routed
-//! self-hosted Windows gate arms the opt-in for its nextest step on baldur, so
-//! all three real-OS seam assertions execute on every routed PR/main run. The
+//! Windows-only and **opt-in** (`PROXENOS_RUN_WINDOWS_IPC_TESTS=1`). The
+//! `windows` CI job arms the opt-in for its nextest step on both the hosted and
+//! the self-hosted arm, so all three real-OS seam assertions execute on every PR. The
 //! pure logic (the `Guid` newtype, the `PeerInfo` shape) remains covered by
 //! cross-platform unit tests that always run.
 
