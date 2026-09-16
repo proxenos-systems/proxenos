@@ -60,9 +60,8 @@
 > Two collection-shaped findings stand by decision: **mac-dev's
 > `proxenos/default` cannot serve `claude -p`** (HTTP 400, "failed to parse
 > grammar"), so the dogfood leg pinned `gpt-oss-120b-MXFP4-Q8`; and
-> **Bitwarden's per-operation approval blocks an unattended collection** —
-> custody by design, but it shapes any future automated fleet run, which needs
-> the operator present. Owner: DD.
+> **Bitwarden's approval gate makes a collection attended** — custody by
+> design, but it shapes any future automated fleet run. Owner: DD.
 > Increment 2 (mesh agent forwarding, ALPN `proxenos/agent/1`, gates G5–G6)
 > and the joint demo phase 2 assigned to "the agent phase" moved to
 > [gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (PLANNED); gate numbers
