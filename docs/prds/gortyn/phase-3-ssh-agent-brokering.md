@@ -42,10 +42,11 @@
 > ran, and the fleet ratification covers the container tier (odin-dev) and the
 > AVF tier (mac-dev) only. **The field-27 derived seat NAME is decided
 > AGAINST**, not deferred (plan D2); reopening trigger: a phone-signed naming
-> artifact, and even then render-at-read is preferred. **P3-25's fulla leg is
-> HELD** — fulla's `remote_login_was=on` rollback has not run (fulla had no
-> Screen Sharing at P0), and the loopback runbook's §7 emergency-revert note
-> applies until it does. Tracked, each with its own doc: `future/0111` (the
+> artifact, and even then render-at-read is preferred. **P3-25's initial fulla
+> hold was resolved on 2026-09-15**: the `remote_login_was=on` legacy rollback,
+> boot-triggered rollback and gen-C verification ran (close text below).
+> The loopback runbook's §7 emergency-revert note now applies to frigg only.
+> Tracked, each with its own doc: `future/0111` (the
 > `counted` audit flag can follow a newer set), `0112` (noncanonical admitted
 > host names), `0113` (a wildcard-heavy `known_hosts` exhausts the matching
 > budget), `0114` (an audit row lost to a cancelled caller after a durable
@@ -1202,14 +1203,20 @@ per-gate rulings close this list.
   `20260908-195724Z-51967-000000`).
 - **P3-25 — the §10 flip-script rehearsals.** Shipped: recorded, not gated —
   thor and fulla on the macOS path, odin over the KVM. Differs from the spec:
-  SPLIT and partly HELD. thor stood in for fulla on the macOS general path
-  (fulla had no Screen Sharing at P0), and the rehearsal FOUND a defect — the
-  Linux flip script returns rc 4 under systemd 259 — fixed at `62e2ed56`,
-  the commit that opened PR #316, with a second fix at `4b0a4c71` and the G2
-  fleet gate green twice after. **Fulla's `remote_login_was=on` rollback leg
-  has not run**; it waits for the home window and the loopback runbook's §7
-  emergency-revert note applies until it does (honest-close list). Pinned by
-  the flip scripts' own self-tests and the G2 gate scan.
+  initially SPLIT: thor stood in for fulla on the macOS general path
+  (fulla had no Screen Sharing at P0). The rehearsal found two defects:
+  Linux's not-found unit returned `inactive` with rc 4 under systemd 259
+  (fixed at `62e2ed56`), and macOS's asynchronous bootout needed an absence
+  proof (fixed at `4b0a4c71`). **Fulla's hold was resolved on 2026-09-15**:
+  the [legacy rollback transcript](results/transcripts/M3.4-f1-p325-fulla-23-revert-legacy.txt)
+  shows `remote_login_was=on` restored; the
+  [post-boot transcript](results/transcripts/M3.4-f1-p325-fulla-29-genB-lan-probe-after-boot.txt)
+  shows stock sshd reachable on the LAN after a real reboot; and
+  [gen-C verification](results/transcripts/M3.4-f1-p325-fulla-33-genC-status-verified.txt)
+  records the subsequent verified state. The loopback runbook's §10 records
+  the completed rehearsals; its §7 emergency-revert note applies to frigg
+  only. Pinned by the flip scripts' self-tests, those rehearsal transcripts
+  and the G2 gate scans.
 - **P3-29a — the guest shim.** Shipped: a third relay arm in
   `proxenos-agent-entrypoint`'s daemon loop, VM transports only, gated by
   `PROXENOS_AGENT_LISTEN` through the `proxenos.env.<i>` tokens; the socket
