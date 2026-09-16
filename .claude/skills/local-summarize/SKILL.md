@@ -1,6 +1,7 @@
 ---
 name: local-summarize
 description: Summarize or digest a large file, diff, log, or block of text on a LOCAL or fleet model (via Proxenos — a fleet vLLM GPU unit when one is up, else the Mac's oMLX) instead of spending main-context tokens. Use when asked to summarize/condense something sizable, or when you need the gist of a large file you don't need verbatim. The source is piped straight to the model and never enters your context.
+argument-hint: <path> [--long]
 ---
 
 # local-summarize
@@ -16,7 +17,8 @@ first (that defeats the purpose). The command prints only the summary (stats and
 fallback notes go to stderr).
 
 - A file: `tools/offload/offload run --task summarize --input <path>`
-- A very long input (≥ ~100k chars): add `--variant long` (the long-context line).
+- A very long input (≥ ~100k chars), or an explicit `--long` argument: add
+  `--variant long` (the long-context line).
 - Assembled/piped content: `… | tools/offload/offload run --task summarize --input -`
 
 Then show the user the summary.

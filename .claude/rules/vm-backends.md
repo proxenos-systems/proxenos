@@ -1,0 +1,53 @@
+---
+paths:
+  - "crates/proxenos-sandbox/**"
+  - "crates/proxenos-hcs/**"
+  - "crates/proxenos-hcs-helper/**"
+  - "crates/proxenos-ipc/**"
+  - "crates/proxenos-agent-entrypoint/**"
+  - "crates/proxenos-daemon/src/main.rs"
+  - "crates/proxenos-daemon/tests/integration/windows_daemon_e2e.rs"
+  - "assets/firecracker-guest/**"
+  - "assets/windows-guest/**"
+  - "third_party/p9/**"
+  - "proto/hcs_helper.proto"
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/branch-bundles.yml"
+---
+
+# VM backends (Firecracker + Windows HCS) — invariant headlines (path-scoped)
+
+Headlines only. Full normative text: `docs/architecture/invariants.md` §"Linux
+micro-VM sandbox — Firecracker backend" + §"Windows native sandbox — HCS
+Linux-UVM backend". Maintenance: a new headline for this subtree goes HERE,
+never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
+
+### Linux micro-VM sandbox — Firecracker
+- The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
+  behind the frozen registry — one external micro-VM per sandbox; its
+  reconcile is identity-checked `killpg` then orphan; no `unsafe`.
+- Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
+  typed); each connection serves on a dedicated landlocked thread — the SOLE
+  fs boundary, refused at create where landlock cannot be ARMED (the LSM's
+  answer, never a kernel-version parse); symlink policy per ADR 0027 via the
+  vendored `p9`.
+- The share ceiling and the descriptor budget are ONE change: the bounded fid
+  table, the per-share reservation and `NOFILE_TARGET` move together, and a
+  create that cannot reserve refuses with the existing `unavailable` code.
+
+### Windows native sandbox — HCS Linux-UVM
+- One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
+  0013, the AVF twin); three per-UVM HvSocket ports mirror the vsock split;
+  `proxenos-hcs` is the sole NEW allowed-`unsafe` crate (Windows-only).
+- Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —
+  the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
+  a scoped named pipe; HvSocket bind is SDDL-principal-gated.
+- The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
+  default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
+  placeholder is retired — an unreadable credential drops the client.
+- Windows reconcile shuts helper-owned UVMs down BEFORE orphaning; a pass that
+  keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
+  WARN, the daemon starts) — never a refusal to start.
+- The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor);
+  harness role = writable guest tmpfs, workspace = vp9fs share (the one 564
+  port).

@@ -1,0 +1,112 @@
+---
+paths:
+  - "crates/proxenos-mesh/**"
+  - "crates/proxenos-mesh-cert/**"
+  - "crates/proxenos-agora/**"
+  - "crates/proxenos-grants/**"
+  - "crates/proxenos-ssh/**"
+  - "crates/proxenos-daemon/**"
+  - "crates/proxenos-kernel/**"
+  - "crates/proxenos-endpoint/**"
+  - "crates/proxenos-ipc/src/transport.rs"
+  - "crates/proxenos-ipc/src/lib.rs"
+  - "crates/proxenos-pools/src/fleet.rs"
+  - "spikes/iroh-mesh/src/**"
+  - "spikes/iroh-mesh/examples/**"
+  - "spikes/iroh-mesh/README.md"
+  - "proto/ipc.proto"
+  - "ios/**"
+  - "ee/**"
+  - "app/src-tauri/src/mesh_config.rs"
+  - "app/src-tauri/src/ceremony.rs"
+  - "app/src-tauri/src/fleet.rs"
+  - "app/src-tauri/src/grants.rs"
+  - "app/src-tauri/tests/fixtures/ceremony/**"
+  - "tools/gortyn-*/**"
+  - "tools/fleet/**"
+---
+
+# Mesh + grant plane — invariant headlines (path-scoped)
+
+Headlines only. Full normative text: `docs/architecture/invariants.md` §"Mesh
+coordinator & device identity" + §"Factor-signed grant plane". Maintenance: a
+new headline for this subtree goes HERE, never into CLAUDE.md; CLAUDE.md keeps
+only cross-cutting rules.
+
+### Mesh coordinator & device identity
+- The mesh address IS the Ed25519 iroh `EndpointId`; a name binding is
+  authoritative ONLY via a phone-rooted-chain signature — the coordinator
+  publishes, never signs.
+- Transport is iroh behind the `MeshTransport` seam — the `mesh` feature ON by
+  default, runtime `[mesh]`-table-gated; the membership gate applies
+  symmetrically (dial-side too); relays are self-hosted only.
+- Cert/snapshot formats are v3 (ADRs 0019/0030), strict v3-only verifiers;
+  the byzantion/1.2 freeze discipline stands; verifier policy is
+  strictness-only.
+- The supervisor sweeps revoked live connections every tick; the ALPN registry
+  is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
+  admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
+  file-only, `verifier_policy` absent = Production.
+- `proxenos-agora` is distribution + naming, never enforcement/signing —
+  RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
+  advisory-only.
+- fsn1 is GRADUATED: the durable SE root under `Production`, permanently.
+- External-signer minting keeps the ⑥ stamping discipline; the iOS shim is
+  marshaling-only; the committed mesh-cert vectors are the cross-language
+  conformance contract.
+- Proxenos Root's egress is BOUNDED and the nine ceremony/signing files stay
+  byte-unchanged — asserted by `ios/tools/assert-bounded-egress.sh`.
+- The ceremony request schema is v5 (ADR 0030 + the Chunk-E grant block):
+  the structural `existing`/`new` split, phone-allocated uuids, REQUIRED
+  `installed_epoch` AND `grants` (a closed `op`; signer-owned fields refuse
+  by presence; the grant-seq floor refuse-never-skip-ahead); Proxenos Root
+  accepts v5 ONLY.
+- The relay ceiling is seat-side: effective = authorized ∩ `relay_selection`,
+  never widens; out-of-ceiling dial hints STRIP, never refuse.
+- The coordinator serving half is EMBEDDED in proxd (ADR 0020),
+  `serve_coordinator` default-false; served traffic never audited; the RELAY
+  half never enters proxd. `mesh.snapshot_rejected` emission is bounded
+  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up).
+- The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
+  AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
+- The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
+  `FleetPeer` attribution); the host listener gained nothing.
+- A FIRST bind on the Apple rail confirms liveness with the App Store Server
+  API and fails CLOSED; only signed fields decide.
+- The mesh-status read (tag 98) is RAM-only advisory; `gate_reason` is the ONE
+  relay-authored field — UNTRUSTED, length-bounded twice, classified into
+  project-authored copy.
+- The app's ceremony composer is ceiling-only over unchanged membership; the
+  phone's diff + replay ledger remain the gate — the app never signs.
+- The fleet inference data plane is envelope-gated and sweep-covered
+  (`proxenos/inference/1`, grant 25); hosted never offered cross-node.
+- The ssh dial door (tag 102) refuses ENTIRELY pre-switch (tag-91 contract);
+  the pin store (`<state_dir>/ssh/host-pins`, known_hosts format) pins first
+  connect, refuses a mismatch pre-splice naming the seat, re-pins on removal;
+  unset ⇒ `unavailable`; refusal reasons relay only from the registered 12.
+- The cert binds authorization; mutable operational policy lives in the
+  coordinator/`ee/` layer (ADR 0012).
+- Self-host has no plaintext mode: backends are localhost-only behind the
+  encrypted mesh; a non-loopback local `endpoint_url` refuses `bad_request`.
+- A `device_uuid` is permanently bound to its first enrollment — re-enrolling
+  means a NEW identity, never a retired one (ADR 0030; tombstones detect
+  reuse).
+- Device/root signing is P-256/ECDSA, hardware-resident, exactly one algorithm
+  per cert `format_version`; three keys kept distinct.
+- A cert's Ed25519 key slots are validated by the validator, not by their
+  consumers: canonical and **exactly prime order** at mint AND `verify_cert`;
+  envelope clause 3 uses `verify_strict` — a low-order slot admits a forgery
+  needing no private key.
+
+### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
+- Enforcement is `off`/`audit`/`on`, default off; arming without `[mesh]`
+  refuses startup.
+- Install is iff-strictly-greater on `seq`, a park is not a rejection, and a
+  strictly-newer install wakes the mesh sweep (the tick is the backstop); the
+  seat names itself by SOLE binding (a tie resolves to none) and an unownable
+  seat authorizes nothing.
+- ONE staleness predicate serves the verdict and the read; the 3 `grant.*`
+  kinds are append-only; `set_installed` carries the anchor + the revoked ids.
+- Tag 99 is a local `SystemMetadata` read returning the whole set in signed
+  order, never a verdict; `GrantObserve` is the recorded split with two
+  triggers, one of which (an a2a grant-read op) fails open.

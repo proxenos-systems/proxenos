@@ -760,7 +760,14 @@ async function cmdSync({ dryRun, expectClean }) {
 // It never REQUIRES a citation, and it cannot tell a real pin from a test that
 // pins the wrong shape. Grammar + scope rationale in tools/tracker/README.md.
 
-const CITE_SCOPE = ['CLAUDE.md', 'docs/architecture', 'docs/decisions'];
+const CITE_SCOPE = ['CLAUDE.md', '.claude/rules', 'docs/architecture', 'docs/decisions'];
+
+// CLAUDE.md is loaded into every agent session, so its checklist has a shape,
+// not a byte budget (a budget fails whoever touches the file last): a closed
+// set of cross-cutting H3s — subtree headlines go in .claude/rules/ — and
+// headline-sized bullets.
+const CLAUDE_MD_CHECKLIST_H3 = ['Audit & identity', 'Capabilities', 'Credentials', 'Sandboxing', 'Backends, pools & recipes', 'Routing & inference endpoint'];
+const CLAUDE_MD_BULLET_MAX_LINES = 4; // measured 2026-09-16: mode 3, p95 4 — a 5+-line bullet is two rules
 
 // The code index is DERIVED, not curated: every tracked non-markdown text file,
 // per `git ls-files`. That inherits .gitignore (no target/, no node_modules/),
@@ -1042,6 +1049,66 @@ function citeSummary(s) {
   );
 }
 
+async function lintClaudeMdShape(findings) {
+  const rel = 'CLAUDE.md';
+  const lines = (await readFile(path.join(REPO_ROOT, rel), 'utf8')).split(/\r?\n/);
+  let active = false;
+  let found = false;
+  let fence = null;
+  let bullet = null; // { line, count, indent }
+  let blank = false;
+  const close = () => {
+    if (bullet && bullet.count > CLAUDE_MD_BULLET_MAX_LINES) {
+      findings.push({ rel, line: bullet.line,
+        msg: `checklist bullet is ${bullet.count} lines (max ${CLAUDE_MD_BULLET_MAX_LINES}): split it, or move the clauses into docs/architecture/invariants.md` });
+    }
+    bullet = null;
+  };
+  for (let i = 0; i < lines.length; i += 1) {
+    const l = lines[i];
+    const marker = l.match(/^ *(\`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (active && bullet && l.trim()) bullet.count += 1;
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      continue;
+    }
+    if (marker) {
+      fence = marker[1];
+      if (active && bullet) bullet.count += 1;
+      continue;
+    }
+    const heading = l.match(/^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/);
+    if (heading) {
+      if (active) close();
+      if (heading[1].length <= 2) {
+        if (active) break;
+        active = heading[1] === '##' && heading[2] === 'Normative invariants (checklist)';
+        found ||= active;
+      } else if (active && heading[1] === '###' && !CLAUDE_MD_CHECKLIST_H3.includes(heading[2])) {
+        findings.push({ rel, line: i + 1,
+          msg: `checklist H3 "${heading[2]}" is not in CLAUDE_MD_CHECKLIST_H3: new subsystem headlines go in .claude/rules/<subtree>.md; adding a checklist H3 is a deliberate edit of CLAUDE_MD_CHECKLIST_H3` });
+      }
+      blank = false;
+      continue;
+    }
+    if (!active) continue;
+    if (!l.trim()) { blank = true; continue; }
+    const lead = l.match(/^( {0,3})[-*+][ \t]+/);
+    if (lead && (!bullet || lead[1].length <= bullet.indent)) {
+      close();
+      bullet = { line: i + 1, count: 1, indent: lead[1].length };
+    } else if (bullet) {
+      // Lazy paragraph continuations need no indent. After a blank, only
+      // indented content continues the list; nested content belongs to it too.
+      if (blank && !/^\s/.test(l)) close();
+      else bullet.count += 1;
+    }
+    blank = false;
+  }
+  close();
+  if (!found) findings.push({ rel, line: 0, msg: 'no "## Normative invariants (checklist)" section' });
+}
+
 // --- commands ---------------------------------------------------------------
 
 function report(findings) {
@@ -1059,13 +1126,29 @@ async function cmdLint() {
     await checkOrWriteIndex(scope, docs, { write: false }, findings);
   }
   const cite = await runCite(findings);
+  await lintClaudeMdShape(findings);
+  // The shape and context-footprint fixtures ride this command so the CI
+  // docs-tracker job runs them; output is shown only when one fails.
+  for (const [cmd, args] of [
+    ['node', ['--test', 'tools/tracker/shape.test.mjs']],
+    ['python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tools/context-footprint', '-p', 'test_*.py']],
+  ]) {
+    try {
+      execFileSync(cmd, args, { cwd: REPO_ROOT, stdio: 'pipe' });
+    } catch (e) {
+      process.stderr.write(`${e.stdout ?? ''}${e.stderr ?? ''}`);
+      findings.push({ rel: `${cmd} ${args.join(' ')}`, line: 0, msg: 'fixtures failed (output above)' });
+    }
+  }
   if (findings.length > 0) {
     report(findings);
-    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, cite`);
+    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, cite, claude-md shape`);
     process.exit(1);
   }
   console.log(`tracker lint: OK (${total} docs across ${SCOPES.join(', ')})`);
   console.log(`tracker cite: OK (${citeSummary(cite)})`);
+  console.log('tracker claude-md shape: OK');
+  console.log('tracker fixtures: OK (shape.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {

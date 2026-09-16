@@ -40,9 +40,9 @@ target
 # tracked. A bare `.claude/` ignore can't be re-included per-path, hence
 # `.claude/*` + negations.
 .claude/*
-!.claude/commands/
 !.claude/skills/
 !.claude/rules/
+!.claude/agents/
 !.claude/hooks/
 !.claude/settings.json
 .claude/settings.local.json

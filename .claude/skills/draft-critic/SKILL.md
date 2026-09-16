@@ -1,6 +1,8 @@
 ---
+name: draft-critic
 description: Side-by-side draft comparison across local models + a Claude reference (calibration).
 argument-hint: [task: draft-commit (default) | summarize]
+disable-model-invocation: true
 ---
 Run a side-by-side comparison for the currently staged diff so I can calibrate the local
 models against Claude. Task: `$ARGUMENTS` (default `draft-commit`).
