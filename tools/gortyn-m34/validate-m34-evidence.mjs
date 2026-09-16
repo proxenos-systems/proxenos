@@ -705,7 +705,11 @@ export function derive(transcripts) {
   for (const host of SEAT_ORDER) seats[host] = deriveSeat(transcripts, host, fail);
   const f1 = deriveF1(transcripts, seats.thor?.facts ?? null, fail);
   const pins = readText(join(transcripts, PINS_FILE), fail, "3.4 pins transcript");
-  if (!g3 || !f1 || SEAT_ORDER.some((h) => !seats[h])) return { problems, record: null };
+  const missingLegs = Object.entries({ g3, f1, ...seats }).filter(([, leg]) => !leg).map(([name]) => name);
+  if (missingLegs.length) {
+    fail(`required evidence leg did not derive: ${missingLegs.join(", ")}`);
+    return { problems, record: null };
+  }
   const pinsFound = checkPins(pins, PINS, fail, "3.4 pin");
 
   // G1 per backend: the M3.2 and M3.3 records still re-derive, and the

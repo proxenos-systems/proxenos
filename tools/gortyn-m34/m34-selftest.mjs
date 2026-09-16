@@ -238,6 +238,10 @@ const insertAfter = (T, host, pred, kind, payload) => { const rows = rowsOf(T, h
 
 /** `[label, edit(T), needle]` — the needle names the check that owns it. */
 export const MUTATIONS = [
+  // A JSON null must not short-circuit derivation into an empty problem list.
+  ...["odin-g3", "odin-g3-run", "thor-driver", "thor-driver-delete", "thor-recipe", "thor-facts", "thor-run", "thor-backends", "odin-driver", "odin-driver-delete", "odin-recipe", "odin-facts", "odin-run", "f1-verify-set-4", "f1-github-meta", "f1-tag98-after-mac-dev", "f1-run"].map((name) => [
+    `${name} is JSON null`, (T) => { T[`${PREFIX}-${name}.json`] = null; }, "required evidence leg did not derive",
+  ]),
   // The record itself (edits applied to the record line, see `RECORD_MUTATIONS`).
   // Partition + content root.
   ["an unclaimed M3.4 file on disk", (T) => { T[`${PREFIX}-stray.txt`] = "x\n"; }, "claimed by no sidecar"],
@@ -472,7 +476,7 @@ export const RECORD_MUTATIONS = [
   ["the hypothesis edited", (r) => { r.hypothesis = "M3.3"; }, "hypothesis is"],
 ];
 
-export const EXPECTED_MUTATIONS = 186;
+export const EXPECTED_MUTATIONS = 203;
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m34-"));
@@ -514,6 +518,7 @@ export function selfTest() {
       edit(fx);
       const { problems } = build(fx);
       if (!problems.some((m) => m.includes(needle))) throw new Error(`self-test: ${label} was not refused by ${JSON.stringify(needle)} (problems: ${JSON.stringify(problems)})`);
+      if (validate(opts).length === 0) throw new Error(`self-test: ${label} validated despite refused derivation`);
       mutations++;
     }
     build(syntheticTranscripts());
