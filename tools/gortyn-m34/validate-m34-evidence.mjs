@@ -95,8 +95,8 @@ const SEATS = {
   odin: { seat: "odin-dev", posture: "off", kind: "native_linux", tier: "container" },
 };
 const SEAT_ORDER = ["thor", "odin"];
-/// The m34 sidecars (`leg` names one of these); any other `*-run.json` is a
-/// payload (the g3 rig's m23-shape sidecar).
+/// The four named m34 sidecars. Other `*-run.json` files are payloads
+/// (the g3 rig's m23-shape sidecar), never additional partition owners.
 const LEGS = ["thor", "odin", "g3", "f1"];
 /// The step roles of a seat's first launch (indexes into its `steps[]`);
 /// `g4` on the armed seat only.
@@ -208,10 +208,12 @@ export function checkPartition(dir, sidecars, fail) {
   }
   const sidecarNames = new Set(Object.keys(sidecars));
   const payloads = onDisk.filter((f) => !sidecarNames.has(f));
+  const payloadSet = new Set(payloads);
   const owners = new Map();
   for (const [name, sc] of Object.entries(sidecars)) {
-    for (const f of sc?.evidence_files ?? []) {
+    for (const f of Array.isArray(sc?.evidence_files) ? sc.evidence_files : []) {
       if (sidecarNames.has(f)) { fail(`${name} claims the sidecar ${f} as a payload`); continue; }
+      if (!payloadSet.has(f)) fail(`${name} claims ${f}, which is outside the payload set`);
       if (owners.has(f)) fail(`${f} is claimed by both ${owners.get(f)} and ${name}`);
       owners.set(f, name);
       if (!existsSync(join(dir, f))) fail(`${name} claims ${f}, which is not on disk`);
@@ -721,9 +723,17 @@ export function derive(transcripts) {
 
   // The partition + the content root over the exact M3.4 file set.
   const sidecars = {};
+  for (const leg of LEGS) {
+    const name = `${PREFIX}-${leg}-run.json`;
+    const sc = readJson(join(transcripts, name), fail, `sidecar ${name}`);
+    checkSeatSidecar(sc, fail, leg);
+    if (sc?.leg !== leg) fail(`${leg} sidecar leg is ${JSON.stringify(sc?.leg)}`);
+    sidecars[name] = sc;
+  }
   for (const f of readdirSync(transcripts).filter((f) => f.startsWith(`${PREFIX}-`) && f.endsWith("-run.json")).sort()) {
+    if (Object.hasOwn(sidecars, f)) continue;
     const sc = readJson(join(transcripts, f), fail, `sidecar ${f}`);
-    if (LEGS.includes(sc?.leg)) sidecars[f] = sc;
+    if (LEGS.includes(sc?.leg)) fail(`unexpected M3.4 sidecar ${f}: the partition has exactly four named legs`);
   }
   const payloads = checkPartition(transcripts, sidecars, fail);
   const contentRoot = evidenceContentRoot(transcripts, [...payloads, ...Object.keys(sidecars)]);

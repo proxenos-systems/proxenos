@@ -16,9 +16,11 @@ postures, G1 per backend, the pins, the Checkpoint's inputs.
 
 Transcripts live in `docs/prds/gortyn/results/transcripts/` under the `M3.4-`
 prefix; the file set per leg is listed in the validator's header. Every
-`M3.4-*` payload is claimed by exactly one sidecar (`M3.4-<leg>-run.json`;
-`M3.4-pins.txt` stands outside the partition), and the record carries a
-content root over the exact set.
+`M3.4-*` payload is claimed by exactly one of four named sidecars
+(`M3.4-<leg>-run.json`, where leg is `thor`, `odin`, `g3` or `f1`).
+`M3.4-pins.txt` stands outside the partition; sidecars cannot claim it,
+another sidecar, or a file outside the hashed payload set. The record
+carries a content root over the payloads and those four sidecars.
 
 A seat leg is TWO launches of the same recipe: the first runs `ssh-add -l`,
 the clone, the harness push, `git rev-parse HEAD` (and G4 on thor); the

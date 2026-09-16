@@ -248,6 +248,11 @@ export const MUTATIONS = [
   ["a claimed file missing", (T) => { delete T[`${PREFIX}-thor-backends.json`]; }, "thor pre-arm backend list missing"],
   ["a file claimed twice", (T) => { run_(T, "odin").evidence_files.push(`${PREFIX}-thor-facts.json`); }, "claimed by both"],
   ["a sidecar claimed as a payload", (T) => { run_(T, "odin").evidence_files.push(`${PREFIX}-thor-run.json`); }, "claims the sidecar"],
+  ["a fifth sidecar exempts itself from ownership", (T) => { T[`${PREFIX}-extra-run.json`] = { leg: "g3", evidence_files: [] }; }, "unexpected M3.4 sidecar"],
+  ["G3 claims the excluded pins file", (T) => { run_(T, "g3").evidence_files.push(`${PREFIX}-pins.txt`); }, "outside the payload set"],
+  ["G3 claims a non-M3.4 file", (T) => { T["outside.txt"] = "unhashed\n"; run_(T, "g3").evidence_files.push("outside.txt"); }, "outside the payload set"],
+  ["G3 outer sidecar is null", (T) => { T[`${PREFIX}-g3-run.json`] = null; }, "sidecar is not an object"],
+  ["G3 outer sidecar is dirty", (T) => { run_(T, "g3").tree_clean = false; run_(T, "g3").dirty = ["x"]; }, "tree_clean is false"],
   // Seat sidecars.
   ["thor head abbreviated", (T) => { run_(T, "thor").head = HEADS.thor.slice(0, 7); }, "sidecar head is not a full sha"],
   ["thor proxd_current is another build", (T) => { run_(T, "thor").proxd_current = "deadbee"; }, "is not a prefix"],
@@ -476,7 +481,7 @@ export const RECORD_MUTATIONS = [
   ["the hypothesis edited", (r) => { r.hypothesis = "M3.3"; }, "hypothesis is"],
 ];
 
-export const EXPECTED_MUTATIONS = 203;
+export const EXPECTED_MUTATIONS = 208;
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m34-"));
