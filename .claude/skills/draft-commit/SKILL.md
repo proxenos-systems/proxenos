@@ -1,5 +1,7 @@
 ---
+name: draft-commit
 description: Draft a commit message for the staged diff on a local/fleet model (for review).
+disable-model-invocation: true
 ---
 Draft a commit message for the currently staged changes using the offload models, then
 show it to me for review. Do NOT commit.

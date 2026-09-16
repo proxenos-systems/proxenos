@@ -11,6 +11,20 @@
           }
         ]
       }
+    ],
+    "InstructionsLoaded": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "[ -n \"$PROXENOS_LOG_INSTRUCTIONS\" ] || exit 0; cat >> \"$CLAUDE_PROJECT_DIR/.claude/instructions-loaded.log\""
+          }
+        ]
+      }
     ]
+  },
+  "enabledPlugins": {
+    "github@claude-plugins-official": false
   }
 }

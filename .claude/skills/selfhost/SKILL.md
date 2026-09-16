@@ -1,6 +1,8 @@
 ---
 name: selfhost
 description: Manage the persistent self-hosted Proxenos dogfood daemon that powers the offload tooling (/draft-commit, /draft-critic, /local-summarize). Use when asked to update/restart/check/rollback/promote the local Proxenos daemon to the latest dev code, or when the offload tools report the endpoint at 127.0.0.1:8645 is unreachable.
+argument-hint: [update | rollback | promote | status | start | stop | logs | install | uninstall]
+disable-model-invocation: true
 ---
 
 # selfhost — self-hosted Proxenos dogfood daemon lifecycle
