@@ -1,72 +1,31 @@
 # Project Proxenos — agent guide
 
 This file is loaded automatically into every agent session in this repo, so
-**keep it lean** (target ≤ ~40k bytes; `scripts/gate.sh` prints a warning
-when the file exceeds that): it carries the operational rules and a
-one-line-per-item index into the real specs, not the specs themselves.
-Structure rules that keep it that way: a checklist bullet is a 1–2-line
-headline (clauses beyond that go into `docs/architecture/invariants.md`, same
-commit); a closed phase's status entry is ONE line; conventions that only
-matter in one subtree overflow into path-scoped `.claude/rules/` files, never
-into new sections here. The authoritative material lives in `README.md`,
-`docs/foundation/phase-*-*.md` + `phase-*-summary.md` (substrate),
-`docs/architecture/principles.md` and `docs/architecture/amendments/`
-(design-level), `docs/architecture/invariants.md` (the complete normative
-"do-not-break" rules — this file keeps only a checklist pointing there),
-`docs/decisions/` (ADRs), and `docs/prds/` (product PRDs). Read those before
-making non-trivial changes.
+every line costs every session. Growth rule: a subtree headline goes into its
+`.claude/rules/` file; a cross-cutting rule goes into the checklist below, ≤ 4
+wrapped lines per bullet (`tracker.mjs lint` enforces the checklist shape);
+`tools/context-footprint/measure.py --claude-md` prints size + monthly cost.
+Read the specs this file points at before making non-trivial changes.
+
+<!--
+Maintainer notes (stripped from agent context; visible on Read):
+- Structure: a checklist bullet is a 1–2-line headline (clauses beyond that go
+  into docs/architecture/invariants.md, same commit); a closed phase gets no
+  status line (the phase↔version table in docs/versioning.md is the record);
+  subtree-only conventions overflow into path-scoped .claude/rules/ files,
+  never into new sections here; a new checklist H3 is a deliberate edit of
+  CLAUDE_MD_CHECKLIST_H3 in tools/tracker/tracker.mjs.
+- The authoritative material: README.md; docs/foundation/phase-*-*.md +
+  phase-*-summary.md (substrate); docs/architecture/principles.md +
+  amendments/ (design-level); docs/architecture/invariants.md (the complete
+  normative rules — the checklist below only points there); docs/decisions/
+  (ADRs); docs/prds/ (product PRDs).
+- The workspace-version and audit-kind citations below are CI-checked
+  (docs_cite_current_* in proxenos-audit); the kind count is deliberately
+  cited twice (Status + Audit & identity).
+-->
 
 ## Status (snapshot — `git log --oneline` is authoritative)
-
-> Maintenance: a closed phase gets ONE line (name, version, deep-dive); only
-> the open track gets 2–4 lines. Close-out detail belongs in the phase summary
-> / PRD as-built / subsystem deep-dive / commit bodies — link, don't restate.
-> When a phase closes, replace its in-progress entry with a one-liner.
-
-**Closed: foundation phases 1–4** — identity/sessions/hash-chained audit/IPC ·
-capabilities · credentials · sandboxing (rootless youki + macOS AVF). Deferred:
-4.6 WASM (`future/0017`), the degraded-host warn/ack + root-mode pass. Detail:
-`docs/foundation/phase-N-summary.md`.
-
-**Closed v1.0 phases** (close texts: the PRD as-builts in `docs/prds/v1.0/`;
-deep-dives named per entry live in `docs/architecture/`):
-
-- **1 — pool registry** (`0.1.0`) — `pool-registry.md`.
-- **2 — oMLX adapter** (`0.2.0`) — `backends.md`.
-- **3 — network policy** (`0.3.0`) — `network-policy.md`.
-- **4 — harness recipes** (`0.4.0`) — `harness-recipes.md`.
-- **5 — hosted adapters** (`0.5.0`) — `backends.md`.
-- **6 — routing engine** (`0.6.0`) — `routing.md`.
-- **7 — unified inference endpoint** (`0.7.0`) — `endpoint.md`.
-- **8 — control-plane app + distribution** (`0.8.0`) — `app.md`.
-- **9 — LM Studio backend** (`0.9.0`) — `backends.md`.
-- **10 — Linux app + AppImage** (`0.10.1`–`0.10.4`) — `linux-packaging.md`.
-- **11 — Pi + OpenCode harnesses** (`0.11.0`) — `harness-recipes.md`.
-- **12 — windows-native** (`0.12.0`; ADR 0013) — `invariants.md` "Windows
-  native sandbox".
-
-**Closed byzantion phases** (close texts in the PRD milestone sections in
-`docs/prds/byzantion/`; capstone evidence in `results/`):
-
-- **1 — mesh transport** (`0.13.0`) — the iroh substrate + the iOS SE root.
-- **2 — fleet coordination** (`0.14.0`) — `proxenos-agora`; fsn1 graduated.
-- **3 — cross-machine identity** (`0.15.0`) — the envelope-gated mesh ingress.
-- **4 — fleet-aware routing** (`0.16.0`; ADRs 0017/0018) — mesh inference.
-- **5 — discovery & the embedded coordinator** (`0.17.0`; ADRs 0019/0020).
-- **6 — fleet UI & relay selection** (`0.18.0`; ADR 0021).
-- **7 — the Windows seat** (`0.19.0`) — Mjolnir a permanent seat.
-- **8 — the Firecracker micro-VM tier** (`0.20.0`; ADR 0023).
-- **9 — writable workspace** (`0.21.0`; ADRs 0026/0027).
-- **10 — billing & subscription** (`0.22.0`; ADR 0028) — `ee/` goes live.
-
-**Closed gortyn phases** (close texts: the PRD headers in
-`docs/prds/gortyn/`):
-
-- **1 — grant model** (`0.24.0`; ADRs 0029/0030) — `results/M1.1-d.jsonl`.
-- **2 — ssh-stream-bridge** (`0.25.0`) — verdict FINDINGS
-  (`results/M2.4.jsonl` + `M2.4-real-fleet.md`).
-- **3 — ssh-agent-brokering** (`0.26.0`) — verdict PASS
-  (`results/M3.4.jsonl` + `M3.4-real-fleet.md`).
 
 **Open: gortyn phase 4** (Γ — mesh agent forwarding; `docs/prds/gortyn/`),
 PLANNED. Fleet at epoch 22 / grant seq 4 / 9 members, proxd seats
@@ -75,139 +34,72 @@ enforcement `on` at mac-dev — STANDING — off elsewhere, so the re-mint befor
 the certs lapse 2026-10-14 (signing grant 2026-10-24) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
 
-**v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
-extensions — additive, still pre-1.0). The remaining work to a tagged release
-is the soft-public-availability gate — checklists in
-[`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
-and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
-
 Registered audit kinds total **60**; workspace version **0.26.0** (the
-gortyn/phase-3 close). The full version history — every phase close and
-patch batch back to `0.0.1` — is the phase↔version table in
-[`docs/versioning.md`](docs/versioning.md).
+gortyn/phase-3 close). Closed phases: `docs/versioning.md` (phase↔version
+table) + the PRD as-builts (`docs/prds/*/`,
+`docs/foundation/phase-N-summary.md`).
 
 ## Release-engineering follow-ups (pre-1.0)
 
-Deliberate pre-1.0 compromises (memory-backend gating, launch-at-login,
-`cargo-semver-checks`, rootless operationalization, the AGPL go-public
-licensing/legal items — ADR 0009) must be revisited before a tagged release;
-detail + concrete steps in
+Pre-1.0 compromises and the soft-public-availability gate:
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
-[`docs/prds/repo-correctness-hardening.md`](docs/prds/repo-correctness-hardening.md)
-is **CLOSED at `0.24.1`** (R23's durable half + N6 open by decision — the
-PRD's deferred section).
 
 ## Naming conventions
-
-The project is **Proxenos** (Greek πρόξενος — a citizen of one polis who
-brokers for visitors from another). Story, rename history
-(`project-solenoid`→`proxenos`; old commits/audit entries keep `solenoid-*`,
-not rewritten), and the full rules: [`docs/naming.md`](docs/naming.md). Apply:
 
 - **`Proxenos`** prose/headers · **`proxenos`** code/paths/crates ·
   **`PROXENOS_`** env-var prefix · **`proxd`** the daemon binary (`proxd-*`
   bootstrap helpers) · **`proxenos-*`** every other workspace crate, binary,
-  and in-guest component · **`πρόξενος`** doc flavor only, never spec text.
-- NOT `Proxenus` / `Proxeny` / `Proxenia` / `Proxen`. The spelling is fixed.
-- **Generation codenames** are Greek **poleis in Greek-alphabet order**:
-  `argos` (Α — v1.0; the `v1.0/` label stands) · `byzantion` (Β — mesh) ·
-  `gortyn` (Γ — grant plane, active). Lowercase in qualifiers/paths,
-  Title-case in prose; `vX.Y` is reserved for SemVer.
+  and in-guest component. NOT `Proxenus` / `Proxeny` / `Proxenia` / `Proxen`.
+- **Generation codenames** are Greek **poleis in Greek-alphabet order**
+  (`argos` Α · `byzantion` Β · `gortyn` Γ); full story: `docs/naming.md`.
 
 ## Phase & milestone references
 
-Multiple phase tracks share the low phase numbers, so **never write a bare
-"Phase N"** — always qualify the track:
-
-| Qualifier | Track | Phases |
-|---|---|---|
-| `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
-| `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β (`docs/prds/byzantion/`) | 1 mesh-transport · 2 coordination · 3 identity · 4 routing · 5 discovery · 6 UI · 7 windows-seat · 8 firecracker · 9 writable-workspace · 10 billing (all closed) |
-| `gortyn/phase-N` | grant plane + fleet SSH — generation Γ, open-ended (`docs/prds/gortyn/`) | 1 grant-model · 2 ssh-stream-bridge · 3 ssh-agent-brokering · 4 mesh-agent-forwarding (1–3 closed; 4 planned; later append) |
-
-- **Milestones are dotted `phase.milestone`**, qualified outside their own
-  phase doc: `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used
-  `M.x`/`N.x` labels; history not rewritten.)
-- **`v1.0` names the product generation / release target, not the current
-  SemVer version** — we are pre-`1.0` (`0.x`); see Versioning conventions.
+**Never write a bare "Phase N"** — qualify the track: `foundation/phase-4`,
+`v1.0/phase-8`, `byzantion/phase-9`, `gortyn/phase-4`. Milestones are dotted
+`phase.milestone`, qualified outside their own phase doc (`v1.0/3.4`).
+Track tables: `docs/prds/*/README.md`. `v1.0` names the product generation,
+not the SemVer version (we are pre-`1.0`).
 
 ## Versioning conventions
 
-Full text + the phase↔version history table:
-[`docs/versioning.md`](docs/versioning.md). The rules an agent must apply:
+Full text + the phase↔version table: [`docs/versioning.md`](docs/versioning.md).
 
 - **We follow [SemVer](https://semver.org/): the version reflects API
-  stability, not the roadmap generation.** Pre-1.0 (`0.x`) until the first
-  public release; every crate inherits via `version.workspace = true`. `1.0.0`
-  is the **first stable public release** — NOT feature-completeness (reached at
-  `0.8.0`); the cut is deferred to the first external API-stability promise
-  (`docs/prds/v1.0/pre-1.0-release-readiness.md`).
-- **A phase close bumps the minor, once** — in the closing commit (merge to
-  main), whichever track. **Patches (`0.N.x`) are fixes / docs / housekeeping
-  between closes**, never per milestone.
-- **A version rev's close includes its artifacts**: the closing merge's three
-  bundle producers must be green before the close is claimed; released bytes
-  are unique per version — re-releasing different bytes bumps the patch (dev
-  bundles stay sha-identified; full text in `docs/versioning.md`).
-- **The minor is a monotonic progress marker, NOT a phase index** — the "0.N.0
-  = v1.0/phase-N" reading ended at `0.12.0`; the map is the table in
-  `docs/versioning.md`, never arithmetic on the digits.
-- **Roadmap generations map to SemVer majors** (argos → `1.0.0`; byzantion →
-  `2.0.0`): the codename names the generation, SemVer is what ships.
-- A version bump updates CLAUDE.md's status-snapshot citation in the same
-  commit (CI-enforced: `docs_cite_current_workspace_version` in
-  `proxenos-audit`).
-- `capability_templates.introduced_in_version` is forensic-only — nothing
-  branches on it at runtime.
-- Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2
-  boundary; the append-only invariant resets there (see invariants.md).
+  stability, not the roadmap generation** (`1.0.0` = first stable public
+  release).
+- **A phase close bumps the minor, once** (in the closing merge); patches are
+  fixes / docs / housekeeping between closes. **A version rev's close includes
+  its artifacts**; a bump updates the Status citation in the same commit.
+- **The minor is a monotonic progress marker, NOT a phase index**; **roadmap
+  generations map to SemVer majors** (argos → `1.0.0`; byzantion → `2.0.0`).
+- A phase close's docs commit runs `tools/context-footprint/measure.py
+  --claude-md` and moves that phase's subtree headlines into its
+  `.claude/rules/` file.
 
 ## Prerequisites
 
-- Rust toolchain pinned in `rust-toolchain.toml`; workspace MSRV **1.91**.
-- Two system packages beyond the toolchain: `protoc` (prost codegen) and system
-  `libz3` (`proxenos-prover` links the system solver; the `z3` crate's
-  `bundled` feature is deliberately off). Per-distro install matrix:
-  **README.md → "Building from source"**.
+Rust pinned in `rust-toolchain.toml` (MSRV **1.91**); plus `protoc` and system
+`libz3` (install matrix: README.md → "Building from source").
 
 ## Acceptance gate
 
-Every commit must leave the gate green. The canonical runner is
-`scripts/gate.sh` (or `/gate`) — one PASS/FAIL line per gate, full output only
-on failure:
+Every commit must leave the gate green:
 
 ```
 scripts/gate.sh          # full gate: fmt, clippy, nextest, doctests, doc
 scripts/gate.sh fast     # inner-loop: fmt, clippy, nextest only (skips doctests + doc)
 ```
 
-By hand, the full gate is these five — note the **test runner is cargo-nextest,
-not `cargo test`**, and **doctests run separately** (nextest does not execute
-them, and the workspace's executable `compile_fail` doctests are normative
-structural guards):
-
-```
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo nextest run --workspace        # honors .config/nextest.toml (serial-sandboxes group)
-cargo test --doc --workspace         # doctests — NOT covered by nextest
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
-```
-
-`gate.sh` falls back to `cargo test --workspace` when cargo-nextest is not
-installed. See the `testing` skill for the full story (serialization, the macOS
-VM-concurrency knob, and the live-test env gates).
-
-A green local gate is not a green Linux or Windows gate: on a **non-Linux host
-the privileged sandbox tests cfg-out and false-pass** (the REAL gate runs on a
-native-Linux devbox — [`tools/fleet/README.md`](tools/fleet/README.md)), and a
+The **test runner is cargo-nextest, not `cargo test`**, and **doctests run
+separately** (the `compile_fail` doctests are normative guards). A green local
+gate is not a green Linux or Windows gate: on a **non-Linux host the privileged
+sandbox tests cfg-out and false-pass** (the REAL gate runs on a native-Linux
+devbox — [`tools/fleet/README.md`](tools/fleet/README.md)), and a
 `cfg(unix)`-gated item named from a shared file compiles on macOS AND Linux
 but fails on Windows — `scripts/gate.sh win` is the local check (the pre-push
 hook runs it); a multi-session branch opens its PR DRAFT at its FIRST push.
-
-CI in `.github/workflows/ci.yml` enforces this on `ubuntu-latest` and
-`macos-14`.
+Details: the `testing` skill.
 
 ## Normative invariants (checklist)
 
@@ -329,20 +221,21 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
   `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
-  `ExitGate`; the winner owns the ROW, not uniformly the stop. Firecracker's
-  potentially unbounded reap is deliberately outside; other backend-specific
-  awaited cleanup remains inside, including Windows helper shutdown
-  (`docs/future/0090`).
+  `ExitGate`; the winner owns the ROW, not uniformly the stop.
+- `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
+  outside; other backend-specific awaited cleanup remains inside, including
+  Windows helper shutdown (`docs/future/0090`).
 - Each Unix IPC listener and the three per-sandbox listeners hold one spare
   descriptor across `accept(2)` — best effort, never a guarantee (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;
   `capability_denied` is single-sited; the presence cap is re-checked per
-  REQUEST before any upstream contact, posture-blind; attribution is the
-  listener's on EVERY tier, never a byte or a peer credential (the VM guest
-  relay adds no authority, absent ⇒ fail-closed; the client files ride tag
-  17; HCS refuses typed); no idle deadline by decision.
+  REQUEST before any upstream contact, posture-blind.
+- SSH-agent brokering: attribution is the listener's on EVERY tier, never a byte
+  or a peer credential (the VM guest relay adds no authority, absent ⇒
+  fail-closed; the client files ride tag 17; HCS refuses typed); no idle
+  deadline by decision.
 - Egress is the ONLY off-box path, **CONNECT-passthrough only** for every
   declared protocol (the label is a declaration; host+port enforced — ADR
   0037); the proxy terminates nothing; MITM refused at create (`future/0013`).
@@ -412,106 +305,56 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 ## Workflow conventions
 
 - For any new milestone or non-trivial change, **propose a plan first** and
-  wait for explicit greenlight before writing code. Call out: scope, normative
-  specs touched, dep additions, decisions worth vetoing, and the acceptance
-  criteria you'll verify against. The skeleton and its **hard-requirement**
-  blocks — data inventory · custody table · approval surface (any signed format
-  or human authorization) · disclosure · session plan (multi-session work) — are
-  [`docs/plan-template.md`](docs/plan-template.md); read it before drafting.
+  wait for explicit greenlight; the skeleton and its **hard-requirement**
+  blocks (data inventory · custody · approval surface · disclosure · session
+  plan) are [`docs/plan-template.md`](docs/plan-template.md) — read it first.
 - After implementation, run the acceptance gate locally before claiming ready.
-- A batch big enough to parallelise across agents follows
-  [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md): fan out
-  to author (a PR each, merging nothing), then integrate into ONE branch — a
-  fan-out is not a stack, and `main` still moves once.
-- **A numbered normative item (H1..Hn, a PRD decision, an ADR clause) does not
-  close without a per-item close-text line:** what shipped, how it differs from
-  the spec, and which test pins it — *and that the test was proved to
-  discriminate* (splice it onto the pre-fix code and watch it fail). A named
-  test alone is not proof; green-but-wrong-shape tests are the expensive class.
-  Where the proof is mutant-shaped, run it as
-  `panoptest check integrity-file --param file=<glob>` instead of hand-splicing
-  (registry: `panoptest.toml`; caveats: the `testing` skill) — semantic
-  mutations no generator emits stay hand-spliced, observed through the
-  `discriminate` suite.
-- **Show the commit message for review before running `git commit`.** Commit
-  bodies are deliberately verbose: what changed, what tests cover it, what deps
-  were added, any noted deviations.
-- **Draft commit messages on a local model by default** (dogfooding):
-  the `local-draft` skill (the user's `/draft-commit`) drafts from the staged
-  diff; review per the rule above. Locally-drafted messages add a
-  `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code. Tooling:
-  `tools/offload/README.md`.
+- A parallel batch follows [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md):
+  fan out to author, integrate into ONE branch; `main` still moves once.
+- **A numbered normative item does not close without a per-item close-text
+  line** (what shipped, the deviation, the pinning test *proved to
+  discriminate* — mutant-shaped proofs via `panoptest check integrity-file`).
+- **Show the commit message for review before running `git commit`**; bodies
+  are verbose (what changed, tests, deps, deviations).
+- **Draft commit messages on a local model by default**: the `local-draft`
+  skill (the user's `/draft-commit`); a kept local draft adds a
+  `Draft-Provenance:` trailer (`tools/offload/README.md`).
 - Run `/code-review` and other review workflows from an **Opus 5** session
   unless the review is what the budget is for — workflow agents inherit the
   session model (129 security-review agents ran on Fable in 30 days).
 - One commit per logical unit of work.
+- When compacting, preserve: the active kickoff path, the commit table state,
+  modified files, and the gate commands.
 
 ## Code conventions
 
-- **No premature abstraction.** No traits before a second implementer; no
-  generic parameters before a second call site; no helper functions before a
-  second user. Three similar lines beats a one-off macro.
+- **No premature abstraction** — no trait, generic, or helper before its second
+  user; three similar lines beat a one-off macro.
 - Comments explain *why*, not *what*. Names carry the *what*.
-- Flag new deps before adding. Already-registered `[workspace.dependencies]`
-  entries are fine to wire in via `workspace = true`.
-- `unsafe` is disallowed outside the four crates the README enumerates
-  (`proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`,
-  `proxenos-hcs`); each block carries a `// SAFETY:` comment.
+- Flag new deps before adding (registered `[workspace.dependencies]` are fine).
+- `unsafe` only in `proxenos-ipc`, `proxenos-sandbox`,
+  `proxenos-agent-entrypoint`, `proxenos-hcs`; each block has a `// SAFETY:`.
 - Every authored source file carries the SPDX + copyright header (CI `license`
   job).
-- `time` crate (not `chrono`); RFC 3339 with the `Z` suffix via
-  `OffsetDateTime::now_utc().format(&Rfc3339)` — the audit hash and the
-  `audit_entries.timestamp` column commit to the same byte string.
-- Test fixtures in `src/` are named `Rig`, never `Harness` — `Harness` is a
-  shipped domain type in this codebase.
-- App-frontend conventions (Svelte 5 runes, Bun, generated bindings, Tauri
-  hardening) are a path-scoped rule — `.claude/rules/app-frontend.md`, loaded
-  automatically when working under `app/` or `crates/proxenos-app/`.
+- `time` crate (not `chrono`); RFC 3339 `Z` via
+  `OffsetDateTime::now_utc().format(&Rfc3339)` (the audit hash commits to it).
+- Test fixtures in `src/` are named `Rig`, never `Harness` (a domain type).
+- App-frontend conventions: `.claude/rules/app-frontend.md` (under `app/`).
 
 ## Tooling notes
 
-- **sqlx is configured without the compile-time query macros** (they'd require
-  `DATABASE_URL` at build time). Use the runtime API; the `sqlx::migrate!`
-  macro IS used and works without a live database.
-- `Store::open` (in `proxenos-store`) is the only path that takes a Sqlite lock
-  and runs migrations; tests use it via a `tempfile::TempDir`.
-- `SqliteAuditLog::open` does the genesis-hash startup check; never bypass it
-  by constructing the struct directly.
-- **Property tests** (proptest) live in `crates/<name>/tests/*_proptest.rs`;
-  case count set in code (`ProptestConfig::cases`, currently 1024;
-  `PROPTEST_CASES` overrides). Commit `proptest-regressions/` seeds.
-  Deterministic table-driven twins live in sibling `*_table.rs`; both kinds
-  should exist for any non-trivial invariant.
-- **Run the full affected crate (or `cargo test --workspace`) before claiming
-  the gate is green — never just `--lib`** (integration tests in `tests/*.rs`
-  are skipped by `--lib` and have bitten CI before).
+- **sqlx without the compile-time query macros** (runtime API;
+  `sqlx::migrate!` is fine). `Store::open` is the only migrations/lock path
+  (tests: `tempfile::TempDir`); never bypass `SqliteAuditLog::open` (the
+  genesis-hash check).
+- **Property tests** live in `crates/<name>/tests/*_proptest.rs` (commit
+  `proptest-regressions/`) with table-driven twins in `*_table.rs`.
+- **Run the full affected crate (or the workspace) before claiming the gate is
+  green — never just `--lib`** (it skips `tests/*.rs`).
 
 ## Where to look
 
-- `README.md` — project overview, crate layout, dependency choices, MSRV, the
-  build-prerequisite install matrix.
-- `docs/foundation/` — substrate phase PRDs + per-phase summaries
-  (`phase-N-summary.md`, the durable "what shipped + invariants").
-- `docs/architecture/principles.md` + `amendments/01–07-*.md` — the canonical
-  design principles and their refinements.
-- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry,backends,harness-recipes,routing,endpoint,app,linux-packaging}.md`
-  — per-subsystem deep-dives. `docs/architecture/invariants.md` — the
-  consolidated normative rules (full text behind this file's checklist).
-- `docs/architecture/mesh-cert-crypto-review.md` — the mesh trust crypto mapped
-  to established prior art; `landscape.md` — external systems + the
-  architectural-validation ledger; `licensing-and-contribution.md` — the
-  open-core/AGPL boundary + CLA rules.
-- `docs/decisions/` — ADRs (indexed in `docs/decisions/README.md`).
-- `docs/prds/v1.0/README.md` + `docs/prds/byzantion/README.md` — the phase
-  plans; phase PRDs beside them.
-- `docs/build/base-image.md` — sandbox base-image build, Debian-trixie pin,
-  byte reproducibility.
-- `docs/future/` — minor issues not blocking any release (consult before
-  assuming an issue is unknown; header schema in `tools/tracker/README.md`).
-  `docs/release-engineering-followups.md` — pre-1.0 release blockers.
-- `tools/tracker/README.md` — the docs-as-source-of-truth tracker grammar +
-  the GitHub-issue mirror (ADR 0025).
-- `docs/naming.md` — naming story + the poleis generation-codename convention.
-- `docs/versioning.md` — the SemVer convention + the phase↔version table.
-- Per-crate `crates/*/README.md`; `git log --oneline` + `git show <sha>` —
-  milestone progress and rationale (verbose by design).
+`README.md` (overview, crate layout, deps) · `docs/architecture/invariants.md`
+and the per-subsystem deep-dives beside it · `docs/decisions/` (ADRs) ·
+`docs/future/` (known minor issues; header schema in
+`tools/tracker/README.md`) · `git log` + `git show <sha>` (verbose by design).
