@@ -2368,8 +2368,12 @@ mod tests {
                     && let Some(helper_request::Body::Shutdown(sd)) = req.body
                     && let Ok(vm_id) = Guid::from_str(&sd.vm_id)
                 {
-                    recorded.lock().await.push(vm_id);
-                    let _ = recorded_tx.send(());
+                    // MUTANT (scratch branch, never merged): the helper receives
+                    // the shutdown but NEVER records it. Every product-side count
+                    // (probed, orphaned, active rows, degraded survivors) stays
+                    // correct, so the test can only fail via the oneshot wait the
+                    // hardening added. If it passes, that wait is vacuous.
+                    let _ = (&recorded, vm_id, &recorded_tx);
                     std::future::pending::<()>().await;
                 }
             })
