@@ -61,6 +61,15 @@ class Scoring(unittest.TestCase):
         self.assertEqual((result['named'], result['judged']), (2, 2))
         self.assertEqual(self.score('`WrongSymbol` at fixture.rs:1')['named'], 0)
 
+    def test_handback_skips_a_partial_trailing_line(self):
+        # A running subagent's transcript can end mid-line; the scorer reads
+        # in-progress replays, so a torn line is skipped, not fatal.
+        path = Path(self.tmp.name) / 'running.jsonl'
+        path.write_text('{"type": "user", "timestamp": "2026-09-16T00:00:00Z"}\n'
+                        '{"type": "user", "timestamp": "2026-09-16T00:00:05Z"}\n'
+                        '\n{"type": "assist')
+        self.assertEqual(s.handback(str(path)), ('', 5))
+
 
 if __name__ == '__main__':
     unittest.main()

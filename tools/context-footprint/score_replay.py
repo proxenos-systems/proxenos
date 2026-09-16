@@ -132,7 +132,10 @@ def handback(path):
     stamps = []
     with open(path, errors="ignore") as fh:
         for line in fh:
-            d = json.loads(line)
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
             if d.get("timestamp"):
                 stamps.append(datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")))
             if d.get("type") != "assistant":
