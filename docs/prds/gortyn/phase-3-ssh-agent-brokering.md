@@ -1332,8 +1332,9 @@ place, no number moved):*
   `b3f0c568`: at `off` brokered p95 965 µs / direct p95 315 µs, **delta
   650 µs** (inside M3.2's 387–674 µs comparability anchor); at `on` brokered
   p95 1028 µs / direct p95 316 µs, **delta 712 µs**; so the enforcement
-  verdict's own cost is **62 µs** — 7× under the bracket with the whole
-  brokered path an order of magnitude under it. RATIFIED **qualified to the
+  verdict-cost estimate is **62 µs**. The **712 µs added-path delta** is
+  about 7× below the 5000 µs bracket; the whole brokered path's 1028 µs p95
+  is about 4.9× below it. RATIFIED **qualified to the
   instrument**: the container tier, the rig's recording relay in front of a
   real `ssh-agent`, N = 30, one host. The real seats' own `duration_us` stay
   OBSERVATIONS and are not comparable — mac-dev's upstream is Bitwarden,
