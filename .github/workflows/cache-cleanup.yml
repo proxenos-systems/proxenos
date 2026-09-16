@@ -1,0 +1,75 @@
+name: cache-cleanup
+
+# Delete a pull request's Actions caches when it closes.
+#
+# GitHub's Actions cache is 10 GB per REPOSITORY with least-recently-used
+# eviction, and a cache is scoped to the ref that wrote it: a PR's entries can
+# only ever be restored by that same PR. Once it closes they are dead weight
+# that can still evict live entries — main's bundle-producer caches, or another
+# PR's. Nothing deletes them automatically: on 2026-09-16 this repo sat at
+# 9.96 GB, of which 5.71 GB across 22 entries belonged to PRs 314/316/317/318,
+# all long merged.
+#
+# The alternative considered and rejected was `save-if: github.ref ==
+# 'refs/heads/main'` on every rust-cache step (PR #322, reverted in this same
+# change). It rests on the assumption that main holds the caches PRs restore
+# from — which is FALSE here: ci.yml's gate jobs are `needs: preflight`, and
+# preflight skips the post-merge run whenever the merge tree equals the tested
+# PR-head tree, i.e. almost always. Those jobs therefore never run on main and
+# have never written a main-scoped cache; only the artifact producers, which
+# bypass preflight, have. Refusing to save on PRs did not move caching to main,
+# it turned gate caching off outright and made every PR push cold.
+#
+# Deleting on close is the fix that matches the actual lifetime: the budget
+# becomes (open PRs x their caches) + main's producers, instead of growing with
+# every PR the repository has ever had.
+#
+# Failure here is never a merge blocker — the PR is already closed and the
+# caches expire on their own eventually. It reports loudly and exits 0.
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write # deleting a cache is an Actions write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Delete the closed PR's caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: |
+          set -uo pipefail
+
+          caches=$(gh api --paginate \
+            "repos/$REPO/actions/caches?ref=$REF&per_page=100" \
+            --jq '.actions_caches[] | "\(.id)\t\(.size_in_bytes)\t\(.key)"') || {
+            echo "::warning::could not list caches for $REF; nothing deleted"
+            exit 0
+          }
+
+          if [ -z "$caches" ]; then
+            echo "no caches scoped to $REF"
+            exit 0
+          fi
+
+          freed=0
+          count=0
+          while IFS=$'\t' read -r id size key; do
+            [ -n "$id" ] || continue
+            if gh api -X DELETE "repos/$REPO/actions/caches/$id" >/dev/null 2>&1; then
+              freed=$((freed + size))
+              count=$((count + 1))
+              echo "deleted $key ($((size / 1024 / 1024)) MB)"
+            else
+              echo "::warning::failed to delete cache $id ($key)"
+            fi
+          done <<< "$caches"
+
+          echo "reclaimed $count cache(s), $((freed / 1024 / 1024)) MB from $REF"
