@@ -11,17 +11,45 @@ python3 tools/context-footprint/measure.py [--days 30] [--project DIR] [--json]
 python3 tools/context-footprint/measure.py --claude-md   # size + monthly startup cost
 ```
 
-**Data:** reads local transcripts (`~/.claude/projects/<checkout>/`); writes nothing;
-nothing leaves the machine; prints aggregates only, never content.
+**Data:** reads local transcripts; writes nothing; nothing leaves the machine;
+prints aggregate usage and diagnostics, never prompts or message content. The default
+project directory derives from the primary Git checkout even in a worktree or
+subdirectory. Use `--project` to select a separate worktree's transcript store.
+`--claude-md` sizes the current worktree's file.
 
-**Weighting.** The subscription meter's formula is undocumented, so `API-$`
-applies list prices (1-h cache write ×2, cache read ×0.1 of input) as an
-*indicative* weight; the plan also used a flat one (tokens × input-price ratio).
+**Window:** `--days` counts response timestamps, not file modification times.
+`--until 2026-09-16T19:49:25Z` pins an exclusive cutoff; the lower boundary is
+inclusive. Original first-turn context is retained for sessions crossing the
+boundary. Missing timestamps are excluded and reported, not guessed.
 
-**Counting.** One API response is logged as several transcript lines sharing
-`message.id`. The tool counts each message once. `--per-line` reproduces
-the naive sum, which inflates input, output and turns by about 2.5×; the
-2026-09 plan's first baseline was a per-line figure.
+**Weighting:** indicative standard API-list prices, not subscription billing.
+Five-minute writes cost 1.25× input; one-hour writes cost 2×. Cache reads cost
+0.1× input except Fable 5.1 (0.025×); Fable 5 still uses 0.1×.
+[Price source, checked 2026-09-16](https://platform.claude.com/docs/en/about-claude/pricing).
+Unknown prices contribute zero to explicitly **incomplete** totals. Missing or
+inconsistent cache-duration metadata falls back to one-hour writes with a diagnostic.
+JSON includes `incomplete`, `unknown_models`, and diagnostic counts in both modes.
+
+**Counting:** one API response can span several lines sharing `message.id`.
+The latest usage wins across the selected project, with the earliest occurrence
+owning the response and its timestamp (ties use sorted file/line order). Synthetic
+responses are excluded; no-ID records remain independent. Valid usage without a
+subagent sidecar is retained as `unknown`, marking projections incomplete.
+`--per-line` disables deduplication for diagnosis; other corrections still apply,
+so it is not a reproduction of the old instrument. Model rows use each response's
+model; one mixed-model transcript can appear in several rows, but totals count it once.
+
+**Startup model:** one initial write, using its observed duration mix, then reads
+at each response's model price. A first response with no cache write assumes a
+one-hour write. This excludes expiry/compaction rewrites and is not an allocation
+of the actual bill. The marginal monthly rate sums each response's per-token weight,
+independent of its context size, then scales the window to 30 days. CLAUDE.md's
+context list is an explicit loading assumption; it does not establish MEMORY.md coverage.
+
+Checks: `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+
+The original tables below used the superseded instrument. Their dollar figures
+are historical observations, not corrected estimates; see the review snapshot below.
 
 Before-table (30 d to 2026-09-16, per API message, API-$):
 

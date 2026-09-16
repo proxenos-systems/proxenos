@@ -1,122 +1,215 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
-"""Context-footprint instrument: aggregate Claude Code transcript usage.
+"""Aggregate local Claude Code usage; never print prompts or message content.
 
-Reads the local transcript store for this project and prints per-context
-aggregates (counts, token sums, API-list-price equivalents). Prints numbers
-only -- never a prompt, a path, or message text. Writes nothing.
-
-One API response is logged as several transcript lines (one per content
-block) sharing `message.id`; the input-side usage repeats on each line and
-`output_tokens` grows to its final value. Usage is therefore counted once per
-message id, from its last line. `--per-line` reproduces the naive per-line
-sum (the weighting the 2026-09 plan's baseline used) for comparison.
+Count final streaming usage once per API message across the selected project.
+Startup dollars model one initial cache write and subsequent cache reads, not
+actual cache expiry, compaction, or subscription billing. No data is written.
 """
 
 import argparse
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-# $ per million tokens: (input, 1-h cache write, cache read, output).
+# USD/MTok: input, 1-hour write, read, output. Five-minute writes = input * 1.25.
+# https://platform.claude.com/docs/en/about-claude/pricing (2026-09-16)
 PRICES = [
     ("fable-5-1", (10, 20, 0.25, 50)),
-    ("fable-5", (10, 20, 0.25, 50)),
+    ("fable-5", (10, 20, 1, 50)),
     ("opus-5", (5, 10, 0.5, 25)),
+    ("opus-4-8", (5, 10, 0.5, 25)),
     ("sonnet-5", (2, 4, 0.2, 10)),
     ("haiku-4-5", (1, 2, 0.1, 5)),
 ]
 ZERO = (0, 0, 0, 0)
-# Contexts that load CLAUDE.md at startup (Explore and Plan omit it).
 CLAUDE_MD_CONTEXTS = ("main", "workflow-subagent", "general-purpose", "fork")
-# Measured 2026-09-16 on Opus 5: a main session's first turn is 18,479 tokens
-# larger with the 39,991-byte CLAUDE.md than without it.
-TOKENS_PER_BYTE = 18479 / 39991
-
+TOKENS_PER_BYTE = 18479 / 39991  # Opus 5 delta measured 2026-09-16
 unknown_models = set()
 
 
 def price(model):
-    for key, p in PRICES:
-        if model and key in model:
-            return p
-    if model and model != "<synthetic>":
-        unknown_models.add(model)
+    name = (model or "").removeprefix("claude-")
+    for key, value in PRICES:
+        if name == key or re.fullmatch(re.escape(key) + r"-\d{8}", name):
+            return value
+    unknown_models.add(model or "unknown")
     return ZERO
 
 
+def git_path(flag):
+    result = subprocess.run(["git", "rev-parse", "--path-format=absolute", flag],
+                            capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def default_project():
-    return os.path.join(
-        os.path.expanduser("~/.claude/projects"),
-        os.path.abspath(os.getcwd()).replace("/", "-").replace(".", "-"),
-    )
+    common = git_path("--git-common-dir")
+    root = os.path.dirname(common) if common else os.getcwd()
+    return os.path.join(os.path.expanduser("~/.claude/projects"),
+                        os.path.abspath(root).replace("/", "-").replace(".", "-"))
 
 
 def agent_type(path):
-    if "/subagents/" not in path:
+    if "subagents" not in Path(path).parts:
         return "main"
-    meta = path[: -len(".jsonl")] + ".meta.json"
     try:
-        with open(meta) as fh:
-            return json.load(fh).get("agentType") or "unknown"
-    except (OSError, ValueError):
-        return None  # workflow journals etc. -- not an agent transcript
+        with open(str(path)[:-len(".jsonl")] + ".meta.json") as fh:
+            meta = json.load(fh)
+        return meta.get("agentType") or "unknown"
+    except (OSError, ValueError, AttributeError):
+        return "unknown"  # usage, not the presence of a sidecar, identifies a transcript
 
 
-def usage_rows(path, per_line):
-    """Yield (model, usage) once per API message (or per line)."""
-    last = {}
-    order = []
+def timestamp(value):
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return dt.astimezone(timezone.utc) if dt.tzinfo else None
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def records(path):
+    """Internal records contain usage/metadata only, never content."""
     with open(path, errors="ignore") as fh:
-        for n, line in enumerate(fh):
+        for line, raw in enumerate(fh):
             try:
-                d = json.loads(line)
+                data = json.loads(raw)
             except ValueError:
                 continue
-            if d.get("type") != "assistant":
+            if not isinstance(data, dict) or data.get("type") != "assistant":
                 continue
-            msg = d.get("message") or {}
-            u = msg.get("usage")
-            if not u:
+            msg = data.get("message") or {}
+            if not isinstance(msg, dict) or msg.get("model") == "<synthetic>":
                 continue
-            key = n if per_line else (msg.get("id") or n)
-            if key not in last:
-                order.append(key)
-            last[key] = (msg.get("model"), u)
-    for key in order:
-        yield last[key]
+            usage = msg.get("usage")
+            if not isinstance(usage, dict) or not usage:
+                continue
+            ident = msg.get("id")
+            yield dict(key=("id", ident) if isinstance(ident, str) and ident else ("line", str(path), line),
+                       path=str(path), line=line, stamp=timestamp(data.get("timestamp")),
+                       model=msg.get("model"), usage=usage)
 
 
-def measure_file(path, per_line):
-    first = model = None
-    turns = raw = out = 0
-    api = 0.0
-    for m, u in usage_rows(path, per_line):
-        i = u.get("input_tokens") or 0
-        w = u.get("cache_creation_input_tokens") or 0
-        r = u.get("cache_read_input_tokens") or 0
-        o = u.get("output_tokens") or 0
-        if first is None:
-            first, model = i + w + r, m
-        p = price(m)
-        api += (i * p[0] + w * p[1] + r * p[2] + o * p[3]) / 1e6
-        turns += 1
-        raw += i + w + r
-        out += o
-    if first is None:
+def ordered(record):
+    return (record["stamp"] or datetime.min.replace(tzinfo=timezone.utc),
+            record["path"], record["line"])
+
+
+def deduplicate(items):
+    """Latest usage wins; earliest occurrence owns the response and its time."""
+    owners, last = {}, {}
+    for item in items:
+        key = item["key"]
+        if key not in owners or ordered(item) < ordered(owners[key]):
+            owners[key] = item
+        if key not in last or ordered(item) > ordered(last[key]):
+            last[key] = item
+    for key, item in last.items():
+        owner = owners[key]
+        yield dict(item, path=owner["path"], line=owner["line"], stamp=owner["stamp"])
+
+
+def usage_rows(path, per_line=False):
+    items = list(records(path))
+    for item in sorted(items if per_line else deduplicate(items), key=ordered):
+        yield item["model"], item["usage"]
+
+
+def cache_writes(usage, diagnostics):
+    total = usage.get("cache_creation_input_tokens") or 0
+    cache = usage.get("cache_creation") or {}
+    five = cache.get("ephemeral_5m_input_tokens") or 0
+    hour = cache.get("ephemeral_1h_input_tokens") or 0
+    if five < 0 or hour < 0 or five + hour > total:
+        diagnostics["invalid_cache_duration_records"] += 1
+        return 0, total
+    if five + hour < total:
+        diagnostics["unknown_cache_duration_records"] += 1
+        hour += total - five - hour  # explicitly marked one-hour fallback
+    return five, hour
+
+
+def aggregate(items, first, session, model, diagnostics):
+    row = dict(first=first, session=session, model=model, turns=0, raw=0, out=0,
+               api=0.0, startup=0.0, per_1k=0.0)
+    for item in items:
+        usage = item["usage"]
+        i = usage.get("input_tokens") or 0
+        w = usage.get("cache_creation_input_tokens") or 0
+        r = usage.get("cache_read_input_tokens") or 0
+        o = usage.get("output_tokens") or 0
+        five, hour = cache_writes(usage, diagnostics)
+        p = price(item["model"])
+        row["api"] += (i * p[0] + five * p[0] * 1.25 + hour * p[1] + r * p[2] + o * p[3]) / 1e6
+        # This is a marginal prefix model, independent of the prefix's size.
+        # A first response uses its observed write-duration mix (one hour if
+        # it wrote nothing); later responses model a read at their own price.
+        weight = ((five * p[0] * 1.25 + hour * p[1]) / w if w else p[1]) if item.get("initial") else p[2]
+        row["per_1k"] += weight / 1000
+        row["startup"] += first * weight / 1e6
+        row["turns"] += 1
+        row["raw"] += i + w + r
+        row["out"] += o
+    return row
+
+
+def input_size(item):
+    return sum(item["usage"].get(k) or 0 for k in
+               ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+
+
+def measure_file(path, per_line=False):
+    """Scorer compatibility: all-time usage for one file, no window filtering."""
+    items = list(records(path))
+    items = sorted(items if per_line else deduplicate(items), key=ordered)
+    if not items:
         return None
-    p = price(model)
-    startup = first * (p[1] + p[2] * (turns - 1)) / 1e6
-    return dict(first=first, model=model, turns=turns, raw=raw, out=out,
-                api=api, startup=startup)
+    items[0]["initial"] = True
+    return aggregate(items, input_size(items[0]), str(path), items[0]["model"], Counter())
 
 
-def short_model(m):
-    return (m or "?").replace("claude-", "")
+def collect(project, days, per_line=False, until=None, diagnostics=None):
+    diagnostics = diagnostics if diagnostics is not None else Counter()
+    until = until or datetime.now(timezone.utc)
+    since = until - timedelta(days=days)
+    items = []
+    for path in sorted(Path(project).rglob("*.jsonl")):
+        items.extend(records(path))
+    if not per_line:
+        before = len(items)
+        items = list(deduplicate(items))
+        diagnostics["duplicate_usage_lines_removed"] = before - len(items)
+    items.sort(key=ordered)
+    starts, buckets = {}, defaultdict(list)
+    for item in items:
+        session = item["path"]
+        if session not in starts:
+            starts[session] = input_size(item)
+            item["initial"] = True
+        if item["stamp"] is None:
+            diagnostics["missing_timestamp_records"] += 1
+            continue
+        if since <= item["stamp"] < until:
+            buckets[(session, item["model"])].append(item)
+    rows = defaultdict(list)
+    for (session, model), rs in buckets.items():
+        kind = agent_type(session)
+        if kind == "unknown":
+            diagnostics["unknown_agent_records"] += len(rs)
+        rows[kind].append(aggregate(rs, starts[session], session, model, diagnostics))
+    return rows
+
+
+def short_model(model):
+    return (model or "?").removeprefix("claude-")
 
 
 def p90(xs):
@@ -125,116 +218,83 @@ def p90(xs):
 
 
 def summarize(rows):
-    return dict(
-        n=len(rows),
-        start_med=statistics.median(r["first"] for r in rows),
-        start_p90=p90([r["first"] for r in rows]),
-        start_mean=statistics.mean(r["first"] for r in rows),
-        turns=sum(r["turns"] for r in rows),
-        turns_med=statistics.median(r["turns"] for r in rows),
-        raw=sum(r["raw"] for r in rows),
-        api=sum(r["api"] for r in rows),
-        startup=sum(r["startup"] for r in rows),
-        out=sum(r["out"] for r in rows),
-    )
-
-
-def collect(project, days, per_line):
-    found = subprocess.run(
-        ["find", project, "-name", "*.jsonl", "-mtime", f"-{days}"],
-        capture_output=True, text=True, check=True,
-    ).stdout.split("\n")
-    rows = defaultdict(list)
-    for path in filter(None, found):
-        kind = agent_type(path)
-        if kind is None:
-            continue
-        r = measure_file(path, per_line)
-        if r is not None:
-            rows[kind].append(r)
-    return rows
+    sessions = {}
+    turns = Counter()
+    for row in rows:
+        sessions[row["session"]] = row["first"]
+        turns[row["session"]] += row["turns"]
+    starts = list(sessions.values())
+    return dict(n=len(sessions), start_med=statistics.median(starts), start_p90=p90(starts),
+                start_mean=statistics.mean(starts), turns_med=statistics.median(turns.values()),
+                **{key: sum(r[key] for r in rows) for key in ("turns", "raw", "out", "api", "startup")})
 
 
 def per_1k(rows):
-    """Startup-$ per month per 1k startup tokens, per agent type."""
-    out = {}
-    for kind, rs in rows.items():
-        s = summarize(rs)
-        out[kind] = s["startup"] / (s["start_mean"] / 1000) if s["start_mean"] else 0.0
-    return out
+    return {kind: sum(r["per_1k"] for r in rs) for kind, rs in rows.items()}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--project", default=default_project())
     ap.add_argument("--days", type=int, default=30)
-    ap.add_argument("--claude-md", action="store_true",
-                    help="print CLAUDE.md size and monthly startup cost, then exit")
-    ap.add_argument("--per-line", action="store_true",
-                    help="count every transcript line (reproduces the plan's baseline)")
+    ap.add_argument("--until", help="exclusive timestamp cutoff, ISO 8601 with timezone")
+    ap.add_argument("--claude-md", action="store_true")
+    ap.add_argument("--per-line", action="store_true", help="diagnostic: disable usage deduplication")
     ap.add_argument("--json", action="store_true")
-    a = ap.parse_args()
-
-    if not os.path.isdir(a.project):
-        sys.exit(f"no transcript directory for this checkout (--project): {a.project}")
-    rows = collect(a.project, a.days, a.per_line)
-    k = per_1k(rows)
-    scale = 30 / a.days  # per-1k figures are per month
-
-    if a.claude_md:
-        size = os.path.getsize("CLAUDE.md")
+    args = ap.parse_args()
+    if args.days <= 0:
+        ap.error("--days must be positive")
+    until = timestamp(args.until) if args.until else datetime.now(timezone.utc)
+    if until is None:
+        ap.error("--until requires an ISO 8601 timestamp with timezone")
+    if not os.path.isdir(args.project):
+        ap.error("no transcript directory; supply --project")
+    diagnostics = Counter()
+    unknown_models.clear()
+    rows = collect(args.project, args.days, args.per_line, until, diagnostics)
+    if not rows:
+        ap.error("no dated API usage in the selected window")
+    rates = {k: v * 30 / args.days for k, v in per_1k(rows).items()}
+    partial = bool(unknown_models or any(v for k, v in diagnostics.items() if k != "duplicate_usage_lines_removed"))
+    metadata = dict(days=args.days, until=until.isoformat(), per_line=args.per_line,
+                    incomplete=partial, unknown_models=sorted(unknown_models), diagnostics=dict(diagnostics))
+    if args.claude_md:
+        size = os.path.getsize(os.path.join(git_path("--show-toplevel") or os.getcwd(), "CLAUDE.md"))
         tokens = size * TOKENS_PER_BYTE
-        rate = sum(k.get(c, 0) for c in CLAUDE_MD_CONTEXTS) * scale
-        line = dict(bytes=size, tokens=round(tokens), usd_per_1k_month=round(rate, 2),
-                    usd_month=round(tokens / 1000 * rate))
-        if a.json:
-            print(json.dumps(line))
+        rate = sum(rates.get(c, 0) for c in CLAUDE_MD_CONTEXTS)
+        result = dict(**metadata, bytes=size, tokens=round(tokens), usd_per_1k_month=rate,
+                      usd_month=tokens / 1000 * rate)
+        if args.json:
+            print(json.dumps(result, indent=2))
         else:
             print(f"CLAUDE.md: {size:,} B ≈ {tokens / 1000:.1f}k tokens × "
-                  f"${rate:.2f}/1k/month ≈ ${line['usd_month']:,}/month (API-list weighting)")
-        return
-
-    groups = defaultdict(list)
-    for kind, rs in rows.items():
-        for r in rs:
-            groups[(kind, short_model(r["model"]))].append(r)
-    table = sorted(((key, summarize(rs)) for key, rs in groups.items()),
-                   key=lambda kv: -kv[1]["api"])
-    allrows = [r for rs in rows.values() for r in rs]
-    total = summarize(allrows) if allrows else None
-
-    if a.json:
-        print(json.dumps(dict(
-            days=a.days, per_line=a.per_line,
-            groups=[dict(agent=k0, model=k1, **s) for (k0, k1), s in table],
-            total=total, usd_per_1k_startup_month={x: v * scale for x, v in k.items()},
-            unknown_models=sorted(unknown_models)), indent=1))
-        return
-
-    print(f"window: {a.days} d; counting: {'per line' if a.per_line else 'per API message'}")
-    hdr = ("agent", "model", "n", "start med", "start p90", "turns", "turns med",
-           "raw in (M)", "API-$", "startup-$", "output (M)")
-    fmt = "{:<18} {:<16} {:>4} {:>9} {:>9} {:>7} {:>9} {:>10} {:>9} {:>9} {:>10}"
-    print(fmt.format(*hdr))
-    for (kind, model), s in table:
-        print(fmt.format(kind, model, s["n"], f"{s['start_med'] / 1000:.1f}k",
-                         f"{s['start_p90'] / 1000:.1f}k", f"{s['turns']:,}",
-                         f"{s['turns_med']:.0f}", f"{s['raw'] / 1e6:,.0f}",
-                         f"${s['api']:,.0f}", f"${s['startup']:,.0f}",
-                         f"{s['out'] / 1e6:.1f}"))
-    if total:
-        print(fmt.format("TOTAL", "", total["n"], "", "", f"{total['turns']:,}", "",
-                         f"{total['raw'] / 1e6:,.0f}", f"${total['api']:,.0f}",
-                         f"${total['startup']:,.0f}", f"{total['out'] / 1e6:.1f}"))
-    print()
-    print("by agent type: API-$ (share) · startup-$ · $/month per 1k startup tokens")
-    for kind, rs in sorted(rows.items(), key=lambda kv: -summarize(kv[1])["api"]):
-        s = summarize(rs)
-        share = s["api"] / total["api"] * 100 if total["api"] else 0
-        print(f"  {kind:<18} ${s['api']:>8,.0f} ({share:4.1f} %)  ${s['startup']:>6,.0f}"
-              f"  ${k[kind] * scale:6.2f}")
-    if unknown_models:
-        print(f"\n* priced at $0 (unknown model ids): {', '.join(sorted(unknown_models))}")
+                  f"${rate:.2f}/1k/month ≈ ${result['usd_month']:.0f}/month (modeled API-list startup)")
+    else:
+        groups = defaultdict(list)
+        for kind, rs in rows.items():
+            for row in rs:
+                groups[(kind, short_model(row["model"]))].append(row)
+        table = sorted(((key, summarize(rs)) for key, rs in groups.items()), key=lambda kv: -kv[1]["api"])
+        total = summarize([r for rs in rows.values() for r in rs])
+        if args.json:
+            print(json.dumps(dict(**metadata, groups=[dict(agent=a, model=m, **s) for (a, m), s in table],
+                                  by_agent={k: summarize(rs) for k, rs in rows.items()}, total=total,
+                                  usd_per_1k_startup_month=rates), indent=2))
+        else:
+            print(f"window: {args.days} d ending {until.isoformat()}; counting: {'per line' if args.per_line else 'per API message'}")
+            print("agent              model                n  start med  start p90   turns  turn med   raw in (M)     API-$ startup-$ output (M)")
+            for (kind, model), s in table:
+                print(f"{kind:<18} {model:<20} {s['n']:3} {s['start_med']/1000:8.1f}k {s['start_p90']/1000:8.1f}k {s['turns']:7,} {s['turns_med']:9.1f} {s['raw']/1e6:12.3f} {s['api']:9.2f} {s['startup']:9.2f} {s['out']/1e6:10.3f}")
+            print(f"TOTAL: {total['n']} transcripts; {total['turns']:,} turns; {total['raw']/1e6:.3f}M input; "
+                  f"{total['out']/1e6:.3f}M output; ${total['api']:.2f} API; ${total['startup']:.2f} modeled startup")
+            print("Model rows may share a transcript; TOTAL counts it once. Startup samples are original first turns.")
+            for kind, rs in sorted(rows.items()):
+                s = summarize(rs)
+                share = s['api'] / total['api'] * 100 if total['api'] else 0
+                print(f"  {kind}: ${s['api']:.2f} ({share:.1f}%); ${rates[kind]:.3f}/month per 1k startup tokens")
+    if not args.json and partial:
+        print("INCOMPLETE: missing metadata/prices affect totals or projections; "
+              + json.dumps(dict(unknown_models=sorted(unknown_models), diagnostics=dict(diagnostics)), sort_keys=True))
 
 
 if __name__ == "__main__":

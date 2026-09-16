@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections import Counter
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('measure', os.environ.get('MEASURE_SOURCE', str(Path(__file__).with_name('measure.py'))))
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+UNTIL = datetime(2026, 9, 16, tzinfo=timezone.utc)
+
+
+def response(ident, model='claude-opus-5', stamp='2026-09-15T00:00:00Z', **usage):
+    return dict(type='assistant', timestamp=stamp, message=dict(id=ident, model=model, usage=dict(
+        input_tokens=usage.pop('input_tokens', 1000), output_tokens=usage.pop('output_tokens', 1), **usage)))
+
+
+class Measurement(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        m.unknown_models.clear()
+
+    def write(self, name, *rows):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+        return str(path)
+
+    def test_streaming_last_usage(self):
+        p = self.write('a.jsonl', response('a', output_tokens=2), response('a', output_tokens=9))
+        r = m.measure_file(p, False)
+        self.assertEqual((r['turns'], r['raw'], r['out']), (1, 1000, 9))
+
+    def test_no_id_independent(self):
+        p = self.write('a.jsonl', response(None), response(None))
+        self.assertEqual(m.measure_file(p, False)['turns'], 2)
+
+    def test_synthetic_not_first_turn(self):
+        p = self.write('a.jsonl', response('s', model='<synthetic>', input_tokens=0, output_tokens=0), response('a'))
+        r = m.measure_file(p, False)
+        self.assertEqual((r['model'], r['first'], r['turns']), ('claude-opus-5', 1000, 1))
+
+    def test_five_minute_price(self):
+        p = self.write('a.jsonl', response('a', input_tokens=0, output_tokens=0,
+            cache_creation_input_tokens=1_000_000, cache_creation={'ephemeral_5m_input_tokens': 1_000_000}))
+        self.assertAlmostEqual(m.measure_file(p, False)['api'], 6.25)
+
+    def test_mixed_durations(self):
+        p = self.write('a.jsonl', response('a', input_tokens=0, output_tokens=0,
+            cache_creation_input_tokens=2_000_000, cache_creation={'ephemeral_5m_input_tokens': 1_000_000, 'ephemeral_1h_input_tokens': 1_000_000}))
+        self.assertAlmostEqual(m.measure_file(p, False)['api'], 16.25)
+
+    def test_fable_versions(self):
+        self.assertEqual(m.price('claude-fable-5')[2], 1)
+        self.assertEqual(m.price('claude-fable-5-1')[2], .25)
+        self.assertEqual(m.price('claude-opus-4-8')[0], 5)
+        self.assertEqual(m.price('claude-fable-5-unknown'), m.ZERO)
+
+    def test_cross_file_copy(self):
+        self.write('a.jsonl', response('same', output_tokens=2))
+        self.write('b.jsonl', response('same', stamp='2026-09-15T00:01:00Z', output_tokens=9))
+        rs = m.collect(str(self.root), 30, False)['main']
+        self.assertEqual(sum(r['turns'] for r in rs), 1)
+        self.assertEqual(sum(r['out'] for r in rs), 9)
+
+    def test_timestamp_window_and_original_start(self):
+        self.write('a.jsonl', response('old', stamp='2026-08-01T00:00:00Z', input_tokens=123),
+                   response('in'), response('end', stamp=UNTIL.isoformat()))
+        rs = m.collect(str(self.root), 30, False, until=UNTIL)['main']
+        self.assertEqual((rs[0]['turns'], rs[0]['first']), (1, 123))
+        self.assertAlmostEqual(m.per_1k({'main': rs})['main'], .0005)
+
+    def test_missing_metadata_retains_usage(self):
+        self.write('session/subagents/agent.jsonl', response('a'))
+        self.assertEqual(m.collect(str(self.root), 30, False, until=UNTIL)['unknown'][0]['turns'], 1)
+
+    def test_model_switch_and_unique_session_count(self):
+        self.write('a.jsonl', response('a'), response('b', model='claude-sonnet-5', stamp='2026-09-15T00:01:00Z'))
+        rs = m.collect(str(self.root), 30, False, until=UNTIL)['main']
+        self.assertEqual({r['model'] for r in rs}, {'claude-opus-5', 'claude-sonnet-5'})
+        self.assertEqual(m.summarize(rs)['n'], 1)
+        self.assertAlmostEqual(m.per_1k({'main': rs})['main'], .0102)
+
+    def test_uniform_prefix_rate_not_size_weighted(self):
+        a = m.measure_file(self.write('a.jsonl', response('a')), False)
+        b = m.measure_file(self.write('b.jsonl', *[response(str(n), stamp=f'2026-09-15T01:{n//60:02}:{n%60:02}Z', input_tokens=100000) for n in range(101)]), False)
+        self.assertAlmostEqual(m.per_1k({'main': [a, b]})['main'], .07)
+
+    def test_missing_information_is_explicit(self):
+        self.write('a.jsonl', response('no-time', stamp=None), response('unknown', model='future-model',
+            cache_creation_input_tokens=7))
+        diag = Counter()
+        m.collect(str(self.root), 30, False, until=UNTIL, diagnostics=diag)
+        self.assertEqual(diag['missing_timestamp_records'], 1)
+        self.assertEqual(diag['unknown_cache_duration_records'], 1)
+        self.assertIn('future-model', m.unknown_models)
+
+    def test_worktree_default_uses_common_git_directory(self):
+        with patch.object(m, 'git_path', return_value='/example/repo/.git'):
+            self.assertTrue(m.default_project().endswith('/-example-repo'))
+
+    def test_cli_incomplete_and_no_content(self):
+        self.write('a.jsonl', response('a', model='future-model') | {'content': 'PRIVATE_FIXTURE_DO_NOT_PRINT'})
+        for extra in ([], ['--json'], ['--claude-md'], ['--claude-md', '--json']):
+            r = subprocess.run([sys.executable, spec.origin, '--project', str(self.root), '--until', UNTIL.isoformat(), *extra], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn('PRIVATE_FIXTURE_DO_NOT_PRINT', r.stdout + r.stderr)
+            self.assertIn('future-model', r.stdout)
+            if '--json' in extra:
+                self.assertTrue(json.loads(r.stdout)['incomplete'])
+            else:
+                self.assertIn('INCOMPLETE', r.stdout)
+
+    def test_invalid_window(self):
+        for extra in (['--days', '0'], ['--days', '-1'], ['--until', '2026-09-16']):
+            r = subprocess.run([sys.executable, spec.origin, *extra], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+
+
+if __name__ == '__main__':
+    unittest.main()
