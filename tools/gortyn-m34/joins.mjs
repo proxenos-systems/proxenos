@@ -186,21 +186,41 @@ export function bindRow(connection) {
  * verdict was written (posture off, or a pre-check refusal — which is
  * exactly what a G4 criterion must NOT accept as "the verdict refused
  * it"), two means concurrent signs interleaved and the pairing is not
- * provable. Returns `[{sign, grant, lower_seq}]` with `grant: null` for a
+ * provable. A candidate must also fit NO OTHER sign window anywhere in
+ * this seat's boot, including sandboxes outside the evaluated launches.
+ * A connection-local search alone can lend one verdict to two signs.
+ * Returns `[{sign, grant, lower_seq}]` with `grant: null` for a
  * sign that no verdict row precedes; the caller decides which is a red.
  */
 export function pairGrantToSign(rows, connection) {
   orderedRows(rows);
-  const bind = bindRow(connection);
+  const previous = new Map();
+  const windows = [];
+  let boot = -1;
+  for (const r of rows) {
+    if (r.event_kind === "grant.posture_resolved") {
+      boot = r.sequence;
+      previous.clear();
+    }
+    if (r.event_kind !== "agent.request") continue;
+    const key = JSON.stringify([r.payload.sandbox_id, r.payload.connection_id]);
+    if (r.payload.message_type === SSH_AGENTC_SIGN_REQUEST) windows.push({ sign: r, lower: previous.get(key) ?? boot });
+    previous.set(key, r.sequence);
+  }
   const pairs = [];
   for (const sign of signRows(connection)) {
-    const prev = connection.requests.filter((r) => r.sequence < sign.sequence).at(-1);
-    const lower = Math.max(prev?.sequence ?? -1, bind && bind.sequence < sign.sequence ? bind.sequence : -1);
+    const window = windows.find((w) => w.sign.sequence === sign.sequence);
+    assert(window, `sign ${sign.sequence} is not in the seat harvest`);
+    const { lower } = window;
     const candidates = between(rows, lower, sign.sequence).filter(
       (r) => (r.event_kind === "grant.allowed" || r.event_kind === "grant.denied") && r.payload.class === "ssh-signing",
     );
     assert(candidates.length <= 1, `sign ${sign.sequence}: ${candidates.length} ssh-signing verdict rows between ${lower} and it (${candidates.map((c) => c.sequence).join(",")}) — the pairing is not provable`);
     const grant = candidates[0] ?? null;
+    if (grant) {
+      const competitors = windows.filter((w) => w.sign.sequence !== sign.sequence && w.lower < grant.sequence && grant.sequence < w.sign.sequence);
+      assert(competitors.length === 0, `sign ${sign.sequence}: verdict ownership is ambiguous — grant ${grant.sequence} also fits sign(s) ${competitors.map((w) => w.sign.sequence).join(",")}`);
+    }
     if (grant && grant.event_kind === "grant.allowed" && sign.payload.grant_id) {
       assert(grant.payload.grant_id === sign.payload.grant_id, `sign ${sign.sequence}: grant.allowed at ${grant.sequence} names ${grant.payload.grant_id}, the row names ${sign.payload.grant_id}`);
     }
@@ -388,6 +408,25 @@ function selfTest() {
       ...rows.filter((r) => r.sequence >= 18).map((r) => row(r.sequence + 1, r.event_kind, r.payload)),
     ];
     refuses(() => pairGrantToSign(dup2, connections(dup2, sb)[0]), "not provable");
+  }
+
+  // One verdict cannot belong to another sign, even outside this sandbox.
+  for (const kind of ["grant.allowed", "grant.denied"]) {
+    for (const order of ["before", "after"]) {
+      const interleaved = structuredClone(rows);
+      const i = interleaved.findIndex((r) => r.event_kind === kind);
+      const judged = interleaved[i + 1];
+      const extra = structuredClone(judged);
+      extra.payload.sandbox_id = "sb-other";
+      // Deliberately reuse the connection id: sandbox identity is part of
+      // the key, and foreign launches must participate in ownership checks.
+      const prior = row(0, "agent.request", { ...extra.payload, message_type: 11 });
+      interleaved.splice(i, 0, prior);
+      interleaved.splice(interleaved.indexOf(judged) + (order === "after" ? 1 : 0), 0, extra);
+      interleaved.forEach((r, j) => { r.sequence = 10 + j; });
+      const target = connections(interleaved, sb).find((c) => c.connection_id === judged.payload.connection_id);
+      refuses(() => pairGrantToSign(interleaved, target), "verdict ownership is ambiguous");
+    }
   }
 
   // The egress chain and what it encloses.

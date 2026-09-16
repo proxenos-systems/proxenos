@@ -327,6 +327,23 @@ export const MUTATIONS = [
   ["a served sign at on without a coverage check", (T) => { findRow(T, "thor", (r) => served(r) && conn("c-fetch")(r)).payload.key_covered = null; }, "key_covered null, not true"],
   ["a grant.allowed that was advisory", (T) => { const rows = rowsOf(T, "thor"); const i = rows.findIndex((r) => served(r) && conn("c-push")(r)); rows[i - 1].payload.advisory = true; }, "advisory false}"],
   // G4.
+  ...["before", "after"].flatMap((order) => [false, true].map((sameSandbox) => [
+    `G4's denial also fits another connection ${order} G4 (${sameSandbox ? "same" : "other"} sandbox)`,
+    (T) => {
+      const rows = rowsOf(T, "thor");
+      const judged = g4(T);
+      const extraSign = structuredClone(judged);
+      extraSign.payload.connection_id = "c-other";
+      if (!sameSandbox) extraSign.payload.sandbox_id = "sb-unrelated";
+      const extraBind = structuredClone(rows.find((r) => r.event_kind === "agent.request" && r.payload.message_type === 27 && conn("c-g4")(r)));
+      Object.assign(extraBind.payload, { connection_id: "c-other", sandbox_id: extraSign.payload.sandbox_id });
+      rows.splice(rows.findIndex((r) => r.event_kind === "grant.denied"), 0, extraBind);
+      rows.splice(rows.indexOf(judged) + (order === "after" ? 1 : 0), 0, extraSign,
+        { sequence: 0, event_kind: "agent.connection_closed", payload: { connection_id: "c-other", sandbox_id: extraSign.payload.sandbox_id, requests: 2, reason: "eof" } });
+      rows.forEach((r, i) => { r.sequence = 1000 + i; });
+    },
+    "verdict ownership is ambiguous",
+  ])),
   ["two refused signs in the G4 bracket", (T) => { insertAfter(T, "thor", refused, "agent.request", { ...g4(T).payload }); findRow(T, "thor", (r) => r.event_kind === "agent.connection_closed" && conn("c-g4")(r)).payload.requests = 4; }, "expected exactly one refused"],
   ["G4 served instead of refused", (T) => { const r = g4(T); r.payload.outcome = "served"; r.payload.reason = ""; }, "expected exactly one refused"],
   ["the client never saw the fresh host key", (T) => { driver_(T, "thor").steps[4].stderr_base64 = b64("debug1: Server accepts key\nagent refused operation\n"); }, "does not name the fresh host key"],
@@ -423,7 +440,7 @@ export const RECORD_MUTATIONS = [
   ["the hypothesis edited", (r) => { r.hypothesis = "M3.3"; }, "hypothesis is"],
 ];
 
-export const EXPECTED_MUTATIONS = 172;
+export const EXPECTED_MUTATIONS = 176;
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m34-"));
