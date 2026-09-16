@@ -2,6 +2,7 @@
 paths:
   - "docs/**"
   - "tools/tracker/**"
+  - ".claude/rules/**"
   - "CLAUDE.md"
   - "README.md"
   - "crates/*/README.md"

@@ -1,14 +1,16 @@
 ---
 paths:
   - "Cargo.toml"
-  - "crates/*/Cargo.toml"
+  - "**/Cargo.toml"
   - "deny.toml"
   - "ee/**"
+  - "ios/**"
   - "LICENSE"
   - "COMMERCIAL-LICENSE.md"
   - "CLA-*.md"
   - "CONTRIBUTING.md"
   - "SECURITY.md"
+  - ".github/workflows/*.yml"
 ---
 
 # Licensing & contribution — invariant headlines (path-scoped)

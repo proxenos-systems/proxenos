@@ -1,15 +1,17 @@
 ---
 paths:
-  - "crates/proxenos-sandbox/src/backend/**"
+  - "crates/proxenos-sandbox/**"
   - "crates/proxenos-hcs/**"
   - "crates/proxenos-hcs-helper/**"
-  - "crates/proxenos-ipc/src/pipe_security.rs"
-  - "crates/proxenos-ipc/src/peer.rs"
-  - "crates/proxenos-ipc/src/file_acl.rs"
+  - "crates/proxenos-ipc/**"
   - "crates/proxenos-agent-entrypoint/**"
+  - "crates/proxenos-daemon/tests/integration/windows_daemon_e2e.rs"
   - "assets/firecracker-guest/**"
   - "assets/windows-guest/**"
   - "third_party/p9/**"
+  - "proto/hcs_helper.proto"
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/branch-bundles.yml"
 ---
 
 # VM backends (Firecracker + Windows HCS) — invariant headlines (path-scoped)

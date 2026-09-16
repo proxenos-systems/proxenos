@@ -17,7 +17,8 @@ first (that defeats the purpose). The command prints only the summary (stats and
 fallback notes go to stderr).
 
 - A file: `tools/offload/offload run --task summarize --input <path>`
-- A very long input (≥ ~100k chars): add `--variant long` (the long-context line).
+- A very long input (≥ ~100k chars), or an explicit `--long` argument: add
+  `--variant long` (the long-context line).
 - Assembled/piped content: `… | tools/offload/offload run --task summarize --input -`
 
 Then show the user the summary.

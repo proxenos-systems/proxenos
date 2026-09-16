@@ -336,16 +336,19 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 
 ## Code conventions
 
-- **No premature abstraction** — no trait, generic, or helper before its second
-  user; three similar lines beat a one-off macro.
+- **No premature abstraction.** No traits before a second implementer; no
+  generic parameters before a second call site; no helper functions before a
+  second user. Three similar lines beats a one-off macro.
 - Comments explain *why*, not *what*. Names carry the *what*.
-- Flag new deps before adding (registered `[workspace.dependencies]` are fine).
+- Flag new deps before adding. Already-registered `[workspace.dependencies]`
+  entries are fine to wire in via `workspace = true`.
 - `unsafe` only in `proxenos-ipc`, `proxenos-sandbox`,
   `proxenos-agent-entrypoint`, `proxenos-hcs`; each block has a `// SAFETY:`.
 - Every authored source file carries the SPDX + copyright header (CI `license`
   job).
 - `time` crate (not `chrono`); RFC 3339 `Z` via
-  `OffsetDateTime::now_utc().format(&Rfc3339)` (the audit hash commits to it).
+  `OffsetDateTime::now_utc().format(&Rfc3339)` — the audit hash and the
+  `audit_entries.timestamp` column commit to the same byte string.
 - Test fixtures in `src/` are named `Rig`, never `Harness` (a domain type).
 - App-frontend conventions: `.claude/rules/app-frontend.md` (under `app/`).
 

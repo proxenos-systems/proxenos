@@ -6,6 +6,8 @@ paths:
   - "scripts/package-proxd-bundle.sh"
   - "scripts/ci-app-*"
   - ".github/workflows/release.yml"
+  - ".github/workflows/ci.yml"
+  - ".github/workflows/branch-bundles.yml"
 ---
 
 # App + Linux packaging + release — invariant headlines (path-scoped)
