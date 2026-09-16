@@ -440,7 +440,13 @@ jobs:
     # hosted windows-latest, instantly, independent of the other levers —
     # and since the z3 step below closed the prover gap, that fallback is
     # now a full gate rather than a coverage downgrade.
-    runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
+    # !!! TEMPORARY — REVERT BEFORE MERGE !!!
+    # Pinned hosted so this branch actually exercises the new hosted arm;
+    # with the lever intact the job routes to the self-hosted box and the
+    # hosted path stays unproven. The final commit on this branch restores:
+    #   runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
+    # so the last pre-merge run re-proves the self-hosted arm.
+    runs-on: windows-latest
     # Bounds a wedged box. The self-hosted arm measures ~2 min warm; the
     # hosted arm builds cold behind rust-cache and is the binding case.
     timeout-minutes: 60
