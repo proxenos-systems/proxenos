@@ -430,24 +430,32 @@ jobs:
 
   # byzantion/7.3 established this lane as the hosted Windows cfg tripwire
   # (check/clippy only). M6 (docs/build/self-hosted-ci-runner-windows.md)
-  # extends it: routed to the self-hosted Windows box it runs the FULL
-  # hermetic gate — clippy WITH prover, nextest, doctests, rustdoc
-  # (hardening §5.1) — making this lane, not the Mjolnir dev box, the
-  # execution truth for hermetic cfg(windows) tests. Hosted it stays the
-  # clean-machine tripwire (§5.1.6) and the instant rollback target. Live
-  # HCS never runs here: privileged automation is deferred, and no runner
-  # claims the `hcs` capability.
+  # extended it to the FULL hermetic gate — clippy WITH prover, nextest,
+  # doctests, rustdoc (hardening §5.1) — but only when routed to the
+  # self-hosted Windows box, which made this lane's coverage depend on one
+  # machine staying alive.
+  #
+  # The hosted arm now runs that SAME gate. The only thing that ever held it
+  # back was the absent system libz3 (hence the prover exclusion); the z3
+  # step below installs the pinned solver the self-hosted provisioner
+  # installs, so both arms issue identical cargo invocations. What still
+  # differs is mechanical, never coverage: hosted caches and installs
+  # tooling, self-hosted preserves a warm target/ and asserts its box
+  # posture. Live HCS never runs here: privileged automation is deferred,
+  # and no runner claims the `hcs` capability.
   windows:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
-    # vars.WINDOWS_RUNNER is the baldur routing lever — MACOS_RUNNER's
+    # vars.WINDOWS_RUNNER is the self-hosted routing lever — MACOS_RUNNER's
     # JSON-label-ARRAY idiom for the same reason (the box is addressed by
     # its capability-label set, hardening §3.4/§4.1; a scalar would have
     # to pick ONE label and collide with fleet-wide labels). Unset ⇒
-    # hosted windows-latest, instantly, independent of the other levers.
+    # hosted windows-latest, instantly, independent of the other levers —
+    # and since the z3 step below closed the prover gap, that fallback is
+    # now a full gate rather than a coverage downgrade.
     runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
-    # Hosted clippy baseline ~3m30s; 60 covers a cold self-hosted FULL
-    # gate (tighten after measurement) and bounds a wedged box.
+    # Bounds a wedged box. The self-hosted arm measures ~2 min warm; the
+    # hosted arm builds cold behind rust-cache and is the binding case.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -477,7 +485,7 @@ jobs:
         # shell: cmd, NOT powershell: `shell: powershell` writes the run
         # body to a temp .ps1 and invokes it as `powershell -command ". '<tmp>'"`
         # with NO -ExecutionPolicy flag, so on a box whose effective policy is
-        # Restricted (baldur — every scope Undefined, unlike the hosted images'
+        # Restricted (every scope Undefined, unlike the hosted images'
         # RemoteSigned) the WRAPPER fails to load and the Bypass below is never
         # reached. cmd has no such wrapper.
         if: runner.environment == 'self-hosted'
@@ -491,6 +499,14 @@ jobs:
         # job's note (the 10 GB per-repo Actions cache is LRU-evicted).
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        # Hosted only: a PR job must not mutate a persistent box's tool set.
+        # The self-hosted runner preprovisions cargo-nextest (homelab-iac),
+        # and the bootstrap assertions above enforce its presence.
+        if: runner.environment == 'github-hosted'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - name: Install protoc
         # Hosted only: the self-hosted runner preprovisions protoc + z3
         # (homelab-iac scripts/provision-windows-runner.sh); the bootstrap
@@ -499,32 +515,57 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: protoc
-      - name: clippy (hosted — prover excluded)
-        # --exclude proxenos-prover: no system libz3 on the hosted image
-        # (the exclusion the Mjolnir dev loop used). No guest-image hatch
-        # is needed, unlike the macos job: on a Windows target
-        # proxenos-sandbox's build.rs short-circuits every image to an
-        # empty placeholder (env unset => empty placeholder; the real
-        # image is produced out-of-band and fed to the bundle producer).
-        # Mesh coverage rides this same invocation since the 2026-08-07
-        # default flip (the ADR 0015 addendum).
+      - name: Install z3
+        # proxenos-prover links the SYSTEM libz3 (the z3 crate's `bundled`
+        # feature is deliberately off), and the hosted image ships no z3 —
+        # the sole reason this lane once excluded the prover from clippy and
+        # could not run the gate at all. Same upstream release and SHA-256
+        # the self-hosted provisioner pins (homelab-iac
+        # scripts/provision-windows-runner.sh), so both arms link the same
+        # solver bytes and the two runs are comparable.
+        #
+        # NOT a package manager: winget is absent from the hosted image and
+        # has no z3 package; Chocolatey's z3 is a third-party repackage
+        # pinned by version rather than by digest. Bump this in lockstep
+        # with the provisioner's Z3_VERSION/Z3_SHA256.
         if: runner.environment == 'github-hosted'
         shell: bash
-        run: cargo clippy --workspace --exclude proxenos-prover --all-targets -- -D warnings
-      - name: clippy (self-hosted — full workspace)
-        # The box provisions z3 5.1.0 + the z3-sys env knobs in the runner
-        # .env (§5.1.2): proxenos-prover is IN — its exclusion anywhere is
-        # never silent (the bootstrap assertions fail if z3 goes missing).
-        if: runner.environment == 'self-hosted'
+        env:
+          Z3_VERSION: "5.1.0"
+          Z3_SHA256: "6ff368eaa2f9dc18acf244e736a074df877026bfc83abede6f327ebb95680535"
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/z3.zip"
+          curl -fsSL --retry 3 -o "$zip" \
+            "https://github.com/Z3Prover/z3/releases/download/z3-$Z3_VERSION/z3-$Z3_VERSION-x64-win.zip"
+          echo "$Z3_SHA256  $zip" | sha256sum -c -
+          7z x -o"$RUNNER_TEMP/z3-unpack" "$zip" > /dev/null
+          root="$RUNNER_TEMP/z3-unpack/z3-$Z3_VERSION-x64-win"
+          # The z3-sys build script reads Z3_SYS_Z3_HEADER; link.exe reads
+          # LIB (libz3.lib); the tests dlopen libz3.dll off PATH. Windows
+          # paths, not the Git-Bash view — only this step runs under bash.
+          test -f "$root/include/z3.h" && test -f "$root/bin/libz3.lib"
+          echo "Z3_SYS_Z3_HEADER=$(cygpath -w "$root/include/z3.h")" >> "$GITHUB_ENV"
+          echo "LIB=$(cygpath -w "$root/bin")" >> "$GITHUB_ENV"
+          cygpath -w "$root/bin" >> "$GITHUB_PATH"
+      - name: clippy (full workspace)
+        # proxenos-prover is IN on both arms — its exclusion anywhere is
+        # never silent (§5.1.2). Self-hosted, z3 comes from provisioning and
+        # the bootstrap assertions fail if it goes missing; hosted, from the
+        # pinned step above. No guest-image hatch is needed, unlike the macos
+        # job: on a Windows target proxenos-sandbox's build.rs short-circuits
+        # every image to an empty placeholder (env unset => empty placeholder;
+        # the real image is produced out-of-band and fed to the bundle
+        # producer). Mesh coverage rides this same invocation since the
+        # 2026-08-07 default flip (the ADR 0015 addendum).
         shell: bash
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: nextest (self-hosted)
-        # The first CI execution of the hermetic cfg(windows) tests
-        # (§5.1). The three real-OS windows_seam assertions are hermetic and
-        # explicitly armed here. The live suites' opt-in envs stay unset;
-        # privileged HCS automation remains deferred/manual, never part of the
-        # gate lane. Emit every final status exactly once for the inventory guard.
-        if: runner.environment == 'self-hosted'
+      - name: nextest
+        # The hermetic cfg(windows) tests (§5.1). The three real-OS
+        # windows_seam assertions are hermetic and explicitly armed here. The
+        # live suites' opt-in envs stay unset; privileged HCS automation
+        # remains deferred/manual, never part of the gate lane. Emit every
+        # final status exactly once for the inventory guard.
         env:
           PROXENOS_RUN_WINDOWS_IPC_TESTS: "1"
         shell: bash
@@ -539,22 +580,20 @@ jobs:
           cargo nextest run --workspace --profile ci --color never \
             --status-level none --final-status-level all 2>&1 \
             | tee "$RUNNER_TEMP/nextest-windows.log"
-      - name: doctests (self-hosted)
+      - name: doctests
         # nextest does not execute doctests; the workspace's compile_fail
         # doctests are normative structural guards.
-        if: runner.environment == 'self-hosted'
         shell: bash
         run: cargo test --doc --workspace
-      - name: rustdoc (self-hosted)
-        if: runner.environment == 'self-hosted'
+      - name: rustdoc
         shell: bash
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
-      - name: Windows test report (self-hosted)
+      - name: Windows test report
         # §5.1 acceptance: the three armed IPC-seam tests must execute, and
         # every known live-gated test must remain in the collected inventory.
         # Nextest sees an in-test early return as PASS, so the live counts prove
         # collection only — never that the gated assertions executed.
-        if: runner.environment == 'self-hosted' && always()
+        if: always()
         shell: bash
         run: |
           set -euo pipefail

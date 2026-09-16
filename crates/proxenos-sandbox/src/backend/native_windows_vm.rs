@@ -2353,6 +2353,13 @@ mod tests {
         let listener = Listener::bind_pipe(pipe.clone()).expect("bind stalling helper pipe");
         let recorded: Arc<tokio::sync::Mutex<Vec<Guid>>> =
             Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        // Fires once the push below is visible. The pipe handshake is REAL I/O
+        // while the pass deadline is VIRTUAL and elapses the instant every task
+        // parks, so without this the assertion races a round trip it cannot
+        // outrun on a loaded runner (observed FLAKY on a hosted runner; always
+        // won on the dedicated box). Same hazard the `tokio::time::pause()`
+        // comment below already describes for sqlx — this is the other I/O.
+        let (recorded_tx, recorded_rx) = tokio::sync::oneshot::channel::<()>();
         let server = {
             let recorded = Arc::clone(&recorded);
             tokio::spawn(async move {
@@ -2362,6 +2369,7 @@ mod tests {
                     && let Ok(vm_id) = Guid::from_str(&sd.vm_id)
                 {
                     recorded.lock().await.push(vm_id);
+                    let _ = recorded_tx.send(());
                     std::future::pending::<()>().await;
                 }
             })
@@ -2417,6 +2425,16 @@ mod tests {
             2
         );
         assert_eq!(env.backend.degraded_survivors.read().await.len(), 2);
+        // Real time again before waiting on real I/O: a `timeout` under the
+        // paused clock would auto-advance and fire immediately, reintroducing
+        // the race it is here to remove. A timeout here is a FAILURE, never a
+        // skip, so the assertion still binds if the pass sent nothing at all.
+        tokio::time::resume();
+        tokio::time::timeout(std::time::Duration::from_secs(30), recorded_rx)
+            .await
+            .expect("the stalled helper never received a shutdown request")
+            .expect("the helper task dropped its sender without recording");
+
         assert_eq!(
             recorded.lock().await.len(),
             1,
