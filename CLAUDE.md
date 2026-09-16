@@ -596,9 +596,13 @@ back into this file.
   bodies are deliberately verbose: what changed, what tests cover it, what deps
   were added, any noted deviations.
 - **Draft commit messages on a local model by default** (dogfooding):
-  `/draft-commit` drafts from the staged diff; review per the rule above.
-  Locally-drafted messages add a `Draft-Provenance:` trailer; `Co-Authored-By`
-  stays for the code. Tooling: `tools/offload/README.md`.
+  the `local-draft` skill (the user's `/draft-commit`) drafts from the staged
+  diff; review per the rule above. Locally-drafted messages add a
+  `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code. Tooling:
+  `tools/offload/README.md`.
+- Run `/code-review` and other review workflows from an **Opus 5** session
+  unless the review is what the budget is for — workflow agents inherit the
+  session model (129 security-review agents ran on Fable in 30 days).
 - One commit per logical unit of work.
 
 ## Code conventions
