@@ -46,7 +46,8 @@ of the actual bill. The marginal monthly rate sums each response's per-token wei
 independent of its context size, then scales the window to 30 days. CLAUDE.md's
 context list is an explicit loading assumption; it does not establish MEMORY.md coverage.
 
-Checks: `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+Checks: `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`
+(also run by `node tools/tracker/tracker.mjs lint`, hence by CI).
 
 The original tables below used the superseded instrument. Their dollar figures
 are historical observations, not corrected estimates; see the review snapshot below.

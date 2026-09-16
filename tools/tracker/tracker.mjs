@@ -1127,6 +1127,19 @@ async function cmdLint() {
   }
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
+  // The shape and context-footprint fixtures ride this command so the CI
+  // docs-tracker job runs them; output is shown only when one fails.
+  for (const [cmd, args] of [
+    ['node', ['--test', 'tools/tracker/shape.test.mjs']],
+    ['python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tools/context-footprint', '-p', 'test_*.py']],
+  ]) {
+    try {
+      execFileSync(cmd, args, { cwd: REPO_ROOT, stdio: 'pipe' });
+    } catch (e) {
+      process.stderr.write(`${e.stdout ?? ''}${e.stderr ?? ''}`);
+      findings.push({ rel: `${cmd} ${args.join(' ')}`, line: 0, msg: 'fixtures failed (output above)' });
+    }
+  }
   if (findings.length > 0) {
     report(findings);
     console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, cite, claude-md shape`);
@@ -1135,6 +1148,7 @@ async function cmdLint() {
   console.log(`tracker lint: OK (${total} docs across ${SCOPES.join(', ')})`);
   console.log(`tracker cite: OK (${citeSummary(cite)})`);
   console.log('tracker claude-md shape: OK');
+  console.log('tracker fixtures: OK (shape.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {

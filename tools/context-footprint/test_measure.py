@@ -69,7 +69,7 @@ class Measurement(unittest.TestCase):
     def test_cross_file_copy(self):
         self.write('a.jsonl', response('same', output_tokens=2))
         self.write('b.jsonl', response('same', stamp='2026-09-15T00:01:00Z', output_tokens=9))
-        rs = m.collect(str(self.root), 30, False)['main']
+        rs = m.collect(str(self.root), 30, False, until=UNTIL)['main']
         self.assertEqual(sum(r['turns'] for r in rs), 1)
         self.assertEqual(sum(r['out'] for r in rs), 9)
 
