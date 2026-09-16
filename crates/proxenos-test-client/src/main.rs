@@ -3182,6 +3182,9 @@ async fn drive_exec_steps(
     launched: &proto::LaunchRecipeResponse,
     driver: &ExecDriver<'_>,
 ) -> anyhow::Result<Value> {
+    // Decode launch metadata before running anything: a malformed setup report
+    // must not erase the transcript after side effects have already happened.
+    let launch = launch_response_to_json(launched)?;
     let mut steps = Vec::with_capacity(driver.steps.len());
     let mut all_ok = true;
     for (index, step) in driver.steps.iter().enumerate() {
@@ -3219,8 +3222,8 @@ async fn drive_exec_steps(
             ended_ns,
         ));
     }
-    let destroyed = if driver.keep {
-        false
+    let cleanup_error = if driver.keep {
+        None
     } else {
         sandbox_destroy(
             conn,
@@ -3228,16 +3231,21 @@ async fn drive_exec_steps(
             "recipe launch --exec driver finished",
             &launched.lifecycle_capability_id,
         )
-        .await?;
-        true
+        .await
+        .err()
+        .map(|error| error.to_string())
     };
-    Ok(json!({
-        "launch": launch_response_to_json(launched)?,
+    let mut record = json!({
+        "launch": launch,
         "steps": steps,
-        "destroyed": destroyed,
+        "destroyed": !driver.keep && cleanup_error.is_none(),
         "kept": driver.keep,
-        "all_steps_ok": all_ok,
-    }))
+        "all_steps_ok": all_ok && cleanup_error.is_none(),
+    });
+    if let Some(error) = cleanup_error {
+        record["cleanup_error"] = json!(error);
+    }
+    Ok(record)
 }
 
 /// Each `--exec` value is ONE shell command, run verbatim under `sh -c`
@@ -3877,6 +3885,89 @@ mod exec_driver_tests {
     //! one record carrying the report or the error, plus the host bracket.
 
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn exec_driver_keeps_completed_steps_when_destroy_fails() {
+        for disconnect in [false, true] {
+            let (client, server) = tokio::net::UnixStream::pair().unwrap();
+            let mut conn = Connection::from_uds_server(client).unwrap();
+            let mut peer = Connection::from_uds_server(server).unwrap();
+            let serving = tokio::spawn(async move {
+                for index in 0..2 {
+                    let request: proto::ClientFrame = peer.recv().await.unwrap().unwrap();
+                    assert!(matches!(
+                        request.body,
+                        Some(proto::client_frame::Body::SandboxExec(_))
+                    ));
+                    peer.send(&proto::ServerFrame {
+                        request_id: request.request_id,
+                        body: Some(proto::server_frame::Body::SandboxExec(
+                            proto::SandboxExecResponse {
+                                report_payload: sbx::ExecutionReportProto {
+                                    has_exit_code: true,
+                                    exit_code: 0,
+                                    has_stdout: true,
+                                    stdout: format!("step {index}").into_bytes(),
+                                    ..Default::default()
+                                }
+                                .encode_to_vec(),
+                            },
+                        )),
+                    })
+                    .await
+                    .unwrap();
+                }
+                let request: proto::ClientFrame = peer.recv().await.unwrap().unwrap();
+                assert!(matches!(
+                    request.body,
+                    Some(proto::client_frame::Body::SandboxDestroy(_))
+                ));
+                if !disconnect {
+                    peer.send(&proto::ServerFrame {
+                        request_id: request.request_id,
+                        body: Some(proto::server_frame::Body::Error(proto::Error {
+                            code: "unavailable".into(),
+                            message: "cleanup failed".into(),
+                        })),
+                    })
+                    .await
+                    .unwrap();
+                }
+            });
+            let steps = ["printf first".into(), "printf second".into()];
+            let launched = proto::LaunchRecipeResponse {
+                sandbox_id: "sandbox".into(),
+                ..Default::default()
+            };
+            let record = drive_exec_steps(
+                &mut conn,
+                &launched,
+                &ExecDriver {
+                    steps: &steps,
+                    wall_time_ms: 1000,
+                    keep: false,
+                },
+            )
+            .await
+            .expect("cleanup failure must preserve the transcript");
+            serving.await.unwrap();
+            assert_eq!(record["steps"].as_array().unwrap().len(), 2);
+            for index in 0..2 {
+                assert_eq!(record["steps"][index]["exit_code"], 0);
+                assert_eq!(
+                    record["steps"][index]["stdout_base64"],
+                    B64.encode(format!("step {index}"))
+                );
+            }
+            assert_eq!(record["destroyed"], false);
+            assert_eq!(
+                record["all_steps_ok"], false,
+                "the CLI must exit unsuccessfully"
+            );
+            assert!(!record["cleanup_error"].as_str().unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn exec_step_record_carries_argv_report_and_timestamps() {
