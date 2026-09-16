@@ -11,7 +11,7 @@ Every line anchor is checked against `--root` (the tree the arms searched).
 An anchor is `path:N`, or `LN` attributed to the nearest path named in the
 300 chars before it:
 
-- resolves: the path exists (absolute checkout prefixes stripped; a bare or
+- resolves: the path is tracked and exists inside the selected tree (absolute checkout prefixes stripped; a bare or
   partial path resolves when exactly one tracked file ends with it, else to
   the last full path the report named with that ending) and the
   line is within the file;
@@ -58,18 +58,26 @@ def tracked(root):
 
 
 def resolve(path, root, files, context=""):
+    root = os.path.realpath(root)
     for pre in PREFIXES:
         if path.startswith(pre):
             path = path[len(pre):]
-    if path.startswith("./"):
-        path = path[2:]
-    if os.path.isfile(os.path.join(root, path)):
+            break
+    if os.path.isabs(path):
+        path = os.path.relpath(os.path.realpath(path), root)
+    path = os.path.normpath(path)
+    # A report cannot inflate recall with scratch files, ../ paths, or a
+    # symlink into an unrelated tree. Every accepted path is tracked here.
+    if path == ".." or path.startswith("../"):
+        return None
+    def present(rel):
+        full = os.path.realpath(os.path.join(root, rel))
+        return os.path.commonpath([root, full]) == root and os.path.isfile(full)
+    if path in files and present(path):
         return path
-    hits = [f for f in files if f.endswith("/" + path)]
+    hits = [f for f in files if f.endswith("/" + path) and present(f)]
     if len(hits) == 1:
         return hits[0]
-    # An ambiguous bare name (`lib.rs:12`) means the file the report last
-    # named in full.
     for m in reversed(list(PATH.finditer(context))):
         full = resolve(m.group(0), root, files) if m.group(0) != path else None
         if full in hits:
@@ -80,7 +88,7 @@ def resolve(path, root, files, context=""):
 def lines_of(root, path, cache):
     if path not in cache:
         with open(os.path.join(root, path), errors="ignore") as fh:
-            cache[path] = fh.read().split("\n")
+            cache[path] = fh.read().splitlines()
     return cache[path]
 
 
@@ -107,7 +115,8 @@ def score_text(text, root, files, cache):
             continue
         ok += 1
         ticks = [t for t in TICK.findall(text[max(0, m.start() - 120):m.start()])
-                 if not resolve(t, root, files)]
+                 if not resolve(re.sub(r":\d+(?:[-–]\d+)?$", "", t), root, files)
+                 and not re.fullmatch(r"L\d+(?:[-–]\d+)?", t)]
         if not ticks:
             continue
         judged += 1
