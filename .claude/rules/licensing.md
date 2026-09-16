@@ -10,7 +10,7 @@ paths:
   - "CLA-*.md"
   - "CONTRIBUTING.md"
   - "SECURITY.md"
-  - ".github/workflows/*.yml"
+  - ".github/workflows/ci.yml"
 ---
 
 # Licensing & contribution — invariant headlines (path-scoped)

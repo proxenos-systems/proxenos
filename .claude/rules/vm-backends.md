@@ -5,6 +5,7 @@ paths:
   - "crates/proxenos-hcs-helper/**"
   - "crates/proxenos-ipc/**"
   - "crates/proxenos-agent-entrypoint/**"
+  - "crates/proxenos-daemon/src/main.rs"
   - "crates/proxenos-daemon/tests/integration/windows_daemon_e2e.rs"
   - "assets/firecracker-guest/**"
   - "assets/windows-guest/**"
