@@ -4,7 +4,7 @@
 > **Kind:** deferred-refinement
 > **Blocking:** Not blocking. The 2026-09 context-footprint work measured
 > two roster levers and took neither: a read-only project verifier agent
-> (no trigger has fired) and a `local-explore` offload skill (the local arm
+> (applicability not established) and a `local-explore` offload skill (the local arm
 > did not pass the Explore replay). Both have a trigger below.
 > **Related:** [`tools/context-footprint/README.md`](../../tools/context-footprint/README.md),
 > [`tools/context-footprint/replay-2026-09.md`](../../tools/context-footprint/replay-2026-09.md),
@@ -15,17 +15,21 @@
 A `.claude/agents/verifier.md` would look like this: `tools: Bash, Glob,
 Grep, Read`, `omitClaudeMd: true`, `model: opus`. Its body: it verifies a
 finding against the tree, the brief carries the invariant headlines it
-checks, it cites `path:line`, and it never edits. The measured saving per run
-is the startup gap between a general-purpose agent (28.5k first-turn tokens
-after S2) and an `omitClaudeMd` agent with a narrow tool list (the S1 probe
-`cf-narrow`: 2.6k with `tools: Read`, 14.2k with all tools).
+checks, it cites `path:line`, and it never edits. This exact four-tool agent
+has not been measured. The available probes are a general-purpose agent
+(28.5k first-turn tokens after S2), `cf-narrow` (2.6k with only `Read`), and
+`cf-omit` (14.2k with all tools). Their gaps are not a measured saving for
+this proposed configuration.
 
 It is not added now for two reasons:
 - Nothing shows that a workflow `agent()` call can target a project agent.
   S1 observed only that `CLAUDE_CODE_SUBAGENT_MODEL` reaches workflow agents.
-- No context line is large enough to justify it. The largest subagent
-  line, the Fable workflow row at $316/month, already has a per-launch
-  lever (`CLAUDE_CODE_SUBAGENT_MODEL=opus`).
+- Cost alone does not establish that a narrowed read-only agent can serve
+  those workflows. The corrected review snapshot has a ~$214/month workflow
+  row and ~$230/month general-purpose row; both exceed the economic threshold,
+  but suitability for this exact agent remains unproven. The per-launch
+  `CLAUDE_CODE_SUBAGENT_MODEL=opus` lever is an estimated ~$68 saving at identical
+  workflow token usage, not half of the superseded $316 row.
 
 **Trigger:** `tools/context-footprint/measure.py` shows a general-purpose or
 workflow line above **$200/month** that a narrowed read-only agent could
@@ -42,10 +46,11 @@ It would be a skill, never an agent.
 briefs it made 34 wrong claims and 113 wrong anchors, against 0 and 7 for
 Opus 5. Its usefulness score was 2.1/5 and its mean latency 730 s, against
 193 s for Opus. One brief alone had 38 fabricated anchors, and six "does not
-exist" claims named things that exist. The latency comes from a **0 % vLLM
-prefix-cache hit rate**: every agent turn re-prefills the whole
-conversation. KV capacity is not the limit (peak ~43 % after odin's unit
-was raised to `--max-model-len 262144`). Details:
+exist" claims named things that exist. The run recorded a **0 % vLLM
+prefix-cache hit rate**, consistent with repeated prefills, but did not isolate
+caching from model, hardware, or eight-request contention as the cause of latency.
+Peak KV usage was ~43 % after odin's unit
+was raised to `--max-model-len 262144`. Details:
 [`replay-2026-09.md`](../../tools/context-footprint/replay-2026-09.md).
 
 **Trigger for a retry:**

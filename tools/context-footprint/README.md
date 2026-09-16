@@ -51,7 +51,9 @@ Checks: `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`
 The original tables below used the superseded instrument. Their dollar figures
 are historical observations, not corrected estimates; see the review snapshot below.
 
-Before-table (30 d to 2026-09-16, per API message, API-$):
+## Historical before-table — superseded instrument
+
+Original 30-day report to 2026-09-16; retained for provenance, not current cost decisions:
 
 | Context | n | start median | turns | raw input (M) | API-$ | startup-$ |
 |---|---|---|---|---|---|---|
@@ -61,11 +63,21 @@ Before-table (30 d to 2026-09-16, per API message, API-$):
 | general-purpose | 51 | 44–49k | 1,449 | 183 | $222 (7 %) | $59 |
 | Plan | 21 | 11–13k | 520 | 68 | $134 (4 %) | $7 |
 | fork (Opus 5) | 7 | 489k | 169 | 83 | $60 (2 %) | $69 |
-| **total** | 372 | | 13,844 | 3,204 | **$3,201** | **$541** |
+| **reported total** | 372 | | 13,844 | 3,204 | **$3,201** | **$541** |
+| **sum of displayed rows** | 368 | | 13,808 | 3,202 | **$3,199** | **$540** |
 
-CLAUDE.md at 39,991 B = 18.5k tokens ≈ $146/month. Cache
-writes (all 1-h) are $929 of main's $2,170; rewrites of a >50k context cost
-$475: $128 after >60 min idle (expiry), $348 within the TTL (compaction etc.).
+The displayed rows omit 4 transcripts and 36 turns from the reported total;
+that difference cannot be rounding. The original cohort was not frozen, so its
+omitted context cannot be established from this table. Rounded row dollars and
+millions need not sum to the independently rounded total. Percentages reproduce
+against $3,201: 67.79%, 9.87%, 9.28%, 6.94%, 4.19%, 1.87%.
+
+The old report assigned 39,991 B / 18.5k tokens about $146/month and described
+all cache writes as one-hour ($929 for main; $475 of >50k rewrites, split as
+$128 expired / $348 within TTL). These are **superseded**, not independently
+verified billing figures: the records contain both five-minute and one-hour
+writes. The rounded rewrite components sum to $476; the unrounded historical
+inputs were not retained. See the corrected, dated snapshot below.
 
 ## Discrimination proof (2026-09-16, fresh `claude -p` sessions, Opus 5)
 
@@ -89,8 +101,8 @@ First-turn input tokens:
 
 ## After (S2) — 2026-09-16, fresh `claude -p` sessions, Opus 5
 
-CLAUDE.md is now 21,144 B / 371 lines (was 39,991 B); five subtree H3s moved
-to `.claude/rules/` (path-scoped, loaded only when a matching file is read).
+At the S2 measurement, CLAUDE.md was 21,144 B / 371 lines (from 39,991 B);
+eight subtree H3 sections moved into five files under `.claude/rules/` (path-scoped, loaded only when a matching file is read).
 
 `/context` at startup (its per-item figures are estimates; the first-turn
 figures below are measured):
@@ -109,18 +121,22 @@ after:
 
 | Context | before | after | Δ | expected Δ |
 |---|---|---|---|---|
-| main | 45,545 | 36,785 | −8,760 | −8,709 (18,847 B × 0.462) |
+| main | 45,545 | 36,785 | −8,760 | −8,709 (18,847 B × 18,479 / 39,991) |
 | general-purpose | 38,548 | 28,491 | −10,057 | −8,709 ± 15 % |
 | Explore (built-in, Opus 5) | 10.4k median | 11,329 | — | 0 (omits CLAUDE.md) |
 
-- general-purpose dropped ~1.3k more than the band's centre: the check is
-  that nothing regrew, and it did not.
+- The byte reduction is 18,847 B. The rounded 0.462 ratio gives 8,707 tokens;
+  the instrument's exact empirical ratio gives 8,708.80, rounded to 8,709.
+- general-purpose dropped 10,057 tokens, **15.48%** more than the expected
+  8,709. It falls outside the ±15% band (7,402.65–10,015.35) by 41.65 tokens.
+  The aggregate decreased, but this comparison alone cannot establish that
+  no other context grew; the earlier interpretation overstated the evidence.
 - Explore does not load CLAUDE.md. 11,329 is inside the range of the 138
   earlier Opus Explore first turns (4.4k–11.5k, median 10.3k); the brief and
   tool list set it, not S2.
 
-Before/after, per API message, API-list weighting (`measure.py --claude-md`
-for the CLAUDE.md line):
+Historical before/after report (the dollar row used the superseded instrument
+and is not a same-rate comparison):
 
 | | before | after |
 |---|---|---|
@@ -129,12 +145,51 @@ for the CLAUDE.md line):
 | main first turn | 45.5k | 36.8k |
 | general-purpose first turn | 38.5k | 28.5k |
 
-Projected monthly saving per lever, each with the measurement behind it:
+The historical $146 → $80 and ~$66 saving are withdrawn as a controlled
+comparison: at $8.21/1k, the measured sizes imply $151.71 → $80.21, a $71.50
+difference. The following projections use the corrected snapshot or explicitly
+state their unverified assumptions.
 
 | Lever | saving | measurement |
 |---|---|---|
-| CLAUDE.md path rules + compression (S2) | ≈ $66 | `measure.py --claude-md`; main −8.8k, general-purpose −10.1k above |
-| Explore model (D3) | $0: stays on Opus | the replay: [`replay-2026-09.md`](replay-2026-09.md) (every cheaper arm makes wrong claims) |
-| Explore project override | ≈ $3, not taken (3.5k startup tokens × 93 runs × Opus 1-h cache write) | E2 above: 6,939 vs 10.4k |
-| `CLAUDE_CODE_SUBAGENT_MODEL=opus` for Fable sessions' workflows | up to ≈ $158 (half of the workflow row's $316: Opus is half Fable's price per token), per launch | the before-table's workflow row; the env-var check in `replay-2026-09.md` |
-| MEMORY.md index trim (proposal, operator-applied) | ≈ $21 (16.6 KB → 11.1 KB ≈ −2.6k tokens × the CLAUDE.md line's $8.21/1k) | `/context` above (7.1k); not applied in this change |
+| CLAUDE.md path rules + compression (S2) | ≈ $72.25/month under the corrected model | 18,847 B × 18,479 / 39,991 × $8.2958/1k; same rate on both sizes; incomplete metadata caveat below |
+| Explore model (D3) | $0: stays on Opus | [`replay-2026-09.md`](replay-2026-09.md); cheaper arms made wrong claims in the original judgment |
+| Explore project override | not taken; conditional first-write arithmetic only: $3.26 at one hour, $2.03 at five minutes | assumed 3.5k tokens × 93 runs × $10/$6.25 per MTok; the 6,939-token probe used Sonnet, so no same-model Opus saving was measured; excludes later reads |
+| `CLAUDE_CODE_SUBAGENT_MODEL=opus` for Fable sessions' workflows | ≈ $68.13/month with identical token usage | corrected workflow $213.95 → $145.83; Opus halves input/write/output prices, but doubles Fable 5.1's read price; no claim that model substitution preserves usage |
+| MEMORY.md index trim (proposal, operator-applied) | unmeasured | old $21 was conditional arithmetic: 2.6k × $8.21/1k = $21.35; neither identical loading coverage nor the proposed byte/token delta is established; no trim applied |
+
+## Corrected review snapshot — 2026-09-16
+
+Source: [`review-2026-09.json`](review-2026-09.json), aggregates only, measured
+from the primary checkout's store with `--days 30 --until 2026-09-16T19:49:25Z`.
+This is a new response-timestamp cohort, **not** a reconstruction of the old
+file-mtime cohort. Prices and startup rates are **incomplete estimates**: two
+Opus 4.8 records lack part of the cache-duration split, and three have splits
+inconsistent with their reported write total. The instrument uses the reported
+total with a flagged one-hour fallback. No unknown model prices remain.
+
+| Context | transcripts | turns | raw input (M) | API-$ | modeled startup-$ | $/1k/month |
+|---|---|---|---|---|---|---|
+| main | 69 | 7,674 | 2361.500 | $2,496.16 | $320.44 | $4.92705 |
+| workflow-subagent | 124 | 1,162 | 116.013 | $213.95 | $100.96 | $1.81050 |
+| Explore | 92 | 2,643 | 274.531 | $251.32 | $19.30 | $1.83950 |
+| general-purpose | 60 | 1,599 | 197.960 | $230.35 | $65.87 | $1.42375 |
+| Plan | 21 | 520 | 67.682 | $119.03 | $6.76 | $0.52750 |
+| fork | 7 | 162 | 79.770 | $55.01 | $57.45 | $0.13450 |
+| claude-code-guide | 5 | 45 | 2.468 | $0.67 | $0.34 | $0.01025 |
+| **total** | **378** | **13,805** | **3099.925** | **$3,366.49** | **$571.13** | — |
+
+Unrounded rows sum to the total; independently rounded columns may differ.
+The rate for the four assumed CLAUDE.md-loading contexts is $8.2958/1k/month:
+main + workflow-subagent + general-purpose + fork. Applied uniformly:
+
+| Guide version | bytes | estimated tokens | modeled $/month |
+|---|---|---|---|
+| main baseline | 39,991 | 18,479 | $153.30 |
+| S2 experiment | 21,144 | 9,770 | $81.05 |
+| after convention restoration in this review | 21,334 | 9,858 | $81.78 |
+
+These estimate startup-only costs. Path-scoped rules can load later, so the
+startup reduction is not a measurement of net lifetime session savings.
+The 0.462 estimate comes from Opus 5; applying it across models is an assumption.
+The restored guide adds 190 B (~88 tokens, ~$0.73/month under this model) to S2.
