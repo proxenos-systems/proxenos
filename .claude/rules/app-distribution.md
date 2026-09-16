@@ -1,0 +1,46 @@
+---
+paths:
+  - "app/**"
+  - "scripts/build-app-*.sh"
+  - "scripts/codesign-proxd-macos.sh"
+  - "scripts/package-proxd-bundle.sh"
+  - "scripts/ci-app-*"
+  - ".github/workflows/release.yml"
+---
+
+# App + Linux packaging + release — invariant headlines (path-scoped)
+
+Headlines only. Full normative text: `docs/architecture/invariants.md`
+§"Control-plane app + distribution" + §"Linux packaging — AppImage + systemd
+user service". Maintenance: a new headline for this subtree goes HERE, never
+into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
+
+### Control-plane app + distribution
+- The app is an ordinary IPC client (Principle 17, no authority); Rust↔TS DTO
+  drift is a build error (ts-rs codegen, CI-checked).
+- No UI element shifts already-placed elements (no-CLS): transient content
+  fills a reserved slot or goes out-of-flow.
+- The Fleet + Grants panes are ordinary READ surfaces (tags 98/99) — no new
+  authority, nothing persisted; Grants decodes with the enforcement codecs.
+- Updater: pinned pubkey, https-only endpoint, download+verify in the Rust
+  core; the daemon helper updates with the app (one bundle, one version); no
+  Mac App Store.
+- macOS signing is inside-out (`proxd` signed first with its entitlements);
+  the release embeds the REAL guest image; the codesign self-probe is
+  startup-logging only.
+
+### Linux packaging — AppImage + systemd user service
+- `proxd` never runs inside a sandbox-packaged app: the unsandboxed AppImage is
+  the sole vehicle; Flatpak is a structural non-goal; `deb` a build
+  convenience only.
+- The `desktop` cargo feature stays OFF by default (the webkit2gtk-less `linux`
+  `--workspace` gate stays types-only) and never regresses macOS.
+- `proxd` resolution is installed-then-bundled; a bundled `proxd` is copied to
+  `<state_dir>/bin/proxd` — the unit never ExecStart's the `$APPDIR` FUSE
+  mount.
+- The shipped AppImage is REPACKED to exclude bundled
+  `libwayland-*`/`libepoxy` (a HARD build step); updater artifacts are signed
+  AFTER the repack.
+- The Linux "daemon-updates-with-the-app" realization is a
+  version-check-and-refresh OFFER on the systemd user service (no-op for an
+  externally-managed `proxd`).

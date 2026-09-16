@@ -219,6 +219,12 @@ matching section. When you add or change an invariant, write it **in full
 there** and add/update **one line** here — never grow a multi-paragraph block
 back into this file.
 
+Subtree headlines live in path-scoped rules, loaded when a matching file is
+read — read the rule file itself before Bash-only, docs, or CI work on that
+subtree: `.claude/rules/vm-backends.md` (Firecracker + Windows HCS) ·
+`mesh.md` (mesh + grant plane) · `app-distribution.md` (app, Linux
+packaging, release) · `licensing.md` · `docs-tracker.md`.
+
 ### Audit & identity
 - Normative specs (SQL schemas, public Rust signatures, `.proto` in the phase
   docs) are normative; internal impl shape is the agent's discretion.
@@ -240,6 +246,10 @@ back into this file.
   `(actor_user, …)` tuple + the typed `Requestor` enum; no path collapses
   attribution to "the local operator" or assumes one user. `UserId` is the
   seat abstraction; multi-seat is additive, zero-migration.
+- `<state_dir>/config.toml` is the ONE sanctioned daemon-behaviour addition
+  (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's
+  config write surface is KEY-SCOPED and enumerated: `http_listen` +
+  `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
 
 ### Capabilities
 - The capability framework is the architectural keystone (Principle 16): every
@@ -348,6 +358,8 @@ back into this file.
 - Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups` and
   `arcbox-vz` version pins (vendored under `third_party/`) are each a security
   review.
+- The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
+  digest in lockstep with `assets/base-image/`.
 
 ### Backends, pools & recipes
 (Full text: invariants.md §Sandboxing pool/adapter/recipe bullets; deep-dives
@@ -374,36 +386,6 @@ back into this file.
 - Tier-aware role mounts are per-ROLE; the seeded brokered recipes request the
   VM floor, the interactive + `register` variants pin container.
 
-### Linux micro-VM sandbox — Firecracker
-- The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
-  behind the frozen registry — one external micro-VM per sandbox; its
-  reconcile is identity-checked `killpg` then orphan; no `unsafe`.
-- Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
-  typed); each connection serves on a dedicated landlocked thread — the SOLE
-  fs boundary, refused at create where landlock cannot be ARMED (the LSM's
-  answer, never a kernel-version parse); symlink policy per ADR 0027 via the
-  vendored `p9`.
-- The share ceiling and the descriptor budget are ONE change: the bounded fid
-  table, the per-share reservation and `NOFILE_TARGET` move together, and a
-  create that cannot reserve refuses with the existing `unavailable` code.
-
-### Windows native sandbox — HCS Linux-UVM
-- One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
-  0013, the AVF twin); three per-UVM HvSocket ports mirror the vsock split;
-  `proxenos-hcs` is the sole NEW allowed-`unsafe` crate (Windows-only).
-- Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —
-  the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
-  a scoped named pipe; HvSocket bind is SDDL-principal-gated.
-- The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
-  default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
-  placeholder is retired — an unreadable credential drops the client.
-- Windows reconcile shuts helper-owned UVMs down BEFORE orphaning; a pass that
-  keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
-  WARN, the daemon starts) — never a refusal to start.
-- The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor);
-  harness role = writable guest tmpfs, workspace = vp9fs share (the one 564
-  port).
-
 ### Routing & inference endpoint
 (Full text: invariants.md §Routing + §Inference endpoint; deep-dives
 `routing.md` / `endpoint.md`.)
@@ -426,147 +408,6 @@ back into this file.
   append-only.
 - ONE inference body cap (`proxenos_types::MAX_REQUEST_BODY_BYTES`) across all
   three planes, request AND response; the over-cap refusal is flavor-shaped.
-
-### Control-plane app + distribution
-- The app is an ordinary IPC client (Principle 17, no authority); Rust↔TS DTO
-  drift is a build error (ts-rs codegen, CI-checked).
-- No UI element shifts already-placed elements (no-CLS): transient content
-  fills a reserved slot or goes out-of-flow.
-- `<state_dir>/config.toml` is the ONE sanctioned daemon-behaviour addition
-  (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's
-  config write surface is KEY-SCOPED and enumerated: `http_listen` +
-  `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
-- The Fleet + Grants panes are ordinary READ surfaces (tags 98/99) — no new
-  authority, nothing persisted; Grants decodes with the enforcement codecs.
-- Updater: pinned pubkey, https-only endpoint, download+verify in the Rust
-  core; the daemon helper updates with the app (one bundle, one version); no
-  Mac App Store.
-- macOS signing is inside-out (`proxd` signed first with its entitlements);
-  the release embeds the REAL guest image; the codesign self-probe is
-  startup-logging only.
-
-### Linux packaging — AppImage + systemd user service
-- `proxd` never runs inside a sandbox-packaged app: the unsandboxed AppImage is
-  the sole vehicle; Flatpak is a structural non-goal; `deb` a build
-  convenience only.
-- The `desktop` cargo feature stays OFF by default (the webkit2gtk-less `linux`
-  `--workspace` gate stays types-only) and never regresses macOS.
-- `proxd` resolution is installed-then-bundled; a bundled `proxd` is copied to
-  `<state_dir>/bin/proxd` — the unit never ExecStart's the `$APPDIR` FUSE
-  mount.
-- The shipped AppImage is REPACKED to exclude bundled
-  `libwayland-*`/`libepoxy` (a HARD build step); updater artifacts are signed
-  AFTER the repack.
-- The Linux "daemon-updates-with-the-app" realization is a
-  version-check-and-refresh OFFER on the systemd user service (no-op for an
-  externally-managed `proxd`).
-
-### Build, image & versioning
-- The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
-  digest in lockstep with `assets/base-image/`.
-- Docs don't drift from code: the audit-kind count + workspace version cited in
-  the docs are CI-checked (`docs_cite_current_*` in `proxenos-audit`);
-  milestone/phase status lives in the phase summary / PRD header + `git log`.
-- Doc citations are checked against the tree (`tracker.mjs cite`, run from
-  `tracker.mjs lint`; scope CLAUDE.md + `docs/architecture/**` +
-  `docs/decisions/**`): cited snake_case names must resolve, a cited `.sh`
-  enforcer must contain its bullet's tokens, a doc-cited `` `CONST = N` `` must
-  equal the code's. It never REQUIRES a citation.
-- Tracked-doc headers (`docs/decisions/` + `docs/future/`) are machine-read and
-  lint-enforced (`tools/tracker`); README index tables are generated regions;
-  GitHub issues are a one-way generated mirror (ADR 0025).
-
-### Licensing & contribution
-- Public core is **AGPL-3.0-only** (SPDX `license` field, never
-  `license-file`); relicensing is an ADR-level decision (ADR 0009); every
-  authored source file carries the SPDX + copyright header (CI `license` job).
-- All contributions are **CLA-covered** (Harmony HA-CAA now; coverage is the
-  invariant, not the flavor); a DCO alone is insufficient. CLA outbound-license
-  = "any terms" (§2.3) — load-bearing for the dual-license.
-- The `ee/` boundary is a **one-way edge**: `ee/` may depend on AGPL crates,
-  no AGPL crate on `ee/`; the zero-knowledge floor (cert/discovery/relay)
-  stays AGPL; the root gate stays green with `ee/` deleted.
-- Deps must be AGPL-outbound-compatible (`deny.toml` allow-list; no
-  `GPL-2.0-only`); mobile apps ship AGPL-3.0-only with the HA-CAA as a
-  distribution prerequisite.
-
-### Mesh coordinator & device identity
-- The mesh address IS the Ed25519 iroh `EndpointId`; a name binding is
-  authoritative ONLY via a phone-rooted-chain signature — the coordinator
-  publishes, never signs.
-- Transport is iroh behind the `MeshTransport` seam — the `mesh` feature ON by
-  default, runtime `[mesh]`-table-gated; the membership gate applies
-  symmetrically (dial-side too); relays are self-hosted only.
-- Cert/snapshot formats are v3 (ADRs 0019/0030), strict v3-only verifiers;
-  the byzantion/1.2 freeze discipline stands; verifier policy is
-  strictness-only.
-- The supervisor sweeps revoked live connections every tick; the ALPN registry
-  is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
-  admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
-  file-only, `verifier_policy` absent = Production.
-- `proxenos-agora` is distribution + naming, never enforcement/signing —
-  RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
-  advisory-only.
-- fsn1 is GRADUATED: the durable SE root under `Production`, permanently.
-- External-signer minting keeps the ⑥ stamping discipline; the iOS shim is
-  marshaling-only; the committed mesh-cert vectors are the cross-language
-  conformance contract.
-- Proxenos Root's egress is BOUNDED and the nine ceremony/signing files stay
-  byte-unchanged — asserted by `ios/tools/assert-bounded-egress.sh`.
-- The ceremony request schema is v5 (ADR 0030 + the Chunk-E grant block):
-  the structural `existing`/`new` split, phone-allocated uuids, REQUIRED
-  `installed_epoch` AND `grants` (a closed `op`; signer-owned fields refuse
-  by presence; the grant-seq floor refuse-never-skip-ahead); Proxenos Root
-  accepts v5 ONLY.
-- The relay ceiling is seat-side: effective = authorized ∩ `relay_selection`,
-  never widens; out-of-ceiling dial hints STRIP, never refuse.
-- The coordinator serving half is EMBEDDED in proxd (ADR 0020),
-  `serve_coordinator` default-false; served traffic never audited; the RELAY
-  half never enters proxd. `mesh.snapshot_rejected` emission is bounded
-  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up).
-- The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
-  AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
-- The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
-  `FleetPeer` attribution); the host listener gained nothing.
-- A FIRST bind on the Apple rail confirms liveness with the App Store Server
-  API and fails CLOSED; only signed fields decide.
-- The mesh-status read (tag 98) is RAM-only advisory; `gate_reason` is the ONE
-  relay-authored field — UNTRUSTED, length-bounded twice, classified into
-  project-authored copy.
-- The app's ceremony composer is ceiling-only over unchanged membership; the
-  phone's diff + replay ledger remain the gate — the app never signs.
-- The fleet inference data plane is envelope-gated and sweep-covered
-  (`proxenos/inference/1`, grant 25); hosted never offered cross-node.
-- The ssh dial door (tag 102) refuses ENTIRELY pre-switch (tag-91 contract);
-  the pin store (`<state_dir>/ssh/host-pins`, known_hosts format) pins first
-  connect, refuses a mismatch pre-splice naming the seat, re-pins on removal;
-  unset ⇒ `unavailable`; refusal reasons relay only from the registered 12.
-- The cert binds authorization; mutable operational policy lives in the
-  coordinator/`ee/` layer (ADR 0012).
-- Self-host has no plaintext mode: backends are localhost-only behind the
-  encrypted mesh; a non-loopback local `endpoint_url` refuses `bad_request`.
-- A `device_uuid` is permanently bound to its first enrollment — re-enrolling
-  means a NEW identity, never a retired one (ADR 0030; tombstones detect
-  reuse).
-- Device/root signing is P-256/ECDSA, hardware-resident, exactly one algorithm
-  per cert `format_version`; three keys kept distinct.
-- A cert's Ed25519 key slots are validated by the validator, not by their
-  consumers: canonical and **exactly prime order** at mint AND `verify_cert`;
-  envelope clause 3 uses `verify_strict` — a low-order slot admits a forgery
-  needing no private key.
-
-### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
-- Enforcement is `off`/`audit`/`on`, default off; arming without `[mesh]`
-  refuses startup.
-- Install is iff-strictly-greater on `seq`, a park is not a rejection, and a
-  strictly-newer install wakes the mesh sweep (the tick is the backstop); the
-  seat names itself by SOLE binding (a tie resolves to none) and an unownable
-  seat authorizes nothing.
-- ONE staleness predicate serves the verdict and the read; the 3 `grant.*`
-  kinds are append-only; `set_installed` carries the anchor + the revoked ids.
-- Tag 99 is a local `SystemMetadata` read returning the whole set in signed
-  order, never a verdict; `GrantObserve` is the recorded split with two
-  triggers, one of which (an a2a grant-read op) fails open.
 
 ## Workflow conventions
 
@@ -616,6 +457,8 @@ back into this file.
 - `unsafe` is disallowed outside the four crates the README enumerates
   (`proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`,
   `proxenos-hcs`); each block carries a `// SAFETY:` comment.
+- Every authored source file carries the SPDX + copyright header (CI `license`
+  job).
 - `time` crate (not `chrono`); RFC 3339 with the `Z` suffix via
   `OffsetDateTime::now_utc().format(&Rfc3339)` — the audit hash and the
   `audit_entries.timestamp` column commit to the same byte string.

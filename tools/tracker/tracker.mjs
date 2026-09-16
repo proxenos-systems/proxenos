@@ -760,7 +760,7 @@ async function cmdSync({ dryRun, expectClean }) {
 // It never REQUIRES a citation, and it cannot tell a real pin from a test that
 // pins the wrong shape. Grammar + scope rationale in tools/tracker/README.md.
 
-const CITE_SCOPE = ['CLAUDE.md', 'docs/architecture', 'docs/decisions'];
+const CITE_SCOPE = ['CLAUDE.md', '.claude/rules', 'docs/architecture', 'docs/decisions'];
 
 // The code index is DERIVED, not curated: every tracked non-markdown text file,
 // per `git ls-files`. That inherits .gitignore (no target/, no node_modules/),

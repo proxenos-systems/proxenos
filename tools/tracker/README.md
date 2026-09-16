@@ -70,7 +70,8 @@ closed (completed), Declined → closed (not-planned); labels add `kind:*` and
 
 A separate corpus and a separate grammar from the header lint above; it shares
 only the findings/report/exit-code machinery. Scope is the **normative** docs —
-`CLAUDE.md`, `docs/architecture/**.md`, `docs/decisions/**.md`. PRDs,
+`CLAUDE.md`, `.claude/rules/**.md` (CLAUDE.md's path-scoped overflow),
+`docs/architecture/**.md`, `docs/decisions/**.md`. PRDs,
 `docs/foundation/` and `docs/future/` are deliberately out: a PRD is a dated
 record of what was planned and built, not a contract re-read before a change,
 and stale citations there are history, not drift. That exclusion holds only

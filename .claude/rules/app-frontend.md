@@ -1,12 +1,12 @@
 ---
-paths: ["app/**", "crates/proxenos-app/**"]
+paths: ["app/**"]
 ---
 
 # App frontend conventions (`app/`, v1.0/8.3+)
 
-Path-scoped rule: loads when working under `app/` or `crates/proxenos-app/`
-(the Rust half of the DTO bindings). Moved out of CLAUDE.md in the 2026-08
-compaction pass; the app-related *invariants* stay in CLAUDE.md's checklist.
+Path-scoped rule: loads when working under `app/` (including `app/src-tauri/`,
+the Rust half of the DTO bindings). Moved out of CLAUDE.md in the 2026-08
+compaction pass. App + distribution invariant headlines: `app-distribution.md`.
 
 - **Svelte 5 runes ONLY — no stores, no `$:`, no legacy reactivity**;
   `svelte-check` is in the gate (CI `app` job) beside the ts-rs codegen drift
