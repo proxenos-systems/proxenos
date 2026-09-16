@@ -148,9 +148,10 @@ if [ "$tier" = full ]; then
   run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 fi
 
-# Informational only (never affects exit status): CLAUDE.md is loaded into
-# every agent session. Its shape is enforced by `tracker.mjs lint`, not a byte
-# budget; 6/13 is the measured tokens-per-byte ratio (2026-09-16).
+# Informational only (never affects exit status): CLAUDE.md loads into the
+# contexts measure.py models (main, workflow, general-purpose, fork). Its shape
+# is enforced by `tracker.mjs lint`, not a byte budget; 6/13 approximates the
+# measured tokens-per-byte ratio (18,479/39,991, 2026-09-16).
 claude_md_bytes=$(wc -c < CLAUDE.md | tr -d ' ')
 echo "INFO  CLAUDE.md ${claude_md_bytes} bytes (~$((claude_md_bytes * 6 / 13)) tokens; tools/context-footprint/measure.py --claude-md for the monthly cost)"
 

@@ -2,7 +2,7 @@
 
 > **Status:** Open
 > **Kind:** deferred-refinement
-> **Blocking:** Not blocking. The 2026-09 context-footprint work measured
+> **Blocking:** Not blocking. The 2026-09 context-footprint work investigated
 > two roster levers and took neither: a read-only project verifier agent
 > (applicability not established) and a `local-explore` offload skill (the local arm
 > did not pass the Explore replay). Both have a trigger below.
@@ -22,7 +22,7 @@ has not been measured. The available probes are a general-purpose agent
 this proposed configuration.
 
 It is not added now for two reasons:
-- Nothing shows that a workflow `agent()` call can target a project agent.
+- For workflow runs: nothing shows that a workflow `agent()` call can target a project agent.
   S1 observed only that `CLAUDE_CODE_SUBAGENT_MODEL` reaches workflow agents.
 - Cost alone does not establish that a narrowed read-only agent can serve
   those workflows. The corrected review snapshot has a ~$214/month workflow
@@ -32,8 +32,13 @@ It is not added now for two reasons:
   workflow token usage, not half of the superseded $316 row.
 
 **Trigger:** `tools/context-footprint/measure.py` shows a general-purpose or
-workflow line above **$200/month** that a narrowed read-only agent could
-serve, and a workflow (or the parent) can be shown to launch a project agent.
+workflow line above **$200/month**, AND a measured sample of that same line's
+runs shows that a read-only project agent with `tools: Bash, Glob, Grep, Read`
+and `omitClaudeMd: true` can serve the work. For the workflow line, also
+demonstrate that a workflow `agent()` call can target that project agent.
+Launching from the parent is already demonstrated by the `cf-*` probes;
+it is sufficient for the general-purpose line. The dollar threshold alone
+does not fire this trigger; measured workload suitability remains required.
 
 ## (b) A `local-explore` offload skill
 

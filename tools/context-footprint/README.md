@@ -21,6 +21,9 @@ subdirectory. Use `--project` to select a separate worktree's transcript store.
 `--until 2026-09-16T19:49:25Z` pins an exclusive cutoff; the lower boundary is
 inclusive. Original first-turn context is retained for sessions crossing the
 boundary. Missing timestamps are excluded and reported, not guessed.
+Deduplication runs before the window filter: `--until` pins which responses
+count, not which copy of their usage wins (a same-id copy logged after the
+cutoff still supplies the usage). An immutable baseline is a saved `--json`.
 
 **Weighting:** indicative standard API-list prices, not subscription billing.
 Five-minute writes cost 1.25× input; one-hour writes cost 2×. Cache reads cost
@@ -29,6 +32,8 @@ Five-minute writes cost 1.25× input; one-hour writes cost 2×. Cache reads cost
 Unknown prices contribute zero to explicitly **incomplete** totals. Missing or
 inconsistent cache-duration metadata falls back to one-hour writes with a diagnostic.
 JSON includes `incomplete`, `unknown_models`, and diagnostic counts in both modes.
+`incomplete` means missing or invalid metadata or prices, not "free of modelling
+assumptions": the startup model's assumed one-hour write (below) never sets it.
 
 **Counting:** one API response can span several lines sharing `message.id`.
 The latest usage wins across the selected project, with the earliest occurrence
