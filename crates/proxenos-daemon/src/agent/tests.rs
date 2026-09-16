@@ -1454,3 +1454,54 @@ async fn probe_upstream_distinguishes_listener_refused_and_absent() {
         std::io::ErrorKind::NotFound
     );
 }
+
+/// Exercise the actual tracing formatter on both the success and failure arms.
+#[tokio::test]
+async fn upstream_probe_logs_one_bounded_line_and_closes_without_io() {
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(log.reopen().unwrap())
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    // A short path can contain a newline and still name a real Unix socket.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agent\nFORGED\x1b.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    report_upstream_probe(Some(&path), "from SSH_AUTH_SOCK").await;
+    let (mut peer, _) = listener.accept().await.unwrap();
+    let mut byte = [0];
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), peer.read(&mut byte))
+            .await
+            .unwrap()
+            .unwrap(),
+        0,
+        "the probe must send nothing and close even if the peer never reads"
+    );
+    let output = std::fs::read_to_string(log.path()).unwrap();
+    assert_eq!(
+        output.lines().count(),
+        1,
+        "path forged a second log line: {output:?}"
+    );
+    assert!(
+        !output.contains('\x1b'),
+        "path injected a terminal control byte"
+    );
+    assert!(output.contains("probe=\"ok\""));
+
+    let huge = std::path::PathBuf::from(format!("/{}", "\n".repeat(10_000)));
+    report_upstream_probe(Some(&huge), "configured").await;
+    let output = std::fs::read_to_string(log.path()).unwrap();
+    assert_eq!(output.lines().count(), 2);
+    let failure = output.lines().last().unwrap();
+    assert!(
+        failure.len() < 1500,
+        "path diagnostic is unbounded: {} bytes",
+        failure.len()
+    );
+    assert!(failure.contains("truncated"));
+    assert!(failure.contains("probe=\"failed\""));
+}

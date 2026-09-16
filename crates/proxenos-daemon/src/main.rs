@@ -646,31 +646,11 @@ async fn main() -> anyhow::Result<()> {
     // undetailed `upstream_unavailable` on the first sandbox sign, long
     // after the operator has walked away from the restart.
     #[cfg(unix)]
-    match &launch.ssh_agent_socket {
-        None => tracing::info!(
-            target: "agent",
-            source = launch.ssh_agent_socket_source.describe(),
-            "upstream agent socket"
-        ),
-        Some(path) => match agent::probe_upstream(path).await {
-            Ok(()) => tracing::info!(
-                target: "agent",
-                source = launch.ssh_agent_socket_source.describe(),
-                path = %path.display(),
-                probe = "ok",
-                "upstream agent socket"
-            ),
-            Err(error) => tracing::warn!(
-                target: "agent",
-                source = launch.ssh_agent_socket_source.describe(),
-                path = %path.display(),
-                probe = "failed",
-                %error,
-                "upstream agent socket unreachable — the door will answer upstream_unavailable \
-                 (macOS: check System Settings › Privacy & Security for proxd)"
-            ),
-        },
-    }
+    agent::report_upstream_probe(
+        launch.ssh_agent_socket.as_deref(),
+        launch.ssh_agent_socket_source.describe(),
+    )
+    .await;
     #[cfg(unix)]
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
         Arc::new(agent::AgentBroker {

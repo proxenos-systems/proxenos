@@ -398,6 +398,49 @@ pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()
         .map(drop)
 }
 
+/// The startup diagnostic, kept with the probe so both outcomes use one renderer.
+pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source: &str) {
+    match path {
+        None => tracing::info!(
+            target: "agent",
+            source = source,
+            "upstream agent socket"
+        ),
+        Some(path) => match probe_upstream(path).await {
+            Ok(()) => tracing::info!(
+                target: "agent",
+                source = source,
+                path = %upstream_path_for_log(path),
+                probe = "ok",
+                "upstream agent socket"
+            ),
+            Err(error) => tracing::warn!(
+                target: "agent",
+                source = source,
+                path = %upstream_path_for_log(path),
+                probe = "failed",
+                %error,
+                "upstream agent socket unreachable — the door will answer upstream_unavailable \
+                 (macOS: check System Settings › Privacy & Security for proxd)"
+            ),
+        },
+    }
+}
+
+/// Escape controls and non-ASCII bytes without allocating an unbounded copy of
+/// an environment/config path. The actual connect still uses the original path.
+fn upstream_path_for_log(path: &std::path::Path) -> String {
+    const MAX_PATH_BYTES: usize = 256;
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let mut rendered = bytes[..bytes.len().min(MAX_PATH_BYTES)]
+        .escape_ascii()
+        .to_string();
+    if bytes.len() > MAX_PATH_BYTES {
+        rendered.push_str("...[truncated]");
+    }
+    rendered
+}
+
 impl AgentConnectionSink for AgentBroker {
     fn available(&self) -> bool {
         self.upstream.is_some()
