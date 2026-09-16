@@ -33,6 +33,9 @@ PRICES = [
 ZERO = (0, 0, 0, 0)
 # Contexts that load CLAUDE.md at startup (Explore and Plan omit it).
 CLAUDE_MD_CONTEXTS = ("main", "workflow-subagent", "general-purpose", "fork")
+# Measured 2026-09-16 on Opus 5: a main session's first turn is 18,479 tokens
+# larger with the 39,991-byte CLAUDE.md than without it.
+TOKENS_PER_BYTE = 18479 / 39991
 
 unknown_models = set()
 
@@ -180,7 +183,7 @@ def main():
 
     if a.claude_md:
         size = os.path.getsize("CLAUDE.md")
-        tokens = size * 2 / 7
+        tokens = size * TOKENS_PER_BYTE
         rate = sum(k.get(c, 0) for c in CLAUDE_MD_CONTEXTS) * scale
         line = dict(bytes=size, tokens=round(tokens), usd_per_1k_month=round(rate, 2),
                     usd_month=round(tokens / 1000 * rate))
