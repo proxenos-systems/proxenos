@@ -642,14 +642,21 @@ function deriveF1(transcripts, thorFacts, fail) {
   const run = readJson(join(transcripts, `${p}-run.json`), fail, "F1 sidecar");
   readText(join(transcripts, `${p}-fingerprints.txt`), fail, "F1 fingerprint transcript");
   readText(join(transcripts, `${p}-ceremony.txt`), fail, "F1 ceremony transcript");
-  if (!installs || !postures || !verify || !meta || !tag98 || !run) return null;
+  // Absence of boot evidence is not evidence of an uninterrupted daemon.
+  // Old F1 decoders preserved only payload length, so validate the envelope
+  // and kind here; boot attribution needs the sequence, not decoded fields.
+  try { orderedRows(postures); } catch (e) { fail(`F1 posture inventory: ${e.message}`); return null; }
+  if (postures.some((r) => r.event_kind !== "grant.posture_resolved")) fail("F1 posture inventory: non-posture row");
+  if (!installs || !verify || !meta || !tag98 || !run) return null;
   const { head } = checkSeatSidecar(run, fail, "F1");
   if (run.leg !== "f1") fail(`F1 sidecar leg is ${JSON.stringify(run.leg)}`);
   const seq3 = installs.find((r) => r.event_kind === "grant.set_installed" && r.payload?.seq === F1_SEQ - 1) ?? null;
   const seq4 = installs.find((r) => r.event_kind === "grant.set_installed" && r.payload?.seq === F1_SEQ) ?? null;
   if (!seq3 || !seq4) fail(`F1: the install rows must carry seq ${F1_SEQ - 1} and seq ${F1_SEQ}`);
   if (seq3 && seq4 && !(seq3.sequence < seq4.sequence)) fail(`F1: seq ${F1_SEQ - 1} (${seq3.sequence}) does not precede seq ${F1_SEQ} (${seq4.sequence})`);
-  const bootsBetween = (Array.isArray(postures) ? postures : []).filter((r) => r.event_kind === "grant.posture_resolved" && seq3 && seq4 && r.sequence > seq3.sequence && r.sequence < seq4.sequence);
+  const boots = bootBoundaries(postures);
+  if (seq3 && !boots.some((r) => r.sequence < seq3.sequence)) fail("F1: no boot boundary before the seq-3 install");
+  const bootsBetween = boots.filter((r) => seq3 && seq4 && r.sequence > seq3.sequence && r.sequence < seq4.sequence);
   if (bootsBetween.length) fail(`F1: ${bootsBetween.length} boot(s) between the seq-${F1_SEQ - 1} and seq-${F1_SEQ} installs — revoked [] would be a first-install artifact`);
   if (seq4 && seq4.payload.records_verified !== F1_RECORDS) fail(`F1: seq ${F1_SEQ} records_verified ${seq4.payload.records_verified}, not ${F1_RECORDS}`);
   if (seq4 && (!Array.isArray(seq4.payload.revoked_grant_ids) || seq4.payload.revoked_grant_ids.length !== 0)) fail("F1: the seq-4 install revoked something");

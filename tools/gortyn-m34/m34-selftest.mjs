@@ -404,6 +404,11 @@ export const MUTATIONS = [
   ["key_covered present on the off seat", (T) => { findRow(T, "odin", (r) => served(r) && conn("c-clone")(r)).payload.key_covered = true; }, "the field must be ABSENT"],
   ["the odin boot at on", (T) => { for (const r of rowsOf(T, "odin")) if (r.event_kind === "grant.posture_resolved") r.payload.posture = "on"; }, "not off"],
   // F1.
+  ["F1 boot inventory empty", (T) => { T[`${PREFIX}-f1-posture-resolved-mac-dev.json`] = []; }, "F1: no boot boundary before the seq-3 install"],
+  ["F1 boot inventory not an array", (T) => { T[`${PREFIX}-f1-posture-resolved-mac-dev.json`] = {}; }, "F1 posture inventory: rows must be an array"],
+  ["F1 boot boundary only after both installs", (T) => { f1(T, "posture-resolved-mac-dev.json")[0].sequence = 103258; }, "F1: no boot boundary before the seq-3 install"],
+  ["F1 boot row relabelled", (T) => { f1(T, "posture-resolved-mac-dev.json")[0].event_kind = "grant.set_aging"; }, "F1 posture inventory: non-posture row"],
+  ["F1 boot inventory descending", (T) => { f1(T, "posture-resolved-mac-dev.json").push({ sequence: 76129, event_kind: "grant.posture_resolved", payload: {} }); }, "F1 posture inventory: rows are not strictly ascending"],
   ["the seq-3 install row missing", (T) => { T[`${PREFIX}-f1-set-installed-mac-dev.jsonl`] = T[`${PREFIX}-f1-set-installed-mac-dev.jsonl`].split("\n").filter((l) => !l.includes('"seq":3')).join("\n"); }, "must carry seq 3 and seq 4"],
   ["the installs out of order", (T) => { T[`${PREFIX}-f1-set-installed-mac-dev.jsonl`] = T[`${PREFIX}-f1-set-installed-mac-dev.jsonl`].replace("76132", "203257"); }, "does not precede"],
   ["a boot between the installs", (T) => { f1(T, "posture-resolved-mac-dev.json").push({ sequence: 90000, event_kind: "grant.posture_resolved", payload: {} }); }, "boot(s) between"],
@@ -467,7 +472,7 @@ export const RECORD_MUTATIONS = [
   ["the hypothesis edited", (r) => { r.hypothesis = "M3.3"; }, "hypothesis is"],
 ];
 
-export const EXPECTED_MUTATIONS = 181;
+export const EXPECTED_MUTATIONS = 186;
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m34-"));
