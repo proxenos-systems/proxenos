@@ -1,0 +1,21 @@
+# M3.4-f1-p325-g2-prereads — before the G2 fleet gate
+date=2026-09-15T03:33:05Z head=4b0a4c71 thor_addr=192.168.1.35
+--- fleet.env seat rows
+FLEET_SEATS="
+thor    macos   dustin@192.168.1.35 local
+odin    linux   dustin@odin.idealsolenoid.com via=odin-dev
+frigg   linux   core@frigg.idealsolenoid.com via=frigg-mesh
+fulla   macos   fulla via=fulla-mesh
+mjolnir windows mjolnir
+baldur  windows proxenos@baldur.idealsolenoid.com
+"
+--- stealth thor
+Firewall stealth mode is off
+--- stealth fulla
+Firewall stealth mode is off
+--- reachability
+odin-dev: odin
+frigg-mesh: frigg
+fulla-mesh: Fulla.local
+mjolnir: Mjolnir
+baldur: Baldur

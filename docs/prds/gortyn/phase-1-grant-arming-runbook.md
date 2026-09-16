@@ -13,9 +13,17 @@ arm, `proxenos/ssh/1` admission, and the ssh-agent signing path.
 
 ## 0. Contract
 
-- **Audit mode is a REQUIRED step, not an optional one.** §3. Skipping it is
-  the single most likely way to turn a correct-looking grant into a total
-  outage, and the reason is structural — see §2's `endpoint_host` triple.
+- **Audit mode is a REQUIRED step for a seat with a NON-local-sovereignty
+  backend, not an optional one.** §3. Skipping it there is the single most
+  likely way to turn a correct-looking grant into a total outage, and the
+  reason is structural — see §2's `endpoint_host` triple. An all-local,
+  ssh-only seat has no `endpoint_host` to mismatch and arms directly, WITH the
+  positive control at `on` (§4). *Scoped 2026-09-15 (gortyn/3.4, lens 3).*
+- **No posture changes ssh ADMISSION.** A serving seat evaluates and enforces
+  admission identically at `off` and `on` (gortyn/2.4 recorded its real-fleet
+  posture at `off`); `audit` WIDENS it — an uncovered member dial is admitted
+  advisory and revocation teardown is suspended. The admission stop is
+  `serve_ssh = false` + restart; an authorization change is tier 3 (§5).
 - **`enforce` is per seat**, resolved from `<state_dir>/config.toml`'s
   `[grants]` table at startup. There is no fleet-wide arm and no remote arm:
   a set is signed once for the fleet, but each seat decides what it does with
@@ -76,7 +84,15 @@ to last a week is exhausted in an afternoon and the seat starts refusing.
 The spend is committed inside the verdict, so it is not refunded when the
 attempt fails downstream.
 
-## 3. Audit mode — REQUIRED
+## 3. Audit mode — REQUIRED for a non-local backend
+
+Required whenever the seat's pool registry carries a backend whose
+sovereignty is not `local` (the inference-egress class is where a silent
+`endpoint_host` mismatch lives) — at arming AND again when such a backend is
+added to an armed seat later. Read the registry before deciding
+(`proxenos-test-client pool list` or the Pools pane; oMLX registers `local`).
+An all-local, ssh-only seat skips this section: what `audit` would catch on
+the signing class it cannot catch — see §4's positive control.
 
 Set `enforce = "audit"`, restart, and leave it there long enough to exercise
 every class the set covers.
@@ -115,9 +131,31 @@ not, the fix is a new signed set (§5 tier 3), not a posture change.
 enforce = "on"
 ```
 
-Restart. From here a denial is a refusal: the egress arm returns a failure the
-router treats as failover-eligible, ssh admission refuses the stream, and the
-signing path refuses to sign.
+Restart. From here a signing or egress denial is a refusal: the egress arm
+returns a failure the router treats as failover-eligible, and the signing path
+refuses to sign. ssh admission does not change — it refused an uncovered
+stream at `off` already (§0).
+
+**The socket rides the arming restart (gortyn/3.4 lens 3, H2/H3).** On a seat
+whose door forwards to a real upstream agent, write `ssh_agent_socket` (an
+ABSOLUTE path) in the SAME restart as `enforce = "on"`, never in an earlier
+one: at `off` the signing path computes no verdict, so a configured socket is
+an UNFILTERED signing oracle to every brokered sandbox — the operator's
+commit-signing keys included. The binary must already accept the key (any
+build before `72a7709`, 2026-09-07, refuses `ssh_agent_socket` as unknown and
+will not start — the `0.25.0` close `ddd6922` predates it), so promote the
+build BEFORE the config edit, and keep a copy of the prior `config.toml`.
+
+**Then the positive control, before anything else runs at `on`:** one served
+SIGN with the intended key through a brokered sandbox —
+`agent.request{outcome: served}` with an adjacent
+`grant.allowed{class: ssh-signing, advisory: false}` and
+`identities_answered == 1`. A mis-composed signing grant (wrong fingerprint,
+wrong subject, lapsed window) fails SILENTLY at `on`: the uncovered key is
+filtered from the identities answer and refused by the pre-check with NO
+`grant.denied` row, and the client sees only `Permission denied (publickey)`.
+The control is what turns that silence into a withheld-count row you can
+read.
 
 ## 5. Rollback — four tiers
 
@@ -136,10 +174,25 @@ recording what it would have done. This is the right first move during an
 incident: it restores service without discarding the evidence you need to fix
 the grant.
 
-**Tier 2 — disarm.** Nothing is evaluated at all; request handling is
-byte-identical to a daemon built before the plane existed. Use this when the
-evidence is already captured and you want the plane out of the picture
-entirely.
+**Tier 2 — disarm.** The signing and egress verdicts are no longer computed;
+ssh admission on a serving seat still evaluates and refuses (§0). With a real
+upstream agent configured, `off` is the WIDEST signing posture — every
+brokered sandbox can sign with every key the upstream holds — so a tier-2
+disarm on such a seat ALSO unsets `ssh_agent_socket` in the same edit — and
+unsetting it is NOT by itself a disarm: the door falls back to the daemon's
+own `SSH_AUTH_SOCK`, and a service-managed daemon is handed one it never
+asked for. *Observed on both seats at the gortyn/3.4 collection
+(2026-09-15): before arming, mac-dev read `source="from SSH_AUTH_SOCK"` for
+launchd's per-user agent (`/var/run/com.apple.launchd.*/Listeners`) and
+odin-dev for the systemd user agent (`/run/user/1000/ssh-agent.socket`),
+each probing ok. Both agents were empty and no sandbox was live, so nothing
+was exposed — but an inherited agent holding keys is a door nobody opened.*
+So: point `ssh_agent_socket` at a path that does not exist, so the door
+answers `upstream_unavailable` whatever the service manager injects, and
+CHECK it — the daemon's startup line names the resolved socket, its source
+(configured / from `SSH_AUTH_SOCK` / unset) and whether it probe-connected.
+Use this tier when the evidence is already captured and you want the
+verdicts out of the picture.
 
 **Tier 3 — a corrected set.** The only way to change a verdict. Sign at
 `seq + 1` (the signer owns the sequence) and deliver; install-iff-greater

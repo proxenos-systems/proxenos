@@ -19,29 +19,7 @@
 use crate::common::*;
 use anyhow::Result;
 use serde_json::Value;
-use std::path::Path;
 use std::process::Output;
-
-/// Run the CLI against the live daemon's state dir (it discovers the socket from
-/// `<state_dir>/socket-path`), returning the raw process output.
-fn run_cli(state_dir: &Path, args: &[&str]) -> Output {
-    let bin = locate_test_client_bin().expect("test-client bin located by the caller");
-    std::process::Command::new(&bin)
-        .arg("--state-dir")
-        .arg(state_dir)
-        .args(args)
-        .output()
-        .expect("spawn proxenos-test-client")
-}
-
-fn cli_ok(out: &Output) -> Value {
-    assert!(
-        out.status.success(),
-        "expected success; stderr={}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_slice(&out.stdout).expect("parse CLI stdout as JSON")
-}
 
 fn cli_err(out: &Output) -> String {
     assert!(
@@ -111,6 +89,48 @@ async fn recipe_management_through_cli() -> Result<()> {
         dests.iter().any(|d| d["host"] == "registry.npmjs.org"),
         "the seeded policy must permit the npm registry: {policy}"
     );
+
+    // --- gortyn/3.4: `--ssh HOST[:PORT]` (repeatable) appends `Ssh` rows
+    //     beside the harness Https rows, and `--agent-brokering` is now
+    //     readable from the printed descriptor. A bare host carries no port
+    //     (the policy admits the scheme default 22); a nonstandard port is
+    //     explicit — the ADR 0037 shape.
+    let ssh = cli_ok(&run_cli(
+        &state_dir,
+        &[
+            "recipe",
+            "register",
+            "--name",
+            "cli-test-ssh",
+            "--agent-brokering",
+            "--ssh",
+            "github.com",
+            "--ssh",
+            "localhost:2222",
+        ],
+    ));
+    assert_eq!(ssh["agent_brokering"], true, "{ssh}");
+    let ssh_dests = ssh["network_policy"]["allowed_destinations"]
+        .as_array()
+        .expect("the registered descriptor carries allowed_destinations");
+    let has = |host: &str, ports: &[u16], protocol: &str| {
+        ssh_dests.iter().any(|d| {
+            d["host"] == host
+                && d["ports"] == serde_json::json!(ports)
+                && d["protocols"] == serde_json::json!([protocol])
+        })
+    };
+    assert!(has("github.com", &[], "ssh"), "{ssh}");
+    assert!(has("localhost", &[2222], "ssh"), "{ssh}");
+    assert!(
+        has("github.com", &[443], "https"),
+        "the seeded row stays: {ssh}"
+    );
+    assert!(has("registry.npmjs.org", &[443], "https"), "{ssh}");
+    cli_ok(&run_cli(
+        &state_dir,
+        &["recipe", "remove", ssh["id"].as_str().unwrap()],
+    ));
 
     // --- register the api variant (the documented claude-code-api shape):
     //     base-url override + derived egress destination + the credential

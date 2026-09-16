@@ -1,0 +1,22 @@
+PASS  callback generation is refused on a public verb
+
+loopback-sshd-linux self-test: 111 checks (2 skipped), OK
+error: systemd state for ssh.socket is inconclusive (status=4, output='inactive')
+error: cannot determine the systemd listener owner; use --owner only after inspecting it manually
+REMOVED /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+Failed to stop proxenos-loopback-deadman.timer: Unit proxenos-loopback-deadman.timer not loaded.
+Failed to stop proxenos-loopback-deadman.service: Unit proxenos-loopback-deadman.service not loaded.
+error: systemd state for proxenos-loopback-deadman.timer is inconclusive (status=4, output='inactive')
+error: cannot prove legacy dead-man unit proxenos-loopback-deadman.timer is stopped; keeping its guards
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+=== p325 files
+total 16
+-rw-r--r--. 1 dustin dustin   0 Sep 14 11:00 00-ostree-cleanup.txt
+-rw-r--r--. 1 dustin dustin 113 Sep 14 11:01 00-selftest.txt
+-rw-r--r--. 1 dustin dustin 180 Sep 14 11:01 01-status-before.txt
+-rw-r--r--. 1 dustin dustin  84 Sep 14 11:01 02b-listener-after-revert.txt
+-rw-r--r--. 1 dustin dustin 462 Sep 14 11:01 02-revert-legacy.txt
+=== listener now
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*

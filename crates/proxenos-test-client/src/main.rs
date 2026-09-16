@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<std::process::ExitCode> {
     let args = cli::Args::parse();
     // The daemon listens on a UDS on Unix (discovered via state-dir/socket) and a
     // named pipe on Windows (well-known name; no on-disk discovery file).
@@ -88,7 +88,14 @@ async fn main() -> anyhow::Result<()> {
     let _ = close_session(&mut conn).await;
 
     println!("{}", serde_json::to_string_pretty(&result)?);
-    Ok(())
+    // The one command that reports a run rather than a value: the exec
+    // driver's verdict rides the exit status so a runner can gate on it
+    // without parsing stdout (the record is still printed in full).
+    Ok(if result.get("all_steps_ok") == Some(&Value::Bool(false)) {
+        std::process::ExitCode::FAILURE
+    } else {
+        std::process::ExitCode::SUCCESS
+    })
 }
 
 #[cfg(unix)]
@@ -525,7 +532,7 @@ fn opt_string(s: &str) -> Value {
 fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
     // Falls back to a length-only stub on decode failure or unknown kind
     // so the test client keeps working when the daemon ships a new
-    // payload type ahead of this binary. The four gortyn kinds below are
+    // payload type ahead of this binary. The first four gortyn kinds are
     // decoded because the real-fleet evidence is read THROUGH this binary
     // (gortyn/2.4): a ceremony's read-back (`mesh.snapshot_installed`,
     // `grant.set_installed`, `grant.set_rejected`) and the ssh flow rows,
@@ -606,8 +613,259 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
             }),
             Err(_) => unknown_payload(bytes),
         },
+        // gortyn/3.4: the m34 evidence is read THROUGH this binary too — the
+        // door rows, the verdict rows, the egress chain, the exec brackets and
+        // the launch provenance (`docs/prds/gortyn/phase-3-ssh-agent-brokering.md`
+        // 3.4). proto3 `optional` fields are written as the Option itself:
+        // `None` renders `null`, never a default — `key_covered` absent means
+        // no coverage check ran, `Some(false)` means one ran and said no, and
+        // the validator's DOGFOOD.container_off criterion is exactly that
+        // distinction.
+        "agent.request" => match audit_proto::AgentRequestPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "connection_id": p.connection_id,
+                "message_type": p.message_type,
+                "outcome": p.outcome,
+                "reason": p.reason,
+                "detail": p.detail,
+                "key_fingerprint": p.key_fingerprint,
+                "sign_kind": p.sign_kind,
+                "user": p.user,
+                "service": p.service,
+                "namespace": p.namespace,
+                "destination_fingerprint": p.destination_fingerprint,
+                "bound_by": p.bound_by,
+                "derived_device_uuid": p.derived_device_uuid,
+                "key_covered": p.key_covered,
+                "tainted": p.tainted,
+                "posture": p.posture,
+                "grant_id": p.grant_id,
+                "advisory_denial": p.advisory_denial,
+                "duration_us": p.duration_us,
+                "identities_answered": p.identities_answered,
+                "identities_withheld": p.identities_withheld,
+                "client_capability": p.client_capability,
+                "bind_attempt": p.bind_attempt,
+                "is_forwarding": p.is_forwarding,
+                "presence_capability": p.presence_capability,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "agent.connection_closed" => match audit_proto::AgentConnectionClosedPayload::decode(bytes)
+        {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "connection_id": p.connection_id,
+                "reason": p.reason,
+                "requests": p.requests,
+                "duration_us": p.duration_us,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "grant.allowed" => match audit_proto::GrantAllowedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "grant_id": p.grant_id,
+                "class": p.class,
+                "enforcement_point": p.enforcement_point,
+                "counted": p.counted,
+                "advisory": p.advisory,
+                "peer_device_uuid": p.peer_device_uuid,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "grant.denied" => match audit_proto::GrantDeniedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "reason": p.reason,
+                "class": p.class,
+                "enforcement_point": p.enforcement_point,
+                "advisory": p.advisory,
+                "peer_device_uuid": p.peer_device_uuid,
+                "presenting_endpoint_id": p.presenting_endpoint_id,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "grant.posture_resolved" => match audit_proto::GrantPostureResolvedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "posture": p.posture,
+                "max_set_staleness_secs": p.max_set_staleness_secs,
+                "subject_user": p.subject_user,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "grant.set_aging" => match audit_proto::GrantSetAgingPayload::decode(bytes) {
+            Ok(p) => json!({
+                "seq": p.seq,
+                "issued_at_unix": p.issued_at_unix,
+                "age_secs": p.age_secs,
+                "effective_ceiling_secs": p.effective_ceiling_secs,
+                "ceiling_source": p.ceiling_source,
+                "cert_not_after_unix": p.cert_not_after_unix,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "network.connection_attempted" => {
+            match audit_proto::NetworkConnectionAttemptedPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "sandbox_id": p.sandbox_id,
+                    "recipe_id": p.recipe_id,
+                    "destination_host": p.destination_host,
+                    "destination_port": p.destination_port,
+                    "protocol": p.protocol,
+                    "event_id": p.event_id,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "network.connection_allowed" => {
+            match audit_proto::NetworkConnectionAllowedPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "event_id": p.event_id,
+                    "policy_capability_id": p.policy_capability_id,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "network.connection_denied" => {
+            match audit_proto::NetworkConnectionDeniedPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "event_id": p.event_id,
+                    "denial_reason": p.denial_reason,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "network.connection_closed" => {
+            match audit_proto::NetworkConnectionClosedPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "event_id": p.event_id,
+                    "bytes_uploaded": p.bytes_uploaded,
+                    "bytes_downloaded": p.bytes_downloaded,
+                    "duration_ms": p.duration_ms,
+                    "clean_close": p.clean_close,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "sandbox.created" => match audit_proto::SandboxCreatedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "kind": p.kind,
+                "owner_user": p.owner_user,
+                "owning_task": p.owning_task,
+                "authorizing_capability": p.authorizing_capability,
+                "effective_cpu_millicores": p.effective_cpu_millicores,
+                "label": p.label,
+                "recipe_content_hash": p.recipe_content_hash,
+                "mounts": mount_records_to_json(&p.mounts),
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.create_failed" => match audit_proto::SandboxCreateFailedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "spec_kind": p.spec_kind,
+                "reason": p.reason,
+                "detail": p.detail,
+                "authorizing_capability": p.authorizing_capability,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.exec_started" => match audit_proto::SandboxExecStartedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "argv_hash": p.argv_hash,
+                "authorizing_capability": p.authorizing_capability,
+                "wall_time_ms": p.wall_time_ms,
+                "tty": p.tty,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.exec_completed" => match audit_proto::SandboxExecCompletedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "argv_hash": p.argv_hash,
+                "exit_code": p.exit_code,
+                "wall_time_elapsed_ms": p.wall_time_elapsed_ms,
+                "peak_memory_bytes": p.peak_memory_bytes,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.exec_failed" => match audit_proto::SandboxExecFailedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "argv_hash": p.argv_hash,
+                "reason": p.reason,
+                "detail": p.detail,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.signal_sent" => match audit_proto::SandboxSignalSentPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "signal": p.signal,
+                "authorizing_capability": p.authorizing_capability,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.destroyed" => match audit_proto::SandboxDestroyedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "sandbox_id": p.sandbox_id,
+                "reason": p.reason,
+                "authorizing_capability": p.authorizing_capability,
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
+        "sandbox.unexpected_termination" => {
+            match audit_proto::SandboxUnexpectedTerminationPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "sandbox_id": p.sandbox_id,
+                    "termination_reason": p.termination_reason,
+                    "exit_code": p.exit_code,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "sandbox.orphan_reconciled" => {
+            match audit_proto::SandboxOrphanReconciledPayload::decode(bytes) {
+                Ok(p) => json!({
+                    "sandbox_id": p.sandbox_id,
+                    "reason": p.reason,
+                }),
+                Err(_) => unknown_payload(bytes),
+            }
+        }
+        "recipe.launched" => match audit_proto::RecipeLaunchedPayload::decode(bytes) {
+            Ok(p) => json!({
+                "recipe_id": p.recipe_id,
+                "name": p.name,
+                "sandbox_id": p.sandbox_id,
+                "lifecycle_capability_id": p.lifecycle_capability_id,
+                "network_policy_capability_id": p.network_policy_capability_id,
+                "exec_capability_id": p.exec_capability_id,
+                "recipe_content_hash": p.recipe_content_hash,
+                "mounts": mount_records_to_json(&p.mounts),
+            }),
+            Err(_) => unknown_payload(bytes),
+        },
         _ => unknown_payload(bytes),
     }
+}
+
+/// The shared mount record on `sandbox.created` and `recipe.launched`
+/// (`MountRecordProto` — backend truth since byzantion/9.1).
+fn mount_records_to_json(mounts: &[audit_proto::MountRecordProto]) -> Vec<Value> {
+    mounts
+        .iter()
+        .map(|m| {
+            json!({
+                "guest_path": m.guest_path,
+                "host_path": m.host_path,
+                "read_write": m.read_write,
+                "realization": m.realization,
+                "role": m.role,
+            })
+        })
+        .collect()
 }
 
 fn unknown_payload(bytes: &[u8]) -> Value {
@@ -1239,6 +1497,18 @@ async fn sandbox_exec(
     command_payload: Vec<u8>,
     exec_capability_id: &str,
 ) -> anyhow::Result<Value> {
+    let report = sandbox_exec_report(conn, sandbox_id, command_payload, exec_capability_id).await?;
+    Ok(execution_report_to_json(&report))
+}
+
+/// One tag-45 exec, returning the decoded report (the exec driver reads the
+/// report itself; `sandbox exec` renders it).
+async fn sandbox_exec_report(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    command_payload: Vec<u8>,
+    exec_capability_id: &str,
+) -> anyhow::Result<sbx::ExecutionReportProto> {
     let frame = proto::ClientFrame {
         request_id: 45,
         body: Some(proto::client_frame::Body::SandboxExec(
@@ -1254,11 +1524,8 @@ async fn sandbox_exec(
         frame,
         "SandboxExec",
         proto::server_frame::Body::SandboxExec,
-        r => {
-            let report = sbx::ExecutionReportProto::decode(r.report_payload.as_slice())
-                .context("decode ExecutionReport")?;
-            Ok(execution_report_to_json(&report))
-        }
+        r => sbx::ExecutionReportProto::decode(r.report_payload.as_slice())
+            .context("decode ExecutionReport")
     )
 }
 
@@ -2487,6 +2754,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             interactive,
             tier,
             agent_brokering,
+            ssh,
         } => {
             recipe_register(
                 conn,
@@ -2498,6 +2766,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 *interactive,
                 *tier,
                 *agent_brokering,
+                ssh,
             )
             .await
         }
@@ -2510,6 +2779,9 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             workspace,
             harness,
             submit_async,
+            exec,
+            exec_wall_ms,
+            keep,
         } => {
             recipe_launch(
                 conn,
@@ -2517,6 +2789,11 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 workspace.as_deref(),
                 harness.as_deref(),
                 *submit_async,
+                &ExecDriver {
+                    steps: exec,
+                    wall_time_ms: *exec_wall_ms,
+                    keep: *keep,
+                },
             )
             .await
         }
@@ -2534,6 +2811,7 @@ async fn recipe_register(
     interactive: bool,
     tier: cli::TierArg,
     agent_brokering: bool,
+    ssh: &[String],
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // byzantion/8.3: the interactive runbook is the config-dir Bind-mount
@@ -2566,7 +2844,7 @@ async fn recipe_register(
     // take none of Claude Code's variant knobs. `--model` overrides the brokered
     // alias; everything else is rejected loudly. OpenCode is registerable here
     // but is NOT a seeded default (best-effort local tool-calling).
-    if let cli::HarnessArg::Pi | cli::HarnessArg::Opencode = harness {
+    let mut recipe = if let cli::HarnessArg::Pi | cli::HarnessArg::Opencode = harness {
         if base_url.is_some() {
             return Err(anyhow!(
                 "--harness {} is broker-only; do not pass --base-url",
@@ -2596,15 +2874,13 @@ async fn recipe_register(
         // REGISTERED copy carries the operator's explicit `--tier` choice
         // (default: container — the escape-hatch posture).
         r.kind_requested = kind_for_tier;
-        r.agent_brokering = agent_brokering;
         if let Some(m) = model {
             r.endpoint_config.model_override = Some(m.to_string());
         }
         r.validate()
             .map_err(|e| anyhow!("the built-in harness recipe is invalid: {e}"))?;
-        return register_built_recipe(conn, &capability_id, &r).await;
-    }
-    let mut recipe = if interactive {
+        r
+    } else if interactive {
         // The interactive-broker variant (future/0030): broker-only (reject
         // --base-url) and credential-required (claude's own startup auth gate
         // needs the key — see claude_code_interactive_broker_variant).
@@ -2643,8 +2919,51 @@ async fn recipe_register(
         r
     };
     recipe.agent_brokering = agent_brokering;
+    // The builders' policies are validated already; a validated destination
+    // pushed onto a validated policy stays valid, and `validate()` re-checks
+    // the whole descriptor below regardless.
+    recipe
+        .network_policy
+        .allowed_destinations
+        .extend(ssh_destinations(ssh)?);
     recipe.validate()?;
     register_built_recipe(conn, &capability_id, &recipe).await
+}
+
+/// `--ssh HOST[:PORT]` → one `Ssh` destination each (gortyn/3.4). A bare
+/// host carries NO port so the policy admits the scheme default (22) —
+/// the ADR 0037 shape; a nonstandard port is explicit. The split is on the
+/// LAST colon and a host still holding one is refused: an IPv6 literal
+/// would parse as host `::1` port `2222` or `::` port `1`, and neither is
+/// what was typed.
+fn ssh_destinations(specs: &[String]) -> anyhow::Result<Vec<proxenos_recipes::AllowedDestination>> {
+    specs
+        .iter()
+        .map(|spec| {
+            let (host, ports) = match spec.rsplit_once(':') {
+                Some((host, port)) => {
+                    let port: u16 = port
+                        .parse()
+                        .map_err(|e| anyhow!("--ssh {spec}: port {port:?} is not a u16: {e}"))?;
+                    (host, vec![port])
+                }
+                None => (spec.as_str(), vec![]),
+            };
+            if host.contains(':') {
+                return Err(anyhow!(
+                    "--ssh {spec}: IPv6 literals are not accepted — use a hostname"
+                ));
+            }
+            let pattern = proxenos_recipes::DnsHostPattern::parse(host)
+                .map_err(|e| anyhow!("--ssh {spec}: {e}"))?;
+            proxenos_recipes::AllowedDestination::new(
+                pattern,
+                ports,
+                vec![proxenos_recipes::Protocol::Ssh],
+            )
+            .map_err(|e| anyhow!("--ssh {spec}: {e}"))
+        })
+        .collect()
 }
 
 /// Encode a built-in recipe descriptor, register it (the daemon ignores the
@@ -2768,12 +3087,28 @@ async fn recipe_policy(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
     )
 }
 
+/// The `--exec` steps of a `recipe launch` (gortyn/3.4): the one-session
+/// driver the m34 dogfood runs through. Empty `steps` ⇒ the plain launch.
+struct ExecDriver<'a> {
+    steps: &'a [String],
+    wall_time_ms: u64,
+    keep: bool,
+}
+
+/// How long the FIRST step retries `not_found` while the in-guest
+/// entrypoint completes its control-channel handshake (the live rig's
+/// `sandbox_exec_when_ready` contract). A later `not_found` means the
+/// sandbox is gone and fails fast.
+const EXEC_READY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
+const EXEC_READY_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+
 async fn recipe_launch(
     conn: &mut Connection,
     recipe_id: &str,
     workspace: Option<&str>,
     harness: Option<&str>,
     submit_async: bool,
+    driver: &ExecDriver<'_>,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // Both roles are optional at the CLI (byzantion/9.5). The daemon decides
@@ -2824,13 +3159,139 @@ async fn recipe_launch(
         request_id: 84,
         body: Some(proto::client_frame::Body::LaunchRecipe(request)),
     };
-    send_and_match!(
+    let launched = send_and_match!(
         conn,
         frame,
         "LaunchRecipe",
         proto::server_frame::Body::LaunchRecipe,
-        r => launch_response_to_json(&r)
-    )
+        r => Ok(r)
+    )?;
+    if driver.steps.is_empty() {
+        return launch_response_to_json(&launched);
+    }
+    drive_exec_steps(conn, &launched, driver).await
+}
+
+/// Run every `--exec` step in order over the open session, then destroy
+/// unless `--keep`. A nonzero exit is a REPORT (the step ran); a transport
+/// or daemon error is recorded on the step and the run continues, so the
+/// record always names every step that was asked for. The verdict is
+/// `all_steps_ok`, which `main` folds into the exit status.
+async fn drive_exec_steps(
+    conn: &mut Connection,
+    launched: &proto::LaunchRecipeResponse,
+    driver: &ExecDriver<'_>,
+) -> anyhow::Result<Value> {
+    // Decode launch metadata before running anything: a malformed setup report
+    // must not erase the transcript after side effects have already happened.
+    let launch = launch_response_to_json(launched)?;
+    let mut steps = Vec::with_capacity(driver.steps.len());
+    let mut all_ok = true;
+    for (index, step) in driver.steps.iter().enumerate() {
+        let argv = exec_step_argv(step);
+        let started_ns = unix_nanos();
+        let outcome = loop {
+            let payload = build_exec_command_payload(argv.clone(), driver.wall_time_ms);
+            match sandbox_exec_report(
+                conn,
+                &launched.sandbox_id,
+                payload,
+                &launched.exec_capability_id,
+            )
+            .await
+            {
+                Ok(report) => break Ok(report),
+                Err(e)
+                    if index == 0
+                        && e.to_string().contains("code=not_found")
+                        && unix_nanos().saturating_sub(started_ns)
+                            < EXEC_READY_DEADLINE.as_nanos() as u64 =>
+                {
+                    tokio::time::sleep(EXEC_READY_POLL).await;
+                }
+                Err(e) => break Err(e),
+            }
+        };
+        let ended_ns = unix_nanos();
+        all_ok &= matches!(&outcome, Ok(r) if r.has_exit_code && r.exit_code == 0);
+        let outcome = outcome.map_err(|e| e.to_string());
+        steps.push(exec_step_to_json(
+            &argv,
+            outcome.as_ref(),
+            started_ns,
+            ended_ns,
+        ));
+    }
+    let cleanup_error = if driver.keep {
+        None
+    } else {
+        sandbox_destroy(
+            conn,
+            &launched.sandbox_id,
+            "recipe launch --exec driver finished",
+            &launched.lifecycle_capability_id,
+        )
+        .await
+        .err()
+        .map(|error| error.to_string())
+    };
+    let mut record = json!({
+        "launch": launch,
+        "steps": steps,
+        "destroyed": !driver.keep && cleanup_error.is_none(),
+        "kept": driver.keep,
+        "all_steps_ok": all_ok && cleanup_error.is_none(),
+    });
+    if let Some(error) = cleanup_error {
+        record["cleanup_error"] = json!(error);
+    }
+    Ok(record)
+}
+
+/// Each `--exec` value is ONE shell command, run verbatim under `sh -c`
+/// (the live rig's `recipe_sh` shape): the m34 steps carry nested quoting
+/// (`claude -p '…' --output-format stream-json`) that a word-splitter would
+/// mangle, and `-c` rather than `-lc` keeps a login profile from clobbering
+/// the env the daemon injected.
+fn exec_step_argv(step: &str) -> Vec<String> {
+    vec!["/bin/sh".into(), "-c".into(), step.into()]
+}
+
+/// One step's record: the argv as run, the report (or the error that
+/// replaced it) and the host-side bracket, in Unix ns. stdout/stderr stay
+/// base64 — `sandbox exec`'s contract, and lossless for stream-json.
+fn exec_step_to_json(
+    argv: &[String],
+    outcome: Result<&sbx::ExecutionReportProto, &String>,
+    started_ns: u64,
+    ended_ns: u64,
+) -> Value {
+    let mut record = match outcome {
+        Ok(report) => execution_report_to_json(report),
+        Err(_) => json!({
+            "exit_code": Value::Null,
+            "termination_reason": Value::Null,
+            "stdout_base64": Value::Null,
+            "stderr_base64": Value::Null,
+            "wall_time_elapsed_ms": Value::Null,
+            "peak_memory_bytes": Value::Null,
+        }),
+    };
+    record["argv"] = json!(argv);
+    record["error"] = match outcome {
+        Ok(_) => Value::Null,
+        Err(e) => Value::String(e.clone()),
+    };
+    record["started_ns"] = json!(started_ns);
+    record["ended_ns"] = json!(ended_ns);
+    record
+}
+
+fn unix_nanos() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
 }
 
 /// The LaunchRecipeResponse JSON shape, shared by the sync door and a
@@ -2984,6 +3445,9 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             })
             .collect::<Vec<_>>(),
         "endpoint": endpoint,
+        // gortyn/3.2's opt-in, surfaced at 3.4 so a registered recipe's
+        // brokering posture is readable from the CLI's own output.
+        "agent_brokering": r.agent_brokering,
         // Handle REFS only — a credential id + target env var; a recipe row
         // (and so this dump) never holds key material.
         "credential_handles": r
@@ -3348,6 +3812,196 @@ fn filter_stage_str(i: i32) -> &'static str {
         P::FilterStagePeerUnreachable => "peer_unreachable",
         P::FilterStageCapabilityGate => "capability_gate",
         P::FilterStageUnspecified => "unspecified",
+    }
+}
+
+#[cfg(test)]
+mod ssh_destination_tests {
+    //! `--ssh HOST[:PORT]` (gortyn/3.4): the ADR 0037 shape — a bare host
+    //! carries no port (the policy admits the scheme default 22), a
+    //! nonstandard port is explicit, and the row lands in the descriptor
+    //! the content hash covers.
+
+    use super::*;
+    use proxenos_recipes::{AllowedDestination, DnsHostPattern, Protocol};
+
+    fn row(d: &AllowedDestination) -> (String, Vec<u16>, Vec<Protocol>) {
+        let host = match &d.host_pattern {
+            DnsHostPattern::Exact(h) => h.clone(),
+            DnsHostPattern::SubdomainGlob(h) => format!("*.{h}"),
+            other => panic!("unexpected host pattern {other:?}"),
+        };
+        (host, d.ports.clone(), d.protocols.clone())
+    }
+
+    #[test]
+    fn ssh_destinations_parses_host_and_host_port_and_refuses_bad_specs() {
+        let ok = ssh_destinations(&[
+            "github.com".into(),
+            "localhost:2222".into(),
+            "*.corp.example".into(),
+        ])
+        .unwrap();
+        let rows: Vec<_> = ok.iter().map(row).collect();
+        assert_eq!(
+            rows,
+            [
+                ("github.com".to_string(), vec![], vec![Protocol::Ssh]),
+                ("localhost".to_string(), vec![2222], vec![Protocol::Ssh]),
+                ("*.corp.example".to_string(), vec![], vec![Protocol::Ssh]),
+            ]
+        );
+        assert!(ssh_destinations(&[]).unwrap().is_empty());
+        for bad in ["x:0", "x:abc", "x:1:2", "::1", "[::1]:22", ":22", "x:", ""] {
+            let err = ssh_destinations(&[bad.to_string()])
+                .expect_err(bad)
+                .to_string();
+            assert!(err.starts_with("--ssh "), "{bad}: {err}");
+        }
+    }
+
+    /// Nothing else in the tree pins that the recipe hash moves with the
+    /// policy — the m34 record relies on it (each seat's hash is recorded,
+    /// thor's differs from odin's BY DESIGN because of its extra `--ssh`).
+    #[test]
+    fn ssh_destinations_change_the_recipe_content_hash() {
+        let plain = proxenos_recipes::claude_code_variant("m34", None, None, None).unwrap();
+        let mut with_ssh = proxenos_recipes::claude_code_variant("m34", None, None, None).unwrap();
+        with_ssh
+            .network_policy
+            .allowed_destinations
+            .extend(ssh_destinations(&["localhost:2222".into()]).unwrap());
+        with_ssh.validate().unwrap();
+        assert_ne!(
+            proxenos_recipes::content_hash(&plain).unwrap(),
+            proxenos_recipes::content_hash(&with_ssh).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod exec_driver_tests {
+    //! `recipe launch --exec` (gortyn/3.4): one step = one `sh -c` argv and
+    //! one record carrying the report or the error, plus the host bracket.
+
+    use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn exec_driver_keeps_completed_steps_when_destroy_fails() {
+        for disconnect in [false, true] {
+            let (client, server) = tokio::net::UnixStream::pair().unwrap();
+            let mut conn = Connection::from_uds_server(client).unwrap();
+            let mut peer = Connection::from_uds_server(server).unwrap();
+            let serving = tokio::spawn(async move {
+                for index in 0..2 {
+                    let request: proto::ClientFrame = peer.recv().await.unwrap().unwrap();
+                    assert!(matches!(
+                        request.body,
+                        Some(proto::client_frame::Body::SandboxExec(_))
+                    ));
+                    peer.send(&proto::ServerFrame {
+                        request_id: request.request_id,
+                        body: Some(proto::server_frame::Body::SandboxExec(
+                            proto::SandboxExecResponse {
+                                report_payload: sbx::ExecutionReportProto {
+                                    has_exit_code: true,
+                                    exit_code: 0,
+                                    has_stdout: true,
+                                    stdout: format!("step {index}").into_bytes(),
+                                    ..Default::default()
+                                }
+                                .encode_to_vec(),
+                            },
+                        )),
+                    })
+                    .await
+                    .unwrap();
+                }
+                let request: proto::ClientFrame = peer.recv().await.unwrap().unwrap();
+                assert!(matches!(
+                    request.body,
+                    Some(proto::client_frame::Body::SandboxDestroy(_))
+                ));
+                if !disconnect {
+                    peer.send(&proto::ServerFrame {
+                        request_id: request.request_id,
+                        body: Some(proto::server_frame::Body::Error(proto::Error {
+                            code: "unavailable".into(),
+                            message: "cleanup failed".into(),
+                        })),
+                    })
+                    .await
+                    .unwrap();
+                }
+            });
+            let steps = ["printf first".into(), "printf second".into()];
+            let launched = proto::LaunchRecipeResponse {
+                sandbox_id: "sandbox".into(),
+                ..Default::default()
+            };
+            let record = drive_exec_steps(
+                &mut conn,
+                &launched,
+                &ExecDriver {
+                    steps: &steps,
+                    wall_time_ms: 1000,
+                    keep: false,
+                },
+            )
+            .await
+            .expect("cleanup failure must preserve the transcript");
+            serving.await.unwrap();
+            assert_eq!(record["steps"].as_array().unwrap().len(), 2);
+            for index in 0..2 {
+                assert_eq!(record["steps"][index]["exit_code"], 0);
+                assert_eq!(
+                    record["steps"][index]["stdout_base64"],
+                    B64.encode(format!("step {index}"))
+                );
+            }
+            assert_eq!(record["destroyed"], false);
+            assert_eq!(
+                record["all_steps_ok"], false,
+                "the CLI must exit unsuccessfully"
+            );
+            assert!(!record["cleanup_error"].as_str().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn exec_step_record_carries_argv_report_and_timestamps() {
+        let argv = exec_step_argv("printf two; exit 3");
+        assert_eq!(argv, ["/bin/sh", "-c", "printf two; exit 3"]);
+        let report = sbx::ExecutionReportProto {
+            has_exit_code: true,
+            exit_code: 3,
+            termination_reason: String::new(),
+            has_stdout: true,
+            stdout: b"two".to_vec(),
+            has_stderr: true,
+            stderr: vec![],
+            wall_time_elapsed_ms: 12,
+            peak_memory_bytes: 4096,
+        };
+        let v = exec_step_to_json(&argv, Ok(&report), 1_000, 2_000);
+        assert_eq!(v["argv"], json!(["/bin/sh", "-c", "printf two; exit 3"]));
+        assert_eq!(v["exit_code"], 3);
+        assert_eq!(v["stdout_base64"], B64.encode(b"two"));
+        assert_eq!(v["started_ns"], 1_000);
+        assert_eq!(v["ended_ns"], 2_000);
+        assert!(v["error"].is_null(), "{v}");
+
+        let err = "daemon error: code=not_found message=gone".to_string();
+        let v = exec_step_to_json(&argv, Err(&err), 5, 9);
+        assert!(v["exit_code"].is_null(), "{v}");
+        assert!(v["stdout_base64"].is_null(), "{v}");
+        assert_eq!(v["error"], err);
+        assert_eq!(v["argv"], json!(argv));
+        assert_eq!(
+            (v["started_ns"].as_u64(), v["ended_ns"].as_u64()),
+            (Some(5), Some(9))
+        );
     }
 }
 
@@ -3733,5 +4387,356 @@ mod audit_payload_tests {
             decode_payload("ssh.stream_closed", &[0x0f]),
             json!({ "raw_payload_bytes": 1 })
         );
+    }
+
+    fn no_stub(v: &Value) {
+        assert!(v.get("raw_payload_bytes").is_none(), "{v}");
+    }
+
+    /// The door rows (gortyn/3.4). The four proto3 `optional` fields keep
+    /// their PRESENCE: `None` renders `null` (no coverage check ran — the
+    /// `off`-posture shape the DOGFOOD.container_off criterion reads),
+    /// `Some(false)` renders `false`, and a zero count present renders `0`.
+    #[test]
+    fn decode_payload_renders_agent_kinds_and_keeps_optional_presence() {
+        let unchecked = audit_proto::AgentRequestPayload {
+            sandbox_id: "sb-1".into(),
+            connection_id: "c-1".into(),
+            message_type: 13,
+            outcome: "served".into(),
+            reason: String::new(),
+            detail: String::new(),
+            key_fingerprint: "SHA256:k".into(),
+            sign_kind: "userauth".into(),
+            user: "git".into(),
+            service: "ssh-connection".into(),
+            namespace: String::new(),
+            destination_fingerprint: "SHA256:h".into(),
+            bound_by: "both".into(),
+            derived_device_uuid: String::new(),
+            key_covered: None,
+            tainted: false,
+            posture: "off".into(),
+            grant_id: String::new(),
+            advisory_denial: String::new(),
+            duration_us: 987,
+            identities_answered: None,
+            identities_withheld: Some(0),
+            client_capability: "destination_bound".into(),
+            bind_attempt: "verified".into(),
+            is_forwarding: None,
+            presence_capability: "cap-p".into(),
+        };
+        let v = decode_payload("agent.request", &unchecked.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["sandbox_id"], "sb-1");
+        assert_eq!(v["message_type"], 13);
+        assert_eq!(v["outcome"], "served");
+        assert_eq!(v["destination_fingerprint"], "SHA256:h");
+        assert_eq!(v["bound_by"], "both");
+        assert_eq!(v["posture"], "off");
+        assert_eq!(v["duration_us"], 987);
+        assert_eq!(v["client_capability"], "destination_bound");
+        assert_eq!(v["bind_attempt"], "verified");
+        assert_eq!(v["presence_capability"], "cap-p");
+        assert!(v["key_covered"].is_null(), "absent must stay absent: {v}");
+        assert!(v["identities_answered"].is_null(), "{v}");
+        assert_eq!(v["identities_withheld"], 0, "present zero is a zero: {v}");
+        assert!(v["is_forwarding"].is_null(), "{v}");
+        assert_eq!(v["tainted"], false);
+
+        let refused = audit_proto::AgentRequestPayload {
+            outcome: "refused".into(),
+            reason: "no_matching_grant".into(),
+            key_covered: Some(false),
+            posture: "on".into(),
+            identities_answered: Some(1),
+            is_forwarding: Some(false),
+            derived_device_uuid: "00000000-0000-4000-8000-000000005ea7".into(),
+            ..unchecked
+        };
+        let v = decode_payload("agent.request", &refused.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["reason"], "no_matching_grant");
+        assert_eq!(v["key_covered"], false, "checked-and-no is false: {v}");
+        assert_eq!(v["identities_answered"], 1);
+        assert_eq!(v["is_forwarding"], false);
+        assert_eq!(
+            v["derived_device_uuid"],
+            "00000000-0000-4000-8000-000000005ea7"
+        );
+
+        let closed = audit_proto::AgentConnectionClosedPayload {
+            sandbox_id: "sb-1".into(),
+            connection_id: "c-1".into(),
+            reason: "eof".into(),
+            requests: 4,
+            duration_us: 12_345,
+        };
+        let v = decode_payload("agent.connection_closed", &closed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["connection_id"], "c-1");
+        assert_eq!(v["reason"], "eof");
+        assert_eq!(v["requests"], 4);
+        assert_eq!(v["duration_us"], 12_345);
+    }
+
+    #[test]
+    fn decode_payload_renders_grant_verdict_kinds() {
+        let allowed = audit_proto::GrantAllowedPayload {
+            grant_id: "ssh-signing-mac-dev-github".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            counted: false,
+            advisory: false,
+            peer_device_uuid: String::new(),
+        };
+        let v = decode_payload("grant.allowed", &allowed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["grant_id"], "ssh-signing-mac-dev-github");
+        assert_eq!(v["class"], "ssh-signing");
+        assert_eq!(v["enforcement_point"], "ssh_signing");
+        assert_eq!(v["counted"], false);
+        assert_eq!(v["advisory"], false);
+
+        let denied = audit_proto::GrantDeniedPayload {
+            reason: "no_matching_grant".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            advisory: true,
+            peer_device_uuid: "peer".into(),
+            presenting_endpoint_id: "ep".into(),
+        };
+        let v = decode_payload("grant.denied", &denied.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["reason"], "no_matching_grant");
+        assert_eq!(v["advisory"], true);
+        assert_eq!(v["peer_device_uuid"], "peer");
+        assert_eq!(v["presenting_endpoint_id"], "ep");
+
+        let posture = audit_proto::GrantPostureResolvedPayload {
+            posture: "on".into(),
+            max_set_staleness_secs: 7_776_000,
+            subject_user: "u".into(),
+        };
+        let v = decode_payload("grant.posture_resolved", &posture.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["posture"], "on");
+        assert_eq!(v["max_set_staleness_secs"], 7_776_000);
+        assert_eq!(v["subject_user"], "u");
+
+        let aging = audit_proto::GrantSetAgingPayload {
+            seq: 4,
+            issued_at_unix: 1_789_400_000,
+            age_secs: 86_400,
+            effective_ceiling_secs: 7_776_000,
+            ceiling_source: "signer".into(),
+            cert_not_after_unix: 1_791_992_417,
+        };
+        let v = decode_payload("grant.set_aging", &aging.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["seq"], 4);
+        assert_eq!(v["age_secs"], 86_400);
+        assert_eq!(v["ceiling_source"], "signer");
+        assert_eq!(v["cert_not_after_unix"], 1_791_992_417u64);
+    }
+
+    #[test]
+    fn decode_payload_renders_network_connection_kinds() {
+        let attempted = audit_proto::NetworkConnectionAttemptedPayload {
+            sandbox_id: "sb-1".into(),
+            recipe_id: "r-1".into(),
+            destination_host: "github.com".into(),
+            destination_port: 22,
+            protocol: "ssh".into(),
+            event_id: "ev-1".into(),
+        };
+        let v = decode_payload("network.connection_attempted", &attempted.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["destination_host"], "github.com");
+        assert_eq!(v["destination_port"], 22);
+        assert_eq!(v["protocol"], "ssh");
+        assert_eq!(v["event_id"], "ev-1");
+        assert_eq!(v["recipe_id"], "r-1");
+
+        let allowed = audit_proto::NetworkConnectionAllowedPayload {
+            event_id: "ev-1".into(),
+            policy_capability_id: "cap-n".into(),
+        };
+        let v = decode_payload("network.connection_allowed", &allowed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["event_id"], "ev-1");
+        assert_eq!(v["policy_capability_id"], "cap-n");
+
+        let denied = audit_proto::NetworkConnectionDeniedPayload {
+            event_id: "ev-2".into(),
+            denial_reason: "destination_not_in_policy".into(),
+        };
+        let v = decode_payload("network.connection_denied", &denied.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["denial_reason"], "destination_not_in_policy");
+
+        let closed = audit_proto::NetworkConnectionClosedPayload {
+            event_id: "ev-1".into(),
+            bytes_uploaded: 3_000,
+            bytes_downloaded: 4_000,
+            duration_ms: 250,
+            clean_close: true,
+        };
+        let v = decode_payload("network.connection_closed", &closed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["bytes_uploaded"], 3_000);
+        assert_eq!(v["bytes_downloaded"], 4_000);
+        assert_eq!(v["duration_ms"], 250);
+        assert_eq!(v["clean_close"], true);
+    }
+
+    #[test]
+    fn decode_payload_renders_sandbox_lifecycle_kinds() {
+        let mount = audit_proto::MountRecordProto {
+            guest_path: "/workspace".into(),
+            host_path: "/tmp/w".into(),
+            read_write: true,
+            realization: "virtiofs".into(),
+            role: String::new(),
+        };
+        let created = audit_proto::SandboxCreatedPayload {
+            sandbox_id: "sb-1".into(),
+            kind: "native_macos_vm".into(),
+            owner_user: "u".into(),
+            owning_task: String::new(),
+            authorizing_capability: "cap-l".into(),
+            effective_cpu_millicores: 2000,
+            label: "m34".into(),
+            mounts: vec![mount],
+            recipe_content_hash: "abc".into(),
+        };
+        let v = decode_payload("sandbox.created", &created.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["kind"], "native_macos_vm");
+        assert_eq!(v["effective_cpu_millicores"], 2000);
+        assert_eq!(v["recipe_content_hash"], "abc");
+        assert_eq!(v["mounts"][0]["guest_path"], "/workspace");
+        assert_eq!(v["mounts"][0]["host_path"], "/tmp/w");
+        assert_eq!(v["mounts"][0]["read_write"], true);
+        assert_eq!(v["mounts"][0]["realization"], "virtiofs");
+        assert_eq!(v["mounts"][0]["role"], "");
+
+        let failed = audit_proto::SandboxCreateFailedPayload {
+            spec_kind: "native_linux".into(),
+            reason: "unavailable".into(),
+            detail: "d".into(),
+            authorizing_capability: "cap-l".into(),
+        };
+        let v = decode_payload("sandbox.create_failed", &failed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["spec_kind"], "native_linux");
+        assert_eq!(v["reason"], "unavailable");
+
+        let started = audit_proto::SandboxExecStartedPayload {
+            sandbox_id: "sb-1".into(),
+            argv_hash: "h1".into(),
+            authorizing_capability: "cap-e".into(),
+            wall_time_ms: 30_000,
+            tty: false,
+        };
+        let v = decode_payload("sandbox.exec_started", &started.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["argv_hash"], "h1");
+        assert_eq!(v["wall_time_ms"], 30_000);
+        assert_eq!(v["tty"], false);
+
+        let completed = audit_proto::SandboxExecCompletedPayload {
+            sandbox_id: "sb-1".into(),
+            argv_hash: "h1".into(),
+            exit_code: 3,
+            wall_time_elapsed_ms: 12,
+            peak_memory_bytes: 4096,
+        };
+        let v = decode_payload("sandbox.exec_completed", &completed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["argv_hash"], "h1");
+        assert_eq!(v["exit_code"], 3);
+        assert_eq!(v["peak_memory_bytes"], 4096);
+
+        let exec_failed = audit_proto::SandboxExecFailedPayload {
+            sandbox_id: "sb-1".into(),
+            argv_hash: "h2".into(),
+            reason: "timeout".into(),
+            detail: String::new(),
+        };
+        let v = decode_payload("sandbox.exec_failed", &exec_failed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["argv_hash"], "h2");
+        assert_eq!(v["reason"], "timeout");
+
+        let signal = audit_proto::SandboxSignalSentPayload {
+            sandbox_id: "sb-1".into(),
+            signal: "SIGTERM".into(),
+            authorizing_capability: "cap-l".into(),
+        };
+        let v = decode_payload("sandbox.signal_sent", &signal.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["signal"], "SIGTERM");
+
+        let destroyed = audit_proto::SandboxDestroyedPayload {
+            sandbox_id: "sb-1".into(),
+            reason: "driver finished".into(),
+            authorizing_capability: "cap-l".into(),
+        };
+        let v = decode_payload("sandbox.destroyed", &destroyed.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["reason"], "driver finished");
+        assert_eq!(v["authorizing_capability"], "cap-l");
+
+        let unexpected = audit_proto::SandboxUnexpectedTerminationPayload {
+            sandbox_id: "sb-1".into(),
+            termination_reason: "signaled".into(),
+            exit_code: -1,
+        };
+        let v = decode_payload(
+            "sandbox.unexpected_termination",
+            &unexpected.encode_to_vec(),
+        );
+        no_stub(&v);
+        assert_eq!(v["termination_reason"], "signaled");
+        assert_eq!(v["exit_code"], -1);
+
+        let orphan = audit_proto::SandboxOrphanReconciledPayload {
+            sandbox_id: "sb-9".into(),
+            reason: "daemon_restart".into(),
+        };
+        let v = decode_payload("sandbox.orphan_reconciled", &orphan.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["sandbox_id"], "sb-9");
+        assert_eq!(v["reason"], "daemon_restart");
+    }
+
+    #[test]
+    fn decode_payload_renders_recipe_launched_with_mounts() {
+        let launched = audit_proto::RecipeLaunchedPayload {
+            recipe_id: "r-1".into(),
+            name: "m34".into(),
+            sandbox_id: "sb-1".into(),
+            lifecycle_capability_id: "cap-l".into(),
+            network_policy_capability_id: "cap-n".into(),
+            exec_capability_id: "cap-e".into(),
+            mounts: vec![audit_proto::MountRecordProto {
+                guest_path: "/harness".into(),
+                host_path: String::new(),
+                read_write: true,
+                realization: "tmpfs".into(),
+                role: "harness".into(),
+            }],
+            recipe_content_hash: "abc".into(),
+        };
+        let v = decode_payload("recipe.launched", &launched.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["name"], "m34");
+        assert_eq!(v["exec_capability_id"], "cap-e");
+        assert_eq!(v["recipe_content_hash"], "abc");
+        assert_eq!(v["mounts"][0]["role"], "harness");
+        assert_eq!(v["mounts"][0]["realization"], "tmpfs");
+        assert_eq!(v["mounts"][0]["host_path"], "");
     }
 }

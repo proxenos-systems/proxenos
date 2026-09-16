@@ -1,0 +1,44 @@
+REMOVED /etc/ssh/sshd_config.d/.loopback-verified
+REMOVED /etc/ssh/sshd_config.d/.loopback-state
+Failed to stop proxenos-loopback-deadman.timer: Unit proxenos-loopback-deadman.timer not loaded.
+Failed to reset failed state of unit proxenos-loopback-deadman.service: Unit proxenos-loopback-deadman.service not loaded.
+dead-man cancelled
+REVERTED (the LAN listener is back)
+total 12
+drwxr-xr-x. 1 root root 154 Sep 14 11:09 .
+drwxr-xr-x. 1 root root 344 Sep  2 10:42 ..
+-rw-r--r--. 1 root root 200 Aug 31 02:42 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root 412 Sep  2 04:10 40-redhat-crypto-policies.conf
+-rw-------. 1 root root 360 Sep  2 04:10 50-redhat.conf
+error: systemd state for ssh.socket is inconclusive (status=4, output='inactive')
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      absent
+socket drop-in: absent
+generation:   legacy-or-none
+verified:     no
+dead-man:     absent
+on-node class: wildcard
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+=== 02c sha
+90e703488072e9f39d8fc32cad31908c75089cb577d445c12d9661eea94d9e51  /home/dustin/p325/loopback-sshd-linux-1fa31ac.sh
+=== 02d listing
+total 12
+drwxr-xr-x. 1 root root 154 Sep 14 11:09 .
+drwxr-xr-x. 1 root root 344 Sep  2 10:42 ..
+-rw-r--r--. 1 root root 200 Aug 31 02:42 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root 412 Sep  2 04:10 40-redhat-crypto-policies.conf
+-rw-------. 1 root root 360 Sep  2 04:10 50-redhat.conf
+=== 02e status
+error: systemd state for ssh.socket is inconclusive (status=4, output='inactive')
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      absent
+socket drop-in: absent
+generation:   legacy-or-none
+verified:     no
+dead-man:     absent
+on-node class: wildcard
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+=== units now
+=== durable

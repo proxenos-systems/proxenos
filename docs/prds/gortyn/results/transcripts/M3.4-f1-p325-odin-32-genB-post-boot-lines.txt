@@ -1,0 +1,13 @@
+2026-09-15T00:50:00Z
+=== 27-genB-status-after-boot.txt (2026-09-14 17:49:44)
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      absent
+socket drop-in: absent
+generation:   legacy-or-none
+verified:     no
+dead-man:     absent
+on-node class: wildcard
+=== 27b-genB-listener-after-boot.txt (2026-09-14 17:49:44)
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+(no 28* yet — Block 4 not armed)

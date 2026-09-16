@@ -545,6 +545,15 @@ claim_decision() {
 # Only stable, named states are evidence. An empty answer, `unknown`, a
 # transition, or a status/output mismatch is a control-plane failure, not an
 # inactive unit that permits us to guess the bind owner.
+# A unit that does not EXIST prints `inactive` and exits 4: LSB code 4 is
+# "no such unit" in systemctl(1)'s table, and systemctl returns it exactly
+# when the unit's LoadState is `not-found` (v255 and v259 alike). Fedora has
+# no `ssh.socket`, Debian no `sshd.socket`, and a cancelled legacy dead-man
+# is gone — each of them is NOT running. Reading code 4 as inconclusive
+# refused every verb on the gortyn/2.4-flipped seats (gortyn/3.4 F1 finding
+# D1, odin 2026-09-14). `active`/`failed`/an empty answer at 4 stay
+# inconclusive; the self-test's case (8) holds this premise against a live
+# systemd wherever one answers.
 unit_state() {
   local unit="$1" output rc
   if [[ -n "$unit_state_cmd" ]]; then
@@ -557,7 +566,7 @@ unit_state() {
   output="$(printf '%s\n' "$output" | awk 'NF { value=$0 } END { gsub(/^[[:space:]]+|[[:space:]]+$/, "", value); print value }')"
   case "$output:$rc" in
     active:0) printf 'active\n' ;;
-    inactive:0|inactive:3|failed:0|failed:3) printf '%s\n' "$output" ;;
+    inactive:0|inactive:3|inactive:4|failed:0|failed:3) printf '%s\n' "$output" ;;
     *)
       echo "error: systemd state for $unit is inconclusive (status=$rc, output='${output:-<empty>}')" >&2
       return 1 ;;
@@ -1183,6 +1192,36 @@ if [[ "$self_test" == 1 ]]; then
       chk "an inconclusive legacy $legacy_probe query blocks a new generation" ok ok
     fi
   done
+  # A cancelled legacy dead-man no longer EXISTS on a gortyn/2.4 seat, and a
+  # unit that does not exist answers `inactive` with LSB code 4, not 3 (the
+  # hermetic default above answers 3). F1 finding D1: read as inconclusive,
+  # code 4 left no way to open a generation on any flipped seat.
+  legacy_absent_stage="$stage/legacy-absent-admission"
+  mkdir -p "$legacy_absent_stage"
+  legacy_absent_base=("$me" --prefix "$legacy_absent_stage" --dry-run "${identity_args[@]}")
+  legacy_absent='case "$1" in proxenos-loopback-deadman.timer|proxenos-loopback-deadman.service) echo inactive; exit 4 ;; proxenos-loopback-deadman-*.timer) echo active ;; *) echo inactive ;; esac'
+  if "${legacy_absent_base[@]}" --unit-state-cmd "$legacy_absent" deadman >"$legacy_absent_stage/deadman.out" 2>&1; then
+    chk 'a not-found legacy dead-man (inactive, LSB 4) admits a new generation' ok ok
+  else
+    chk 'a not-found legacy dead-man (inactive, LSB 4) admits a new generation' "refused: $(tail -1 "$legacy_absent_stage/deadman.out")" ok
+  fi
+  chk 'the generation admitted past a not-found legacy dead-man is complete' \
+    "$([[ -e "$legacy_absent_stage/etc/ssh/sshd_config.d/.loopback-deadman-ready" ]] && echo ready || echo missing)" ready
+  # Code 4 is evidence only beside the word `inactive`; any other answer at
+  # 4 is still a control-plane failure.
+  legacy_odd=0
+  for legacy_answer in 'echo active; exit 4' 'echo failed; exit 4' 'exit 4'; do
+    legacy_odd=$((legacy_odd + 1))
+    legacy_odd_stage="$stage/legacy-odd-$legacy_odd"
+    mkdir -p "$legacy_odd_stage"
+    legacy_odd_base=("$me" --prefix "$legacy_odd_stage" --dry-run "${identity_args[@]}")
+    legacy_odd_cmd="case \"\$1\" in proxenos-loopback-deadman.timer) $legacy_answer ;; proxenos-loopback-deadman-*.timer) echo active ;; *) echo inactive ;; esac"
+    if "${legacy_odd_base[@]}" --unit-state-cmd "$legacy_odd_cmd" deadman >"$legacy_odd_stage/deadman.out" 2>&1; then
+      chk "a legacy answer of '$legacy_answer' stays inconclusive" passed refused
+    else
+      chk "a legacy answer of '$legacy_answer' stays inconclusive" ok ok
+    fi
+  done
 
   "${base[@]}" deadman >"$stage/deadman.out" 2>&1
   generation="$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-deadman-state")"
@@ -1319,6 +1358,23 @@ if [[ "$self_test" == 1 ]]; then
   owner_generation="$(read_generation "$stage/etc/ssh/sshd_config.d/.loopback-deadman-state")"
   chk 'owner-probe refusal leaves no arming claim' \
     "$([[ -e "$stage/etc/ssh/sshd_config.d/.loopback-decisions/.arming-$owner_generation" ]] && echo wrote || echo clean)" clean
+  "${base[@]}" revert >/dev/null 2>&1
+
+  # Fedora has no `ssh.socket`/`ssh.service` and Debian no `sshd.*`: the
+  # absent alias answers `inactive` rc 4 and the owner is still decidable
+  # from the units that DO exist. F1 finding D1: odin's `status` and `arm`
+  # refused with "cannot determine the systemd listener owner".
+  "${base[@]}" deadman >"$stage/deadman-fedora-owner.out" 2>&1
+  fedora_units='case "$1" in proxenos-loopback-deadman-*.timer|sshd.service) echo active ;; sshd.socket) echo inactive; exit 3 ;; ssh.socket|ssh.service) echo inactive; exit 4 ;; *) echo inactive ;; esac'
+  if "${base[@]}" --unit-state-cmd "$fedora_units" arm >"$stage/arm-fedora-owner.out" 2>&1; then
+    chk 'arm decides the owner past a not-found distro alias (inactive, LSB 4)' ok ok
+  else
+    chk 'arm decides the owner past a not-found distro alias (inactive, LSB 4)' "refused: $(tail -1 "$stage/arm-fedora-owner.out")" ok
+  fi
+  chk 'a not-found alias prints no inconclusive-owner line' \
+    "$(grep -c 'inconclusive' "$stage/arm-fedora-owner.out" || true)" 0
+  chk 'the owner decided past a not-found alias is the service' \
+    "$(read_field "$stage/etc/ssh/sshd_config.d/.loopback-state" owner)" service
   "${base[@]}" revert >/dev/null 2>&1
 
   "${base[@]}" deadman >/dev/null 2>&1
@@ -1672,6 +1728,29 @@ if [[ "$self_test" == 1 ]]; then
   chk 'failed legacy cancellation retains callback artifacts' \
     "$([[ -e "$legacy_busy/etc/systemd/system/proxenos-loopback-deadman-boot.service" && -e "$legacy_busy/usr/local/sbin/proxenos-loopback-sshd" ]] && echo kept || echo lost)" kept
 
+  # The cancelled legacy units no longer exist on a gortyn/2.4 seat: both
+  # answer `inactive` rc 4. F1 finding D1: the legacy revert restored the
+  # listener and then kept the marker and state ("keeping its guards") — a
+  # half-reverted box the 1fa31ac §7 path had to finish.
+  legacy_gone="$stage/legacy-not-found"
+  mkdir -p "$legacy_gone/etc/ssh/sshd_config.d" "$legacy_gone/etc/systemd/system" "$legacy_gone/usr/local/sbin"
+  printf 'owner=service\nsocket_unit=\nservice_unit=sshd.service\nport=22\n' >"$legacy_gone/etc/ssh/sshd_config.d/.loopback-state"
+  printf 'fixture drop-in\n' >"$legacy_gone/etc/ssh/sshd_config.d/10-proxenos-loopback.conf"
+  printf 'verified fixture\n' >"$legacy_gone/etc/ssh/sshd_config.d/.loopback-verified"
+  printf '[Service]\n' >"$legacy_gone/etc/systemd/system/proxenos-loopback-deadman-boot.service"
+  : >"$legacy_gone/usr/local/sbin/proxenos-loopback-sshd"
+  legacy_units_gone='case "$1" in proxenos-loopback-deadman.timer|proxenos-loopback-deadman.service) echo inactive; exit 4 ;; *) echo inactive ;; esac'
+  if "$0" --prefix "$legacy_gone" --dry-run "${identity_args[@]}" --unit-state-cmd "$legacy_units_gone" \
+      revert >"$legacy_gone/revert.out" 2>&1; then
+    chk 'legacy revert completes when the cancelled units are not found (inactive, LSB 4)' ok ok
+  else
+    chk 'legacy revert completes when the cancelled units are not found (inactive, LSB 4)' "refused: $(tail -1 "$legacy_gone/revert.out")" ok
+  fi
+  chk 'a completed legacy cancellation removes the marker and state guards' \
+    "$([[ -e "$legacy_gone/etc/ssh/sshd_config.d/.loopback-state" || -e "$legacy_gone/etc/ssh/sshd_config.d/.loopback-verified" ]] && echo kept || echo removed)" removed
+  chk 'a completed legacy cancellation removes the callback artifacts' \
+    "$([[ -e "$legacy_gone/etc/systemd/system/proxenos-loopback-deadman-boot.service" || -e "$legacy_gone/usr/local/sbin/proxenos-loopback-sshd" ]] && echo kept || echo removed)" removed
+
   # (7) a BARE --dry-run is a true preview: it must write NOTHING. Run
   # without --prefix, unprivileged, so a broken guard cannot plant a file —
   # it can only fail loudly on /etc (EACCES), which is what this asserts.
@@ -1722,6 +1801,26 @@ if [[ "$self_test" == 1 ]]; then
     chk 'callback generation is refused on a public verb' passed refused
   else
     chk 'callback generation is refused on a public verb' ok ok
+  fi
+
+  # (8) the premise behind `inactive:4`, held against a LIVE systemd when one
+  # answers: a unit that does not exist prints `inactive` and exits 4 (LSB
+  # "no such unit"), and unit_state reads it as inactive. The seam cases
+  # above can only restate that assumption; this is where a systemd that
+  # stops answering so turns the self-test red. odin and frigg run it; a box
+  # without an answering systemd (macOS, a container) records a SKIP, never
+  # a pass.
+  absent_unit="proxenos-loopback-selftest-absent-$$.service"
+  if command -v systemctl >/dev/null 2>&1 \
+      && systemctl show -p LoadState --value "$absent_unit" >/dev/null 2>&1; then
+    if live_output="$(systemctl is-active "$absent_unit" 2>/dev/null)"; then live_rc=0; else live_rc=$?; fi
+    chk 'a live systemd answers a not-found unit with inactive' "$live_output" inactive
+    chk 'a live systemd answers a not-found unit with LSB code 4' "$live_rc" 4
+    chk 'unit_state reads a live not-found unit as inactive' \
+      "$(unit_state "$absent_unit" 2>/dev/null || echo inconclusive)" inactive
+  else
+    skipped=$((skipped + 1))
+    printf 'SKIP  the live-systemd premise (no systemd answers on this box)\n'
   fi
 
   printf '\nloopback-sshd-linux self-test: %d checks (%d skipped), %s\n' "$checks" "$skipped" "$([[ $fail == 0 ]] && echo OK || echo FAILED)"

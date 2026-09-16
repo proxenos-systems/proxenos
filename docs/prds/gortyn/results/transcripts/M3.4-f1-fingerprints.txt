@@ -1,0 +1,24 @@
+fp K source=agent SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY
+fp K source=bitwarden-item SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY (read by the operator)
+K agent == item : MATCH
+fp K2 source=odin-ssh-keygen SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo
+fp K  source=deploy-key-api SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY
+fp K2 source=deploy-key-api SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo
+# 2c pre-sign mechanical check — 2026-09-14T17:27:10Z — manifest record 6 vs independent references
+manifest key == agent (fresh ssh-add -L) == item : MATCH SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY
+manifest destinations == FRESH api.github.com/meta : MATCH
+  dest SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+  dest SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM
+  dest SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s
+window: 1789406817 -> 1792862817 = 3456000 s (3456000 = exactly 40 d)
+fp K  source=deploy-key-page SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY (read by the operator)
+fp K2 source=deploy-key-page SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo (read by the operator)
+K:  item == agent == manifest == deploy-key-api == deploy-key-page : MATCH
+K2: odin-ssh-keygen == deploy-key-api == deploy-key-page : MATCH
+github.com x3: meta-keys == meta-declared == keyscan == docs-page-on-phone == manifest : MATCH
+# f1-fpcheck — 2026-09-14T17:45:42Z — signed grant-set-4 vs independent references
+fp K signed=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY ref=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY source=agent-fresh MATCH
+fp K signed=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY ref=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY source=bitwarden-item-typed MATCH
+fp dest signed=SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU ref=SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU source=api.github.com/meta-fresh MATCH
+fp dest signed=SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM ref=SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM source=api.github.com/meta-fresh MATCH
+fp dest signed=SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s ref=SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s source=api.github.com/meta-fresh MATCH

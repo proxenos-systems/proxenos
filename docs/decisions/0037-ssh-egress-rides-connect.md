@@ -82,4 +82,7 @@ transparent-proxy revisit trigger (a client with no proxy affordance) is not met
   tmpfs, `known_hosts` first, bounded by the 16 MiB frame cap.
 - The network row and the agent row correlate by sandbox and time, not
   cryptographically; a derived hostname on the agent row from the provisioned
-  known_hosts is decoration, marked `derived`.
+  known_hosts is decoration, marked `derived`. *As built (3.4, 2026-09-15):*
+  not built — the network row carries the declared `host:port`, the agent row
+  carries the destination host-key fingerprint and, when the pin store maps it
+  to a seat, `derived_device_uuid`; no hostname is derived on either row.

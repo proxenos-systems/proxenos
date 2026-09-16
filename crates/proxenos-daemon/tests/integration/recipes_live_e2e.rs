@@ -43,6 +43,115 @@ async fn live_recipe_launch_provisions_sandbox() -> Result<()> {
     drive_live_recipe_launch("native_linux", "live_recipe_launch_provisions_sandbox").await
 }
 
+/// gortyn/3.4: `recipe launch --exec … --exec …` runs every step over ONE
+/// IPC session and destroys at the end. The launch-returned exec capability
+/// is session-bound (`harness-recipes.md`'s cascade-revoke note), so the
+/// second step succeeding at all is the proof the session held; the record
+/// carries each step's argv, exit and output, and the process status folds
+/// `all_steps_ok` (step two exits 3 on purpose).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_recipe_launch_exec_driver_keeps_one_session: {reason}");
+        return Ok(());
+    }
+    if locate_test_client_bin().is_none() {
+        eprintln!(
+            "skipping live_recipe_launch_exec_driver_keeps_one_session: proxenos-test-client \
+             binary not found beside proxd (build it first)"
+        );
+        return Ok(());
+    }
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+    std::fs::write(project.path().join("marker.txt"), b"m34 driver marker\n")?;
+
+    let mut d = LiveDaemon::spawn().await?;
+    open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+    let recipe_id = recipe_register(
+        &mut d,
+        &cap,
+        no_internet_launch_recipe_proto("claude-code-exec-driver"),
+    )
+    .await?;
+
+    let out = run_cli(
+        d.state_dir.path(),
+        &[
+            "recipe",
+            "launch",
+            &recipe_id,
+            "--workspace",
+            project.path().to_str().unwrap(),
+            "--harness",
+            work.path().to_str().unwrap(),
+            "--exec",
+            "cat /workspace/marker.txt",
+            "--exec",
+            "printf two; exit 3",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // The launch's own skip contract: only backend-prerequisite trouble
+    // self-skips; a logic error stays loud (`launch_body_or_skip`).
+    if !out.status.success()
+        && (stderr.contains("code=internal") || stderr.contains("code=unavailable"))
+    {
+        eprintln!(
+            "skipping live_recipe_launch_exec_driver_keeps_one_session: LaunchRecipe failed \
+             (live-backend prerequisites missing): {stderr}"
+        );
+        return Ok(());
+    }
+    let record: serde_json::Value =
+        serde_json::from_slice(&out.stdout).context("the driver prints one JSON record")?;
+    anyhow::ensure!(
+        !out.status.success(),
+        "step two exits 3, so the process status must be nonzero: {record}"
+    );
+    anyhow::ensure!(record["all_steps_ok"] == false, "{record}");
+    anyhow::ensure!(
+        record["destroyed"] == true && record["kept"] == false,
+        "{record}"
+    );
+    let steps = record["steps"].as_array().context("steps array")?;
+    anyhow::ensure!(steps.len() == 2, "{record}");
+    let decode = |s: &serde_json::Value| -> Vec<u8> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(s.as_str().unwrap_or_default())
+            .expect("base64 stdout")
+    };
+    anyhow::ensure!(steps[0]["exit_code"] == 0, "{record}");
+    anyhow::ensure!(
+        decode(&steps[0]["stdout_base64"]) == b"m34 driver marker\n",
+        "{record}"
+    );
+    anyhow::ensure!(steps[1]["exit_code"] == 3, "{record}");
+    anyhow::ensure!(decode(&steps[1]["stdout_base64"]) == b"two", "{record}");
+    anyhow::ensure!(
+        steps[1]["argv"] == serde_json::json!(["/bin/sh", "-c", "printf two; exit 3"]),
+        "{record}"
+    );
+    anyhow::ensure!(
+        steps[0]["started_ns"].as_u64() <= steps[0]["ended_ns"].as_u64()
+            && steps[0]["ended_ns"].as_u64() <= steps[1]["started_ns"].as_u64(),
+        "the brackets are ordered: {record}"
+    );
+    let sandbox_id = record["launch"]["sandbox_id"]
+        .as_str()
+        .context("launch.sandbox_id")?;
+    let summary = sandbox_get(&mut d, sandbox_id).await?;
+    anyhow::ensure!(
+        !summary.terminated_at.is_empty(),
+        "the driver destroyed the sandbox: {summary:?}"
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_recipe_launch_seeded_claude_code_install() -> Result<()> {
     let _serial = serial_guard().await;

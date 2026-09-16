@@ -2,11 +2,14 @@
 
 > **Status:** OPEN — track opened 2026-08-08. Phases 1–3 authored, vetted
 > against the tree, and landed (recast from the 2026-07-29 / 2026-08-06
-> drafts); phases 1–2 CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on
-> 2026-09-01), phase 3 open, phase 4 PLANNED (re-partitioned out of phase 3
-> on 2026-09-04: phase 3 is the sandbox door, phase 4 is mesh agent
+> drafts); phases 1–3 CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on
+> 2026-09-01, `0.26.0` on 2026-09-15), phase 4 PLANNED (re-partitioned out of
+> phase 3 on 2026-09-04: phase 3 is the sandbox door, phase 4 is mesh agent
 > forwarding + the joint demo). `gortyn/phase-1` is the producer both SSH
-> phases consume; phase 2 consumed it on the real fleet; phase 3 is next.
+> phases consume; both consumed it on the real fleet — phase 2's admission
+> class and phase 3's signing class, the latter under the seq-4 ceremony that
+> first carried `ssh-signing` grants; phase 4 is next, and its entry gate's
+> first half is met.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
 > to ten) — phase-3 is NOT the generation close. Stated intent: gortyn stays
@@ -97,7 +100,7 @@ to a loopback-only stock sshd on the target seat. proxd never terminates SSH;
 admission is dark-by-default via the `ssh-admission` grant class; host-key
 pinning rides `KnownHostsCommand`; audit is metadata-only by construction.
 
-### gortyn/phase-3 — ssh-agent credential brokering — **OPEN** ([PRD](phase-3-ssh-agent-brokering.md))
+### gortyn/phase-3 — ssh-agent credential brokering — **CLOSED (`0.26.0`)** ([PRD](phase-3-ssh-agent-brokering.md))
 
 The universal ssh-agent socket as the credential door: a filtered, audited,
 per-sandbox `SSH_AUTH_SOCK` whose per-signature verdicts are `ssh-signing`

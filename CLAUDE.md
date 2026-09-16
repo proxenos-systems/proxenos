@@ -65,35 +65,37 @@ deep-dives named per entry live in `docs/architecture/`):
 - **1 — grant model** (`0.24.0`; ADRs 0029/0030) — `results/M1.1-d.jsonl`.
 - **2 — ssh-stream-bridge** (`0.25.0`) — verdict FINDINGS
   (`results/M2.4.jsonl` + `M2.4-real-fleet.md`).
+- **3 — ssh-agent-brokering** (`0.26.0`) — verdict PASS
+  (`results/M3.4.jsonl` + `M3.4-real-fleet.md`).
 
-**Open: gortyn phase 3** (Γ — grant plane + fleet SSH; PRDs in
-`docs/prds/gortyn/`): ssh-agent-brokering — 3.1–3.3 built (the sandbox door
-on every Unix tier), 3.4 closes; 4 = mesh agent forwarding, PLANNED. Fleet at
-epoch 21 / grant seq 3 / 9 members, proxd seats loopback-only behind the mesh
-(the Windows seats still answer on :22); enforcement off (arming post-close).
+**Open: gortyn phase 4** (Γ — mesh agent forwarding; `docs/prds/gortyn/`),
+PLANNED. Fleet at epoch 22 / grant seq 4 / 9 members, proxd seats
+loopback-only behind the mesh (the Windows seats still answer on :22);
+enforcement `on` at mac-dev — STANDING — off elsewhere, so the re-mint before
+the certs lapse 2026-10-14 (signing grant 2026-10-24) is load-bearing: under
+`on` a lapse is a silent git outage in sandboxes.
 
 **v1.0 is feature-complete at `0.8.0`** (phases 9–12 are post-feature-complete
-extensions of the v1.0 track — additive, still pre-1.0). The remaining work to
-a tagged public release is the soft-public-availability gate — checklists in
+extensions — additive, still pre-1.0). The remaining work to a tagged release
+is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **60**; workspace version **0.25.0** (the
-gortyn/phase-2 close). The full version history — every phase close and
+Registered audit kinds total **60**; workspace version **0.26.0** (the
+gortyn/phase-3 close). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
 ## Release-engineering follow-ups (pre-1.0)
 
-Deliberate pre-1.0 compromises (memory-backend gating, the launch-at-login
-`launchctl`→SMAppService revisit, `cargo-semver-checks` baseline, rootless
-operationalization, and the AGPL go-public licensing/legal items — ADR 0009)
-must be revisited before a tagged release; detail + concrete steps in
+Deliberate pre-1.0 compromises (memory-backend gating, launch-at-login,
+`cargo-semver-checks`, rootless operationalization, the AGPL go-public
+licensing/legal items — ADR 0009) must be revisited before a tagged release;
+detail + concrete steps in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
 [`docs/prds/repo-correctness-hardening.md`](docs/prds/repo-correctness-hardening.md)
-is **CLOSED at `0.24.1`** (46 findings fixed or deferred; the fail-open
-landlock gate FIXED; R23's durable half + N6 open by decision — the PRD's
-deferred section).
+is **CLOSED at `0.24.1`** (R23's durable half + N6 open by decision — the
+PRD's deferred section).
 
 ## Naming conventions
 
@@ -122,7 +124,7 @@ Multiple phase tracks share the low phase numbers, so **never write a bare
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
 | `byzantion/phase-N` | mesh product — generation Β (`docs/prds/byzantion/`) | 1 mesh-transport · 2 coordination · 3 identity · 4 routing · 5 discovery · 6 UI · 7 windows-seat · 8 firecracker · 9 writable-workspace · 10 billing (all closed) |
-| `gortyn/phase-N` | grant plane + fleet SSH — generation Γ, open-ended (`docs/prds/gortyn/`) | 1 grant-model · 2 ssh-stream-bridge · 3 ssh-agent-brokering · 4 mesh-agent-forwarding (1–2 closed; 3 open; 4 planned; later append) |
+| `gortyn/phase-N` | grant plane + fleet SSH — generation Γ, open-ended (`docs/prds/gortyn/`) | 1 grant-model · 2 ssh-stream-bridge · 3 ssh-agent-brokering · 4 mesh-agent-forwarding (1–3 closed; 4 planned; later append) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own
   phase doc: `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used

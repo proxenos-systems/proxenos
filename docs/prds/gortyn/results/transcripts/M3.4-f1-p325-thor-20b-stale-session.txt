@@ -1,0 +1,12 @@
+# M3.4-f1-p325-thor-20b-stale-session — the ESTABLISHED thor→odin:22 session closed
+date=2026-09-15T01:47:09Z
+--- before
+tcp4       0      0  192.168.1.35.60808     192.168.1.107.22       ESTABLISHED
+84847 Mon Sep 14 17:48:06 2026     ssh: /Users/dustin/.ssh/vllm-mgr-f51fed621df579592be37e3743066c3dd8c2c088 [mux]                 
+--- close (ssh -O exit on the vllm-mgr ControlMaster socket)
+Exit request sent.
+rc=0
+--- after
+established_to_22_count=0
+pid 84847 gone
+note: this was vllm-mgr's ssh ControlMaster mux to odin's LAN :22 (opened 2026-09-14 17:48 local while odin was wildcard during P3-25's Block 1); odin's LAN :22 is loopback-only by design since gortyn/2.4 — vllm-mgr must dial odin-dev (follow-up in ~/workspace/vllm-mgr, not this session)

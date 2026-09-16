@@ -1,28 +1,81 @@
 # PRD: gortyn/phase-3 — ssh-agent credential brokering
 
-> **Status: OPEN** — scope authored 2026-07-29, vetted against the tree and
-> landed 2026-08-08; decision 3 amended 2026-08-09 (the session-bind survey);
-> **re-partitioned 2026-09-04** (planning session, before build). What this
-> PRD called Increment 1 — the sandbox passthrough filter — is now the whole
-> phase, built as gortyn/3.1 (the protocol core, pure), 3.2 (the daemon door
-> on Linux), 3.3 (the VM backends), a fleet-ops window that is not a
-> milestone (the seq-4 ceremony: the fleet's validity refresh due before
-> `2026-10-01T19:26:11Z` plus the first `ssh-signing` grants — one ceremony),
-> then 3.4 (evaluate + close on the real fleet, workspace `0.26.0`).
+> **Status: CLOSED (2026-09-15 — gortyn/3.4, the real-fleet close; workspace
+> `0.26.0`).** Scope authored 2026-07-29, vetted against the tree and landed
+> 2026-08-08; decision 3 amended 2026-08-09 (the session-bind survey);
+> **re-partitioned 2026-09-04** (planning session, before build) — what this
+> PRD called Increment 1, the sandbox passthrough filter, became the whole
+> phase. Built as gortyn/3.1 (the protocol core, pure — PR #306), 3.2 (the
+> daemon door on Linux — PR #308), 3.3 (the VM backends — PR #314), a
+> fleet-ops window that is not a milestone (the seq-4 ceremony of
+> 2026-09-14/15: the validity refresh due before `2026-10-01T19:26:11Z` plus
+> the first `ssh-signing` grants, one ceremony — epoch 22 / grant seq 4 / 9
+> members; and the §10 flip-script rehearsals, P3-25), then 3.4 (evaluate +
+> close on the real fleet — PR #316). Phase-closed at `0.26.0` on the real
+> fleet: nine criteria, the seven hard ones all met, the one proposed bracket
+> met — G3 RATIFIED — and the Checkpoint recorded; verdict **PASS**
+> (`results/M3.4.jsonl`, `results/M3.4-real-fleet.md`,
+> `results/transcripts/M3.4-*` — 121 files, content root `76195d92…`,
+> re-derived by the `m34-evidence` suite in the panoptest `evidence` gate).
+> Per-item close texts P3-1 … P3-25 and P3-29 … P3-33: the dated "Close texts
+> (gortyn/3.4)" list under §Milestones and gates, which also carries the
+> per-gate G1–G4 rulings; the 3.4 items (P3-26 … P3-28, P3-34):
+> `results/M3.4-real-fleet.md` §Close texts.
+> Deferred, named (honest-close). **`Requester::Peer` leaves inert** — the
+> `ssh-signing` binding's requester dimension is built and tested, but the
+> door passes `Requester::SelfSeat` on every production path and nothing
+> constructs a peer requester; phase 4 supplies it from the
+> mutually-authenticated mesh connection. **The presence grant cannot be
+> attenuated to a subset of sandboxes** — tag 28 is a `UnitGrant` whose
+> `Attenuable` matches itself, so a holder's recipe-launched sandbox gets the
+> door or does not. **The prompt verdict is a refusal, not a prompt**: a
+> record with `human_in_loop` denies `prompt_unavailable`, because no factor
+> channel exists to ask on (that channel is the live-factor-channel phase's).
+> **Windows/HCS has no tier** (decision 8) — the directive refuses typed at
+> the registry door and in the codec, proved on the Windows lane, and stays
+> that way. **Counted `ssh-signing` budgets are unexercised live**: the
+> machinery denies `budget_exhausted`, but the seq-4 signing record carries no
+> budget, so nothing has ever spent one on the fleet (carried from phase 1
+> with the tag-99 spent-count read). **Coordinator carriage of grant sets**
+> remains `future/0102` — the courier is still out-of-band. **Firecracker's G1
+> line is the M3.3 rig record, not a fleet line**: no Firecracker dogfood leg
+> ran, and the fleet ratification covers the container tier (odin-dev) and the
+> AVF tier (mac-dev) only. **The field-27 derived seat NAME is decided
+> AGAINST**, not deferred (plan D2); reopening trigger: a phone-signed naming
+> artifact, and even then render-at-read is preferred. **P3-25's initial fulla
+> hold was resolved on 2026-09-15**: the `remote_login_was=on` legacy rollback,
+> boot-triggered rollback and gen-C verification ran (close text below).
+> The loopback runbook's §7 emergency-revert note now applies to frigg only.
+> Tracked, each with its own doc: `future/0111` (the
+> `counted` audit flag can follow a newer set), `0112` (noncanonical admitted
+> host names), `0113` (a wildcard-heavy `known_hosts` exhausts the matching
+> budget), `0114` (an audit row lost to a cancelled caller after a durable
+> spend), and `0116` (the aging warning names only the set's age, so it fires
+> on every boot of a fleet whose certs are shorter than half the ceiling).
+> Process and infrastructure: the **hlin-1 CI runner** still cannot write an
+> sshd host key from its service domain, so the G1 rig self-skips in CI and is
+> real only on odin's `remote-gate` (the fix is homelab-iac's); the
+> **`arcbox-vz` backlog fix lives in our vendored patch** and has not been
+> offered upstream; and the **P3-10 startup line arrived at 3.4, not 3.2**.
+> Two collection-shaped findings stand by decision: **mac-dev's
+> `proxenos/default` cannot serve `claude -p`** (HTTP 400, "failed to parse
+> grammar"), so the dogfood leg pinned `gpt-oss-120b-MXFP4-Q8`; and
+> **Bitwarden's approval gate makes a collection attended** — custody by
+> design, but it shapes any future automated fleet run. Owner: DD.
 > Increment 2 (mesh agent forwarding, ALPN `proxenos/agent/1`, gates G5–G6)
-> and the joint demo phase 2 assigned to "the agent phase" move to
+> and the joint demo phase 2 assigned to "the agent phase" moved to
 > [gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (PLANNED); gate numbers
 > travel unchanged. Increment 3 (phone-resident keys, G7–G8) stays as
 > written, gated on the live-factor-channel candidate phase, and is re-homed
-> when that phase is planned. Folded in the same session, as dated
+> when that phase is planned. Folded in at the re-partition, as dated
 > annotations under the decisions they touch: the identities ANSWER is
 > filtered (decision 2); a forwarding-marked session-bind taints its
 > connection (decisions 2/6); the destination is a host KEY, never a
 > hostname — the phase-1 as-built correction this text had not absorbed
 > (decision 3, §Audit, G4, §Data inventory); upstream-agent discovery is a
-> config key (decision 5); the engine-plane grant lands at tag 28+, not 27+
+> config key (decision 5); the engine-plane grant lands at tag 28, not 27
 > (§Producer dependency); an approval-surface block; a prior-art subsection;
-> one re-litigation guard (§Considered alternatives). Owner: DD. Peer
+> one re-litigation guard (§Considered alternatives). Peer
 > deliverable to [gortyn/phase-2](phase-2-ssh-stream-bridge.md) (the
 > transport half — CLOSED 2026-09-01 at `0.25.0`, PR #294); the composition
 > of the two is gortyn/phase-4; consumes the `ssh-signing` grant class from
@@ -147,6 +200,11 @@ want `git push` today).
      field. A seat name may be DERIVED at audit time when the daemon's ssh
      pin store maps the host key to a fleet `device_uuid`, recorded as
      derived; otherwise absent — a public host is named by its key alone.
+     *As built (2026-09-15, gortyn/3.4 plan D2):* "recorded as derived" is
+     the row's `derived_device_uuid` (`agent.request` field 14) — the seat's
+     identity under ADR 0030 — never a name; a human-readable name is
+     rendered by the READER from its own petnames, not written into the
+     chain.
    - *Renderable-scalar note (as-built 2026-09-07, gortyn/3.2 — the code
      review's C21 handoff):* the parsed `user` and `namespace` obey the grant
      format's renderable-scalar rule (no C0/C1 controls, no bidi-format or
@@ -563,7 +621,13 @@ host, wrong protocol" case exists (network-policy.md says so); the
 `derived` seat NAME on the agent row is placed at 3.4 with G4 (field 27 by
 append; `derived_device_uuid` = 14 is the uuid half today; the name needs
 the fleet view's uuid→name binding, which G4's real-fleet evaluation
-supplies). The as-built re-read: `signing_verdict`'s "no production caller
+supplies). *Recast 2026-09-15 (gortyn/3.4 plan D2): field 27 is decided
+AGAINST, not deferred — no authoritative seat-side name exists (ADR 0030
+decision 6 removed wire labels; tag 98 carries none; the "fleet view's
+uuid→name binding" has no code), and a name in a fleet-readable hash chain is
+written forever. The decoration stays `derived_device_uuid` (14). Reopening
+trigger: a phone-signed naming artifact — and even then render-at-read is
+preferred.* The as-built re-read: `signing_verdict`'s "no production caller
 until phase-3" (invariants.md, `ssh.rs`) → the door; the tag-28 bullet's
 "per-accept check" → per-request (it contradicted its own "every REQUEST"
 clause); `future/0109`'s per-connection stream marked as built; the sandbox
@@ -888,7 +952,414 @@ PARITY-SKIPped; the lane now signs and surfaces skips), and re-collected
 M3.3 on both hosts at the final code commit. No version bump (3.4 closes
 at `0.26.0`).
 
-**For the `0.26.0` release notes (3.4 publishes; the S5 disclosure block):**
+*Close texts (2026-09-15, gortyn/3.4 — the real fleet at epoch 22 / grant seq
+4 / 9 members: thor as `mac-dev` at `enforce = "on"`, odin as `odin-dev` at
+`off`; evidence `results/M3.4.jsonl` + `results/M3.4-real-fleet.md`,
+re-derived from `results/transcripts/M3.4-*` by `tools/gortyn-m34/`; verdict
+PASS).* One line per numbered item — what shipped, how it differs from the
+spec, which test pins it and the red that proved the test discriminates. The
+3.4 items (P3-26, P3-27, P3-28, P3-34) are in the record's §Close texts; the
+per-gate rulings close this list.
+
+- **P3-1 — the framing codec.** Shipped: length-prefixed frames with the
+  256 KiB ceiling, typed refusals for zero / over / truncated lengths,
+  per-connection buffering (`framing.rs`), plus a redacting `Debug` on the
+  decoder and no compaction shadow (3.1 review C01–C03). Differs from the
+  spec: nothing. Pinned by `framing_table` + `framing_proptest` under the
+  whole-crate `mutants-ssh-agent-broker` sweep (`expect = "all-caught"` — the
+  generator is the discriminator here, not a hand splice), and by the
+  `framing` fuzz target: 34 recorded seeds replay clean, the 600 s explore
+  completed at 7,900,467 runs (`G2.framing-corpus`).
+- **P3-2 — the message allow-list.** Shipped: a total function over all 256
+  type bytes → allow or `FAILURE` + reason, with the `EXTENSION`
+  sub-allow-list (`session-bind`, `query`). Differs from the spec: the
+  SSH1-era type 9 is refused BY NAME rather than falling to the generic arm
+  (3.1 review C34), and malformed bodies of a supported extension are
+  distinguished from unsupported ones. Pinned by
+  `allow_list_table::every_type_byte_has_exactly_its_expected_disposition`,
+  which partitions all 256 bytes (3 handled / 10 forbidden by name, the rest
+  generic) and is cited as `G2.forbidden-types`.
+- **P3-3 — the to-be-signed parsers.** Shipped: classic,
+  `publickey-hostbound-v00@openssh.com` and SSHSIG grammars, everything else
+  refused; golden vectors recorded with the survey rig and committed under
+  `tests/vectors/`; ECDSA host-key points validated at parse — uncompressed
+  and on the curve (3.1 review C09). Differs from the spec: nothing. Pinned
+  by `tbs_table` + `tbs_proptest` + `vectors.rs`, and by the `tbs` fuzz
+  target (28,086,983 runs, coverage 1984).
+- **P3-4 — session-bind.** Shipped: parse, host-key-signature verification
+  over the session identifier, per-connection state, the forwarding taint,
+  the session-id match at sign time and the both-present-must-agree rule; the
+  destination is a host KEY, never a hostname. Differs from the spec:
+  nothing. Pinned by `session_bind_table` + `session_bind_proptest` with the
+  ordering pinned both ways, and by the fuzz invariants asserted on every
+  seed and explore input — `G2.session-bind` (every resolved destination
+  proved by its channel) and `G2.forwarding-taint` (the taint flips exactly
+  on a `bind_forwarding` refusal, reply 28, then every reply is 5), 75,010
+  `session_bind` runs.
+- **P3-5 — the identities filter.** Shipped: `upstream ∩ covered`, the
+  comment rewritten to the fingerprint, empty is a state, and an unlisted key
+  on `SIGN_REQUEST` refused `key_not_covered`. Differs from the spec: the
+  posture is re-read on a FAILED identities answer as well (3.1 codex
+  review) — a stale posture could otherwise outlive a revocation. Pinned by
+  `identities_table` + `identities_proptest` and by `G2.identities-filter`
+  (the fake's 13 keys answered as 11, each with its fingerprint comment, in
+  the fake's order).
+- **P3-6 — the verdict adapter.** Shipped: `ClassOperation::SshSigning`
+  through the shared phase-1 `verify_against`, the deny-reason vocabulary and
+  `bound_by`; `key_covered` is read BEFORE the destination and the posture
+  rides every record (3.1 review C15/C16/C18). Differs from the spec:
+  nothing — deliberately no re-implementation of the lattice, whose own tests
+  stay its proof. Pinned by `verdict_table` and by the vocabulary tests
+  closed over their enums' union (C17/C35), so a new variant cannot be added
+  without a sample.
+- **P3-7 — the fake upstream and the driver surface.** Shipped: the
+  in-process fake agent (fixture key, scripted answers, failure injection)
+  and a connection driver over any byte stream, with no daemon types in the
+  crate. Differs from the spec: nothing; an abandoned effect additionally
+  POISONS the connection (3.1 review C16) rather than being silently
+  dropped. Pinned by `driver_table` + `driver_proptest`.
+- **P3-8 — the twin and the fuzz lane.** Shipped: the crate registered in
+  `panoptest.toml` as `mutants-ssh-agent-broker`, three cargo-fuzz targets
+  with their seed corpus under the crate's own `fuzz/` workspace-excluded
+  member, the `fuzz-replay` and `fuzz-explore` suites carrying the dated
+  nightly in their `cmd`, and the testing skill's fuzz section. Differs from
+  the spec: the lane was hardened after the 3.1 review — status checked
+  before the seed count, libFuzzer's own count rules honoured, both pins kept
+  in one home, and the raw `session_bind` half run under two coverages
+  (C23–C28). Pinned by `fuzz_seeds_table` and `G2.fuzz-lane`; the
+  instrument's own discrimination is the house rule that a missing nightly
+  reports `instrument_error`, never green.
+- **P3-9 — the security review and G2.** Shipped: the cross-model round
+  recorded in `phase-3-code-security-review.md` (40 clusters — 27 confirmed,
+  11 disputed, 2 refuted; 32 addressed; 191 holds; the agent/session limits
+  disclosed), the CI `fuzz` job in the same PR, one 600 s `fuzz-explore` per
+  target before merge, and **G2 evaluated on the pure crate** →
+  `results/M3.1.jsonl`, nine criteria, verdict MET. Differs from the spec:
+  nothing. Pinned by the record's own re-derivation (`m31-evidence`, in the
+  panoptest `evidence` gate) — and re-cut at the 3.2 branch head once
+  `9aedf95` + `6df01a2` had changed the core, because a G2 record that names
+  a superseded protocol core proves nothing.
+- **P3-10 — the config key and the startup line.** Shipped:
+  `ssh_agent_socket` as a launch-default key (flag ▸ env ▸ file ▸ the
+  daemon's own `SSH_AUTH_SOCK`), unset ⇒ `unavailable`, and a startup line
+  naming the resolved socket and its source. Differs from the spec: the LINE
+  ARRIVED LATE — it landed at 3.4 S9a (`6923c01b`), not at 3.2, and it
+  PROBE-CONNECTS rather than merely reporting a path. Pinned by the config
+  parse table (including the unknown-field refusal), the door's
+  `unavailable`-when-unset test, and `6923c01b`'s own pins. The late line
+  immediately earned its place: the S9c collection read
+  `source="from SSH_AUTH_SOCK"` on BOTH seats before arming — a selfhost
+  service inherits the service manager's agent (record §Findings 3), which no
+  earlier evidence would have surfaced.
+- **P3-11 — the upstream client.** Shipped: ONE upstream connection per
+  sandbox client connection, opened at the first forwarded request, held for
+  that connection's life and never retried after a successful write;
+  `upstream_unavailable` / `upstream_failed` refusals with their audit.
+  Differs from the spec: the plan specified a per-REQUEST connect — this is
+  the first of 3.2's three recorded deviations. Request order is kept on one
+  stream and a partial upstream reply closes the client connection;
+  `future/0109`'s parenthetical was corrected to match. Pinned by
+  `upstream_framing_fault_closes_before_a_pipelined_request_or_reconnect`
+  (red `20260908-185323Z-14972-000000`) and by
+  `closed_upstream_write_is_terminal_for_the_client` +
+  `initial_upstream_dial_failure_allows_the_first_connection_to_recover`
+  (red `20260908-191314Z-21366-000000`).
+- **P3-12 — the per-sandbox listener and `Mount::AgentSocket`.** Shipped:
+  `agent.sock` beside `daemon.sock` and `inference.sock` in the per-sandbox
+  control directory; mount tag 5 carrying the capability id, injected by
+  `resolve_launch` iff the recipe declares `agent_brokering` (recipe tag 25;
+  old descriptors decode false); a duplicate directive or an `SSH_AUTH_SOCK`
+  env conflict refuses `bad_request`. Differs from the spec: the accept loop
+  later moved onto the shared `UnixAcceptSupport` beside the control and
+  inference loops — the door review's static finding, fixed by decision
+  rather than deferred. Pinned by the codec round trip, the injection table,
+  `agent_listener_drops_a_refused_connection_and_keeps_accepting` (odin
+  splice red `2493cd99-f167-41cc-b062-84cba5b753ea`) and
+  `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients`
+  (red `20260908-194253Z-40864-000000`).
+- **P3-13 — the presence grant at tag 28.** Shipped: `agent_brokering = 28`,
+  a `UnitGrant` whose `Attenuable` matches itself, pre-issued only by
+  `recipe_launch`, never template-seeded (the owner set stays 8). Differs
+  from the spec: the check is per REQUEST, not at connection accept — the
+  tag-28 bullet's "per-accept" wording contradicted its own "every REQUEST"
+  clause and was corrected at S9. Explicit issuance through the existing
+  `IssueCapability` door remains available to an authorized holder, and a raw
+  `SandboxCreate` may supply the grant under the same presence check but
+  cannot claim recipe provenance. Pinned by
+  `agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`
+  (red `20260907-093048Z-67450-000000`), the proto tag test, and the
+  unchanged owner-set count test.
+- **P3-14 — the recipe content hash at birth.** Shipped:
+  `SandboxSpecProto.recipe_content_hash` (tag 11) inside the persisted
+  `spec_payload`, plus `sandbox.created` field 9 and `recipe.launched` field
+  8; the raw create door clears a client-supplied value and only
+  `recipe_launch` sets it. The metadata READ is
+  `SandboxSummary.recipe_content_hash` (tag 13) on List and Get (P3-14b), a
+  read-time projection of the spec BLOB. Differs from the spec: NO column and
+  NO migration — the plan's "append-only migration (one column)" was not
+  built and was not needed. Pinned by
+  `sandbox_summary_carries_the_recipe_hash_on_get_and_list` (a raw create
+  answers empty there too) and `recipe_hash_is_projected_from_the_spec_payload`;
+  the pin split three ways at S7 because a single extension could not
+  discriminate the projection. The operator-facing consequence surfaced at
+  S9c: `recipe get` renders no content hash, so the M3.4 record binds the
+  recipe on file to both launches through their `recipe.launched` rows
+  instead (record §Findings 1; fixed at `b3f0c568`, five mutations).
+- **P3-15 — the audit kinds.** Shipped: `agent.request` (every judged
+  request — served, refused, denied — with the parsed context, the grant
+  reference, `posture`, timing, `client_capability` and
+  `presence_capability`) and `agent.connection_closed` (`reason` ∈
+  `eof | framing | io | sandbox_closed | capability_denied`, request count,
+  duration); registered kinds 58 → 60, with CLAUDE.md and invariants.md moved
+  in the same commit. Differs from the spec: TWO kinds, not the four the plan
+  named (identities / sign_allowed / sign_denied / refused) — the served,
+  refused and denied dispositions are one row's field, not three kinds.
+  Pinned by `proto_audited_markers_match_registered_kinds` and
+  `docs_cite_current_audit_kind_count`; the row shapes by
+  `userauth_audit_reports_observed_binding_capability`
+  (red `20260907-095328Z-77614-000000`),
+  `verified_bind_records_its_destination_before_any_signature_and_query_does_not`
+  (red `20260907-092244Z-64884-000000`),
+  `teardown_preserves_the_audit_of_an_already_judged_protocol_refusal`
+  (red `20260907-094223Z-75857-000000`) and
+  `cancellation_after_a_counted_spend_keeps_its_audit_without_signing`
+  (red `20260907-091833Z-60936-000000`). Known and documented in the door's
+  module doc: a forward cancelled by teardown between the verdict's detached
+  spend and the upstream reply leaves no `agent.request` row — the
+  `agent.connection_closed` row with `sandbox_closed` correlates
+  (`future/0114`).
+- **P3-16 — the pin-store key→uuid read.** Shipped: the read-only lookup
+  that fingerprints the pinned lines and answers a `device_uuid` or nothing.
+  Differs from the spec: it feeds `derived_device_uuid` (field 14) ONLY — the
+  "derived seat NAME" this item was specified for is decided AGAINST, not
+  deferred (plan D2, 2026-09-15): no authoritative seat-side name exists (ADR
+  0030 decision 6 removed wire labels, tag 98 carries none), and a name in a
+  fleet-readable hash chain is written forever. Reopening trigger: a
+  phone-signed naming artifact — and even then render-at-read is preferred.
+  Pinned by the lookup table and by `a6898b0d`'s decoration pin. On today's
+  fleet the field is empty on every sandbox row because the pinned seats are
+  loopback-only: 13/13 on mac-dev and 10/10 on odin-dev in the M3.4
+  harvests, recorded as observations, never judged.
+- **P3-17 — the G1 container rig.** Shipped:
+  `crates/proxenos-daemon/tests/integration/ssh_e2e/g1.rs` — a REGISTERED
+  `DnsAllowList` recipe declaring `{exact localhost, ports [p], [Ssh]}` plus
+  `agent_brokering`; an unmodified `git clone`/`push` through the injected
+  stanza, the CONNECT proxy and the brokered userauth signature; the
+  undeclared-port 403 refusal (attempt row `tcp`, denial
+  `destination_not_in_policy`); revocation on a HELD agent connection with
+  positive controls (12/14 before, 5 + EOF after, the upstream untouched, a
+  fresh connection refused with its own `capability_denied` row, the sandbox
+  still active). Differs from the spec: three deviations — a REAL `ssh-agent`
+  behind a rig-owned recording relay rather than a ported in-process fake,
+  the held connection is the rig's host-side raw client on the sandbox's own
+  `agent.sock` (no in-image client holds one across a pause), and self-detect
+  replaced the env opt-in because `remote-gate` forwards no env. Pinned by
+  the rig itself, discriminated on odin: the proxy re-pinned to Https red
+  (`ce923cba`), the `IdentityAgent` line dropped red (`12afb957`), the
+  presence check hoisted to once-per-connection red on the held connection
+  while the fresh-connection step stayed green (`d85b191e`); green at
+  `c58409dd`. Its first real run FOUND a defect the S7 socketpair test could
+  not see — the `--egress-connect` pump's `io::copy` became a socket→pipe
+  `splice(2)` holding the pipe mutex while sleeping, deadlocking
+  single-threaded `ssh` at KEX until `LoginGraceTime` — fixed at `8e33735`
+  with a read/write pump and a real-pipe unit test red under the old pump
+  (`29387225`).
+- **P3-18 — the G3 baseline.** Shipped:
+  `g3_brokered_sign_latency_vs_direct_upstream` — the same raw client and
+  SSHSIG request N = 30 times through `agent.sock` and through the relay to
+  the real agent, p95 nearest-rank, as a PROPOSAL in `results/M3.2.jsonl` at
+  posture `off`. Differs from the spec: nothing in shape; the number moved
+  four times as the door review changed the runtime (delta p95 674 → 605 →
+  461 → 607 → 387 µs across the re-collections), each stated in the record it
+  belongs to rather than silently replaced. RATIFIED at 3.4 — the G3 ruling
+  below.
+- **P3-19a–e — the network path (decision 9).** Shipped: the admission rule
+  (`NetworkPolicy::admitting_protocol`, the proxy's one policy read; a
+  refused target's label is the scheme-default macro — `:22` → `ssh`,
+  `:443` → `https`, else `tcp`); the `--egress-connect` ProxyCommand mode;
+  the image drop-in; the `ssh_config` stanza with its derived known_hosts;
+  the `.ssh`-bind WARN. Differs from the spec: the derivation grew far past
+  its sketch under four independent-review rounds — the matching budget 1M →
+  64M (measured at 12–18 ns per unit, linear), BOTH OpenSSH lookup paths
+  modelled per reachable port, the 1023-byte subpattern refused as OpenSSH
+  refuses it, bare-spelling wildcard trust withheld beside any hashed line,
+  and under that hazard a wildcard positive crossing only if
+  bracket-anchored, judged over the whole policy. `protocol_not_allowed`
+  stays a reserved reason with NO producer: under ADR 0037 a declared
+  host+port is admitted under its declared protocol, so a miss is
+  `destination_not_in_policy` and no "right host, wrong protocol" case
+  exists. Pinned by the `derive_known_hosts_*` family — the reach test red
+  with every pattern treated as bracket-anchored
+  (`20260908-233843Z-16577-000000`), the withholding red without it
+  (`20260908-230340Z-4638-000000`), the bare-name / port-inheritance /
+  subpattern trio red (`20260908-223017Z-91955-000000`,
+  `20260908-223044Z-92408-000000`, `20260908-223112Z-92865-000000`), the
+  fleet-sized budget red at 1M (`20260908-210529Z-75837-000000`) — and by a
+  real-client ORACLE (`ssh -p 2222` against `sshd -i` over the
+  ProxyCommand's stdio, REVOKED on the source AND the derived store, on macOS
+  and odin); the labels by `admitting_protocol_table` and the expanded
+  refusal integration test (red with the original label and an Ssh/Http swap,
+  `20260908-195724Z-51967-000000`).
+- **P3-25 — the §10 flip-script rehearsals.** Shipped: recorded, not gated —
+  thor and fulla on the macOS path, odin over the KVM. Differs from the spec:
+  initially SPLIT: thor stood in for fulla on the macOS general path
+  (fulla had no Screen Sharing at P0). The rehearsal found two defects:
+  Linux's not-found unit returned `inactive` with rc 4 under systemd 259
+  (fixed at `62e2ed56`), and macOS's asynchronous bootout needed an absence
+  proof (fixed at `4b0a4c71`). **Fulla's hold was resolved on 2026-09-15**:
+  the [legacy rollback transcript](results/transcripts/M3.4-f1-p325-fulla-23-revert-legacy.txt)
+  shows `remote_login_was=on` restored; the
+  [post-boot transcript](results/transcripts/M3.4-f1-p325-fulla-29-genB-lan-probe-after-boot.txt)
+  shows stock sshd reachable on the LAN after a real reboot; and
+  [gen-C verification](results/transcripts/M3.4-f1-p325-fulla-33-genC-status-verified.txt)
+  records the subsequent verified state. The loopback runbook's §10 records
+  the completed rehearsals; its §7 emergency-revert note applies to frigg
+  only. Pinned by the flip scripts' self-tests, those rehearsal transcripts
+  and the G2 gate scans.
+- **P3-29a — the guest shim.** Shipped: a third relay arm in
+  `proxenos-agent-entrypoint`'s daemon loop, VM transports only, gated by
+  `PROXENOS_AGENT_LISTEN` through the `proxenos.env.<i>` tokens; the socket
+  bound under a sibling temp name, chmod 0600, then renamed. Differs from the
+  spec: not a new binary and not a CLI mode — the relay-arm option this PRD
+  left to 3.3's call. There is deliberately no guest-side connection cap: the
+  daemon broker's 32 driven + 32 queued connections bound admission, not the
+  guest threads. Pinned by the entrypoint's relay tests over
+  `AgentUpstreamDial`, the one test seam (the vsock dial has no loopback
+  stand-in); the 3.3 review added the reaping of both workers on upstream EOF.
+- **P3-29b + P3-30c — the plumbing frame.** Shipped: `SshClientFiles` at
+  `SandboxControlFrame.body` tag 17 — `known_hosts` BEFORE `ssh_config`,
+  temp+rename at 0644, stopping at the first failure so a stanza never
+  installs without its trust store; sent once at handshake step 5b after
+  `CredentialEnv` and before `exec_in`. Differs from the spec: the plan's
+  "the 64M matching budget, not the frame, is the binding limit" was WRONG —
+  measured, a one-port rsa-4096 wildcard store crosses the 16 MiB frame cap
+  (37.57 MiB) before the budget clears at 52,675 lines, so the per-sandbox
+  `/run/proxenos` tmpfs is sized `MAX_FRAME_BYTES + 2 pages` and the frame
+  cap is the ONE limit; an over-cap derivation refuses `unavailable` (not
+  `bad_request`) at create, because the spec is well-formed and the store is
+  the resource that does not fit. Pinned by the frame and reservation tables;
+  both VM creates reserve `/run/proxenos` against recipe `Bind` and `Tmpfs`
+  destinations (`bad_request`, the `/var/run` alias folded) — a 3.3 review fix.
+- **P3-30a/b — the host listeners.** Shipped: AVF's `plan_create →
+  CreatePlan` seam, where the listener set `{52000} ∪ {52001 …} ∪ {52002 …} ∪
+  {52007 iff the agent sink is available and the directive resolved}` is ONE
+  authority installed in one loop — the first pin of this backend's port set;
+  Firecracker's `bind_mux(52007)` iff the directive, with `MAX_MUX_PORT`
+  computed from the true maximum and the container tier's accept loop reused
+  verbatim; the create-time gate hoisted from the container backend to both
+  (a sink with an upstream and a resolved presence capability, else
+  `unavailable` before any VMM call). Differs from the spec: ONE uniform port
+  **52007** on both VM tiers — the AVF **52003** this PRD planned was amended
+  at the 3.3 plan so the guest ABI stays constants-only, leaving 52003–52006
+  unallocated on AVF. Pinned by the AVF gate table and the Firecracker mux
+  test. The 3.3 review then found a host admission gap OUTSIDE the broker's
+  32+32 bound, in the VENDORED AVF listener: `arcbox-vz` queued callback
+  connections unbounded and held their duplicated descriptors as raw
+  integers, on every per-VM port since v1.0/3.5. Fixed in the vendored patch
+  (the operator's call that `third_party/` fixes are this repo's own), each
+  queued entry owning an `OwnedFd` and the backlog bounded per port at its
+  own consumer's admission depth; pinned hermetically by
+  `avf_listener_backlog_is_bounded_and_queued_descriptors_close` (red under
+  an unbounded depth, a leaked refusal and a never-closing queue) and
+  `avf_listener_backlog_per_port_is_the_consumers_admission_depth`.
+- **P3-30d/e — the sink and the refusal table.** Shipped: one `agent_sink`
+  per Unix host handed to all three backends, and the registry's pre-gate
+  narrowed to the Windows-only door carrying the codec's verbatim
+  `WINDOWS_AGENT_SOCKET_REFUSAL`. Differs from the spec: nothing. Pinned by
+  four tests — two refusals (the registry door on the Windows lane, the codec
+  translator everywhere) and two admissions (the AVF gate table, the
+  Firecracker mux test) — claimed with the Windows CI lane, so the refusal is
+  proved on the platform that refuses.
+- **P3-31 — the image rebuilds.** Shipped: the AVF and Firecracker
+  Containerfiles gain `openssh-client`, the `ssh_config.d` Include (the
+  stanza bytes identical on every tier), the
+  `/usr/local/bin/proxenos-agent-entrypoint` symlink and `RUN ssh -V`.
+  Differs from the spec: the AVF `/run/proxenos` mountpoint could NOT be
+  baked into the rootdisk — Debian's initramfs moves its own tmpfs onto
+  `/run` and shadows a baked directory (the baked image was built first and
+  died at the prelude, exit 64, `mount "tmpfs" -> "/run/proxenos": No such
+  file or directory`), so it lives in the `/sbin/proxenos-init` trampoline;
+  the Firecracker rootdisk keeps its baked directory. Pinned by
+  `scripts/gate.sh avf` and the G1 AVF rig; baselines in
+  `docs/build/base-image.md` — 3.3's macOS guest `20fc39db…`, superseded at
+  3.4 by the openssh-bearing `0dc7b26a…` the fleet legs actually ran.
+- **P3-32 — G1 on both VM tiers.** Shipped: the rig tier-parameterized
+  (`Tier { Container, Firecracker, Avf }`, `run_g1`; `g1_macos.rs` in the
+  `avf-vms` nextest group and gate.sh's avf lane), with step 4's held
+  connection an in-guest `node` holder crossing INTO the guest over the
+  writable workspace share at step 4 — never baked into an image —
+  rendezvousing over `ready`/`go`/`result.json`, and the four facts asserted
+  once in the shared body. Differs from the spec: the holder's EOF wait
+  (10 s) is deliberately SHORTER than the rig's result wait (30 s) so a
+  served post-revoke signature fails on the KIND rather than on a timeout;
+  the holder's 10 in-guest SSHSIG round trips (thor p50 909 / p95 1059 µs;
+  odin p50 968 / p95 1113 µs) are OBSERVATIONS of the relay + vsock hop, not
+  a criterion — G3 stays the container-tier measurement. Pinned by the
+  once-per-connection presence-check splice, red on BOTH tiers.
+- **P3-33 — the M3.3 record and the invariants.** Shipped:
+  `results/M3.3.jsonl`, assembled by
+  `tools/gortyn-m33/validate-m33-evidence.mjs` from the thor AVF leg
+  (`621a2e3`) and the odin Firecracker leg (`f4a6d33`), with the G1 body
+  shared with M3.2 through `tools/gortyn-evidence/g1-criteria.mjs`; eleven
+  criteria, verdict MET; the validator's 102-mutation self-test and
+  `m33-evidence` in the panoptest `evidence` gate; the invariants
+  data-plane-port entry, `sandboxing.md`, ADR 0037 and both READMEs. Differs
+  from the spec: the pins criterion widened from the plan's `P3-29-30.pins`
+  to `P3-29-32.pins`, because the rig leans on the images and on itself.
+  Pinned by the record's own re-derivation, re-collected on both hosts at the
+  final code commit after the Codex round's eleven signed fixes.
+
+*Gate rulings (2026-09-15, gortyn/3.4; brackets ratified or retained in
+place, no number moved):*
+
+- **G1 — a stock client through the door, per backend.** RECORDED at 3.2
+  (container, `results/M3.2.jsonl`) and 3.3 (AVF and Firecracker,
+  `results/M3.3.jsonl`), both validators re-run green at this close and their
+  verdicts cited in the M3.4 row. **RATIFIED ON THE REAL FLEET** for the
+  container tier (odin-dev, `native_linux`, 3 served signs) and the AVF tier
+  (mac-dev, `native_macos_vm`, 3 served signs) by the two dogfood legs — an
+  unmodified `git` and OpenSSH 10.0p2 inside the guest, configured with
+  nothing beyond the injected `SSH_AUTH_SOCK`. **Firecracker's fleet line is
+  the M3.3 rig record, stated as such**: no Firecracker dogfood leg ran
+  (honest-close list).
+- **G2 — the adversarial corpus over the protocol core.** RATIFIED at 3.1 on
+  the pure crate (`results/M3.1.jsonl`, nine criteria, MET) and re-cut at the
+  3.2 branch head. Unchanged at this close.
+- **G3 — p95 added sign latency.** **RATIFIED at `< 5 ms`**, and the bracket
+  is removed from the gate text above. Measured on odin under
+  `fleet-lock.sh`, N = 30 per leg, nearest-rank, both postures in one run at
+  `b3f0c568`: at `off` brokered p95 965 µs / direct p95 315 µs, **delta
+  650 µs** (inside M3.2's 387–674 µs comparability anchor); at `on` brokered
+  p95 1028 µs / direct p95 316 µs, **delta 712 µs**; so the enforcement
+  verdict-cost estimate is **62 µs**. The **712 µs added-path delta** is
+  about 7× below the 5000 µs bracket; the whole brokered path's 1028 µs p95
+  is about 4.9× below it. RATIFIED **qualified to the
+  instrument**: the container tier, the rig's recording relay in front of a
+  real `ssh-agent`, N = 30, one host. The real seats' own `duration_us` stay
+  OBSERVATIONS and are not comparable — mac-dev's upstream is Bitwarden,
+  which may prompt (mac-dev served p50 8,380 / p95 10,274 µs; odin-dev 965 /
+  1,557 µs).
+- **G4 — a denied attempt to a non-granted host.** **MET on the real fleet**
+  (`G4.denied_uncovered_destination`): from a brokered AVF sandbox on mac-dev
+  at `enforce = "on"`, `ssh -v -T -p 2222 git@localhost` against a throwaway
+  OpenSSH container with a fresh host key answered `PK_OK` then "agent
+  refused operation" — exactly one REFUSED userauth SIGN at sequence 125673,
+  reason `no_matching_grant`, `bound_by both`, with an ADJACENT
+  `grant.denied{ssh-signing, advisory false}` at 125672 and NO upstream
+  contact. The destination is the fresh host key
+  (`SHA256:5v9jKIaf…`), absent from every earlier row; the served controls
+  immediately before (125648) and after (125723) in the same quiet boot
+  differ from it only in `destination_fingerprint`; and the decoded seq-4
+  binding re-evaluated over each judged row holds on every conjunct **except
+  `dest_ok`**. The audit line carries the host-key fingerprint as the
+  2026-09-04 correction required; the seat-name half is decided against
+  (P3-16).
+
+**For the `0.26.0` release notes.** Consolidated at the 3.4 close
+(2026-09-15) from the S5 disclosure block, the 3.3 additions and the plan's
+§Disclosure — one list, so nothing user-visible in this phase is disclosed
+only in a milestone note. Nothing in CI reads this block; it is the
+authoring source for the release body.
 
 - The agent socket and the SSH client plumbing are live on the AVF and
   Firecracker tiers (gortyn/3.3; ONE port, 52007, on both; HCS refuses the
@@ -945,13 +1416,62 @@ at `0.26.0`).
   empty and WARNs (the budget clears fleet-sized stores).
 - `SandboxSummary` (List/Get) gains `recipe_content_hash`.
 
-Open at this cut: un-draft and merge only. Inherited beyond 3.2: the
-`derived` seat name (3.4, with G4); the hlin-1 runner fix (homelab-iac,
-not this repo); `future/0111` + `0114` (the counted audit flag; the
-audit row a cancelled caller loses — one patch PR); `future/0112`
-(noncanonical admitted names — a coordinated v1.0/phase-3 parser +
-matcher change); `future/0113` (a wildcard-heavy known_hosts exhausts
-the matching budget).
+*Added at the 3.4 close:*
+
+- **The agent door is live on every Unix tier**: Linux containers (3.2),
+  and the AVF and Firecracker micro-VMs (3.3). Windows/HCS refuses the
+  directive typed — there is no Windows agent tier and none is planned in
+  this phase (decision 8). A brokered sandbox's `SSH_AUTH_SOCK` is a
+  filtered, audited socket onto the operator's OWN upstream agent: the
+  sandbox never holds a key, every signature is judged on its own, and the
+  identities answer lists only keys a grant covers, with each comment
+  rewritten to the key's fingerprint.
+- **Posture, stated exactly.** `[grants].enforce` defaults to `off`, and at
+  `off` the signing door is an UNFILTERED signing oracle to every brokered
+  sandbox: it forwards to the upstream agent without a `ssh-signing`
+  verdict. That is not the same as "nothing enforces" — ssh ADMISSION is
+  evaluated and enforced at every posture, `off` included. To filter
+  signing, arm the seat per
+  [the grant arming runbook](phase-1-grant-arming-runbook.md); configuring
+  `ssh_agent_socket` on an unarmed seat is the shape to avoid.
+- **The operator CLI** (`proxenos-test-client`) gains `recipe register
+  --ssh`, which registers a recipe declaring `agent_brokering` and its
+  `Ssh` destinations, and `recipe launch --exec`, which runs a scripted
+  series of steps over ONE sandbox session and records a single transcript
+  (each step `sh -c`).
+- **A startup line names the upstream agent socket** and whether the
+  daemon could reach it: the configured path, or the one inherited from
+  the daemon's own `SSH_AUTH_SOCK`, or unset — and the daemon
+  PROBE-CONNECTS, so an unreachable socket is visible at boot rather than
+  at the first signature. Read it: a service manager can inject an agent
+  the operator did not configure (launchd's per-user agent on macOS,
+  `/run/user/<uid>/ssh-agent.socket` under systemd), and unsetting the
+  config key alone therefore does NOT close the door.
+- **The arming runbook** gains a scoped audit step — a soak at
+  `enforce = "audit"` is REQUIRED before `on` for a seat with any
+  non-local-sovereignty backend, because a mis-scoped `endpoint_host`
+  binding fails SILENTLY there; an all-local, ssh-only seat arms directly,
+  with a positive control at `on`. It also warns that `audit` WIDENS ssh
+  admission rather than narrowing it: an uncovered member dial that `off`
+  refuses is admitted advisory, and revocation teardown is suspended for
+  the window. The admission stop is `serve_ssh = false` plus a restart.
+- **Added sign latency is ratified at `< 5 ms`** (G3): measured on the
+  container tier at both postures, the brokered path's added p95 is
+  650 µs unarmed and 712 µs armed, so the enforcement verdict itself costs
+  about 62 µs. Qualified to that instrument — a real `ssh-agent` behind a
+  recording relay, N = 30, one host; an agent that prompts a human (a
+  hardware-backed vault, for instance) is bounded by the human, not by
+  this number.
+
+Open at this cut: the Codex round, then un-draft and merge. Inherited
+beyond 3.2: the hlin-1 runner fix (homelab-iac, not this repo);
+`future/0111` + `0114` (the counted audit flag; the audit row a cancelled
+caller loses — one patch PR); `future/0112` (noncanonical admitted names —
+a coordinated v1.0/phase-3 parser + matcher change); `future/0113` (a
+wildcard-heavy known_hosts exhausts the matching budget); `future/0116`
+(the aging warning names only the set's age). The `derived` seat NAME is
+no longer inherited — it is decided against at 3.4 (plan D2); the row
+carries `derived_device_uuid` and nothing else.
 
 New deps, flagged per convention: `ssh-agent-lib` + RustCrypto `ssh-key`
 (absent from the lock today; both Apache-2.0/MIT — AGPL-outbound compatible;
@@ -983,17 +1503,26 @@ proptest + table-driven twin over the framing/TBS parsers (the house
 pattern); deep coverage: a cargo-fuzz corpus as out-of-gate tooling (not in
 the tree today; stood up at 3.1). Fuzzing is not optional; its *placement*
 is the only degree of freedom. The whole gate at 3.1. **G3** p95 added sign
-latency < [target 5] ms local — baselined at 3.2 as a PROPOSAL, ratified or
-retained at the 3.4 close, never moved silently. *Baselined 2026-09-08 (S8,
-PROPOSAL): brokered p95 987 µs / direct p95 313 µs / delta 674 µs on odin,
-N = 30, posture off (`results/M3.2.jsonl` G3.proposal); the [target 5] ms
-bracket stays UNRATIFIED — ratified or retained at 3.4.* **G4** auth attempt to a
+latency < 5 ms local — baselined at 3.2 as a PROPOSAL, ratified at the 3.4
+close, never moved silently. *Baselined 2026-09-08 (S8, PROPOSAL): brokered
+p95 987 µs / direct p95 313 µs / delta 674 µs on odin, N = 30, posture off
+(`results/M3.2.jsonl` G3.proposal); the bracket carried as `[target 5] ms`
+until 3.4.* *RATIFIED 2026-09-15 (gortyn/3.4, `results/M3.4.jsonl`
+`G3.ratification`): the bracket is `< 5 ms` and the brackets around the
+number are gone. Measured on odin under `fleet-lock.sh` at BOTH postures in
+one run (`b3f0c568`), N = 30 per leg, nearest-rank — off: brokered p95
+965 µs / direct p95 315 µs, delta 650 µs; on: 1028 µs / 316 µs, delta
+712 µs; the enforcement verdict's own cost is 62 µs. Qualified to the
+instrument: the container tier, the rig's recording relay in front of a real
+`ssh-agent`, one host. The real seats' own `duration_us` stay observations
+(mac-dev's upstream is Bitwarden, which may prompt).* **G4** auth attempt to a
 non-granted host from an OpenSSH ≥ 8.9 client is denied with a
 host-key-fingerprint-bearing audit line (corrected 2026-09-04 from
 "hostname-bearing"; a seat name beside it, marked derived, when the daemon's
-pin store maps that key to a fleet `device_uuid`, else absent) — on the real
-fleet at 3.4, with the dogfood, recording which channel bound the
-destination.
+pin store maps that key to a fleet `device_uuid`, else absent; read as the
+row's `derived_device_uuid`, not a name — 3.4 as-built, 2026-09-15, plan D2)
+— on the real fleet at 3.4, with the dogfood, recording which channel bound
+the destination.
 
 **Mesh agent forwarding — moved to
 [gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (2026-09-04).** The agent
@@ -1097,7 +1626,9 @@ above collapses into `agent.request`'s fields, with `bound_by` realized as
 `hostbound | session_bind | both | none`, the client's capability as
 `client_capability` (`destination_bound | destination_unbound` — observed
 protocol behaviour, never a version guess), and the derived seat as a
-pin-store lookup that decorates only a unique match. Spike and capstone
+pin-store lookup that decorates only a unique match. *3.4 (2026-09-15):*
+that lookup IS the seat field — `derived_device_uuid`; no name field follows
+(the S9 note's field 27, decided against). Spike and capstone
 evidence JSONL stays separate under `results/` — evidence files, not the
 audit stream.
 
@@ -1209,8 +1740,10 @@ grant fields, the config key's name and env spelling — RESOLVED at 3.2
 launch-default key, flag ▸ env ▸ file ▸ the daemon's `SSH_AUTH_SOCK`, unset ⇒
 `unavailable`). Guest shim: a
 new binary vs a mode of `proxenos-agent-entrypoint` — 3.3. Latency targets —
-proposed at 3.2/3.3, ratified or retained at 3.4. SSHSIG namespace additions
-— per-grant, as demanded. The `agent` directory-service string — phase 4's
+RESOLVED at 3.4 (2026-09-15): G3 RATIFIED at `< 5 ms`, qualified to its
+instrument; the VM tiers' in-guest round trips stay observations, never a
+bracket (the gate rulings under §Milestones and gates). SSHSIG namespace
+additions — per-grant, as demanded. The `agent` directory-service string — phase 4's
 (phase 2 answered "none needed" for `ssh`).
 
 ## Checkpoint
@@ -1226,6 +1759,30 @@ the pure crate (the surface — the framing and the to-be-signed grammar — is
 all in 3.1), not post-hoc; 3.2 re-reviews only what it adds (the listener,
 the upstream client, the grant). This component touches live credential
 flows and carries fat-tailed estimates; product-grade or not at all.
+
+*The ruling (2026-09-15, gortyn/3.4 — recorded, never gated; inputs in
+`results/M3.4.jsonl` `CHECKPOINT.inputs` and the record's §P3-34 pins and the
+Checkpoint).* **KEEP, do not scale yet.** Over the two collection windows —
+mac-dev sequences 124626–125728 and odin-dev 21525–21783, one session per
+seat, the sample size stated because it is small — the door ran **7 brokered
+sign operations** in total: mac-dev 4 (3 served, 1 denied
+`no_matching_grant`), odin-dev 3 (3 served, no denials); **one unique key per
+seat** (K on mac-dev through Bitwarden, K2 on odin-dev through a stock
+`ssh-agent`); `bound_by both` on the single destination each reached
+(GitHub, `SHA256:+DiY3wvv…`) — session-bind and hostbound agreeing, which is
+the channel question this Checkpoint existed to answer; served-sign
+`duration_us` p50/p95 of 8,380/10,274 µs on mac-dev (Bitwarden in the path)
+and 965/1,557 µs on odin-dev. What that decides: the destination channel is
+**settled** — GitHub binds by both channels, so phase 4's forwarding design
+need not hedge on which one carries the destination — and nothing in the
+deny/latency shape argues for widening the door before phase 4. What it does
+NOT decide: any rate, budget or prompt-policy question, for which 7
+operations are no sample at all. A **second harvest rides S12's pre-cut
+collection** (before the fleet is moved to `0.26.0`, harvesting before any
+restart); if it moves the picture, it amends this ruling in place with its
+own window and sample size. Phase 4's sequencing against the
+live-factor-channel phase is therefore decided on the architecture, not on
+volume — and that is stated rather than implied.
 
 ## Terminal artifacts
 
@@ -1243,6 +1800,28 @@ both), the base-image rebuilds, the invariants data-plane-port entry,
 ceremony record. 3.4: `results/M3.4.jsonl` + `M3.4-real-fleet.md`, the
 dogfood transcript, the close text, `0.26.0`. The FaceID-when-CI-signs demo
 script travels with increment 3; the joint demo script is phase 4's.
+
+*As built (2026-09-15, gortyn/3.4).* Every line above shipped, with these
+additions the plan did not name. **3.1:** `proxenos-ssh-agent-broker` with
+the `mutants-ssh-agent-broker` integrity gate, three cargo-fuzz targets and
+the `fuzz-replay`/`fuzz-explore` suites, `phase-3-code-security-review.md`,
+`results/M3.1.jsonl` + `m31-evidence`. **3.2:** additionally the whole
+decision-9 network path (P3-19a–e — the admission rule, the
+`--egress-connect` ProxyCommand mode, the image drop-in, the stanza and the
+derived known_hosts, the `.ssh`-bind WARN), the N12 state-directory warning
+net, the shared `UnixAcceptSupport` accept loops, `results/M3.2.jsonl` +
+`m32-evidence`, and `future/0111`–`0114`. **3.3:** additionally the vendored
+`arcbox-vz` backlog fix under `third_party/`, `tools/gortyn-evidence/`
+(the G1 criteria body shared with M3.2), `results/M3.3.jsonl` +
+`m33-evidence`, ADR 0037. **Fleet-ops:** the seq-4 ceremony record
+(`results/transcripts/M3.4-f1-*`) and the §10 flip-script fixes. **3.4:** the
+operator CLI's `recipe register --ssh` and `recipe launch --exec` with 20
+audit decoders, the probe-connecting P3-10 startup line, the fleet-shaped
+verdict-refusal door pin, `tools/gortyn-m34/` (the chain-order joins, the
+paged all-kinds harvest, the validator and its 206-mutation self-test) with
+the `m34-evidence` and `m34-selftest` suites, `results/M3.4.jsonl` +
+`M3.4-real-fleet.md` + 121 transcripts, the arming-runbook and
+loopback-runbook amendments, and this close text.
 
 ## References
 

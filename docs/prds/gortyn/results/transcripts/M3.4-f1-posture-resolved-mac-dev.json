@@ -1,0 +1,15 @@
+[
+  {
+    "actor_sandbox": null,
+    "actor_session": null,
+    "actor_task": null,
+    "actor_user": null,
+    "event_kind": "grant.posture_resolved",
+    "id": "01a0632f-1363-7690-a537-47ba9dbda44e",
+    "payload": {
+      "raw_payload_bytes": 48
+    },
+    "sequence": 76130,
+    "timestamp": "2026-09-02T17:33:44.675502Z"
+  }
+]

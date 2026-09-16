@@ -1,0 +1,156 @@
+# fixed self-test on fulla (unprivileged, plist present -> bare preview SKIPs), 30876084f8f61534
+Tue Sep 15 02:09:20 UTC 2026
+PASS  an aborted self-test exits through the sentinel
+PASS  an aborted self-test prints the sentinel line
+PASS  classify loopback (v4+v6)
+PASS  classify wildcard
+PASS  classify lan
+PASS  classify v4-mapped loopback
+PASS  classify ignores non-LISTEN rows
+PASS  classify ignores another port
+PASS  classify worst-wins
+PASS  arm without a complete dead-man is refused
+PASS  a refused arm writes no loopback plist
+PASS  a stale marker cannot disarm a new dead-man
+PASS  a leftover legacy durable copy blocks a new generation
+PASS  a surviving legacy timer PID blocks a new generation
+PASS  a loaded legacy launchd job blocks a new generation after its files disappeared
+PASS  an inconclusive legacy launchd query blocks a new generation
+PASS  a live unscoped legacy timer or self-copied callback blocks a new generation
+PASS  an inconclusive legacy process query blocks a new generation
+PASS  a suffixed generation callback is not mistaken for an unscoped legacy callback
+PASS  the current self-copy is not mistaken for a surviving legacy callback
+PASS  a forked subshell of the current self-copy is not mistaken for a surviving legacy callback
+PASS  a different self-copy under another pid still blocks a new generation
+PASS  deadman publishes one complete generation
+PASS  deadman arms a generation-specific detached timer
+PASS  deadman writes a generation-specific boot plist
+PASS  deadman does not fire the RunAtLoad boot rollback in the current boot
+PASS  the boot plist identifies its callback source
+PASS  the boot plist passes its generation to the durable copy
+PASS  the boot plist passes its protected port to the durable copy
+PASS  deadman installs a durable copy
+PASS  deadman does not reuse the legacy unscoped callback path
+PASS  an expired timer callback does not signal its own PID
+PASS  dead-man cancellation refuses a reused PID
+PASS  no dead-man path references the temp self-copy
+PASS  self-copy cleanup treats an apostrophe as path data
+PASS  --listen-cmd without --prefix is refused
+PASS  --remote-login-cmd without --prefix is refused
+PASS  --launchctl-cmd without --prefix is refused
+PASS  --boot-id-cmd without --prefix is refused
+PASS  --process-start-cmd without --prefix is refused
+PASS  --process-list-cmd without --prefix is refused
+PASS  the complete command-seam surface is refused without a test prefix
+PASS  --prefix without --dry-run is refused
+PASS  root is refused as a test prefix
+PASS  a barrier path cannot escape its test prefix
+PASS  an arm barrier cannot escape its test prefix
+PASS  a deadman barrier cannot escape its test prefix
+PASS  a barrier path cannot escape through a symlink
+PASS  a generation-handshaking live timer permits READY
+PASS  READY names the child-handshaken timer generation
+PASS  the handshaken timer is live when READY returns
+PASS  a missing detached timer cannot publish READY
+PASS  missing timer failure leaves READY absent
+PASS  a dead detached timer cannot publish READY
+PASS  dead timer failure leaves READY absent
+PASS  arm writes the loopback plist
+PASS  the plist binds both loopback families
+PASS  the plist does NOT rely on sshd_config for the bind
+PASS  arm creates host keys first
+PASS  arm boots out the system sshd when Remote Login was on
+PASS  arm records the prior Remote Login state
+PASS  arm binds rollback state to the dead-man generation
+PASS  a stale dead-man callback is a successful no-op
+PASS  a stale callback leaves the current plist installed
+PASS  revert re-enables the system sshd it disabled
+PASS  revert proves the restored system sshd is loaded before clearing state
+PASS  revert removes the loopback plist
+PASS  arm refuses a vanished boot rollback plist
+PASS  resource refusal precedes loopback plist and state publication
+PASS  arm refuses a live PID whose timer process identity changed
+PASS  arm refuses a vanished durable rollback callback
+PASS  arm leaves an already-off Remote Login alone
+PASS  arm still installs the loopback daemon when Remote Login was off
+PASS  arm retains immutable generation ownership
+PASS  arm publishes completion without reusing the terminal path
+PASS  verify refuses a wildcard listener
+PASS  a refused verify writes no terminal decision
+PASS  a direct-local verify cannot cancel the dead-man
+PASS  direct-local refusal leaves the generation ready
+PASS  verify refuses mismatched generation state
+PASS  verify marks a loopback listener
+PASS  the decision names the verified generation
+PASS  the decision records the verified outcome
+PASS  verify cancels the dead-man
+PASS  verify removes the ready sentinel
+PASS  public cancel recognizes a verified generation decision
+PASS  a verified callback leaves the current plist installed
+PASS  revert does not enable an sshd that was never on
+PASS  revert retains the immutable decision tombstone
+PASS  two concurrent deadman calls admit exactly one creator
+PASS  the deadman race leaves one durable callback
+PASS  the deadman race leaves one boot rollback plist
+PASS  a live PID with mismatched boot identity cannot retain arming ownership
+PASS  boot identity mismatch restores the listener
+PASS  a live PID with mismatched start identity cannot retain arming ownership
+PASS  start identity mismatch restores the listener
+PASS  callback-wins race refuses the losing verify
+PASS  callback-wins race records one reverting decision
+PASS  callback-wins race restores the listener
+PASS  verify-wins race makes the callback a successful no-op
+PASS  verify-wins race records one verified decision
+PASS  verify-wins race leaves the listener installed
+PASS  callback waits while the arm owner is alive
+PASS  arm-callback race finishes with the reverting decision
+PASS  arm-callback race cannot strand a post-revert plist
+PASS  a callback recovers a dead arm owner
+PASS  dead-owner recovery claims the reverting decision
+PASS  dead-owner recovery never unlinks the ownership pathname
+PASS  a boot callback does not terminate itself with launchctl bootout
+PASS  dead-owner recovery restores the listener
+PASS  cancel on a never-armed box is refused
+PASS  legacy state restores Remote Login when it was on
+PASS  legacy revert cancels the old PID path
+PASS  legacy revert removes the fixed boot plist
+PASS  legacy revert removes the old durable copy
+PASS  legacy revert removes the old unscoped marker
+PASS  malformed legacy timer state makes cleanup fail closed
+PASS  failed legacy cleanup keeps the PID guard
+PASS  failed legacy cleanup keeps the unscoped durable guard
+PASS  a live PID with an ambiguous legacy command keeps rollback guards
+PASS  ambiguous live PID cleanup retains its PID guard
+PASS  ambiguous live PID cleanup retains its durable guard
+PASS  Remote Login enable failure refuses rollback completion
+PASS  enable failure retains rollback state and marker guards
+PASS  a successful enable with disabled persistent state is refused
+PASS  persistent-state failure retains rollback state
+PASS  the listener is bootstrapped before the persistence proof can refuse
+PASS  a Ventura-spelled disabled map is refused
+PASS  a Ventura-spelled enabled map completes the revert
+PASS  the completed Ventura revert clears the rollback state
+PASS  bootstrap failure without a loaded system sshd is refused
+PASS  unloaded-job failure retains rollback state
+PASS  legacy revert refuses a launchd callback job that remains loaded
+PASS  failed launchd cancellation retains state and marker guards
+PASS  failed launchd cancellation retains callback artifacts
+PASS  legacy revert waits for launchd to finish the bootout
+PASS  the settling bootout was polled until not-found, not read once
+PASS  the settled revert records how many polls launchd took
+PASS  the settled revert clears state and marker guards
+PASS  the settled revert completes
+PASS  arm refuses an unreadable Remote Login state
+PASS  the refused arm wrote no loopback plist
+PASS  the refused arm leaves no nonterminal decision
+SKIP  bare --dry-run writes nothing (this box already has /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist)
+PASS  --port '22;true' is refused
+PASS  --port '70000' is refused
+PASS  --port '0' is refused
+PASS  --port 'abc' is refused
+PASS  two verbs are refused
+PASS  callback generation is refused on a public verb
+PASS  callback source without a generation is refused
+
+loopback-sshd-macos self-test: 150 checks (1 skipped), OK
+rc=0

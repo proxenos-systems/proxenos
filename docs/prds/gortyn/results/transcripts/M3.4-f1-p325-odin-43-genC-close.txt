@@ -1,0 +1,19 @@
+2026-09-15T01:05:30Z
+=== 29b-genC-status-verified.txt ()
+cat: 29b-genC-status-verified.txt: No such file or directory
+=== 30-stale-callback.txt (2026-09-14 18:04:59)
+stale dead-man generation 20260915T003727Z-131221-24411 ignored
+=== units/timers (expect none)
+=== durable (expect none)
+ls: cannot access '/usr/local/sbin/proxenos-loopback-sshd-*': No such file or directory
+=== ss
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+=== 29-genC-status-verified.txt
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      present
+socket drop-in: absent
+generation:   20260915T005031Z-10977-11488
+verified:     yes
+dead-man:     absent
+on-node class: loopback

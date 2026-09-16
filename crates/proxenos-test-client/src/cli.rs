@@ -625,9 +625,19 @@ pub enum RecipeCommand {
         /// `--interactive` (that runbook is recorded container-only).
         #[arg(long, value_enum, default_value = "container")]
         tier: TierArg,
-        /// Broker the operator's SSH agent into this recipe's Linux container.
+        /// Broker the operator's SSH agent into this recipe's sandbox (every
+        /// Unix tier since gortyn/3.3: container, Firecracker, AVF).
         #[arg(long, default_value_t = false)]
         agent_brokering: bool,
+        /// Append an `Ssh` egress destination (repeatable; gortyn/3.4). A
+        /// bare `HOST` admits the scheme default, port 22; a nonstandard port
+        /// is declared explicitly as `HOST:PORT` (ADR 0037 — the label is a
+        /// declaration, host+port are enforced). Hostnames and IPv4 literals
+        /// only. The row is added beside the harness Https rows, so
+        /// `--ssh github.com` is a SEPARATE row from the seeded
+        /// `github.com:443 https` one.
+        #[arg(long = "ssh", value_name = "HOST[:PORT]")]
+        ssh: Vec<String>,
     },
     /// Remove a recipe by id.
     Remove { recipe_id: String },
@@ -667,6 +677,26 @@ pub enum RecipeCommand {
         /// limitation; the app's long-lived session is the real consumer).
         #[arg(long = "async")]
         submit_async: bool,
+        /// Run this shell command in the launched sandbox (repeatable, in
+        /// order; gortyn/3.4). Each value runs as `/bin/sh -c VALUE` through
+        /// the launch-returned exec capability, over THIS process's one IPC
+        /// session — those capabilities are session-bound, so a separate
+        /// `sandbox exec` invocation could never use them. One JSON record
+        /// per step; the sandbox is destroyed at the end unless `--keep`.
+        /// The process exits nonzero if any step exits nonzero. Refused with
+        /// `--async` (a job returns only an id; there is no sandbox here).
+        #[arg(
+            long = "exec",
+            value_name = "SHELL_CMD",
+            conflicts_with = "submit_async"
+        )]
+        exec: Vec<String>,
+        /// Per-step wall-time ceiling in ms (the `sandbox exec` default).
+        #[arg(long, default_value_t = 30_000)]
+        exec_wall_ms: u64,
+        /// Leave the sandbox running after the last `--exec` step.
+        #[arg(long, requires = "exec")]
+        keep: bool,
     },
 }
 
@@ -1148,6 +1178,117 @@ mod tests {
             }
             other => panic!("expected Sandbox Create, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_recipe_register_with_repeatable_ssh() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "register",
+            "--name",
+            "m34",
+            "--agent-brokering",
+            "--ssh",
+            "github.com",
+            "--ssh",
+            "localhost:2222",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Recipe(RecipeCommand::Register {
+                name,
+                agent_brokering,
+                ssh,
+                ..
+            }) => {
+                assert_eq!(name, "m34");
+                assert!(agent_brokering);
+                assert_eq!(ssh, ["github.com", "localhost:2222"]);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let bare =
+            Args::try_parse_from(["proxenos-test-client", "recipe", "register", "--name", "x"])
+                .unwrap();
+        match bare.command {
+            Command::Recipe(RecipeCommand::Register { ssh, .. }) => assert!(ssh.is_empty()),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_recipe_launch_with_repeatable_exec_keep_and_wall_ms() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "launch",
+            "r1",
+            "--workspace",
+            "/w",
+            "--exec",
+            "echo one",
+            "--exec",
+            "printf two; exit 3",
+            "--exec-wall-ms",
+            "600000",
+            "--keep",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Recipe(RecipeCommand::Launch {
+                recipe_id,
+                exec,
+                exec_wall_ms,
+                keep,
+                submit_async,
+                ..
+            }) => {
+                assert_eq!(recipe_id, "r1");
+                assert_eq!(exec, ["echo one", "printf two; exit 3"]);
+                assert_eq!(exec_wall_ms, 600_000);
+                assert!(keep);
+                assert!(!submit_async);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        let plain =
+            Args::try_parse_from(["proxenos-test-client", "recipe", "launch", "r1"]).unwrap();
+        match plain.command {
+            Command::Recipe(RecipeCommand::Launch {
+                exec,
+                exec_wall_ms,
+                keep,
+                ..
+            }) => {
+                assert!(exec.is_empty());
+                assert_eq!(exec_wall_ms, 30_000);
+                assert!(!keep);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn recipe_launch_refuses_exec_with_async_and_keep_without_exec() {
+        assert!(
+            Args::try_parse_from([
+                "proxenos-test-client",
+                "recipe",
+                "launch",
+                "r1",
+                "--async",
+                "--exec",
+                "true"
+            ])
+            .is_err(),
+            "--exec needs a sandbox in this process; a job returns only an id"
+        );
+        assert!(
+            Args::try_parse_from(["proxenos-test-client", "recipe", "launch", "r1", "--keep"])
+                .is_err(),
+            "--keep only means something after --exec"
+        );
     }
 
     #[test]

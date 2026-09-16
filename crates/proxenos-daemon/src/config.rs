@@ -85,8 +85,10 @@ pub struct FileConfig {
 pub struct GrantsFileConfig {
     /// `"off"` (the default) | `"audit"` | `"on"`.
     ///
-    /// - **off** — no verdict is computed; request handling is byte-identical
-    ///   to a daemon built before the plane existed.
+    /// - **off** — no signing or egress verdict is computed; those paths
+    ///   behave as a daemon built before the plane existed. ssh admission on
+    ///   a serving seat is the exception: it evaluates and refuses at every
+    ///   posture (`serve_ssh`'s doc below).
     /// - **audit** — the full verdict is computed and recorded, and the
     ///   operation proceeds regardless.
     /// - **on** — the verdict is honoured.
@@ -315,11 +317,47 @@ pub fn refuse_mesh_config_if_unbuilt(mesh: &Option<MeshFileConfig>) -> anyhow::R
     Ok(())
 }
 
+/// Which leg of the layering produced `ssh_agent_socket` (gortyn/3.4
+/// P3-10). Kept beside the path so the startup line can say where the
+/// upstream came from: an operator reading a restart log after a seat
+/// update needs to know whether the door is on the socket they configured
+/// or on one the daemon inherited from its launcher. The flag and its
+/// `PROXENOS_SSH_AGENT_SOCKET` env leg are one variant — clap layers them
+/// into the same value and nothing downstream separates them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(windows, allow(dead_code))]
+pub enum AgentSocketSource {
+    /// `--ssh-agent-socket` or `PROXENOS_SSH_AGENT_SOCKET`.
+    Explicit,
+    /// `ssh_agent_socket` in `<state_dir>/config.toml`.
+    File,
+    /// The daemon's own `SSH_AUTH_SOCK` — inherited, not configured.
+    SshAuthSock,
+    /// No socket anywhere: the door answers `unavailable` at create.
+    Unset,
+}
+
+impl AgentSocketSource {
+    /// The startup line's `source` field, verbatim.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Explicit => "configured (--ssh-agent-socket / PROXENOS_SSH_AGENT_SOCKET)",
+            Self::File => "configured (config.toml)",
+            Self::SshAuthSock => "from SSH_AUTH_SOCK",
+            Self::Unset => "unset (door unavailable)",
+        }
+    }
+}
+
 /// The launch defaults after layering flag ▸ env ▸ file ▸ default.
 #[derive(Debug)]
 pub struct ResolvedLaunchDefaults {
     pub http_listen: Option<String>,
     pub ssh_agent_socket: Option<PathBuf>,
+    /// Provenance of `ssh_agent_socket`; `Unset` iff the path is `None`.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub ssh_agent_socket_source: AgentSocketSource,
     pub pool_probe_interval_secs: u64,
     pub route_policy: String,
     pub log_level: String,
@@ -392,13 +430,21 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         file.backend.unwrap_or(args.backend)
     };
 
+    // One chain yields both the path and its source so the two cannot drift.
+    let (ssh_agent_socket, ssh_agent_socket_source) = if let Some(path) = &args.ssh_agent_socket {
+        (Some(path.clone()), AgentSocketSource::Explicit)
+    } else if let Some(path) = file.ssh_agent_socket {
+        (Some(path), AgentSocketSource::File)
+    } else if let Some(path) = std::env::var_os("SSH_AUTH_SOCK") {
+        (Some(PathBuf::from(path)), AgentSocketSource::SshAuthSock)
+    } else {
+        (None, AgentSocketSource::Unset)
+    };
+
     ResolvedLaunchDefaults {
         http_listen,
-        ssh_agent_socket: args
-            .ssh_agent_socket
-            .clone()
-            .or(file.ssh_agent_socket)
-            .or_else(|| std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from)),
+        ssh_agent_socket,
+        ssh_agent_socket_source,
         pool_probe_interval_secs,
         route_policy,
         log_level,
@@ -444,22 +490,51 @@ mod tests {
             ssh_agent_socket: Some("/file/agent.sock".into()),
             ..FileConfig::default()
         };
-        assert_eq!(
-            resolve(&m, &a, file()).ssh_agent_socket,
-            Some("/flag/agent.sock".into())
-        );
+        let flag = resolve(&m, &a, file());
+        assert_eq!(flag.ssh_agent_socket, Some("/flag/agent.sock".into()));
+        assert_eq!(flag.ssh_agent_socket_source, AgentSocketSource::Explicit);
         // clap supplies the same Option for its dedicated environment setting;
         // set it directly to avoid process-global environment races in tests.
         a.ssh_agent_socket = Some("/environment/agent.sock".into());
-        assert_eq!(resolve(&m, &a, file()).ssh_agent_socket, a.ssh_agent_socket);
+        let env = resolve(&m, &a, file());
+        assert_eq!(env.ssh_agent_socket, a.ssh_agent_socket);
+        assert_eq!(env.ssh_agent_socket_source, AgentSocketSource::Explicit);
         a.ssh_agent_socket = None;
+        let from_file = resolve(&m, &a, file());
+        assert_eq!(from_file.ssh_agent_socket, Some("/file/agent.sock".into()));
+        assert_eq!(from_file.ssh_agent_socket_source, AgentSocketSource::File);
+        // The fallback leg reads the process environment, which this test
+        // does not own: assert the pair it must produce for whichever state
+        // the environment is in, so the source can never disagree with the
+        // path.
+        let fallback = resolve(&m, &a, FileConfig::default());
+        let inherited = std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from);
+        assert_eq!(fallback.ssh_agent_socket, inherited);
         assert_eq!(
-            resolve(&m, &a, file()).ssh_agent_socket,
-            Some("/file/agent.sock".into())
+            fallback.ssh_agent_socket_source,
+            if inherited.is_some() {
+                AgentSocketSource::SshAuthSock
+            } else {
+                AgentSocketSource::Unset
+            }
+        );
+        // The startup line prints `describe()` verbatim; pin the four texts
+        // an operator greps a restart log for.
+        assert_eq!(
+            AgentSocketSource::Explicit.describe(),
+            "configured (--ssh-agent-socket / PROXENOS_SSH_AGENT_SOCKET)"
         );
         assert_eq!(
-            resolve(&m, &a, FileConfig::default()).ssh_agent_socket,
-            std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from)
+            AgentSocketSource::File.describe(),
+            "configured (config.toml)"
+        );
+        assert_eq!(
+            AgentSocketSource::SshAuthSock.describe(),
+            "from SSH_AUTH_SOCK"
+        );
+        assert_eq!(
+            AgentSocketSource::Unset.describe(),
+            "unset (door unavailable)"
         );
         let decoded: FileConfig =
             toml::from_str("ssh_agent_socket = '/configured/agent.sock'").unwrap();

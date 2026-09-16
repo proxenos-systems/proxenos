@@ -1,0 +1,16 @@
+# M3.4-f1-p325-fulla-24-lan-probe-after-revert — off-box from thor after fulla's legacy revert (Remote Login back ON: LAN :22 expected OPEN)
+date=2026-09-15T03:24:13Z
+Connection to 192.168.1.25 port 22 [tcp/ssh] succeeded!
+nc_rc=0
+--- LAN alias (fulla.idealsolenoid.com, host key pinned):
+Fulla.local
+SSH_CONNECTION=192.168.1.35 52429 192.168.1.25 22
+Tue Sep 15 03:23:44 UTC 2026
+REMOVED /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+legacy dead-man cancelled
+REMOVED /var/db/proxenos-loopback-sshd/.loopback-verified
+REMOVED /var/db/proxenos-loopback-sshd/state.env
+REVERTED (Remote Login back to on)
+rc=0
+zsh:1: == not found
+lan_ssh_rc=1

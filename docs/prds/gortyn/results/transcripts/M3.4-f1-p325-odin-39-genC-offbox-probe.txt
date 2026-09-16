@@ -1,0 +1,2 @@
+nc rc=1
+ssh odin-dev true rc=0

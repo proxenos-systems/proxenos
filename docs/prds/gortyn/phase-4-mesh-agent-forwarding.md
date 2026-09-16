@@ -6,9 +6,30 @@
 > forwarding, gates G5–G6) moved here verbatim, together with the joint demo
 > [gortyn/phase-2](phase-2-ssh-stream-bridge.md) recorded as "Increment 2 —
 > joint demo with the agent phase" and deferred at its close (2026-09-01,
-> `0.25.0`). Not scheduled: the entry gate is the phase-3 close (gortyn/3.4)
+> `0.25.0`). Not scheduled: the entry gate was the phase-3 close (gortyn/3.4)
 > plus a sequencing decision against the live-factor-channel candidate phase
-> — the one open decision below. The locked decisions below are PROPOSED
+> — the one open decision below. *The first half is MET (2026-09-15,
+> gortyn/phase-3 CLOSED at `0.26.0`, verdict PASS); the sequencing decision
+> stands open, and the phase-3 close's ruling is that it is decided on the
+> architecture rather than on volume — 7 brokered sign operations is no
+> sample (phase-3 §Checkpoint). Five deferrals arrive from that close as
+> LEADING entry items for this phase's planning session, not as optional
+> follow-ups:* (1) **`Requester::Peer` is inert** — the door passes
+> `SelfSeat` everywhere and nothing builds a peer requester; supplying it
+> from the mutually-authenticated connection is this phase's first
+> structural task, and the enforcement-at-the-key-holding-seat rule below
+> is what it must satisfy. (2) **The presence grant is a `UnitGrant`** —
+> tag 28 cannot be attenuated to a subset of sandboxes, so a forwarded
+> agent's scope is carried by the `ssh-signing` binding alone. (3)
+> **Counted `ssh-signing` budgets have never spent on the fleet**; a
+> forwarding design that leans on them is leaning on an untested path. (4)
+> **The prompt verdict refuses rather than prompts** (`prompt_unavailable`
+> when a record sets `human_in_loop`) until the live-factor-channel phase
+> exists — so no phase-4 policy may assume a human can be asked. (5)
+> **Firecracker has no fleet line** (its G1 is the M3.3 rig record) and
+> **Windows/HCS has no tier at all**, so "every tier" claims in this phase
+> start from Linux-container and AVF only.
+> The locked decisions below are PROPOSED
 > until this phase's own planning session locks them; the hard-requirement
 > blocks are carried so nothing here is authored from scratch later. Owner:
 > DD. Consumes phase 3's protocol core and daemon door unchanged, the

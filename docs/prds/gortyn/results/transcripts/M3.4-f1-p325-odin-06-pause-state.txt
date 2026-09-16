@@ -1,0 +1,44 @@
+-rw-r--r--. 1 dustin dustin 559 Sep 14 16:54 10-pause-1fa31ac-01-deadman.txt
+-rw-r--r--. 1 dustin dustin 147 Sep 14 16:54 10-pause-1fa31ac-02-arm.txt
+-rw-r--r--. 1 dustin dustin 545 Sep 14 16:55 10-pause-1fa31ac-03-verify.txt
+=== 10-pause-1fa31ac-01-deadman.txt
+WROTE /usr/local/sbin/proxenos-loopback-sshd
+Running timer as unit: proxenos-loopback-deadman.timer
+Will run service as unit: proxenos-loopback-deadman.service
+WROTE /etc/systemd/system/proxenos-loopback-deadman-boot.service
+Created symlink '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot.service' → '/etc/systemd/system/proxenos-loopback-deadman-boot.service'.
+DEAD-MAN armed: revert in 15 min unless verified, and again at boot.
+Both paths execute /usr/local/sbin/proxenos-loopback-sshd (installed above); `cancel` removes it.
+=== 10-pause-1fa31ac-02-arm.txt
+WROTE /etc/ssh/sshd_config.d/.loopback-state
+WROTE /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+ARMED (service owns the bind); now run: verify
+=== 10-pause-1fa31ac-03-verify.txt
+on-node class: loopback
+WROTE /etc/ssh/sshd_config.d/.loopback-verified
+Failed to reset failed state of unit proxenos-loopback-deadman.service: Unit proxenos-loopback-deadman.service not loaded.
+Removed '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot.service'.
+REMOVED /etc/systemd/system/proxenos-loopback-deadman-boot.service
+REMOVED /usr/local/sbin/proxenos-loopback-sshd
+dead-man cancelled
+VERIFIED loopback-only; the dead-man is cancelled.
+The GATE is off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback
+=== ss
+State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+LISTEN 0      128        127.0.0.1:22        0.0.0.0:*   
+LISTEN 0      128            [::1]:22           [::]:*   
+=== markers
+sudo: a password is required
+total 24
+drwxr-xr-x. 1 root root 270 Sep 14 16:55 .
+drwxr-xr-x. 1 root root 344 Sep  2 10:42 ..
+-rw-r--r--. 1 root root 176 Sep 14 16:54 10-proxenos-loopback.conf
+-rw-r--r--. 1 root root 200 Aug 31 02:42 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root 412 Sep  2 04:10 40-redhat-crypto-policies.conf
+-rw-------. 1 root root 360 Sep  2 04:10 50-redhat.conf
+-rw-r--r--. 1 root root  61 Sep 14 16:54 .loopback-state
+-rw-r--r--. 1 root root  38 Sep 14 16:55 .loopback-verified
+=== units
+=== boot unit
+not-found
+rc=4

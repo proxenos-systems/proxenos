@@ -1,0 +1,71 @@
+# M3.4-f1-p325-thor-26-genA-fired — G0 opened (deadman only, NO arm) and its detached 3-min timer FIRED: the first real-box observation of the macOS dead-man timer path (readback of the operator's tee files; script 4b0a4c71 sha 30876084…)
+date=2026-09-15T03:13:53Z
+
+===== ~/p325-thor/25-genA-deadman.txt (sha256 98badc8662d78140…)
+Tue Sep 15 03:10:05 UTC 2026
+WROTE /var/db/proxenos-loopback-sshd/deadman-state.env
+WROTE /usr/local/sbin/proxenos-loopback-sshd-20260915T031009Z-72599-32218
+WROTE /var/db/proxenos-loopback-sshd/deadman-20260915T031009Z-72599-32218.pid
+WROTE /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T031009Z-72599-32218.plist
+WROTE /var/db/proxenos-loopback-sshd/.deadman-ready
+DEAD-MAN armed: revert in 3 min unless verified, and again at boot.
+Generation 20260915T031009Z-72599-32218 is complete; both paths execute /usr/local/sbin/proxenos-loopback-sshd-20260915T031009Z-72599-32218.
+rc=0
+
+===== ~/p325-thor/25a-genA-id.txt (sha256 34bf0c2e627d5c3d…)
+G0=20260915T031009Z-72599-32218
+
+===== ~/p325-thor/25b-genA-resources.txt (sha256 3a6f3f16c78bd9ed…)
+Tue Sep 15 03:10:09 UTC 2026
+remote login:  Remote Login: Off
+loopback plist: absent
+generation:    legacy-or-none
+verified:      no
+dead-man:      armed
+on-node class: none
+.rwx------ 112k root 14 Sep 20:10 /usr/local/sbin/proxenos-loopback-sshd-20260915T031009Z-72599-32218
+.rw-r--r--  689 root 14 Sep 20:10 /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T031009Z-72599-32218.plist
+ls: /var/db/proxenos-loopback-sshd/decisions: No such file or directory
+/var/db/proxenos-loopback-sshd:
+total 40
+drwxr-xr-x    7 root  wheel   224 Sep 14 20:10 .
+drwxr-xr-x  133 root  wheel  4256 Sep 14 17:15 ..
+-rw-r--r--    1 root  wheel    97 Sep 14 20:10 .deadman-20260915T031009Z-72599-32218.handshake
+-rw-------    1 root  wheel    74 Sep 14 20:10 .deadman-claim
+-rw-------    1 root  wheel    67 Sep 14 20:10 .deadman-ready
+-rw-------    1 root  wheel   163 Sep 14 20:10 deadman-20260915T031009Z-72599-32218.pid
+-rw-------    1 root  wheel    77 Sep 14 20:10 deadman-state.env
+72638 ??         0:00.00 sh -c \012    handshake=$1; generation=$2; token=$3; fifo=$4; seconds=$5; self=$6; mode=$7; port=$8\012    if [ "$mode" != missing ]; then\012      tmp="${handshake}.tmp.$$"\012      printf "generation=%s\npid=%s\ntimer_token=%s\n" "$generation" "$$" "$token" >"$tmp" || exit 71\012      mv "$tmp" "$handshake" || exit 72\012    fi\012    if [ "$mode" = dead ]; then exit 0; 
+
+===== ~/p325-thor/26-genA-fired.txt (sha256 34bd79e79a90836a…)
+Tue Sep 15 03:13:19 UTC 2026
+--- decisions
+generation=20260915T031009Z-72599-32218
+outcome=reverting
+at=2026-09-15T03:13:09Z
+port=22
+
+generation=20260915T031009Z-72599-32218
+outcome=reverting
+pid=72638
+at=2026-09-15T03:13:09Z
+port=22
+
+--- state dir
+total 0
+drwxr-xr-x    3 root  wheel    96 Sep 14 20:13 .
+drwxr-xr-x  133 root  wheel  4256 Sep 14 17:15 ..
+drwxr-xr-x    4 root  wheel   128 Sep 14 20:13 decisions
+"/Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T031009Z-72599-32218.plist": No such file or directory (os error 2)
+"/usr/local/sbin/proxenos-loopback-sshd-20260915T031009Z-72599-32218": No such file or directory (os error 2)
+
+===== ~/p325-thor/26b-genA-state-after-fire.txt (sha256 fa504d6fa45669b8…)
+Tue Sep 15 03:13:19 UTC 2026
+remote login:  Remote Login: Off
+loopback plist: absent
+generation:    legacy-or-none
+verified:      no
+dead-man:      absent
+on-node class: none
+
+note: deadman at 03:10:09Z (G0=20260915T031009Z-72599-32218; boot plist + durable copy 0700 root 112 KB + pid/handshake/ready/state/claim written; status dead-man armed; the detached 'sh -c … sleep 180; exec $self … --callback-source timer revert' sleeper pid 72638 visible in ps). Timer FIRED at 03:13:09Z (nominal 03:10:09Z + 180 s — to the second). Callback outcome: decisions/<G0> outcome=reverting at=03:13:09Z; decisions/.arming-<G0> outcome=reverting pid=72638 (the timer's pid, preserved by exec); boot plist, durable copy, pid, handshake, .deadman-ready, deadman-state.env, .deadman-claim ALL REMOVED; the state dir holds only decisions/. status: dead-man absent, generation legacy-or-none, class none (no arm had happened — thor still has no sshd; correct). The callback's own stdout is /dev/null by design; the decision record + resource removal ARE the observation. No 'unloaded after N polls' evidence here (no loopback job existed to boot out — the no-STATE path L1061 never reaches the bootout).

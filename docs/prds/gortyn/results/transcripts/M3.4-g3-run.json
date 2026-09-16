@@ -1,0 +1,19 @@
+{
+  "leg": "g3",
+  "host": "odin",
+  "os": "Aurora (Version: latest-44.20260902.1) aurora-dx-nvidia-open latest-44.20260902.1",
+  "kernel": "Linux 7.1.12-200.fc44.x86_64",
+  "ssh": "OpenSSH_10.2p1, OpenSSL 3.6.4 25 Aug 2026",
+  "proxd_current": "b3f0c56",
+  "head": "b3f0c5681f148b10e65f46cc46886e73f5cdfc9b",
+  "tree_clean": true,
+  "dirty": [],
+  "started": "2026-09-15T22:04:17Z",
+  "ended": "2026-09-15T22:04:39Z",
+  "evidence_files": [
+    "M3.4-odin-g3.json",
+    "M3.4-odin-g3-host.txt",
+    "M3.4-odin-g3-nextest.txt",
+    "M3.4-odin-g3-run.json"
+  ]
+}

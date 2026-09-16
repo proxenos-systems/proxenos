@@ -1,0 +1,5 @@
+# M3.4-f1-p325-thor-34-genB-scanner-gate — per-seat gate for thor (local seat; the external leg probes 192.168.1.35:22 from thor itself)
+date=2026-09-15T03:16:54Z head=4b0a4c71
+# ssh-exposure (port 22, gate)
+thor           macos    external[v4=closed v6=absent]  on-node[loopback]
+exit=0

@@ -1,0 +1,14 @@
+]10;?\[6n]11;?\[6n[sudo] password for dustin: 
+]3008;start=5288165bee874a4986dbaaa8deb4940d;user=dustin;hostname=odin;machineid=a9ec6ceb17ec4d3391ce5d9f08c7f8d7;bootid=491f2f1583054793b2cdf88683c15f3e;pid=28132;pidfdid=45972;comm=sudo;targetuser=root;type=session\on-node class: loopback
+[0;1;31mFailed to reset failed state of unit proxenos-loopback-deadman-20260915T005031Z-10977-11488.service: Unit proxenos-loopback-deadman-20260915T005031Z-10977-11488.service not loaded.[0m
+Removed '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot-20260915T005031Z-10977-11488.service'.
+REMOVED /etc/systemd/system/proxenos-loopback-deadman-boot-20260915T005031Z-10977-11488.service
+REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-ready
+REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-state
+REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-claim
+REMOVED /usr/local/sbin/proxenos-loopback-sshd-20260915T005031Z-10977-11488
+dead-man cancelled
+VERIFIED loopback-only; the dead-man is cancelled.
+This proves only that cancellation ran through the loopback listener, not the mesh path.
+The GATE and mesh proof are off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback
+]3008;end=5288165bee874a4986dbaaa8deb4940d\Connection to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh closed.

@@ -1,0 +1,50 @@
+=== 20-head.txt (2026-09-14 17:33:18)
+62e2ed56 fix(gortyn-m24): a not-found unit answers `inactive` rc 4 — classify it inactive, not inconclusive (gortyn/3.4 F1 finding D1)
+=== 21-selftest.txt (2026-09-14 17:33:20)
+PASS  a live PID with mismatched boot identity cannot retain arming ownership
+PASS  a live PID with mismatched start identity cannot retain arming ownership
+PASS  callback waits while the arm owner is alive
+SKIP  bare --dry-run writes nothing (this box already has /etc/ssh/sshd_config.d/10-proxenos-loopback.conf)
+SKIP  bare --dry-run writes nothing (this box already has /tmp/loopback-linux-self-test.8z2MZn/armed-box/10-proxenos-loopback.conf)
+PASS  a live systemd answers a not-found unit with inactive
+PASS  a live systemd answers a not-found unit with LSB code 4
+PASS  unit_state reads a live not-found unit as inactive
+loopback-sshd-linux self-test: 125 checks (2 skipped), OK
+=== 22-status-before.txt (2026-09-14 17:33:28)
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      present
+socket drop-in: absent
+generation:   legacy-or-none
+verified:     yes (legacy)
+dead-man:     absent
+on-node class: loopback
+=== 23-revert-legacy.txt (2026-09-14 17:33:58)
+REMOVED /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+Failed to stop proxenos-loopback-deadman.timer: Unit proxenos-loopback-deadman.timer not loaded.
+Failed to stop proxenos-loopback-deadman.service: Unit proxenos-loopback-deadman.service not loaded.
+Failed to reset failed state of unit proxenos-loopback-deadman.service: Unit proxenos-loopback-deadman.service not loaded.
+legacy dead-man cancelled
+REMOVED /etc/ssh/sshd_config.d/.loopback-verified
+REMOVED /etc/ssh/sshd_config.d/.loopback-state
+REVERTED (the LAN listener is back)
+=== 23b-sshd-config-d-after.txt (2026-09-14 17:33:58)
+total 12
+drwxr-xr-x. 1 root root 154 Sep 14 17:33 .
+drwxr-xr-x. 1 root root 344 Sep  2 10:42 ..
+-rw-r--r--. 1 root root 200 Aug 31 02:42 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root 412 Sep  2 04:10 40-redhat-crypto-policies.conf
+-rw-------. 1 root root 360 Sep  2 04:10 50-redhat.conf
+=== 23c-listener-after-revert.txt (2026-09-14 17:33:58)
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+=== 23d-status-after-revert.txt (2026-09-14 17:33:58)
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      absent
+socket drop-in: absent
+generation:   legacy-or-none
+verified:     no
+dead-man:     absent
+on-node class: wildcard
+=== units now
+=== durable
+ls: cannot access '/usr/local/sbin/proxenos-loopback-sshd*': No such file or directory

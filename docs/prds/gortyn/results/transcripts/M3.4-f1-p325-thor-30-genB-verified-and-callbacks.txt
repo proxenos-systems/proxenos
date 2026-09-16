@@ -1,0 +1,84 @@
+# M3.4-f1-p325-thor-30-genB-verified-and-callbacks — the loopback-session verify by PASSWORD over ssh 127.0.0.1 (host keys pre-pinned, thor-29), the verified state, the stale (G0) and verified (G1) callback no-ops (readback; script 4b0a4c71)
+date=2026-09-15T03:17:05Z
+
+===== ~/p325-thor/29-known-hosts.txt (sha256 8c379ebf88f87134…)
+# 29-known-hosts — scratch pin of thor's own host keys from /etc/ssh/ssh_host_*_key.pub (no TOFU)
+date=2026-09-15T01:47:48Z
+.rw-r--r-- 171 root 29 Aug 16:15 /etc/ssh/ssh_host_ecdsa_key.pub
+.rw-r--r--  91 root 29 Aug 16:15 /etc/ssh/ssh_host_ed25519_key.pub
+.rw-r--r-- 563 root 29 Aug 16:15 /etc/ssh/ssh_host_rsa_key.pub
+256 SHA256:OjumVrgvUm/9iUdwzZj/1NsgqooiZRZ+0gv5o59Or+c 127.0.0.1,[::1]:22 (ECDSA)
+256 SHA256:zvDqxA2e7JXlbJcAgwCn/VUAXOAB/Q1lFeSWIHEe8W8 127.0.0.1,[::1]:22 (ED25519)
+3072 SHA256:Ntn6LJmxPQlFjIMDgE4hEaHs6mFbKGchGOm46ac5xJg 127.0.0.1,[::1]:22 (RSA)
+
+===== ~/p325-thor/30-genB-verify.txt (sha256 ab7ee6c767b14c70…)
+ARRIVED=127.0.0.1 51958 127.0.0.1 22
+Password:
+on-node class: loopback
+REMOVED /var/db/proxenos-loopback-sshd/deadman-20260915T031438Z-74242-21505.pid
+Boot-out failed: 3: No such process
+REMOVED /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T031438Z-74242-21505.plist
+REMOVED /var/db/proxenos-loopback-sshd/.deadman-ready
+REMOVED /var/db/proxenos-loopback-sshd/deadman-state.env
+REMOVED /var/db/proxenos-loopback-sshd/.deadman-claim
+REMOVED /var/db/proxenos-loopback-sshd/.deadman-20260915T031438Z-74242-21505.handshake
+REMOVED /usr/local/sbin/proxenos-loopback-sshd-20260915T031438Z-74242-21505
+dead-man cancelled
+VERIFIED loopback-only; the dead-man is cancelled.
+This proves only that cancellation ran through the loopback listener, not the mesh path.
+The GATE and mesh proof are off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback
+rc=0
+Connection to 127.0.0.1 closed.
+
+===== ~/p325-thor/31-genB-status-verified.txt (sha256 f87306e5ff8870e9…)
+Tue Sep 15 03:16:17 UTC 2026
+remote login:  Remote Login: Off
+loopback plist: present
+generation:    20260915T031438Z-74242-21505
+verified:      yes
+dead-man:      absent
+on-node class: loopback
+generation=20260915T031438Z-74242-21505
+outcome=verified
+at=2026-09-15T03:15:41Z
+port=22
+
+/var/db/proxenos-loopback-sshd:
+total 8
+drwxr-xr-x    4 root  wheel   128 Sep 14 20:15 .
+drwxr-xr-x  133 root  wheel  4256 Sep 14 17:15 ..
+drwxr-xr-x    7 root  wheel   224 Sep 14 20:15 decisions
+-rw-------    1 root  wheel    96 Sep 14 20:14 state.env
+
+/var/db/proxenos-loopback-sshd/decisions:
+total 40
+drwxr-xr-x  7 root  wheel  224 Sep 14 20:15 .
+drwxr-xr-x  4 root  wheel  128 Sep 14 20:15 ..
+-rw-------  1 root  wheel   86 Sep 14 20:14 .armed-20260915T031438Z-74242-21505
+-rw-------  1 root  wheel  100 Sep 14 20:13 .arming-20260915T031009Z-72599-32218
+-rw-------  1 root  wheel  203 Sep 14 20:14 .arming-20260915T031438Z-74242-21505
+-rw-------  1 root  wheel   90 Sep 14 20:13 20260915T031009Z-72599-32218
+-rw-------  1 root  wheel   89 Sep 14 20:15 20260915T031438Z-74242-21505
+
+===== ~/p325-thor/32-stale-callback.txt (sha256 947a25f09c8ede65…)
+Tue Sep 15 03:16:17 UTC 2026
+stale dead-man generation 20260915T031009Z-72599-32218 ignored
+rc=0
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+
+===== ~/p325-thor/32b-verified-callback.txt (sha256 f978aed8fc1304f7…)
+Tue Sep 15 03:16:17 UTC 2026
+dead-man cancelled
+dead-man generation 20260915T031438Z-74242-21505 is verified; callback cancelled
+rc=0
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+remote login:  Remote Login: Off
+loopback plist: present
+generation:    20260915T031438Z-74242-21505
+verified:      yes
+dead-man:      absent
+on-node class: loopback
+
+note: verify arrived ARRIVED=127.0.0.1 51958 127.0.0.1 22 (the PAM 'Password:' prompt is the keyboard-interactive auth; the sudo prompt was consumed by the tty). The 'Boot-out failed: 3: No such process' stderr line is the never-loaded boot job being booted out during cancellation — expected. Decision decisions/<G1> outcome=verified at=03:15:41Z; 3 min 3 s after arm, inside the 15-min dead-man. Both callback no-ops left the loopback listener untouched.

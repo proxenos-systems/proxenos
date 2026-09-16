@@ -1,0 +1,36 @@
+# M3.4-f1-p325-fulla-33-genC-status-verified — run FROM thor over ssh -t fulla-mesh (proxenos sudo; readback of thor-side tee files)
+date=2026-09-15T03:32:54Z
+
+===== ~/p325-thor/fulla-33-genC-status-verified.txt (sha256 8bd7ed66fd2161c3...)
+Password:
+remote login:  Remote Login: Off
+loopback plist: present
+generation:    20260915T032845Z-1012-1018
+verified:      yes
+dead-man:      absent
+on-node class: loopback
+generation=20260915T032845Z-1012-1018
+outcome=verified
+at=2026-09-15T03:31:15Z
+port=22
+
+/var/db/proxenos-loopback-sshd:
+total 8
+drwxr-xr-x@   4 root  wheel   128 Sep 14 20:31 .
+drwxr-xr-x  129 root  wheel  4128 Sep 14 20:27 ..
+drwxr-xr-x@  10 root  wheel   320 Sep 14 20:31 decisions
+-rw-------@   1 root  wheel    93 Sep 14 20:28 state.env
+
+/var/db/proxenos-loopback-sshd/decisions:
+total 64
+drwxr-xr-x@ 10 root  wheel  320 Sep 14 20:31 .
+drwxr-xr-x@  4 root  wheel  128 Sep 14 20:31 ..
+-rw-------@  1 root  wheel   86 Sep 14 20:25 .armed-20260915T032541Z-45481-22253
+-rw-------@  1 root  wheel   84 Sep 14 20:28 .armed-20260915T032845Z-1012-1018
+-rw-------@  1 root  wheel  100 Sep 14 20:25 .arming-20260915T032504Z-45203-22741
+-rw-------@  1 root  wheel  203 Sep 14 20:25 .arming-20260915T032541Z-45481-22253
+-rw-------@  1 root  wheel  199 Sep 14 20:28 .arming-20260915T032845Z-1012-1018
+-rw-------@  1 root  wheel   90 Sep 14 20:25 20260915T032504Z-45203-22741
+-rw-------@  1 root  wheel   90 Sep 14 20:27 20260915T032541Z-45481-22253
+-rw-------   1 root  wheel   87 Sep 14 20:31 20260915T032845Z-1012-1018
+Connection to 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh closed.

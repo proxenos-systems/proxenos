@@ -1,0 +1,16 @@
+[
+  {
+    "endpoint_url": "http://127.0.0.1:8000/v1",
+    "id": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "kind": "mlx",
+    "paging_policy": "demand_paged",
+    "reachability": "reachable"
+  },
+  {
+    "endpoint_url": "http://127.0.0.1:1234/v1",
+    "id": "c2c8dece-9f90-402c-be4c-9924465cb81f",
+    "kind": "lm_studio",
+    "paging_policy": "demand_paged",
+    "reachability": "unreachable"
+  }
+]

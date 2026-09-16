@@ -1,0 +1,25 @@
+{
+  "leg": "thor",
+  "host": "thor",
+  "os": "Darwin  macOS 26.6.2",
+  "kernel": "Darwin 25.6.0",
+  "ssh": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+  "proxd_current": "9130ce21",
+  "head": "9130ce21f83f9405c7576b8b57eba2e7a134bfd6",
+  "tree_clean": true,
+  "dirty": [],
+  "started": "2026-09-15T21:59:53Z",
+  "ended": "2026-09-15T21:59:53Z",
+  "sequence_range": [
+    124626,
+    125728
+  ],
+  "evidence_files": [
+    "M3.4-thor-audit.jsonl",
+    "M3.4-thor-driver.json",
+    "M3.4-thor-driver-delete.json",
+    "M3.4-thor-recipe.json",
+    "M3.4-thor-facts.json",
+    "M3.4-thor-backends.json"
+  ]
+}

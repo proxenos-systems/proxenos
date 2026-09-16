@@ -1,0 +1,20 @@
+{
+  "seat": "odin-dev",
+  "posture": "off",
+  "key_fingerprint": "SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo",
+  "github_fingerprints": [
+    "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+    "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+    "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+  ],
+  "branch": "m34/odin-dev-s9c1",
+  "ls_remote_sha": "47b62bb8f450b7be299b00a036b2b2fa58207f6b",
+  "steps": {
+    "ssh_add": 0,
+    "clone": 1,
+    "harness": 2,
+    "head": 3,
+    "delete": 0
+  },
+  "delete_driver": "M3.4-odin-driver-delete.json"
+}

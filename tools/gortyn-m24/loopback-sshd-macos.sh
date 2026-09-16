@@ -247,6 +247,17 @@ cleanup_self_copy() {
 # dead-man pointing there is a dead-man that silently does nothing.
 
 p() { printf '%s%s\n' "$prefix" "$1"; }
+# How long launchctl_job_absent waits for a booted-out job to leave the
+# domain before it keeps the guards: 100 x 100 ms = 10 s. Measured on thor
+# (macOS 26.6.2, 2026-09-15, gortyn/3.4 F1 record M3.4-f1-p325-thor-23e):
+# a KeepAlive `sleep` daemon is gone 22-28 ms after `bootout` is issued,
+# never printable on the next `print` (5 rounds) — but the loopback sshd,
+# which logs its own shutdown, WAS still printable on the next `print`
+# (the D2 refusal), so the bound is set against a daemon that takes real
+# time to exit, not the launchd floor; the printed poll count on every
+# real revert is the running measurement. Not a knob.
+JOB_ABSENT_POLLS=100
+JOB_ABSENT_POLL_SECONDS=0.1
 LABEL="systems.proxenos.sshd-loopback"
 LEGACY_DEADMAN_LABEL="systems.proxenos.sshd-loopback-deadman"
 PLIST="$(p "/Library/LaunchDaemons/${LABEL}.plist")"
@@ -431,6 +442,15 @@ legacy_callback_processes_absent() {
     # callback; failing to exclude it would make real legacy rollback refuse
     # itself even after every independent legacy process had exited.
     if [[ "$listed_pid" == "$$" ]]; then continue; fi
+    # The PID test is not enough: `rows` is read through a command
+    # substitution, and that forked subshell is listed under its OWN pid
+    # with this script's argv — the temp self-copy path followed by the
+    # public verb. A real-box `revert` therefore read its own fork as a live
+    # legacy callback and refused (thor, 2026-09-15, gortyn/3.4 F1 finding
+    # D2). Anything that names THIS invocation's self-copy path is this
+    # invocation or one of its forks; an older callback runs from a
+    # different mktemp name and is still caught.
+    if [[ -n "${PROXENOS_LOOPBACK_SELF_COPY:-}" && "$command" == *"$PROXENOS_LOOPBACK_SELF_COPY"* ]]; then continue; fi
     if [[ "$listed_pid" =~ ^[0-9]+$ && -n "${command:-}" ]] && command_is_legacy_callback "$command"; then
       echo "error: legacy dead-man callback process $listed_pid is still live; keeping its guards" >&2
       return 1
@@ -653,18 +673,36 @@ launchctl_job_loaded() {
 }
 
 launchctl_job_absent() {
-  local label="$1" output rc
+  local label="$1" output rc polls=0
   if [[ "$dry_run" == 1 && -z "$launchctl_cmd" ]]; then
     launchctl_call print "system/$label" >/dev/null
     return 0
   fi
-  if output="$(launchctl_call print "system/$label" 2>&1)"; then rc=0; else rc=$?; fi
-  if [[ "$rc" == 0 ]]; then
-    echo "error: launchd job $label is still loaded; keeping its guards" >&2
-    return 1
-  fi
+  # `launchctl bootout` returns once the job's process has been signalled,
+  # not once launchd has dropped the job: `print` keeps answering rc 0 for
+  # the whole teardown. The first real-box revert on this script (thor,
+  # 2026-09-15, gortyn/3.4 F1 finding D2) read the job as loaded on the
+  # very next `print` and refused with the listener already gone — and a
+  # dead-man callback, which runs this once and never retries, would have
+  # left a remote_login_was=on seat with no sshd at all. So a loaded answer
+  # is polled, bounded, the stop_legacy_pid shape; the count is printed so
+  # every real revert records how long launchd actually took.
+  while :; do
+    if output="$(launchctl_call print "system/$label" 2>&1)"; then rc=0; else rc=$?; fi
+    [[ "$rc" == 0 ]] || break
+    polls=$((polls + 1))
+    if ((polls > JOB_ABSENT_POLLS)); then
+      echo "error: launchd job $label is still loaded after $polls polls; keeping its guards" >&2
+      return 1
+    fi
+    sleep "$JOB_ABSENT_POLL_SECONDS"
+  done
   case "$output" in
-    *"Could not find service"*|*"service not found"*) return 0 ;;
+    *"Could not find service"*|*"service not found"*)
+      if ((polls > 0)); then
+        printf 'launchd job %s unloaded after %s polls\n' "$label" "$polls"
+      fi
+      return 0 ;;
     *)
       echo "error: cannot prove launchd job $label is absent (status=$rc); keeping its guards" >&2
       return 1 ;;
@@ -1497,6 +1535,38 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
     chk 'the current self-copy is not mistaken for a surviving legacy callback' refused ok
   fi
 
+  # (D2) The process table is read through a command substitution: that
+  # forked subshell carries this script's argv under a DIFFERENT pid, so
+  # excluding $$ alone reads the script's own fork as a live legacy callback
+  # (thor, 2026-09-15 — every real-box legacy `revert` refused here). A row
+  # naming this invocation's own self-copy path is this invocation; a row
+  # naming any OTHER six-character self-copy is still a surviving callback.
+  # The self-copy must be a real file: `deadman` takes its durable copy from
+  # it (the cleanup-probe case below does the same).
+  own_fork_stage="$stage/own-fork-admission"
+  mkdir -p "$own_fork_stage"
+  own_fork_copy="$own_fork_stage/proxenos-loopback-sshd.A1b2C3"
+  cp "$0" "$own_fork_copy"
+  own_fork_base=("$0" --prefix "$own_fork_stage" --dry-run "${identity_args[@]}")
+  own_fork="printf '4243 /bin/bash %s revert\\n' '$own_fork_copy'"
+  if PROXENOS_LOOPBACK_SELF_COPY="$own_fork_copy" "${own_fork_base[@]}" --process-list-cmd "$own_fork" deadman \
+      >"$own_fork_stage/deadman.out" 2>&1; then
+    chk 'a forked subshell of the current self-copy is not mistaken for a surviving legacy callback' ok ok
+  else
+    chk 'a forked subshell of the current self-copy is not mistaken for a surviving legacy callback' refused ok
+  fi
+  other_copy_stage="$stage/other-copy-admission"
+  mkdir -p "$other_copy_stage"
+  other_copy="$other_copy_stage/proxenos-loopback-sshd.Zz9Zz9"
+  cp "$0" "$other_copy"
+  other_copy_base=("$0" --prefix "$other_copy_stage" --dry-run "${identity_args[@]}")
+  if PROXENOS_LOOPBACK_SELF_COPY="$other_copy" "${other_copy_base[@]}" --process-list-cmd "$own_fork" deadman \
+      >"$other_copy_stage/deadman.out" 2>&1; then
+    chk 'a different self-copy under another pid still blocks a new generation' passed refused
+  else
+    chk 'a different self-copy under another pid still blocks a new generation' ok ok
+  fi
+
   "${base[@]}" deadman >"$stage/deadman.out" 2>&1
   generation="$(read_generation "$stage/var/db/proxenos-loopback-sshd/deadman-state.env")"
   ready="$(read_generation "$stage/var/db/proxenos-loopback-sshd/.deadman-ready")"
@@ -2110,6 +2180,30 @@ tcp6       0      0  ::1.22                 *.*                    LISTEN'
     "$([[ -e "$legacy_job_busy/var/db/proxenos-loopback-sshd/state.env" && -e "$legacy_job_busy/var/db/proxenos-loopback-sshd/.loopback-verified" ]] && echo kept || echo lost)" kept
   chk 'failed launchd cancellation retains callback artifacts' \
     "$([[ -e "$legacy_job_busy/Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.plist" && -e "$legacy_job_busy/usr/local/sbin/proxenos-loopback-sshd" ]] && echo kept || echo lost)" kept
+
+  # (D2) `launchctl bootout` returns BEFORE launchd has removed the job. The
+  # first real-box revert on this script (thor, 2026-09-15) read the loopback
+  # job as loaded on the very next `print` and refused with the listener
+  # already gone. The seam answers loaded three times, then not-found: revert
+  # must wait, record the wait, and clear the guards.
+  legacy_settle="$stage/legacy-launchd-settles"
+  mkdir -p "$legacy_settle/var/db/proxenos-loopback-sshd" "$legacy_settle/Library/LaunchDaemons" "$legacy_settle/usr/local/sbin"
+  printf 'remote_login_was=off\nport=22\narmed=fixture\n' >"$legacy_settle/var/db/proxenos-loopback-sshd/state.env"
+  printf 'verified fixture\n' >"$legacy_settle/var/db/proxenos-loopback-sshd/.loopback-verified"
+  printf '<plist>loopback fixture</plist>\n' >"$legacy_settle/Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist"
+  legacy_job_settles='case "$1 $2" in "print system/systems.proxenos.sshd-loopback") n=$(( $(cat "'"$legacy_settle"'/polls" 2>/dev/null || echo 0) + 1 )); echo "$n" >"'"$legacy_settle"'/polls"; if [ "$n" -le 3 ]; then echo loaded; exit 0; fi; printf "Could not find service\n" >&2; exit 113 ;; "print system/systems.proxenos.sshd-loopback-deadman") printf "Could not find service\n" >&2; exit 113 ;; *) exit 0 ;; esac'
+  if "$0" --prefix "$legacy_settle" --dry-run "${identity_args[@]}" --launchctl-cmd "$legacy_job_settles" \
+      revert >"$legacy_settle/revert.out" 2>&1; then
+    chk 'legacy revert waits for launchd to finish the bootout' ok ok
+  else
+    chk 'legacy revert waits for launchd to finish the bootout' passed refused
+  fi
+  chk 'the settling bootout was polled until not-found, not read once' "$(cat "$legacy_settle/polls" 2>/dev/null)" 4
+  chk 'the settled revert records how many polls launchd took' \
+    "$(grep -c 'launchd job systems.proxenos.sshd-loopback unloaded after 3 polls' "$legacy_settle/revert.out")" 1
+  chk 'the settled revert clears state and marker guards' \
+    "$([[ -e "$legacy_settle/var/db/proxenos-loopback-sshd/state.env" || -e "$legacy_settle/var/db/proxenos-loopback-sshd/.loopback-verified" ]] && echo kept || echo cleared)" cleared
+  chk 'the settled revert completes' "$(grep -c 'REVERTED (Remote Login back to off)' "$legacy_settle/revert.out")" 1
 
   # An unreadable Remote Login state is refused before anything is touched.
   "${base[@]}" deadman >"$stage/deadman-unknown.out" 2>&1

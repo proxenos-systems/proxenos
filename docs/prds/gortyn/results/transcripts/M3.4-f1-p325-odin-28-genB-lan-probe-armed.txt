@@ -1,0 +1,2 @@
+=== off-box probe 2026-09-15T00:45:12Z from thor while gen B is ARMED (pre-reboot)
+nc rc=1

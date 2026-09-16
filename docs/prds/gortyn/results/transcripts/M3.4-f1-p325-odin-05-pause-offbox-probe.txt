@@ -1,0 +1,5 @@
+=== off-box probe 2026-09-14T23:55:54Z from thor (192.168.1.35)
+--- nc -z -G 3 192.168.1.107 22
+nc rc=1
+--- ssh odin-dev true
+ssh rc=0

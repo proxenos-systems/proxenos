@@ -1,0 +1,7 @@
+# M3.4-f1-p325-thor-24-lan-probe-after-revert — off-box from odin after thor's legacy revert
+date=2026-09-15T01:56:09Z
+Tue Sep 15 01:56:09 AM UTC 2026
+nc_rc=1
+--- on thor at the same time
+listeners_22=0
+note: thor has NO sshd of any kind in this window (remote_login_was=off, loopback daemon booted out) — inbound mesh ssh to mac-dev is down until G1 arms; expected.

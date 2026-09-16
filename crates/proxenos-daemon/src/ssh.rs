@@ -273,12 +273,12 @@ impl SshHandler for KernelSshHandler {
         if self.plane.posture() == EnforcePosture::Audit {
             return true;
         }
-        // Posture `off` never reaches here: the sweep clause is gated on a
-        // configured handler, and an unarmed seat's handler still answers —
-        // `covered_against` denies on an absent set, so an `off` seat that
-        // somehow served ssh would sweep its own admissions away. That is the
-        // fail-closed direction and is left as-is rather than special-cased,
-        // because an admitted stream on an unarmed seat should not exist.
+        // Posture `off` is NOT collapsed: admission computes the same verdict
+        // at `off` and `on`, so a serving `off` seat holds admitted streams
+        // and this clause sweeps them like any other. A seat with NO set
+        // admits nothing (`covered_against` denies on an absent set) and so
+        // has nothing to retain — the fail-closed direction, left as-is
+        // rather than special-cased.
         let Some(dialer) = set.sole_device_uuid_of(&peer) else {
             // Membership loss is already the sweep's FIRST clause, so this is
             // belt-and-braces: a peer with no resolvable name retains nothing.

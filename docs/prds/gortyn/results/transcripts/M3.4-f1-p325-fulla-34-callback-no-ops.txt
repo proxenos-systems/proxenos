@@ -1,0 +1,23 @@
+# M3.4-f1-p325-fulla-34-callback-no-ops — run FROM thor over ssh -t fulla-mesh (proxenos sudo; readback of thor-side tee files)
+date=2026-09-15T03:33:17Z
+
+===== ~/p325-thor/fulla-34-stale-callbacks.txt (sha256 c8fb40159104345e...)
+Password:
+stale dead-man generation 20260915T032504Z-45203-22741 ignored
+rc=0
+stale dead-man generation 20260915T032541Z-45481-22253 ignored
+rc=0
+Connection to 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh closed.
+
+===== ~/p325-thor/fulla-34b-verified-callback.txt (sha256 b39c4666187bba7e...)
+Password:
+dead-man cancelled
+dead-man generation 20260915T032845Z-1012-1018 is verified; callback cancelled
+rc=0
+remote login:  Remote Login: Off
+loopback plist: present
+generation:    20260915T032845Z-1012-1018
+verified:      yes
+dead-man:      absent
+on-node class: loopback
+Connection to 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh closed.

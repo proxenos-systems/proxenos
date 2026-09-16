@@ -127,8 +127,16 @@ The script detects this and records what it decided in
 `/etc/ssh/sshd_config.d/.loopback-state`; `--owner service|socket` overrides.
 An empty, unknown, transitional, or transport-error answer from `systemctl
 is-active` is inconclusive and the script refuses before publishing flip
-state. `--owner` is an explicit operator override after inspecting the unit;
-it is not an automatic fallback from a failed systemd query.
+state. A unit that does not *exist* is different: systemd prints `inactive`
+and exits 4 (LSB code 4, "no such unit" in `systemctl(1)`'s table), and the
+script reads that as inactive — Fedora has no `ssh.socket`, Debian no
+`sshd.socket`, and a cancelled legacy dead-man is gone. (gortyn/3.4 F1
+finding D1, 2026-09-14: the 2.4 close-review hardening read code 4 as
+inconclusive, so `status`, `arm`, `deadman` and the legacy `revert` all
+refused on the four 2.4-flipped seats; the self-test now holds the premise
+against a live systemd wherever one answers.) `--owner` is an explicit
+operator override after inspecting the unit; it is not an automatic fallback
+from a failed systemd query.
 
 ```sh
 sudo ./loopback-sshd-linux.sh deadman --deadman-minutes 15   # FIRST (§5)
@@ -208,6 +216,29 @@ may fail only when an independent `launchctl print` proves the EALREADY
 end-state. A failure after the loopback job has been removed can leave the
 seat without network SSH but with all recovery guards intact; use Screen
 Sharing rather than deleting those guards.
+
+**`launchctl bootout` returns before the job is gone.** It returns once the
+job's process has been signalled; `launchctl print system/<label>` keeps
+answering (exit 0) for the whole teardown. The script's absence proof after a
+bootout therefore POLLS, bounded (`JOB_ABSENT_POLLS` × `JOB_ABSENT_POLL_SECONDS`),
+and prints `launchd job <label> unloaded after N polls` so every real revert
+records what launchd took. gortyn/3.4 F1 finding D2 (thor, 2026-09-15): the
+first real-box `revert` on the revised script read the loopback job as loaded
+on the very next `print` and refused with the listener already removed and
+the state + marker guards kept — recoverable for an operator (a second
+`revert` completes), but a dead-man callback runs `revert` once and never
+retries, so on a `remote_login_was=on` seat the callback would have stopped
+BEFORE `restore_system_sshd`: no sshd at all, the stranding the dead-man
+exists to prevent. The 2.4 script never proved absence; the proof was added in
+the 2.4 close review against fixtures that answer not-found on the first
+`print`. The same rehearsal's re-run hit the second half of D2: the legacy
+process scan reads `ps` through a command substitution, and that forked
+subshell is listed under its own pid with the script's argv (the temp
+self-copy path + `revert`), so excluding `$$` alone made every real-box
+legacy `revert` read its own fork as a surviving legacy callback ("legacy
+dead-man callback process N is still live; keeping its guards"). The scan
+now also skips any row naming THIS invocation's self-copy path; an older
+callback runs from a different mktemp name and is still caught.
 
 **fulla is the dangerous one.** `launchctl bootout system/com.openssh.sshd`
 kills in-flight sessions — LAN and mesh alike — so fulla's flip is ONE
@@ -395,9 +426,10 @@ layout. Linux has `owner=`, `socket_unit=`, `service_unit=`, and `port=` in
 updating the script does not take rollback away from odin, frigg, thor, or
 fulla. New `arm`/`verify` operations require the generation layout.
 
-**Until the §10 rehearsal has run, an EMERGENCY revert on one of those four
-seats uses the pre-generation script that actually flipped them**, which
-reads their layout natively:
+**Until the §10 rehearsal has run on it — frigg is the one seat left
+(2026-09-15) — an EMERGENCY revert on a legacy-layout seat uses the
+pre-generation script that actually flipped them**, which reads their layout
+natively:
 
 ```sh
 git show 1fa31ac:tools/gortyn-m24/loopback-sshd-linux.sh > /tmp/loopback-sshd-linux.sh   # or -macos.sh
@@ -406,6 +438,24 @@ sudo bash /tmp/loopback-sshd-linux.sh revert
 
 That copy is valid only while the seat still carries the legacy layout — once
 a generation has been armed there, only the current script understands it.
+
+This path was USED on odin at gortyn/3.4 F1 (2026-09-14, finding D1 in §3):
+the revised script's legacy `revert` restored the listener and then kept the
+marker and state guards, the `1fa31ac` `revert` cleared them, and the
+`1fa31ac` `deadman → arm → verify` re-flipped odin to its 2.4 posture for
+the pause. The classification is fixed in gortyn/3.4 (`62e2ed56`), and
+odin's §10 rehearsal ran on the fixed script the same day, so this note no
+longer applies to odin.
+
+The macOS twin surfaced at the same rehearsal (thor, 2026-09-15, finding D2
+in §4): the revised script's legacy `revert` removed the loopback job and
+plist, then refused at the absence proof and kept the guards. The `1fa31ac`
+path was NOT needed — the check is idempotent and a second `revert`
+completed the cleanup — but a dead-man callback would not have had a second
+run. Fixed in gortyn/3.4 (`4b0a4c71`; the proof polls — §4's `launchctl
+bootout` paragraph); thor's and fulla's rehearsals ran on the fixed script on
+2026-09-15 (fulla's included the `remote_login_was=on` rollback across a real
+reboot), so the note now stands for **frigg only** until its rehearsal runs.
 
 Legacy callbacks have no generation decision. Their marker and state are
 therefore retained until cancellation is proved: Linux stops and observes
@@ -535,3 +585,12 @@ Linux callback path has never been observed firing on a Fedora seat (both
 real timers were cancelled within seconds and no boot unit ever ran, so the
 durable copy's execution under SELinux enforcing is untested); odin's KVM is
 the safety net. Until both rehearsals, §7's emergency-revert note applies.
+
+*Rehearsed 2026-09-15 (gortyn/3.4 F1, P3-25), each on the fixed script with
+both findings (D1 §3, D2 §4) fixed first: odin — gen A timer, gen B boot unit
+across a real reboot under SELinux enforcing, gen C verify, stale-callback
+no-op; thor — gen A timer fired at 180 s, gen B verified by password over
+`ssh 127.0.0.1` with the host keys pre-pinned; fulla — legacy `revert` with
+the `remote_login_was=on` rollback, gen B boot plist across a real reboot,
+gen C verified over the mesh. frigg has not rehearsed; §7's emergency-revert
+note applies to frigg only.*

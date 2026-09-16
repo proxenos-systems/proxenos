@@ -1,0 +1,4 @@
+# ssh-exposure (port 22, gate)
+odin           linux    external[v4=closed v6=absent]  on-node[loopback]
+# ssh-exposure (port 22, gate)
+odin           linux    external[v4=closed v6=absent]  on-node[loopback]

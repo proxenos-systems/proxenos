@@ -729,7 +729,7 @@
     </label>
     <p class="hint tight">
       Makes the operator's agent available through the daemon's signing policy.
-      Requires a Linux container and a configured upstream agent.
+      Works on every Unix tier (container and VM) and needs a configured upstream agent.
     </p>
 
     <h4>Inference endpoint</h4>

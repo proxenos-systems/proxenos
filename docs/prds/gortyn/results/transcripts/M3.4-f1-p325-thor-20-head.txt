@@ -1,0 +1,32 @@
+# M3.4-f1-p325-thor-20-head — frame for thor's P3-25 leg
+date=2026-09-15T01:47:01Z
+host=thor addr=192.168.1.35 macos=26.6.2
+vault_guard=1
+worktree=/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.4
+head=62e2ed560ef7d4bec2d0a1d888a54a5575508d7a branch=gortyn/3.4-close
+status_short=[]
+script_sha=7affaf798a211425d292d546b8bedd66fd71b02aa2003e2fac9123ffa96ad611  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-3.4/tools/gortyn-m24/loopback-sshd-macos.sh
+script_bytes=  105033
+script_mode=-rwxr-xr-x
+main_copy_sha=7affaf798a211425d292d546b8bedd66fd71b02aa2003e2fac9123ffa96ad611  /Users/dustin/workspace/proxenos/tools/gortyn-m24/loopback-sshd-macos.sh
+--- listeners :22
+tcp4       0      0  127.0.0.1.22           *.*                    LISTEN     
+tcp6       0      0  ::1.22                 *.*                    LISTEN     
+--- legacy layout
+.rw-r--r-- 757 root 29 Aug 20:44 /Library/LaunchDaemons/systems.proxenos.sshd-loopback.plist
+
+/var/db/proxenos-loopback-sshd:
+.rw-r--r-- 38 root 29 Aug 20:44 .loopback-verified
+.rw-r--r-- 56 root 29 Aug 20:44 state.env
+(eval):8: no matches found: /usr/local/sbin/proxenos-loopback-sshd*
+--- authorized_keys
+256 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg odin-dev fleet dialer (gortyn/2.4) (ED25519)
+known_hosts_127=0
+--- sshd auth config (effective defaults)
+19:Include /etc/ssh/sshd_config.d/*
+UsePAM yes
+AcceptEnv LANG LC_*
+Include /etc/ssh/crypto.conf
+PerSourcePenaltyExemptList 127.0.0.0/8,::1
+--- stealth
+Firewall stealth mode is off

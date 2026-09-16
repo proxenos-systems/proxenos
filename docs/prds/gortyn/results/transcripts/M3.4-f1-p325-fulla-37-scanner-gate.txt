@@ -1,0 +1,5 @@
+# M3.4-f1-p325-fulla-37-scanner-gate — per-seat gate for fulla (via=fulla-mesh; the external leg probes the LAN target 'fulla')
+date=2026-09-15T03:32:43Z head=4b0a4c71
+# ssh-exposure (port 22, gate)
+fulla          macos    external[v4=closed v6=absent]  on-node[loopback]
+exit=0

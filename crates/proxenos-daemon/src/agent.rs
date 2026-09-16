@@ -38,7 +38,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
 use proxenos_capabilities::{CapabilityEngine, CapabilityGrant, CheckContext};
@@ -369,6 +369,76 @@ impl AgentBroker {
             .map_err(|_| UpstreamError::Io)?;
         read_frame(agent).await
     }
+}
+
+/// How long the startup probe waits on `connect(2)` before reporting the
+/// upstream as unreachable. A local agent socket answers in microseconds; a
+/// launcher that hands the daemon a dead path (or a privacy layer that never
+/// answers) should not hold startup longer than this.
+const UPSTREAM_PROBE_DEADLINE: Duration = Duration::from_secs(2);
+
+/// Startup-only reachability probe of the configured upstream agent socket
+/// (gortyn/3.4 P3-10). LOG-ONLY by contract: `available()` means "an
+/// upstream is configured", never "reachable", and an unreachable upstream
+/// stays a per-request `upstream_unavailable` refusal — this probe feeds
+/// nothing but the startup line. It only connects: a macOS privacy (TCC)
+/// denial surfaces at `connect(2)`, and sending nothing means no upstream
+/// prompt is raised on the operator's behalf. The stream is dropped
+/// unread, so a strict agent sees an empty connection, which every agent
+/// tolerates.
+pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()> {
+    tokio::time::timeout(UPSTREAM_PROBE_DEADLINE, UnixStream::connect(path))
+        .await
+        .map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("no answer within {UPSTREAM_PROBE_DEADLINE:?}"),
+            )
+        })?
+        .map(drop)
+}
+
+/// The startup diagnostic, kept with the probe so both outcomes use one renderer.
+pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source: &str) {
+    match path {
+        None => tracing::info!(
+            target: "agent",
+            source = source,
+            "upstream agent socket"
+        ),
+        Some(path) => match probe_upstream(path).await {
+            Ok(()) => tracing::info!(
+                target: "agent",
+                source = source,
+                path = %upstream_path_for_log(path),
+                probe = "ok",
+                "upstream agent socket"
+            ),
+            Err(error) => tracing::warn!(
+                target: "agent",
+                source = source,
+                path = %upstream_path_for_log(path),
+                probe = "failed",
+                %error,
+                "upstream agent socket unreachable — the door will answer upstream_unavailable \
+                 (macOS: check System Settings › Privacy & Security for proxd)"
+            ),
+        },
+    }
+}
+
+/// Escape controls and non-ASCII bytes without allocating an unbounded copy of
+/// an environment/config path. The actual connect still uses the original path.
+fn upstream_path_for_log(path: &std::path::Path) -> String {
+    const MAX_PATH_BYTES: usize = 256;
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let mut rendered = bytes[..bytes.len().min(MAX_PATH_BYTES)]
+        .escape_ascii()
+        .to_string();
+    if bytes.len() > MAX_PATH_BYTES {
+        rendered.push_str("...[truncated]");
+    }
+    rendered
 }
 
 impl AgentConnectionSink for AgentBroker {

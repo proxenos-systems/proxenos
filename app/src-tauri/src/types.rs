@@ -503,7 +503,7 @@ pub struct RecipeView {
     /// v1.0). Carried for round-trip fidelity, not edited.
     #[ts(type = "number | null")]
     pub bandwidth_cap_bps: Option<u64>,
-    /// Explicit SSH-agent brokering opt-in; currently Linux containers only.
+    /// Explicit SSH-agent brokering opt-in; every Unix tier since gortyn/3.3.
     #[serde(default)]
     pub agent_brokering: bool,
     pub credential_handles: Vec<CredentialHandleRefView>,

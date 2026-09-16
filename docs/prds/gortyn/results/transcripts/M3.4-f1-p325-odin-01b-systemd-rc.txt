@@ -1,0 +1,6 @@
+-rw-r--r--. 1 dustin dustin 5143 Sep 14 11:08 /home/dustin/p325-odin-r
+ssh.socket -> inactive rc=4
+proxenos-loopback-deadman.timer -> inactive rc=4
+sshd.socket -> inactive rc=3
+nonexistent-xyz.service -> inactive rc=4
+systemd 259 (259.8-1.fc44)

@@ -1,0 +1,63 @@
+   Compiling proxenos-types v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-types)
+   Compiling proxenos-proto v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-proto)
+   Compiling proxenos-store v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-store)
+   Compiling proxenos-mesh-cert v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-mesh-cert)
+   Compiling proxenos-sandbox v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-sandbox)
+   Compiling p9 v0.3.2 (/var/home/dustin/fleet/proxenos/third_party/p9)
+   Compiling proxenos-daemon v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-daemon)
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `p9` (lib) generated 1 warning
+   Compiling proxenos-grants v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-grants)
+   Compiling proxenos-ssh-agent-broker v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-ssh-agent-broker)
+   Compiling proxenos-audit v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-audit)
+   Compiling proxenos-ipc v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-ipc)
+   Compiling proxenos-capabilities v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-capabilities)
+   Compiling proxenos-pools v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-pools)
+   Compiling proxenos-identity v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-identity)
+   Compiling proxenos-routing v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-routing)
+   Compiling proxenos-credentials v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-credentials)
+   Compiling proxenos-mesh v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-mesh)
+   Compiling proxenos-backends v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-backends)
+   Compiling proxenos-endpoint v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-endpoint)
+   Compiling proxenos-recipes v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-recipes)
+   Compiling proxenos-kernel v0.25.0 (/var/home/dustin/fleet/proxenos/crates/proxenos-kernel)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.22s
+────────────
+ Nextest run ID e0fea2b0-1af3-48ab-bb32-6dea625bf7e8 with nextest profile: default
+    Starting 1 test across 2 binaries (205 tests skipped)
+       START [         ] (1/1) proxenos-daemon::integration ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream
+
+running 1 test
+2026-09-15T22:04:26.520219Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-15T22:04:26.520262Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-09-15T22:04:26.596642Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+proxenos-agent-entrypoint: landlock: skipping absent device /dev/tty: failed to open "/dev/tty": No such device or address (os error 6)
+proxenos-agent-entrypoint: peer closed or recv error: read length: failed to fill whole buffer
+2026-09-15T22:04:26.632999Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-bcfa7536-57ad-4f7d-8e4e-59fc3f2cd2b9.scope/cgroup.freeze" })))) id="bcfa7536-57ad-4f7d-8e4e-59fc3f2cd2b9"
+2026-09-15T22:04:33.239311Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-09-15T22:04:33.239350Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-09-15T22:04:33.242132Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+2026-09-15T22:04:34.268322Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1789596271
+2026-09-15T22:04:34.312039Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+proxenos-agent-entrypoint: landlock: skipping absent device /dev/tty: failed to open "/dev/tty": No such device or address (os error 6)
+proxenos-agent-entrypoint: peer closed or recv error: read length: failed to fill whole buffer
+2026-09-15T22:04:34.358496Z  WARN libcontainer::container::container_kill: failed to freeze container err=Systemd(V2Manager(FreezerController(NotSupported(Open { err: Os { code: 2, kind: NotFound, message: "No such file or directory" }, path: "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/user.slice/proxenos-068b62a5-3312-4bff-9153-3c6cbd5bcecc.scope/cgroup.freeze" })))) id="068b62a5-3312-4bff-9153-3c6cbd5bcecc"
+2026-09-15T22:04:39.367096Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+evidence: G3 off: brokered p95 965 µs / direct p95 315 µs / delta 650 µs; on: brokered p95 1028 µs / direct p95 316 µs / delta 712 µs; verdict cost (on − off) 62 µs (N = 30 per leg)
+evidence: /tmp/tmp.h7a1Kb3sTU/g3.json
+test ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 14.39s
+
+        PASS [  14.390s] (1/1) proxenos-daemon::integration ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream
+────────────
+     Summary [  14.392s] 1 test run: 1 passed, 205 skipped

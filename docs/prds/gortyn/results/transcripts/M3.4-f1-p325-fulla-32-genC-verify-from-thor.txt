@@ -1,0 +1,21 @@
+# M3.4-f1-p325-fulla-32-genC-verify-from-thor — run FROM thor over ssh -t fulla-mesh (proxenos sudo; readback of thor-side tee files)
+date=2026-09-15T03:32:54Z
+
+===== ~/p325-thor/fulla-32-genC-verify.txt (sha256 7aade9f4c2bc3c59...)
+ARRIVED=127.0.0.1 49228 127.0.0.1 22
+Password:
+on-node class: loopback
+REMOVED /var/db/proxenos-loopback-sshd/deadman-20260915T032845Z-1012-1018.pid
+Boot-out failed: 3: No such process
+REMOVED /Library/LaunchDaemons/systems.proxenos.sshd-loopback-deadman.20260915T032845Z-1012-1018.plist
+REMOVED /var/db/proxenos-loopback-sshd/.deadman-ready
+REMOVED /var/db/proxenos-loopback-sshd/deadman-state.env
+REMOVED /var/db/proxenos-loopback-sshd/.deadman-claim
+REMOVED /var/db/proxenos-loopback-sshd/.deadman-20260915T032845Z-1012-1018.handshake
+REMOVED /usr/local/sbin/proxenos-loopback-sshd-20260915T032845Z-1012-1018
+dead-man cancelled
+VERIFIED loopback-only; the dead-man is cancelled.
+This proves only that cancellation ran through the loopback listener, not the mesh path.
+The GATE and mesh proof are off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback
+rc=0
+Connection to 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh closed.

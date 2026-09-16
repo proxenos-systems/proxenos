@@ -1,0 +1,9 @@
+2026-09-15T00:48:36Z
+=== 27-genB-status-after-boot.txt ABSENT (not yet run)
+=== 27b-genB-listener-after-boot.txt ABSENT (not yet run)
+=== proxd (user) after boot
+  proxenos-dogfood.service loaded active running Proxenos self-hosted dogfood daemon (selfhost)
+inactive
+Linger=yes
+=== bridge
+ssh odin-dev reached this box over the mesh: boot_id 491f2f15-8305-4793-b2cd-f88683c15f3e
