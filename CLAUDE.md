@@ -81,8 +81,8 @@ is the soft-public-availability gate — checklists in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **60**; workspace version **0.25.0** (the
-gortyn/phase-2 close). The full version history — every phase close and
+Registered audit kinds total **60**; workspace version **0.26.0** (the
+gortyn/phase-3 close). The full version history — every phase close and
 patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
