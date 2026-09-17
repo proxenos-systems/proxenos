@@ -1338,13 +1338,20 @@ impl PeerAttribution for NativeWindowsVmBackend {
     }
 }
 
+/// Pause after an exhaustion-class `accept` fault (`WSAEMFILE`/`WSAENOBUFS`)
+/// so the per-UVM loops do not re-poll the same error at arrival rate — the
+/// value the Unix loops use in `proxenos_ipc` (future/0089).
+const HVSOCKET_ACCEPT_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Per-UVM control-service HvSocket accept loop — the Windows analog of the AVF
 /// twin's `run_vsock_listener_loop`. The listener is bound to a fixed
 /// `(vm_id, control_service_guid)`, so every accepted connection is structurally
 /// from this sandbox's UVM; the handshake independently re-verifies the
-/// hypervisor-stamped `VmId` against `vm_attribution`. On accept-error the loop
-/// logs + breaks; aborting the [`tokio::task::JoinHandle`] drops the moved-in
-/// listener, whose `Drop` closes the socket and releases the parked `accept`.
+/// hypervisor-stamped `VmId` against `vm_attribution`. A per-connection accept
+/// fault is retried, exhaustion backs off, and only a FATAL fault ends the loop
+/// (`proxenos_hcs::classify_accept_error`, future/0089) — at WARN; aborting the
+/// [`tokio::task::JoinHandle`] drops the moved-in listener, whose `Drop` closes
+/// the socket and releases the parked `accept`.
 async fn run_hvsocket_control_loop(
     listener: HvSocketListener,
     backend: Arc<NativeWindowsVmBackend>,
@@ -1353,14 +1360,27 @@ async fn run_hvsocket_control_loop(
     loop {
         let owned = match listener.accept().await {
             Ok(s) => s,
-            Err(e) => {
-                tracing::debug!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "windows per-UVM control accept loop ending"
-                );
-                break;
-            }
+            Err(e) => match proxenos_hcs::classify_accept_error(&e) {
+                proxenos_hcs::AcceptFault::RetryNow => continue,
+                proxenos_hcs::AcceptFault::Backoff => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        error = %e,
+                        backoff_ms = HVSOCKET_ACCEPT_BACKOFF.as_millis() as u64,
+                        "windows per-UVM control accept failed on resource exhaustion; backing off"
+                    );
+                    tokio::time::sleep(HVSOCKET_ACCEPT_BACKOFF).await;
+                    continue;
+                }
+                proxenos_hcs::AcceptFault::Fatal => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        error = %e,
+                        "windows per-UVM control accept loop closed on a fatal accept fault"
+                    );
+                    break;
+                }
+            },
         };
         let backend = Arc::clone(&backend);
         tokio::spawn(async move {
@@ -1407,14 +1427,27 @@ async fn run_hvsocket_egress_loop(
     loop {
         let owned = match listener.accept().await {
             Ok(s) => s,
-            Err(e) => {
-                tracing::debug!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "windows per-UVM egress accept loop ending"
-                );
-                break;
-            }
+            Err(e) => match proxenos_hcs::classify_accept_error(&e) {
+                proxenos_hcs::AcceptFault::RetryNow => continue,
+                proxenos_hcs::AcceptFault::Backoff => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        error = %e,
+                        backoff_ms = HVSOCKET_ACCEPT_BACKOFF.as_millis() as u64,
+                        "windows per-UVM egress accept failed on resource exhaustion; backing off"
+                    );
+                    tokio::time::sleep(HVSOCKET_ACCEPT_BACKOFF).await;
+                    continue;
+                }
+                proxenos_hcs::AcceptFault::Fatal => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        error = %e,
+                        "windows per-UVM egress accept loop closed on a fatal accept fault"
+                    );
+                    break;
+                }
+            },
         };
         let Some(permit) = egress.try_acquire_connection() else {
             drop(owned);
@@ -1455,14 +1488,27 @@ async fn run_hvsocket_inference_loop(
     loop {
         let owned = match listener.accept().await {
             Ok(s) => s,
-            Err(e) => {
-                tracing::debug!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "windows per-UVM inference accept loop ending"
-                );
-                break;
-            }
+            Err(e) => match proxenos_hcs::classify_accept_error(&e) {
+                proxenos_hcs::AcceptFault::RetryNow => continue,
+                proxenos_hcs::AcceptFault::Backoff => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        error = %e,
+                        backoff_ms = HVSOCKET_ACCEPT_BACKOFF.as_millis() as u64,
+                        "windows per-UVM inference accept failed on resource exhaustion; backing off"
+                    );
+                    tokio::time::sleep(HVSOCKET_ACCEPT_BACKOFF).await;
+                    continue;
+                }
+                proxenos_hcs::AcceptFault::Fatal => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        error = %e,
+                        "windows per-UVM inference accept loop closed on a fatal accept fault"
+                    );
+                    break;
+                }
+            },
         };
         let stream = match owned_hvsocket_into_tokio_stream(owned) {
             Ok(s) => s,

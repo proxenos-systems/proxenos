@@ -1746,10 +1746,16 @@ async fn run_vsock_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                tracing::debug!(
+                // future/0089: the only error an AVF listener can return is
+                // "listener closed" (its delegate channel is gone — the VM
+                // stopped without a teardown abort), so `break` is right and
+                // there is nothing to classify; the exit is WARN because the
+                // daemon's default level is `info` and a silent loss of a
+                // live VM's vsock plane is exactly what 0089 forbids.
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM vsock listener accept loop ending"
+                    "macOS per-VM vsock listener accept loop closed: the VM's listener channel is gone"
                 );
                 break;
             }
@@ -1785,10 +1791,16 @@ async fn run_egress_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                tracing::debug!(
+                // future/0089: the only error an AVF listener can return is
+                // "listener closed" (its delegate channel is gone — the VM
+                // stopped without a teardown abort), so `break` is right and
+                // there is nothing to classify; the exit is WARN because the
+                // daemon's default level is `info` and a silent loss of a
+                // live VM's egress plane is exactly what 0089 forbids.
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM egress listener accept loop ending"
+                    "macOS per-VM egress listener accept loop closed: the VM's listener channel is gone"
                 );
                 break;
             }
@@ -1847,10 +1859,16 @@ async fn run_inference_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                tracing::debug!(
+                // future/0089: the only error an AVF listener can return is
+                // "listener closed" (its delegate channel is gone — the VM
+                // stopped without a teardown abort), so `break` is right and
+                // there is nothing to classify; the exit is WARN because the
+                // daemon's default level is `info` and a silent loss of a
+                // live VM's inference plane is exactly what 0089 forbids.
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM inference listener accept loop ending"
+                    "macOS per-VM inference listener accept loop closed: the VM's listener channel is gone"
                 );
                 break;
             }
@@ -1910,10 +1928,16 @@ async fn run_agent_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                tracing::debug!(
+                // future/0089: the only error an AVF listener can return is
+                // "listener closed" (its delegate channel is gone — the VM
+                // stopped without a teardown abort), so `break` is right and
+                // there is nothing to classify; the exit is WARN because the
+                // daemon's default level is `info` and a silent loss of a
+                // live VM's agent plane is exactly what 0089 forbids.
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM agent listener accept loop ending"
+                    "macOS per-VM agent listener accept loop closed: the VM's listener channel is gone"
                 );
                 break;
             }

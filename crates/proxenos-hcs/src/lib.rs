@@ -57,6 +57,6 @@ mod identity;
 #[cfg(target_os = "windows")]
 pub use compute_system::ComputeSystem;
 #[cfg(target_os = "windows")]
-pub use hvsocket::{HvSocketListener, OwnedHvSocket};
+pub use hvsocket::{AcceptFault, HvSocketListener, OwnedHvSocket, classify_accept_error};
 #[cfg(target_os = "windows")]
 pub use identity::current_user_sid;
