@@ -217,7 +217,7 @@ async fn run(mut ctx: Context) {
                 // have been recycled. `destroy` has no such ownership — the
                 // supervisor may already have reaped the corpse — which is why
                 // it goes through `killpg_if_identity_matches`.
-                super::firecracker::killpg_sigkill(ctx.pgid);
+                let _ = super::firecracker::killpg_sigkill(ctx.pgid);
             }
         }
         // Reap the corpse so the kill leaves no zombie — deliberately

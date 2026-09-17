@@ -298,14 +298,13 @@ fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
     ]
 }
 
-/// Send SIGKILL to a whole process group, best-effort. The ONLY kill
+/// Send SIGKILL to a whole process group, preserving the syscall result. The ONLY kill
 /// primitive this backend uses — never a raw `kill(pid)` (the youki
 /// idiom, applied to the VMM process; ledger 8). Safe rustix wrapper,
 /// no `unsafe`.
-pub(super) fn killpg_sigkill(pgid: i32) {
-    if let Some(pid) = rustix::process::Pid::from_raw(pgid) {
-        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-    }
+pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
+    let pid = rustix::process::Pid::from_raw(pgid).ok_or(rustix::io::Errno::INVAL)?;
+    rustix::process::kill_process_group(pid, rustix::process::Signal::KILL)
 }
 
 /// [`killpg_sigkill`] gated on the handle still naming the process it
@@ -327,8 +326,13 @@ pub(super) fn killpg_if_identity_matches(handle: FcHandle, context: &str) -> boo
         );
         return false;
     }
-    killpg_sigkill(handle.pid);
-    true
+    match killpg_sigkill(handle.pid) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(context, pid = handle.pid, %error, "firecracker: group kill failed");
+            false
+        }
+    }
 }
 
 /// Per-sandbox runtime state after a successful `create()` — the
@@ -1036,7 +1040,7 @@ impl FirecrackerBackend {
             let dir = dir.clone();
             async move {
                 if let Some(pgid) = pgid {
-                    killpg_sigkill(pgid);
+                    let _ = killpg_sigkill(pgid);
                 }
                 backend.attribution.unregister_vsock(cid).await;
                 backend
@@ -1492,21 +1496,28 @@ impl FirecrackerBackend {
 
         // Identity held under the gate: signal the group (never the bare
         // pid — R16), then OBSERVE before claiming anything.
-        killpg_sigkill(handle.pid);
-        gate.destroy_signalled.store(true, Ordering::Release);
+        let kill = killpg_sigkill(handle.pid);
+        if kill.is_ok() {
+            gate.destroy_signalled.store(true, Ordering::Release);
+        }
         if !wait_for_death(handle.pid, DESTROY_KILL_BOUND).await.map_err(|error| {
             SandboxError::Backend(format!(
                 "destroy unconfirmed for sandbox {sandbox_id}: could not observe VMM death: {error}"
             ))
         })? {
+            let signal_detail = match kill {
+                Ok(()) => "SIGKILL issued".to_string(),
+                Err(error) => format!("SIGKILL failed ({error})"),
+            };
             tracing::warn!(
                 sandbox_id = %sandbox_id,
                 pid = handle.pid,
-                "destroy: unconfirmed; SIGKILL issued but the VMM is still alive at the bound — \
+                %signal_detail,
+                "destroy: unconfirmed; the VMM is still alive at the bound — \
                  the sandbox stays ACTIVE with its entry intact; retry destroy"
             );
             return Err(SandboxError::Backend(format!(
-                "destroy unconfirmed for sandbox {sandbox_id}: SIGKILL issued; VMM {} still \
+                "destroy unconfirmed for sandbox {sandbox_id}: {signal_detail}; VMM {} still \
                  alive after {}s",
                 handle.pid,
                 DESTROY_KILL_BOUND.as_secs()
@@ -1887,6 +1898,345 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct DestroyFixture {
+        backend: Arc<FirecrackerBackend>,
+        _tmp: tempfile::TempDir,
+        pass: Option<CapabilityCheckPass>,
+        id: SandboxId,
+        pid: i32,
+        gate: Arc<ExitGate>,
+        dir: PathBuf,
+    }
+
+    impl DestroyFixture {
+        async fn reason(&self) -> Option<TerminationReason> {
+            self.backend
+                .store
+                .get_sandbox(self.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .sandbox
+                .termination_reason
+        }
+
+        async fn terminal_events(&self) -> Vec<String> {
+            self.backend
+                .audit
+                .query(proxenos_audit::AuditQuery {
+                    since_sequence: None,
+                    limit: None,
+                    event_kind: None,
+                    actor_user: None,
+                    actor_session: None,
+                    actor_task: None,
+                    actor_sandbox: None,
+                })
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|e| {
+                    e.event_kind == "sandbox.destroyed"
+                        || e.event_kind == "sandbox.unexpected_termination"
+                })
+                .map(|e| e.event_kind)
+                .collect()
+        }
+
+        async fn assert_active(&self) {
+            assert_eq!(self.reason().await, None);
+            assert!(self.terminal_events().await.is_empty());
+            assert!(!self.gate.destroy_owns_cleanup.load(Ordering::Acquire));
+            assert!(
+                !self.gate.destroy_signalled.load(Ordering::Acquire),
+                "a failed kill is not a reason hint"
+            );
+            let active = self.backend.active_vms.read().await;
+            let entry = active.get(&self.id).expect("entry retained");
+            assert!(!entry.supervisor.is_finished());
+            assert!(!entry.control_accept_task.is_finished());
+            assert!(self.dir.exists());
+        }
+
+        async fn finish_with_external_sigkill(&self) {
+            // Signal only this fixture's child, independently of destroy. The
+            // real supervisor must classify this exit without a destroy hint.
+            rustix::process::kill_process(
+                rustix::process::Pid::from_raw(self.pid).unwrap(),
+                rustix::process::Signal::KILL,
+            )
+            .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while self.terminal_events().await.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("supervisor records the independent exit");
+            assert!(matches!(
+                self.reason().await,
+                Some(TerminationReason::BackendError(_))
+            ));
+            assert_eq!(
+                self.terminal_events().await,
+                vec!["sandbox.unexpected_termination"]
+            );
+            assert!(!self.backend.active_vms.read().await.contains_key(&self.id));
+            assert!(!self.dir.exists());
+        }
+    }
+
+    /// A real child and real exit supervisor, with persisted lifecycle rows.
+    /// A non-group-leader child makes killpg(pid) fail with ESRCH while the
+    /// process remains alive, exercising the syscall result without a mock.
+    async fn destroy_fixture(group_leader: bool) -> DestroyFixture {
+        use proxenos_audit::SqliteAuditLog;
+        use proxenos_capabilities::{
+            CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+            CheckContext,
+        };
+        use proxenos_credentials::{Broker, BrokerImpl, backend::MemoryBackend};
+        use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+        use proxenos_store::Store;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let identity: Arc<dyn IdentityStore> =
+            Arc::new(SqliteIdentityStore::new(pool.clone(), audit.clone()));
+        let user = identity
+            .get_or_create_local_user(OsUserInfo {
+                uid_or_sid: "1000".into(),
+                username: "fc-destroy-test".into(),
+                display_name: "U".into(),
+            })
+            .await
+            .unwrap();
+        let session = identity
+            .open_session(
+                &user,
+                ClientInfo {
+                    name: "fc-destroy-test".into(),
+                    version: "0".into(),
+                    host: "h".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities.clone(),
+            audit.clone(),
+        ));
+        let grant = CapabilityGrant::sandbox_lifecycle_all();
+        let cap = capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session.id),
+                user.id,
+                session.id,
+                None,
+                "test.sandbox_lifecycle".into(),
+            )
+            .await
+            .unwrap();
+        let pass = capabilities
+            .check(
+                cap.id,
+                &grant,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session.id,
+                    calling_sandbox: None,
+                    operation_summary: "test.destroy".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let backend = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            store: Arc::new(SandboxStore::new(pool)),
+            audit,
+            attribution: Arc::new(Attribution::new()),
+            broker,
+            firecracker_binary: PathBuf::from("unused"),
+            guest_kernel: PathBuf::from("unused"),
+            guest_rootdisk: PathBuf::from("unused"),
+            egress: None,
+            inference: None,
+            agent: None,
+            operator_known_hosts: Vec::new(),
+        }));
+        let mut command = tokio::process::Command::new("sleep");
+        command.arg("30").kill_on_drop(true);
+        if group_leader {
+            command.process_group(0);
+        }
+        let child = command.spawn().unwrap();
+        let pid = child.id().unwrap() as i32;
+        let handle = FcHandle {
+            pid,
+            starttime: read_proc_starttime(pid).unwrap(),
+        };
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        use crate::spec::ResourceLimits;
+
+        backend
+            .store
+            .insert_sandbox(&SandboxRecord {
+                sandbox: Sandbox {
+                    recipe_content_hash: String::new(),
+                    id: sandbox_id,
+                    kind: SandboxKind::NativeLinuxVm,
+                    name: "teardown-test".into(),
+                    owner_user: user.id,
+                    owning_task: None,
+                    created_by_session: session.id,
+                    authorizing_capability: cap.id,
+                    created_at: OffsetDateTime::now_utc(),
+                    terminated_at: None,
+                    termination_reason: None,
+                    limits: ResourceLimits {
+                        memory_bytes: 64 * 1024 * 1024,
+                        cpu_millicores: 500,
+                        pids_max: Some(64),
+                        wall_time: std::time::Duration::from_secs(60),
+                        wasm_fuel: None,
+                        wasm_epoch_deadline_ms: None,
+                    },
+                },
+                spec_payload: vec![],
+                limits_payload: vec![],
+                wasm_module_id: None,
+                backend_handle: Some(handle.format()),
+                effective_cpu_millicores: 500,
+                label: "teardown".into(),
+                network_policy_capability_id: None,
+                network_policy_blob: None,
+            })
+            .await
+            .unwrap();
+
+        let dir = tmp.path().join("vm");
+        std::fs::create_dir(&dir).unwrap();
+        let gate = Arc::new(ExitGate::default());
+        let supervisor =
+            super::super::fc_supervisor_task::spawn(super::super::fc_supervisor_task::Context {
+                sandbox_id,
+                child,
+                pgid: pid,
+                wall_time: Duration::from_secs(60),
+                gate: gate.clone(),
+                store: backend.store.clone(),
+                audit: backend.audit.clone(),
+                attribution: backend.attribution.clone(),
+                actor_user: user.id,
+                cid: 42,
+                live_control_channels: backend.control.live_control_channels.clone(),
+                pending_nonces: backend.control.pending_nonces.clone(),
+                pending_credentials: backend.control.pending_credentials.clone(),
+                pending_client_files: backend.control.pending_client_files.clone(),
+                egress: None,
+                active_vms: backend.active_vms.clone(),
+                sandbox_dir: dir.clone(),
+                vmm_cgroup: None,
+            });
+        backend.active_vms.write().await.insert(
+            sandbox_id,
+            ActiveVm {
+                handle,
+                cid: 42,
+                gate: gate.clone(),
+                supervisor,
+                control_accept_task: tokio::spawn(std::future::pending()),
+                egress_task: None,
+                inference_task: None,
+                agent_task: None,
+                p9_share_tasks: Vec::new(),
+                _p9_fd_reservation: None,
+                sandbox_dir: dir.clone(),
+            },
+        );
+        DestroyFixture {
+            backend,
+            _tmp: tmp,
+            pass: Some(pass),
+            id: sandbox_id,
+            pid,
+            gate,
+            dir,
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_group_kill_does_not_label_a_later_exit_as_destroyed() {
+        let mut fixture = destroy_fixture(false).await;
+        let pid = rustix::process::Pid::from_raw(fixture.pid).unwrap();
+        assert_ne!(rustix::process::getpgid(Some(pid)).unwrap(), pid);
+        let result = fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .await;
+        assert!(
+            matches!(result, Err(SandboxError::Backend(ref e)) if e.contains("SIGKILL failed")),
+            "{result:?}"
+        );
+        fixture.assert_active().await;
+        fixture.finish_with_external_sigkill().await;
+    }
+
+    #[tokio::test]
+    async fn successful_group_kill_sets_the_hint_and_records_one_destroy() {
+        let mut fixture = destroy_fixture(true).await;
+        fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .await
+            .unwrap();
+        assert!(fixture.gate.destroy_signalled.load(Ordering::Acquire));
+        assert!(fixture.gate.destroy_owns_cleanup.load(Ordering::Acquire));
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert_eq!(fixture.terminal_events().await, vec!["sandbox.destroyed"]);
+        assert!(
+            !fixture
+                .backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&fixture.id)
+        );
+    }
+
+    #[tokio::test]
+    async fn destroy_unavailable_vmm_identity_keeps_the_entry_and_observer() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let mut fixture = destroy_fixture(true).await;
+        let (hogs, restore) = crate::test_support::exhaust_descriptors();
+        let result = fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .await;
+        drop(hogs);
+        drop(restore);
+        assert!(
+            matches!(result, Err(SandboxError::Backend(ref e)) if e.contains("could not observe VMM identity")),
+            "{result:?}"
+        );
+        fixture.assert_active().await;
+        fixture.finish_with_external_sigkill().await;
+    }
 
     #[test]
     fn unavailable_vmm_identity_is_not_a_reaped_process() {
