@@ -289,12 +289,14 @@ seat** is the seat whose sandbox or host-side shell asks.
    fingerprint (the write-site guard refusing a non-`Agent` entry is the
    load-bearing control — the gortyn/1.1 landmine lesson; the loop re-checks
    the current set when it processes the record, so an install that overtakes
-   it cannot leave the connection unsweepable); the sweep clause closes a
+   it cannot leave the connection unsweepable); the agent GRANT-COVERAGE
+   clause closes a
    `ConnKind::Agent` + `TheyDialed` connection iff any recorded key ∉
    `covered_signing_keys(Peer(x))` under the CURRENT set — an existing
    predicate, sync, no I/O, that skips the ledger and staleness and never
-   spends; an unresolvable peer retains nothing. Zero records ⇒ the connection
-   survives. There is no advisory collapse (decision 4). Triggers: omission,
+   spends; an unresolvable peer retains nothing. Zero records ⇒ this clause
+   spares the connection; the membership and relay-ceiling clauses still apply
+   to every kind and direction. There is no advisory collapse (decision 4). Triggers: omission,
    TTL expiry, membership loss; an exhausted budget is NOT one. *Residuals,
    stated:* (i) the guarantee is RELEASE-side — bytes the key-holding seat
    already put on the wire are an on-path party's to deliver, before or after
@@ -599,9 +601,11 @@ the stream ends; a 60 s dialer gap timeout for the stream's whole life, reset
 by any RECOGNIZED frame (the `proxenos/inference/1` constants). A gap timeout
 ends the stream and therefore the local connection. Stream FIN from the
 dialer is a clean end; a reset or a dead connection is not. Close codes are
-reused, none added: `CLOSE_REVOKED` with `grant-revoked` for the sweep (shared
-with `proxenos/ssh/1`), `CLOSE_PROTOCOL_ERROR` with `agent-not-served` for the
-no-handler leg.
+reused, none added: `CLOSE_REVOKED` with `grant-revoked` for grant-coverage
+loss, or `revoked` for membership loss (the existing sweep runs membership
+first); `CLOSE_PROTOCOL_ERROR` with `agent-not-served` for the no-handler leg.
+The corresponding supervisor `GoneReason` strings are `grant_revoked` and
+`revoked`; these are distinct from the agent row's `mesh_closed` reason.
 
 ### Registry, kind, handler seam
 
@@ -810,13 +814,18 @@ per-item close-text line: what shipped, the deviation, the pinning test
   over the transport crate (the mechanism lives in `proxenos-ipc`'s dial,
   shared by every ALPN).
 - **P4-10** The key record is accepted only for a `ConnKind::Agent` +
-  `TheyDialed` entry (the write-site guard); the sweep clause closes a
-  coverage-lost agent connection and SPARES every other kind on the same
-  peer; a connection with zero records survives; an install wake that lands
+  `TheyDialed` entry (the write-site guard); the agent grant-coverage clause
+  closes a coverage-lost agent connection and SPARES every other kind on the
+  same peer; a connection with zero records survives THIS CLAUSE. Membership,
+  relay ceiling and unrelated ssh-admission coverage stay valid in this test.
+  An install wake that lands
   before the record is processed is closed by the record-time re-check; an
   install wake sweeps without waiting for a tick. (The discriminating
-  assertion is the phase-2 one: a live NON-agent connection on the same peer
-  is still registered after the sweep.)
+  control is the phase-2 one: a live NON-agent connection on the same peer
+  is still registered after the sweep. To discriminate the WRITE guard,
+  separately aim a key-record event at a non-agent or `WeDialed` entry and
+  assert its record set stays empty; survival alone is also protected by the
+  sweep's kind/direction conjuncts and cannot prove the write guard.)
 
 **4.2 — the key-holding seat**
 - **P4-11** Per request, ONE membership snapshot serves the requester
@@ -879,8 +888,9 @@ per-item close-text line: what shipped, the deviation, the pinning test
   measured tick is recorded), and an unresolvable peer retains nothing.
 - **P4-24** **G6 on a rig, both orderings, for omission AND for device
   detach**: revoke-then-request is refused; revoke-during-an-in-flight
-  request (the upstream held) closes the connection `grant_revoked` and the
-  key-holding seat RELEASES no signature byte after the close, the upstream
+  request (the upstream held) closes the connection with `CLOSE_REVOKED`
+  (`grant-revoked` for omission, `revoked` for detach), and the key-holding
+  seat RELEASES no signature byte after the close, the upstream
   then released. (An honest-path assertion: release, not delivery — decision
   7's residual i.)
 - **P4-25** A use is spent at the verdict: aborting the stream between the
@@ -1105,9 +1115,15 @@ accepted: push → every lane green → collect → commit the record → push.
   rig upstream with a known injected delay must move `added` by that delay.
 - **G6.** Rig legs at 4.2 (P4-24), fleet legs at 4.6 (P4-56), each ordering
   twice — omission and device detach. *Instrument proofs (splices, each
-  recorded red):* remove the key-record write ⇒ the in-flight signature is
-  released; remove the sweep clause ⇒ the connection survives; swap
-  `covered` for `verify` in retention ⇒ a use is spent per tick. On the
+  recorded red):* on OMISSION with membership unchanged, remove the key-record
+  write ⇒ the held in-flight signature is released when the upstream resumes;
+  remove the agent grant-coverage clause ⇒ the connection survives. On DETACH,
+  remove the membership teardown ⇒ the connection survives; the grant clause
+  must be neutralized in this instrument leg because it independently refuses
+  an unresolvable peer. Removing a key record alone cannot defeat membership
+  teardown. Swap `covered` for `verify` in retention with an unexhausted counted
+  record ⇒ a use is spent by the sweep; the separate exhausted count-of-1
+  control instead detects erroneous teardown (no use remains to spend). On the
   fleet, a pending Bitwarden prompt on mac-dev is a natural held upstream for
   the in-flight ordering — a hypothesis until its own timeout is checked.
 - **The budget (P4-57).** Reads its spend from the audit rows (the phase-1

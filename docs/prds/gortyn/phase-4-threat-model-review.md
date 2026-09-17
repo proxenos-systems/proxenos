@@ -107,7 +107,11 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
 2. **G6's wording (lens g).** "A signature in flight is not delivered" is not
    achievable against an on-path party, who owns the delivery of bytes already
    on the wire. *Ruled:* the key-holding seat RELEASES no signature after the
-   revocation installs; the rig assertion is an honest-path one.
+   revocation installs; the rig assertion is an honest-path one. The two
+   triggers keep their existing transport reason bytes: `grant-revoked` for
+   grant omission, `revoked` for device detach. Key-record/grant-clause
+   mutations discriminate omission; membership teardown is independently
+   effective on detach, including connections with no recorded keys.
 3. **Device detach is delivery-bound, and membership is time-blind between
    installs (lens g; verified in the tree).** *Ruled:* stated in G6; the
    key-holding seat checks the requester's cert expiry per request from the
