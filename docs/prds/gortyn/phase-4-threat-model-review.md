@@ -115,7 +115,8 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
 3. **Device detach is delivery-bound, and membership is time-blind between
    installs (lens g; verified in the tree).** *Ruled:* stated in G6; the
    key-holding seat checks the requester's cert expiry per request from the
-   same snapshot (`peer_not_member`); the shared membership path is
+   same snapshot (`peer_not_member`). This bounds admission of new requests,
+   not completion of a sign admitted before expiry; the shared membership path is
    [`future/0120`](../../future/0120-membership-is-time-blind-between-snapshot-installs.md).
 4. **The open-time coverage gate (lenses a, h; lens g called it strictly
    good).** *Ruled:* ratified with the corrected predicate (finding 14).

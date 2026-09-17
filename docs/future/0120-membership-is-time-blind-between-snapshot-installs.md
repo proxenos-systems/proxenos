@@ -29,8 +29,10 @@
 requester whose cert, per the request's own membership snapshot, has expired
 (`peer_not_member`), at open and per request — an offline check on the seat's
 own clock that no path attacker can influence. That makes a member cert's
-expiry a hard upper bound on how long a delayed detach can keep a requester
-signing.
+expiry a hard upper bound on admitting NEW requests while a detach is
+delayed. It does not bound completion of a request admitted before expiry:
+a pending sign has no deadline, and key-granular retention does not re-check
+the requester's cert expiry. The PRD's in-flight residuals still apply.
 
 Every OTHER consumer of membership keeps the time-blind behaviour:
 the membership gate at connection accept (and its symmetric dial-side twin),
