@@ -1346,13 +1346,31 @@ tag-29-gated agent-forward door is a second, message-typed off-box path;
 the grant-variant range reads **22–29**; the SSH-agent brokering
 bullet gains "on the mesh tier attribution is the CONNECTION's"; the
 `capability_denied` bullet keeps "single-sited" with both capabilities
-checked at the one site, the forward check naming its target. `invariants.md`:
-the ALPN registry entry, the tag-29 paragraph in the §Capabilities tag map,
-the message-field tag list (`RecipeProto` 26, `AgentSocketMountProto` 2–3,
-the audit payload appends), the `agent.*` paragraph (the two reason sets'
-appends, the registered reason array), the daemon-initiated issuance bound
-(P4-49), the host door in the accept-loop bullet. Counts unchanged: audit
-kinds 60, owner set 8, issued 7.
+checked at the one site, the forward check naming its target. The full rules
+in `invariants.md` change alongside those headlines:
+
+- The network-egress rule gains the SAME recipe-declared, tag-29-gated,
+  message-typed agent-forward exception. Its claim that the egress proxy is
+  the sole off-box path must not remain after the CLAUDE.md headline changes.
+- The ALPN registry entry, the tag-29 paragraph in the §Capabilities tag map,
+  and the message-field tag list gain the specified appends
+  (`HarnessRecipeProto` 26, `AgentSocketMountProto` 2–3, the audit payload
+  fields including explicit presence on both `suppressed` scalars).
+- The factor-grant enforcement-posture and posture-collapse rules distinguish
+  local signing from peer signing: the local door keeps its `off`/`audit`
+  behavior; a `Requester::Peer` verdict enforces at EVERY posture and its
+  retention never collapses to advisory keep (decision 4).
+- Signing verdict attribution gains the mesh path's presenting endpoint
+  (`GrantDeniedPayload.presenting_endpoint_id`); the local path still carries
+  no endpoint. The stale-denial-only suppression rule gains this tenant's
+  no-spend refusal budget per (peer or presenting endpoint, reason), with
+  ALLOW and spent-request rows exempt; the local path's suppression behavior
+  is unchanged (decision 8, P4-27).
+- The `agent.*` paragraph gains the two reason sets' appends and the registered
+  reason array; the issuance rule gains the daemon-initiated bound (P4-49);
+  the accept-loop rule gains the host door.
+
+Counts unchanged: audit kinds 60, owner set 8, issued 7.
 
 ## License split
 
