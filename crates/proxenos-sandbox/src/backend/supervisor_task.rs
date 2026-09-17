@@ -11,7 +11,11 @@
 //! - **pidfd readability** — the init process exited (gracefully or
 //!   killed). The task reads `${cgroup_path}/memory.events`'s
 //!   `oom_kill` counter to distinguish `MemoryLimitExceeded` from
-//!   `Graceful`.
+//!   `Graceful` — sampled BEFORE the `ExitGate` mutex is awaited
+//!   (future/0085): a `destroy()` holding the gate parks this task for
+//!   as long as its teardown takes, and the emptied cgroup does not
+//!   wait. Evidence that is still unreadable is recorded legibly
+//!   ([`OomEvidence::Unavailable`] ⇒ one WARN, then `Graceful`).
 //! - **wall-clock sleep** — the sandbox lived past
 //!   `SandboxSpec.limits.wall_time`. The task sends `SIGTERM` to the
 //!   container, races a 5-second grace period against pidfd, sends
@@ -42,6 +46,7 @@ use libcontainer::container::Container;
 use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::SandboxId;
+use std::io;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -184,6 +189,13 @@ async fn run(ctx: SupervisorContext) {
         _ = sleep(wall_time) => WaitOutcome::WallClock,
     };
 
+    // future/0085: sample the cgroup's `memory.events` NOW, before any
+    // other await — in particular before `handle_exited` waits on the
+    // `ExitGate`. The wall-clock arm does not use the sample (the
+    // timer is the reason); reading it unconditionally keeps the one
+    // sample point ahead of every await.
+    let evidence = exit_evidence(Some(read_oom_kill_count(&cgroup_path)));
+
     let cleanup = CleanupCtx {
         sandbox_id,
         init_pid,
@@ -204,7 +216,7 @@ async fn run(ctx: SupervisorContext) {
     };
     tracing::info!(sandbox_id = %sandbox_id, init_pid, outcome = outcome_str, "supervisor: wait outcome");
     match outcome {
-        WaitOutcome::Exited => handle_exited(&cleanup).await,
+        WaitOutcome::Exited => handle_exited(&cleanup, evidence).await,
         WaitOutcome::WallClock => handle_wall_clock(&cleanup).await,
     }
 }
@@ -227,22 +239,34 @@ struct CleanupCtx {
 }
 
 /// Pidfd-readable arm: init exited on its own. Distinguish OOM
-/// from graceful via the cgroup memory.events file.
-async fn handle_exited(ctx: &CleanupCtx) {
+/// from graceful via the cgroup `memory.events` sample the caller
+/// took BEFORE this arm waits on the gate (future/0085).
+async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence) {
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
         // destroy() owns the cleanup + audit.
         return;
     }
 
-    let reason = if read_oom_kill_count(&ctx.cgroup_path) > 0 {
-        TerminationReason::MemoryLimitExceeded
-    } else {
+    let reason = match evidence {
+        OomEvidence::Observed(n) if n > 0 => TerminationReason::MemoryLimitExceeded,
+        OomEvidence::Unavailable => {
+            // The cgroup was gone (or unreadable) at the sample: the
+            // reason below may be wrong, and the record must say so
+            // somewhere — this WARN is that somewhere on the container
+            // tier (the VM tier carries it in the reason string).
+            tracing::warn!(
+                sandbox_id = %ctx.sandbox_id,
+                cgroup = %ctx.cgroup_path.display(),
+                "supervisor: oom evidence unavailable (cgroup already reaped); recording graceful"
+            );
+            TerminationReason::Graceful
+        }
         // We cannot distinguish "exit 0" from "killed by signal"
         // without reaping the grandchild; record `Graceful` (4.4b
         // Decision 3, Decision 4). 4.4c may recover real exit
         // codes via the entrypoint's control channel.
-        TerminationReason::Graceful
+        OomEvidence::NoCgroup | OomEvidence::Observed(_) => TerminationReason::Graceful,
     };
 
     finalize_termination(ctx, reason).await;
@@ -351,8 +375,10 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
 /// exists so the exclusion the [`ExitGate`] was added for has a test that
 /// fails when the gate is removed.
 ///
-/// `cgroup_path` is left empty, so `read_oom_kill_count` reads nothing and
-/// the arm classifies `Graceful` — the ordinary unobserved-exit reason.
+/// `evidence` is what the real arm sampled before parking on the gate;
+/// the R20 gate tests pass [`OomEvidence::NoCgroup`] and the arm
+/// classifies `Graceful` — the ordinary unobserved-exit reason.
+/// `cgroup_path` is left empty (this door reads nothing itself).
 #[cfg(test)]
 #[expect(clippy::too_many_arguments, reason = "a test door onto a private ctx")]
 pub(super) async fn handle_exited_for_test(
@@ -364,6 +390,7 @@ pub(super) async fn handle_exited_for_test(
     attribution: Arc<Attribution>,
     actor_user: proxenos_types::UserId,
     host: super::native_linux::HostState,
+    evidence: OomEvidence,
 ) {
     let ctx = CleanupCtx {
         sandbox_id,
@@ -378,7 +405,7 @@ pub(super) async fn handle_exited_for_test(
         actor_user,
         host,
     };
-    handle_exited(&ctx).await;
+    handle_exited(&ctx, evidence).await;
 }
 
 /// Test-only door onto [`finalize_termination`], so the sibling
@@ -451,22 +478,80 @@ fn pid_alive(pid: i32) -> bool {
     }
 }
 
-/// Defensive parser: missing file or unparseable line returns 0.
-/// A nonzero count at exit means the cgroup OOM killer fired at
-/// least once during the sandbox's lifetime — we treat that as
-/// `MemoryLimitExceeded` regardless of which process inside the
+/// What the supervisor knows about OOM at exit (future/0085). The
+/// three arms are distinct on purpose: "no evidence" used to collapse
+/// "nothing happened" and "the evidence was collected before I could
+/// read it" into one `0`, and a real ceiling kill was then recorded as
+/// a bare signal-9 backend error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OomEvidence {
+    /// No cgroup was placed (placement degraded at create) — there was
+    /// never anything to sample, and create already WARNed.
+    NoCgroup,
+    /// A cgroup was placed but its `memory.events` could not be read
+    /// at exit — the cgroup was reaped first, or the read failed. The
+    /// classification that follows may be wrong and must say so.
+    Unavailable,
+    /// The `oom_kill` counter, read successfully.
+    Observed(u64),
+}
+
+/// Fold the exit-time sample into [`OomEvidence`]: `None` when no
+/// cgroup was placed, else the read's outcome.
+pub(crate) fn exit_evidence(read: Option<io::Result<u64>>) -> OomEvidence {
+    match read {
+        None => OomEvidence::NoCgroup,
+        Some(Err(_)) => OomEvidence::Unavailable,
+        Some(Ok(n)) => OomEvidence::Observed(n),
+    }
+}
+
+/// The legible form of [`OomEvidence::Unavailable`] on the VM tier:
+/// appended to the `BackendError` reason so a recorded signal-9 exit is
+/// never mistaken for "no OOM happened" (future/0085).
+pub(crate) const OOM_EVIDENCE_UNAVAILABLE_SUFFIX: &str =
+    "; oom evidence unavailable (cgroup scope already reaped)";
+
+/// Read the cgroup's `memory.events` and parse its `oom_kill` counter.
+/// A missing or unreadable file is an `Err` — the caller folds it into
+/// [`OomEvidence::Unavailable`], which is NOT the same as a counter of
+/// zero (future/0085). A nonzero count at exit means the cgroup OOM
+/// killer fired at least once during the sandbox's lifetime — treated
+/// as `MemoryLimitExceeded` regardless of which process inside the
 /// cgroup was killed (consistent with Docker/k8s semantics).
 /// `pub(crate)` since byzantion/8.4: the Firecracker supervisor reads
-/// the VMM scope's `memory.events` through the same parser.
-pub(crate) fn read_oom_kill_count(cgroup_path: &std::path::Path) -> u64 {
-    let path = cgroup_path.join("memory.events");
-    let Ok(contents) = std::fs::read_to_string(&path) else {
-        return 0;
-    };
+/// its VMM's evidence through the same parser.
+pub(crate) fn read_oom_kill_count(cgroup_path: &std::path::Path) -> io::Result<u64> {
+    let contents = std::fs::read_to_string(cgroup_path.join("memory.events"))?;
+    Ok(parse_oom_kill(&contents))
+}
+
+/// Defensive parser over the file's text: a missing `oom_kill` line or
+/// an unparseable count is 0 (the file was readable; the counter is
+/// simply not there).
+pub(crate) fn parse_oom_kill(contents: &str) -> u64 {
     for line in contents.lines() {
         if let Some(rest) = line.strip_prefix("oom_kill ") {
             return rest.trim().parse::<u64>().unwrap_or(0);
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// T8 (future/0085): the three evidence arms stay distinct.
+    #[test]
+    fn exit_evidence_table() {
+        assert_eq!(exit_evidence(None), OomEvidence::NoCgroup);
+        assert_eq!(
+            exit_evidence(Some(Err(io::Error::from(io::ErrorKind::NotFound)))),
+            OomEvidence::Unavailable,
+            "an unreadable file is NOT a count of zero"
+        );
+        assert_eq!(exit_evidence(Some(Ok(0))), OomEvidence::Observed(0));
+        assert_eq!(exit_evidence(Some(Ok(3))), OomEvidence::Observed(3));
+    }
 }

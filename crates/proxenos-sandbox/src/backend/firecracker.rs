@@ -1533,7 +1533,22 @@ impl FirecrackerBackend {
             // does not exist).
             let _ =
                 std::fs::remove_dir(format!("/sys/fs/cgroup/proxenos-vm/{}", record.sandbox.id));
+            // future/0085: the rootless per-VM SLICE outlives its scope
+            // by design, and the supervisor task that would have stopped
+            // it died with the daemon — stop it here. Row-scoped, never
+            // a listing of `proxenos-vm.slice` (a concurrent daemon of
+            // the same uid may be running VMs there).
+            let sandbox_id = record.sandbox.id;
+            let _ = tokio::task::spawn_blocking(move || {
+                super::fc_cgroup::stop_slice_best_effort(sandbox_id)
+            })
+            .await;
         }
+        // future/0085: and every EMPTY per-VM slice of this uid — the
+        // ones whose row is already terminal but whose supervisor never
+        // reached its stop (shutdown or crash in that window). Empty
+        // means no scope inside, so nothing running is touched.
+        let _ = tokio::task::spawn_blocking(super::fc_cgroup::sweep_empty_slices).await;
         Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
 }

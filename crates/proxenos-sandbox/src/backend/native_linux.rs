@@ -2426,6 +2426,7 @@ mod tests {
                 sup_backend.attribution.clone(),
                 user,
                 sup_backend.host_state(),
+                supervisor_task::OomEvidence::NoCgroup,
             )
             .await;
         });
@@ -2497,6 +2498,100 @@ mod tests {
                 .terminated_at
                 .is_some(),
             "the winner must have written the terminal row"
+        );
+    }
+
+    /// T11 (future/0085): the exit arm samples `memory.events` BEFORE it
+    /// waits on the `ExitGate`. A `destroy()` holding the gate can park
+    /// the supervisor for as long as its own teardown takes, and the
+    /// emptied cgroup does not wait — so a sample taken after the lock
+    /// could read a reaped cgroup and record `Graceful` for a real
+    /// ceiling kill.
+    ///
+    /// Shape: the REAL supervisor task over a real pidfd, with a stand-in
+    /// cgroup directory whose counter says OOM at exit; the test holds
+    /// the gate from outside before the child dies, rewrites the counter
+    /// to 0 while the supervisor is parked, then releases the gate.
+    ///
+    /// Discrimination: with the sample moved back inside `handle_exited`
+    /// after the lock, the supervisor reads the rewritten 0 and records
+    /// `Graceful`.
+    #[tokio::test]
+    async fn supervisor_samples_oom_evidence_before_waiting_on_the_exit_gate() {
+        use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+        let (backend, tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = Arc::clone(
+            &backend
+                .active
+                .read()
+                .await
+                .get(&sandbox_id)
+                .expect("the fixture registered an active sandbox")
+                .gate,
+        );
+
+        // The stand-in cgroup: the counter says OOM at exit time.
+        let cgroup = tmp.path().join("cgroup");
+        std::fs::create_dir_all(&cgroup).unwrap();
+        std::fs::write(cgroup.join("memory.events"), "oom_kill 1\n").unwrap();
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn the stand-in init");
+        let pid = child.id() as i32;
+        let pidfd = pidfd_open(Pid::from_raw(pid).unwrap(), PidfdFlags::NONBLOCK).unwrap();
+
+        // Hold the gate BEFORE the supervisor can observe the exit.
+        let held = gate.cleanup_in_progress.lock().await;
+        supervisor_task::spawn(SupervisorContext {
+            sandbox_id,
+            init_pid: pid,
+            pidfd,
+            cgroup_path: cgroup.clone(),
+            wall_time: std::time::Duration::from_secs(60),
+            container_root: tmp.path().join("container-root"),
+            bundle_path: backend.bundle_path(sandbox_id),
+            gate: Arc::clone(&gate),
+            store: backend.store.clone(),
+            audit: backend.audit.clone(),
+            attribution: backend.attribution.clone(),
+            actor_user: user,
+            host: backend.host_state(),
+        });
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // The supervisor observes the exit, samples, and parks on the
+        // gate; by the time the gate opens the evidence is gone — the
+        // shape of a cgroup reaped while the supervisor waited.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        std::fs::write(cgroup.join("memory.events"), "oom_kill 0\n").unwrap();
+        drop(held);
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let reason = loop {
+            let row = backend
+                .store
+                .get_sandbox(sandbox_id)
+                .await
+                .unwrap()
+                .expect("row present");
+            if let Some(reason) = row.sandbox.termination_reason {
+                break reason;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the supervisor did not record a termination after the gate opened"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        assert_eq!(
+            reason,
+            TerminationReason::MemoryLimitExceeded,
+            "the exit arm must sample memory.events before waiting on the gate"
         );
     }
 
