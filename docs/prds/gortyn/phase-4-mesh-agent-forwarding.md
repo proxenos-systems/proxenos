@@ -327,11 +327,17 @@ seat** is the seat whose sandbox or host-side shell asks.
    gain `peer_device_uuid` + `direction` (`served | dialed`, empty = local —
    the `ssh.stream_closed` vocabulary), a dialer-ASSERTED `correlation_id`
    (a canonical uuid; recorded only after it passes the canonical check — a
-   `malformed` refusal records it empty), a `request_index` both seats count
-   for themselves (the dialer over forwarded requests, the key-holding seat
-   over received ones), and on served rows the attested principal (decision
-   9). The cross-seat join key is (`peer_device_uuid`, `correlation_id`,
-   `request_index`); none of it is authority. Refusal reasons cross the
+   `malformed` refusal records it empty). REQUEST rows additionally gain a
+   `request_index` both seats count for themselves (the dialer over forwarded
+   requests, the key-holding seat over received ones), and on served request
+   rows the attested principal (decision 9). Cross-seat correlation first
+   normalizes the two seats using the identified audit source and `direction`:
+   a dialed row's source is R and peer is K; a served row's source is K and
+   peer is R. Match candidate request rows on (R, K, `correlation_id`,
+   `request_index`), not equality of the raw peer fields. This is not a
+   guaranteed-unique join: the asserted correlation id may be reused, even
+   on simultaneous streams. No new wire sequence or uniqueness requirement
+   is added, and none of these fields is authority. Refusal reasons cross the
    tenant VERBATIM from registered vocabularies; the dialing seat records a
    remote reason only if it is in its OWN registered set and otherwise records
    the one fixed string `unregistered_refusal_reason` — version skew stays

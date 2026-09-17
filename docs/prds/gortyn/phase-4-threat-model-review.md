@@ -87,7 +87,7 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
 | 29 | f | Med | The sweep is connection-granular and a dialing seat's doors share one cached connection — revoking one key drops siblings' streams | Decision 7 residual vi, stated (the `proxenos/ssh/1` precedent) |
 | 30 | a, d, e | Low-Med | The slot: cross-SEAT misattribution under fleet-readable rows; the must-ignore argument named the wrong mechanism; an absent slot had no meaning under a future principal-bearing profile; absence was overloaded | Decision 9: `peer_attested_*`, scoped by the row's own peer uuid, never joined across seats; the record's fail-open rule cited; the forward rule for an absent slot; sandbox doors always send it (P4-37) |
 | 31 | b, f | Med | Dialed rows would report a verdict that never ran (`advisory = true`, `key_covered = false` on served signs) — or, under the other reading, every forwarded sign would refuse locally on a seat at `on` | P4-36, pinned on a dialing seat at `on`; the three fields empty on dialed rows |
-| 32 | c, e | Low | `correlation_id` did not support "joins are exact"; a `malformed` row could carry attacker bytes | Join key = (peer uuid, correlation id, `request_index`); recorded only when canonical |
+| 32 | c, e | Low | `correlation_id` did not support "joins are exact"; a `malformed` row could carry attacker bytes | Record only canonical ids. Normalize requester R and serving seat K from audit-source identity plus direction, then match candidate request rows on (R, K, correlation id, `request_index`); raw peer fields name opposite seats. Reused correlation ids still make matches ambiguous: uniqueness is not required by the wire |
 | 33 | c | Low | Inner-message faults are connection-fatal in the local driver; on the mesh that would take a peer's other streams down | State machine + P4-6 |
 | 34 | c | Low | "No code path offers 0-RTT" was not observable from a test | P4-9 names the mechanism (a source scrape over the transport crate) |
 | 35 | a | Low | TTL expiry's in-flight bound is a full tick; `retains_key` for an unresolvable peer was unspecified | Decision 7 residual iii; the seam doc; P4-23 records the measured tick |
@@ -129,8 +129,10 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
   hostile one is bounded by count; and the stream now opens lazily, at the
   first forwarded message.
 - **A per-request sequence number on the wire** (lens c). Both seats count
-  forwarded requests for themselves (`request_index`), so exact joins need no
-  forever-wire field.
+  forwarded requests for themselves (`request_index`), so within a matched
+  stream no forever-wire sequence field is needed. Identifying the stream
+  still requires direction-aware correlation, and a reused correlation id
+  can make that match ambiguous; the wire does not promise exact joins.
 - **A negotiated progress interval in the acceptance** (lens c). A faster
   cadence is always compatible with the fixed 60 s gap, and the acceptance is
   an extensible message.
