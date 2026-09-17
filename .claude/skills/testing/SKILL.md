@@ -222,7 +222,9 @@ Rules that keep the evidence honest:
   **pre-push hook** (`.githooks/pre-push`) runs the AVF suite automatically when a
   push touches the sandbox/AVF/recipe paths, and the Windows cross-check above on
   any Rust change — activate once per clone with
-  `git config core.hooksPath .githooks` (bypass a run with `git push --no-verify`).
+  `git config core.hooksPath .githooks` (bypass a run with `git push --no-verify`);
+  the same activation turns on `.githooks/commit-msg`, which checks the trailer
+  block's shape on every commit (`git commit --no-verify` bypasses).
   They additionally need the embedded guest image non-empty AND the test binary
   codesigned with the `com.apple.security.virtualization` entitlement (else they
   self-skip even with the env var): build with a valid
