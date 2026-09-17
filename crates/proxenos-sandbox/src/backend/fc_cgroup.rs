@@ -50,6 +50,27 @@ use libcgroups::common::{AnyCgroupManager, CgroupConfig, CgroupManager, Controll
 use proxenos_types::SandboxId;
 use std::path::PathBuf;
 
+/// Placement creates the slice before its scope. Serialize that interval with
+/// the uid-global sweep, including other daemons and test backends of this uid.
+/// Keep the lock file: unlinking it would let two inodes protect the same tree.
+fn lock_slice_lifecycle() -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let uid = rustix::process::geteuid().as_raw();
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(runtime.join(format!("proxenos-vm-{uid}.lock")))?;
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)?;
+    Ok(file)
+}
+
 /// Host-ceiling headroom above the guest RAM size (`mem_size_mib`):
 /// covers the VMM's own footprint — Firecracker's ≲5 MiB VMM
 /// overhead target, virtio/vsock queues + malloc slack, and the
@@ -201,9 +222,11 @@ pub(super) fn stop_slice_best_effort(sandbox_id: SandboxId) {
 /// (so [`stop_slice_best_effort`] does not see it) — a daemon shutdown
 /// or crash in the window between the VMM's exit and the stop, or a
 /// test runtime dropped under a live supervisor. "Empty" is "holds no
-/// `*.scope` directory": a slice is created together with its scope
-/// and a live VM's slice holds that scope, so an empty one can hold no
-/// process and stopping it kills nothing. The one cross-daemon effect
+/// `*.scope` directory", checked while holding the same per-uid flock as
+/// placement. The slice-before-scope interval cannot overlap this scan/stop.
+/// A placement after unlock uses a fresh UUID, so a queued StopUnit cannot
+/// target its slice; waiting for stop-job completion is unnecessary.
+/// The remaining cross-daemon effect
 /// (every rootless daemon of one uid shares `proxenos-vm.slice`): a
 /// daemon whose VMM exited in the instant before this sweep reads its
 /// evidence as `Unavailable` — legible, never a wrong reason. One WARN
@@ -213,6 +236,13 @@ pub(super) fn sweep_empty_slices() -> usize {
     if rustix::process::geteuid().is_root() || !libcgroups::systemd::booted() {
         return 0;
     }
+    let _sweep_lock = match lock_slice_lifecycle() {
+        Ok(lock) => lock,
+        Err(error) => {
+            tracing::warn!(%error, "vmm slice sweep skipped: cannot lock placement");
+            return 0;
+        }
+    };
     let Ok(entries) = std::fs::read_dir(user_vm_slice_root()) else {
         return 0;
     };
@@ -302,9 +332,16 @@ pub(super) fn place_vmm(
     // its `Slice=` creates the per-VM slice implicitly; `apply`'s
     // SetUnitProperties needs the unit to exist (the v2 driver's
     // `add_task` creates the directory the same way).
-    manager
-        .add_task(nix::unistd::Pid::from_raw(vmm_pid))
-        .map_err(|e| format!("add vmm pid to cgroup: {e}"))?;
+    {
+        let _placement_lock = if rootless {
+            Some(lock_slice_lifecycle().map_err(|e| format!("lock vmm slice placement: {e}"))?)
+        } else {
+            None
+        };
+        manager
+            .add_task(nix::unistd::Pid::from_raw(vmm_pid))
+            .map_err(|e| format!("add vmm pid to cgroup: {e}"))?;
+    }
     let ceiling = memory_bytes.saturating_add(VMM_MEMORY_OVERHEAD_BYTES);
     let memory = oci_spec::runtime::LinuxMemoryBuilder::default()
         .limit(i64::try_from(ceiling).unwrap_or(i64::MAX))
@@ -435,6 +472,68 @@ mod tests {
             return true;
         }
         false
+    }
+
+    /// Two separately opened flock descriptors contend even in one process,
+    /// exactly as separate daemons do. Exercise both production call sites:
+    /// placement must wait before creating a slice, and sweep before scanning it.
+    #[test]
+    fn slice_lifecycle_lock_serializes_placement_and_sweep() {
+        if rootless_gate_skips() {
+            return;
+        }
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let sandbox_id = id();
+        let lock = lock_slice_lifecycle().unwrap();
+        let (started, ready) = std::sync::mpsc::channel();
+        let placement = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            place_vmm(sandbox_id, pid, 64 * 1024 * 1024)
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let placement_blocked = !placement.is_finished();
+        let slice_not_created = !user_vm_slice_root()
+            .join(slice_unit_name(sandbox_id))
+            .exists();
+        drop(lock);
+        let placed = placement.join().unwrap();
+        // Always reap before an assertion, including the spliced failure runs.
+        let _ = child.kill();
+        child.wait().unwrap();
+        let cg = placed.expect("placement completes after unlock");
+        assert!(wait_until("scope GC", Duration::from_secs(5), || !cg
+            .fs_path
+            .exists()));
+        let slice = cg.evidence_path.clone();
+        drop(cg); // Leave an empty slice for the production sweep.
+
+        let lock = lock_slice_lifecycle().unwrap();
+        let (started, ready) = std::sync::mpsc::channel();
+        let sweep = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            sweep_empty_slices()
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let sweep_blocked = !sweep.is_finished();
+        let slice_retained = slice.exists();
+        drop(lock);
+        let stopped = sweep.join().unwrap();
+        assert!(wait_until("slice stop", Duration::from_secs(5), || !slice.exists()));
+        assert!(
+            placement_blocked && slice_not_created,
+            "placement must hold the uid lock before add_task"
+        );
+        assert!(
+            sweep_blocked && slice_retained,
+            "sweep must hold the uid lock through scan and StopUnit"
+        );
+        assert!(stopped >= 1);
     }
 
     #[test]
