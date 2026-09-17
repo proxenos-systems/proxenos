@@ -209,9 +209,9 @@ seat** is the seat whose sandbox or host-side shell asks.
    The first advisory input bypasses the sign coverage pre-check; the second
    overrides the identities pending state and bypasses its filter. Empty
    keys alone fail CLOSED under enforced coverage — an availability defect,
-   not an independent fail-open. (Grant sets install at every posture, `off` included, so
-   the verdict has its inputs.) Audit mode's purpose — probing what is
-   actually used before locking down to the curated set — is served by a
+   not an independent fail-open. (Grant sets install at every posture, `off`
+   included, so the verdict has its inputs.) Audit mode's purpose — probing
+   what is actually used before locking down to the curated set — is served by a
    **grant**, not a posture: the v1 binding has wildcard bits on exactly the
    context dimensions (`any_user`, `any_destination`,
    `allow_unbound_destination`) and none for requester or key, so the probe
@@ -295,9 +295,10 @@ seat** is the seat whose sandbox or host-side shell asks.
    `covered_signing_keys(Peer(x))` under the CURRENT set — an existing
    predicate, sync, no I/O, that skips the ledger and staleness and never
    spends; an unresolvable peer retains nothing. Zero records ⇒ this clause
-   spares the connection; the membership and relay-ceiling clauses still apply
-   to every kind and direction. There is no advisory collapse (decision 4). Triggers: omission,
-   TTL expiry, membership loss; an exhausted budget is NOT one. *Residuals,
+   spares the connection; the membership and relay-ceiling clauses still
+   apply to every kind and direction. There is no advisory collapse (decision
+   4). Triggers: omission, TTL expiry, membership loss; an exhausted budget
+   is NOT one. *Residuals,
    stated:* (i) the guarantee is RELEASE-side — bytes the key-holding seat
    already put on the wire are an on-path party's to deliver, before or after
    the close; (ii) a reply released inside the install→sweep interval
@@ -307,8 +308,9 @@ seat** is the seat whose sandbox or host-side shell asks.
    covered — by another record, or by a NARROWED replacement of the same one —
    is released: retention is key-granular, so NARROWING a record closes
    nothing; only omitting the key's coverage, or a detach, does (with one
-   pending sign per requester seat this is at most one signature); (v) device detach is
-   DELIVERY-bound — the new snapshot must reach the key-holding seat and a
+   pending sign per requester seat this is at most one signature); (v)
+   device detach is DELIVERY-bound — the new snapshot must reach the
+   key-holding seat and a
    path attacker can delay it — backstopped by the per-request cert-expiry
    check (decision 3) and the set staleness ceiling; (vi) teardown is
    CONNECTION-granular, and a dialing seat's doors share one cached
@@ -527,14 +529,15 @@ Length-prefixed prost over one `MeshStream`: a `u32` big-endian byte length,
 then the message. The agent module enforces ITS OWN caps on the length claim,
 before allocation — the shared `coord` reader's cap is a fixed 4 MiB constant,
 so it is parameterized or not used: `AGENT_OPEN_MAX_LEN` = 1,024 bytes on the
-FIRST frame (the maximal encoding of the DEFINED open fields is 144 bytes — a 36-byte
-`correlation_id`, a 36-byte `sandbox_id` and a 64-byte hash, plus 8 bytes of
-tags and lengths; permitted unknown fields can make the encoding larger,
-still within the 1,024-byte cap — and any member reaches this frame before
-membership is resolved); `AGENT_MAX_FRAME_LEN` = the
-broker's `MAX_FRAME_LEN` (262,144) + 64 bytes thereafter (the COMPUTED prost
-overhead of a maximal `AgentRequest` is 8 bytes — two tag bytes and two
-3-byte length varints).
+FIRST frame in EACH direction — the open the server reads and the decision
+the dialer reads (the maximal encoding of the DEFINED open fields is 144
+bytes — a 36-byte `correlation_id`, a 36-byte `sandbox_id` and a 64-byte
+hash, plus 8 bytes of tags and lengths; permitted unknown fields can make
+the encoding larger, still within the 1,024-byte cap — and any member
+reaches this frame before membership is resolved); `AGENT_MAX_FRAME_LEN` =
+the broker's `MAX_FRAME_LEN` (262,144) + 64 bytes thereafter (the COMPUTED
+prost overhead of a maximal `AgentRequest` is 8 bytes — two tag bytes and
+two 3-byte length varints).
 
 ```proto
 // dialer → server: the ONE first frame of every stream.
@@ -585,10 +588,26 @@ A recognized arm that is illegal where it arrives ends the stream. After
 acceptance an absent or unrecognized body is ignored and resets no timer; an
 absent decision body is fatal. The open has no `body`: a missing or invalid
 `correlation_id` refuses `malformed`. Unknown FIELDS are ignored everywhere.
-Every inner-message fault — an empty `message`, a
-forbidden type, a malformed blob — is a per-request `refused` or a stream
-end, NEVER a connection close (the local driver's socket-close maps to a
-stream end here), so one stream cannot take a peer's other streams down.
+Every inner-message fault — an empty `message`, a forbidden type, a
+malformed blob — is a per-request `refused` or a stream end, NEVER a
+connection close (the local driver's socket-close maps to a stream end
+here), so one stream cannot take a peer's other streams down. Which of the
+two it is follows the untouched core's own classification, so no
+implementation chooses:
+
+| Event on an accepted stream | Outcome | The key-holding seat's row |
+|---|---|---|
+| A frame that does not decode as its expected message; a length claim over the cap; a recognized arm in an illegal direction or state; a second `request` while one is pending | the stream ends (reset), nothing is replied | `agent.connection_closed{framing}` |
+| An inner message the core REFUSES — whatever the local driver answers with a FAILURE reply and a refused record: a forbidden type, an empty or over-cap `message`, a malformed to-be-signed blob | `refused{reason}` with the core's reason verbatim; the stream stays up | `agent.request{refused}` (budgeted) |
+| An inner message the core treats as a FRAMING error (`Connection::next` returns `Err`) | the stream ends | `agent.connection_closed{framing}` |
+| Dialer FIN with no request pending | a clean end | `agent.connection_closed{eof}` |
+| Dialer FIN or reset while a request is pending | the request is CANCELLED: no reply is written, the stream's upstream connection closes, a use spent at the verdict stands (P4-25) | `agent.connection_closed{eof}` or `{io}` |
+| A gap timeout at the dialer; a dead carrying connection | the stream ends | `agent.connection_closed{io}` |
+| The carrying connection closes under the seat's own hand — the sweep, shutdown | every accepted stream on it ends the same way | `agent.connection_closed{mesh_closed}` per stream |
+| The decision frame cannot be written | the stream ends; a refusal is ATTEMPTED, never guaranteed delivered | the open-time row already written stands |
+
+An unaccepted stream (refused at open, or timed out before its open) writes
+no close row — its open-time refusal row is its whole record.
 
 **Open-time refusals**, in this order, none contacting the upstream:
 `malformed` (the open frame); `peer_not_member` (unresolvable, or the
@@ -633,6 +652,10 @@ pub trait AgentHandler: Send + Sync {
     /// An unresolvable peer retains nothing.
     fn retains_key(&self, peer: MeshId, set: &AuthorizedSet, key_fp: &str) -> bool;
 }
+/// Why an accepted stream ended, as the mesh layer observed it: the daemon
+/// owns the audit row, the mesh layer owns the transport fact.
+pub enum AgentStreamEnd { Fin, Framing, Io, MeshClosed }
+
 #[async_trait::async_trait]
 pub trait AgentSession: Send {
     /// One request. `peer` and `set` arrive PER REQUEST — the session holds
@@ -640,6 +663,10 @@ pub trait AgentSession: Send {
     /// `keys` BEFORE any upstream contact.
     async fn request(&mut self, peer: MeshId, set: AuthorizedSet, message: Vec<u8>,
                      keys: &dyn AgentKeySink) -> AgentOutcome;
+    /// Exactly once, after the last `request` returned or was cancelled:
+    /// the session writes its close row here (`Drop` cannot tell a clean
+    /// FIN from a framing fault, and cannot await the audit log).
+    async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64);
 }
 #[async_trait::async_trait]
 pub trait AgentKeySink: Send + Sync {
@@ -764,7 +791,7 @@ Labels `gortyn/4.x`; evidence `results/M4.x.jsonl`.
 
 | Milestone | Scope | Gates |
 |---|---|---|
-| **4.1 the wire, INERT** (mesh crate + supervisor; no daemon handler) | the `agent` module (grammar, caps, the state machine, timers, per-stream tasks, the per-peer bounds), `AGENT_ALPN` + `ConnKind::Agent`, the handler seam, the key-record event with its write-site guard, the sweep clause, the dial leg; the idle-timeout MEASUREMENT. No configuration can serve — the gortyn/1.1 Chunk-C "wired and inert" precedent | P4-1…10 |
+| **4.1 the wire, INERT** (mesh crate + supervisor; no daemon handler) | the `agent` module (grammar, caps, the state machine, timers, per-stream tasks, the per-peer bounds), `AGENT_ALPN` + `ConnKind::Agent`, the handler seam, the key-record event with its write-site guard, the sweep clause, the client stream (`AgentClient`, exercised by rig tests only — its registration, cache and revoked-peer evidence is P4-44, owned by 4.3); the idle-timeout MEASUREMENT. No configuration can serve — the gortyn/1.1 Chunk-C "wired and inert" precedent | P4-1…10 |
 | **4.2 the key-holding seat** (daemon) | per-request resolution + verdict, every-posture enforcement, the open-time refusals, identities, the sole-parser rule, the key record before upstream contact, retention, the bounds and the refusal-row budget, `serve_agent` with its refusals and WARNs, the audit fields and reason array, spend-at-verdict; **the heavy code-complete security review is this milestone's ship gate** | **G6 on a rig, BOTH orderings**; P4-11…31 |
 | **4.3 the dialing seat, sandboxes** | tag 29, the recipe + spec fields, `recipe_launch` pre-issuance, the forwarding door (the crossing set, the 1:1-for-life rule, reasons relay), the client surfaces; a light review of what it adds | **G5 baseline taken, bracket PROPOSED**; end-to-end rig; P4-32…47 |
 | **4.4 the host door, `enable`, client docs** | decision 14; the OpenSSH probes | P4-48…53 |
@@ -802,7 +829,12 @@ per-item close-text line: what shipped, the deviation, the pinning test
 - **P4-5** A first-frame timeout (either end) ends that stream only.
 - **P4-6** A refusal — at open or of a request — and every inner-message
   fault end at most the stream; the connection stands, and a peer cannot drop
-  its own live streams by opening one it knows will refuse.
+  its own live streams by opening one it knows will refuse. Each row of the
+  terminal table has a vector: an inner message the core refuses crosses as
+  `refused` with the core's reason and the stream stays up; one the core
+  treats as a framing error ends the stream; the dialer's FIN mid-request
+  cancels with no reply; `ended` is called exactly once per accepted stream
+  with the observed `AgentStreamEnd`, and never for an unaccepted one.
 - **P4-7** The per-peer bounds are kept per PEER at the supervisor's one
   registration point: concurrent agent streams across ALL that peer's agent
   connections (starting hypothesis 64, the local door's 32 driven + 32
@@ -868,6 +900,14 @@ per-item close-text line: what shipped, the deviation, the pinning test
   independently of the input passed to `driver.next`.
 - **P4-18** A key covered only by a `human_in_loop` record is withheld from a
   peer's identities, and a sign request for it refuses `prompt_unavailable`.
+  The two coverage inputs are distinct: the sign pre-check's `Coverage.keys`
+  is the keys ANY `ssh-signing` record names for the requester under the
+  request's snapshot (prompt-marked included — the same read as P4-15's
+  gate), so the core's pre-check passes and the verdict is reached; the
+  identities filter's `Coverage.keys` is the standing-covered keys only;
+  `advisory` is false at both. Splices: hand the pre-check the standing list
+  ⇒ `key_not_covered` instead of `prompt_unavailable`; hand the identities
+  filter the named list ⇒ the prompt-only key is exposed.
 - **P4-19** The key-holding seat is the sole authority parser: it runs its
   OWN instance of phase 3's connection state per STREAM (the received
   message re-framed with the core crate's own encoder — the crate stays
@@ -937,7 +977,13 @@ per-item close-text line: what shipped, the deviation, the pinning test
 - **P4-33** The recipe field and the two spec fields: the target requires
   `agent_brokering`, must be a canonical device uuid, and old descriptors
   decode absent; spec fields 2 and 3 are present together or the create
-  refuses.
+  refuses. The create-time availability gate is decided in the DAEMON's sink,
+  target-aware: `AgentConnectionSink::available(target)` is true for a
+  forwarding mount iff `[mesh]` is configured, and for a local mount iff the
+  upstream resolves — every backend passes the mount's target it already
+  reads and adds no logic of its own; a local create on a seat with no
+  upstream still refuses exactly as today (P4-31), and a forwarding create on
+  such a seat is admitted.
 - **P4-34** `recipe_launch` pre-issues EXACTLY tag 28 and tag 29{[the
   target]}. A raw `SandboxCreate` is value-checked against
   `AgentForward{[its spec's target]}` — a capability for K1 with a spec
@@ -1021,7 +1067,10 @@ per-item close-text line: what shipped, the deviation, the pinning test
   never requests a signature for a key the agent did not list; a dangling
   `IdentityAgent` hides the operator's other agent keys; how a user `Host *`
   `IdentityAgent` interacts with a short alias versus a direct `<uuid>.mesh`
-  name.
+  name. The grant-arming runbook gains its pre-serve step — review every
+  installed `ssh-signing` record that names a peer requester BEFORE setting
+  `serve_agent` — as the approval-surface block's named duty; the item closes
+  on the runbook text, an artifact check.
 
 **4.5 — Windows unchanged (mjolnir)**
 - **P4-54** On a Windows seat: the daemon starts and mesh presence works; the
@@ -1104,21 +1153,33 @@ increment.
 Every record is collected on a tree the feature branch's draft PR has already
 accepted: push → every lane green → collect → commit the record → push.
 
-- **G5 — how the baseline is taken.** A warm forwarded sign costs exactly one
-  path round trip, so the gate is restated as overhead over it: `added` =
-  the dialing door's `duration_us` − the key-holding seat's local served-sign
-  `duration_us` for the same key and upstream; the bracket applies to
-  `p95(added − path RTT)` on a WARM (reused) connection over a DIRECT path,
-  with a non-prompting upstream (a rig plus a real `ssh-agent` — the G3
-  precedent), N ≥ 30, `path_kind` recorded per sample. The `path_report` RTT
+- **G5 — how the baseline is taken.** A sign on an ALREADY-ACCEPTED stream
+  costs exactly one path round trip, so the gate is restated as overhead
+  over it: `added` = the dialing door's `duration_us` for the request − the
+  key-holding seat's `duration_us` for the SAME request (its served row,
+  joined on the correlation id and `request_index`; that duration contains
+  the upstream's own time, so the upstream cancels out of `added`). The
+  bracket applies to `p95(added − path RTT)` over WARM samples only: the
+  rig opens each stream with an identities request and measures the sign
+  requests that follow on it (`stream_state = accepted`); a sign that opened
+  its stream (`fresh`, one extra round trip for open + decision) and a sign
+  that dialed (`cold`) are recorded under their own labels and excluded
+  from the bracket. WARM samples ride a reused connection over a DIRECT
+  path, with a non-prompting upstream (a rig plus a real `ssh-agent` — the
+  G3 precedent), N ≥ 30, `path_kind` recorded per sample. The `path_report` RTT
   is advisory telemetry, so it is cross-checked against an independent
   host-to-host measurement taken in the same window; a disagreement, a
   relay-forced path or a short sample is an INSTRUMENT FAULT, never a ruling.
   Cold-dial p95 and relayed-path numbers are recorded separately; numbers
   from a seat whose upstream is Bitwarden are observations. Inputs on record:
   phase 3's served-sign p50/p95 (8,380/10,274 µs mac-dev through Bitwarden;
-  965/1,557 µs odin-dev) and the verdict's own 62 µs. *Instrument proof:* a
-  rig upstream with a known injected delay must move `added` by that delay.
+  965/1,557 µs odin-dev) and the verdict's own 62 µs. *Instrument proof, in
+  two parts:* a known delay injected at the rig UPSTREAM must leave `added`
+  unchanged (both durations grow by it — that is the subtraction working),
+  and a known delay injected on the PATH (the dialer's transport, or a
+  relay-forced path measured against the direct one) must move `added` by
+  that delay. A run whose upstream delay moves `added` has joined the wrong
+  rows.
 - **G6.** Rig legs at 4.2 (P4-24), fleet legs at 4.6 (P4-56), each ordering
   twice — omission and device detach. *Instrument proofs (splices, each
   recorded red):* on OMISSION with membership unchanged, remove the key-record
@@ -1155,8 +1216,9 @@ whose `requester_device_uuids` name it: it sends raw bytes and K alone parses
 them and proves any bound destination and session-bind. The `user` and
 `namespace` remain requester-chosen strings, checked against grant scope,
 not proved identities. It cannot reach the key; its principal attribution is
-an assertion (decision 9). It CAN exhaust a shared counted budget, hold streams to the
-per-peer bounds, and ask repeatedly for a covered key whose upstream prompts —
+an assertion (decision 9). It CAN exhaust a shared counted budget, hold
+streams to the per-peer bounds, and ask repeatedly for a covered key whose
+upstream prompts —
 bounded to one pending prompt at a time and, if counted, in total (decision
 12). *A hostile sandbox on an honest dialing seat* WITHOUT tag 29 reaches
 nothing — tag 29 and the local protocol hygiene stop it before a byte
