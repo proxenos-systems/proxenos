@@ -1541,7 +1541,9 @@ jobs:
     # fails OPEN by design (a broken hook must never block a tool call), so a
     # regression is silent in live sessions — this job is the only place
     # their fixtures fire automatically. git-destructive-guard builds
-    # throwaway repos under a tempdir, so it needs `git` on the runner.
+    # throwaway repos under a tempdir, running-script-guard starts real
+    # `bash` processes, and the .githooks/commit-msg fixtures ride along
+    # (same fail-silent argument: a broken commit-msg hook rejects nothing).
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -1551,6 +1553,10 @@ jobs:
         run: python3 .claude/hooks/prose-grep-warn.py --test
       - name: git-destructive-guard self-test
         run: python3 .claude/hooks/git-destructive-guard.py --test
+      - name: running-script-guard self-test
+        run: python3 .claude/hooks/running-script-guard.py --test
+      - name: commit-msg hook self-test
+        run: .githooks/commit-msg --test
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
