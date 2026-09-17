@@ -2748,8 +2748,16 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   whose ceiling is `memory_bytes` + the fixed VMM overhead headroom — no
   in-guest workload can trip the host kill by design; the supervisor
   classifies the guest kernel's own ceiling kill as `memory_limit_exceeded`
-  from `memory.events`; cgroup placement failure DEGRADES (WARN), never
-  blocks the launch. **The evidence is the SLICE, not the scope**
+  from `memory.events`. Failures BEFORE `add_task` is attempted DEGRADE
+  (WARN): rootless systemd not booted, slice-manager construction,
+  cgroup-manager construction, or placement-lock acquisition. Lock failure
+  returns without attempting placement; it never proceeds unlocked. Once
+  `add_task` is attempted, every failure is fatal, including an error returned
+  after creating a unit. Create kills/reaps the VMM, removes the retained
+  scope/slice, clears pre-start registrations, and emits `sandbox.create_failed`
+  with the existing `fc_spawn` reason. No sandbox row is inserted. Removal is
+  best-effort; a failed slice stop WARNs and the next startup sweep can reclaim
+  it. **The evidence is the SLICE, not the scope**
   (`future/0085`): systemd garbage-collects the emptied scope ~10 ms after
   the VMM exits and the kernel's per-file notify throttle
   (`cgroup_file_notify`, one wake per 10 ms, the deferred one cancelled on
@@ -2757,26 +2765,40 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   sample on the scope nor a poll/inotify watcher on it can see the kill —
   measured on odin, kernel 7.1.12; do not re-walk the watcher. The slice's
   hierarchical `memory.events` outlives the scope's GC; the supervisor samples
-  the SLICE at exit (`VmmCgroup::evidence_path`); evidence that is still
-  unreadable is recorded LEGIBLY as the `BackendError` suffix
+  the SLICE at exit (`VmmCgroup::evidence_path`). On an unsuccessful exit,
+  unreadable evidence adds the `BackendError` suffix
   `; oom evidence unavailable (cgroup scope already reaped)` — never as a bare
-  signal-9 exit (no suffix when no cgroup was placed: create already WARNed);
-  the daemon stops the slice on every exit path (the supervisor task, after
-  the sample, via a second libcgroups manager whose `remove()` is `StopUnit`
+  signal-9 exit (no suffix when no cgroup was placed: create already WARNed).
+  A SIGKILL with a successful destroy hint retains `Killed { signal: 9 }`
+  when evidence is unavailable, with a WARN naming the sandbox; positive
+  observed OOM still wins. A failed spontaneous child wait is a distinct
+  private outcome, recorded as `BackendError("firecracker wait failed: …")`
+  with exit code -1, never a manufactured successful status. The daemon stops
+  the slice on every exit path (the supervisor task, after the sample, via a second libcgroups manager whose `remove()` is `StopUnit`
   on the slice); at startup reconcile stops the slice of every surviving
-  row AND every EMPTY per-VM slice of the uid (no scope inside ⇒ no process
-  inside ⇒ nothing running is touched) — the slices whose supervisor never
-  reached its stop (a shutdown or crash between the VMM's exit and the stop;
+  row AND every EMPTY per-VM slice of the uid — the slices whose supervisor
+  never reached its stop (a shutdown or crash between the VMM's exit and the stop;
   a test runtime dropped under a live supervisor). Never a non-empty one:
   every rootless daemon of one uid shares `proxenos-vm.slice`, and a
-  non-empty slice may be another daemon's live VM; the one cross-daemon
-  effect is a daemon whose VMM exited in the instant before the sweep
-  reading `Unavailable` (legible). Pinned by
+  non-empty slice may be another daemon's live VM. Cooperating daemons hold
+  one per-uid flock in `$XDG_RUNTIME_DIR` (fallback `/run/user/<uid>`), across
+  `add_task` and across the sweep's scan plus stops. The slice-before-scope
+  placement interval therefore cannot be mistaken for a leftover empty slice.
+  The lock file is retained, never unlinked. A later placement uses a fresh
+  sandbox UUID, so it cannot reuse a slice with a queued stop; no stop-job wait
+  is required. Sweep lock failure skips the sweep with a WARN. The remaining
+  cross-daemon effect is a daemon whose VMM exited in the instant before the
+  sweep reading `Unavailable`. Pinned by
   `vmm_cgroup_spec_places_rootless_vmm_in_a_per_vm_slice`,
   `rootless_slice_keeps_oom_evidence_after_scope_gc_and_stops_on_remove` and
   `startup_sweep_stops_only_empty_per_vm_slices` (the real user manager, no
   KVM; self-skip without a session bus; serialized with the live tier —
-  the slice tree is shared state), `classify_exit_matrix`,
+  the slice tree is shared state),
+  `slice_lifecycle_lock_serializes_placement_and_sweep`,
+  `placement_error_after_add_task_rolls_back_the_created_unit`,
+  `placement_unavailable_still_reaches_vm_configuration`,
+  `destroy_hint_with_unavailable_oom_evidence_warns_and_stays_killed`,
+  `failed_child_wait_is_backend_error`, `classify_exit_matrix`,
   `memory_events_parser_is_defensive`, and the live tier's
   `live_vm_oom_classified_memory_limit_exceeded`.
 

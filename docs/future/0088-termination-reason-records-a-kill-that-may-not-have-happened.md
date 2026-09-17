@@ -60,6 +60,15 @@
 > lookup or not released by host teardown. Each corresponding test failed,
 > then passed after restoration. The signed commits name the exact tests and
 > gate runs; no dependency, reason variant, codec string or IPC code was added.
+> **Review follow-up (2026-09-17):** Firecracker spontaneous child-wait errors
+> now use a distinct private outcome and record
+> `BackendError("firecracker wait failed: …")`, exit code -1. `failed_child_wait_is_backend_error` exercises the same
+> wait-result conversion and classification as the supervisor; substituting a
+> default successful status for the wait error fails the test. This is a pure
+> injected-result proof, not a reproduced production child-reaper collision.
+> The accepted corpse ruling is unchanged. Pre-existing supervisor stop-failure
+> retirement is explicitly deferred to future/0118; CLAUDE.md's summary wording
+> is maintainer-owned and is not edited by this review.
 > **Blocking:** A failed kill/delete can leave a confined payload running after
 > its active entry and persisted row have been retired. The daemon then has no
 > ordinary lifecycle handle for that process, in addition to recording a false

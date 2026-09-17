@@ -35,6 +35,22 @@
 > its scope sample (a per-sandbox slice there needs `cgroup_belongs_to_sandbox`
 > to admit a `proxenos-<id>.slice` component and is not what the live
 > instrument measures). PR #331.
+> **Independent review follow-up (2026-09-17):** placement and the uid-global
+> sweep now share a per-uid flock, closing the implicit-slice-before-scope
+> creation race. `slice_lifecycle_lock_serializes_placement_and_sweep` fails
+> with either lock acquisition removed; both splices observed red on odin.
+> Pre-placement failures still degrade, including lock failure without an
+> `add_task` attempt. From that attempt onward, failure retains cleanup
+> ownership and makes create kill/reap the VMM and remove its scope/slice.
+> `placement_error_after_add_task_rolls_back_the_created_unit` injects an error
+> AFTER real `add_task` creates the unit; degrading that error or omitting
+> rollback makes it fail. `placement_unavailable_still_reaches_vm_configuration`
+> preserves the pre-placement posture. SIGKILL + destroy hint + unavailable
+> evidence keeps `Killed { 9 }` with a sandbox-attributed WARN; the tracing test
+> `destroy_hint_with_unavailable_oom_evidence_warns_and_stays_killed` fails when
+> the warning is suppressed. Positive observed OOM retains precedence. These
+> follow-up proofs use odin's real user manager, no KVM; the original live
+> measurements above are not new live runs of the follow-up tree.
 > **Blocking:** Nothing. The sandbox still terminates correctly and the row is
 > still written; only the *recorded reason* is wrong when the race is lost. The
 > practical cost today is a flaky CI job that can red an otherwise green tree.

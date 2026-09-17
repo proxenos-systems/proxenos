@@ -40,10 +40,14 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - VM-OOM evidence is the per-VM SLICE's `memory.events`, never the scope's
   (systemd GCs the scope ~10 ms after exit and the kernel's notify throttle
   drops the `oom_kill` wake — no watcher works); the supervisor samples the
-  slice at exit, records unreadable evidence as the legible `BackendError`
-  suffix, stops the slice on every exit path; reconcile stops each surviving
-  row's slice and every EMPTY one (one uid's daemons share
-  `proxenos-vm.slice`; a non-empty slice may be another daemon's live VM).
+  slice at exit. On unsuccessful exits, unreadable evidence adds the
+  `BackendError` suffix, or WARNs when a destroy hint preserves `Killed`.
+  Reconcile stops surviving rows' slices; its EMPTY-leftover sweep holds
+  the same per-uid flock as placement.
+- Pre-placement cgroup failures degrade; from the `add_task` attempt onward,
+  failure kills/reaps the VMM and rolls back the scope/slice before create
+  fails. Lock acquisition failure never proceeds unlocked. Failed spontaneous
+  child waits record `BackendError`, never a fabricated successful exit.
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
