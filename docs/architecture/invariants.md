@@ -874,10 +874,41 @@ See also `docs/architecture/sandboxing.md`,
 - **`TerminationReason` inference is observation-based, NOT exit-code-based.** With
   libcontainer's `with_detach(true)`, the init pid is reparented away from the
   daemon, so `waitid(P_PIDFD)` returns `ECHILD`. The supervisor decides reason from
-  {wall-clock-arm-fired, gate.destroy_owns_cleanup, cgroup oom_kill counter}; the
-  `Killed { signal: <n> }` branch is unreachable for grandchild processes from the
-  daemon's vantage. `SandboxUnexpectedTerminationPayload.exit_code` is the
-  documented sentinel value `-1` (4.4b). The oom counter is sampled BEFORE the
+  {wall-clock-arm-fired, gate.destroy_owns_cleanup, gate.destroy_signalled, cgroup
+  oom_kill counter}; the `Killed { signal: <n> }` branch is reachable ONLY as an
+  observation — the supervisor after a kill `destroy()` issued but could not
+  confirm (the `destroy_signalled` hint, OOM still first), or `destroy()` itself
+  having watched the init die — never as an inference from an exit code.
+  `SandboxUnexpectedTerminationPayload.exit_code` is the documented sentinel value
+  `-1` (4.4b). **A `destroy()` records a terminal row only on an observation; an
+  unconfirmed teardown never becomes a completed one** (`future/0088`, ruled
+  2026-09-16). Native Linux classifies its own stop (`classify_destroy`):
+  **Dead** — a kill was issued (libcontainer `kill(SIGKILL, all)`, or the
+  identity-checked `cgroup.kill`) AND `wait_for_death(init_pid, 5 s)` observed the
+  init dead or zombie ⇒ `Killed { 9 }`, host teardown, `sandbox.destroyed`, `Ok`;
+  **Unaddressable** — libcontainer state absent AND `reconcile_kill_target` refuses
+  the pid's cgroup, so nothing was signalled ⇒ `Orphaned` (reconcile's
+  `backend_unreachable` meaning), one WARN naming the id and "NO kill issued",
+  `Ok`; **Unconfirmed** — a kill was issued but the init is still alive at the
+  bound (the kill result only shapes the message; the observation dominates it, so
+  `kill: Err` + a dead init is Dead) ⇒ NOTHING recorded: no ownership stored, no
+  host teardown, no libcontainer delete; the row stays ACTIVE with its active
+  entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
+  `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). The
+  other three backends consult their stop the same way (Windows `shutdown_uvm`,
+  macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an `Err` claims
+  nothing and leaves the entry, the supervisor and the row intact. The
+  `Killed`-means-executed reading (`future/0088` Q3) was rejected: an
+  unconditional record is precisely what let a failed kill leave a confined
+  payload untracked. Pinned by `classify_destroy_table` (T12),
+  `wait_for_death_is_zombie_aware` (T13),
+  `destroy_completes_host_teardown_when_libcontainer_state_is_gone` (T14, the
+  `Orphaned` row), `destroy_unconfirmed_keeps_the_sandbox_active_and_a_retry_succeeds`
+  (T15), `supervisor_records_killed_after_an_unconfirmed_destroy` +
+  `supervisor_records_graceful_when_no_destroy_signalled` (T16, both orderings),
+  `destroy_keeps_the_uvm_active_when_shutdown_fails_and_a_retry_succeeds` (T17,
+  Windows), the two new `classify_exit_matrix` rows (Firecracker), and the three
+  live round-trips asserting `Killed { 9 }`. The oom counter is sampled BEFORE the
   `ExitGate` mutex is awaited (`future/0085`): a `destroy()` holding the gate
   parks the supervisor for as long as its teardown takes, and the emptied cgroup
   does not wait. The sample is typed (`OomEvidence`: no cgroup / unavailable /
@@ -887,15 +918,18 @@ See also `docs/architecture/sandboxing.md`,
   `exit_evidence_table`).
 - **Supervisor/destroy cleanup ownership is claimed under one per-sandbox
   `ExitGate` mutex.** The active-map entry remains present until either path
-  holds `cleanup_in_progress`; only then does `destroy()` set
-  `destroy_owns_cleanup`, recheck that the entry still names the same gate, and
-  remove it. Every supervisor outcome takes the same mutex before testing the
-  flag, removing the active entry, or writing the terminal row/audit event. No
-  pre-lock "kill started" flag decides terminal ownership: removing the entry
-  or publishing a flag before taking the mutex opens a window where both paths
-  can write terminal state, or where `destroy()` returns while the supervisor
-  has not actually claimed it. The loser rechecks and becomes an idempotent
-  no-op. **What the winner owns is the ROW, not uniformly the stop or all
+  holds `cleanup_in_progress`; under it, `destroy()` rechecks the gate, stops and
+  OBSERVES the sandbox with the entry still present, and only on that observation
+  (init dead, or identity unprovable) sets `destroy_owns_cleanup` and removes the
+  entry. An unconfirmed stop sets nothing and removes nothing. Every supervisor
+  outcome takes the same mutex before testing the flag, removing the active
+  entry, or writing the terminal row/audit event. No pre-lock "kill started"
+  flag decides terminal ownership: removing the entry or publishing a flag before
+  taking the mutex opens a window where both paths can write terminal state, or
+  where `destroy()` returns while the supervisor has not actually claimed it.
+  `ExitGate.destroy_signalled` is not such a flag: stored under the mutex, read
+  under the mutex, and it changes only the REASON the supervisor records, never
+  who records it. The loser rechecks and becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
   host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
     runs neither `Container::delete(true)` nor `remove_dir_all(container_root)`
@@ -914,6 +948,14 @@ See also `docs/architecture/sandboxing.md`,
     VMM in uninterruptible sleep, most plausibly behind a hung in-daemon 9p
     backend, never returns) and the gate is what every concurrent `destroy()`
     blocks on. Cgroup removal is supervisor-owned and also outside the gate.
+    `destroy()` checks the handle's identity under the gate BEFORE claiming: a
+    mismatch means the VMM is already reaped and the supervisor is heading for
+    the gate with the real `ExitStatus`, so destroy returns `Ok` WITHOUT
+    claiming (the `future/0087` loser shape — the supervisor writes the row from
+    `classify_exit` and emits `sandbox.unexpected_termination`). Destroy may
+    then return while the supervisor is still in its ungated reap/cgroup
+    removal, so a `get_sandbox` can read an ACTIVE row for a sub-100 ms window;
+    the row converges without operator action.
   The `Arc::ptr_eq` "same gate" recheck under the mutex is belt-and-braces,
   not the guard against a replaced sandbox: a `SandboxId` is a fresh v4 UUID
   and every supervisor removes by id, so the entry cannot have been replaced
@@ -955,6 +997,13 @@ See also `docs/architecture/sandboxing.md`,
   in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
+- **`destroy()` and `reconcile_at_startup` share one kill-addressing rule
+  (`reconcile_kill_target`).** Both reach the identity-checked `cgroup.kill`
+  fallback only when `Container::load` fails and treat a refused target
+  identically: no kill, row `Orphaned`. They differ only in what they can
+  observe afterwards — reconcile orphans unconditionally; destroy, when the
+  target IS admitted, waits the 5 s bound on `pid_alive` and refuses to close
+  the row while the init is alive (`future/0088`).
 - **The Firecracker backend's reconcile is identity-checked scoped kill, then
   orphan (byzantion/8.1, ADR 0023).** A `firecracker` child SURVIVES a daemon
   crash (spike S5), unlike an in-process AVF VM whose reference dies with the

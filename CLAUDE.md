@@ -221,7 +221,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
   degraded-host warn/ack is a pre-release step.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
-  `SandboxControlHello.nonce` is never persisted.
+  `destroy()` closes a row only on an observation — an unconfirmed stop returns
+  Err and leaves the row ACTIVE; an unaddressable one is `Orphaned`, never
+  `Killed`. `SandboxControlHello.nonce` is never persisted.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
   ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
   `kill(pid)`, and never a path merely derived from a possibly-recycled PID.

@@ -1,8 +1,42 @@
 # future/0088 — `destroy()` records `Killed { signal: 9 }` whether or not either kill path worked
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** medium
+> **Resolved:** sandbox exit-path batch (2026-09-17), ruling D2 (operator-decided
+> 2026-09-16): a `destroy()` records a terminal row ONLY on an observation, on
+> all four backends, with no new `TerminationReason` variant. Native Linux
+> classifies its own stop (`classify_destroy`): Dead (kill issued AND
+> `wait_for_death(init_pid, 5 s)` observed the init dead or zombie) ⇒
+> `Killed { 9 }`; Unaddressable (libcontainer state absent AND
+> `reconcile_kill_target` refuses the pid's cgroup — nothing signalled) ⇒
+> `Orphaned`, one WARN; Unconfirmed (kill issued, init still alive at the bound)
+> ⇒ nothing recorded, `Err("destroy unconfirmed …")`, the active entry + cgroup +
+> state dir retained for the retry. Ownership (`destroy_owns_cleanup`) is claimed
+> AFTER the observation; the new `ExitGate.destroy_signalled` is a reason HINT
+> only, so a supervisor that observes the exit after an unconfirmed destroy
+> records `Killed { 9 }` (OOM still first). The `/proc/<pid>` existence poll
+> became the zombie-aware `wait_for_death` (a reparented zombie kept the entry, so
+> the old poll burned its 5 s on every successful kill). Windows and macOS
+> consult `shutdown_uvm` / `stop_vm_async` before claiming (Err ⇒ no claim, the
+> supervisor stays alive as the observer, row ACTIVE); Firecracker checks the
+> handle's identity before claiming (a reaped VMM ⇒ `Ok` without claiming — the
+> supervisor records the real exit) and otherwise `killpg` + `wait_for_death`.
+> Pinned (each proved to discriminate by splicing its defect back on odin /
+> mjolnir): T12 `classify_destroy_table`, T13 `wait_for_death_is_zombie_aware`,
+> T14 `destroy_completes_host_teardown_when_libcontainer_state_is_gone` (the
+> `Orphaned` row), T15 `destroy_unconfirmed_keeps_the_sandbox_active_and_a_retry_succeeds`,
+> T16 `supervisor_records_killed_after_an_unconfirmed_destroy` +
+> `supervisor_records_graceful_when_no_destroy_signalled` (both orderings), T17
+> `destroy_keeps_the_uvm_active_when_shutdown_fails_and_a_retry_succeeds`
+> (Windows), the two `destroy_signalled` rows of `classify_exit_matrix`
+> (Firecracker); `exit_gate_admits_exactly_one_terminal_writer` unchanged and
+> green. Platform proofs: the native-Linux and Firecracker (fake-VMM) round-trips
+> and the AVF live round-trip each assert `Killed { 9 }`. macOS: Ok-path
+> live-proven, Err-path shape-identical to the Windows arm (T17), not
+> hermetically pinned (no `ActiveVm` constructor, no hook into
+> `VZVirtualMachine.stop`). Q1 (a new variant) and Q3 (`Killed` = "executed")
+> rejected — `invariants.md` §Sandboxing. PR #331.
 > **Blocking:** A failed kill/delete can leave a confined payload running after
 > its active entry and persisted row have been retired. The daemon then has no
 > ordinary lifecycle handle for that process, in addition to recording a false

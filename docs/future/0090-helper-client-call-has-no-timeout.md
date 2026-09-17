@@ -39,7 +39,9 @@ Then decide per site what a timeout MEANS:
 - `destroy`: a timed-out shutdown has not confirmed the UVM is down. The row
   should probably not be marked terminated on an unconfirmed stop — the same
   question `future/0088` raises for the Linux `Killed { signal: 9 }` record,
-  and the same answer should apply to both.
+  and the same answer should apply to both. Ruled in `future/0088` (PR #331):
+  the destroy arm returns `Err` and leaves the row ACTIVE on any `shutdown_uvm`
+  failure, so a `HelperClient::call` timeout inherits that posture at `destroy`.
 - reconcile: already handled (degraded start, rows stay active).
 - create: a timed-out create must not leave an untracked UVM; this needs the
   same insert-before-start treatment the AVF path wants.
