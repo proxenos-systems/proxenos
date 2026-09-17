@@ -15,7 +15,9 @@
 //!   (future/0085): a `destroy()` holding the gate parks this task for
 //!   as long as its teardown takes, and the emptied cgroup does not
 //!   wait. Evidence that is still unreadable is recorded legibly
-//!   ([`OomEvidence::Unavailable`] ⇒ one WARN, then `Graceful`).
+//!   (`OomEvidence::Unavailable` ⇒ one WARN, then `Graceful` — plain
+//!   text: the type is crate-private, so an intra-doc link would not
+//!   resolve in public docs).
 //! - **wall-clock sleep** — the sandbox lived past
 //!   `SandboxSpec.limits.wall_time`. The task sends `SIGTERM` to the
 //!   container, races a 5-second grace period against pidfd, sends
