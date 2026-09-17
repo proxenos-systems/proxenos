@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# commit-msg: the trailer-block shape this repo's history follows, enforced at
+# the point of action.  Activated per clone by the same line as pre-push:
+#   git config core.hooksPath .githooks
+# Bypass (WIP, or a message you know breaks the shape on purpose):
+#   git commit --no-verify
+#
+# THE RULE (first written statement; the example lives in
+# tools/offload/README.md "Commit-message provenance"):
+#   1. If any `Co-Authored-By:` trailer is present it is the FIRST trailer
+#      line of the trailer block (the final paragraph).  A second one -- a
+#      cross-model reviewer -- follows the first; both precede everything else.
+#   2. If a `Draft-Provenance:` trailer is present it is the LAST line of the
+#      whole message (folded continuation lines, indented, may follow it).
+#   3. No `Claude-Session:` line anywhere.
+#   4. Every `Co-Authored-By:` value is `Name <email>`.
+# Comment lines (`#` first column, git's default cleanup) are ignored, so the
+# commented-out `# Please enter the commit message` boilerplate never counts.
+# A message with no trailers at all -- a server-side merge, `git merge`'s
+# default text -- passes untouched.
+#
+# WHY.  The harness carries a generic "end the message with Co-Authored-By"
+# instruction, which pulls the block into the reverse order; git history is
+# the authority (every locally drafted commit since 2026-06 is Co-Authored-By
+# first, Draft-Provenance last), and the order was corrected by hand more than
+# once.  The Claude-Session ban is the operator's 2026-08-26 ruling: the
+# verbose bodies plus Draft-Provenance already carry the lineage, and a session
+# link is unreadable to any reviewer without the account.
+#
+# Self-test (fixtures below, run from the repo root; wired into CI's
+# agent-hooks job):   .githooks/commit-msg --test
+set -uo pipefail
+
+check_message() {
+  # $1 = path to the message file.  Prints the violation and returns 1.
+  local file="$1"
+  local -a lines=()
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      '#'*) continue ;;
+    esac
+    lines+=("$line")
+  done < "$file"
+
+  # Drop trailing blank lines.
+  while [ "${#lines[@]}" -gt 0 ] && [ -z "${lines[${#lines[@]}-1]// }" ]; do
+    unset 'lines[${#lines[@]}-1]'
+  done
+  [ "${#lines[@]}" -eq 0 ] && return 0
+
+  local i
+  for i in "${!lines[@]}"; do
+    case "${lines[$i]}" in
+      Claude-Session:*)
+        echo "commit-msg: no Claude-Session trailer in this repo (line $((i+1))):"
+        echo "  ${lines[$i]}"
+        return 1 ;;
+    esac
+  done
+
+  # The final paragraph: from the line after the last blank line.
+  local start=0
+  for i in "${!lines[@]}"; do
+    [ -z "${lines[$i]// }" ] && start=$((i+1))
+  done
+
+  local -a trailers=()
+  local -a trailer_idx=()
+  for ((i=start; i<${#lines[@]}; i++)); do
+    if [[ "${lines[$i]}" =~ ^[A-Z][A-Za-z-]*:\  ]]; then
+      trailers+=("${lines[$i]}")
+      trailer_idx+=("$i")
+    fi
+  done
+
+  local has_cab=0 has_dp=0 t
+  for t in "${trailers[@]+"${trailers[@]}"}"; do
+    case "$t" in
+      Co-Authored-By:*) has_cab=1 ;;
+      Draft-Provenance:*) has_dp=1 ;;
+    esac
+  done
+  # A Draft-Provenance anywhere outside the final paragraph is also wrong.
+  for i in "${!lines[@]}"; do
+    case "${lines[$i]}" in
+      Draft-Provenance:*) has_dp=1 ;;
+    esac
+  done
+
+  if [ "$has_cab" -eq 1 ]; then
+    case "${trailers[0]}" in
+      Co-Authored-By:*) ;;
+      *)
+        echo "commit-msg: Co-Authored-By must be the FIRST trailer line; found instead:"
+        echo "  ${trailers[0]}"
+        echo "  expected order: Co-Authored-By: ... (first) ... Draft-Provenance: ... (last)"
+        return 1 ;;
+    esac
+    for t in "${trailers[@]}"; do
+      case "$t" in
+        Co-Authored-By:*)
+          local v="${t#Co-Authored-By: }"
+          if ! [[ "$v" =~ ^[^\<]+\ \<[^\>]+\>$ ]]; then
+            echo "commit-msg: Co-Authored-By value must be 'Name <email>':"
+            echo "  $t"
+            return 1
+          fi ;;
+      esac
+    done
+  fi
+
+  if [ "$has_dp" -eq 1 ]; then
+    # Walk back over folded continuation lines; the line reached must be the
+    # Draft-Provenance trailer.
+    local last=$(( ${#lines[@]} - 1 ))
+    while [ "$last" -gt 0 ] && [[ "${lines[$last]}" =~ ^[[:space:]] ]]; do
+      last=$((last-1))
+    done
+    case "${lines[$last]}" in
+      Draft-Provenance:*) ;;
+      *)
+        echo "commit-msg: Draft-Provenance must be the LAST line of the message; the last line is:"
+        echo "  ${lines[$last]}"
+        echo "  expected order: Co-Authored-By: ... (first) ... Draft-Provenance: ... (last)"
+        return 1 ;;
+    esac
+  fi
+  return 0
+}
+
+run_tests() {
+  local tmp; tmp="$(mktemp -d)"
+  local failures=0 n=0
+  # name | expect (0 accept / 1 reject) | message
+  fixture() {
+    local name="$1" expect="$2" msg="$3"
+    n=$((n+1))
+    printf '%s' "$msg" > "$tmp/msg"
+    local out rc
+    out="$(check_message "$tmp/msg" 2>&1)"; rc=$?
+    if [ "$rc" -eq "$expect" ]; then
+      echo "PASS $name"
+    else
+      echo "FAIL $name (rc=$rc expected $expect)"
+      [ -n "$out" ] && echo "     $out"
+      failures=$((failures+1))
+    fi
+  }
+  local CAB='Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>'
+  local CAB2='Co-Authored-By: GPT-5.6 Sol <noreply@openai.com>'
+  local DP='Draft-Provenance: commit message by qwen3.8-27b-vllm (odin, via Proxenos) — kept: body; edited: subject'
+  fixture "right order: Co-Authored-By then Draft-Provenance last" 0 \
+    $'feat: x\n\nBody.\n\n'"$CAB"$'\n'"$DP"$'\n'
+  fixture "wrong order: Draft-Provenance above Co-Authored-By" 1 \
+    $'feat: x\n\nBody.\n\n'"$DP"$'\n'"$CAB"$'\n'
+  fixture "Claude-Session trailer" 1 \
+    $'feat: x\n\nBody.\n\n'"$CAB"$'\nClaude-Session: https://claude.ai/code/session_abc\n'
+  fixture "trailer-less message (merge default)" 0 \
+    $'Merge pull request #1 from x/y\n\nfeat: x\n'
+  fixture "Co-Authored-By only" 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'
+  fixture "two Co-Authored-By then Draft-Provenance" 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$CAB2"$'\n'"$DP"$'\n'
+  fixture "Signed-off-by before Co-Authored-By" 1 \
+    $'fix: y\n\nBody.\n\nSigned-off-by: A <a@x>\n'"$CAB"$'\n'
+  fixture "Signed-off-by after Draft-Provenance" 1 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$DP"$'\nSigned-off-by: A <a@x>\n'
+  fixture "bad Co-Authored-By value (no email)" 1 \
+    $'fix: y\n\nBody.\n\nCo-Authored-By: Claude Opus 5\n'
+  fixture "Draft-Provenance with folded continuation line" 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$DP"$'\n  and a folded line.\n'
+  fixture "commented-out Claude-Session (ignored)" 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n# Claude-Session: x\n'
+  fixture "trailing blank lines and git boilerplate comments" 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$DP"$'\n\n# Please enter the commit message\n# On branch main\n\n'
+  fixture "Draft-Provenance in the body, not last" 1 \
+    $'fix: y\n\n'"$DP"$'\n\nMore body.\n\n'"$CAB"$'\n'
+  fixture "empty message (git refuses anyway)" 0 ''
+  fixture "subject only" 0 $'fix: y\n'
+  rm -rf "$tmp"
+  echo "$((n-failures))/$n fixtures pass"
+  [ "$failures" -eq 0 ]
+}
+
+if [ "${1:-}" = "--test" ]; then
+  run_tests
+  exit $?
+fi
+[ -n "${1:-}" ] || exit 0
+check_message "$1" || {
+  echo "commit-msg: rejected (bypass with: git commit --no-verify)"
+  exit 1
+}

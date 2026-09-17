@@ -228,6 +228,11 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
 Draft-Provenance: commit message body by Qwen3.6-35B-A3B-OptiQ-4bit (local, via Proxenos), selected over the Opus reference — same-ballpark accuracy (stage critic 8.7 vs 9.5; Opus additionally cited the ADRs and dates this body omits). Edited: trimmed subject to <=72, straightened smart quotes.
 ```
 
+The block's shape is enforced by the committed `.githooks/commit-msg` hook (activated with
+the pre-push hook by `git config core.hooksPath .githooks`; `--no-verify` bypasses): a
+`Co-Authored-By:` trailer is the first trailer line, `Draft-Provenance:` is the last line
+of the message, and no `Claude-Session:` line appears anywhere.
+
 `Co-Authored-By:` still reflects who co-authored the *code*; absence of `Draft-Provenance`
 ⇒ the frontier model drafted the message. This makes "a local model sufficed here" a
 visible, auditable calibration signal. (Scope: message drafting only — revisited when
