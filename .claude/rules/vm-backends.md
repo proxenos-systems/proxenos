@@ -37,6 +37,13 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - The per-VM mux accept loops (control/egress/inference/drop/9p) share the
   IPC listener's fault classification (`proxenos_ipc::UnixAcceptSupport`);
   only a fatal `accept(2)` ends one, and never silently (WARN).
+- VM-OOM evidence is the per-VM SLICE's `memory.events`, never the scope's
+  (systemd GCs the scope ~10 ms after exit and the kernel's notify throttle
+  drops the `oom_kill` wake — no watcher works); the supervisor samples the
+  slice at exit, records unreadable evidence as the legible `BackendError`
+  suffix, stops the slice on every exit path; reconcile stops each surviving
+  row's slice and every EMPTY one (one uid's daemons share
+  `proxenos-vm.slice`; a non-empty slice may be another daemon's live VM).
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR

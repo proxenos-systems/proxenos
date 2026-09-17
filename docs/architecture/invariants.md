@@ -877,7 +877,14 @@ See also `docs/architecture/sandboxing.md`,
   {wall-clock-arm-fired, gate.destroy_owns_cleanup, cgroup oom_kill counter}; the
   `Killed { signal: <n> }` branch is unreachable for grandchild processes from the
   daemon's vantage. `SandboxUnexpectedTerminationPayload.exit_code` is the
-  documented sentinel value `-1` (4.4b).
+  documented sentinel value `-1` (4.4b). The oom counter is sampled BEFORE the
+  `ExitGate` mutex is awaited (`future/0085`): a `destroy()` holding the gate
+  parks the supervisor for as long as its teardown takes, and the emptied cgroup
+  does not wait. The sample is typed (`OomEvidence`: no cgroup / unavailable /
+  observed count) — an unreadable file is NOT a count of zero; on the container
+  tier unavailable evidence is one WARN then `Graceful` (pinned by
+  `supervisor_samples_oom_evidence_before_waiting_on_the_exit_gate`,
+  `exit_evidence_table`).
 - **Supervisor/destroy cleanup ownership is claimed under one per-sandbox
   `ExitGate` mutex.** The active-map entry remains present until either path
   holds `cleanup_in_progress`; only then does `destroy()` set
@@ -2666,11 +2673,43 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
 
 - **VM-OOM is classified; host kills are engineered away.** The VMM runs in
   a per-VM cgroup scope (rootless: the systemd user transient
-  `proxenos-vm-<id>.scope`; root: cgroupfs `/proxenos-vm/<id>`) whose ceiling
-  is `memory_bytes` + the fixed VMM overhead headroom — no in-guest workload
-  can trip the host kill by design; the supervisor classifies the guest
-  kernel's own ceiling kill as `memory_limit_exceeded` from `memory.events`;
-  cgroup placement failure DEGRADES (WARN), never blocks the launch.
+  `proxenos-vm-<hex>.scope` INSIDE its own per-VM slice
+  `proxenos-vm-<hex>.slice` — `<hex>` the UUID's 32-hex simple form, since
+  libcgroups nests slices on hyphens; root: cgroupfs `/proxenos-vm/<id>`)
+  whose ceiling is `memory_bytes` + the fixed VMM overhead headroom — no
+  in-guest workload can trip the host kill by design; the supervisor
+  classifies the guest kernel's own ceiling kill as `memory_limit_exceeded`
+  from `memory.events`; cgroup placement failure DEGRADES (WARN), never
+  blocks the launch. **The evidence is the SLICE, not the scope**
+  (`future/0085`): systemd garbage-collects the emptied scope ~10 ms after
+  the VMM exits and the kernel's per-file notify throttle
+  (`cgroup_file_notify`, one wake per 10 ms, the deferred one cancelled on
+  rmdir) drops the `oom_kill` wake behind the `max` event, so neither a
+  sample on the scope nor a poll/inotify watcher on it can see the kill —
+  measured on odin, kernel 7.1.12; do not re-walk the watcher. The slice's
+  hierarchical `memory.events` outlives the scope's GC; the supervisor samples
+  the SLICE at exit (`VmmCgroup::evidence_path`); evidence that is still
+  unreadable is recorded LEGIBLY as the `BackendError` suffix
+  `; oom evidence unavailable (cgroup scope already reaped)` — never as a bare
+  signal-9 exit (no suffix when no cgroup was placed: create already WARNed);
+  the daemon stops the slice on every exit path (the supervisor task, after
+  the sample, via a second libcgroups manager whose `remove()` is `StopUnit`
+  on the slice); at startup reconcile stops the slice of every surviving
+  row AND every EMPTY per-VM slice of the uid (no scope inside ⇒ no process
+  inside ⇒ nothing running is touched) — the slices whose supervisor never
+  reached its stop (a shutdown or crash between the VMM's exit and the stop;
+  a test runtime dropped under a live supervisor). Never a non-empty one:
+  every rootless daemon of one uid shares `proxenos-vm.slice`, and a
+  non-empty slice may be another daemon's live VM; the one cross-daemon
+  effect is a daemon whose VMM exited in the instant before the sweep
+  reading `Unavailable` (legible). Pinned by
+  `vmm_cgroup_spec_places_rootless_vmm_in_a_per_vm_slice`,
+  `rootless_slice_keeps_oom_evidence_after_scope_gc_and_stops_on_remove` and
+  `startup_sweep_stops_only_empty_per_vm_slices` (the real user manager, no
+  KVM; self-skip without a session bus; serialized with the live tier —
+  the slice tree is shared state), `classify_exit_matrix`,
+  `memory_events_parser_is_defensive`, and the live tier's
+  `live_vm_oom_classified_memory_limit_exceeded`.
 
 - **The merge-gate flagship is recorded (m85, Odin 2026-07-17).** Claude Code
   (2.1.214) in a Firecracker sandbox — the seeded VM-floor `claude-code`
