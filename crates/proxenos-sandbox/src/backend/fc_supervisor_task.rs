@@ -38,7 +38,10 @@
 //! cgroup whose evidence is still unreadable is recorded LEGIBLY — the
 //! `BackendError` reason carries
 //! `super::supervisor_task::OOM_EVIDENCE_UNAVAILABLE_SUFFIX`, never a
-//! bare signal-9 exit. The task stops the slice on every exit path
+//! bare signal-9 exit. A destroy hint retains `Killed` but WARNs with the
+//! sandbox identity when that sample is unavailable. A failed spontaneous
+//! child wait records `BackendError` and exit code -1; it supplies no exit
+//! status. The task stops the slice on every exit path
 //! (after the sample); reconcile stops the slice of every surviving
 //! row at startup.
 //!
@@ -135,6 +138,17 @@ enum Outcome {
     WallClock,
     /// The VMM exited on its own with this status.
     Exited(std::process::ExitStatus),
+    /// Waiting failed; there is no observed exit status to classify.
+    WaitFailed(String),
+}
+
+impl Outcome {
+    fn from_wait(result: std::io::Result<std::process::ExitStatus>) -> Self {
+        match result {
+            Ok(status) => Self::Exited(status),
+            Err(error) => Self::WaitFailed(error.to_string()),
+        }
+    }
 }
 
 /// Pure classification of a VMM exit (byzantion/8.4, ledger 14): OOM
@@ -183,6 +197,10 @@ fn classify_outcome(
     let result = match outcome {
         Outcome::WallClock => (TerminationReason::WallClockExceeded, -1),
         Outcome::Exited(status) => classify_exit(status, evidence, destroy_signalled),
+        Outcome::WaitFailed(error) => (
+            TerminationReason::BackendError(format!("firecracker wait failed: {error}")),
+            -1,
+        ),
     };
     if unavailable && matches!(result.0, TerminationReason::Killed { signal: 9 }) {
         tracing::warn!(
@@ -195,18 +213,15 @@ fn classify_outcome(
 
 async fn run(mut ctx: Context) {
     let outcome = tokio::select! {
-        status = ctx.child.wait() => match status {
-            Ok(s) => Outcome::Exited(s),
-            Err(e) => {
-                // wait() on our own child failing is a daemon-side
-                // defect, not a VM state; classify as backend error.
+        status = ctx.child.wait() => {
+            if let Err(error) = &status {
                 tracing::warn!(
                     sandbox_id = %ctx.sandbox_id,
-                    error = %e,
+                    %error,
                     "firecracker supervisor: child.wait() failed"
                 );
-                Outcome::Exited(std::process::ExitStatus::default())
             }
+            Outcome::from_wait(status)
         },
         _ = tokio::time::sleep(ctx.wall_time) => Outcome::WallClock,
     };
@@ -341,6 +356,36 @@ mod tests {
     use crate::backend::supervisor_task::parse_oom_kill;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
+
+    #[test]
+    fn failed_child_wait_is_backend_error() {
+        let id = SandboxId(uuid::Uuid::new_v4());
+        for evidence in [
+            OomEvidence::NoCgroup,
+            OomEvidence::Observed(0),
+            OomEvidence::Observed(1),
+            OomEvidence::Unavailable,
+        ] {
+            for hint in [false, true] {
+                let error =
+                    std::io::Error::from_raw_os_error(rustix::io::Errno::CHILD.raw_os_error());
+                let expected =
+                    TerminationReason::BackendError(format!("firecracker wait failed: {error}"));
+                // The actual wait-result conversion is part of this proof:
+                // manufacturing a success there must fail the classification.
+                let outcome = Outcome::from_wait(Err(error));
+                assert_eq!(
+                    classify_outcome(id, outcome, evidence.clone(), hint),
+                    (expected, -1)
+                );
+            }
+        }
+        let observed = Outcome::from_wait(Ok(std::process::ExitStatus::from_raw(0)));
+        assert_eq!(
+            classify_outcome(id, observed, OomEvidence::NoCgroup, false),
+            (TerminationReason::Graceful, 0)
+        );
+    }
 
     fn sigkill() -> ExitStatus {
         // Raw wait status: low byte = terminating signal.
