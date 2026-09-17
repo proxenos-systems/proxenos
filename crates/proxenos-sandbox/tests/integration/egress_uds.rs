@@ -914,3 +914,160 @@ async fn connection_past_the_inflight_cap_is_refused() {
         "the in-flight permit must be released when the connection ends"
     );
 }
+
+// =============================================================================
+// future/0089 — the shared accept loop's fault handling
+// =============================================================================
+
+/// Squeeze `RLIMIT_NOFILE` to zero free descriptors (nextest isolates each
+/// test in its own process; callers self-skip without it). The in-crate twin
+/// lives in `proxenos_sandbox::test_support`, which an integration test
+/// cannot see. Returns the hogs (drop one to free one descriptor) and the
+/// restore guard.
+fn exhaust_descriptors() -> (Vec<std::fs::File>, impl Drop) {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    use std::os::fd::AsRawFd as _;
+    struct RestoreLimit(Rlimit);
+    impl Drop for RestoreLimit {
+        fn drop(&mut self) {
+            setrlimit(Resource::Nofile, self.0).expect("restore descriptor limit");
+        }
+    }
+    let original = getrlimit(Resource::Nofile);
+    let restore = RestoreLimit(original);
+    let probe = std::fs::File::open("/dev/null").unwrap();
+    let ceiling = (probe.as_raw_fd() as u64 + 8).min(original.current.unwrap_or(u64::MAX));
+    drop(probe);
+    setrlimit(
+        Resource::Nofile,
+        Rlimit {
+            current: Some(ceiling),
+            maximum: original.maximum,
+        },
+    )
+    .unwrap();
+    let mut hogs = Vec::new();
+    loop {
+        assert!(
+            hogs.len() < 4096,
+            "lowered descriptor limit must be exhaustible"
+        );
+        match std::fs::File::open("/dev/null") {
+            Ok(file) => hogs.push(file),
+            Err(error) => {
+                assert_eq!(
+                    error.raw_os_error(),
+                    Some(rustix::io::Errno::MFILE.raw_os_error())
+                );
+                break;
+            }
+        }
+    }
+    (hogs, restore)
+}
+
+/// Wait for the proxy to ANSWER a peer that was connected synchronously
+/// (its CONNECT already written) and return the status line. Under
+/// descriptor exhaustion the answer is `502` — the peer was accepted (the
+/// spare descriptor) but the upstream dial has no descriptor of its own —
+/// and that answer is the signal: a peer the loop never accepted times out
+/// here (Linux: it stays queued behind the spinning pre-fix loop), and a
+/// peer the KERNEL closed on a failed accept reads EOF or a reset instead
+/// (macOS: XNU drops a queued connection when `accept(2)` fails with
+/// EMFILE). Reads through tokio so the current-thread runtime keeps
+/// driving the accept loop while we wait.
+async fn answered_by_proxy(stream: std::os::unix::net::UnixStream, what: &str) -> String {
+    stream.set_nonblocking(true).unwrap();
+    let mut client = UnixStream::from_std(stream).unwrap();
+    let status = tokio::time::timeout(Duration::from_secs(5), read_status_line(&mut client))
+        .await
+        .expect(what);
+    assert!(
+        status.starts_with("HTTP/1.1 "),
+        "{what}: expected a proxy answer, got {status:?}"
+    );
+    status
+}
+
+/// T5: the shared egress loop survives descriptor exhaustion the way the
+/// IPC listener does — the reserve admits the first queued peer, the second
+/// waits through the backoff, one freed descriptor recovers it, and a fresh
+/// peer is served after the limit is restored. Every admitted peer is
+/// ANSWERED by the proxy (see `answered_by_proxy`), which is what
+/// distinguishes the fix from the pre-0089 loop that re-polled EMFILE
+/// without a reserve or a pause and never accepted a queued peer.
+/// Current-thread runtime on purpose: synchronous connects queue before
+/// the loop runs.
+#[tokio::test]
+async fn egress_listener_recovers_descriptor_exhaustion_and_serves_the_queued_peer() {
+    use std::io::Write as _;
+    if std::env::var_os("NEXTEST").is_none() {
+        eprintln!("skipping egress descriptor exhaustion: needs nextest process isolation");
+        return;
+    }
+    let h = build_harness().await;
+    let echo_port = spawn_echo_server().await;
+    let (_sandbox, _user, accept) = arm_sandbox_with_policy(&h, one_dest_policy(echo_port)).await;
+    tokio::task::yield_now().await;
+
+    let req =
+        format!("CONNECT localhost:{echo_port} HTTP/1.1\r\nHost: localhost:{echo_port}\r\n\r\n");
+    let mut first_queued = std::os::unix::net::UnixStream::connect(&h.socket_path).unwrap();
+    first_queued.write_all(req.as_bytes()).unwrap();
+    let mut second_queued = std::os::unix::net::UnixStream::connect(&h.socket_path).unwrap();
+    second_queued.write_all(req.as_bytes()).unwrap();
+    let (mut hogs, restore) = exhaust_descriptors();
+
+    answered_by_proxy(
+        first_queued,
+        "the reserve admits the queued egress peer at exhaustion",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        !accept.is_finished(),
+        "exhaustion must not end the egress accept loop"
+    );
+    drop(hogs.pop().expect("at least one descriptor was consumed"));
+    answered_by_proxy(
+        second_queued,
+        "one free descriptor recovers the second queued peer",
+    )
+    .await;
+    drop(hogs);
+    drop(restore);
+    let (mut fresh, status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
+    assert!(
+        status.contains("200"),
+        "a fresh peer is served after recovery: {status:?}"
+    );
+    let payload = b"after recovery";
+    fresh.write_all(payload).await.unwrap();
+    fresh.shutdown().await.unwrap();
+    let mut echoed = Vec::new();
+    fresh.read_to_end(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, payload, "echo round-trip after recovery");
+    assert!(!accept.is_finished());
+    accept.abort();
+}
+
+/// T6: a FATAL accept fault ends the shared egress loop instead of spinning
+/// on it. The fault is injected with a connected socket pair posing as the
+/// listener (`accept(2)` ⇒ `EINVAL`, which `proxenos_ipc` classifies fatal).
+/// Pre-0089 the loop `continue`d on every error, so the join never
+/// completed. Two workers so a spinning pre-fix loop cannot starve the timer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn egress_accept_loop_ends_on_a_fatal_fault_instead_of_spinning() {
+    use std::io::Write as _;
+    let h = build_harness().await;
+    let (ours, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let bogus = std::os::unix::net::UnixListener::from(std::os::fd::OwnedFd::from(ours));
+    bogus.set_nonblocking(true).unwrap();
+    let bogus = tokio::net::UnixListener::from_std(bogus).unwrap();
+    let accept = h.proxy.spawn_accept_loop(bogus);
+    peer.write_all(b"x").unwrap();
+    tokio::time::timeout(Duration::from_secs(2), accept)
+        .await
+        .expect("a fatal accept fault must end the egress loop, not spin")
+        .unwrap();
+}
