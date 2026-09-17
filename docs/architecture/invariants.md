@@ -878,28 +878,34 @@ See also `docs/architecture/sandboxing.md`,
   oom_kill counter}; the `Killed { signal: <n> }` branch is reachable ONLY as an
   observation — the supervisor after a kill `destroy()` issued but could not
   confirm (the `destroy_signalled` hint, OOM still first), or `destroy()` itself
-  having watched the init die — never as an inference from an exit code.
+  having observed the init dead or zombie — never as an inference from an exit code.
   `SandboxUnexpectedTerminationPayload.exit_code` is the documented sentinel value
   `-1` (4.4b). **A `destroy()` records a terminal row only on an observation; an
   unconfirmed teardown never becomes a completed one** (`future/0088`, ruled
   2026-09-16). Native Linux classifies its own stop (`classify_destroy`):
-  **Dead** — a kill was issued (libcontainer `kill(SIGKILL, all)`, or the
+  **Dead** — a kill call was attempted (libcontainer `kill(SIGKILL, all)`, or the
   identity-checked `cgroup.kill`) AND `wait_for_death(init_pid, 5 s)` observed the
   init dead or zombie ⇒ `Killed { 9 }`, host teardown, `sandbox.destroyed`, `Ok`;
   **Unaddressable** — libcontainer state absent AND `reconcile_kill_target` refuses
   the pid's cgroup, so nothing was signalled ⇒ `Orphaned` (reconcile's
   `backend_unreachable` meaning), one WARN naming the id and "NO kill issued",
-  `Ok`; **Unconfirmed** — a kill was issued but the init is still alive at the
-  bound (the kill result only shapes the message; the observation dominates it, so
-  `kill: Err` + a dead init is Dead) ⇒ NOTHING recorded: no ownership stored, no
+  `Ok`; **Unconfirmed** — a kill call was attempted but the init is still alive at
+  the bound, or its death could not be observed because `/proc` was unreadable
+  or malformed (the kill result only shapes the message; the observation dominates
+  it, so `kill: Err` + a dead init is Dead) ⇒ NOTHING recorded: no ownership stored, no
   host teardown, no libcontainer delete; the row stays ACTIVE with its active
   entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
   `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). The
   other three backends consult their stop the same way (Windows `shutdown_uvm`,
-  macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an `Err` claims
-  nothing and leaves the entry, the supervisor and the row intact. The
-  `Killed`-means-executed reading (`future/0088` Q3) was rejected: an
-  unconditional record is precisely what let a failed kill leave a confined
+  macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an error from
+  the stop observation claims nothing and leaves the entry, the supervisor and
+  the row intact. For Firecracker, a failed signal still proceeds to the death
+  observation; only a successful signal sets the reason hint. Linux `/proc`
+  observations parse process names as bytes: non-UTF-8 `comm` is valid. Only
+  ENOENT establishes absence; other read or parse failures are unavailable
+  evidence, never death or a reaped VMM identity. The `Killed`-means-executed
+  reading (`future/0088` Q3) was rejected: an unconditional record is precisely
+  what let a failed kill leave a confined
   payload untracked. Pinned by `classify_destroy_table` (T12),
   `wait_for_death_is_zombie_aware` (T13),
   `destroy_completes_host_teardown_when_libcontainer_state_is_gone` (T14, the
@@ -908,12 +914,24 @@ See also `docs/architecture/sandboxing.md`,
   `supervisor_records_graceful_when_no_destroy_signalled` (T16, both orderings),
   `destroy_keeps_the_uvm_active_when_shutdown_fails_and_a_retry_succeeds` (T17,
   Windows), the two new `classify_exit_matrix` rows (Firecracker), and the three
-  live round-trips asserting `Killed { 9 }`. The oom counter is sampled BEFORE the
-  `ExitGate` mutex is awaited (`future/0085`): a `destroy()` holding the gate
-  parks the supervisor for as long as its teardown takes, and the emptied cgroup
+  live round-trips asserting `Killed { 9 }`. Independent review pins unavailable
+  evidence with `unavailable_proc_stat_is_not_death`,
+  `proc_stat_accepts_non_utf8_process_names_and_rejects_malformed_fields`,
+  `destroy_unreadable_proc_keeps_the_sandbox_active`,
+  `unavailable_vmm_identity_is_not_a_reaped_process`, and
+  `destroy_unavailable_vmm_identity_keeps_the_entry_and_observer`. Firecracker's
+  real-child tests `failed_group_kill_does_not_label_a_later_exit_as_destroyed`
+  and `successful_group_kill_sets_the_hint_and_records_one_destroy` distinguish
+  failed from successful signalling. T15 and both T16 orderings register a real
+  egress policy: an unconfirmed destroy retains it, while successful retry or
+  supervisor cleanup releases it before an idempotent destroy can mask a leak.
+  The oom counter is sampled BEFORE the `ExitGate` mutex is awaited
+  (`future/0085`): a `destroy()` holding the gate parks the supervisor for as long
+  as its teardown takes, and the emptied cgroup
   does not wait. The sample is typed (`OomEvidence`: no cgroup / unavailable /
   observed count) — an unreadable file is NOT a count of zero; on the container
-  tier unavailable evidence is one WARN then `Graceful` (pinned by
+  tier unavailable evidence emits one WARN, then records `Graceful` without a
+  destroy hint or `Killed` with one (pinned by
   `supervisor_samples_oom_evidence_before_waiting_on_the_exit_gate`,
   `exit_evidence_table`).
 - **Supervisor/destroy cleanup ownership is claimed under one per-sandbox
@@ -921,15 +939,17 @@ See also `docs/architecture/sandboxing.md`,
   holds `cleanup_in_progress`; under it, `destroy()` rechecks the gate, stops and
   OBSERVES the sandbox with the entry still present, and only on that observation
   (init dead, or identity unprovable) sets `destroy_owns_cleanup` and removes the
-  entry. An unconfirmed stop sets nothing and removes nothing. Every supervisor
+  entry. An unconfirmed stop claims no cleanup ownership and removes nothing;
+  it may set the reason hint after a successful signal. Every supervisor
   outcome takes the same mutex before testing the flag, removing the active
   entry, or writing the terminal row/audit event. No pre-lock "kill started"
   flag decides terminal ownership: removing the entry or publishing a flag before
   taking the mutex opens a window where both paths can write terminal state, or
   where `destroy()` returns while the supervisor has not actually claimed it.
-  `ExitGate.destroy_signalled` is not such a flag: stored under the mutex, read
-  under the mutex, and it changes only the REASON the supervisor records, never
-  who records it. The loser rechecks and becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
+  `ExitGate.destroy_signalled` is not such a flag: stored under the mutex only
+  after a kill call returned Ok, read under the mutex, and it changes only the
+  REASON the supervisor records, never who records it. The loser rechecks and
+  becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
   host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
     runs neither `Container::delete(true)` nor `remove_dir_all(container_root)`
@@ -942,9 +962,9 @@ See also `docs/architecture/sandboxing.md`,
     retains `Child` and therefore still performs `wait()`. If the wall-clock
     arm signals first, it releases the gate before that wait; a concurrent
     `destroy()` may conservatively signal the same still-identical group again
-    before reap. That is safe because destroy uses
-    `killpg_if_identity_matches`, but the gate does not promise exactly one
-    signal. The `wait()` is deliberately OUTSIDE the gate — it is unbounded (a
+    before reap. Destroy checks the handle starttime before signalling;
+    the gate does not promise exactly one signal. The `wait()` is deliberately
+    OUTSIDE the gate — it is unbounded (a
     VMM in uninterruptible sleep, most plausibly behind a hung in-daemon 9p
     backend, never returns) and the gate is what every concurrent `destroy()`
     blocks on. Cgroup removal is supervisor-owned and also outside the gate.

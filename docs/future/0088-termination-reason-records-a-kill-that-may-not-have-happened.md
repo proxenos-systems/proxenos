@@ -6,15 +6,16 @@
 > **Resolved:** sandbox exit-path batch (2026-09-17), ruling D2 (operator-decided
 > 2026-09-16): a `destroy()` records a terminal row ONLY on an observation, on
 > all four backends, with no new `TerminationReason` variant. Native Linux
-> classifies its own stop (`classify_destroy`): Dead (kill issued AND
+> classifies its own stop (`classify_destroy`): Dead (kill call attempted AND
 > `wait_for_death(init_pid, 5 s)` observed the init dead or zombie) ⇒
 > `Killed { 9 }`; Unaddressable (libcontainer state absent AND
 > `reconcile_kill_target` refuses the pid's cgroup — nothing signalled) ⇒
-> `Orphaned`, one WARN; Unconfirmed (kill issued, init still alive at the bound)
-> ⇒ nothing recorded, `Err("destroy unconfirmed …")`, the active entry + cgroup +
+> `Orphaned`, one WARN; Unconfirmed (kill attempted, init still alive at the
+> bound or death observation unavailable) ⇒ nothing recorded, `Err("destroy unconfirmed …")`, the active entry + cgroup +
 > state dir retained for the retry. Ownership (`destroy_owns_cleanup`) is claimed
 > AFTER the observation; the new `ExitGate.destroy_signalled` is a reason HINT
-> only, so a supervisor that observes the exit after an unconfirmed destroy
+> only, set under the gate only after a successful kill call, so a supervisor
+> that observes the exit after an unconfirmed destroy
 > records `Killed { 9 }` (OOM still first). The `/proc/<pid>` existence poll
 > became the zombie-aware `wait_for_death` (a reparented zombie kept the entry, so
 > the old poll burned its 5 s on every successful kill). Windows and macOS
@@ -37,6 +38,28 @@
 > hermetically pinned (no `ActiveVm` constructor, no hook into
 > `VZVirtualMachine.stop`). Q1 (a new variant) and Q3 (`Killed` = "executed")
 > rejected — `invariants.md` §Sandboxing. PR #331.
+> **Independent review (2026-09-17):** unreadable or malformed `/proc` is
+> unavailable evidence, not death or an already-reaped Firecracker identity.
+> `comm` is parsed as bytes, so a non-UTF-8 process name remains observable.
+> Native destroy retains tracking and libcontainer state on that error;
+> Firecracker returns an unconfirmed error before claiming. Its group-kill
+> primitive now returns the syscall result, and a failed signal sets no hint.
+> The accepted failed-kill + observed-corpse ruling is unchanged.
+> Pinning tests: `unavailable_proc_stat_is_not_death`,
+> `proc_stat_accepts_non_utf8_process_names_and_rejects_malformed_fields`,
+> `destroy_unreadable_proc_keeps_the_sandbox_active`,
+> `unavailable_vmm_identity_is_not_a_reaped_process`,
+> `destroy_unavailable_vmm_identity_keeps_the_entry_and_observer`,
+> `failed_group_kill_does_not_label_a_later_exit_as_destroyed`, and
+> `successful_group_kill_sets_the_hint_and_records_one_destroy`.
+> T15 and both T16 orderings now register an actual egress policy, pinning
+> retention on unconfirmed destroy and release on retry/supervisor cleanup.
+> Hand-spliced proofs on odin: read errors collapsed to absence; UTF-8 required
+> for `comm`; identity errors collapsed to mismatch (helper and destroy wiring);
+> hint set unconditionally or never set; policy unregistered before the active
+> lookup or not released by host teardown. Each corresponding test failed,
+> then passed after restoration. The signed commits name the exact tests and
+> gate runs; no dependency, reason variant, codec string or IPC code was added.
 > **Blocking:** A failed kill/delete can leave a confined payload running after
 > its active entry and persisted row have been retired. The daemon then has no
 > ordinary lifecycle handle for that process, in addition to recording a false
