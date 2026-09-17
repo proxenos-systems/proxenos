@@ -701,7 +701,7 @@ string forward_capability = 32;
 // open-time refusal, a request refused before forwarding. Zero is a real
 // index, so presence is explicit.
 optional uint64 request_index = 33;
-uint32 suppressed = 34;                         // refusal rows withheld since the last written one
+optional uint32 suppressed = 34;                // refusal rows withheld since the last written one
 
 // AgentConnectionClosedPayload — appends.
 string peer_device_uuid = 6;
@@ -709,8 +709,12 @@ string direction = 7;
 string correlation_id = 8;
 
 // GrantDeniedPayload — append (the `mesh.snapshot_rejected` mould).
-uint32 suppressed = 7;
+optional uint32 suppressed = 7;
 ```
+
+For both `suppressed` fields, present zero reports no withheld rows; absent
+means suppression accounting is not reported (including older/local producers).
+Zero and absence are distinct under the scalar-presence invariant.
 
 On the mesh path `GrantDeniedPayload.presenting_endpoint_id` is filled (the
 admission precedent). On `direction = dialed` rows `posture`,
@@ -877,10 +881,12 @@ per-item close-text line: what shipped, the deviation, the pinning test
   `sign_capacity` before upstream contact; at most ONE upstream sign is
   pending per requester seat at a time, later ones queue behind it within the
   caps.
-- **P4-27** The refusal-row budget: N distinct no-spend refusals from one
-  peer inside a tick write at most the budget in rows and the next written
-  row's `suppressed` carries the remainder; an ALLOW row and a row for a
-  request that spent a use are never suppressed; the WARN is unconditional.
+- **P4-27** The refusal-row budget: N no-spend refusals for the SAME
+  (peer or presenting endpoint, reason) inside a tick write at most that
+  bucket's budget in rows and the next written row's `suppressed` carries
+  the remainder; a different reason has its own bucket, not a share of a
+  peer-wide total. An ALLOW row and a row for a request that spent a use are
+  never suppressed; the WARN is unconditional.
 - **P4-28** `serve_agent`: absent is OFF; set with no resolvable upstream
   refuses startup naming both keys; set on Windows refuses startup; when set,
   startup WARNs each installed record naming a peer requester, WARNs again
@@ -1114,9 +1120,10 @@ accepted: push → every lane green → collect → commit the record → push.
 with the requester named by the connection — the `ForwardAgent yes` failure
 is structurally absent. *A compromised dialing seat* is bounded by the grants
 whose `requester_device_uuids` name it: it sends raw bytes and K alone parses
-them, so it cannot assert a destination, a user or a bind it cannot prove;
-it cannot reach the key; it can lie only about which of its principals asked
-(decision 9). It CAN exhaust a shared counted budget, hold streams to the
+them and proves any bound destination and session-bind. The `user` and
+`namespace` remain requester-chosen strings, checked against grant scope,
+not proved identities. It cannot reach the key; its principal attribution is
+an assertion (decision 9). It CAN exhaust a shared counted budget, hold streams to the
 per-peer bounds, and ask repeatedly for a covered key whose upstream prompts —
 bounded to one pending prompt at a time and, if counted, in total (decision
 12). *A hostile sandbox on an honest dialing seat* WITHOUT tag 29 reaches
@@ -1124,9 +1131,11 @@ nothing — tag 29 and the local protocol hygiene stop it before a byte
 reaches the mesh. One that legitimately HOLDS tag 29 has every power of a
 compromised dialing seat except lying about attribution: every key K covers
 for its seat, the seat-shared budget and stream allowance (bounded per door,
-P4-45), and a bounded covert WRITE channel — the `user` and SSHSIG
+P4-45), and a covert WRITE channel — the `user` and SSHSIG
 `namespace` it chooses (renderable scalars, ≤ 128 bytes each) land in K's
-fleet-readable rows, refusals included, at the refusal-row budget's rate.
+fleet-readable rows, refusals included. The budget limits no-spend refusal
+rows per (peer, reason); ALLOW rows and rows for requests that spent a use
+are exempt. It does not impose an overall write-rate bound on this channel.
 The agent-forward door is therefore a second OFF-BOX path beside egress:
 message-typed, recipe-declared, tag-29-gated. *A fleet member that is not a
 named requester* reaches one small open frame and a refusal, and its refusal
