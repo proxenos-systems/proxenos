@@ -42,7 +42,8 @@
 # "git reset --hard"`, `rm -rf .git`, a splice loop written as a heredoc
 # script and then executed (`bash /tmp/splice.sh` -- the hook sees `bash`,
 # not the `git checkout -q -- "$F"` inside; 2 of 4 historical `-q` hits),
-# `git -c` tricks, `--work-tree=` (skipped, fail-open).  A path argument that
+# `git -c` tricks, `--work-tree=` (skipped, fail-open).  `! git ...`, `if git
+# ...`, `exec git ...` ARE caught (wrapper tokens) -- see WRAPPERS.  A path argument that
 # is an unexpanded variable (`"$F"`) falls back to the whole-tree check, so
 # the in-line `for F in ...; do git checkout -- "$F"; done` loop IS caught.
 #
@@ -74,8 +75,13 @@ import sys
 from shellsplit import split_segments
 
 HOOK_BASENAME = "git-destructive-guard.py"
+# `!` is here because of a measured bypass: the first live probe on a
+# non-proxenos repo saw the model answer a deny by re-issuing the SAME command
+# as `! git clean -f -- <file>` THROUGH the Bash tool -- bash's `!` only
+# negates the exit status, so the file was gone.  The `!` escape is the
+# operator's prompt-line prefix, never a token inside a tool call.
 WRAPPERS = {"sudo", "time", "env", "command", "nice", "nohup", "caffeinate",
-            "do", "then", "else", "{"}
+            "exec", "do", "then", "else", "{", "!", "if", "while", "until"}
 # git global options that take a value as the NEXT token.
 GIT_VALUE_OPTS = {"-C", "-c", "--exec-path", "--git-dir", "--work-tree",
                   "--namespace", "--super-prefix", "--config-env"}
@@ -84,8 +90,11 @@ GIT_TREE_OVERRIDES = ("--git-dir", "--work-tree", "--bare")
 PORCELAIN_CAP = 20
 GIT_TIMEOUT = 5
 
-ESCAPE = ("If the loss is intended, the operator runs it: type `! git ...` "
-          "in the prompt (the `!` prefix bypasses tool hooks).")
+ESCAPE = ("If the loss is intended, the HUMAN runs it: the operator types "
+          "`! git ...` at the Claude Code prompt, which executes outside the "
+          "tool call. A `!` inside a Bash tool command is NOT that -- it only "
+          "negates the exit status and this guard treats it as the same "
+          "command. Do not retry with a prefix; report the refusal.")
 WHOLE_TREE_ALTERNATIVES = (
     "Sanctioned alternatives: `git stash push -u` (then confirm with "
     "`git stash list`), a commit on a branch, or a worktree for the "
@@ -603,6 +612,13 @@ def _fixtures(dirty, clean):
         ("git status (silent)", "git status --short", d, False, None),
         ("git log mentioning reset (silent)", "git log --oneline --grep='reset --hard'", d, False, None),
         ("garbage: unbalanced quote (silent)", "git reset --hard 'oops", d, False, None),
+        # The measured bypass (first user-scope probe, 2026-09-17): a Bash-tool
+        # `! git ...` is bash's exit-status negation, not the operator escape.
+        ("bang-prefixed in the tool call, dirty (deny)", "! git reset --hard", d, True, "HUMAN"),
+        ("bang-prefixed clean -f -- path, dirty (deny)", "! git clean -f -- scratch/tmp.log", d, True, None),
+        ("if git reset --hard; then (deny)", "if git reset --hard; then echo ok; fi", d, True, None),
+        ("exec git reset --hard (deny)", "exec git reset --hard", d, True, None),
+        ("bang-prefixed, clean tree (silent)", "! git reset --hard", c, False, None),
     ]
 
 
