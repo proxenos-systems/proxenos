@@ -2075,17 +2075,25 @@ mod tests {
             .await
             .unwrap();
 
+        let sandbox_store = Arc::new(SandboxStore::new(pool));
+        let attribution = Arc::new(Attribution::new());
+        let egress = Arc::new(EgressProxy::new(
+            capabilities,
+            audit.clone(),
+            attribution.clone(),
+            sandbox_store.clone(),
+        ));
         let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
             state_dir: tmp.path().to_path_buf(),
             rootfs_path: tmp.path().join("base-image"),
             host_uid: 1000,
             host_gid: 1000,
             sandbox_socket_dir: tmp.path().join("sandbox-sockets"),
-            store: Arc::new(SandboxStore::new(pool)),
+            store: sandbox_store,
             audit,
-            attribution: Arc::new(Attribution::new()),
+            attribution,
             broker,
-            egress: None,
+            egress: Some(egress),
             egress_socket_path: None,
             inference: None,
             agent: None,
@@ -2115,6 +2123,7 @@ mod tests {
         PathBuf,
     ) {
         use crate::spec::ResourceLimits;
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
 
         backend
             .store
@@ -2151,6 +2160,32 @@ mod tests {
             })
             .await
             .unwrap();
+
+        let policy = NetworkPolicy::new(
+            vec![
+                AllowedDestination::new(
+                    DnsHostPattern::parse("example.test").unwrap(),
+                    vec![443],
+                    vec![Protocol::Https],
+                )
+                .unwrap(),
+            ],
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+        let egress = backend
+            .egress
+            .as_ref()
+            .expect("fixture wires an egress proxy");
+        egress
+            .register_sandbox_policy(sandbox_id, policy, cap, session, None)
+            .await;
+        assert!(
+            egress.is_registered(sandbox_id).await,
+            "positive control: policy registered"
+        );
 
         let control_dir = backend.sandbox_socket_dir.join(sandbox_id.to_string());
         std::fs::create_dir_all(&control_dir).unwrap();
@@ -2228,6 +2263,15 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
 
+        assert!(
+            !backend
+                .egress
+                .as_ref()
+                .unwrap()
+                .is_registered(sandbox_id)
+                .await,
+            "{who}: the egress policy must be released by the terminal owner"
+        );
         assert!(
             !backend.active.read().await.contains_key(&sandbox_id),
             "{who}: the ActiveSandbox entry must be gone"
@@ -2739,6 +2783,15 @@ mod tests {
             "the error names the ambiguity: {err}"
         );
 
+        assert!(
+            backend
+                .egress
+                .as_ref()
+                .unwrap()
+                .is_registered(sandbox_id)
+                .await,
+            "an unconfirmed destroy must retain the live sandbox's egress policy"
+        );
         // Nothing recorded, nothing released.
         assert_eq!(row_reason(&backend, sandbox_id).await, None);
         assert!(
@@ -2838,6 +2891,15 @@ mod tests {
             .await
             .expect_err("unconfirmed");
 
+        assert!(
+            backend
+                .egress
+                .as_ref()
+                .unwrap()
+                .is_registered(sandbox_id)
+                .await,
+            "policy stays until the supervisor observes the exit"
+        );
         supervisor_task::handle_exited_for_test(
             sandbox_id,
             backend.bundle_path(sandbox_id),
@@ -2905,6 +2967,15 @@ mod tests {
         assert_eq!(
             row_reason(&backend, sandbox_id).await,
             Some(TerminationReason::Graceful)
+        );
+        assert!(
+            !backend
+                .egress
+                .as_ref()
+                .unwrap()
+                .is_registered(sandbox_id)
+                .await,
+            "supervisor releases policy before the later no-entry destroy can mask a leak"
         );
         backend
             .destroy(pass, sandbox_id, "test".into())
