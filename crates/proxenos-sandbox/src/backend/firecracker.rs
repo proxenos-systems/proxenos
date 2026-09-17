@@ -58,6 +58,8 @@ use crate::backend::control_host::{
 use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
 use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
+use crate::backend::native_linux::DESTROY_KILL_BOUND;
+use crate::backend::supervisor_task::wait_for_death;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
@@ -1416,16 +1418,31 @@ impl FirecrackerBackend {
     /// external process group, not an in-process VM handle), and the
     /// supervisor task is NOT aborted (it must survive to `wait()`
     /// the corpse so no zombie outlives the sequence).
+    ///
+    /// The row is closed only on an observation (future/0088), under
+    /// the gate with the entry still present:
+    ///
+    /// - the handle no longer identifies its process ⇒ the VMM is
+    ///   already reaped and the supervisor is heading for this gate
+    ///   with the real `ExitStatus` ⇒ `Ok` WITHOUT claiming (the
+    ///   future/0087 loser shape: the supervisor writes the row from
+    ///   `classify_exit` and emits `sandbox.unexpected_termination`).
+    ///   Destroy returns while the supervisor may still be in its
+    ///   ungated reap/cgroup removal, so a `get_sandbox` can read an
+    ///   ACTIVE row for a sub-100 ms window; it converges without
+    ///   operator action.
+    /// - a match ⇒ `killpg(SIGKILL)`, `destroy_signalled`, then
+    ///   `wait_for_death` (a zombie counts: the supervisor reaps):
+    ///   dead ⇒ claim + `Killed { 9 }`; alive at the bound ⇒ `Err`, no
+    ///   claim, entry intact — the retry is the ordinary call, and if
+    ///   the VMM dies later the supervisor records `Killed { 9 }` from
+    ///   the hint.
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        if let Some(egress) = &self.egress {
-            egress.unregister_sandbox_policy(sandbox_id).await;
-        }
-
         let gate = match self
             .active_vms
             .read()
@@ -1434,25 +1451,68 @@ impl FirecrackerBackend {
             .map(|active| Arc::clone(&active.gate))
         {
             Some(gate) => gate,
-            None => return Ok(()),
+            None => {
+                // Already gone: the supervisor's walk-back unregisters
+                // the policy too, so this is the idempotent belt. It
+                // lives here, not ahead of the lookup — an unconfirmed
+                // destroy must not strip a live sandbox's policy.
+                if let Some(egress) = &self.egress {
+                    egress.unregister_sandbox_policy(sandbox_id).await;
+                }
+                return Ok(());
+            }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
-        let active = {
-            let mut active_vms = self.active_vms.write().await;
+        let handle = {
+            let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
                 return Ok(());
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
                 return Ok(());
             }
+            if !current.handle.identity_matches() {
+                tracing::info!(
+                    sandbox_id = %sandbox_id,
+                    pid = current.handle.pid,
+                    "destroy: VMM already reaped (handle no longer identifies its process); \
+                     the supervisor records the exit"
+                );
+                return Ok(());
+            }
+            current.handle
+        };
+
+        // Identity held under the gate: signal the group (never the bare
+        // pid — R16), then OBSERVE before claiming anything.
+        killpg_sigkill(handle.pid);
+        gate.destroy_signalled.store(true, Ordering::Release);
+        if !wait_for_death(handle.pid, DESTROY_KILL_BOUND).await {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                pid = handle.pid,
+                "destroy: unconfirmed; SIGKILL issued but the VMM is still alive at the bound — \
+                 the sandbox stays ACTIVE with its entry intact; retry destroy"
+            );
+            return Err(SandboxError::Backend(format!(
+                "destroy unconfirmed for sandbox {sandbox_id}: SIGKILL issued; VMM {} still \
+                 alive after {}s",
+                handle.pid,
+                DESTROY_KILL_BOUND.as_secs()
+            )));
+        }
+
+        let active = {
+            let mut active_vms = self.active_vms.write().await;
             gate.destroy_owns_cleanup.store(true, Ordering::Release);
             active_vms
                 .remove(&sandbox_id)
-                .expect("active entry was just rechecked")
+                .expect("active entry was rechecked while holding its cleanup gate")
         };
-
         active.abort_accept_tasks();
-        killpg_if_identity_matches(active.handle, "destroy");
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
 
         self.attribution.unregister_vsock(active.cid).await;
         self.control

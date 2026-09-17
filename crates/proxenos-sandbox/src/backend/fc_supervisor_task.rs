@@ -41,6 +41,12 @@
 //! bare signal-9 exit. The task stops the slice on every exit path
 //! (after the sample); reconcile stops the slice of every surviving
 //! row at startup.
+//!
+//! future/0088: a `destroy()` that signalled the group but could not
+//! observe the VMM dead within its bound returns `Err` without claiming;
+//! this task is then the observer, and `gate.destroy_signalled` makes a
+//! SIGKILL exit classify `Killed { signal: 9 }` rather than a
+//! `BackendError`. OOM evidence still wins.
 
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
@@ -138,17 +144,25 @@ enum Outcome {
 /// spontaneous exit without OOM evidence stays `Graceful` /
 /// `BackendError`. Evidence that was placed but could not be read
 /// (future/0085) makes the `BackendError` reason say so; no cgroup at
-/// all gets no suffix (create already WARNed the degrade).
+/// all gets no suffix (create already WARNed the degrade). A SIGKILL
+/// exit after an unconfirmed `destroy()` (`destroy_signalled`) is the
+/// kill destroy issued: `Killed { signal: 9 }` (future/0088).
 pub(super) fn classify_exit(
     status: std::process::ExitStatus,
     evidence: OomEvidence,
+    destroy_signalled: bool,
 ) -> (TerminationReason, i32) {
+    use std::os::unix::process::ExitStatusExt;
+
     let code = status.code().unwrap_or(-1);
     if matches!(evidence, OomEvidence::Observed(n) if n > 0) {
         return (TerminationReason::MemoryLimitExceeded, code);
     }
     if status.success() {
         return (TerminationReason::Graceful, 0);
+    }
+    if destroy_signalled && status.signal() == Some(9) {
+        return (TerminationReason::Killed { signal: 9 }, code);
     }
     let mut reason = format!("firecracker exited: {status}");
     if evidence == OomEvidence::Unavailable {
@@ -234,6 +248,7 @@ async fn run(mut ctx: Context) {
     // unbounded child reap and cgroup removal deliberately happened outside.
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     let destroy_owns_cleanup = ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire);
+    let destroy_signalled = ctx.gate.destroy_signalled.load(Ordering::Acquire);
 
     // If destroy() already claimed cleanup, exit silently — the child
     // is reaped (wait() above returned), which was this task's last
@@ -248,7 +263,7 @@ async fn run(mut ctx: Context) {
 
     let (reason, exit_code) = match outcome {
         Outcome::WallClock => (TerminationReason::WallClockExceeded, -1),
-        Outcome::Exited(status) => classify_exit(status, evidence),
+        Outcome::Exited(status) => classify_exit(status, evidence, destroy_signalled),
     };
 
     // Walk-back of all per-sandbox state, matching destroy()'s order.
@@ -321,31 +336,31 @@ mod tests {
     fn classify_exit_matrix() {
         // A SIGKILLed VMM with OOM evidence is the ceiling kill.
         assert_eq!(
-            classify_exit(sigkill(), OomEvidence::Observed(1)),
+            classify_exit(sigkill(), OomEvidence::Observed(1), false),
             (TerminationReason::MemoryLimitExceeded, -1)
         );
         // OOM evidence wins even over a clean exit (the youki posture).
         assert!(matches!(
-            classify_exit(exit_code(0), OomEvidence::Observed(2)),
+            classify_exit(exit_code(0), OomEvidence::Observed(2), false),
             (TerminationReason::MemoryLimitExceeded, _)
         ));
         // No evidence: the 8.1 arms stand.
         assert_eq!(
-            classify_exit(exit_code(0), OomEvidence::Observed(0)),
+            classify_exit(exit_code(0), OomEvidence::Observed(0), false),
             (TerminationReason::Graceful, 0)
         );
         assert_eq!(
-            classify_exit(exit_code(0), OomEvidence::NoCgroup),
+            classify_exit(exit_code(0), OomEvidence::NoCgroup, false),
             (TerminationReason::Graceful, 0)
         );
         assert!(matches!(
-            classify_exit(exit_code(1), OomEvidence::Observed(0)),
+            classify_exit(exit_code(1), OomEvidence::Observed(0), false),
             (TerminationReason::BackendError(_), 1)
         ));
         // The bare signal-9 reason: a placed cgroup that said 0, or no
         // cgroup at all — neither carries the suffix.
         for evidence in [OomEvidence::Observed(0), OomEvidence::NoCgroup] {
-            let (reason, code) = classify_exit(sigkill(), evidence);
+            let (reason, code) = classify_exit(sigkill(), evidence, false);
             assert_eq!(code, -1);
             let TerminationReason::BackendError(msg) = reason else {
                 panic!("expected BackendError, got {reason:?}");
@@ -356,7 +371,7 @@ mod tests {
             );
         }
         // Unavailable evidence must be legible in the recorded reason.
-        let (reason, code) = classify_exit(sigkill(), OomEvidence::Unavailable);
+        let (reason, code) = classify_exit(sigkill(), OomEvidence::Unavailable, false);
         assert_eq!(code, -1);
         let TerminationReason::BackendError(msg) = reason else {
             panic!("expected BackendError, got {reason:?}");
@@ -376,8 +391,25 @@ mod tests {
         // A clean exit with unavailable evidence is still graceful: the
         // suffix is for the arm whose reason could be wrong.
         assert_eq!(
-            classify_exit(exit_code(0), OomEvidence::Unavailable),
+            classify_exit(exit_code(0), OomEvidence::Unavailable, false),
             (TerminationReason::Graceful, 0)
+        );
+        // future/0088: a SIGKILL exit after an unconfirmed destroy is the
+        // kill destroy issued — `Killed { 9 }`, not a backend error
+        // (splice: drop the arm ⇒ `BackendError`)...
+        assert_eq!(
+            classify_exit(sigkill(), OomEvidence::Observed(0), true),
+            (TerminationReason::Killed { signal: 9 }, -1)
+        );
+        // ...but the hint names SIGKILL only: any other exit after an
+        // unconfirmed destroy is still whatever it was, and OOM wins.
+        assert!(matches!(
+            classify_exit(exit_code(1), OomEvidence::Observed(0), true),
+            (TerminationReason::BackendError(_), 1)
+        ));
+        assert_eq!(
+            classify_exit(sigkill(), OomEvidence::Observed(1), true),
+            (TerminationReason::MemoryLimitExceeded, -1)
         );
     }
 
@@ -395,7 +427,7 @@ mod tests {
         let evidence = exit_evidence(Some(read_oom_kill_count(tmp.path())));
         assert_eq!(evidence, OomEvidence::Observed(2));
         assert_eq!(
-            classify_exit(sigkill(), evidence),
+            classify_exit(sigkill(), evidence, false),
             (TerminationReason::MemoryLimitExceeded, -1)
         );
     }
@@ -419,7 +451,8 @@ mod tests {
         assert_eq!(
             classify_exit(
                 exit_code(0),
-                exit_evidence(Some(read_oom_kill_count(tmp.path())))
+                exit_evidence(Some(read_oom_kill_count(tmp.path()))),
+                false
             ),
             (TerminationReason::Graceful, 0)
         );

@@ -21,10 +21,11 @@ use std::sync::atomic::AtomicBool;
 /// Shared state between a sandbox's supervisor task and the
 /// backend's `destroy()` path. Either arm can drive cleanup:
 ///
-/// - **`destroy()`** sets [`ExitGate::destroy_owns_cleanup`]
-///   before stopping the sandbox. The supervisor reads the flag
-///   on terminal-state observation and exits silently (no audit,
-///   no termination-reason update — `destroy()` owns the row).
+/// - **`destroy()`** sets [`ExitGate::destroy_owns_cleanup`] only
+///   after it has observed the sandbox stopped, or proved it cannot
+///   address it (future/0088). The supervisor reads the flag on
+///   terminal-state observation and exits silently (no audit, no
+///   termination-reason update — `destroy()` owns the row).
 /// - **Both paths** acquire [`ExitGate::cleanup_in_progress`] before claiming
 ///   terminal row/audit ownership or removing the active-map entry. The loser
 ///   rechecks state under the same mutex and becomes a no-op. Backend lifecycle
@@ -37,6 +38,15 @@ pub struct ExitGate {
     /// down. The supervisor reads the flag on terminal-state
     /// observation and returns silently.
     pub destroy_owns_cleanup: AtomicBool,
+    /// `true` once `destroy()` has ISSUED a kill (set under
+    /// `cleanup_in_progress` after the kill call returned Ok). A reason
+    /// hint only: a supervisor that later observes the exit records
+    /// `Killed { signal: 9 }` instead of `Graceful`. It decides NOTHING
+    /// about ownership — that is `destroy_owns_cleanup`, stored only
+    /// after destroy has observed the init dead (or proved it
+    /// unaddressable). An unconfirmed destroy leaves this true and
+    /// `destroy_owns_cleanup` false (future/0088).
+    pub destroy_signalled: AtomicBool,
     /// Mutual exclusion for terminal row/audit ownership. Both `destroy()` and
     /// every supervisor outcome acquire it before claiming that ownership;
     /// backend-specific stop/reap/host-state work may be split around it.

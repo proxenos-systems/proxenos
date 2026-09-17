@@ -26,7 +26,12 @@
 //!
 //! In all paths, if `gate.destroy_owns_cleanup` is true the task
 //! exits silently — `destroy()` owns the row and audit emission.
-//! Otherwise the task runs the SAME host-side teardown `destroy()`
+//! `gate.destroy_signalled` is a different thing (future/0088): a
+//! `destroy()` that issued a kill but could not observe the init dead
+//! within its bound returns `Err`, claims nothing, and leaves the
+//! entry intact; this task is then the observer, and the flag makes it
+//! record `Killed { signal: 9 }` rather than `Graceful`. OOM evidence
+//! still wins. Otherwise the task runs the SAME host-side teardown `destroy()`
 //! runs, via `native_linux::HostState::teardown` (plain text — that
 //! item is crate-internal, so an intra-doc link would not resolve in
 //! public docs) (R20): the two exit paths leave identical
@@ -250,26 +255,31 @@ async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence) {
         return;
     }
 
-    let reason = match evidence {
-        OomEvidence::Observed(n) if n > 0 => TerminationReason::MemoryLimitExceeded,
-        OomEvidence::Unavailable => {
-            // The cgroup was gone (or unreadable) at the sample: the
-            // reason below may be wrong, and the record must say so
-            // somewhere — this WARN is that somewhere on the container
-            // tier (the VM tier carries it in the reason string).
-            tracing::warn!(
-                sandbox_id = %ctx.sandbox_id,
-                cgroup = %ctx.cgroup_path.display(),
-                "supervisor: oom evidence unavailable (cgroup already reaped); recording graceful"
-            );
-            TerminationReason::Graceful
-        }
-        // We cannot distinguish "exit 0" from "killed by signal"
-        // without reaping the grandchild; record `Graceful` (4.4b
-        // Decision 3, Decision 4). 4.4c may recover real exit
-        // codes via the entrypoint's control channel.
-        OomEvidence::NoCgroup | OomEvidence::Observed(_) => TerminationReason::Graceful,
+    // OOM first; then the reason hint from an unconfirmed `destroy()`
+    // (future/0088 — a kill was issued and this exit is what it did);
+    // else `Graceful`: we cannot distinguish "exit 0" from "killed by
+    // signal" without reaping the grandchild (4.4b Decision 3,
+    // Decision 4). 4.4c may recover real exit codes via the
+    // entrypoint's control channel.
+    let reason = if matches!(evidence, OomEvidence::Observed(n) if n > 0) {
+        TerminationReason::MemoryLimitExceeded
+    } else if ctx.gate.destroy_signalled.load(Ordering::Acquire) {
+        TerminationReason::Killed { signal: 9 }
+    } else {
+        TerminationReason::Graceful
     };
+    if evidence == OomEvidence::Unavailable {
+        // The cgroup was gone (or unreadable) at the sample: the reason
+        // may be wrong, and the record must say so somewhere — this
+        // WARN is that somewhere on the container tier (the VM tier
+        // carries it in the reason string).
+        tracing::warn!(
+            sandbox_id = %ctx.sandbox_id,
+            cgroup = %ctx.cgroup_path.display(),
+            reason = %crate::codec::termination_reason_str(&reason),
+            "supervisor: oom evidence unavailable (cgroup already reaped); recording without it"
+        );
+    }
 
     finalize_termination(ctx, reason).await;
 }
@@ -295,19 +305,10 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
         );
     }
 
-    // Grace race: 5s for the process to exit cleanly. Uses a
-    // zombie-aware liveness check rather than `/proc/<pid>` existence:
-    // with `with_detach(true)` the init is reparented and lingers as a
-    // zombie after it exits, so the `/proc` entry persists and a bare
-    // existence check would never observe the exit. (We can't re-use the
-    // pidfd — it was moved into the AsyncFd select! above.)
-    let grace_deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while pid_alive(ctx.init_pid) && std::time::Instant::now() < grace_deadline {
-        sleep(Duration::from_millis(50)).await;
-    }
-
+    // Grace race: 5s for the process to exit cleanly. (We can't re-use
+    // the pidfd — it was moved into the AsyncFd select! above.)
     // Escalate to SIGKILL if init is still alive (not merely zombied).
-    if pid_alive(ctx.init_pid) {
+    if !wait_for_death(ctx.init_pid, Duration::from_secs(5)).await {
         if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
             let _ = container.kill(
                 libcontainer::signal::Signal::try_from("SIGKILL")
@@ -316,10 +317,7 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
             );
         }
         // Second wait, equally bounded.
-        let kill_deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while pid_alive(ctx.init_pid) && std::time::Instant::now() < kill_deadline {
-            sleep(Duration::from_millis(50)).await;
-        }
+        let _ = wait_for_death(ctx.init_pid, Duration::from_secs(5)).await;
     }
 
     // Tear down cgroups + libcontainer state.
@@ -469,7 +467,7 @@ pub(super) async fn finalize_termination_for_test(
 /// The `stat` layout is `pid (comm) STATE ...`; `comm` may itself contain
 /// spaces or `)`, so we split on the LAST `)` and take the next token.
 /// A missing/unreadable file means the pid is gone → not alive.
-fn pid_alive(pid: i32) -> bool {
+pub(super) fn pid_alive(pid: i32) -> bool {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         Ok(stat) => stat
             .rsplit_once(')')
@@ -478,6 +476,21 @@ fn pid_alive(pid: i32) -> bool {
             .unwrap_or(false),
         Err(_) => false,
     }
+}
+
+/// Poll [`pid_alive`] every 50 ms until it reads false or `bound`
+/// elapses; returns whether the pid is dead (or a zombie) at the end.
+/// The ONE liveness wait for every kill this backend issues — the
+/// wall-clock arm's two grace waits and `destroy()`'s observation
+/// (future/0088). A bare `/proc/<pid>` existence poll is NOT this: a
+/// reparented zombie keeps its `/proc` entry, so such a poll burns the
+/// whole bound on every SUCCESSFUL kill and still reports "alive".
+pub(super) async fn wait_for_death(pid: i32, bound: Duration) -> bool {
+    let deadline = std::time::Instant::now() + bound;
+    while pid_alive(pid) && std::time::Instant::now() < deadline {
+        sleep(Duration::from_millis(50)).await;
+    }
+    !pid_alive(pid)
 }
 
 /// What the supervisor knows about OOM at exit (future/0085). The
@@ -555,5 +568,46 @@ mod tests {
         );
         assert_eq!(exit_evidence(Some(Ok(0))), OomEvidence::Observed(0));
         assert_eq!(exit_evidence(Some(Ok(3))), OomEvidence::Observed(3));
+    }
+
+    /// T13 (future/0088): the liveness wait is zombie-aware and bounded.
+    ///
+    /// A killed-but-unreaped child is exactly what `destroy()` observes
+    /// on the container tier (the init is reparented; nobody in this
+    /// process reaps it promptly). Its `/proc/<pid>` entry persists, so
+    /// the pre-fix `/proc/<pid>` existence poll never saw the death and
+    /// burned its full bound on every successful kill.
+    ///
+    /// Discrimination: with `wait_for_death` swapped back to the
+    /// existence poll, the second assertion is red (a zombie keeps its
+    /// `/proc` entry) — the burn-the-bound sub-defect.
+    #[tokio::test]
+    async fn wait_for_death_is_zombie_aware() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = i32::try_from(child.id()).unwrap();
+
+        // Alive: the wait runs its bound out and says so.
+        let started = std::time::Instant::now();
+        assert!(
+            !wait_for_death(pid, Duration::from_millis(200)).await,
+            "a running process must read alive"
+        );
+        assert!(started.elapsed() >= Duration::from_millis(200));
+
+        // Kill WITHOUT waiting: the child is now a zombie — `/proc/<pid>`
+        // still exists (state `Z`).
+        child.kill().expect("kill");
+        assert!(
+            wait_for_death(pid, Duration::from_secs(2)).await,
+            "a zombie must read dead — its /proc entry is still there"
+        );
+        assert!(
+            std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "positive control: the zombie's /proc entry persists until reaped"
+        );
+        let _ = child.wait();
     }
 }

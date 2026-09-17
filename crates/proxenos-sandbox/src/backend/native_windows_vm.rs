@@ -887,29 +887,24 @@ impl NativeWindowsVmBackend {
         self.control.signal(pass, sandbox_id, signal).await
     }
 
-    /// Destroy a Windows-UVM sandbox. Mirrors the AVF twin's gate -> abort -> stop
-    /// -> clear -> mark -> audit sequence; M12.5b delegates the poweroff to the
-    /// privileged helper (`HelperClient::shutdown_uvm`), which shuts the compute
-    /// system down and drops its handle (terminating the UVM) — the daemon holds no
-    /// HCS handle of its own.
+    /// Destroy a Windows-UVM sandbox. Mirrors the AVF twin's gate -> stop ->
+    /// claim -> abort -> clear -> mark -> audit sequence; M12.5b delegates the
+    /// poweroff to the privileged helper (`HelperClient::shutdown_uvm`), which
+    /// shuts the compute system down and drops its handle (terminating the UVM)
+    /// — the daemon holds no HCS handle of its own.
+    ///
+    /// The row is closed only on the helper's confirmation (future/0088):
+    /// `shutdown_uvm` is awaited under the gate with the entry intact and the
+    /// supervisor + accept tasks alive; an `Err` claims nothing, aborts nothing
+    /// and returns it — the row stays ACTIVE and the retry is the ordinary
+    /// call. Both Windows arms now share the degraded arm's posture
+    /// (`destroy_degraded_survivor`), which future/0090 asked for.
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        // R19: unregister the egress policy up front (idempotent) so it
-        // happens even when the supervisor already reaped the `active`
-        // entry and we early-return below — the same placement, for the
-        // same reason, as the three sibling backends. `create` registers
-        // the policy for a `DnsAllowList` sandbox; this backend was the
-        // one twin that never unregistered it, so `PolicyRegistry`'s map
-        // grew for the daemon's lifetime and `is_registered(dead_id)`
-        // stayed true.
-        if let Some(egress) = &self.egress {
-            egress.unregister_sandbox_policy(sandbox_id).await;
-        }
-
         let gate = match self
             .active_vms
             .read()
@@ -919,24 +914,54 @@ impl NativeWindowsVmBackend {
         {
             Some(gate) => gate,
             None => {
+                // R19: unregister the egress policy (idempotent) even when
+                // the supervisor already reaped the `active` entry — this
+                // backend was the one twin that never unregistered it, so
+                // `PolicyRegistry`'s map grew for the daemon's lifetime.
+                // It lives here, not ahead of the lookup: an unconfirmed
+                // destroy must not strip a live sandbox's policy.
+                if let Some(egress) = &self.egress {
+                    egress.unregister_sandbox_policy(sandbox_id).await;
+                }
                 return self
                     .destroy_degraded_survivor(pass, sandbox_id, reason)
                     .await;
             }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
-        let active = {
-            let mut active_vms = self.active_vms.write().await;
+        let vm_id = {
+            let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
                 return Ok(());
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
                 return Ok(());
             }
+            current.vm_id
+        };
+
+        // Graceful poweroff — ask the helper to shut down + drop its handle
+        // (which terminates the UVM), with the entry intact: the reply IS the
+        // observation. An error leaves everything for the retry.
+        self.helper.shutdown_uvm(vm_id).await.map_err(|e| {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                %vm_id,
+                error = %format!("{e:#}"),
+                "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
+                 retry destroy"
+            );
+            SandboxError::Backend(format!(
+                "shutdown Windows UVM {vm_id} for sandbox {sandbox_id}: {e:#}"
+            ))
+        })?;
+
+        let active = {
+            let mut active_vms = self.active_vms.write().await;
             gate.destroy_owns_cleanup.store(true, Ordering::Release);
             active_vms
                 .remove(&sandbox_id)
-                .expect("active entry was just rechecked")
+                .expect("active entry was rechecked while holding its cleanup gate")
         };
 
         // Cancel the supervisor + accept loop. Aborting the accept loop drops the
@@ -950,10 +975,9 @@ impl NativeWindowsVmBackend {
         if let Some(inference_task) = &active.inference_task {
             inference_task.abort();
         }
-
-        // Graceful poweroff — ask the helper to shut down + drop its handle (which
-        // terminates the UVM). The daemon holds no HCS handle of its own.
-        let _ = self.helper.shutdown_uvm(active.vm_id).await;
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
 
         self.vm_attribution.write().await.remove(&active.vm_id);
         self.control
@@ -2626,6 +2650,276 @@ mod tests {
 
     /// users + auth_methods + sessions fixture rows (the attach_channel seeding,
     /// verbatim in shape).
+    /// A never-completing task standing in for a supervisor or accept
+    /// loop, plus a flag set when its future is dropped (an abort is
+    /// observed as the drop, not the `abort()` call — the Linux twin's
+    /// `pending_task_with_flags`).
+    fn pending_task() -> (
+        tokio::task::JoinHandle<()>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        struct DropFlag(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let inner = Arc::clone(&dropped);
+        let task = tokio::spawn(async move {
+            let _guard = DropFlag(inner);
+            std::future::pending::<()>().await
+        });
+        (task, dropped)
+    }
+
+    /// Register the host-side footprint of a LIVE UVM: an `ActiveUvm`
+    /// entry with pending supervisor + accept tasks, its `vm_attribution`
+    /// row, and the persisted `sandboxes` row with the `uvm_<guid>` handle.
+    /// Returns the entry's gate and the two tasks' dropped flags.
+    async fn register_live_uvm(
+        env: &TestEnv,
+        sandbox_id: SandboxId,
+        vm_id: Guid,
+        user: UserId,
+        session: SessionId,
+        cap: &str,
+    ) -> (
+        Arc<ExitGate>,
+        Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        seed_windows_sandbox_row_with_handle(
+            &env.pool,
+            sandbox_id,
+            user,
+            session,
+            cap,
+            Some(format!("uvm_{vm_id}")),
+        )
+        .await;
+        let (supervisor, supervisor_dropped) = pending_task();
+        let (control_accept_task, accept_dropped) = pending_task();
+        let gate = Arc::new(ExitGate::default());
+        env.backend.active_vms.write().await.insert(
+            sandbox_id,
+            ActiveUvm {
+                vm_id,
+                gate: Arc::clone(&gate),
+                supervisor,
+                control_accept_task,
+                egress_task: None,
+                inference_task: None,
+            },
+        );
+        env.backend
+            .vm_attribution
+            .write()
+            .await
+            .insert(vm_id, sandbox_id);
+        (gate, supervisor_dropped, accept_dropped)
+    }
+
+    /// T17 (future/0088): the normal destroy arm consults the helper's
+    /// reply exactly like the degraded arm — a failed `shutdown_uvm`
+    /// claims nothing, aborts nothing, and returns `Err`; the row stays
+    /// ACTIVE, the entry and its supervisor stay, and the retry is the
+    /// ordinary call, closing the row exactly once.
+    ///
+    /// Pre-fix the first call returned `Ok` with the row terminated:
+    /// destroy claimed ownership, aborted the supervisor and removed the
+    /// entry BEFORE asking the helper, then ignored the reply (`let _ =`).
+    #[tokio::test]
+    async fn destroy_keeps_the_uvm_active_when_shutdown_fails_and_a_retry_succeeds() {
+        use proxenos_ipc::Listener;
+        use proxenos_proto::hcs_helper::{HelperRequest, HelperResponse, helper_request};
+
+        let pipe = format!(
+            r"\\.\pipe\proxenos-destroy-unconfirmed-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        );
+        let listener = Listener::bind_pipe(pipe.clone()).expect("bind recording helper pipe");
+        let fail = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let recorded: Arc<tokio::sync::Mutex<Vec<Guid>>> =
+            Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let server = {
+            let fail = Arc::clone(&fail);
+            let recorded = Arc::clone(&recorded);
+            tokio::spawn(async move {
+                while let Ok((_peer, mut conn)) = listener.accept().await {
+                    let Ok(Some(req)) = conn.recv::<HelperRequest>().await else {
+                        continue;
+                    };
+                    let request_id = req.request_id;
+                    if let Some(helper_request::Body::Shutdown(sd)) = req.body
+                        && let Ok(vm_id) = Guid::from_str(&sd.vm_id)
+                    {
+                        recorded.lock().await.push(vm_id);
+                    }
+                    let ok = !fail.load(Ordering::SeqCst);
+                    let _ = conn
+                        .send(&HelperResponse {
+                            request_id,
+                            ok,
+                            error: if ok { String::new() } else { "injected".into() },
+                        })
+                        .await;
+                }
+            })
+        };
+
+        let tmp = TempDir::new().unwrap();
+        let env = test_env_with_helper(&tmp, HelperClient::new(pipe)).await;
+        let (user, session) = seed_user_session(&env.pool).await;
+        let grant = CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec!["*".into()],
+        };
+        let cap = env
+            .capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                "destroy-unconfirmed-test".into(),
+            )
+            .await
+            .unwrap();
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        let (gate, supervisor_dropped, accept_dropped) = register_live_uvm(
+            &env,
+            sandbox_id,
+            vm_id,
+            user,
+            session,
+            &cap.id.0.to_string(),
+        )
+        .await;
+        let pass = env
+            .capabilities
+            .check(
+                cap.id,
+                &grant,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session,
+                    calling_sandbox: None,
+                    operation_summary: "test.destroy-unconfirmed".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let terminal_events = || async {
+            env.backend
+                .audit
+                .query(AuditQuery {
+                    since_sequence: None,
+                    limit: None,
+                    event_kind: Some("sandbox.destroyed".into()),
+                    actor_user: None,
+                    actor_session: None,
+                    actor_task: None,
+                    actor_sandbox: None,
+                })
+                .await
+                .unwrap()
+                .len()
+        };
+
+        // The helper refuses: nothing may be recorded or released.
+        let error = env
+            .backend
+            .destroy(pass.clone(), sandbox_id, "operator cleanup".into())
+            .await
+            .expect_err("destroy must not claim success while the UVM may still be live");
+        assert!(
+            error.to_string().contains("shutdown Windows UVM"),
+            "{error}"
+        );
+        assert_eq!(*recorded.lock().await, vec![vm_id]);
+        let row = env
+            .backend
+            .store
+            .get_sandbox(sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            row.sandbox.terminated_at.is_none(),
+            "the row must stay ACTIVE"
+        );
+        assert!(
+            env.backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the ActiveUvm entry is the retry's addressing"
+        );
+        assert!(
+            env.backend.vm_attribution.read().await.contains_key(&vm_id),
+            "attribution stays for a possibly-live UVM"
+        );
+        tokio::task::yield_now().await;
+        assert!(
+            !supervisor_dropped.load(Ordering::SeqCst),
+            "the supervisor is the only observer of a UVM that may still be live"
+        );
+        assert!(!accept_dropped.load(Ordering::SeqCst));
+        assert!(!gate.destroy_owns_cleanup.load(Ordering::Acquire));
+        assert_eq!(terminal_events().await, 0);
+
+        // The helper recovers: the retry is the ordinary call.
+        fail.store(false, Ordering::SeqCst);
+        env.backend
+            .destroy(pass, sandbox_id, "operator cleanup".into())
+            .await
+            .expect("the retry succeeds once the helper confirms the shutdown");
+        assert_eq!(
+            recorded.lock().await.len(),
+            2,
+            "one shutdown request per call"
+        );
+        let row = env
+            .backend
+            .store
+            .get_sandbox(sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.sandbox.termination_reason,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert!(
+            !env.backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&sandbox_id)
+        );
+        assert!(!env.backend.vm_attribution.read().await.contains_key(&vm_id));
+        assert!(gate.destroy_owns_cleanup.load(Ordering::Acquire));
+        for _ in 0..2000 {
+            if supervisor_dropped.load(Ordering::SeqCst) && accept_dropped.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(
+            supervisor_dropped.load(Ordering::SeqCst),
+            "supervisor aborted"
+        );
+        assert!(accept_dropped.load(Ordering::SeqCst), "accept loop aborted");
+        assert_eq!(terminal_events().await, 1, "exactly one sandbox.destroyed");
+
+        server.abort();
+    }
+
     async fn seed_user_session(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {
         let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
         let later = (OffsetDateTime::now_utc() + time::Duration::days(1))

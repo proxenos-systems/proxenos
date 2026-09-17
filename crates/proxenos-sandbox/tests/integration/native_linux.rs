@@ -498,9 +498,12 @@ async fn create_destroy_round_trip() {
         record.sandbox.terminated_at.is_some(),
         "expected terminated_at to be populated after destroy"
     );
-    assert!(
-        record.sandbox.termination_reason.is_some(),
-        "expected termination_reason to be populated"
+    // future/0088: destroy closes the row only on an observation — the
+    // init was seen dead within the bound, so the reason is the kill.
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(proxenos_sandbox::TerminationReason::Killed { signal: 9 }),
+        "a confirmed destroy records the observed kill"
     );
 
     // M6 acceptance (repo-correctness hardening): the cross-backend parity

@@ -636,6 +636,13 @@ async fn create_spawns_configures_and_destroy_reaps() {
     );
     let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
     assert!(record.sandbox.terminated_at.is_some());
+    // future/0088: the row closes on the observation — destroy waited for
+    // the VMM to die (a zombie counts; the supervisor reaps) — so the
+    // reason is the kill it issued, never a guess.
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(proxenos_sandbox::TerminationReason::Killed { signal: 9 })
+    );
     // The per-sandbox socket dir is cleaned up.
     assert!(!dir.exists(), "the sandbox dir must be removed on destroy");
 

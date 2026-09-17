@@ -27,7 +27,7 @@ use crate::backend::control_host::{
 };
 use crate::backend::gate::ExitGate;
 use crate::backend::oci_spec::{BuildContext, build_spec};
-use crate::backend::supervisor_task::{self, SupervisorContext};
+use crate::backend::supervisor_task::{self, SupervisorContext, wait_for_death};
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
@@ -53,6 +53,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::net::UnixListener;
 use tokio::sync::RwLock;
@@ -979,26 +980,53 @@ impl NativeLinuxBackend {
 
     /// Destroy a native-Linux sandbox.
     ///
-    /// Sends SIGKILL via libcontainer, waits briefly for the init
-    /// to exit, calls `Container::delete(force=true)` to clean
-    /// cgroups + libcontainer state, marks the row terminated,
-    /// unregisters PID, and emits `sandbox.destroyed`. Coordinates
-    /// with the wall-clock supervisor via `gate.cleanup_in_progress`
-    /// so the two paths can't race on `Container::delete`.
+    /// Records a terminal row ONLY on an observation (future/0088); the
+    /// three outcomes, classified by `classify_destroy`:
+    ///
+    /// - **Dead** — a kill was issued (libcontainer `kill(SIGKILL, all)`,
+    ///   or the identity-checked `cgroup.kill`) and `wait_for_death`
+    ///   observed the init dead or zombie within `DESTROY_KILL_BOUND` ⇒
+    ///   `Killed { signal: 9 }`, host teardown, `sandbox.destroyed`, `Ok`.
+    /// - **Unaddressable** — libcontainer state absent AND
+    ///   `reconcile_kill_target` refuses the pid's cgroup, so nothing was
+    ///   signalled ⇒ `Orphaned` (reconcile's `backend_unreachable`
+    ///   meaning, the same identity check), one WARN, `Ok`.
+    /// - **Unconfirmed** — a kill was issued but the init is still alive
+    ///   at the bound ⇒ NOTHING is recorded: no ownership stored, no host
+    ///   teardown, no libcontainer delete; the row stays ACTIVE and the
+    ///   active entry, cgroup and state dir are retained, so a retry is
+    ///   the ordinary call. Returns `Err(SandboxError::Backend)`.
+    ///
+    /// Coordinates with the supervisor via `gate.cleanup_in_progress`
+    /// (held throughout) and claims `destroy_owns_cleanup` AFTER the
+    /// observation, never before the kill.
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        // ONE shared teardown of the host-side state, run by this path
-        // and by the supervisor's unobserved-exit path alike (R17/R20).
-        // It unregisters the egress policy first and unconditionally,
-        // so that still happens when the supervisor already reaped the
-        // `active` entry and we early-return below.
-        if let Some(egress) = &self.egress {
-            egress.unregister_sandbox_policy(sandbox_id).await;
-        }
+        self.destroy_with_stop(pass, sandbox_id, reason, Self::stop_container)
+            .await
+    }
+
+    /// [`Self::destroy`] over an injectable stop: `stop` receives the
+    /// entry's `(init_pid, container_root, sandbox_id)` and returns the
+    /// [`StopEvidence`] the classifier reads. Production passes
+    /// [`Self::stop_container`]; the hermetic tests pass a closure
+    /// returning injected EVIDENCE (not a verdict), so `classify_destroy`
+    /// and the flag-setting stay inside the tested wiring.
+    async fn destroy_with_stop<F, Fut>(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        reason: String,
+        stop: F,
+    ) -> Result<(), SandboxError>
+    where
+        F: FnOnce(i32, PathBuf, SandboxId) -> Fut,
+        Fut: std::future::Future<Output = StopEvidence>,
+    {
         let gate = match self
             .active
             .read()
@@ -1008,14 +1036,23 @@ impl NativeLinuxBackend {
         {
             Some(gate) => gate,
             None => {
-                // Already gone — supervisor task or a prior
-                // destroy() call cleaned up. Idempotent per
-                // `SandboxRegistry::destroy`'s contract.
+                // Already gone — supervisor task or a prior destroy()
+                // call cleaned up. Idempotent per
+                // `SandboxRegistry::destroy`'s contract. The egress
+                // unregister lives HERE, not ahead of the entry lookup:
+                // an Unconfirmed destroy must not strip a live sandbox's
+                // policy, and `HostState::teardown` unregisters on the
+                // Ok path (R17/R20).
+                if let Some(egress) = &self.egress {
+                    egress.unregister_sandbox_policy(sandbox_id).await;
+                }
                 return Ok(());
             }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
-        {
+        // Read what the stop needs WITHOUT claiming: the entry stays in
+        // the map until there is something to record.
+        let (init_pid, container_root) = {
             let active = self.active.read().await;
             let Some(current) = active.get(&sandbox_id) else {
                 return Ok(());
@@ -1023,75 +1060,46 @@ impl NativeLinuxBackend {
             if !Arc::ptr_eq(&current.gate, &gate) {
                 return Ok(());
             }
-            gate.destroy_owns_cleanup.store(true, Ordering::Release);
+            (current.init_pid, current.container_root.clone())
+        };
+
+        let evidence = stop(init_pid, container_root, sandbox_id).await;
+        if matches!(evidence.kill, Some(Ok(()))) {
+            // A reason hint for the supervisor if it turns out to be
+            // the observer (gate.rs); ownership is decided below.
+            gate.destroy_signalled.store(true, Ordering::Release);
         }
+        let terminal = match classify_destroy(init_pid, &evidence) {
+            DestroyOutcome::Dead => TerminationReason::Killed { signal: 9 },
+            DestroyOutcome::Unaddressable => TerminationReason::Orphaned,
+            DestroyOutcome::Unconfirmed { detail } => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    init_pid,
+                    detail = %detail,
+                    "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
+                     retry destroy"
+                );
+                return Err(SandboxError::Backend(format!(
+                    "destroy unconfirmed for sandbox {sandbox_id}: {detail}"
+                )));
+            }
+        };
+
+        // The observation is in hand: claim the row, then release the
+        // host-side state. ONE shared teardown, run by this path and by
+        // the supervisor's unobserved-exit path alike (R17/R20).
+        gate.destroy_owns_cleanup.store(true, Ordering::Release);
         let active = self
             .host_state()
             .teardown(sandbox_id)
             .await
             .expect("active entry was rechecked while holding its cleanup gate");
 
-        // Best-effort SIGKILL + wait. `Container::load` FAILING IS NOT
-        // FATAL (R17): the wall-clock supervisor arm removes the
-        // libcontainer state dir before this path can run, and a crash
-        // mid-create leaves the same hole — a `?` here returned Err
-        // with the `active` entry already taken, so the listener and
-        // inference tasks, the control sockets, the three control-host
-        // maps and the egress registration leaked PERMANENTLY (a retry
-        // hit the `None` early-return above). The state was already
-        // released by `teardown` before this point. Missing state therefore
-        // changes only how the kill is addressed: fall back to the same
-        // identity-checked cgroup target used by startup reconcile.
-        match Container::load(active.container_root.clone()) {
-            Ok(mut container) => {
-                let _ = container.kill(
-                    libcontainer::signal::Signal::try_from("SIGKILL")
-                        .expect("SIGKILL is a valid signal name"),
-                    true,
-                );
-
-                // Wait for /proc/<pid> to disappear so
-                // libcontainer.delete sees Stopped status. Cap the wait
-                // at 5 seconds — if the init isn't dead by then,
-                // force-delete and accept the leak.
-                let proc_path = PathBuf::from(format!("/proc/{}", active.init_pid));
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                while proc_path.exists() && std::time::Instant::now() < deadline {
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                }
-
-                // delete(force=true) tears down cgroups + state
-                // regardless of container status — libcontainer's
-                // `force` arm.
-                let _ = container.delete(true);
-            }
-            Err(e) => {
-                // Missing libcontainer state does not prove the init is dead.
-                // Use the same identity-checked, cgroup-scoped fallback as
-                // startup reconcile; never signal the raw PID.
-                if let Some(cgroup_kill) = reconcile_kill_target(active.init_pid, sandbox_id)
-                    && let Err(kill_err) = std::fs::write(&cgroup_kill, "1")
-                {
-                    tracing::warn!(
-                        sandbox_id = %sandbox_id,
-                        path = %cgroup_kill.display(),
-                        error = %kill_err,
-                        "destroy: identity-checked cgroup.kill write failed"
-                    );
-                }
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "destroy: libcontainer state absent; attempted identity-checked \
-                     cgroup cleanup and completed host-side teardown"
-                );
-            }
-        }
-
         // Persist termination + cleanup.
         let when = OffsetDateTime::now_utc();
         self.store
-            .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
+            .mark_sandbox_terminated(sandbox_id, when, terminal)
             .await?;
         self.attribution.unregister_pid(active.init_pid).await;
         // The accept tasks, control-socket dir, three control-host maps
@@ -1116,6 +1124,84 @@ impl NativeLinuxBackend {
             .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
 
         Ok(())
+    }
+
+    /// The production stop for [`Self::destroy_with_stop`]: SIGKILL the
+    /// container and OBSERVE the init, returning the evidence rather
+    /// than a verdict.
+    ///
+    /// `Container::load` FAILING IS NOT FATAL (R17): the wall-clock
+    /// supervisor arm removes the libcontainer state dir before this
+    /// path can run, and a crash mid-create leaves the same hole.
+    /// Missing state changes only how the kill is addressed: the same
+    /// identity-checked cgroup target startup reconcile uses, or — when
+    /// that refuses — no kill at all (`KillTarget::Unprovable`).
+    ///
+    /// `Container::delete(true)` runs ONLY once the init is observed
+    /// dead: on an Unconfirmed stop the state dir and the cgroup are
+    /// precisely what the retry addresses.
+    async fn stop_container(
+        init_pid: i32,
+        container_root: PathBuf,
+        sandbox_id: SandboxId,
+    ) -> StopEvidence {
+        match Container::load(container_root) {
+            Ok(mut container) => {
+                let kill = container
+                    .kill(
+                        libcontainer::signal::Signal::try_from("SIGKILL")
+                            .expect("SIGKILL is a valid signal name"),
+                        true,
+                    )
+                    .map_err(|e| e.to_string());
+                let init_dead = wait_for_death(init_pid, DESTROY_KILL_BOUND).await;
+                if init_dead {
+                    // delete(force=true) tears down cgroups + state
+                    // regardless of container status — libcontainer's
+                    // `force` arm. The init is dead, so a failure here
+                    // is a leak of state, never of a process.
+                    if let Err(e) = container.delete(true) {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            error = %e,
+                            "destroy: libcontainer delete failed after the init died; \
+                             state dir may leak (future/0086 shape)"
+                        );
+                    }
+                }
+                StopEvidence {
+                    target: KillTarget::Container,
+                    kill: Some(kill),
+                    init_dead,
+                }
+            }
+            Err(e) => match reconcile_kill_target(init_pid, sandbox_id) {
+                None => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        init_pid,
+                        error = %e,
+                        "destroy: libcontainer state absent and the pid's cgroup is not this \
+                         sandbox's; NO kill issued (identity unprovable, PID may be recycled); \
+                         orphaning the row"
+                    );
+                    StopEvidence {
+                        target: KillTarget::Unprovable,
+                        kill: None,
+                        init_dead: false,
+                    }
+                }
+                Some(cgroup_kill) => {
+                    let kill = std::fs::write(&cgroup_kill, "1").map_err(|e| e.to_string());
+                    let init_dead = wait_for_death(init_pid, DESTROY_KILL_BOUND).await;
+                    StopEvidence {
+                        target: KillTarget::CgroupKill,
+                        kill: Some(kill),
+                        init_dead,
+                    }
+                }
+            },
+        }
     }
 
     /// Walk the `sandboxes` table for native-Linux rows where
@@ -1517,6 +1603,73 @@ fn reconcile_kill_target(pid: i32, sandbox_id: SandboxId) -> Option<PathBuf> {
     cgroup_belongs_to_sandbox(&cgroup, sandbox_id).then(|| cgroup.join("cgroup.kill"))
 }
 
+/// How long `destroy()` waits, after issuing a kill, for the init to be
+/// observed dead before it refuses to close the row (future/0088).
+pub(super) const DESTROY_KILL_BOUND: Duration = Duration::from_secs(5);
+
+/// Which kill `destroy()` could address (future/0088). `destroy()` and
+/// `reconcile_at_startup` share ONE addressing rule
+/// (`reconcile_kill_target`): the identity-checked `cgroup.kill` is
+/// reached only when `Container::load` fails, and a refused target means
+/// no kill at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KillTarget {
+    /// libcontainer state loaded: `Container::kill(SIGKILL, all)`.
+    Container,
+    /// State absent, but the pid's cgroup is provably this sandbox's:
+    /// its `cgroup.kill`.
+    CgroupKill,
+    /// State absent and the cgroup is not ours (or absent): nothing was
+    /// signalled — the PID may be recycled.
+    Unprovable,
+}
+
+/// What a stop OBSERVED — the classifier's only input besides the pid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StopEvidence {
+    target: KillTarget,
+    /// The kill call's result, `None` when no kill was issued. Shapes the
+    /// Unconfirmed message only: the observation dominates it.
+    kill: Option<Result<(), String>>,
+    /// `wait_for_death(init_pid, DESTROY_KILL_BOUND)` — the init was
+    /// dead (or a zombie) within the bound.
+    init_dead: bool,
+}
+
+/// The lifecycle ruling (future/0088, D2): what `destroy()` may record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DestroyOutcome {
+    /// The init was observed dead ⇒ `Killed { signal: 9 }`.
+    Dead,
+    /// Nothing could be signalled ⇒ `Orphaned` (reconcile's meaning).
+    Unaddressable,
+    /// A kill was issued and the init is still alive ⇒ record nothing,
+    /// return `Err`, keep the entry for the retry.
+    Unconfirmed { detail: String },
+}
+
+/// Pure classification of a stop (future/0088). The observation
+/// dominates the kill result: a `kill: Err` with a dead init is Dead
+/// (the realistic `Err` is libcontainer's ENOENT on an already-gone
+/// cgroup, and returning `Err` for a corpse makes the operator retry a
+/// dead sandbox), and a `kill: Ok` with a live init is Unconfirmed.
+fn classify_destroy(init_pid: i32, evidence: &StopEvidence) -> DestroyOutcome {
+    if evidence.target == KillTarget::Unprovable {
+        return DestroyOutcome::Unaddressable;
+    }
+    if evidence.init_dead {
+        return DestroyOutcome::Dead;
+    }
+    let bound = DESTROY_KILL_BOUND.as_secs();
+    let detail = match &evidence.kill {
+        Some(Err(e)) => {
+            format!("kill failed ({e}); init {init_pid} still alive after {bound}s")
+        }
+        _ => format!("SIGKILL issued; init {init_pid} still alive after {bound}s"),
+    };
+    DestroyOutcome::Unconfirmed { detail }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1601,6 +1754,66 @@ mod tests {
     ///
     /// This runs against the TEST RUNNER'S OWN live pid and its real
     /// cgroup — the very shape that made
+    /// T12 (future/0088): the destroy classifier over every evidence
+    /// shape. Discrimination: with the classifier returning `Dead`
+    /// unconditionally, every `Unprovable` row and every `init_dead:
+    /// false` row is red.
+    #[test]
+    fn classify_destroy_table() {
+        let unconfirmed = |outcome: DestroyOutcome| match outcome {
+            DestroyOutcome::Unconfirmed { detail } => detail,
+            other => panic!("expected Unconfirmed, got {other:?}"),
+        };
+        // Unprovable: nothing was signalled, whatever the pid is doing.
+        for init_dead in [false, true] {
+            let evidence = StopEvidence {
+                target: KillTarget::Unprovable,
+                kill: None,
+                init_dead,
+            };
+            assert_eq!(
+                classify_destroy(1, &evidence),
+                DestroyOutcome::Unaddressable
+            );
+        }
+        for target in [KillTarget::Container, KillTarget::CgroupKill] {
+            // Kill issued + observed dead ⇒ Dead.
+            let dead = StopEvidence {
+                target,
+                kill: Some(Ok(())),
+                init_dead: true,
+            };
+            assert_eq!(classify_destroy(42, &dead), DestroyOutcome::Dead);
+            // Kill issued + still alive ⇒ Unconfirmed, naming the wait.
+            let alive = StopEvidence {
+                target,
+                kill: Some(Ok(())),
+                init_dead: false,
+            };
+            let detail = unconfirmed(classify_destroy(42, &alive));
+            assert!(detail.contains("still alive"), "{detail}");
+            assert!(detail.contains("42"), "{detail}");
+            // Kill failed + still alive ⇒ Unconfirmed, carrying the error.
+            let failed = StopEvidence {
+                target,
+                kill: Some(Err("x".into())),
+                init_dead: false,
+            };
+            let detail = unconfirmed(classify_destroy(42, &failed));
+            assert!(
+                detail.contains('x') && detail.contains("still alive"),
+                "{detail}"
+            );
+            // Kill failed + observed dead ⇒ Dead: the observation dominates.
+            let corpse = StopEvidence {
+                target,
+                kill: Some(Err("x".into())),
+                init_dead: true,
+            };
+            assert_eq!(classify_destroy(42, &corpse), DestroyOutcome::Dead);
+        }
+    }
+
     /// `tests/integration/native_linux.rs::reconcile_orphans_alive_survivor_as_backend_unreachable`
     /// a self-DoS on any host where that file is writable (a delegated
     /// subtree, root, or a rootful container). Pre-fix the target was
@@ -2298,6 +2511,12 @@ mod tests {
     /// daemon's lifetime. The trigger is ordinary: the wall-clock
     /// supervisor arm removes the container state dir, and any later
     /// `destroy()` lands here.
+    ///
+    /// T14 (future/0088): the fixture's `init_pid: 1` makes
+    /// `reconcile_kill_target` refuse on any box (pid 1's cgroup is
+    /// never this sandbox's), so this destroy signals NOTHING — and the
+    /// row must say so: `Orphaned`, not the pre-fix `Killed { 9 }`, and
+    /// no `destroy_signalled` hint (no kill was issued).
     #[tokio::test]
     async fn destroy_completes_host_teardown_when_libcontainer_state_is_gone() {
         let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
@@ -2308,6 +2527,7 @@ mod tests {
             !backend.container_root(sandbox_id).exists(),
             "the premise of this test is that libcontainer state is absent"
         );
+        let gate = active_gate(&backend, sandbox_id).await;
 
         backend
             .destroy(pass, sandbox_id, "test".into())
@@ -2323,6 +2543,321 @@ mod tests {
             "destroy",
         )
         .await;
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::Orphaned),
+            "nothing was signalled, so the row may not claim a kill"
+        );
+        assert!(
+            !gate.destroy_signalled.load(Ordering::Acquire),
+            "no kill was issued, so no reason hint may be set"
+        );
+    }
+
+    /// The `ExitGate` of a registered sandbox.
+    async fn active_gate(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+    ) -> Arc<ExitGate> {
+        Arc::clone(
+            &backend
+                .active
+                .read()
+                .await
+                .get(&sandbox_id)
+                .expect("the fixture registered an active sandbox")
+                .gate,
+        )
+    }
+
+    /// The persisted `termination_reason` (`None` while the row is ACTIVE).
+    async fn row_reason(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+    ) -> Option<TerminationReason> {
+        backend
+            .store
+            .get_sandbox(sandbox_id)
+            .await
+            .unwrap()
+            .expect("row present")
+            .sandbox
+            .termination_reason
+    }
+
+    /// The kinds of every terminal audit event in the fixture's store —
+    /// it holds exactly one sandbox, so the kind filter is unambiguous.
+    async fn terminal_event_kinds(backend: &Arc<NativeLinuxBackend>) -> Vec<String> {
+        use proxenos_audit::AuditQuery;
+        backend
+            .audit
+            .query(AuditQuery {
+                since_sequence: None,
+                limit: None,
+                event_kind: None,
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+            })
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| {
+                e.event_kind == "sandbox.destroyed"
+                    || e.event_kind == "sandbox.unexpected_termination"
+            })
+            .map(|e| e.event_kind)
+            .collect()
+    }
+
+    /// A second `CapabilityCheckPass` for the fixture's grant — the pass
+    /// is single-use, and a retry is a second call.
+    async fn second_pass(
+        store: &proxenos_store::Store,
+        audit: Arc<dyn AuditLog>,
+        session: SessionId,
+        cap: CapabilityId,
+    ) -> CapabilityCheckPass {
+        use proxenos_capabilities::{
+            CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
+        };
+        CapabilityEngineImpl::new(store.pool().clone(), audit)
+            .check(
+                cap,
+                &CapabilityGrant::sandbox_lifecycle_all(),
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session,
+                    calling_sandbox: None,
+                    operation_summary: "test.destroy-retry".into(),
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    /// Injected stop evidence for [`NativeLinuxBackend::destroy_with_stop`]:
+    /// a kill that was issued (`Ok`) and an init that is still alive at
+    /// the bound, or one observed dead.
+    fn container_kill_observed(init_dead: bool) -> StopEvidence {
+        StopEvidence {
+            target: KillTarget::Container,
+            kill: Some(Ok(())),
+            init_dead,
+        }
+    }
+
+    /// T15 (future/0088): an UNCONFIRMED destroy records nothing and
+    /// keeps everything a retry needs.
+    ///
+    /// Pre-fix, `destroy()` claimed ownership and tore the host state
+    /// down BEFORE the kill, then wrote `Killed { 9 }` whether or not
+    /// the init died — a still-running confined payload ended up with no
+    /// entry, no row, no lifecycle handle. Now the stop is observed with
+    /// the entry intact: a live init at the bound is `Err`, the row stays
+    /// ACTIVE, the entry + listeners + control dir + maps are retained,
+    /// only the reason hint is set — and the retry (init observed dead)
+    /// is the ordinary call, closing the row exactly once.
+    ///
+    /// Discrimination: with `classify_destroy` forced to `Dead`, the
+    /// first call returns `Ok` and terminates the row.
+    #[tokio::test]
+    async fn destroy_unconfirmed_keeps_the_sandbox_active_and_a_retry_succeeds() {
+        use std::sync::atomic::Ordering as AtomicOrdering;
+
+        let (backend, _tmp, store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (listener_dropped, inference_dropped, control_dir) =
+            register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+
+        let err = backend
+            .destroy_with_stop(pass, sandbox_id, "test".into(), |_, _, _| {
+                std::future::ready(container_kill_observed(false))
+            })
+            .await
+            .expect_err("a kill the daemon could not observe landing is not a destroy");
+        assert!(
+            matches!(&err, SandboxError::Backend(m) if m.contains("unconfirmed")),
+            "the error names the ambiguity: {err}"
+        );
+
+        // Nothing recorded, nothing released.
+        assert_eq!(row_reason(&backend, sandbox_id).await, None);
+        assert!(
+            backend
+                .store
+                .get_sandbox(sandbox_id)
+                .await
+                .unwrap()
+                .expect("row present")
+                .sandbox
+                .terminated_at
+                .is_none(),
+            "the row must stay ACTIVE"
+        );
+        assert!(
+            backend.active.read().await.contains_key(&sandbox_id),
+            "the ActiveSandbox entry is the retry's addressing"
+        );
+        assert!(
+            !listener_dropped.load(AtomicOrdering::SeqCst)
+                && !inference_dropped.load(AtomicOrdering::SeqCst),
+            "the accept loops of a possibly-live sandbox must not be aborted"
+        );
+        assert!(control_dir.exists(), "the control-socket directory stays");
+        assert!(
+            backend
+                .control
+                .live_control_channels
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            "the live control channel stays"
+        );
+        assert!(
+            !gate.destroy_owns_cleanup.load(AtomicOrdering::Acquire),
+            "no observation, no ownership"
+        );
+        assert!(
+            gate.destroy_signalled.load(AtomicOrdering::Acquire),
+            "a kill WAS issued: the supervisor gets the reason hint"
+        );
+        assert!(
+            terminal_event_kinds(&backend).await.is_empty(),
+            "no terminal audit event without an observation"
+        );
+
+        // The retry: the init is now observed dead.
+        let retry = second_pass(&store, backend.audit.clone(), session, cap).await;
+        backend
+            .destroy_with_stop(retry, sandbox_id, "test".into(), |_, _, _| {
+                std::future::ready(container_kill_observed(true))
+            })
+            .await
+            .expect("the retry observes the init dead");
+        assert_host_state_released(
+            &backend,
+            sandbox_id,
+            &listener_dropped,
+            &inference_dropped,
+            &control_dir,
+            "retried destroy",
+        )
+        .await;
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert!(gate.destroy_owns_cleanup.load(AtomicOrdering::Acquire));
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.destroyed".to_string()],
+            "exactly one terminal event across the failed call and the retry"
+        );
+    }
+
+    /// T16 (future/0088), ordering A: after an unconfirmed destroy the
+    /// SUPERVISOR is the observer, and the hint makes it record
+    /// `Killed { 9 }` — the kill destroy issued is what this exit is —
+    /// with the ordinary unobserved-exit teardown and audit. A later
+    /// `destroy()` is then the idempotent no-entry arm: `Ok`, and still
+    /// exactly one terminal event.
+    ///
+    /// Discrimination: with the `destroy_signalled` read removed from
+    /// `handle_exited`, the row reads `Graceful`.
+    #[tokio::test]
+    async fn supervisor_records_killed_after_an_unconfirmed_destroy() {
+        let (backend, _tmp, store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (listener_dropped, inference_dropped, control_dir) =
+            register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+
+        backend
+            .destroy_with_stop(pass, sandbox_id, "test".into(), |_, _, _| {
+                std::future::ready(container_kill_observed(false))
+            })
+            .await
+            .expect_err("unconfirmed");
+
+        supervisor_task::handle_exited_for_test(
+            sandbox_id,
+            backend.bundle_path(sandbox_id),
+            Arc::clone(&gate),
+            backend.store.clone(),
+            backend.audit.clone(),
+            backend.attribution.clone(),
+            user,
+            backend.host_state(),
+            supervisor_task::OomEvidence::NoCgroup,
+        )
+        .await;
+
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::Killed { signal: 9 }),
+            "the supervisor observed the exit destroy's kill caused"
+        );
+        assert_host_state_released(
+            &backend,
+            sandbox_id,
+            &listener_dropped,
+            &inference_dropped,
+            &control_dir,
+            "supervisor after an unconfirmed destroy",
+        )
+        .await;
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.unexpected_termination".to_string()]
+        );
+
+        // The operator retries: the entry is gone, so this is the
+        // idempotent arm — Ok, nothing appended.
+        let retry = second_pass(&store, backend.audit.clone(), session, cap).await;
+        backend
+            .destroy(retry, sandbox_id, "test".into())
+            .await
+            .expect("a destroy after the supervisor closed the row is a no-op");
+        assert_eq!(terminal_event_kinds(&backend).await.len(), 1);
+    }
+
+    /// T16, ordering B: with NO destroy in flight the hint is unset and
+    /// the unobserved exit stays `Graceful` (pins the default — no
+    /// spurious flag); the destroy that follows is the no-entry arm.
+    #[tokio::test]
+    async fn supervisor_records_graceful_when_no_destroy_signalled() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+
+        supervisor_task::handle_exited_for_test(
+            sandbox_id,
+            backend.bundle_path(sandbox_id),
+            gate,
+            backend.store.clone(),
+            backend.audit.clone(),
+            backend.attribution.clone(),
+            user,
+            backend.host_state(),
+            supervisor_task::OomEvidence::NoCgroup,
+        )
+        .await;
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::Graceful)
+        );
+        backend
+            .destroy(pass, sandbox_id, "test".into())
+            .await
+            .expect("no entry: idempotent Ok");
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.unexpected_termination".to_string()]
+        );
     }
 
     /// R20 (repo-correctness hardening): an UNOBSERVED container exit
