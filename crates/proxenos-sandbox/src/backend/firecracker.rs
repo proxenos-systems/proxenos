@@ -382,8 +382,9 @@ pub(super) struct ActiveVm {
 
 impl ActiveVm {
     /// Abort the accept-loop tasks (NOT the supervisor). The host-side
-    /// mux listeners outlive the VMM and never error out on their own,
-    /// so every teardown path must abort them explicitly.
+    /// mux listeners outlive the VMM and never end on a transient fault
+    /// (future/0089: only a fatal accept fault ends one, at WARN), so
+    /// every teardown path must abort them explicitly.
     pub(super) fn abort_accept_tasks(&self) {
         self.control_accept_task.abort();
         if let Some(t) = &self.egress_task {
@@ -1615,14 +1616,21 @@ async fn run_control_accept_loop(
     sandbox_id: SandboxId,
     cid: u32,
 ) {
+    // future/0089: the shared IPC accept support — a spare descriptor,
+    // transient-fault classification, exhaustion backoff — so a host-wide
+    // EMFILE or a guest connection reset between readiness and accept
+    // does not end this VM's control plane while the VM keeps running.
+    // Only a fault retrying cannot repair returns, and that exit is WARN:
+    // the daemon's default level is `info`, so a `debug!` here was silent.
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let stream = match listener.accept().await {
+        let stream = match accepting.accept(&listener).await {
             Ok((s, _)) => s,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "firecracker control mux accept loop ending"
+                    "firecracker control mux accept loop closed on a fatal accept fault"
                 );
                 break;
             }
@@ -1671,14 +1679,15 @@ async fn run_egress_accept_loop(
     egress: Arc<EgressProxy>,
     sandbox_id: SandboxId,
 ) {
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let stream = match listener.accept().await {
+        let stream = match accepting.accept(&listener).await {
             Ok((s, _)) => s,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "firecracker egress mux accept loop ending"
+                    "firecracker egress mux accept loop closed on a fatal accept fault"
                 );
                 break;
             }
@@ -1714,14 +1723,15 @@ async fn run_inference_accept_loop(
     handle: InferenceChannelHandle,
     sandbox_id: SandboxId,
 ) {
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let stream = match listener.accept().await {
+        let stream = match accepting.accept(&listener).await {
             Ok((s, _)) => s,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "firecracker inference mux accept loop ending"
+                    "firecracker inference mux accept loop closed on a fatal accept fault"
                 );
                 break;
             }
@@ -1742,8 +1752,9 @@ async fn run_inference_accept_loop(
 /// wired paths are [`run_egress_accept_loop`] /
 /// [`run_inference_accept_loop`] (byzantion/8.4).
 async fn run_drop_loop(listener: UnixListener, sandbox_id: SandboxId, label: &'static str) {
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        match listener.accept().await {
+        match accepting.accept(&listener).await {
             Ok(_) => {
                 tracing::debug!(
                     sandbox_id = %sandbox_id,
@@ -1752,11 +1763,11 @@ async fn run_drop_loop(listener: UnixListener, sandbox_id: SandboxId, label: &'s
                 );
             }
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     mux = label,
                     error = %e,
-                    "firecracker mux accept loop ending"
+                    "firecracker mux accept loop closed on a fatal accept fault"
                 );
                 break;
             }
@@ -1790,6 +1801,188 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// future/0089 (T1): the per-VM inference mux loop survives descriptor
+    /// exhaustion the way the native-Linux inference loop does — the spare
+    /// descriptor admits the first queued peer, the second waits through the
+    /// backoff instead of being lost with the listener, one freed descriptor
+    /// recovers it, and a fresh peer is served afterwards. Pre-fix the loop
+    /// ended on the first EMFILE and dropped the handle, so `recv()` yielded
+    /// `None`. Proved to discriminate by reverting the accept call.
+    #[tokio::test]
+    async fn inference_mux_recovers_descriptor_exhaustion_without_losing_queued_peers() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::time::timeout;
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!(
+                "skipping inference mux descriptor exhaustion: needs nextest process isolation"
+            );
+            return;
+        }
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let path = temp.path().join("v.sock_52002");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
+        let handle = InferenceChannelHandle::new(sender);
+        let task = tokio::spawn(run_inference_accept_loop(
+            listener,
+            handle,
+            SandboxId(uuid::Uuid::new_v4()),
+        ));
+        tokio::task::yield_now().await;
+
+        let _first_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let _second_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let (mut hogs, restore) = crate::test_support::exhaust_descriptors();
+
+        let first = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("the reserve admits the first queued peer at exhaustion")
+            .expect("transient accept failure must not close the channel");
+        assert!(
+            std::fs::File::open("/dev/null").is_err(),
+            "the reserve is now spent"
+        );
+        assert!(
+            timeout(Duration::from_millis(250), receiver.recv())
+                .await
+                .is_err(),
+            "the second peer waits while no descriptor is free"
+        );
+        assert!(
+            !task.is_finished(),
+            "exhaustion must not terminate the inference mux accept loop"
+        );
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        let second = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("one free descriptor recovers the queued peer")
+            .expect("the same listener remains open");
+        drop(hogs);
+        drop(restore);
+        let mut fresh = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let mut fresh_server = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .unwrap()
+            .expect("fresh connection accepted after recovery");
+        fresh.write_all(b"f").await.unwrap();
+        let mut byte = [0u8; 1];
+        timeout(Duration::from_secs(5), fresh_server.read_exact(&mut byte))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&byte, b"f");
+        drop((first, second));
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
+
+    /// future/0089 (T2): the accept-and-drop loop for an unwired mux
+    /// survives descriptor exhaustion: the reserve admits and drops the
+    /// first queued peer (EOF), the second waits, one freed descriptor
+    /// admits it, and a fresh peer is dropped after recovery. Pre-fix the
+    /// loop ended on the first EMFILE (`task.is_finished()`).
+    #[tokio::test]
+    async fn drop_loop_survives_descriptor_exhaustion() {
+        use tokio::time::timeout;
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping drop loop descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let path = temp.path().join("v.sock_52001");
+        let listener = UnixListener::bind(&path).unwrap();
+        let task = tokio::spawn(run_drop_loop(
+            listener,
+            SandboxId(uuid::Uuid::new_v4()),
+            "egress",
+        ));
+        tokio::task::yield_now().await;
+
+        let mut first_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let mut second_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let (mut hogs, restore) = crate::test_support::exhaust_descriptors();
+
+        let read_eof = |stream: &mut std::os::unix::net::UnixStream, what: &str| {
+            use std::io::Read as _;
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut byte = [0u8; 1];
+            assert_eq!(
+                stream.read(&mut byte).expect(what),
+                0,
+                "{what}: expected EOF"
+            );
+        };
+        // The reserve admits (and the loop drops) the first queued peer.
+        tokio::task::spawn_blocking(move || {
+            read_eof(
+                &mut first_queued,
+                "the reserve admits the first queued peer at exhaustion",
+            );
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(!task.is_finished(), "EMFILE must not end the drop loop");
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        tokio::task::spawn_blocking(move || {
+            read_eof(
+                &mut second_queued,
+                "one free descriptor admits the queued peer",
+            );
+        })
+        .await
+        .unwrap();
+        drop(hogs);
+        drop(restore);
+        let mut fresh = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let mut byte = [0u8; 1];
+        let n = timeout(
+            Duration::from_secs(5),
+            tokio::io::AsyncReadExt::read(&mut fresh, &mut byte),
+        )
+        .await
+        .expect("a fresh peer is dropped promptly after recovery")
+        .unwrap();
+        assert_eq!(n, 0, "the drop loop closes a fresh peer after recovery");
+        assert!(!task.is_finished());
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
+
+    /// future/0089 (T4): a FATAL accept fault ends the mux loop — and the
+    /// exit is logged at WARN, above the daemon's `info` default. Pre-fix
+    /// the exit was `debug!`, invisible in a default daemon run (the STOP
+    /// condition "no accept-loop exit becomes silent"). The fault is
+    /// injected with a connected socket pair posing as the listener
+    /// (`accept(2)` ⇒ `EINVAL`); see `test_support::fatal_listener`.
+    #[tokio::test]
+    async fn inference_mux_ends_on_a_fatal_accept_fault_with_a_warn() {
+        use std::io::Write as _;
+        use tracing::instrument::WithSubscriber as _;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let (listener, mut peer) = crate::test_support::fatal_listener();
+        let (sender, _receiver) = tokio::sync::mpsc::channel(8);
+        let handle = InferenceChannelHandle::new(sender);
+        let sandbox_id = SandboxId(uuid::Uuid::new_v4());
+        let task = tokio::spawn(
+            run_inference_accept_loop(listener, handle, sandbox_id).with_subscriber(events.clone()),
+        );
+        peer.write_all(b"x").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("a fatal accept fault must end the loop")
+            .unwrap();
+        assert_eq!(
+            events.snapshot(),
+            [(tracing::Level::WARN, sandbox_id.to_string())],
+            "the fatal exit must be logged at WARN, not below the daemon's default level"
+        );
+    }
 
     #[test]
     fn handle_format_parse_round_trip() {

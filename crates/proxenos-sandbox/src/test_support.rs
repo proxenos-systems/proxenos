@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Test-only helpers shared by the in-crate accept-loop tests
+//! (`agent`, `native_linux`, `firecracker`, `fc_shares`): a tracing
+//! subscriber that records the LEVEL of each event a loop emits, and the
+//! `RLIMIT_NOFILE` squeeze that drives the descriptor-exhaustion tests.
+//! Hoisted at future/0089, when the Firecracker loops gained the same tests
+//! the agent and native-Linux loops already had — a returned bool cannot
+//! prove that a WARN was logged, and "the fatal exit is visible at the
+//! daemon's default level" is a STOP condition of that batch.
+
+#[cfg(unix)]
+use std::sync::Mutex;
+
+/// Capture actual events emitted under one tracing target, with their level
+/// and `sandbox_id` field. Install with
+/// `tracing::instrument::WithSubscriber::with_subscriber` on the loop future.
+#[cfg(unix)] // its users are the Unix accept-loop tests
+pub(crate) struct SandboxEvents {
+    target: &'static str,
+    events: Mutex<Vec<(tracing::Level, String)>>,
+}
+
+#[cfg(unix)]
+impl SandboxEvents {
+    /// Record events whose target is the production module that owns the
+    /// given `tests` module path (`module_path!()` from inside `mod tests`).
+    pub(crate) fn for_tests_module(tests_module_path: &'static str) -> Self {
+        let target = tests_module_path
+            .strip_suffix("::tests")
+            .expect("call from inside a `tests` module");
+        Self {
+            target,
+            events: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Every recorded `(level, sandbox_id)` pair, in emission order.
+    pub(crate) fn snapshot(&self) -> Vec<(tracing::Level, String)> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+#[cfg(unix)]
+impl tracing::Subscriber for SandboxEvents {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        metadata.target() == self.target
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        #[derive(Default)]
+        struct SandboxField(String);
+        impl tracing::field::Visit for SandboxField {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "sandbox_id" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+        let mut sandbox = SandboxField::default();
+        event.record(&mut sandbox);
+        self.events
+            .lock()
+            .unwrap()
+            .push((*event.metadata().level(), sandbox.0));
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// Squeeze `RLIMIT_NOFILE` to zero free descriptors for the rest of the
+/// test; nextest isolates each test in its own process, so only that lane
+/// may do this (callers self-skip when `NEXTEST` is unset). The limit is
+/// restored on drop even if an assertion fails. Returns the hogs (drop one
+/// to free one descriptor) and the restore guard.
+#[cfg(unix)]
+pub(crate) fn exhaust_descriptors() -> (Vec<std::fs::File>, impl Drop) {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    use std::os::fd::AsRawFd as _;
+    struct RestoreLimit(Rlimit);
+    impl Drop for RestoreLimit {
+        fn drop(&mut self) {
+            setrlimit(Resource::Nofile, self.0).expect("restore descriptor limit");
+        }
+    }
+    let original = getrlimit(Resource::Nofile);
+    let restore = RestoreLimit(original);
+    let probe = std::fs::File::open("/dev/null").unwrap();
+    let ceiling = (probe.as_raw_fd() as u64 + 8).min(original.current.unwrap_or(u64::MAX));
+    drop(probe);
+    setrlimit(
+        Resource::Nofile,
+        Rlimit {
+            current: Some(ceiling),
+            maximum: original.maximum,
+        },
+    )
+    .unwrap();
+    let mut hogs = Vec::new();
+    loop {
+        assert!(
+            hogs.len() < 4096,
+            "lowered descriptor limit must be exhaustible"
+        );
+        match std::fs::File::open("/dev/null") {
+            Ok(file) => hogs.push(file),
+            Err(error) => {
+                assert_eq!(
+                    error.raw_os_error(),
+                    Some(rustix::io::Errno::MFILE.raw_os_error())
+                );
+                break;
+            }
+        }
+    }
+    (hogs, restore)
+}
+
+/// A "listener" that is really one end of a connected socket pair: the
+/// kernel refuses `accept(2)` on it with `EINVAL` (not in `LISTEN` state),
+/// which `proxenos_ipc` classifies as a FATAL accept fault. Writing one
+/// byte on the returned peer makes the listener readable, so tokio polls
+/// the accept and the loop under test meets the fault at once. This is the
+/// hermetic fatal injection for accept loops — `shutdown(2)` on a real
+/// listener is NOT one: tokio's non-blocking accept then sees `EAGAIN`,
+/// clears readiness, and parks forever on both the pre- and post-fix trees.
+#[cfg(target_os = "linux")] // its in-crate users are the Linux-only VM loops
+pub(crate) fn fatal_listener() -> (tokio::net::UnixListener, std::os::unix::net::UnixStream) {
+    let (ours, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let listener = std::os::unix::net::UnixListener::from(std::os::fd::OwnedFd::from(ours));
+    listener.set_nonblocking(true).unwrap();
+    (tokio::net::UnixListener::from_std(listener).unwrap(), peer)
+}

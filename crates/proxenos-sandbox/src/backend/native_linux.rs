@@ -2090,53 +2090,6 @@ mod tests {
         }
     }
 
-    /// Squeeze `RLIMIT_NOFILE` to zero free descriptors for the rest of the
-    /// test; nextest isolates each test in its own process, so only that
-    /// lane may do this. The limit is restored on drop even if an assertion
-    /// fails. Returns the hogs (drop one to free one descriptor) and the
-    /// restore guard.
-    fn exhaust_descriptors() -> (Vec<std::fs::File>, impl Drop) {
-        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-        use std::os::fd::AsRawFd as _;
-        struct RestoreLimit(Rlimit);
-        impl Drop for RestoreLimit {
-            fn drop(&mut self) {
-                setrlimit(Resource::Nofile, self.0).expect("restore descriptor limit");
-            }
-        }
-        let original = getrlimit(Resource::Nofile);
-        let restore = RestoreLimit(original);
-        let probe = std::fs::File::open("/dev/null").unwrap();
-        let ceiling = (probe.as_raw_fd() as u64 + 8).min(original.current.unwrap_or(u64::MAX));
-        drop(probe);
-        setrlimit(
-            Resource::Nofile,
-            Rlimit {
-                current: Some(ceiling),
-                maximum: original.maximum,
-            },
-        )
-        .unwrap();
-        let mut hogs = Vec::new();
-        loop {
-            assert!(
-                hogs.len() < 4096,
-                "lowered descriptor limit must be exhaustible"
-            );
-            match std::fs::File::open("/dev/null") {
-                Ok(file) => hogs.push(file),
-                Err(error) => {
-                    assert_eq!(
-                        error.raw_os_error(),
-                        Some(rustix::io::Errno::MFILE.raw_os_error())
-                    );
-                    break;
-                }
-            }
-        }
-        (hogs, restore)
-    }
-
     /// gortyn/3.2 re-review: a transient accept fault must not end the
     /// per-sandbox control listener before the entrypoint's hello. The
     /// descriptors are squeezed to zero free BEFORE the loop starts, so
@@ -2180,7 +2133,7 @@ mod tests {
         queued.set_nonblocking(true).unwrap();
         let mut queued = tokio::net::UnixStream::from_std(queued).unwrap();
 
-        let (mut hogs, restore) = exhaust_descriptors();
+        let (mut hogs, restore) = crate::test_support::exhaust_descriptors();
         let task = tokio::spawn(run_uds_control_listener_loop(
             listener,
             backend.clone(),
@@ -2288,7 +2241,7 @@ mod tests {
 
         let _first_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
         let _second_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
-        let (mut hogs, restore) = exhaust_descriptors();
+        let (mut hogs, restore) = crate::test_support::exhaust_descriptors();
 
         let first = timeout(Duration::from_secs(5), receiver.recv())
             .await

@@ -164,45 +164,6 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
-    /// Capture actual events on the listener future, including their level and
-    /// sandbox attribution. A returned bool cannot prove that a WARN was logged.
-    #[derive(Default)]
-    struct RefusalEvents(std::sync::Mutex<Vec<(tracing::Level, String)>>);
-
-    impl tracing::Subscriber for RefusalEvents {
-        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-            metadata.target() == module_path!().strip_suffix("::tests").unwrap()
-        }
-        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
-        }
-        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-        fn event(&self, event: &tracing::Event<'_>) {
-            #[derive(Default)]
-            struct SandboxField(String);
-            impl tracing::field::Visit for SandboxField {
-                fn record_debug(
-                    &mut self,
-                    field: &tracing::field::Field,
-                    value: &dyn std::fmt::Debug,
-                ) {
-                    if field.name() == "sandbox_id" {
-                        self.0 = format!("{value:?}");
-                    }
-                }
-            }
-            let mut sandbox = SandboxField::default();
-            event.record(&mut sandbox);
-            self.0
-                .lock()
-                .unwrap()
-                .push((*event.metadata().level(), sandbox.0));
-        }
-        fn enter(&self, _: &tracing::span::Id) {}
-        fn exit(&self, _: &tracing::span::Id) {}
-    }
-
     /// gortyn/3.2 S9: the agent accept loop DROPS a refused connection and
     /// keeps accepting. With a one-slot queue nobody drains, the first
     /// connection is queued (and stays open — no EOF), later ones are
@@ -214,7 +175,9 @@ mod tests {
     async fn agent_listener_drops_a_refused_connection_and_keeps_accepting() {
         use tokio::io::AsyncReadExt as _;
         use tracing::instrument::WithSubscriber as _;
-        let events = Arc::new(RefusalEvents::default());
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
         let temp = tempfile::tempdir().unwrap();
         let read_eof = |mut client: tokio::net::UnixStream| async move {
             let mut byte = [0u8; 1];
@@ -251,7 +214,7 @@ mod tests {
             );
         }
         assert_eq!(
-            *events.0.lock().unwrap(),
+            events.snapshot(),
             [
                 (tracing::Level::WARN, full_sandbox.to_string()),
                 (tracing::Level::DEBUG, full_sandbox.to_string()),
@@ -307,7 +270,7 @@ mod tests {
             );
         }
         assert_eq!(
-            *events.0.lock().unwrap(),
+            events.snapshot(),
             [
                 (tracing::Level::WARN, full_sandbox.to_string()),
                 (tracing::Level::DEBUG, full_sandbox.to_string()),
@@ -328,8 +291,6 @@ mod tests {
     /// and one freed slot admits the second without rebuilding the listener.
     #[tokio::test]
     async fn agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients() {
-        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-        use std::os::fd::AsRawFd as _;
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         use tokio::time::{Duration, timeout};
 
@@ -337,13 +298,6 @@ mod tests {
             eprintln!("skipping agent descriptor exhaustion: needs nextest process isolation");
             return;
         }
-        struct RestoreLimit(Rlimit);
-        impl Drop for RestoreLimit {
-            fn drop(&mut self) {
-                setrlimit(Resource::Nofile, self.0).expect("restore descriptor limit");
-            }
-        }
-
         let temp = tempfile::tempdir_in("/tmp").unwrap();
         let path = temp.path().join("agent.sock");
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
@@ -379,36 +333,7 @@ mod tests {
         // the listener. These peers are queued before the descriptor squeeze.
         let _first_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
         let _second_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
-        let original = getrlimit(Resource::Nofile);
-        let restore = RestoreLimit(original);
-        let probe = std::fs::File::open("/dev/null").unwrap();
-        let ceiling = (probe.as_raw_fd() as u64 + 8).min(original.current.unwrap_or(u64::MAX));
-        drop(probe);
-        setrlimit(
-            Resource::Nofile,
-            Rlimit {
-                current: Some(ceiling),
-                maximum: original.maximum,
-            },
-        )
-        .unwrap();
-        let mut hogs = Vec::new();
-        loop {
-            assert!(
-                hogs.len() < 4096,
-                "lowered descriptor limit must be exhaustible"
-            );
-            match std::fs::File::open("/dev/null") {
-                Ok(file) => hogs.push(file),
-                Err(error) => {
-                    assert_eq!(
-                        error.raw_os_error(),
-                        Some(rustix::io::Errno::MFILE.raw_os_error())
-                    );
-                    break;
-                }
-            }
-        }
+        let (mut hogs, restore) = crate::test_support::exhaust_descriptors();
 
         let first = timeout(Duration::from_secs(5), receiver.recv())
             .await

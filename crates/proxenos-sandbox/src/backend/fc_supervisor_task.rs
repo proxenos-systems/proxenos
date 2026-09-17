@@ -20,8 +20,9 @@
 //! 2. **The walk-back aborts the accept tasks.** The per-VM mux
 //!    listeners are host-side `UnixListener`s that outlive the VMM
 //!    (unlike AVF's in-VM socket device, whose accept loop errors out
-//!    when the VM dies), so the supervisor must take the `ActiveVm`
-//!    entry and abort its accept-loop tasks explicitly or they leak.
+//!    when the VM dies) and never end on a transient accept fault
+//!    (future/0089), so the supervisor must take the `ActiveVm` entry
+//!    and abort its accept-loop tasks explicitly or they leak.
 //!
 //! VM-level OOM classification (byzantion/8.4, PRD ledger 14): on
 //! exit, the task IMMEDIATELY reads the VMM scope's `memory.events`
