@@ -1154,8 +1154,10 @@ impl NativeLinuxBackend {
                         true,
                     )
                     .map_err(|e| e.to_string());
-                let init_dead = wait_for_death(init_pid, DESTROY_KILL_BOUND).await;
-                if init_dead {
+                let init_dead = wait_for_death(init_pid, DESTROY_KILL_BOUND)
+                    .await
+                    .map_err(|e| e.to_string());
+                if init_dead == Ok(true) {
                     // delete(force=true) tears down cgroups + state
                     // regardless of container status — libcontainer's
                     // `force` arm. The init is dead, so a failure here
@@ -1188,12 +1190,14 @@ impl NativeLinuxBackend {
                     StopEvidence {
                         target: KillTarget::Unprovable,
                         kill: None,
-                        init_dead: false,
+                        init_dead: Ok(false),
                     }
                 }
                 Some(cgroup_kill) => {
                     let kill = std::fs::write(&cgroup_kill, "1").map_err(|e| e.to_string());
-                    let init_dead = wait_for_death(init_pid, DESTROY_KILL_BOUND).await;
+                    let init_dead = wait_for_death(init_pid, DESTROY_KILL_BOUND)
+                        .await
+                        .map_err(|e| e.to_string());
                     StopEvidence {
                         target: KillTarget::CgroupKill,
                         kill: Some(kill),
@@ -1632,8 +1636,8 @@ struct StopEvidence {
     /// Unconfirmed message only: the observation dominates it.
     kill: Option<Result<(), String>>,
     /// `wait_for_death(init_pid, DESTROY_KILL_BOUND)` — the init was
-    /// dead (or a zombie) within the bound.
-    init_dead: bool,
+    /// dead (or a zombie) within the bound, still alive, or unreadable.
+    init_dead: Result<bool, String>,
 }
 
 /// The lifecycle ruling (future/0088, D2): what `destroy()` may record.
@@ -1657,8 +1661,13 @@ fn classify_destroy(init_pid: i32, evidence: &StopEvidence) -> DestroyOutcome {
     if evidence.target == KillTarget::Unprovable {
         return DestroyOutcome::Unaddressable;
     }
-    if evidence.init_dead {
+    if evidence.init_dead == Ok(true) {
         return DestroyOutcome::Dead;
+    }
+    if let Err(error) = &evidence.init_dead {
+        return DestroyOutcome::Unconfirmed {
+            detail: format!("could not observe init {init_pid}: {error}"),
+        };
     }
     let bound = DESTROY_KILL_BOUND.as_secs();
     let detail = match &evidence.kill {
@@ -1769,7 +1778,7 @@ mod tests {
             let evidence = StopEvidence {
                 target: KillTarget::Unprovable,
                 kill: None,
-                init_dead,
+                init_dead: Ok(init_dead),
             };
             assert_eq!(
                 classify_destroy(1, &evidence),
@@ -1781,14 +1790,14 @@ mod tests {
             let dead = StopEvidence {
                 target,
                 kill: Some(Ok(())),
-                init_dead: true,
+                init_dead: Ok(true),
             };
             assert_eq!(classify_destroy(42, &dead), DestroyOutcome::Dead);
             // Kill issued + still alive ⇒ Unconfirmed, naming the wait.
             let alive = StopEvidence {
                 target,
                 kill: Some(Ok(())),
-                init_dead: false,
+                init_dead: Ok(false),
             };
             let detail = unconfirmed(classify_destroy(42, &alive));
             assert!(detail.contains("still alive"), "{detail}");
@@ -1797,7 +1806,7 @@ mod tests {
             let failed = StopEvidence {
                 target,
                 kill: Some(Err("x".into())),
-                init_dead: false,
+                init_dead: Ok(false),
             };
             let detail = unconfirmed(classify_destroy(42, &failed));
             assert!(
@@ -1808,9 +1817,16 @@ mod tests {
             let corpse = StopEvidence {
                 target,
                 kill: Some(Err("x".into())),
-                init_dead: true,
+                init_dead: Ok(true),
             };
             assert_eq!(classify_destroy(42, &corpse), DestroyOutcome::Dead);
+            let unavailable = StopEvidence {
+                target,
+                kill: Some(Ok(())),
+                init_dead: Err("descriptor exhaustion".into()),
+            };
+            let detail = unconfirmed(classify_destroy(42, &unavailable));
+            assert!(detail.contains("could not observe init 42"), "{detail}");
         }
     }
 
@@ -2644,8 +2660,48 @@ mod tests {
         StopEvidence {
             target: KillTarget::Container,
             kill: Some(Ok(())),
-            init_dead,
+            init_dead: Ok(init_dead),
         }
+    }
+
+    #[tokio::test]
+    async fn destroy_unreadable_proc_keeps_the_sandbox_active() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let (backend, _tmp, store, pass, user, session, cap) = teardown_fixture().await;
+        let id = SandboxId(Uuid::new_v4());
+        let (listener, inference, dir) =
+            register_live_sandbox(&backend, id, user, session, cap).await;
+        let gate = active_gate(&backend, id).await;
+        // This fixture's PID 1 is never ours. With /proc unavailable the only
+        // permitted fallback is the nonexistent UUID-scoped cgroup, not PID 1's.
+        assert!(!backend.container_root(id).exists());
+        assert!(!PathBuf::from(format!("/sys/fs/cgroup/proxenos/{id}")).exists());
+        let (hogs, restore) = crate::test_support::exhaust_descriptors();
+        let result = backend.destroy(pass, id, "unreadable proc".into()).await;
+        drop(hogs);
+        drop(restore);
+        assert!(
+            matches!(result, Err(SandboxError::Backend(ref e)) if e.contains("could not observe init")),
+            "{result:?}"
+        );
+        assert!(backend.active.read().await.contains_key(&id));
+        assert!(!gate.destroy_owns_cleanup.load(Ordering::Acquire));
+        assert!(!gate.destroy_signalled.load(Ordering::Acquire));
+        assert_eq!(row_reason(&backend, id).await, None);
+        assert!(terminal_event_kinds(&backend).await.is_empty());
+        assert!(!listener.load(Ordering::SeqCst) && !inference.load(Ordering::SeqCst));
+        assert!(dir.exists());
+
+        let retry = second_pass(&store, backend.audit.clone(), session, cap).await;
+        backend
+            .destroy_with_stop(retry, id, "cleanup".into(), |_, _, _| {
+                std::future::ready(container_kill_observed(true))
+            })
+            .await
+            .unwrap();
     }
 
     /// T15 (future/0088): an UNCONFIRMED destroy records nothing and

@@ -59,7 +59,7 @@ use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
 use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
 use crate::backend::native_linux::DESTROY_KILL_BOUND;
-use crate::backend::supervisor_task::wait_for_death;
+use crate::backend::supervisor_task::{read_proc_stat, wait_for_death};
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
@@ -218,7 +218,11 @@ impl FcHandle {
     /// matches — i.e. the handle still refers to the process it was
     /// minted for, not a recycled PID.
     pub fn identity_matches(&self) -> bool {
-        read_proc_starttime(self.pid) == Some(self.starttime)
+        self.identity_matches_checked().unwrap_or(false)
+    }
+
+    fn identity_matches_checked(&self) -> std::io::Result<bool> {
+        Ok(read_proc_stat(self.pid)?.is_some_and(|stat| stat.starttime == self.starttime))
     }
 }
 
@@ -226,11 +230,10 @@ impl FcHandle {
 /// process is gone or the file is unreadable. Parsed after the LAST
 /// `)` — `comm` (field 2) may itself contain spaces and parentheses.
 pub fn read_proc_starttime(pid: i32) -> Option<u64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let after_comm = stat.rsplit_once(')')?.1;
-    // Fields after `)` begin at field 3 (state); starttime is field 22
-    // overall, so index 19 here.
-    after_comm.split_whitespace().nth(19)?.parse().ok()
+    read_proc_stat(pid)
+        .ok()
+        .flatten()
+        .map(|stat| stat.starttime)
 }
 
 /// The two `PROXENOS_LANDLOCK_{RO,RW}_PATHS` env entries (as
@@ -1471,7 +1474,11 @@ impl FirecrackerBackend {
             if !Arc::ptr_eq(&current.gate, &gate) {
                 return Ok(());
             }
-            if !current.handle.identity_matches() {
+            if !current.handle.identity_matches_checked().map_err(|error| {
+                SandboxError::Backend(format!(
+                    "destroy unconfirmed for sandbox {sandbox_id}: could not observe VMM identity: {error}"
+                ))
+            })? {
                 tracing::info!(
                     sandbox_id = %sandbox_id,
                     pid = current.handle.pid,
@@ -1487,7 +1494,11 @@ impl FirecrackerBackend {
         // pid — R16), then OBSERVE before claiming anything.
         killpg_sigkill(handle.pid);
         gate.destroy_signalled.store(true, Ordering::Release);
-        if !wait_for_death(handle.pid, DESTROY_KILL_BOUND).await {
+        if !wait_for_death(handle.pid, DESTROY_KILL_BOUND).await.map_err(|error| {
+            SandboxError::Backend(format!(
+                "destroy unconfirmed for sandbox {sandbox_id}: could not observe VMM death: {error}"
+            ))
+        })? {
             tracing::warn!(
                 sandbox_id = %sandbox_id,
                 pid = handle.pid,
@@ -1876,6 +1887,29 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_vmm_identity_is_not_a_reaped_process() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let pid = std::process::id() as i32;
+        let handle = FcHandle {
+            pid,
+            starttime: read_proc_starttime(pid).unwrap(),
+        };
+        assert!(handle.identity_matches_checked().unwrap());
+        let (hogs, restore) = crate::test_support::exhaust_descriptors();
+        let identity = handle.identity_matches_checked();
+        drop(hogs);
+        drop(restore);
+        assert!(
+            identity.is_err(),
+            "an unavailable identity must not take the already-reaped Ok path"
+        );
+        assert!(handle.identity_matches_checked().unwrap());
+    }
 
     /// future/0089 (T1): the per-VM inference mux loop survives descriptor
     /// exhaustion the way the native-Linux inference loop does — the spare

@@ -308,7 +308,10 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
     // Grace race: 5s for the process to exit cleanly. (We can't re-use
     // the pidfd — it was moved into the AsyncFd select! above.)
     // Escalate to SIGKILL if init is still alive (not merely zombied).
-    if !wait_for_death(ctx.init_pid, Duration::from_secs(5)).await {
+    if !matches!(
+        wait_for_death(ctx.init_pid, Duration::from_secs(5)).await,
+        Ok(true)
+    ) {
         if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
             let _ = container.kill(
                 libcontainer::signal::Signal::try_from("SIGKILL")
@@ -443,54 +446,59 @@ pub(super) async fn finalize_termination_for_test(
     finalize_termination(&ctx, TerminationReason::Graceful).await;
 }
 
-/// Read the cgroup-v2 `memory.events` file's `oom_kill` counter.
-///
-/// Format (one key/value per line, separated by a single space):
-///
-/// ```text
-/// low 0
-/// high 0
-/// max 0
-/// oom 0
-/// oom_kill 0
-/// oom_group_kill 0
-/// ```
-///
-/// True only if `pid` names a process that is still running — NOT one
-/// that has exited but lingers as a zombie. `/proc/<pid>` (and so a bare
-/// `Path::exists`) persists for a zombie, so liveness polling must read
-/// `/proc/<pid>/stat` and exclude state `Z`. This matters because
-/// `with_detach(true)` reparents the sandbox init away from the daemon,
-/// which therefore never reaps it; after the init exits it sits as a
-/// zombie until its new reaper collects it.
-///
-/// The `stat` layout is `pid (comm) STATE ...`; `comm` may itself contain
-/// spaces or `)`, so we split on the LAST `)` and take the next token.
-/// A missing/unreadable file means the pid is gone → not alive.
-pub(super) fn pid_alive(pid: i32) -> bool {
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => stat
-            .rsplit_once(')')
-            .and_then(|(_, rest)| rest.split_whitespace().next())
-            .map(|state| state != "Z")
-            .unwrap_or(false),
-        Err(_) => false,
+/// The fields needed to observe a process without treating unreadable evidence
+/// as death. Linux permits arbitrary bytes in `comm`, including `)` and bytes
+/// that are not UTF-8; only the fields after its last `)` are ASCII.
+pub(super) struct ProcStat {
+    pub(super) state: u8,
+    pub(super) starttime: u64,
+}
+
+fn parse_proc_stat(stat: &[u8]) -> io::Result<ProcStat> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "malformed /proc stat");
+    let end = stat.iter().rposition(|b| *b == b')').ok_or_else(invalid)?;
+    let mut fields = stat[end + 1..]
+        .split(|b| b.is_ascii_whitespace())
+        .filter(|s| !s.is_empty());
+    let state = fields.next().filter(|s| s.len() == 1).ok_or_else(invalid)?[0];
+    // Having consumed field 3 (state), field 22 (starttime) is index 18.
+    let starttime = fields
+        .nth(18)
+        .and_then(|s| std::str::from_utf8(s).ok())
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(invalid)?;
+    Ok(ProcStat { state, starttime })
+}
+
+/// Only ENOENT establishes absence. EMFILE, permission failures and malformed
+/// contents leave the observation unavailable, never "already dead".
+pub(super) fn read_proc_stat(pid: i32) -> io::Result<Option<ProcStat>> {
+    match std::fs::read(format!("/proc/{pid}/stat")) {
+        Ok(stat) => parse_proc_stat(&stat).map(Some),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
-/// Poll [`pid_alive`] every 50 ms until it reads false or `bound`
-/// elapses; returns whether the pid is dead (or a zombie) at the end.
-/// The ONE liveness wait for every kill this backend issues — the
-/// wall-clock arm's two grace waits and `destroy()`'s observation
-/// (future/0088). A bare `/proc/<pid>` existence poll is NOT this: a
-/// reparented zombie keeps its `/proc` entry, so such a poll burns the
-/// whole bound on every SUCCESSFUL kill and still reports "alive".
-pub(super) async fn wait_for_death(pid: i32, bound: Duration) -> bool {
+/// Zombies are dead even though their reaper has not removed `/proc/<pid>`.
+/// Other read failures are unavailable evidence and must not authorize cleanup.
+pub(super) fn pid_alive(pid: i32) -> io::Result<bool> {
+    Ok(read_proc_stat(pid)?.is_some_and(|stat| !matches!(stat.state, b'Z' | b'X')))
+}
+
+/// Poll every 50 ms until death or the bound. Unavailable evidence returns an
+/// error; callers must retain a possibly live sandbox rather than claim death.
+pub(super) async fn wait_for_death(pid: i32, bound: Duration) -> io::Result<bool> {
     let deadline = std::time::Instant::now() + bound;
-    while pid_alive(pid) && std::time::Instant::now() < deadline {
+    loop {
+        if !pid_alive(pid)? {
+            return Ok(true);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
         sleep(Duration::from_millis(50)).await;
     }
-    !pid_alive(pid)
 }
 
 /// What the supervisor knows about OOM at exit (future/0085). The
@@ -557,6 +565,62 @@ pub(crate) fn parse_oom_kill(contents: &str) -> u64 {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn unavailable_proc_stat_is_not_death() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let pid = std::process::id() as i32;
+        assert!(pid_alive(pid).unwrap());
+        let (hogs, restore) = crate::test_support::exhaust_descriptors();
+        let observation = wait_for_death(pid, Duration::ZERO).await;
+        drop(hogs);
+        drop(restore);
+        assert_eq!(observation.unwrap_err().raw_os_error(), Some(24));
+        assert!(pid_alive(pid).unwrap());
+    }
+
+    #[test]
+    fn proc_stat_accepts_non_utf8_process_names_and_rejects_malformed_fields() {
+        use std::io::BufRead as _;
+        use std::process::{Command, Stdio};
+
+        // The shell remains alive in `read`; closing stdin below lets it exit
+        // even if an assertion fails. No external sleep process is left behind.
+        let mut child = Command::new("sh")
+            .args([
+                "-c",
+                "printf '\\377 ) x' > /proc/$$/comm; printf 'ready\\n'; read reply",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        let pid = child.id() as i32;
+        let bytes = std::fs::read(format!("/proc/{pid}/stat")).unwrap();
+        let alive = pid_alive(pid);
+        let starttime = super::super::firecracker::read_proc_starttime(pid);
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert_eq!(ready, "ready\n");
+        assert!(std::str::from_utf8(&bytes).is_err(), "real non-UTF-8 comm");
+        assert!(
+            alive.unwrap(),
+            "a live process with an arbitrary name stays live"
+        );
+        assert!(
+            starttime.is_some(),
+            "the same bytes preserve the VMM identity"
+        );
+        assert!(parse_proc_stat(b"123 (x) R").is_err());
+        assert!(parse_proc_stat(b"garbage").is_err());
+    }
+
     /// T8 (future/0085): the three evidence arms stay distinct.
     #[test]
     fn exit_evidence_table() {
@@ -592,7 +656,9 @@ mod tests {
         // Alive: the wait runs its bound out and says so.
         let started = std::time::Instant::now();
         assert!(
-            !wait_for_death(pid, Duration::from_millis(200)).await,
+            !wait_for_death(pid, Duration::from_millis(200))
+                .await
+                .unwrap(),
             "a running process must read alive"
         );
         assert!(started.elapsed() >= Duration::from_millis(200));
@@ -601,7 +667,7 @@ mod tests {
         // still exists (state `Z`).
         child.kill().expect("kill");
         assert!(
-            wait_for_death(pid, Duration::from_secs(2)).await,
+            wait_for_death(pid, Duration::from_secs(2)).await.unwrap(),
             "a zombie must read dead — its /proc entry is still there"
         );
         assert!(
