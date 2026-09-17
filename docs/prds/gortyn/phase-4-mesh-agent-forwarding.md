@@ -144,8 +144,9 @@ seat** is the seat whose sandbox or host-side shell asks.
    - *Extensible by frames as well as by fields.* After acceptance, a frame
      whose body is absent or unrecognized is IGNORED and resets no timer
      (with prost an unknown `oneof` arm decodes as absent, so making it fatal
-     would foreclose every future frame type on a forever-wire); on the open
-     and decision frames an absent body is fatal.
+     would foreclose every future frame type on a forever-wire); an absent
+     decision body is fatal. The open has no `body`: an absent or invalid
+     `correlation_id` refuses `malformed` under its field rule.
    - *Version fallback is a redial* (`MeshTransport::dial` takes one ALPN),
      and a redial is attacker-forceable by dropping packets. It is safe
      because authority never depends on the ALPN version: a principal-bearing
@@ -515,10 +516,11 @@ Length-prefixed prost over one `MeshStream`: a `u32` big-endian byte length,
 then the message. The agent module enforces ITS OWN caps on the length claim,
 before allocation — the shared `coord` reader's cap is a fixed 4 MiB constant,
 so it is parameterized or not used: `AGENT_OPEN_MAX_LEN` = 1,024 bytes on the
-FIRST frame (a maximal legal open frame is 144 bytes — a 36-byte
+FIRST frame (the maximal encoding of the DEFINED open fields is 144 bytes — a 36-byte
 `correlation_id`, a 36-byte `sandbox_id` and a 64-byte hash, plus 8 bytes of
-tags and lengths — and any member reaches this frame before membership is
-resolved); `AGENT_MAX_FRAME_LEN` = the
+tags and lengths; permitted unknown fields can make the encoding larger,
+still within the 1,024-byte cap — and any member reaches this frame before
+membership is resolved); `AGENT_MAX_FRAME_LEN` = the
 broker's `MAX_FRAME_LEN` (262,144) + 64 bytes thereafter (the COMPUTED prost
 overhead of a maximal `AgentRequest` is 8 bytes — two tag bytes and two
 3-byte length varints).
@@ -551,7 +553,7 @@ message AgentFrame {
     AgentRequest request = 1;    // dialer → server ONLY
     AgentReply reply = 2;        // server → dialer ONLY, only while a request is pending
     AgentRefused refused = 3;    // server → dialer ONLY, only while a request is pending
-    AgentProgress progress = 4;  // server → dialer ONLY
+    AgentProgress progress = 4;  // server → dialer ONLY, accepted-idle or request-pending
   }
 }
 // Exactly ONE ssh-agent protocol message: the type byte then its payload.
@@ -564,12 +566,15 @@ message AgentProgress {}
 
 **State machine.** Requests on one stream are strictly sequential, and that
 is ENFORCED: a `request` received while one is pending ends the stream before
-any verdict — no upstream contact, no spend (the broker's bind and taint
-state is order-dependent). Each arm is legal in exactly one direction and
-state, as annotated; a recognized arm that is illegal where it arrives ends
-the stream. After acceptance an absent or unrecognized body is ignored and
-resets no timer; on the open and decision frames it is fatal. Unknown FIELDS
-are ignored everywhere. Every inner-message fault — an empty `message`, a
+any verdict, upstream contact or spend FOR THE SECOND REQUEST (the broker's
+bind and taint state is order-dependent). A spend already made for the first
+request remains spent (decision 11). Each arm is legal only in its annotated
+direction and states; progress is legal both accepted-idle and request-pending.
+A recognized arm that is illegal where it arrives ends the stream. After
+acceptance an absent or unrecognized body is ignored and resets no timer; an
+absent decision body is fatal. The open has no `body`: a missing or invalid
+`correlation_id` refuses `malformed`. Unknown FIELDS are ignored everywhere.
+Every inner-message fault — an empty `message`, a
 forbidden type, a malformed blob — is a per-request `refused` or a stream
 end, NEVER a connection close (the local driver's socket-close maps to a
 stream end here), so one stream cannot take a peer's other streams down.
@@ -763,16 +768,18 @@ per-item close-text line: what shipped, the deviation, the pinning test
   runs with every OTHER conditional service on).
 - **P4-2** The open frame: a non-canonical `correlation_id` or a malformed
   slot refuses `malformed`; an absent slot is accepted; unknown fields are
-  ignored; an absent body on the open or decision frame is fatal. Raw-byte
-  vectors are committed for every message.
+  ignored. An empty decoded open has a missing `correlation_id` and refuses
+  `malformed`; the open has no oneof body. An absent decision body is fatal.
+  Raw-byte vectors are committed for every message.
 - **P4-3** The caps, enforced on the LENGTH CLAIM before allocation by the
   agent module's own reader: `AGENT_OPEN_MAX_LEN` on the first frame;
   `AGENT_MAX_FRAME_LEN` thereafter (a maximal legal request round-trips, one
   byte more refuses); an inner `message` that is empty or above the broker's
   cap refuses.
 - **P4-4** The state machine: a `request` while one is pending ends the
-  stream before any verdict (no upstream contact, no spend); each recognized
-  arm arriving in the wrong direction or state ends the stream (four vectors);
+  stream before any verdict, upstream contact or spend for that second request;
+  any first-request spend stands. Each recognized arm arriving in the wrong
+  direction or state ends the stream (four vectors);
   an absent or unrecognized body after acceptance is ignored and resets no
   timer.
 - **P4-5** A first-frame timeout (either end) ends that stream only.
