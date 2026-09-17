@@ -641,6 +641,39 @@ impl FirecrackerBackend {
         by_session: SessionId,
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
+        self.create_with_placement(
+            pass,
+            spec,
+            owner,
+            owning_task,
+            by_session,
+            network_policy_cap,
+            super::fc_cgroup::place_vmm,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn create_with_placement<F>(
+        self: &Arc<Self>,
+        pass: CapabilityCheckPass,
+        spec: SandboxSpec,
+        owner: UserId,
+        owning_task: Option<TaskId>,
+        by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
+        place: F,
+    ) -> Result<Sandbox, SandboxError>
+    where
+        F: FnOnce(
+                SandboxId,
+                i32,
+                u64,
+            )
+                -> Result<super::fc_cgroup::VmmCgroup, super::fc_cgroup::PlacementError>
+            + Send
+            + 'static,
+    {
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
             return Err(SandboxError::KindMismatch {
                 operation: "create",
@@ -1104,33 +1137,58 @@ impl FirecrackerBackend {
         // byzantion/8.4 (PRD ledgers 9 + 14): place the VMM in its
         // per-sandbox cgroup BEFORE InstanceStart, so every guest
         // memory fault from first boot is charged to the scope.
-        // Failure DEGRADES loudly — no VM-OOM classification, guest
-        // RAM still capped by mem_size_mib — never a create failure
-        // (cgroup-less hosts ran 8.1–8.3 sandboxes and must keep
-        // running them; the hermetic CI lane has no session bus).
+        // Before add_task is attempted, unavailable host support still
+        // degrades: cgroup-less 8.1–8.3 hosts and hermetic CI keep working.
+        // After that boundary an error may own a unit without a ceiling;
+        // kill/reap and remove it before returning a failed create.
+        use super::fc_cgroup::PlacementError;
         let memory_bytes = spec.limits.memory_bytes;
-        let vmm_cgroup = match tokio::task::spawn_blocking(move || {
-            super::fc_cgroup::place_vmm(sandbox_id, pid, memory_bytes)
-        })
-        .await
-        {
+        let placement =
+            tokio::task::spawn_blocking(move || place(sandbox_id, pid, memory_bytes)).await;
+        let vmm_cgroup = match placement {
             Ok(Ok(cg)) => Some(cg),
-            Ok(Err(e)) => {
+            Ok(Err(PlacementError::Unavailable(error))) => {
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
-                    error = %e,
-                    "vmm cgroup placement failed; VM-OOM classification degraded \
+                    %error,
+                    "vmm cgroup placement unavailable; VM-OOM classification degraded \
                      (guest RAM still capped by mem_size_mib)"
                 );
                 None
             }
-            Err(join_err) => {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %join_err,
-                    "vmm cgroup placement task failed; VM-OOM classification degraded"
-                );
-                None
+            failed => {
+                rollback(Some(pgid)).await;
+                let _ = child.wait().await;
+                let detail = match failed {
+                    Ok(Err(PlacementError::Partial { detail, cleanup })) => {
+                        let _ =
+                            tokio::task::spawn_blocking(move || cleanup.remove_best_effort()).await;
+                        detail
+                    }
+                    Err(join_err) => {
+                        // A panicked placement may already have created units.
+                        // Reconstruct their id-scoped removers after reaping.
+                        let _ = tokio::task::spawn_blocking(move || {
+                            use libcgroups::common::CgroupManager;
+                            let rootless = !rustix::process::geteuid().is_root();
+                            if (!rootless || libcgroups::systemd::booted())
+                                && let Ok(manager) = libcgroups::common::create_cgroup_manager(
+                                    super::fc_cgroup::cgroup_spec(sandbox_id, rootless))
+                                && let Err(error) = manager.remove()
+                            {
+                                tracing::warn!(%sandbox_id, %error, "failed placement scope rollback failed");
+                            }
+                            super::fc_cgroup::stop_slice_best_effort(sandbox_id);
+                        }).await;
+                        format!("placement task failed: {join_err}")
+                    }
+                    _ => unreachable!("successful and pre-placement outcomes handled above"),
+                };
+                let err =
+                    SandboxError::Backend(format!("firecracker cgroup placement failed: {detail}"));
+                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                    .await;
+                return Err(err);
             }
         };
 
@@ -1987,10 +2045,15 @@ mod tests {
         }
     }
 
-    /// A real child and real exit supervisor, with persisted lifecycle rows.
-    /// A non-group-leader child makes killpg(pid) fail with ESRCH while the
-    /// process remains alive, exercising the syscall result without a mock.
-    async fn destroy_fixture(group_leader: bool) -> DestroyFixture {
+    struct BackendRig {
+        backend: Arc<FirecrackerBackend>,
+        tmp: tempfile::TempDir,
+        pass: CapabilityCheckPass,
+        user: UserId,
+        session: SessionId,
+    }
+
+    async fn backend_rig() -> BackendRig {
         use proxenos_audit::SqliteAuditLog;
         use proxenos_capabilities::{
             CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
@@ -2059,13 +2122,17 @@ mod tests {
             .await
             .unwrap();
 
+        use std::os::unix::fs::PermissionsExt;
+        let binary = tmp.path().join("vmm-stub");
+        std::fs::write(&binary, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
         let backend = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
             state_dir: tmp.path().to_path_buf(),
             store: Arc::new(SandboxStore::new(pool)),
             audit,
             attribution: Arc::new(Attribution::new()),
             broker,
-            firecracker_binary: PathBuf::from("unused"),
+            firecracker_binary: binary,
             guest_kernel: PathBuf::from("unused"),
             guest_rootdisk: PathBuf::from("unused"),
             egress: None,
@@ -2073,6 +2140,25 @@ mod tests {
             agent: None,
             operator_known_hosts: Vec::new(),
         }));
+        BackendRig {
+            backend,
+            tmp,
+            pass,
+            user: user.id,
+            session: session.id,
+        }
+    }
+
+    /// A real child and real exit supervisor, with persisted lifecycle rows.
+    /// A non-group-leader child makes killpg(pid) fail with ESRCH while alive.
+    async fn destroy_fixture(group_leader: bool) -> DestroyFixture {
+        let BackendRig {
+            backend,
+            tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
         let mut command = tokio::process::Command::new("sleep");
         command.arg("30").kill_on_drop(true);
         if group_leader {
@@ -2095,10 +2181,10 @@ mod tests {
                     id: sandbox_id,
                     kind: SandboxKind::NativeLinuxVm,
                     name: "teardown-test".into(),
-                    owner_user: user.id,
+                    owner_user: user,
                     owning_task: None,
-                    created_by_session: session.id,
-                    authorizing_capability: cap.id,
+                    created_by_session: session,
+                    authorizing_capability: pass.capability_id(),
                     created_at: OffsetDateTime::now_utc(),
                     terminated_at: None,
                     termination_reason: None,
@@ -2136,7 +2222,7 @@ mod tests {
                 store: backend.store.clone(),
                 audit: backend.audit.clone(),
                 attribution: backend.attribution.clone(),
-                actor_user: user.id,
+                actor_user: user,
                 cid: 42,
                 live_control_channels: backend.control.live_control_channels.clone(),
                 pending_nonces: backend.control.pending_nonces.clone(),
@@ -2172,6 +2258,150 @@ mod tests {
             gate,
             dir,
         }
+    }
+
+    async fn check_placement_failure(partial: bool) {
+        use super::super::fc_cgroup::{self, PlacementError};
+        use crate::spec::{ResourceLimits, WasiFeatures};
+        use libcgroups::common::CgroupManager;
+        use prost::Message;
+
+        if partial && fc_cgroup::tests::rootless_gate_skips() {
+            return;
+        }
+        let BackendRig {
+            backend,
+            tmp: _tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
+        let spec = SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 500,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![],
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "placement-test".into(),
+            recipe_content_hash: String::new(),
+            name_hint: "placement-test".into(),
+        };
+        let observed = Arc::new(std::sync::Mutex::new(None));
+        let capture = observed.clone();
+        let cid = backend.next_cid.load(Ordering::Relaxed);
+        let result = backend
+            .create_with_placement(
+                pass,
+                spec,
+                user,
+                None,
+                session,
+                None,
+                move |id, pid, memory| {
+                    *capture.lock().unwrap() = Some((id, pid, None));
+                    if !partial {
+                        return Err(PlacementError::Unavailable(
+                            "injected before placement".into(),
+                        ));
+                    }
+                    fc_cgroup::place_vmm_with_add_task(id, pid, memory, |manager, pid| {
+                        // The error AND the side effect coexist: this is a real
+                        // StartTransientUnit, not a refusal before touching systemd.
+                        manager.add_task(pid).map_err(|e| e.to_string())?;
+                        let path = super::super::cgroup_fs_path_for_pid(pid.as_raw()).unwrap();
+                        assert_eq!(
+                            path.parent().unwrap().file_name().unwrap(),
+                            fc_cgroup::slice_unit_name(id).as_str()
+                        );
+                        assert!(path.join("cgroup.procs").exists());
+                        *capture.lock().unwrap() = Some((id, pid.as_raw(), Some(path)));
+                        Err("injected after transient unit created".into())
+                    })
+                },
+            )
+            .await;
+        let (id, pid, path) = observed.lock().unwrap().clone().unwrap();
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "VMM must be reaped"
+        );
+        assert!(backend.store.get_sandbox(id).await.unwrap().is_none());
+        assert!(backend.active_vms.read().await.is_empty());
+        assert!(!backend.sandbox_dir(id).exists());
+        assert!(backend.attribution.lookup_vsock(cid).await.is_none());
+        assert!(backend.control.pending_nonces.read().await.is_empty());
+        assert!(backend.control.pending_credentials.read().await.is_empty());
+        assert!(backend.control.pending_client_files.read().await.is_empty());
+        if partial {
+            let scope = path.expect("injection must have created the real scope");
+            let slice = scope.parent().unwrap();
+            let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+                while slice.exists() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .is_ok();
+            // Clean up even when a hand-spliced missing removal fails below.
+            if !stopped {
+                fc_cgroup::stop_slice_best_effort(id);
+            }
+            assert!(stopped, "partial placement must remove its scope and slice");
+            assert!(
+                matches!(result, Err(SandboxError::Backend(ref e))
+                if e.contains("cgroup placement failed: add vmm pid to cgroup: injected after transient unit created")),
+                "partial placement must fail before configuring the VMM: {result:?}"
+            );
+        } else {
+            // The stub has no API socket: reaching this failure proves that a
+            // pre-placement error still proceeds to configure the spawned VMM.
+            assert!(
+                matches!(result, Err(SandboxError::Backend(ref e))
+                if e.starts_with("firecracker configure:")),
+                "{result:?}"
+            );
+        }
+        let events = backend
+            .audit
+            .query(proxenos_audit::AuditQuery {
+                since_sequence: None,
+                event_kind: Some("sandbox.create_failed".into()),
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+                limit: Some(100),
+            })
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        let payload = SandboxCreateFailedPayload::decode(events[0].payload.as_slice()).unwrap();
+        assert_eq!(payload.reason, if partial { "fc_spawn" } else { "fc_api" });
+    }
+
+    #[tokio::test]
+    async fn placement_error_after_add_task_rolls_back_the_created_unit() {
+        check_placement_failure(true).await;
+    }
+
+    #[tokio::test]
+    async fn placement_unavailable_still_reaches_vm_configuration() {
+        check_placement_failure(false).await;
     }
 
     #[tokio::test]

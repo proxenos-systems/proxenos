@@ -10,10 +10,12 @@
 //! `create_cgroup_manager` surface.
 //!
 //! The cgroup is NOT the primary memory bound — Firecracker's
-//! `mem_size_mib` caps guest RAM structurally — so placement failure
-//! DEGRADES (a WARN at create + no VM-OOM classification), never
-//! fails the create: the hermetic CI lane has no session bus, and a
-//! host that ran 8.1–8.3 sandboxes must keep running them. The kill
+//! `mem_size_mib` caps guest RAM structurally — so failures BEFORE
+//! placement is attempted DEGRADE (a WARN + no VM-OOM classification):
+//! the hermetic CI lane has no session bus, and a host that ran
+//! 8.1–8.3 sandboxes must keep running them. Once `add_task` is attempted,
+//! failure is fatal: create kills/reaps the VMM and removes any units
+//! that the failed operation may already have created. The kill
 //! primitive stays `killpg` (ledger 8 rejected cgroup-scoped kills);
 //! `remove` here only reaps the emptied scope/directory (and, rootless,
 //! stops the slice).
@@ -132,10 +134,7 @@ fn slice_manager(sandbox_id: SandboxId) -> Result<AnyCgroupManager, String> {
 /// A placed per-VMM cgroup: the managers (kept for removal) + the
 /// cgroup-v2 filesystem paths the supervisor reads from.
 pub(super) struct VmmCgroup {
-    manager: AnyCgroupManager,
-    /// Rootless: the per-VM slice's manager (module doc). Root: none —
-    /// the cgroupfs directory has no GC and `manager` reaps it.
-    slice: Option<AnyCgroupManager>,
+    removal: CgroupRemoval,
     /// The VMM's own cgroup, `/sys/fs/cgroup/…` — derived from
     /// `/proc/<pid>/cgroup` at placement time, while the pid is alive
     /// (tokio's `wait()` reaps on exit, and a reaped pid has no `/proc`
@@ -166,23 +165,50 @@ impl VmmCgroup {
     /// and would leak without this. Blocking — call via
     /// `spawn_blocking`, and only AFTER the evidence read.
     pub(super) fn remove_best_effort(self) {
-        if let Err(e) = self.manager.remove() {
-            tracing::debug!(
-                path = %self.fs_path.display(),
-                error = %e,
-                "vmm cgroup removal failed (best-effort)"
-            );
+        self.removal.remove_best_effort();
+    }
+}
+
+/// Retained even when add_task errors after creating a unit. The caller kills
+/// and reaps the VMM before removal, including on the root cgroupfs path.
+pub(super) struct CgroupRemoval {
+    sandbox_id: SandboxId,
+    manager: AnyCgroupManager,
+    slice: Option<AnyCgroupManager>,
+}
+
+impl std::fmt::Debug for CgroupRemoval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CgroupRemoval")
+            .field("sandbox_id", &self.sandbox_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl CgroupRemoval {
+    pub(super) fn remove_best_effort(self) {
+        if let Err(error) = self.manager.remove() {
+            tracing::debug!(sandbox_id = %self.sandbox_id, %error,
+                "vmm cgroup removal failed (best-effort)");
         }
         if let Some(slice) = self.slice
-            && let Err(e) = slice.remove()
+            && let Err(error) = slice.remove()
         {
-            tracing::warn!(
-                path = %self.evidence_path.display(),
-                error = %e,
-                "vmm slice stop failed; the slice leaks until the next daemon start"
-            );
+            tracing::warn!(sandbox_id = %self.sandbox_id, %error,
+                "vmm slice stop failed; the slice leaks until the next daemon start");
         }
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum PlacementError {
+    #[error("{0}")]
+    Unavailable(String),
+    #[error("{detail}")]
+    Partial {
+        detail: String,
+        cleanup: Box<CgroupRemoval>,
+    },
 }
 
 /// Stop the per-VM slice of a sandbox this daemon is no longer
@@ -310,89 +336,120 @@ pub(super) fn place_vmm(
     sandbox_id: SandboxId,
     vmm_pid: i32,
     memory_bytes: u64,
-) -> Result<VmmCgroup, String> {
+) -> Result<VmmCgroup, PlacementError> {
+    place_vmm_with_add_task(sandbox_id, vmm_pid, memory_bytes, |manager, pid| {
+        manager.add_task(pid).map_err(|e| e.to_string())
+    })
+}
+
+// Inject the operation, not the placement verdict: a failed add_task can have
+// already created a transient unit. Both the boundary and cleanup stay real.
+pub(super) fn place_vmm_with_add_task(
+    sandbox_id: SandboxId,
+    vmm_pid: i32,
+    memory_bytes: u64,
+    add_task: impl FnOnce(&AnyCgroupManager, nix::unistd::Pid) -> Result<(), String>,
+) -> Result<VmmCgroup, PlacementError> {
     let rootless = !rustix::process::geteuid().is_root();
     if rootless && !libcgroups::systemd::booted() {
         // `create_cgroup_manager` PANICS (not Errs) on the systemd
         // path of an un-booted host — pre-check and degrade instead.
-        return Err("systemd is not booted; no user manager for the VMM scope".into());
+        return Err(PlacementError::Unavailable(
+            "systemd is not booted; no user manager for the VMM scope".into(),
+        ));
     }
     // The slice manager FIRST: it has no side effects, and a scope
     // placed without a remover for its slice would leak the slice.
     let slice = if rootless {
-        Some(slice_manager(sandbox_id)?)
+        Some(slice_manager(sandbox_id).map_err(PlacementError::Unavailable)?)
     } else {
         None
     };
     let manager = libcgroups::common::create_cgroup_manager(cgroup_spec(sandbox_id, rootless))
-        .map_err(|e| format!("create cgroup manager: {e}"))?;
+        .map_err(|e| PlacementError::Unavailable(format!("create cgroup manager: {e}")))?;
     // `add_task` BEFORE `apply`: the systemd driver creates the
     // transient scope around the pid (`StartTransientUnit` with
     // `PIDs=[pid]` — adoption is the one shape scopes support) and
     // its `Slice=` creates the per-VM slice implicitly; `apply`'s
     // SetUnitProperties needs the unit to exist (the v2 driver's
     // `add_task` creates the directory the same way).
-    {
-        let _placement_lock = if rootless {
-            Some(lock_slice_lifecycle().map_err(|e| format!("lock vmm slice placement: {e}"))?)
+    // Lock failure is pre-placement degradation: return BEFORE add_task,
+    // never proceed unlocked and reopen the sweep race under an I/O fault.
+    let placement_lock =
+        if rootless {
+            Some(lock_slice_lifecycle().map_err(|e| {
+                PlacementError::Unavailable(format!("lock vmm slice placement: {e}"))
+            })?)
         } else {
             None
         };
-        manager
-            .add_task(nix::unistd::Pid::from_raw(vmm_pid))
+    let placed = (|| -> Result<(PathBuf, PathBuf), String> {
+        add_task(&manager, nix::unistd::Pid::from_raw(vmm_pid))
             .map_err(|e| format!("add vmm pid to cgroup: {e}"))?;
-    }
-    let ceiling = memory_bytes.saturating_add(VMM_MEMORY_OVERHEAD_BYTES);
-    let memory = oci_spec::runtime::LinuxMemoryBuilder::default()
-        .limit(i64::try_from(ceiling).unwrap_or(i64::MAX))
-        .build()
-        .map_err(|e| format!("memory limit: {e}"))?;
-    let resources = oci_spec::runtime::LinuxResourcesBuilder::default()
-        .memory(memory)
-        .build()
-        .map_err(|e| format!("resources: {e}"))?;
-    manager
-        .apply(&ControllerOpt {
-            resources: &resources,
-            disable_oom_killer: false,
-            oom_score_adj: None,
-            freezer_state: None,
-        })
-        .map_err(|e| format!("apply memory ceiling: {e}"))?;
-    // Derive the fs path NOW: `add_task` returned, so the pid is
-    // visibly migrated (the systemd driver polls `cgroup.procs`; the
-    // v2 driver writes synchronously) and still alive.
-    let fs_path = super::cgroup_fs_path_for_pid(vmm_pid)
-        .ok_or_else(|| "derive cgroup fs path from /proc/<pid>/cgroup".to_string())?;
-    let evidence_path = if rootless {
-        // The scope MUST sit directly in its slice, or the sample at
-        // exit reads some other unit's counters: check the parent's
-        // name rather than trust the request.
-        let expected = slice_unit_name(sandbox_id);
-        match fs_path.parent() {
-            Some(parent) if parent.file_name().is_some_and(|n| n == expected.as_str()) => {
-                parent.to_path_buf()
+        drop(placement_lock);
+        let ceiling = memory_bytes.saturating_add(VMM_MEMORY_OVERHEAD_BYTES);
+        let memory = oci_spec::runtime::LinuxMemoryBuilder::default()
+            .limit(i64::try_from(ceiling).unwrap_or(i64::MAX))
+            .build()
+            .map_err(|e| format!("memory limit: {e}"))?;
+        let resources = oci_spec::runtime::LinuxResourcesBuilder::default()
+            .memory(memory)
+            .build()
+            .map_err(|e| format!("resources: {e}"))?;
+        manager
+            .apply(&ControllerOpt {
+                resources: &resources,
+                disable_oom_killer: false,
+                oom_score_adj: None,
+                freezer_state: None,
+            })
+            .map_err(|e| format!("apply memory ceiling: {e}"))?;
+        // Derive the fs path NOW: `add_task` returned, so the pid is
+        // visibly migrated (the systemd driver polls `cgroup.procs`; the
+        // v2 driver writes synchronously) and still alive.
+        let fs_path = super::cgroup_fs_path_for_pid(vmm_pid)
+            .ok_or_else(|| "derive cgroup fs path from /proc/<pid>/cgroup".to_string())?;
+        let evidence_path = if rootless {
+            // The scope MUST sit directly in its slice, or the sample at
+            // exit reads some other unit's counters: check the parent's
+            // name rather than trust the request.
+            let expected = slice_unit_name(sandbox_id);
+            match fs_path.parent() {
+                Some(parent) if parent.file_name().is_some_and(|n| n == expected.as_str()) => {
+                    parent.to_path_buf()
+                }
+                _ => {
+                    return Err(format!(
+                        "vmm scope {} is not inside its slice {expected}",
+                        fs_path.display()
+                    ));
+                }
             }
-            _ => {
-                return Err(format!(
-                    "vmm scope {} is not inside its slice {expected}",
-                    fs_path.display()
-                ));
-            }
-        }
-    } else {
-        fs_path.clone()
-    };
-    Ok(VmmCgroup {
+        } else {
+            fs_path.clone()
+        };
+        Ok((fs_path, evidence_path))
+    })();
+    let removal = CgroupRemoval {
+        sandbox_id,
         manager,
         slice,
-        fs_path,
-        evidence_path,
-    })
+    };
+    match placed {
+        Ok((fs_path, evidence_path)) => Ok(VmmCgroup {
+            removal,
+            fs_path,
+            evidence_path,
+        }),
+        Err(detail) => Err(PlacementError::Partial {
+            detail,
+            cleanup: Box::new(removal),
+        }),
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::backend::supervisor_task::read_oom_kill_count;
     use std::time::{Duration, Instant};
@@ -458,7 +515,7 @@ mod tests {
     /// True (and says why) where the user-manager tests cannot run:
     /// root, an un-booted systemd, or no session bus (the hermetic CI
     /// lane). The odin runs are the recorded proof (commit body).
-    fn rootless_gate_skips() -> bool {
+    pub(in crate::backend) fn rootless_gate_skips() -> bool {
         if rustix::process::geteuid().is_root() || !libcgroups::systemd::booted() {
             eprintln!("skipped: needs a rootless, systemd-booted host");
             return true;

@@ -67,6 +67,7 @@ filter = """
     (package(proxenos-sandbox) & test(/^native_linux::/)) |
     (package(proxenos-sandbox) & test(/^firecracker::/)) |
     (package(proxenos-sandbox) & test(/^backend::fc_cgroup::/)) |
+    (package(proxenos-sandbox) & test(/^backend::firecracker::/)) |
     (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
     (package(proxenos-sandbox) & test(/^native_windows_vm::/)) |
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
@@ -111,6 +112,7 @@ filter = """
     (package(proxenos-sandbox) & test(/^native_linux::/)) |
     (package(proxenos-sandbox) & test(/^firecracker::/)) |
     (package(proxenos-sandbox) & test(/^backend::fc_cgroup::/)) |
+    (package(proxenos-sandbox) & test(/^backend::firecracker::/)) |
     (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
     (package(proxenos-sandbox) & test(/^native_windows_vm::/)) |
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
