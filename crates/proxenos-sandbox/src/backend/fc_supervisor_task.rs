@@ -171,6 +171,28 @@ pub(super) fn classify_exit(
     (TerminationReason::BackendError(reason), code)
 }
 
+/// The terminal owner classifies once under the gate. A destroy hint keeps its
+/// Killed reason when OOM evidence is unavailable, but must disclose that gap.
+fn classify_outcome(
+    sandbox_id: SandboxId,
+    outcome: Outcome,
+    evidence: OomEvidence,
+    destroy_signalled: bool,
+) -> (TerminationReason, i32) {
+    let unavailable = evidence == OomEvidence::Unavailable;
+    let result = match outcome {
+        Outcome::WallClock => (TerminationReason::WallClockExceeded, -1),
+        Outcome::Exited(status) => classify_exit(status, evidence, destroy_signalled),
+    };
+    if unavailable && matches!(result.0, TerminationReason::Killed { signal: 9 }) {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            "firecracker supervisor: oom evidence unavailable; recording kill from destroy hint"
+        );
+    }
+    result
+}
+
 async fn run(mut ctx: Context) {
     let outcome = tokio::select! {
         status = ctx.child.wait() => match status {
@@ -261,10 +283,8 @@ async fn run(mut ctx: Context) {
         return;
     }
 
-    let (reason, exit_code) = match outcome {
-        Outcome::WallClock => (TerminationReason::WallClockExceeded, -1),
-        Outcome::Exited(status) => classify_exit(status, evidence, destroy_signalled),
-    };
+    let (reason, exit_code) =
+        classify_outcome(ctx.sandbox_id, outcome, evidence, destroy_signalled);
 
     // Walk-back of all per-sandbox state, matching destroy()'s order.
     // Taking the ActiveVm entry aborts the accept-loop tasks — the
@@ -329,6 +349,56 @@ mod tests {
 
     fn exit_code(code: i32) -> ExitStatus {
         ExitStatus::from_raw(code << 8)
+    }
+
+    #[test]
+    fn destroy_hint_with_unavailable_oom_evidence_warns_and_stays_killed() {
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let id = SandboxId(uuid::Uuid::new_v4());
+        tracing::subscriber::with_default(events.clone(), || {
+            assert_eq!(
+                classify_outcome(
+                    id,
+                    Outcome::Exited(sigkill()),
+                    OomEvidence::Unavailable,
+                    true
+                ),
+                (TerminationReason::Killed { signal: 9 }, -1)
+            );
+            assert_eq!(
+                events.snapshot(),
+                vec![(tracing::Level::WARN, id.to_string())]
+            );
+
+            // Positive OOM evidence still wins; readable/no-placement evidence
+            // needs no gap warning. A bare unavailable exit retains its suffix.
+            for evidence in [OomEvidence::Observed(0), OomEvidence::NoCgroup] {
+                assert_eq!(
+                    classify_outcome(id, Outcome::Exited(sigkill()), evidence, true),
+                    (TerminationReason::Killed { signal: 9 }, -1)
+                );
+            }
+            assert_eq!(
+                classify_outcome(
+                    id,
+                    Outcome::Exited(sigkill()),
+                    OomEvidence::Observed(1),
+                    true
+                ),
+                (TerminationReason::MemoryLimitExceeded, -1)
+            );
+            assert!(matches!(
+                classify_outcome(id, Outcome::Exited(sigkill()), OomEvidence::Unavailable, false).0,
+                TerminationReason::BackendError(ref message) if message.ends_with(OOM_EVIDENCE_UNAVAILABLE_SUFFIX)
+            ));
+            assert_eq!(
+                events.snapshot().len(),
+                1,
+                "only the missing-evidence kill needs this WARN"
+            );
+        });
     }
 
     /// T10 (future/0085): the classifier over the three evidence arms.
