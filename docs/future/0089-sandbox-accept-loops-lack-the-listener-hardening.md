@@ -1,8 +1,23 @@
 # future/0089 — the sandbox-side accept loops never got the hardening the IPC listener did
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** medium
+> **Resolved:** sandbox exit-path batch (2026-09-17) — adopted the already-public
+> `proxenos_ipc::UnixAcceptSupport` on the six tokio loops (four Firecracker mux
+> loops, the 9p share loop, the shared container egress loop): transient faults
+> and exhaustion are absorbed with the reserve + backoff, a fatal fault ends the
+> loop at WARN (egress: ERROR); macOS per-VM loops end only on "listener closed",
+> now at WARN; Windows per-UVM loops classify WSA codes via
+> `proxenos_hcs::classify_accept_error`. Pinned (each proved to discriminate by
+> reverting its site) by `inference_mux_recovers_descriptor_exhaustion_without_losing_queued_peers`,
+> `drop_loop_survives_descriptor_exhaustion`,
+> `p9_share_accept_loop_survives_descriptor_exhaustion`,
+> `inference_mux_ends_on_a_fatal_accept_fault_with_a_warn`,
+> `egress_listener_recovers_descriptor_exhaustion_and_serves_the_queued_peer`,
+> `egress_accept_loop_ends_on_a_fatal_fault_instead_of_spinning`,
+> `hvsocket_accept_fault_table`. The fd reserve is not extended beyond one per
+> listener by design (per-listener reserves on one table). PR #331.
 > **Blocking:** Nothing today. Both shapes need a descriptor-exhaustion or
 > resource-pressure event to bite; shape B self-heals, shape A does not (the
 > medium rating is shape A's — shape B alone would be low).

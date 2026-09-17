@@ -34,6 +34,9 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - The share ceiling and the descriptor budget are ONE change: the bounded fid
   table, the per-share reservation and `NOFILE_TARGET` move together, and a
   create that cannot reserve refuses with the existing `unavailable` code.
+- The per-VM mux accept loops (control/egress/inference/drop/9p) share the
+  IPC listener's fault classification (`proxenos_ipc::UnixAcceptSupport`);
+  only a fatal `accept(2)` ends one, and never silently (WARN).
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR

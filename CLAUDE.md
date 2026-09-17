@@ -230,8 +230,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
   outside; other backend-specific awaited cleanup remains inside, including
   Windows helper shutdown (`docs/future/0090`).
-- Each Unix IPC listener and the three per-sandbox listeners hold one spare
-  descriptor across `accept(2)` — best effort, never a guarantee (invariants.md).
+- Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress) holds one
+  spare descriptor across `accept(2)` — best effort, never a guarantee — absorbs
+  transient/exhaustion faults, and ends only on a fatal one, at WARN or above
+  (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;

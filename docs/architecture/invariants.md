@@ -1165,6 +1165,26 @@ See also `docs/architecture/sandboxing.md`,
   door); pinned by `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello`,
   `inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers` and
   `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients`. The
+  Firecracker per-VM mux loops (control, egress, inference, drop, 9p share) and the
+  shared Linux egress UDS loop adopt the same support (`future/0089` — before it the mux
+  loops ENDED on any accept error at `debug!`, below the daemon's `info` default, and
+  the shared egress loop re-polled a sustained `EMFILE` with no reserve and no pause): a
+  transient fault or exhaustion never ends a loop, and a fatal fault ends it at WARN
+  (the shared egress loop at ERROR — nothing restarts it) — never below the daemon's
+  default level. The macOS per-VM loops accept on AVF's own listener, whose only error
+  is "listener closed" (the VM's delegate channel is gone), so they end on it — at WARN,
+  nothing to classify; the Windows per-UVM loops classify `WSAGetLastError` through
+  `proxenos_hcs::classify_accept_error` (`WSAEMFILE`/`WSAENOBUFS` back off,
+  `WSAECONNRESET`/`WSAECONNABORTED`/`WSAEINTR` retry, else fatal). Pinned by
+  `inference_mux_recovers_descriptor_exhaustion_without_losing_queued_peers`,
+  `drop_loop_survives_descriptor_exhaustion`,
+  `p9_share_accept_loop_survives_descriptor_exhaustion`,
+  `inference_mux_ends_on_a_fatal_accept_fault_with_a_warn` (the level itself),
+  `egress_listener_recovers_descriptor_exhaustion_and_serves_the_queued_peer`,
+  `egress_accept_loop_ends_on_a_fatal_fault_instead_of_spinning` and
+  `hvsocket_accept_fault_table`; the hermetic fatal injection is a connected socket
+  pair posing as the listener (`accept(2)` ⇒ `EINVAL`), because `shutdown(2)` on a
+  real listener leaves tokio's non-blocking accept parked on `EAGAIN` forever. The
   sibling per-sandbox inference plane was already bounded (`mpsc::channel(16)` +
   `try_send`); egress was the asymmetric omission. **Revisit trigger:** a legitimate
   workload refused at the cap means the number is wrong, not the rule — raise
