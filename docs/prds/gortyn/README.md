@@ -8,8 +8,8 @@
 > forwarding + the joint demo). `gortyn/phase-1` is the producer both SSH
 > phases consume; both consumed it on the real fleet — phase 2's admission
 > class and phase 3's signing class, the latter under the seq-4 ceremony that
-> first carried `ssh-signing` grants; phase 4 is next, and its entry gate's
-> first half is met.
+> first carried `ssh-signing` grants; phase 4 is next, its entry gate is MET,
+> and its decisions were locked at its planning session (2026-09-17).
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
 > to ten) — phase-3 is NOT the generation close. Stated intent: gortyn stays
@@ -119,9 +119,19 @@ Phase 3's former Increment 2, carved out on 2026-09-04: the agent endpoint
 as the iroh ALPN tenant `proxenos/agent/1`, so any seat's sandboxes and
 shells sign through the key-holding seat's upstream agent under the same
 per-signature policy — enforcement at the key-holding seat, `ForwardAgent
-yes` retired — plus the joint demo phase 2 deferred at its close. Not
-scheduled: the entry gate is the phase-3 close and a sequencing decision
-against the live factor channel.
+yes` retired — plus the joint demo phase 2 deferred at its close. Built as
+gortyn/4.1–4.6 on one feature branch (`gortyn/phase-4`), closing at `0.27.0`.
+
+*Sequencing decided 2026-09-17, on the architecture rather than on volume:
+this phase runs BEFORE the live factor channel.* Forwarding is the one case
+where the approver is not at the enforcing seat, so it is what defines what a
+prompt must render — the requester — and a prompt surface frozen first would
+repeat the gortyn/1.1 approval-surface defect; ADR 0034 decision 4 builds on
+counted budgets this phase is the first to exercise on the fleet; and G6's
+in-flight ordering is the rule a pending prompt needs under revocation. The
+forward risk (a `/1` wire that a prompt later invalidates) is closed by five
+normative conditions in the PRD's locked decision 1; the reverse risk has no
+such fix. No track reshape, so no ADR.
 
 ## Candidate later phases (unnumbered — candidates, not commitments)
 
@@ -129,11 +139,34 @@ against the live factor channel.
   the phone. Deliberately NOT in phases 1–3: Proxenos Root's bounded egress
   and file-based ceremony I/O are load-bearing invariants, so a live channel
   is its own designed phase with its own ADR. Entry gate: the standing-grant
-  workflow demonstrably failing the operator (prompt-class demand recorded in
-  audit denials), or scheduling the phone-resident-keys increment (retained
-  in the phase-3 PRD, re-homed with this phase).
+  workflow demonstrably failing the operator, or scheduling the
+  phone-resident-keys increment (retained in the phase-3 PRD, re-homed with
+  this phase). *Sequenced AFTER gortyn/phase-4 (decided 2026-09-17); its ADR
+  takes phase 4's as-built requester model and counted-budget evidence as
+  inputs. Gate wording corrected the same day:* the earlier text read
+  "prompt-class demand recorded in audit denials", which cannot fire for
+  `ssh-signing` under `on` — a key covered only by a prompt-marked record is
+  WITHHELD from the identities answer, so a stock client never asks to sign
+  with it and the demand shows as `agent.request`'s `identities_withheld`
+  count, never as a `prompt_unavailable` denial (the advisory denial does
+  record under `audit`). Demand is therefore read from withheld prompt-class
+  identities or from the operator's own stated need.
 - **`privileged-command` class** — sudo approval-phase enforcement; designed
   first-class in the phase-1 registry, demand-triggered.
+- **Windows fleet-SSH parity** (recorded 2026-09-17 at the phase-4 planning) —
+  Windows is behind on all three SSH phases, and the gaps are feature work,
+  not validation, so they are a phase rather than a phase-4 milestone:
+  phase 2's Windows-TARGET carve-out (the Windows seats still answer on :22);
+  phase 3's decision 8 (no named-pipe upstream client for
+  `\\.\pipe\openssh-ssh-agent`, and the HCS tier refuses the agent directive
+  typed); and phase 4, where a Windows seat neither serves nor dials
+  `proxenos/agent/1`. Smallest first step: a Windows KEY-HOLDING seat needs
+  only the named-pipe upstream client — the door's driver is already generic
+  over its socket. A Windows dialing seat needs the HCS agent door, a
+  host-side named-pipe door, and `proxenos-ssh enable` writing a pipe-path
+  `IdentityAgent`. Entry gate, as phase 3's decision 8 wrote it: the
+  source-only posture ends (OV signing). Phase 4 meanwhile proves on mjolnir
+  that currently supported Windows behaviour is unchanged (gortyn/4.5).
 - **Ceremony transport** — the rail is file-based today and AirDrop is only the
   convenient Mac delivery, so emailing an attachment already works from a Linux
   or Windows seat; this phase would be about *ergonomics*, not capability. The

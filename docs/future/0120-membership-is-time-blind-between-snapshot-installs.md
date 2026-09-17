@@ -1,0 +1,64 @@
+# future/0120 — mesh membership is time-blind between snapshot installs
+
+> **Status:** Open
+> **Kind:** hardening
+> **Blocking:** Not blocking. A member cert's `not_after_unix` is judged ONCE,
+> when a snapshot installs: `AuthorizedSet::from_snapshot` takes `now_unix` and
+> an individually-expired cert simply never enters the set. After that the
+> membership predicates are time-blind — `AuthorizedSet::contains`,
+> `endpoint_of` and `sole_device_uuid_of` take no clock, the supervisor's
+> membership sweep asks only "did this peer leave the set", and
+> `not_after_of`'s one consumer is the seat's OWN aging warning
+> (`GrantPlane::seat_cert_not_after`). So a member whose cert lapses while the
+> daemon runs stays authorized until a newer snapshot installs or the daemon
+> restarts — and a path attacker who can delay snapshot delivery (coordinator
+> fetch and push ride the mesh) can hold a DETACHED seat's authorization open
+> the same way, bounded only by grant TTLs and the 90-day set staleness
+> ceiling. Surfaced 2026-09-17 by the gortyn/phase-4 threat-model review
+> (relay lens) and verified against the tree at `6e468555`.
+> **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
+> (locked decisions 3 and 7; P4-13),
+> [the phase-4 threat-model review](../prds/gortyn/phase-4-threat-model-review.md)
+> (operator ruling 3), [ADR 0019](../decisions/0019-mesh-cert-format-v2-relay-set-and-domain-separation.md)
+> (the snapshot format), [ADR 0012](../decisions/0012-zero-knowledge-boundary.md)
+> (the relay sees and can delay, never forge).
+
+## What phase 4 does about it, and what it leaves
+
+`proxenos/agent/1` closes the gap for itself: the key-holding seat refuses a
+requester whose cert, per the request's own membership snapshot, has expired
+(`peer_not_member`), at open and per request — an offline check on the seat's
+own clock that no path attacker can influence. That makes a member cert's
+expiry a hard upper bound on how long a delayed detach can keep a requester
+signing.
+
+Every OTHER consumer of membership keeps the time-blind behaviour:
+the membership gate at connection accept (and its symmetric dial-side twin),
+the epoch sweep, `proxenos/ssh/1` admission (`peer_is_member` in the shared
+verify path), and the envelope-gated `a2a` and `inference` planes (whose
+envelopes carry their own short TTL, which bounds them differently).
+
+## The shape of a fix
+
+One time-aware predicate, applied where membership is judged rather than per
+tenant: the accept gate and the sweep treat a member whose `not_after_unix`
+has passed as having left the set (close code and `GoneReason` as for a
+revocation — or a distinct observation-based reason, since "expired" and
+"revoked" call for different operator actions), and `peer_is_member` in
+`proxenos-grants` takes the clock it is already handed. Verifier policy stays
+strictness-only, so this is a tightening the policy rule permits.
+
+Two things to settle before building it: a fleet whose certs all lapse at once
+(the October re-mint is exactly this shape) must fail LOUDLY rather than as a
+silent partition — the aging warning is the existing instrument and
+[`future/0116`](0116-aging-band-warning-names-only-the-set-age.md) is its known
+gap; and the seat's own clock becomes a liveness dependency for every
+connection, so clock skew needs a stated tolerance.
+
+## Triggers
+
+A second tenant whose authority is a standing grant rather than a short-lived
+envelope; coordinator carriage of grant sets
+([`future/0102`](0102-grant-set-coordinator-carriage.md)), which would put
+grant-set OMISSION on the attacker's path too; or any deployment whose relays
+are not the operator's own.
