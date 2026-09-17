@@ -119,6 +119,8 @@ pub mod spec;
 pub(crate) mod ssh_plumbing;
 pub mod store;
 pub mod supervisor;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod wasm;
 pub mod windows_guest_image;
 

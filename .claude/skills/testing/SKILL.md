@@ -140,7 +140,10 @@ Exit codes: 0 met · 1 usage · 2 violated · 4 instrument error.
 which is the isolation the whole approach rests on. `df` before a sweep and
 `cargo clean` after heavy sessions: each concurrent job carries its own ≥ 2 GB
 tree, and `target/` has reached ~650 GB on this machine. Keep sweep
-concurrency at 2–3.
+concurrency at 2–3 on the Mac. Concurrency is the HOST's knob, not the
+suite's: cargo-mutants reads `CARGO_MUTANTS_JOBS`, and each devbox's
+`FLEET_TOOLCHAIN_ENV` sets it to what the box can carry (odin: 8, with
+`TMPDIR` on disk — `tools/fleet/README.md` → "Mutation sweeps on the box").
 
 **Worktree footgun:** panoptest walks upward for `panoptest.toml` with no
 `.git` boundary, and this repo keeps worktrees *inside* itself

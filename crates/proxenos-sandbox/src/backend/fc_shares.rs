@@ -461,15 +461,20 @@ pub(super) async fn run_p9_share_accept_loop(
     share_index: usize,
 ) {
     let occupied = Arc::new(AtomicBool::new(false));
+    // future/0089: the shared IPC accept support (see the control loop in
+    // `firecracker.rs`). The share plane is the one closest to the
+    // daemon's descriptor ceiling (8196 reserved per share), so an EMFILE
+    // here was the most likely way to lose a live VM's share for good.
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let stream = match listener.accept().await {
+        let stream = match accepting.accept(&listener).await {
             Ok((s, _)) => s,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     share_index,
                     error = %e,
-                    "firecracker 9p share mux accept loop ending"
+                    "firecracker 9p share mux accept loop closed on a fatal accept fault"
                 );
                 break;
             }
@@ -1227,6 +1232,49 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    /// future/0089 (T3): the 9p share mux loop survives descriptor
+    /// exhaustion — the plane closest to the daemon's descriptor ceiling.
+    /// Asserts loop LIVENESS, not a 9P session (an accepted peer is closed
+    /// by the fail-closed serving thread on a landlock-less host and served
+    /// on a landlock host, so peer semantics are host-dependent): the loop
+    /// is still running after the squeeze, and once the limit is restored a
+    /// fresh connect succeeds. Pre-fix the loop ended on the first EMFILE
+    /// and dropped the listener, so the fresh connect was refused.
+    #[tokio::test]
+    async fn p9_share_accept_loop_survives_descriptor_exhaustion() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping 9p share descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let sockdir = tempfile::tempdir_in("/tmp").unwrap();
+        let sock = sockdir.path().join("v.sock_52003");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let task = tokio::spawn(run_p9_share_accept_loop(
+            listener,
+            root.path().to_path_buf(),
+            SandboxId(uuid::Uuid::new_v4()),
+            0,
+        ));
+        tokio::task::yield_now().await;
+
+        let _queued = StdUnixStream::connect(&sock).unwrap();
+        let (hogs, restore) = crate::test_support::exhaust_descriptors();
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        assert!(
+            !task.is_finished(),
+            "EMFILE on the first accept must not end the 9p share accept loop"
+        );
+        drop(hogs);
+        drop(restore);
+        let _fresh = tokio::net::UnixStream::connect(&sock)
+            .await
+            .expect("the listener is still open after the descriptor squeeze");
+        assert!(!task.is_finished());
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
     }
 
     /// End-to-end through [`run_p9_share_accept_loop`]: the tokio-accepted

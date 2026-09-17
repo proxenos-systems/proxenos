@@ -874,21 +874,82 @@ See also `docs/architecture/sandboxing.md`,
 - **`TerminationReason` inference is observation-based, NOT exit-code-based.** With
   libcontainer's `with_detach(true)`, the init pid is reparented away from the
   daemon, so `waitid(P_PIDFD)` returns `ECHILD`. The supervisor decides reason from
-  {wall-clock-arm-fired, gate.destroy_owns_cleanup, cgroup oom_kill counter}; the
-  `Killed { signal: <n> }` branch is unreachable for grandchild processes from the
-  daemon's vantage. `SandboxUnexpectedTerminationPayload.exit_code` is the
-  documented sentinel value `-1` (4.4b).
+  {wall-clock-arm-fired, gate.destroy_owns_cleanup, gate.destroy_signalled, cgroup
+  oom_kill counter}; the `Killed { signal: <n> }` branch is reachable ONLY as an
+  observation — the supervisor after a kill `destroy()` issued but could not
+  confirm (the `destroy_signalled` hint, OOM still first), or `destroy()` itself
+  having observed the init dead or zombie — never as an inference from an exit code.
+  `SandboxUnexpectedTerminationPayload.exit_code` is the documented sentinel value
+  `-1` (4.4b). **A `destroy()` records a terminal row only on an observation; an
+  unconfirmed teardown never becomes a completed one** (`future/0088`, ruled
+  2026-09-16). Native Linux classifies its own stop (`classify_destroy`):
+  **Dead** — a kill call was attempted (libcontainer `kill(SIGKILL, all)`, or the
+  identity-checked `cgroup.kill`) AND `wait_for_death(init_pid, 5 s)` observed the
+  init dead or zombie ⇒ `Killed { 9 }`, host teardown, `sandbox.destroyed`, `Ok`;
+  **Unaddressable** — libcontainer state absent AND `reconcile_kill_target` refuses
+  the pid's cgroup, so nothing was signalled ⇒ `Orphaned` (reconcile's
+  `backend_unreachable` meaning), one WARN naming the id and "NO kill issued",
+  `Ok`; **Unconfirmed** — a kill call was attempted but the init is still alive at
+  the bound, or its death could not be observed because `/proc` was unreadable
+  or malformed (the kill result only shapes the message; the observation dominates
+  it, so `kill: Err` + a dead init is Dead) ⇒ NOTHING recorded: no ownership stored, no
+  host teardown, no libcontainer delete; the row stays ACTIVE with its active
+  entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
+  `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). The
+  other three backends consult their stop the same way (Windows `shutdown_uvm`,
+  macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an error from
+  the stop observation claims nothing and leaves the entry, the supervisor and
+  the row intact. For Firecracker, a failed signal still proceeds to the death
+  observation; only a successful signal sets the reason hint. Linux `/proc`
+  observations parse process names as bytes: non-UTF-8 `comm` is valid. Only
+  ENOENT establishes absence; other read or parse failures are unavailable
+  evidence, never death or a reaped VMM identity. The `Killed`-means-executed
+  reading (`future/0088` Q3) was rejected: an unconditional record is precisely
+  what let a failed kill leave a confined
+  payload untracked. Pinned by `classify_destroy_table` (T12),
+  `wait_for_death_is_zombie_aware` (T13),
+  `destroy_completes_host_teardown_when_libcontainer_state_is_gone` (T14, the
+  `Orphaned` row), `destroy_unconfirmed_keeps_the_sandbox_active_and_a_retry_succeeds`
+  (T15), `supervisor_records_killed_after_an_unconfirmed_destroy` +
+  `supervisor_records_graceful_when_no_destroy_signalled` (T16, both orderings),
+  `destroy_keeps_the_uvm_active_when_shutdown_fails_and_a_retry_succeeds` (T17,
+  Windows), the two new `classify_exit_matrix` rows (Firecracker), and the three
+  live round-trips asserting `Killed { 9 }`. Independent review pins unavailable
+  evidence with `unavailable_proc_stat_is_not_death`,
+  `proc_stat_accepts_non_utf8_process_names_and_rejects_malformed_fields`,
+  `destroy_unreadable_proc_keeps_the_sandbox_active`,
+  `unavailable_vmm_identity_is_not_a_reaped_process`, and
+  `destroy_unavailable_vmm_identity_keeps_the_entry_and_observer`. Firecracker's
+  real-child tests `failed_group_kill_does_not_label_a_later_exit_as_destroyed`
+  and `successful_group_kill_sets_the_hint_and_records_one_destroy` distinguish
+  failed from successful signalling. T15 and both T16 orderings register a real
+  egress policy: an unconfirmed destroy retains it, while successful retry or
+  supervisor cleanup releases it before an idempotent destroy can mask a leak.
+  The oom counter is sampled BEFORE the `ExitGate` mutex is awaited
+  (`future/0085`): a `destroy()` holding the gate parks the supervisor for as long
+  as its teardown takes, and the emptied cgroup
+  does not wait. The sample is typed (`OomEvidence`: no cgroup / unavailable /
+  observed count) — an unreadable file is NOT a count of zero; on the container
+  tier unavailable evidence emits one WARN, then records `Graceful` without a
+  destroy hint or `Killed` with one (pinned by
+  `supervisor_samples_oom_evidence_before_waiting_on_the_exit_gate`,
+  `exit_evidence_table`).
 - **Supervisor/destroy cleanup ownership is claimed under one per-sandbox
   `ExitGate` mutex.** The active-map entry remains present until either path
-  holds `cleanup_in_progress`; only then does `destroy()` set
-  `destroy_owns_cleanup`, recheck that the entry still names the same gate, and
-  remove it. Every supervisor outcome takes the same mutex before testing the
-  flag, removing the active entry, or writing the terminal row/audit event. No
-  pre-lock "kill started" flag decides terminal ownership: removing the entry
-  or publishing a flag before taking the mutex opens a window where both paths
-  can write terminal state, or where `destroy()` returns while the supervisor
-  has not actually claimed it. The loser rechecks and becomes an idempotent
-  no-op. **What the winner owns is the ROW, not uniformly the stop or all
+  holds `cleanup_in_progress`; under it, `destroy()` rechecks the gate, stops and
+  OBSERVES the sandbox with the entry still present, and only on that observation
+  (init dead, or identity unprovable) sets `destroy_owns_cleanup` and removes the
+  entry. An unconfirmed stop claims no cleanup ownership and removes nothing;
+  it may set the reason hint after a successful signal. Every supervisor
+  outcome takes the same mutex before testing the flag, removing the active
+  entry, or writing the terminal row/audit event. No pre-lock "kill started"
+  flag decides terminal ownership: removing the entry or publishing a flag before
+  taking the mutex opens a window where both paths can write terminal state, or
+  where `destroy()` returns while the supervisor has not actually claimed it.
+  `ExitGate.destroy_signalled` is not such a flag: stored under the mutex only
+  after a kill call returned Ok, read under the mutex, and it changes only the
+  REASON the supervisor records, never who records it. The loser rechecks and
+  becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
   host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
     runs neither `Container::delete(true)` nor `remove_dir_all(container_root)`
@@ -901,12 +962,20 @@ See also `docs/architecture/sandboxing.md`,
     retains `Child` and therefore still performs `wait()`. If the wall-clock
     arm signals first, it releases the gate before that wait; a concurrent
     `destroy()` may conservatively signal the same still-identical group again
-    before reap. That is safe because destroy uses
-    `killpg_if_identity_matches`, but the gate does not promise exactly one
-    signal. The `wait()` is deliberately OUTSIDE the gate — it is unbounded (a
+    before reap. Destroy checks the handle starttime before signalling;
+    the gate does not promise exactly one signal. The `wait()` is deliberately
+    OUTSIDE the gate — it is unbounded (a
     VMM in uninterruptible sleep, most plausibly behind a hung in-daemon 9p
     backend, never returns) and the gate is what every concurrent `destroy()`
     blocks on. Cgroup removal is supervisor-owned and also outside the gate.
+    `destroy()` checks the handle's identity under the gate BEFORE claiming: a
+    mismatch means the VMM is already reaped and the supervisor is heading for
+    the gate with the real `ExitStatus`, so destroy returns `Ok` WITHOUT
+    claiming (the `future/0087` loser shape — the supervisor writes the row from
+    `classify_exit` and emits `sandbox.unexpected_termination`). Destroy may
+    then return while the supervisor is still in its ungated reap/cgroup
+    removal, so a `get_sandbox` can read an ACTIVE row for a sub-100 ms window;
+    the row converges without operator action.
   The `Arc::ptr_eq` "same gate" recheck under the mutex is belt-and-braces,
   not the guard against a replaced sandbox: a `SandboxId` is a fresh v4 UUID
   and every supervisor removes by id, so the entry cannot have been replaced
@@ -948,6 +1017,13 @@ See also `docs/architecture/sandboxing.md`,
   in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
+- **`destroy()` and `reconcile_at_startup` share one kill-addressing rule
+  (`reconcile_kill_target`).** Both reach the identity-checked `cgroup.kill`
+  fallback only when `Container::load` fails and treat a refused target
+  identically: no kill, row `Orphaned`. They differ only in what they can
+  observe afterwards — reconcile orphans unconditionally; destroy, when the
+  target IS admitted, waits the 5 s bound on `pid_alive` and refuses to close
+  the row while the init is alive (`future/0088`).
 - **The Firecracker backend's reconcile is identity-checked scoped kill, then
   orphan (byzantion/8.1, ADR 0023).** A `firecracker` child SURVIVES a daemon
   crash (spike S5), unlike an in-process AVF VM whose reference dies with the
@@ -1165,6 +1241,26 @@ See also `docs/architecture/sandboxing.md`,
   door); pinned by `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello`,
   `inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers` and
   `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients`. The
+  Firecracker per-VM mux loops (control, egress, inference, drop, 9p share) and the
+  shared Linux egress UDS loop adopt the same support (`future/0089` — before it the mux
+  loops ENDED on any accept error at `debug!`, below the daemon's `info` default, and
+  the shared egress loop re-polled a sustained `EMFILE` with no reserve and no pause): a
+  transient fault or exhaustion never ends a loop, and a fatal fault ends it at WARN
+  (the shared egress loop at ERROR — nothing restarts it) — never below the daemon's
+  default level. The macOS per-VM loops accept on AVF's own listener, whose only error
+  is "listener closed" (the VM's delegate channel is gone), so they end on it — at WARN,
+  nothing to classify; the Windows per-UVM loops classify `WSAGetLastError` through
+  `proxenos_hcs::classify_accept_error` (`WSAEMFILE`/`WSAENOBUFS` back off,
+  `WSAECONNRESET`/`WSAECONNABORTED`/`WSAEINTR` retry, else fatal). Pinned by
+  `inference_mux_recovers_descriptor_exhaustion_without_losing_queued_peers`,
+  `drop_loop_survives_descriptor_exhaustion`,
+  `p9_share_accept_loop_survives_descriptor_exhaustion`,
+  `inference_mux_ends_on_a_fatal_accept_fault_with_a_warn` (the level itself),
+  `egress_listener_recovers_descriptor_exhaustion_and_serves_the_queued_peer`,
+  `egress_accept_loop_ends_on_a_fatal_fault_instead_of_spinning` and
+  `hvsocket_accept_fault_table`; the hermetic fatal injection is a connected socket
+  pair posing as the listener (`accept(2)` ⇒ `EINVAL`), because `shutdown(2)` on a
+  real listener leaves tokio's non-blocking accept parked on `EAGAIN` forever. The
   sibling per-sandbox inference plane was already bounded (`mpsc::channel(16)` +
   `try_send`); egress was the asymmetric omission. **Revisit trigger:** a legitimate
   workload refused at the cap means the number is wrong, not the rule — raise
@@ -2646,11 +2742,72 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
 
 - **VM-OOM is classified; host kills are engineered away.** The VMM runs in
   a per-VM cgroup scope (rootless: the systemd user transient
-  `proxenos-vm-<id>.scope`; root: cgroupfs `/proxenos-vm/<id>`) whose ceiling
-  is `memory_bytes` + the fixed VMM overhead headroom — no in-guest workload
-  can trip the host kill by design; the supervisor classifies the guest
-  kernel's own ceiling kill as `memory_limit_exceeded` from `memory.events`;
-  cgroup placement failure DEGRADES (WARN), never blocks the launch.
+  `proxenos-vm-<hex>.scope` INSIDE its own per-VM slice
+  `proxenos-vm-<hex>.slice` — `<hex>` the UUID's 32-hex simple form, since
+  libcgroups nests slices on hyphens; root: cgroupfs `/proxenos-vm/<id>`)
+  whose ceiling is `memory_bytes` + the fixed VMM overhead headroom — no
+  in-guest workload can trip the host kill by design; the supervisor
+  classifies the guest kernel's own ceiling kill as `memory_limit_exceeded`
+  from `memory.events`. Failures BEFORE `add_task` is attempted DEGRADE
+  (WARN): rootless systemd not booted, slice-manager construction,
+  cgroup-manager construction, or placement-lock acquisition. Lock failure
+  returns without attempting placement; it never proceeds unlocked. Once
+  `add_task` is attempted, every failure is fatal, including an error returned
+  after creating a unit. Create kills/reaps the VMM, removes the retained
+  scope/slice, clears pre-start registrations, and emits `sandbox.create_failed`
+  with the existing `fc_spawn` reason. No sandbox row is inserted. Removal is
+  best-effort; a failed slice stop WARNs and the next startup sweep can reclaim
+  it. **The evidence is the SLICE, not the scope**
+  (`future/0085`): systemd garbage-collects the emptied scope ~10 ms after
+  the VMM exits and the kernel's per-file notify throttle
+  (`cgroup_file_notify`, one wake per 10 ms, the deferred one cancelled on
+  rmdir) drops the `oom_kill` wake behind the `max` event, so neither a
+  sample on the scope nor a poll/inotify watcher on it can see the kill —
+  measured on odin, kernel 7.1.12; do not re-walk the watcher. The slice's
+  hierarchical `memory.events` outlives the scope's GC; the supervisor samples
+  the SLICE at exit (`VmmCgroup::evidence_path`). On an unsuccessful exit,
+  unreadable evidence adds the `BackendError` suffix
+  `; oom evidence unavailable (cgroup scope already reaped)` — never as a bare
+  signal-9 exit (no suffix when no cgroup was placed: create already WARNed).
+  A SIGKILL with a successful destroy hint retains `Killed { signal: 9 }`
+  when evidence is unavailable, with a WARN naming the sandbox; positive
+  observed OOM still wins. A failed spontaneous child wait is a distinct
+  private outcome, recorded as `BackendError("firecracker wait failed: …")`
+  with exit code -1, never a manufactured successful status — and it is the
+  ONE documented exception to OOM precedence, outranking even a positive
+  sample: `wait()` returning an error yields no observed exit status for
+  `classify_exit` to weigh, and a daemon that cannot reap its own child has a
+  fault the row must surface rather than a memory verdict it can still read
+  from the slice. (`ECHILD` needs a competing reaper, which the daemon does
+  not install; `failed_child_wait_is_backend_error` pins every
+  evidence/hint combination and its observed-status control.) The daemon stops
+  the slice on every exit path (the supervisor task, after the sample, via a second libcgroups manager whose `remove()` is `StopUnit`
+  on the slice); at startup reconcile stops the slice of every surviving
+  row AND every EMPTY per-VM slice of the uid — the slices whose supervisor
+  never reached its stop (a shutdown or crash between the VMM's exit and the stop;
+  a test runtime dropped under a live supervisor). Never a non-empty one:
+  every rootless daemon of one uid shares `proxenos-vm.slice`, and a
+  non-empty slice may be another daemon's live VM. Cooperating daemons hold
+  one per-uid flock in `$XDG_RUNTIME_DIR` (fallback `/run/user/<uid>`), across
+  `add_task` and across the sweep's scan plus stops. The slice-before-scope
+  placement interval therefore cannot be mistaken for a leftover empty slice.
+  The lock file is retained, never unlinked. A later placement uses a fresh
+  sandbox UUID, so it cannot reuse a slice with a queued stop; no stop-job wait
+  is required. Sweep lock failure skips the sweep with a WARN. The remaining
+  cross-daemon effect is a daemon whose VMM exited in the instant before the
+  sweep reading `Unavailable`. Pinned by
+  `vmm_cgroup_spec_places_rootless_vmm_in_a_per_vm_slice`,
+  `rootless_slice_keeps_oom_evidence_after_scope_gc_and_stops_on_remove` and
+  `startup_sweep_stops_only_empty_per_vm_slices` (the real user manager, no
+  KVM; self-skip without a session bus; serialized with the live tier —
+  the slice tree is shared state),
+  `slice_lifecycle_lock_serializes_placement_and_sweep`,
+  `placement_error_after_add_task_rolls_back_the_created_unit`,
+  `placement_unavailable_still_reaches_vm_configuration`,
+  `destroy_hint_with_unavailable_oom_evidence_warns_and_stays_killed`,
+  `failed_child_wait_is_backend_error`, `classify_exit_matrix`,
+  `memory_events_parser_is_defensive`, and the live tier's
+  `live_vm_oom_classified_memory_limit_exceeded`.
 
 - **The merge-gate flagship is recorded (m85, Odin 2026-07-17).** Claude Code
   (2.1.214) in a Firecracker sandbox — the seeded VM-floor `claude-code`

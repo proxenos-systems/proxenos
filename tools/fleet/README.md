@@ -37,9 +37,22 @@ delete `tools/fleet/` and nothing else breaks.
    eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
    export PKG_CONFIG_PATH="/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
    export LD_LIBRARY_PATH="/home/linuxbrew/.linuxbrew/lib:/home/linuxbrew/.linuxbrew/opt/dbus/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+   # Mutation sweeps: cargo-mutants reads this natively. Size it to the box —
+   # 8 on odin (32 cores / 30 GiB; a 1-job sweep left it idle).
+   export CARGO_MUTANTS_JOBS=8
    ```
    (A Debian-Trixie distrobox with `distrobox-export`ed binaries is the CI-exact-libc
    alternative; leave `FLEET_TOOLCHAIN_ENV` empty then.)
+
+   **Mutation sweeps on the box** (author-side, the `testing` skill's panoptest
+   suites — run them here for the Linux-only surfaces): the same command as on the
+   Mac, prefixed with `TMPDIR=$HOME/fleet/mutants-tmp` so the per-job scratch
+   copies land on disk, not the 16 GiB `/tmp` tmpfs (measured 2026-09-17: 8 jobs
+   ≈ 4.7 GiB of copies; the tmpfs is what the sandbox crate's image hatch
+   exhausted at byzantion/8.5). A sweep is a gate-class job: run it under
+   `fleet-lock.sh`, never beside another gate. `panoptest` is not installed on
+   odin today — the suite's exact `cargo mutants … --test-tool=nextest` line by
+   hand is the same instrument; read `mutants.out/{missed,timeout,unviable}.txt`.
 
 4. **GNU rsync on the Mac.** `brew install rsync` — macOS ships BSD `openrsync`,
    which mishandles the `--filter=':- .gitignore'` rule. `remote-gate` auto-prefers

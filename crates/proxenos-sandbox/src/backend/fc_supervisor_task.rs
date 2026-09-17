@@ -20,21 +20,44 @@
 //! 2. **The walk-back aborts the accept tasks.** The per-VM mux
 //!    listeners are host-side `UnixListener`s that outlive the VMM
 //!    (unlike AVF's in-VM socket device, whose accept loop errors out
-//!    when the VM dies), so the supervisor must take the `ActiveVm`
-//!    entry and abort its accept-loop tasks explicitly or they leak.
+//!    when the VM dies) and never end on a transient accept fault
+//!    (future/0089), so the supervisor must take the `ActiveVm` entry
+//!    and abort its accept-loop tasks explicitly or they leak.
 //!
-//! VM-level OOM classification (byzantion/8.4, PRD ledger 14): on
-//! exit, the task IMMEDIATELY reads the VMM scope's `memory.events`
-//! (before any other await — an emptied rootless transient scope is
-//! garbage-collected by systemd tens of milliseconds later; the
-//! youki-accepted race posture) and a nonzero `oom_kill` classifies
-//! the exit `MemoryLimitExceeded`, even over exit-0. No cgroup or no
-//! OOM evidence ⇒ the 8.1 arms stand (`Graceful`/`BackendError`).
+//! VM-level OOM classification (byzantion/8.4, PRD ledger 14;
+//! future/0085): on exit, the task reads `memory.events` from the
+//! placed cgroup's EVIDENCE path — rootless, the per-VM slice the
+//! scope sits in, whose hierarchical counters outlive the scope's
+//! garbage collection (the scope itself is gone ~10 ms after the VMM
+//! exits, and the kernel's per-file notify throttle drops the
+//! `oom_kill` wake, so neither a sample on the scope nor a watcher can
+//! win that race — `super::fc_cgroup`'s module doc); root, the
+//! cgroupfs directory, which has no GC. A nonzero `oom_kill`
+//! classifies the exit `MemoryLimitExceeded`, even over exit-0. No
+//! cgroup ⇒ the 8.1 arms stand (`Graceful`/`BackendError`); a placed
+//! cgroup whose evidence is still unreadable is recorded LEGIBLY — the
+//! `BackendError` reason carries
+//! `super::supervisor_task::OOM_EVIDENCE_UNAVAILABLE_SUFFIX`, never a
+//! bare signal-9 exit. A destroy hint retains `Killed` but WARNs with the
+//! sandbox identity when that sample is unavailable. A failed spontaneous
+//! child wait records `BackendError` and exit code -1; it supplies no exit
+//! status. The task stops the slice on every exit path
+//! (after the sample); reconcile stops the slice of every surviving
+//! row at startup.
+//!
+//! future/0088: a `destroy()` that signalled the group but could not
+//! observe the VMM dead within its bound returns `Err` without claiming;
+//! this task is then the observer, and `gate.destroy_signalled` makes a
+//! SIGKILL exit classify `Killed { signal: 9 }` rather than a
+//! `BackendError`. OOM evidence still wins.
 
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{PendingClientFiles, PendingCredentials};
 use crate::backend::gate::ExitGate;
+use crate::backend::supervisor_task::{
+    OOM_EVIDENCE_UNAVAILABLE_SUFFIX, OomEvidence, exit_evidence, read_oom_kill_count,
+};
 use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
@@ -115,57 +138,105 @@ enum Outcome {
     WallClock,
     /// The VMM exited on its own with this status.
     Exited(std::process::ExitStatus),
+    /// Waiting failed; there is no observed exit status to classify.
+    WaitFailed(String),
+}
+
+impl Outcome {
+    fn from_wait(result: std::io::Result<std::process::ExitStatus>) -> Self {
+        match result {
+            Ok(status) => Self::Exited(status),
+            Err(error) => Self::WaitFailed(error.to_string()),
+        }
+    }
 }
 
 /// Pure classification of a VMM exit (byzantion/8.4, ledger 14): OOM
-/// evidence from the scope's `memory.events` wins — even over exit-0
+/// evidence from the cgroup's `memory.events` wins — even over exit-0
 /// (the youki posture: a fired ceiling kill IS the reason, whichever
 /// process in the scope died first) — else the 8.1 arms stand:
 /// spontaneous exit without OOM evidence stays `Graceful` /
-/// `BackendError`.
-fn classify_exit(status: std::process::ExitStatus, oom_kill: u64) -> (TerminationReason, i32) {
+/// `BackendError`. Evidence that was placed but could not be read
+/// (future/0085) makes the `BackendError` reason say so; no cgroup at
+/// all gets no suffix (create already WARNed the degrade). A SIGKILL
+/// exit after an unconfirmed `destroy()` (`destroy_signalled`) is the
+/// kill destroy issued: `Killed { signal: 9 }` (future/0088).
+pub(super) fn classify_exit(
+    status: std::process::ExitStatus,
+    evidence: OomEvidence,
+    destroy_signalled: bool,
+) -> (TerminationReason, i32) {
+    use std::os::unix::process::ExitStatusExt;
+
     let code = status.code().unwrap_or(-1);
-    if oom_kill > 0 {
+    if matches!(evidence, OomEvidence::Observed(n) if n > 0) {
         return (TerminationReason::MemoryLimitExceeded, code);
     }
     if status.success() {
-        (TerminationReason::Graceful, 0)
-    } else {
-        (
-            TerminationReason::BackendError(format!("firecracker exited: {status}")),
-            code,
-        )
+        return (TerminationReason::Graceful, 0);
     }
+    if destroy_signalled && status.signal() == Some(9) {
+        return (TerminationReason::Killed { signal: 9 }, code);
+    }
+    let mut reason = format!("firecracker exited: {status}");
+    if evidence == OomEvidence::Unavailable {
+        reason.push_str(OOM_EVIDENCE_UNAVAILABLE_SUFFIX);
+    }
+    (TerminationReason::BackendError(reason), code)
+}
+
+/// The terminal owner classifies once under the gate. A destroy hint keeps its
+/// Killed reason when OOM evidence is unavailable, but must disclose that gap.
+fn classify_outcome(
+    sandbox_id: SandboxId,
+    outcome: Outcome,
+    evidence: OomEvidence,
+    destroy_signalled: bool,
+) -> (TerminationReason, i32) {
+    let unavailable = evidence == OomEvidence::Unavailable;
+    let result = match outcome {
+        Outcome::WallClock => (TerminationReason::WallClockExceeded, -1),
+        Outcome::Exited(status) => classify_exit(status, evidence, destroy_signalled),
+        Outcome::WaitFailed(error) => (
+            TerminationReason::BackendError(format!("firecracker wait failed: {error}")),
+            -1,
+        ),
+    };
+    if unavailable && matches!(result.0, TerminationReason::Killed { signal: 9 }) {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            "firecracker supervisor: oom evidence unavailable; recording kill from destroy hint"
+        );
+    }
+    result
 }
 
 async fn run(mut ctx: Context) {
     let outcome = tokio::select! {
-        status = ctx.child.wait() => match status {
-            Ok(s) => Outcome::Exited(s),
-            Err(e) => {
-                // wait() on our own child failing is a daemon-side
-                // defect, not a VM state; classify as backend error.
+        status = ctx.child.wait() => {
+            if let Err(error) = &status {
                 tracing::warn!(
                     sandbox_id = %ctx.sandbox_id,
-                    error = %e,
+                    %error,
                     "firecracker supervisor: child.wait() failed"
                 );
-                Outcome::Exited(std::process::ExitStatus::default())
             }
+            Outcome::from_wait(status)
         },
         _ = tokio::time::sleep(ctx.wall_time) => Outcome::WallClock,
     };
 
-    // byzantion/8.4 (ledger 14): read the scope's `memory.events`
-    // IMMEDIATELY — before any other await — while the emptied
-    // transient scope survives systemd's GC (the youki-accepted race
-    // posture). In the WallClock arm the child is still alive here and
-    // the value goes unused (the wall-clock claimed the kill).
-    let oom_kill = ctx
-        .vmm_cgroup
-        .as_ref()
-        .map(|cg| super::supervisor_task::read_oom_kill_count(&cg.fs_path))
-        .unwrap_or(0);
+    // byzantion/8.4 (ledger 14) + future/0085: sample the EVIDENCE
+    // path's `memory.events` before any other await — the slice
+    // outlives the scope's GC, so this is no longer a race, but the
+    // sample still precedes the removal below and the gate. In the
+    // WallClock arm the child is still alive here and the value goes
+    // unused (the wall-clock claimed the kill).
+    let evidence = exit_evidence(
+        ctx.vmm_cgroup
+            .as_ref()
+            .map(|cg| read_oom_kill_count(&cg.evidence_path)),
+    );
 
     if matches!(outcome, Outcome::WallClock) {
         // The kill decision is the only part of the wall-clock arm that
@@ -183,7 +254,7 @@ async fn run(mut ctx: Context) {
                 // have been recycled. `destroy` has no such ownership — the
                 // supervisor may already have reaped the corpse — which is why
                 // it goes through `killpg_if_identity_matches`.
-                super::firecracker::killpg_sigkill(ctx.pgid);
+                let _ = super::firecracker::killpg_sigkill(ctx.pgid);
             }
         }
         // Reap the corpse so the kill leaves no zombie — deliberately
@@ -200,10 +271,11 @@ async fn run(mut ctx: Context) {
 
     // byzantion/8.4: this task runs on EVERY exit path (spontaneous,
     // wall-clock, destroy-killed — the destroy-owned arm below returns
-    // AFTER this), so it owns the scope removal: best-effort, after
-    // the read (rootless scopes also self-GC; the root-mode cgroupfs
-    // directory would leak without it). `destroy()` never touches the
-    // scope, so this needs no gate either.
+    // AFTER this), so it owns the scope removal AND the slice stop
+    // (future/0085): best-effort, after the read (rootless scopes
+    // self-GC but the slice does not; the root-mode cgroupfs directory
+    // would leak without it). `destroy()` never touches the cgroup, so
+    // this needs no gate either.
     if let Some(cg) = ctx.vmm_cgroup.take() {
         let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
     }
@@ -213,6 +285,7 @@ async fn run(mut ctx: Context) {
     // unbounded child reap and cgroup removal deliberately happened outside.
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     let destroy_owns_cleanup = ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire);
+    let destroy_signalled = ctx.gate.destroy_signalled.load(Ordering::Acquire);
 
     // If destroy() already claimed cleanup, exit silently — the child
     // is reaped (wait() above returned), which was this task's last
@@ -225,10 +298,8 @@ async fn run(mut ctx: Context) {
         return;
     }
 
-    let (reason, exit_code) = match outcome {
-        Outcome::WallClock => (TerminationReason::WallClockExceeded, -1),
-        Outcome::Exited(status) => classify_exit(status, oom_kill),
-    };
+    let (reason, exit_code) =
+        classify_outcome(ctx.sandbox_id, outcome, evidence, destroy_signalled);
 
     // Walk-back of all per-sandbox state, matching destroy()'s order.
     // Taking the ActiveVm entry aborts the accept-loop tasks — the
@@ -282,9 +353,39 @@ async fn run(mut ctx: Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::supervisor_task::read_oom_kill_count;
+    use crate::backend::supervisor_task::parse_oom_kill;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
+
+    #[test]
+    fn failed_child_wait_is_backend_error() {
+        let id = SandboxId(uuid::Uuid::new_v4());
+        for evidence in [
+            OomEvidence::NoCgroup,
+            OomEvidence::Observed(0),
+            OomEvidence::Observed(1),
+            OomEvidence::Unavailable,
+        ] {
+            for hint in [false, true] {
+                let error =
+                    std::io::Error::from_raw_os_error(rustix::io::Errno::CHILD.raw_os_error());
+                let expected =
+                    TerminationReason::BackendError(format!("firecracker wait failed: {error}"));
+                // The actual wait-result conversion is part of this proof:
+                // manufacturing a success there must fail the classification.
+                let outcome = Outcome::from_wait(Err(error));
+                assert_eq!(
+                    classify_outcome(id, outcome, evidence.clone(), hint),
+                    (expected, -1)
+                );
+            }
+        }
+        let observed = Outcome::from_wait(Ok(std::process::ExitStatus::from_raw(0)));
+        assert_eq!(
+            classify_outcome(id, observed, OomEvidence::NoCgroup, false),
+            (TerminationReason::Graceful, 0)
+        );
+    }
 
     fn sigkill() -> ExitStatus {
         // Raw wait status: low byte = terminating signal.
@@ -296,35 +397,140 @@ mod tests {
     }
 
     #[test]
+    fn destroy_hint_with_unavailable_oom_evidence_warns_and_stays_killed() {
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let id = SandboxId(uuid::Uuid::new_v4());
+        tracing::subscriber::with_default(events.clone(), || {
+            assert_eq!(
+                classify_outcome(
+                    id,
+                    Outcome::Exited(sigkill()),
+                    OomEvidence::Unavailable,
+                    true
+                ),
+                (TerminationReason::Killed { signal: 9 }, -1)
+            );
+            assert_eq!(
+                events.snapshot(),
+                vec![(tracing::Level::WARN, id.to_string())]
+            );
+
+            // Positive OOM evidence still wins; readable/no-placement evidence
+            // needs no gap warning. A bare unavailable exit retains its suffix.
+            for evidence in [OomEvidence::Observed(0), OomEvidence::NoCgroup] {
+                assert_eq!(
+                    classify_outcome(id, Outcome::Exited(sigkill()), evidence, true),
+                    (TerminationReason::Killed { signal: 9 }, -1)
+                );
+            }
+            assert_eq!(
+                classify_outcome(
+                    id,
+                    Outcome::Exited(sigkill()),
+                    OomEvidence::Observed(1),
+                    true
+                ),
+                (TerminationReason::MemoryLimitExceeded, -1)
+            );
+            assert!(matches!(
+                classify_outcome(id, Outcome::Exited(sigkill()), OomEvidence::Unavailable, false).0,
+                TerminationReason::BackendError(ref message) if message.ends_with(OOM_EVIDENCE_UNAVAILABLE_SUFFIX)
+            ));
+            assert_eq!(
+                events.snapshot().len(),
+                1,
+                "only the missing-evidence kill needs this WARN"
+            );
+        });
+    }
+
+    /// T10 (future/0085): the classifier over the three evidence arms.
+    #[test]
     fn classify_exit_matrix() {
         // A SIGKILLed VMM with OOM evidence is the ceiling kill.
         assert_eq!(
-            classify_exit(sigkill(), 1),
+            classify_exit(sigkill(), OomEvidence::Observed(1), false),
             (TerminationReason::MemoryLimitExceeded, -1)
         );
         // OOM evidence wins even over a clean exit (the youki posture).
         assert!(matches!(
-            classify_exit(exit_code(0), 2),
+            classify_exit(exit_code(0), OomEvidence::Observed(2), false),
             (TerminationReason::MemoryLimitExceeded, _)
         ));
         // No evidence: the 8.1 arms stand.
         assert_eq!(
-            classify_exit(exit_code(0), 0),
+            classify_exit(exit_code(0), OomEvidence::Observed(0), false),
+            (TerminationReason::Graceful, 0)
+        );
+        assert_eq!(
+            classify_exit(exit_code(0), OomEvidence::NoCgroup, false),
             (TerminationReason::Graceful, 0)
         );
         assert!(matches!(
-            classify_exit(exit_code(1), 0),
+            classify_exit(exit_code(1), OomEvidence::Observed(0), false),
             (TerminationReason::BackendError(_), 1)
         ));
+        // The bare signal-9 reason: a placed cgroup that said 0, or no
+        // cgroup at all — neither carries the suffix.
+        for evidence in [OomEvidence::Observed(0), OomEvidence::NoCgroup] {
+            let (reason, code) = classify_exit(sigkill(), evidence, false);
+            assert_eq!(code, -1);
+            let TerminationReason::BackendError(msg) = reason else {
+                panic!("expected BackendError, got {reason:?}");
+            };
+            assert!(
+                !msg.contains("oom evidence"),
+                "no suffix without an unavailable read: {msg}"
+            );
+        }
+        // Unavailable evidence must be legible in the recorded reason.
+        let (reason, code) = classify_exit(sigkill(), OomEvidence::Unavailable, false);
+        assert_eq!(code, -1);
+        let TerminationReason::BackendError(msg) = reason else {
+            panic!("expected BackendError, got {reason:?}");
+        };
+        assert!(
+            msg.ends_with(OOM_EVIDENCE_UNAVAILABLE_SUFFIX),
+            "unavailable evidence must be legible in the recorded reason: {msg}"
+        );
+        assert!(msg.starts_with("firecracker exited: "));
+        // ...and round-trips through the TEXT column unchanged.
+        let text =
+            crate::codec::termination_reason_str(&TerminationReason::BackendError(msg.clone()));
+        assert_eq!(
+            crate::codec::termination_reason_from_str(&text),
+            Some(TerminationReason::BackendError(msg))
+        );
+        // A clean exit with unavailable evidence is still graceful: the
+        // suffix is for the arm whose reason could be wrong.
+        assert_eq!(
+            classify_exit(exit_code(0), OomEvidence::Unavailable, false),
+            (TerminationReason::Graceful, 0)
+        );
+        // future/0088: a SIGKILL exit after an unconfirmed destroy is the
+        // kill destroy issued — `Killed { 9 }`, not a backend error
+        // (splice: drop the arm ⇒ `BackendError`)...
+        assert_eq!(
+            classify_exit(sigkill(), OomEvidence::Observed(0), true),
+            (TerminationReason::Killed { signal: 9 }, -1)
+        );
+        // ...but the hint names SIGKILL only: any other exit after an
+        // unconfirmed destroy is still whatever it was, and OOM wins.
         assert!(matches!(
-            classify_exit(sigkill(), 0),
-            (TerminationReason::BackendError(_), -1)
+            classify_exit(exit_code(1), OomEvidence::Observed(0), true),
+            (TerminationReason::BackendError(_), 1)
         ));
+        assert_eq!(
+            classify_exit(sigkill(), OomEvidence::Observed(1), true),
+            (TerminationReason::MemoryLimitExceeded, -1)
+        );
     }
 
     /// The PRD-named hermetic arm: OOM classification from a
-    /// synthesized `memory.events` — the real parser over a real file,
-    /// composed into the real classifier.
+    /// synthesized `memory.events` — the real reader over a real file,
+    /// folded and composed into the real classifier.
     #[test]
     fn oom_classification_from_synthesized_memory_events() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -333,10 +539,10 @@ mod tests {
             "low 0\nhigh 4\nmax 12\noom 3\noom_kill 2\n",
         )
         .unwrap();
-        let count = read_oom_kill_count(tmp.path());
-        assert_eq!(count, 2);
+        let evidence = exit_evidence(Some(read_oom_kill_count(tmp.path())));
+        assert_eq!(evidence, OomEvidence::Observed(2));
         assert_eq!(
-            classify_exit(sigkill(), count),
+            classify_exit(sigkill(), evidence, false),
             (TerminationReason::MemoryLimitExceeded, -1)
         );
     }
@@ -344,17 +550,25 @@ mod tests {
     #[test]
     fn memory_events_parser_is_defensive() {
         let tmp = tempfile::TempDir::new().unwrap();
-        // Missing file ⇒ 0 (no evidence, classification degrades).
-        assert_eq!(read_oom_kill_count(tmp.path()), 0);
+        // Missing file ⇒ an Err, NOT 0 (future/0085): the fold makes it
+        // `Unavailable`, which classifies legibly.
+        let missing = read_oom_kill_count(tmp.path());
+        assert!(missing.is_err(), "a missing file must not read as 0");
+        assert_eq!(exit_evidence(Some(missing)), OomEvidence::Unavailable);
         // Malformed count ⇒ 0.
-        std::fs::write(tmp.path().join("memory.events"), "oom_kill x\n").unwrap();
-        assert_eq!(read_oom_kill_count(tmp.path()), 0);
+        assert_eq!(parse_oom_kill("oom_kill x\n"), 0);
         // A file without the oom_kill line ⇒ 0.
+        assert_eq!(parse_oom_kill("low 0\noom 3\n"), 0);
+        // Whitespace around the count is tolerated.
+        assert_eq!(parse_oom_kill("low 0\noom_kill 7 \n"), 7);
+        // And a readable 0 never classifies as OOM.
         std::fs::write(tmp.path().join("memory.events"), "low 0\noom 3\n").unwrap();
-        assert_eq!(read_oom_kill_count(tmp.path()), 0);
-        // And 0 never classifies as OOM.
         assert_eq!(
-            classify_exit(exit_code(0), read_oom_kill_count(tmp.path())),
+            classify_exit(
+                exit_code(0),
+                exit_evidence(Some(read_oom_kill_count(tmp.path()))),
+                false
+            ),
             (TerminationReason::Graceful, 0)
         );
     }

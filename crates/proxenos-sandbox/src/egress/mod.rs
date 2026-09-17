@@ -254,9 +254,13 @@ impl EgressProxy {
     ///
     /// The socket is created `0600` (owner-only). Each accepted
     /// connection is handled on its own task; a handler error is logged
-    /// and that connection dropped without disturbing the loop. The
-    /// returned [`JoinHandle`] owns the accept loop — drop or `abort` it
-    /// to stop accepting.
+    /// and that connection dropped without disturbing the loop. A
+    /// transient accept fault or descriptor exhaustion is absorbed by the
+    /// shared IPC accept support (spare descriptor, classification,
+    /// backoff); only a FATAL accept fault ends the loop, at ERROR —
+    /// nothing restarts it, so container-tier egress is down until the
+    /// daemon restarts (future/0089). The returned [`JoinHandle`] owns the
+    /// accept loop — drop or `abort` it to stop accepting.
     ///
     /// Unix-only: the UDS transport (`UnixListener` + `0600` perms) has no
     /// Windows analogue. The Windows backend (v1.0/phase-12) uses per-VM
@@ -285,10 +289,19 @@ impl EgressProxy {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
             .map_err(EgressError::Permissions)?;
 
+        Ok(self.spawn_accept_loop(listener))
+    }
+
+    /// Spawn the accept loop over an already-bound listener — the body of
+    /// [`Self::bind_uds`], split out so a test can hand it a listener that
+    /// faults (the hermetic fatal-accept injection, future/0089).
+    #[cfg(unix)]
+    pub fn spawn_accept_loop(self: &Arc<Self>, listener: UnixListener) -> JoinHandle<()> {
         let me = Arc::clone(self);
-        let handle = tokio::spawn(async move {
+        tokio::spawn(async move {
+            let accepting = proxenos_ipc::UnixAcceptSupport::new();
             loop {
-                match listener.accept().await {
+                match accepting.accept(&listener).await {
                     Ok((stream, _addr)) => {
                         let Some(permit) = me.try_acquire_connection() else {
                             drop(stream);
@@ -300,12 +313,20 @@ impl EgressProxy {
                         });
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, "egress accept failed; continuing");
+                        // Pre-0089 this arm re-polled ANY error with no
+                        // backoff: under a sustained EMFILE it spun at
+                        // arrival rate, one WARN per iteration. Now only a
+                        // fault retrying cannot repair reaches here.
+                        tracing::error!(
+                            error = %e,
+                            "egress accept loop closed on a fatal accept fault; \
+                             container-tier egress is down until daemon restart"
+                        );
+                        return;
                     }
                 }
             }
-        });
-        Ok(handle)
+        })
     }
 
     /// Serve one accepted per-VM **data-plane** egress connection (macOS vsock

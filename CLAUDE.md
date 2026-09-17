@@ -221,17 +221,22 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
   degraded-host warn/ack is a pre-release step.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
-  `SandboxControlHello.nonce` is never persisted.
+  `destroy()` closes a row only on an observation — an unconfirmed stop, or one
+  whose `/proc` read failed (unavailable evidence is NOT death), returns Err
+  with the row ACTIVE; an unaddressable one is `Orphaned`, never `Killed`.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
   ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
   `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
+  `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
   `ExitGate`; the winner owns the ROW, not uniformly the stop.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
   outside; other backend-specific awaited cleanup remains inside, including
   Windows helper shutdown (`docs/future/0090`).
-- Each Unix IPC listener and the three per-sandbox listeners hold one spare
-  descriptor across `accept(2)` — best effort, never a guarantee (invariants.md).
+- Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress) holds one
+  spare descriptor across `accept(2)` — best effort, never a guarantee — absorbs
+  transient/exhaustion faults, and ends only on a fatal one, at WARN or above
+  (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;

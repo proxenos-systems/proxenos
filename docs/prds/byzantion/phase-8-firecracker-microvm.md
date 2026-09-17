@@ -327,7 +327,9 @@ closed, the proxy is the only off-box path.
 **14 — VM-OOM classification.** The supervisor reads the VMM process's
 cgroup `memory.events` (the daemon places the firecracker process in a
 per-sandbox scope — rootless via the systemd user manager, the youki
-precedent) and classifies ceiling kills as `MemoryLimitExceeded`
+precedent; as-built since `future/0085`, the scope sits in a per-VM SLICE
+and the slice is what the supervisor samples — `invariants.md` §Firecracker)
+and classifies ceiling kills as `MemoryLimitExceeded`
 (VM-level), joined with the in-guest cgroup flow; spontaneous VMM exit
 without OOM evidence stays `Graceful`/`BackendError` (the AVF supervisor's
 poll shape — but with a REAL exit signal: `wait()` on the child, no 100 ms

@@ -323,6 +323,20 @@ async fn vm_create_destroy_round_trip() {
         .destroy(pass, sandbox.id, "test cleanup (idempotent)".into())
         .await
         .expect("destroy idempotent");
+    // future/0088: the row closes only on the observed stop — AVF's
+    // `stop()` returned Ok before anything was claimed — so the reason
+    // is the kill, and the idempotent second call changed nothing.
+    let row = harness
+        .sandbox_store
+        .get_sandbox(sandbox.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.sandbox.termination_reason,
+        Some(proxenos_sandbox::TerminationReason::Killed { signal: 9 }),
+        "a confirmed destroy records the observed kill"
+    );
 
     // M6 acceptance (repo-correctness hardening): the cross-backend parity
     // clause. Post-destroy the backend must hold NOTHING for the sandbox.

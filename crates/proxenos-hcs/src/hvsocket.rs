@@ -159,6 +159,43 @@ impl HvSocketListener {
     }
 }
 
+/// What an [`HvSocketListener::accept`] failure means for the loop that
+/// called it — the WinSock twin of `proxenos_ipc`'s Unix classification
+/// (future/0089). `RetryNow`: a per-connection fault (the peer reset or
+/// aborted between readiness and accept), accept again at once. `Backoff`:
+/// host-wide resource exhaustion, pause before retrying. `Fatal`: the
+/// listener itself is unusable (closed, not a socket, invalid) — end the
+/// loop, and say so at WARN or above.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptFault {
+    /// A per-connection fault; retry immediately.
+    RetryNow,
+    /// Resource exhaustion; retry after a pause.
+    Backoff,
+    /// The listener cannot accept again.
+    Fatal,
+}
+
+/// Classify an `accept` error by its `WSAGetLastError` code. Anything that
+/// is not a WinSock code (the blocking task's join error) is fatal: the
+/// accept never ran and nothing says a retry would.
+pub fn classify_accept_error(e: &HcsError) -> AcceptFault {
+    use windows_sys::Win32::Networking::WinSock::{
+        WSAECONNABORTED, WSAECONNRESET, WSAEINTR, WSAEMFILE, WSAENOBUFS,
+    };
+    match e {
+        HcsError::WinSock { code, .. } if *code == WSAEMFILE || *code == WSAENOBUFS => {
+            AcceptFault::Backoff
+        }
+        HcsError::WinSock { code, .. }
+            if *code == WSAECONNRESET || *code == WSAECONNABORTED || *code == WSAEINTR =>
+        {
+            AcceptFault::RetryNow
+        }
+        _ => AcceptFault::Fatal,
+    }
+}
+
 impl Drop for HvSocketListener {
     fn drop(&mut self) {
         // Closing the listening socket also releases any parked blocking accept().
@@ -221,5 +258,56 @@ impl OwnedHvSocket {
     /// Consume into the `(OwnedSocket, vm_id)` pair `from_owned_hvsocket` wants.
     pub fn into_parts(self) -> (OwnedSocket, Guid) {
         (self.socket, self.vm_id)
+    }
+}
+
+#[cfg(test)]
+mod accept_fault_tests {
+    use super::*;
+    use windows_sys::Win32::Networking::WinSock::{
+        WSAEBADF, WSAECONNABORTED, WSAECONNRESET, WSAEINTR, WSAEINVAL, WSAEMFILE, WSAENOBUFS,
+        WSAENOTSOCK,
+    };
+
+    fn winsock(code: i32) -> HcsError {
+        HcsError::WinSock {
+            context: "accept",
+            code,
+        }
+    }
+
+    /// future/0089: the WSA code table. Proved to discriminate by moving
+    /// `WSAEMFILE` to the fatal arm (the exhaustion row goes red).
+    #[test]
+    fn hvsocket_accept_fault_table() {
+        for code in [WSAEMFILE, WSAENOBUFS] {
+            assert_eq!(
+                classify_accept_error(&winsock(code)),
+                AcceptFault::Backoff,
+                "WSA {code} is exhaustion, not a broken listener"
+            );
+        }
+        for code in [WSAECONNRESET, WSAECONNABORTED, WSAEINTR] {
+            assert_eq!(
+                classify_accept_error(&winsock(code)),
+                AcceptFault::RetryNow,
+                "WSA {code} is a per-connection fault"
+            );
+        }
+        for code in [WSAEBADF, WSAENOTSOCK, WSAEINVAL] {
+            assert_eq!(
+                classify_accept_error(&winsock(code)),
+                AcceptFault::Fatal,
+                "WSA {code} means the listener is unusable"
+            );
+        }
+        assert_eq!(
+            classify_accept_error(&HcsError::Io {
+                context: "accept join",
+                source: std::io::Error::other("join"),
+            }),
+            AcceptFault::Fatal,
+            "a blocking-task join error is not a WinSock fault"
+        );
     }
 }

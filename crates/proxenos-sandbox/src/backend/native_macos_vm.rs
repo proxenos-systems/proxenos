@@ -1540,24 +1540,23 @@ impl NativeMacOsVmBackend {
     ///    mirror the Linux backend's convention; the operator's
     ///    text reason goes into the audit `reason` field).
     /// 6. Emit `sandbox.destroyed`.
+    ///
+    /// The row is closed only on an observation (future/0088): the
+    /// `stop()` is awaited under the gate with the entry still present
+    /// and the supervisor alive — it is the only observer
+    /// (`vm_supervisor_task::state_poll_loop`). An `Err` (AVF refused,
+    /// or the 12 s timeout) claims nothing, aborts nothing and returns
+    /// the error: the row stays ACTIVE, the retry is the ordinary call,
+    /// and a later `Stopped` is recorded by the supervisor. No reason
+    /// hint on this tier: after a timed-out `stop()` the daemon does not
+    /// know whether the stop was delivered, so a later `Graceful` is the
+    /// honest observation.
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        // Unregister the egress policy up front (idempotent), mirroring
-        // the Linux backend: it happens even when the supervisor already
-        // reaped `active` on an unobserved exit and we early-return on
-        // the `None` arm below, so the proxy's registry doesn't leak a
-        // dead sandbox's policy. (The unobserved-exit path itself does
-        // not unregister — harmless: the per-VM egress listener's accept
-        // loop ends when the VM's socket device drops, and a dead
-        // sandbox's registry entry is benign.)
-        if let Some(egress) = &self.egress {
-            egress.unregister_sandbox_policy(sandbox_id).await;
-        }
-
         let gate = match self
             .active_vms
             .read()
@@ -1566,29 +1565,60 @@ impl NativeMacOsVmBackend {
             .map(|active| Arc::clone(&active.gate))
         {
             Some(gate) => gate,
-            None => return Ok(()),
+            None => {
+                // Already gone: unregister the egress policy (idempotent)
+                // so the proxy's registry doesn't leak a dead sandbox's
+                // policy. It lives here, not ahead of the lookup — an
+                // unconfirmed destroy must not strip a live sandbox's
+                // policy. (The unobserved-exit path itself does not
+                // unregister — harmless: the per-VM egress listener's
+                // accept loop ends when the VM's socket device drops,
+                // and a dead sandbox's registry entry is benign.)
+                if let Some(egress) = &self.egress {
+                    egress.unregister_sandbox_policy(sandbox_id).await;
+                }
+                return Ok(());
+            }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
-        let active = {
-            let mut active_vms = self.active_vms.write().await;
+        let vm = {
+            let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
                 return Ok(());
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
                 return Ok(());
             }
+            Arc::clone(&current.vm)
+        };
+
+        // Stop and OBSERVE with the entry intact; the supervisor stays
+        // alive across a failed stop (it is the only observer).
+        Self::stop_vm_async(&vm).await.map_err(|e| {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                error = %e,
+                "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
+                 retry destroy"
+            );
+            SandboxError::Backend(format!("destroy unconfirmed for sandbox {sandbox_id}: {e}"))
+        })?;
+
+        let active = {
+            let mut active_vms = self.active_vms.write().await;
             gate.destroy_owns_cleanup.store(true, Ordering::Release);
             active_vms
                 .remove(&sandbox_id)
-                .expect("active entry was just rechecked")
+                .expect("active entry was rechecked while holding its cleanup gate")
         };
 
         // Abort the supervisor and listener tasks. Releasing the listener
         // futures drops their channel handles and cancels accepted clients.
         active.supervisor.abort();
         active.abort_accept_tasks();
-
-        let _ = Self::stop_vm_async(&active.vm).await;
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
 
         self.attribution.unregister_vsock(active.cid).await;
         self.control
@@ -1746,10 +1776,16 @@ async fn run_vsock_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                tracing::debug!(
+                // future/0089: the only error an AVF listener can return is
+                // "listener closed" (its delegate channel is gone — the VM
+                // stopped without a teardown abort), so `break` is right and
+                // there is nothing to classify; the exit is WARN because the
+                // daemon's default level is `info` and a silent loss of a
+                // live VM's vsock plane is exactly what 0089 forbids.
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM vsock listener accept loop ending"
+                    "macOS per-VM vsock listener accept loop closed: the VM's listener channel is gone"
                 );
                 break;
             }
@@ -1785,10 +1821,16 @@ async fn run_egress_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                tracing::debug!(
+                // future/0089: the only error an AVF listener can return is
+                // "listener closed" (its delegate channel is gone — the VM
+                // stopped without a teardown abort), so `break` is right and
+                // there is nothing to classify; the exit is WARN because the
+                // daemon's default level is `info` and a silent loss of a
+                // live VM's egress plane is exactly what 0089 forbids.
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM egress listener accept loop ending"
+                    "macOS per-VM egress listener accept loop closed: the VM's listener channel is gone"
                 );
                 break;
             }
@@ -1847,10 +1889,16 @@ async fn run_inference_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                tracing::debug!(
+                // future/0089: the only error an AVF listener can return is
+                // "listener closed" (its delegate channel is gone — the VM
+                // stopped without a teardown abort), so `break` is right and
+                // there is nothing to classify; the exit is WARN because the
+                // daemon's default level is `info` and a silent loss of a
+                // live VM's inference plane is exactly what 0089 forbids.
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM inference listener accept loop ending"
+                    "macOS per-VM inference listener accept loop closed: the VM's listener channel is gone"
                 );
                 break;
             }
@@ -1910,10 +1958,16 @@ async fn run_agent_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                tracing::debug!(
+                // future/0089: the only error an AVF listener can return is
+                // "listener closed" (its delegate channel is gone — the VM
+                // stopped without a teardown abort), so `break` is right and
+                // there is nothing to classify; the exit is WARN because the
+                // daemon's default level is `info` and a silent loss of a
+                // live VM's agent plane is exactly what 0089 forbids.
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM agent listener accept loop ending"
+                    "macOS per-VM agent listener accept loop closed: the VM's listener channel is gone"
                 );
                 break;
             }

@@ -58,6 +58,8 @@ use crate::backend::control_host::{
 use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
 use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
+use crate::backend::native_linux::DESTROY_KILL_BOUND;
+use crate::backend::supervisor_task::{read_proc_stat, wait_for_death};
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
@@ -216,7 +218,11 @@ impl FcHandle {
     /// matches — i.e. the handle still refers to the process it was
     /// minted for, not a recycled PID.
     pub fn identity_matches(&self) -> bool {
-        read_proc_starttime(self.pid) == Some(self.starttime)
+        self.identity_matches_checked().unwrap_or(false)
+    }
+
+    fn identity_matches_checked(&self) -> std::io::Result<bool> {
+        Ok(read_proc_stat(self.pid)?.is_some_and(|stat| stat.starttime == self.starttime))
     }
 }
 
@@ -224,11 +230,10 @@ impl FcHandle {
 /// process is gone or the file is unreadable. Parsed after the LAST
 /// `)` — `comm` (field 2) may itself contain spaces and parentheses.
 pub fn read_proc_starttime(pid: i32) -> Option<u64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let after_comm = stat.rsplit_once(')')?.1;
-    // Fields after `)` begin at field 3 (state); starttime is field 22
-    // overall, so index 19 here.
-    after_comm.split_whitespace().nth(19)?.parse().ok()
+    read_proc_stat(pid)
+        .ok()
+        .flatten()
+        .map(|stat| stat.starttime)
 }
 
 /// The two `PROXENOS_LANDLOCK_{RO,RW}_PATHS` env entries (as
@@ -293,14 +298,13 @@ fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
     ]
 }
 
-/// Send SIGKILL to a whole process group, best-effort. The ONLY kill
+/// Send SIGKILL to a whole process group, preserving the syscall result. The ONLY kill
 /// primitive this backend uses — never a raw `kill(pid)` (the youki
 /// idiom, applied to the VMM process; ledger 8). Safe rustix wrapper,
 /// no `unsafe`.
-pub(super) fn killpg_sigkill(pgid: i32) {
-    if let Some(pid) = rustix::process::Pid::from_raw(pgid) {
-        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-    }
+pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
+    let pid = rustix::process::Pid::from_raw(pgid).ok_or(rustix::io::Errno::INVAL)?;
+    rustix::process::kill_process_group(pid, rustix::process::Signal::KILL)
 }
 
 /// [`killpg_sigkill`] gated on the handle still naming the process it
@@ -322,8 +326,13 @@ pub(super) fn killpg_if_identity_matches(handle: FcHandle, context: &str) -> boo
         );
         return false;
     }
-    killpg_sigkill(handle.pid);
-    true
+    match killpg_sigkill(handle.pid) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(context, pid = handle.pid, %error, "firecracker: group kill failed");
+            false
+        }
+    }
 }
 
 /// Per-sandbox runtime state after a successful `create()` — the
@@ -382,8 +391,9 @@ pub(super) struct ActiveVm {
 
 impl ActiveVm {
     /// Abort the accept-loop tasks (NOT the supervisor). The host-side
-    /// mux listeners outlive the VMM and never error out on their own,
-    /// so every teardown path must abort them explicitly.
+    /// mux listeners outlive the VMM and never end on a transient fault
+    /// (future/0089: only a fatal accept fault ends one, at WARN), so
+    /// every teardown path must abort them explicitly.
     pub(super) fn abort_accept_tasks(&self) {
         self.control_accept_task.abort();
         if let Some(t) = &self.egress_task {
@@ -631,6 +641,39 @@ impl FirecrackerBackend {
         by_session: SessionId,
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
+        self.create_with_placement(
+            pass,
+            spec,
+            owner,
+            owning_task,
+            by_session,
+            network_policy_cap,
+            super::fc_cgroup::place_vmm,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn create_with_placement<F>(
+        self: &Arc<Self>,
+        pass: CapabilityCheckPass,
+        spec: SandboxSpec,
+        owner: UserId,
+        owning_task: Option<TaskId>,
+        by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
+        place: F,
+    ) -> Result<Sandbox, SandboxError>
+    where
+        F: FnOnce(
+                SandboxId,
+                i32,
+                u64,
+            )
+                -> Result<super::fc_cgroup::VmmCgroup, super::fc_cgroup::PlacementError>
+            + Send
+            + 'static,
+    {
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
             return Err(SandboxError::KindMismatch {
                 operation: "create",
@@ -1030,7 +1073,7 @@ impl FirecrackerBackend {
             let dir = dir.clone();
             async move {
                 if let Some(pgid) = pgid {
-                    killpg_sigkill(pgid);
+                    let _ = killpg_sigkill(pgid);
                 }
                 backend.attribution.unregister_vsock(cid).await;
                 backend
@@ -1094,33 +1137,58 @@ impl FirecrackerBackend {
         // byzantion/8.4 (PRD ledgers 9 + 14): place the VMM in its
         // per-sandbox cgroup BEFORE InstanceStart, so every guest
         // memory fault from first boot is charged to the scope.
-        // Failure DEGRADES loudly — no VM-OOM classification, guest
-        // RAM still capped by mem_size_mib — never a create failure
-        // (cgroup-less hosts ran 8.1–8.3 sandboxes and must keep
-        // running them; the hermetic CI lane has no session bus).
+        // Before add_task is attempted, unavailable host support still
+        // degrades: cgroup-less 8.1–8.3 hosts and hermetic CI keep working.
+        // After that boundary an error may own a unit without a ceiling;
+        // kill/reap and remove it before returning a failed create.
+        use super::fc_cgroup::PlacementError;
         let memory_bytes = spec.limits.memory_bytes;
-        let vmm_cgroup = match tokio::task::spawn_blocking(move || {
-            super::fc_cgroup::place_vmm(sandbox_id, pid, memory_bytes)
-        })
-        .await
-        {
+        let placement =
+            tokio::task::spawn_blocking(move || place(sandbox_id, pid, memory_bytes)).await;
+        let vmm_cgroup = match placement {
             Ok(Ok(cg)) => Some(cg),
-            Ok(Err(e)) => {
+            Ok(Err(PlacementError::Unavailable(error))) => {
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
-                    error = %e,
-                    "vmm cgroup placement failed; VM-OOM classification degraded \
+                    %error,
+                    "vmm cgroup placement unavailable; VM-OOM classification degraded \
                      (guest RAM still capped by mem_size_mib)"
                 );
                 None
             }
-            Err(join_err) => {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %join_err,
-                    "vmm cgroup placement task failed; VM-OOM classification degraded"
-                );
-                None
+            failed => {
+                rollback(Some(pgid)).await;
+                let _ = child.wait().await;
+                let detail = match failed {
+                    Ok(Err(PlacementError::Partial { detail, cleanup })) => {
+                        let _ =
+                            tokio::task::spawn_blocking(move || cleanup.remove_best_effort()).await;
+                        detail
+                    }
+                    Err(join_err) => {
+                        // A panicked placement may already have created units.
+                        // Reconstruct their id-scoped removers after reaping.
+                        let _ = tokio::task::spawn_blocking(move || {
+                            use libcgroups::common::CgroupManager;
+                            let rootless = !rustix::process::geteuid().is_root();
+                            if (!rootless || libcgroups::systemd::booted())
+                                && let Ok(manager) = libcgroups::common::create_cgroup_manager(
+                                    super::fc_cgroup::cgroup_spec(sandbox_id, rootless))
+                                && let Err(error) = manager.remove()
+                            {
+                                tracing::warn!(%sandbox_id, %error, "failed placement scope rollback failed");
+                            }
+                            super::fc_cgroup::stop_slice_best_effort(sandbox_id);
+                        }).await;
+                        format!("placement task failed: {join_err}")
+                    }
+                    _ => unreachable!("successful and pre-placement outcomes handled above"),
+                };
+                let err =
+                    SandboxError::Backend(format!("firecracker cgroup placement failed: {detail}"));
+                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                    .await;
+                return Err(err);
             }
         };
 
@@ -1415,16 +1483,31 @@ impl FirecrackerBackend {
     /// external process group, not an in-process VM handle), and the
     /// supervisor task is NOT aborted (it must survive to `wait()`
     /// the corpse so no zombie outlives the sequence).
+    ///
+    /// The row is closed only on an observation (future/0088), under
+    /// the gate with the entry still present:
+    ///
+    /// - the handle no longer identifies its process ⇒ the VMM is
+    ///   already reaped and the supervisor is heading for this gate
+    ///   with the real `ExitStatus` ⇒ `Ok` WITHOUT claiming (the
+    ///   future/0087 loser shape: the supervisor writes the row from
+    ///   `classify_exit` and emits `sandbox.unexpected_termination`).
+    ///   Destroy returns while the supervisor may still be in its
+    ///   ungated reap/cgroup removal, so a `get_sandbox` can read an
+    ///   ACTIVE row for a sub-100 ms window; it converges without
+    ///   operator action.
+    /// - a match ⇒ `killpg(SIGKILL)`, `destroy_signalled`, then
+    ///   `wait_for_death` (a zombie counts: the supervisor reaps):
+    ///   dead ⇒ claim + `Killed { 9 }`; alive at the bound ⇒ `Err`, no
+    ///   claim, entry intact — the retry is the ordinary call, and if
+    ///   the VMM dies later the supervisor records `Killed { 9 }` from
+    ///   the hint.
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        if let Some(egress) = &self.egress {
-            egress.unregister_sandbox_policy(sandbox_id).await;
-        }
-
         let gate = match self
             .active_vms
             .read()
@@ -1433,25 +1516,83 @@ impl FirecrackerBackend {
             .map(|active| Arc::clone(&active.gate))
         {
             Some(gate) => gate,
-            None => return Ok(()),
+            None => {
+                // Already gone: the supervisor's walk-back unregisters
+                // the policy too, so this is the idempotent belt. It
+                // lives here, not ahead of the lookup — an unconfirmed
+                // destroy must not strip a live sandbox's policy.
+                if let Some(egress) = &self.egress {
+                    egress.unregister_sandbox_policy(sandbox_id).await;
+                }
+                return Ok(());
+            }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
-        let active = {
-            let mut active_vms = self.active_vms.write().await;
+        let handle = {
+            let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
                 return Ok(());
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
                 return Ok(());
             }
+            if !current.handle.identity_matches_checked().map_err(|error| {
+                SandboxError::Backend(format!(
+                    "destroy unconfirmed for sandbox {sandbox_id}: could not observe VMM identity: {error}"
+                ))
+            })? {
+                tracing::info!(
+                    sandbox_id = %sandbox_id,
+                    pid = current.handle.pid,
+                    "destroy: VMM already reaped (handle no longer identifies its process); \
+                     the supervisor records the exit"
+                );
+                return Ok(());
+            }
+            current.handle
+        };
+
+        // Identity held under the gate: signal the group (never the bare
+        // pid — R16), then OBSERVE before claiming anything.
+        let kill = killpg_sigkill(handle.pid);
+        if kill.is_ok() {
+            gate.destroy_signalled.store(true, Ordering::Release);
+        }
+        if !wait_for_death(handle.pid, DESTROY_KILL_BOUND).await.map_err(|error| {
+            SandboxError::Backend(format!(
+                "destroy unconfirmed for sandbox {sandbox_id}: could not observe VMM death: {error}"
+            ))
+        })? {
+            let signal_detail = match kill {
+                Ok(()) => "SIGKILL issued".to_string(),
+                Err(error) => format!("SIGKILL failed ({error})"),
+            };
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                pid = handle.pid,
+                %signal_detail,
+                "destroy: unconfirmed; the VMM is still alive at the bound — \
+                 the sandbox stays ACTIVE with its entry intact; retry destroy"
+            );
+            return Err(SandboxError::Backend(format!(
+                "destroy unconfirmed for sandbox {sandbox_id}: {signal_detail}; VMM {} still \
+                 alive after {}s",
+                handle.pid,
+                DESTROY_KILL_BOUND.as_secs()
+            )));
+        }
+
+        let active = {
+            let mut active_vms = self.active_vms.write().await;
             gate.destroy_owns_cleanup.store(true, Ordering::Release);
             active_vms
                 .remove(&sandbox_id)
-                .expect("active entry was just rechecked")
+                .expect("active entry was rechecked while holding its cleanup gate")
         };
-
         active.abort_accept_tasks();
-        killpg_if_identity_matches(active.handle, "destroy");
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
 
         self.attribution.unregister_vsock(active.cid).await;
         self.control
@@ -1532,7 +1673,22 @@ impl FirecrackerBackend {
             // does not exist).
             let _ =
                 std::fs::remove_dir(format!("/sys/fs/cgroup/proxenos-vm/{}", record.sandbox.id));
+            // future/0085: the rootless per-VM SLICE outlives its scope
+            // by design, and the supervisor task that would have stopped
+            // it died with the daemon — stop it here. Row-scoped, never
+            // a listing of `proxenos-vm.slice` (a concurrent daemon of
+            // the same uid may be running VMs there).
+            let sandbox_id = record.sandbox.id;
+            let _ = tokio::task::spawn_blocking(move || {
+                super::fc_cgroup::stop_slice_best_effort(sandbox_id)
+            })
+            .await;
         }
+        // future/0085: and every EMPTY per-VM slice of this uid — the
+        // ones whose row is already terminal but whose supervisor never
+        // reached its stop (shutdown or crash in that window). Empty
+        // means no scope inside, so nothing running is touched.
+        let _ = tokio::task::spawn_blocking(super::fc_cgroup::sweep_empty_slices).await;
         Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
 }
@@ -1615,14 +1771,21 @@ async fn run_control_accept_loop(
     sandbox_id: SandboxId,
     cid: u32,
 ) {
+    // future/0089: the shared IPC accept support — a spare descriptor,
+    // transient-fault classification, exhaustion backoff — so a host-wide
+    // EMFILE or a guest connection reset between readiness and accept
+    // does not end this VM's control plane while the VM keeps running.
+    // Only a fault retrying cannot repair returns, and that exit is WARN:
+    // the daemon's default level is `info`, so a `debug!` here was silent.
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let stream = match listener.accept().await {
+        let stream = match accepting.accept(&listener).await {
             Ok((s, _)) => s,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "firecracker control mux accept loop ending"
+                    "firecracker control mux accept loop closed on a fatal accept fault"
                 );
                 break;
             }
@@ -1671,14 +1834,15 @@ async fn run_egress_accept_loop(
     egress: Arc<EgressProxy>,
     sandbox_id: SandboxId,
 ) {
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let stream = match listener.accept().await {
+        let stream = match accepting.accept(&listener).await {
             Ok((s, _)) => s,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "firecracker egress mux accept loop ending"
+                    "firecracker egress mux accept loop closed on a fatal accept fault"
                 );
                 break;
             }
@@ -1714,14 +1878,15 @@ async fn run_inference_accept_loop(
     handle: InferenceChannelHandle,
     sandbox_id: SandboxId,
 ) {
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        let stream = match listener.accept().await {
+        let stream = match accepting.accept(&listener).await {
             Ok((s, _)) => s,
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "firecracker inference mux accept loop ending"
+                    "firecracker inference mux accept loop closed on a fatal accept fault"
                 );
                 break;
             }
@@ -1742,8 +1907,9 @@ async fn run_inference_accept_loop(
 /// wired paths are [`run_egress_accept_loop`] /
 /// [`run_inference_accept_loop`] (byzantion/8.4).
 async fn run_drop_loop(listener: UnixListener, sandbox_id: SandboxId, label: &'static str) {
+    let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
-        match listener.accept().await {
+        match accepting.accept(&listener).await {
             Ok(_) => {
                 tracing::debug!(
                     sandbox_id = %sandbox_id,
@@ -1752,11 +1918,11 @@ async fn run_drop_loop(listener: UnixListener, sandbox_id: SandboxId, label: &'s
                 );
             }
             Err(e) => {
-                tracing::debug!(
+                tracing::warn!(
                     sandbox_id = %sandbox_id,
                     mux = label,
                     error = %e,
-                    "firecracker mux accept loop ending"
+                    "firecracker mux accept loop closed on a fatal accept fault"
                 );
                 break;
             }
@@ -1790,6 +1956,722 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct DestroyFixture {
+        backend: Arc<FirecrackerBackend>,
+        _tmp: tempfile::TempDir,
+        pass: Option<CapabilityCheckPass>,
+        id: SandboxId,
+        pid: i32,
+        gate: Arc<ExitGate>,
+        dir: PathBuf,
+    }
+
+    impl DestroyFixture {
+        async fn reason(&self) -> Option<TerminationReason> {
+            self.backend
+                .store
+                .get_sandbox(self.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .sandbox
+                .termination_reason
+        }
+
+        async fn terminal_events(&self) -> Vec<String> {
+            self.backend
+                .audit
+                .query(proxenos_audit::AuditQuery {
+                    since_sequence: None,
+                    limit: None,
+                    event_kind: None,
+                    actor_user: None,
+                    actor_session: None,
+                    actor_task: None,
+                    actor_sandbox: None,
+                })
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|e| {
+                    e.event_kind == "sandbox.destroyed"
+                        || e.event_kind == "sandbox.unexpected_termination"
+                })
+                .map(|e| e.event_kind)
+                .collect()
+        }
+
+        async fn assert_active(&self) {
+            assert_eq!(self.reason().await, None);
+            assert!(self.terminal_events().await.is_empty());
+            assert!(!self.gate.destroy_owns_cleanup.load(Ordering::Acquire));
+            assert!(
+                !self.gate.destroy_signalled.load(Ordering::Acquire),
+                "a failed kill is not a reason hint"
+            );
+            let active = self.backend.active_vms.read().await;
+            let entry = active.get(&self.id).expect("entry retained");
+            assert!(!entry.supervisor.is_finished());
+            assert!(!entry.control_accept_task.is_finished());
+            assert!(self.dir.exists());
+        }
+
+        async fn finish_with_external_sigkill(&self) {
+            // Signal only this fixture's child, independently of destroy. The
+            // real supervisor must classify this exit without a destroy hint.
+            rustix::process::kill_process(
+                rustix::process::Pid::from_raw(self.pid).unwrap(),
+                rustix::process::Signal::KILL,
+            )
+            .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while self.terminal_events().await.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("supervisor records the independent exit");
+            assert!(matches!(
+                self.reason().await,
+                Some(TerminationReason::BackendError(_))
+            ));
+            assert_eq!(
+                self.terminal_events().await,
+                vec!["sandbox.unexpected_termination"]
+            );
+            assert!(!self.backend.active_vms.read().await.contains_key(&self.id));
+            assert!(!self.dir.exists());
+        }
+    }
+
+    struct BackendRig {
+        backend: Arc<FirecrackerBackend>,
+        tmp: tempfile::TempDir,
+        pass: CapabilityCheckPass,
+        user: UserId,
+        session: SessionId,
+    }
+
+    async fn backend_rig() -> BackendRig {
+        use proxenos_audit::SqliteAuditLog;
+        use proxenos_capabilities::{
+            CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+            CheckContext,
+        };
+        use proxenos_credentials::{Broker, BrokerImpl, backend::MemoryBackend};
+        use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+        use proxenos_store::Store;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let identity: Arc<dyn IdentityStore> =
+            Arc::new(SqliteIdentityStore::new(pool.clone(), audit.clone()));
+        let user = identity
+            .get_or_create_local_user(OsUserInfo {
+                uid_or_sid: "1000".into(),
+                username: "fc-destroy-test".into(),
+                display_name: "U".into(),
+            })
+            .await
+            .unwrap();
+        let session = identity
+            .open_session(
+                &user,
+                ClientInfo {
+                    name: "fc-destroy-test".into(),
+                    version: "0".into(),
+                    host: "h".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities.clone(),
+            audit.clone(),
+        ));
+        let grant = CapabilityGrant::sandbox_lifecycle_all();
+        let cap = capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session.id),
+                user.id,
+                session.id,
+                None,
+                "test.sandbox_lifecycle".into(),
+            )
+            .await
+            .unwrap();
+        let pass = capabilities
+            .check(
+                cap.id,
+                &grant,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session.id,
+                    calling_sandbox: None,
+                    operation_summary: "test.destroy".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        use std::os::unix::fs::PermissionsExt;
+        let binary = tmp.path().join("vmm-stub");
+        std::fs::write(&binary, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let backend = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            store: Arc::new(SandboxStore::new(pool)),
+            audit,
+            attribution: Arc::new(Attribution::new()),
+            broker,
+            firecracker_binary: binary,
+            guest_kernel: PathBuf::from("unused"),
+            guest_rootdisk: PathBuf::from("unused"),
+            egress: None,
+            inference: None,
+            agent: None,
+            operator_known_hosts: Vec::new(),
+        }));
+        BackendRig {
+            backend,
+            tmp,
+            pass,
+            user: user.id,
+            session: session.id,
+        }
+    }
+
+    /// A real child and real exit supervisor, with persisted lifecycle rows.
+    /// A non-group-leader child makes killpg(pid) fail with ESRCH while alive.
+    async fn destroy_fixture(group_leader: bool) -> DestroyFixture {
+        let BackendRig {
+            backend,
+            tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
+        let mut command = tokio::process::Command::new("sleep");
+        command.arg("30").kill_on_drop(true);
+        if group_leader {
+            command.process_group(0);
+        }
+        let child = command.spawn().unwrap();
+        let pid = child.id().unwrap() as i32;
+        let handle = FcHandle {
+            pid,
+            starttime: read_proc_starttime(pid).unwrap(),
+        };
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        use crate::spec::ResourceLimits;
+
+        backend
+            .store
+            .insert_sandbox(&SandboxRecord {
+                sandbox: Sandbox {
+                    recipe_content_hash: String::new(),
+                    id: sandbox_id,
+                    kind: SandboxKind::NativeLinuxVm,
+                    name: "teardown-test".into(),
+                    owner_user: user,
+                    owning_task: None,
+                    created_by_session: session,
+                    authorizing_capability: pass.capability_id(),
+                    created_at: OffsetDateTime::now_utc(),
+                    terminated_at: None,
+                    termination_reason: None,
+                    limits: ResourceLimits {
+                        memory_bytes: 64 * 1024 * 1024,
+                        cpu_millicores: 500,
+                        pids_max: Some(64),
+                        wall_time: std::time::Duration::from_secs(60),
+                        wasm_fuel: None,
+                        wasm_epoch_deadline_ms: None,
+                    },
+                },
+                spec_payload: vec![],
+                limits_payload: vec![],
+                wasm_module_id: None,
+                backend_handle: Some(handle.format()),
+                effective_cpu_millicores: 500,
+                label: "teardown".into(),
+                network_policy_capability_id: None,
+                network_policy_blob: None,
+            })
+            .await
+            .unwrap();
+
+        let dir = tmp.path().join("vm");
+        std::fs::create_dir(&dir).unwrap();
+        let gate = Arc::new(ExitGate::default());
+        let supervisor =
+            super::super::fc_supervisor_task::spawn(super::super::fc_supervisor_task::Context {
+                sandbox_id,
+                child,
+                pgid: pid,
+                wall_time: Duration::from_secs(60),
+                gate: gate.clone(),
+                store: backend.store.clone(),
+                audit: backend.audit.clone(),
+                attribution: backend.attribution.clone(),
+                actor_user: user,
+                cid: 42,
+                live_control_channels: backend.control.live_control_channels.clone(),
+                pending_nonces: backend.control.pending_nonces.clone(),
+                pending_credentials: backend.control.pending_credentials.clone(),
+                pending_client_files: backend.control.pending_client_files.clone(),
+                egress: None,
+                active_vms: backend.active_vms.clone(),
+                sandbox_dir: dir.clone(),
+                vmm_cgroup: None,
+            });
+        backend.active_vms.write().await.insert(
+            sandbox_id,
+            ActiveVm {
+                handle,
+                cid: 42,
+                gate: gate.clone(),
+                supervisor,
+                control_accept_task: tokio::spawn(std::future::pending()),
+                egress_task: None,
+                inference_task: None,
+                agent_task: None,
+                p9_share_tasks: Vec::new(),
+                _p9_fd_reservation: None,
+                sandbox_dir: dir.clone(),
+            },
+        );
+        DestroyFixture {
+            backend,
+            _tmp: tmp,
+            pass: Some(pass),
+            id: sandbox_id,
+            pid,
+            gate,
+            dir,
+        }
+    }
+
+    async fn check_placement_failure(partial: bool) {
+        use super::super::fc_cgroup::{self, PlacementError};
+        use crate::spec::{ResourceLimits, WasiFeatures};
+        use libcgroups::common::CgroupManager;
+        use prost::Message;
+
+        if partial && fc_cgroup::tests::rootless_gate_skips() {
+            return;
+        }
+        let BackendRig {
+            backend,
+            tmp: _tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
+        let spec = SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 500,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![],
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "placement-test".into(),
+            recipe_content_hash: String::new(),
+            name_hint: "placement-test".into(),
+        };
+        let observed = Arc::new(std::sync::Mutex::new(None));
+        let capture = observed.clone();
+        let cid = backend.next_cid.load(Ordering::Relaxed);
+        let result = backend
+            .create_with_placement(
+                pass,
+                spec,
+                user,
+                None,
+                session,
+                None,
+                move |id, pid, memory| {
+                    *capture.lock().unwrap() = Some((id, pid, None));
+                    if !partial {
+                        return Err(PlacementError::Unavailable(
+                            "injected before placement".into(),
+                        ));
+                    }
+                    fc_cgroup::place_vmm_with_add_task(id, pid, memory, |manager, pid| {
+                        // The error AND the side effect coexist: this is a real
+                        // StartTransientUnit, not a refusal before touching systemd.
+                        manager.add_task(pid).map_err(|e| e.to_string())?;
+                        let path = super::super::cgroup_fs_path_for_pid(pid.as_raw()).unwrap();
+                        assert_eq!(
+                            path.parent().unwrap().file_name().unwrap(),
+                            fc_cgroup::slice_unit_name(id).as_str()
+                        );
+                        assert!(path.join("cgroup.procs").exists());
+                        *capture.lock().unwrap() = Some((id, pid.as_raw(), Some(path)));
+                        Err("injected after transient unit created".into())
+                    })
+                },
+            )
+            .await;
+        let (id, pid, path) = observed.lock().unwrap().clone().unwrap();
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "VMM must be reaped"
+        );
+        assert!(backend.store.get_sandbox(id).await.unwrap().is_none());
+        assert!(backend.active_vms.read().await.is_empty());
+        assert!(!backend.sandbox_dir(id).exists());
+        assert!(backend.attribution.lookup_vsock(cid).await.is_none());
+        assert!(backend.control.pending_nonces.read().await.is_empty());
+        assert!(backend.control.pending_credentials.read().await.is_empty());
+        assert!(backend.control.pending_client_files.read().await.is_empty());
+        if partial {
+            let scope = path.expect("injection must have created the real scope");
+            let slice = scope.parent().unwrap();
+            let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+                while slice.exists() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .is_ok();
+            // Clean up even when a hand-spliced missing removal fails below.
+            if !stopped {
+                fc_cgroup::stop_slice_best_effort(id);
+            }
+            assert!(stopped, "partial placement must remove its scope and slice");
+            assert!(
+                matches!(result, Err(SandboxError::Backend(ref e))
+                if e.contains("cgroup placement failed: add vmm pid to cgroup: injected after transient unit created")),
+                "partial placement must fail before configuring the VMM: {result:?}"
+            );
+        } else {
+            // The stub has no API socket: reaching this failure proves that a
+            // pre-placement error still proceeds to configure the spawned VMM.
+            assert!(
+                matches!(result, Err(SandboxError::Backend(ref e))
+                if e.starts_with("firecracker configure:")),
+                "{result:?}"
+            );
+        }
+        let events = backend
+            .audit
+            .query(proxenos_audit::AuditQuery {
+                since_sequence: None,
+                event_kind: Some("sandbox.create_failed".into()),
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+                limit: Some(100),
+            })
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        let payload = SandboxCreateFailedPayload::decode(events[0].payload.as_slice()).unwrap();
+        assert_eq!(payload.reason, if partial { "fc_spawn" } else { "fc_api" });
+    }
+
+    #[tokio::test]
+    async fn placement_error_after_add_task_rolls_back_the_created_unit() {
+        check_placement_failure(true).await;
+    }
+
+    #[tokio::test]
+    async fn placement_unavailable_still_reaches_vm_configuration() {
+        check_placement_failure(false).await;
+    }
+
+    #[tokio::test]
+    async fn failed_group_kill_does_not_label_a_later_exit_as_destroyed() {
+        let mut fixture = destroy_fixture(false).await;
+        let pid = rustix::process::Pid::from_raw(fixture.pid).unwrap();
+        assert_ne!(rustix::process::getpgid(Some(pid)).unwrap(), pid);
+        let result = fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .await;
+        assert!(
+            matches!(result, Err(SandboxError::Backend(ref e)) if e.contains("SIGKILL failed")),
+            "{result:?}"
+        );
+        fixture.assert_active().await;
+        fixture.finish_with_external_sigkill().await;
+    }
+
+    #[tokio::test]
+    async fn successful_group_kill_sets_the_hint_and_records_one_destroy() {
+        let mut fixture = destroy_fixture(true).await;
+        fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .await
+            .unwrap();
+        assert!(fixture.gate.destroy_signalled.load(Ordering::Acquire));
+        assert!(fixture.gate.destroy_owns_cleanup.load(Ordering::Acquire));
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert_eq!(fixture.terminal_events().await, vec!["sandbox.destroyed"]);
+        assert!(
+            !fixture
+                .backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&fixture.id)
+        );
+    }
+
+    #[tokio::test]
+    async fn destroy_unavailable_vmm_identity_keeps_the_entry_and_observer() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let mut fixture = destroy_fixture(true).await;
+        let (hogs, restore) = crate::test_support::exhaust_descriptors();
+        let result = fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .await;
+        drop(hogs);
+        drop(restore);
+        assert!(
+            matches!(result, Err(SandboxError::Backend(ref e)) if e.contains("could not observe VMM identity")),
+            "{result:?}"
+        );
+        fixture.assert_active().await;
+        fixture.finish_with_external_sigkill().await;
+    }
+
+    #[test]
+    fn unavailable_vmm_identity_is_not_a_reaped_process() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let pid = std::process::id() as i32;
+        let handle = FcHandle {
+            pid,
+            starttime: read_proc_starttime(pid).unwrap(),
+        };
+        assert!(handle.identity_matches_checked().unwrap());
+        let (hogs, restore) = crate::test_support::exhaust_descriptors();
+        let identity = handle.identity_matches_checked();
+        drop(hogs);
+        drop(restore);
+        assert!(
+            identity.is_err(),
+            "an unavailable identity must not take the already-reaped Ok path"
+        );
+        assert!(handle.identity_matches_checked().unwrap());
+    }
+
+    /// future/0089 (T1): the per-VM inference mux loop survives descriptor
+    /// exhaustion the way the native-Linux inference loop does — the spare
+    /// descriptor admits the first queued peer, the second waits through the
+    /// backoff instead of being lost with the listener, one freed descriptor
+    /// recovers it, and a fresh peer is served afterwards. Pre-fix the loop
+    /// ended on the first EMFILE and dropped the handle, so `recv()` yielded
+    /// `None`. Proved to discriminate by reverting the accept call.
+    #[tokio::test]
+    async fn inference_mux_recovers_descriptor_exhaustion_without_losing_queued_peers() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::time::timeout;
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!(
+                "skipping inference mux descriptor exhaustion: needs nextest process isolation"
+            );
+            return;
+        }
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let path = temp.path().join("v.sock_52002");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
+        let handle = InferenceChannelHandle::new(sender);
+        let task = tokio::spawn(run_inference_accept_loop(
+            listener,
+            handle,
+            SandboxId(uuid::Uuid::new_v4()),
+        ));
+        tokio::task::yield_now().await;
+
+        let _first_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let _second_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let (mut hogs, restore) = crate::test_support::exhaust_descriptors();
+
+        let first = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("the reserve admits the first queued peer at exhaustion")
+            .expect("transient accept failure must not close the channel");
+        assert!(
+            std::fs::File::open("/dev/null").is_err(),
+            "the reserve is now spent"
+        );
+        assert!(
+            timeout(Duration::from_millis(250), receiver.recv())
+                .await
+                .is_err(),
+            "the second peer waits while no descriptor is free"
+        );
+        assert!(
+            !task.is_finished(),
+            "exhaustion must not terminate the inference mux accept loop"
+        );
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        let second = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("one free descriptor recovers the queued peer")
+            .expect("the same listener remains open");
+        drop(hogs);
+        drop(restore);
+        let mut fresh = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let mut fresh_server = timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .unwrap()
+            .expect("fresh connection accepted after recovery");
+        fresh.write_all(b"f").await.unwrap();
+        let mut byte = [0u8; 1];
+        timeout(Duration::from_secs(5), fresh_server.read_exact(&mut byte))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&byte, b"f");
+        drop((first, second));
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
+
+    /// future/0089 (T2): the accept-and-drop loop for an unwired mux
+    /// survives descriptor exhaustion: the reserve admits and drops the
+    /// first queued peer (EOF), the second waits, one freed descriptor
+    /// admits it, and a fresh peer is dropped after recovery. Pre-fix the
+    /// loop ended on the first EMFILE (`task.is_finished()`).
+    #[tokio::test]
+    async fn drop_loop_survives_descriptor_exhaustion() {
+        use tokio::time::timeout;
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping drop loop descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let path = temp.path().join("v.sock_52001");
+        let listener = UnixListener::bind(&path).unwrap();
+        let task = tokio::spawn(run_drop_loop(
+            listener,
+            SandboxId(uuid::Uuid::new_v4()),
+            "egress",
+        ));
+        tokio::task::yield_now().await;
+
+        let mut first_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let mut second_queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let (mut hogs, restore) = crate::test_support::exhaust_descriptors();
+
+        let read_eof = |stream: &mut std::os::unix::net::UnixStream, what: &str| {
+            use std::io::Read as _;
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut byte = [0u8; 1];
+            assert_eq!(
+                stream.read(&mut byte).expect(what),
+                0,
+                "{what}: expected EOF"
+            );
+        };
+        // The reserve admits (and the loop drops) the first queued peer.
+        tokio::task::spawn_blocking(move || {
+            read_eof(
+                &mut first_queued,
+                "the reserve admits the first queued peer at exhaustion",
+            );
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(!task.is_finished(), "EMFILE must not end the drop loop");
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        tokio::task::spawn_blocking(move || {
+            read_eof(
+                &mut second_queued,
+                "one free descriptor admits the queued peer",
+            );
+        })
+        .await
+        .unwrap();
+        drop(hogs);
+        drop(restore);
+        let mut fresh = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let mut byte = [0u8; 1];
+        let n = timeout(
+            Duration::from_secs(5),
+            tokio::io::AsyncReadExt::read(&mut fresh, &mut byte),
+        )
+        .await
+        .expect("a fresh peer is dropped promptly after recovery")
+        .unwrap();
+        assert_eq!(n, 0, "the drop loop closes a fresh peer after recovery");
+        assert!(!task.is_finished());
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
+
+    /// future/0089 (T4): a FATAL accept fault ends the mux loop — and the
+    /// exit is logged at WARN, above the daemon's `info` default. Pre-fix
+    /// the exit was `debug!`, invisible in a default daemon run (the STOP
+    /// condition "no accept-loop exit becomes silent"). The fault is
+    /// injected with a connected socket pair posing as the listener
+    /// (`accept(2)` ⇒ `EINVAL`); see `test_support::fatal_listener`.
+    #[tokio::test]
+    async fn inference_mux_ends_on_a_fatal_accept_fault_with_a_warn() {
+        use std::io::Write as _;
+        use tracing::instrument::WithSubscriber as _;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let (listener, mut peer) = crate::test_support::fatal_listener();
+        let (sender, _receiver) = tokio::sync::mpsc::channel(8);
+        let handle = InferenceChannelHandle::new(sender);
+        let sandbox_id = SandboxId(uuid::Uuid::new_v4());
+        let task = tokio::spawn(
+            run_inference_accept_loop(listener, handle, sandbox_id).with_subscriber(events.clone()),
+        );
+        peer.write_all(b"x").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("a fatal accept fault must end the loop")
+            .unwrap();
+        assert_eq!(
+            events.snapshot(),
+            [(tracing::Level::WARN, sandbox_id.to_string())],
+            "the fatal exit must be logged at WARN, not below the daemon's default level"
+        );
+    }
 
     #[test]
     fn handle_format_parse_round_trip() {
