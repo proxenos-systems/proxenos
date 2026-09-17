@@ -32,11 +32,18 @@
 #     is today's baseline; a wrong block would be worse than the disease.
 #
 # Self-test: python3 .claude/hooks/prose-grep-warn.py --test
+#
+# Siblings: shellsplit.py holds the quote-aware segment split this hook and
+# git-destructive-guard.py share; git-destructive-guard.py (deny) and
+# running-script-guard.py (deny) are the other PreToolUse hooks wired in
+# .claude/settings.json.
 
 import json
 import re
 import shlex
 import sys
+
+from shellsplit import split_segments
 
 SEARCH_HEADS = {"grep", "egrep", "fgrep", "zgrep", "ggrep", "rg"}
 # Tokens stripped before the head: env assignments are handled separately;
@@ -59,59 +66,6 @@ KEYWORDS = {"fn", "pub", "struct", "enum", "impl", "mod", "use", "let", "const",
             "return", "cargo", "git", "echo", "export"}
 PROSE_TYPES = {"md", "markdown", "toml", "txt"}
 PROSE_CHARSET = re.compile(r"[A-Za-z0-9 '&,.:;!?-]+\Z")
-
-
-def split_segments(command):
-    """Quote-aware split on unquoted | & ; newline ( ) backtick.
-    Returns [(piped_into, segment_text), ...].  `a || b` marks b piped -- a
-    deliberate fail-toward-silence simplification, it is not a pipe."""
-    segs = []
-    buf = []
-    piped = False
-    quote = None
-    i, n = 0, len(command)
-
-    def flush(next_piped):
-        nonlocal buf, piped
-        text = "".join(buf).strip()
-        if text:
-            segs.append((piped, text))
-        buf = []
-        piped = next_piped
-
-    while i < n:
-        c = command[i]
-        if quote == "'":
-            buf.append(c)
-            if c == "'":
-                quote = None
-        elif quote == '"':
-            if c == "\\" and i + 1 < n:
-                buf.append(c)
-                buf.append(command[i + 1])
-                i += 2
-                continue
-            buf.append(c)
-            if c == '"':
-                quote = None
-        else:
-            if c == "\\" and i + 1 < n:
-                buf.append(c)
-                buf.append(command[i + 1])
-                i += 2
-                continue
-            if c in "'\"":
-                quote = c
-                buf.append(c)
-            elif c == "|":
-                flush(next_piped=True)
-            elif c in "&;\n()`":
-                flush(next_piped=False)
-            else:
-                buf.append(c)
-        i += 1
-    flush(next_piped=False)
-    return segs
 
 
 def head_and_args(tokens):
