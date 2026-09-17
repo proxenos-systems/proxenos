@@ -162,7 +162,43 @@ state their unverified assumptions.
 | Explore model (D3) | $0: stays on Opus | [`replay-2026-09.md`](replay-2026-09.md); cheaper arms made wrong claims in the original judgment |
 | Explore project override | not taken; conditional first-write arithmetic only: $3.26 at one hour, $2.03 at five minutes | assumed 3.5k tokens × 93 runs × $10/$6.25 per MTok; the 6,939-token probe used Sonnet, so no same-model Opus saving was measured; excludes later reads |
 | `CLAUDE_CODE_SUBAGENT_MODEL=opus` for Fable sessions' workflows | ≈ $68.13/month with identical token usage | corrected workflow $213.95 → $145.83; Opus halves input/write/output prices, but doubles Fable 5.1's read price; no claim that model substitution preserves usage |
-| MEMORY.md index trim (proposal, operator-applied) | unmeasured | old $21 was conditional arithmetic: 2.6k × $8.21/1k = $21.35; neither identical loading coverage nor the proposed byte/token delta is established; no trim applied |
+| MEMORY.md index trim (applied 2026-09-16: one line per memory, ≤60-char labels) | measured: loads in main, general-purpose and workflow agents (not Explore); 16,628 → 11,256 B, ≈2,280 tokens per loading context ≈ $19/month (main $5.08 + general-purpose $1.49 + workflow $1.88 per 1k startup tokens per month, 30-d window to 2026-09-16) | four `claude -p` arms in the real checkout (no index / live / grouped / one-line, 2 reps, spread 0; grouped measured 2,446, one-line 2,318 before relabels); 20-prompt recall check below; the old $21 assumed 2.6k × $8.21/1k across every context |
+
+## MEMORY.md coverage — 2026-09-16
+
+The MEMORY.md line above was measured with a settings redirect, not a probe
+clone: fresh `claude -p --model opus` sessions in the real checkout on a clean
+tree, one arm per index variant via `--settings '{"autoMemoryDirectory": …}'`
+(a store copy with the variant index) and a no-index arm via
+`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. Each arm's index carries a sentinel line
+naming a probe word, and the session, its general-purpose, Explore and
+single-agent Workflow subagents are asked for that word; a context that loads
+the index says the word, one that does not says NONE, and the first-turn token
+delta against the no-index arm agrees with the sentinel in every cell. Result on
+Claude Code 2.1.274: main, general-purpose and workflow agents load it; Explore
+does not; `fork` is not offered under `-p` and inherits the parent's context by
+construction. The published memory docs state main and fork only, so the
+"contexts that load it" set is measured here, not assumed. The no-index → live
+index delta in main is 7,887 tokens for a 16.7 KB index. Two of the arm-b
+subagent reps carried two extra tool definitions (+1,267 tokens); the
+comparison uses the tool-set-matched reps. The eleven probe sessions sit inside
+the 30-day window that supplied the rates.
+
+**Recall check before applying (2026-09-16).** Twenty scenario prompts, each
+targeting one memory without naming it (fifteen feedback rules, two platform
+traps, three archive entries), ran as fresh plan-only `claude -p --model opus`
+sessions with read-only tools against the live index and the one-line index,
+two reps each; a blind Opus judge with auto-memory disabled scored whether each
+answer applied the memory's rule, answers shuffled per pair. The one-line index
+opened the expected memory file at least as often as the live index on every
+prompt: a short label sends the session to the file, where a long hook let it
+answer from the index and miss details on two prompts. Three prompts scored one
+rep lower on the one-line index; lengthening those three labels recovered one,
+a third rep tied one, and the last stayed one rep behind with its failing
+answer having performed the rule's check before offering to skip it. Judge
+variance measured at one flip in six re-judged identical answers, so that gap
+was accepted and the memory itself rewritten to a shorter imperative form. Ninety
+recall and forty-eight judge sessions; aggregates only are kept.
 
 ## Corrected review snapshot — 2026-09-16
 
