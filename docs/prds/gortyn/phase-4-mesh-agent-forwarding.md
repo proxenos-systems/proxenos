@@ -201,12 +201,15 @@ seat** is the seat whose sandbox or host-side shell asks.
    backstopped by sshd's own authentication and an advisory signature has no
    second layer. **Enforcement is a property of the requester TYPE, not a
    posture read:** for `Requester::Peer(_)` the posture short-circuits are
-   unreachable. Four existing sites fail OPEN if a mesh listener merely calls
-   the local code, and each is named so none is missed — `grants/signing.rs`
-   returns Sign unevaluated when the posture does not evaluate, and Sign on an
-   advisory denial; `agent.rs`'s `keys()` returns empty when the posture does
-   not evaluate, and its `Coverage.advisory = posture != On` bypasses the
-   identities filter. (Grant sets install at every posture, `off` included, so
+   unreachable. Four local posture behaviours need separating at FIVE code
+   sites: `grants/signing.rs` returns Sign unevaluated when the posture does
+   not evaluate, and Sign on an advisory denial; `agent.rs`'s `keys()` returns
+   empty when the posture does not evaluate; and `Coverage.advisory =
+   posture != On` appears BOTH before `driver.next` and at `pending.answer`.
+   The first advisory input bypasses the sign coverage pre-check; the second
+   overrides the identities pending state and bypasses its filter. Empty
+   keys alone fail CLOSED under enforced coverage — an availability defect,
+   not an independent fail-open. (Grant sets install at every posture, `off` included, so
    the verdict has its inputs.) Audit mode's purpose — probing what is
    actually used before locking down to the curated set — is served by a
    **grant**, not a posture: the v1 binding has wildcard bits on exactly the
@@ -835,12 +838,19 @@ per-item close-text line: what shipped, the deviation, the pinning test
   under their own reasons.
 - **P4-16** The verdict is computed and ENFORCED for a peer at `off`, `audit`
   and `on`: an uncovered request is refused at every posture and is never
-  served advisory or unevaluated. Each of the four named fail-open sites has
-  a splice that turns a leg red (reuse `signing_verdict` unchanged; reuse
-  `keys()` unchanged; reuse the door's `Coverage.advisory` unchanged).
+  served advisory or unevaluated. Each of decision 4's five code sites has a
+  discriminating splice here or in P4-17. The two verdict short-circuit
+  splices use a COVERED key with a disallowed context, so the driver's key
+  pre-check cannot mask them. Separately restoring the initial driver's
+  advisory input must change the asserted pre-check refusal for an uncovered,
+  non-prompt key; merely observing a final refusal is insufficient.
 - **P4-17** A peer's identities answer is `upstream ∩ covered(Peer(x))` at
   every posture — at `off` neither empty nor unfiltered — comments rewritten
-  to fingerprints.
+  to fingerprints. With one covered and one uncovered upstream key, separately
+  splice `keys()` back to its local off-posture empty result and restore the
+  advisory input at `pending.answer`: the former empties the expected answer,
+  the latter exposes the uncovered key. The answer-time input must be pinned
+  independently of the input passed to `driver.next`.
 - **P4-18** A key covered only by a `human_in_loop` record is withheld from a
   peer's identities, and a sign request for it refuses `prompt_unavailable`.
 - **P4-19** The key-holding seat is the sole authority parser: it runs its
