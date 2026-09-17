@@ -2773,7 +2773,14 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   when evidence is unavailable, with a WARN naming the sandbox; positive
   observed OOM still wins. A failed spontaneous child wait is a distinct
   private outcome, recorded as `BackendError("firecracker wait failed: …")`
-  with exit code -1, never a manufactured successful status. The daemon stops
+  with exit code -1, never a manufactured successful status — and it is the
+  ONE documented exception to OOM precedence, outranking even a positive
+  sample: `wait()` returning an error yields no observed exit status for
+  `classify_exit` to weigh, and a daemon that cannot reap its own child has a
+  fault the row must surface rather than a memory verdict it can still read
+  from the slice. (`ECHILD` needs a competing reaper, which the daemon does
+  not install; `failed_child_wait_is_backend_error` pins every
+  evidence/hint combination and its observed-status control.) The daemon stops
   the slice on every exit path (the supervisor task, after the sample, via a second libcgroups manager whose `remove()` is `StopUnit`
   on the slice); at startup reconcile stops the slice of every surviving
   row AND every EMPTY per-VM slice of the uid — the slices whose supervisor
