@@ -1308,8 +1308,30 @@ See also `docs/architecture/sandboxing.md`,
   `agent.request` (every judged request — served, refused, denied — with the parsed
   context, the grant reference, `posture`, timing; never protocol bodies) and
   `agent.connection_closed` (`reason` ∈ `eof | framing | io | sandbox_closed |
-  capability_denied`, the request count, the duration); renaming or removing either a
-  kind or a reason is forbidden, new reasons may be appended. `capability_denied` has
+  capability_denied | mesh_closed` — the last appended at gortyn/4.2 for the
+  carrying stream or connection ending — the request count, the duration);
+  renaming or removing either a kind or a reason is forbidden, new reasons may
+  be appended. **gortyn/4.2 appended FIELDS to both payloads and reasons to
+  `agent.request`, and no KIND: the total stays 60.** The request row gained
+  `peer_device_uuid` 27, `direction` 28 (`served | dialed | empty`, the
+  `ssh.stream_closed` vocabulary), `correlation_id` 29 (recorded only when
+  CANONICAL — it is a dialer assertion, not required unique even across
+  simultaneous streams), `peer_attested_sandbox_id` 30 and
+  `peer_attested_recipe_content_hash` 31 (recorded, never an authorization
+  input), `forward_capability` 32 (gortyn/4.3's), `optional uint64
+  request_index` 33 (per STREAM, from zero) and `optional uint32 suppressed`
+  34; the closed payload gained 6–8 (the same peer/direction/correlation
+  three); `GrantDeniedPayload` gained `suppressed` 7. Both `suppressed`
+  scalars carry EXPLICIT presence, because zero is meaningful — `Some(0)`
+  means a budget ran and withheld nothing, `None` means none ran, and a served
+  row must say `None`. The mesh tenant's rows carry ALL-`None` actors with
+  attribution in-payload (the `ssh.stream_closed` served-row precedent): a
+  local session in the actor columns would be a lie, since no session on this
+  seat drove the request. **One registered reason array** lives in
+  `proxenos-audit` and is held in lockstep with the broker crate by a
+  source-SCRAPE test rather than a shared const, because P4-31 forbids
+  touching the protocol-core crate; the seven strings that are NOT the
+  broker's are listed at the array. `capability_denied` has
   exactly ONE producer per payload (`proxenos-daemon/src/agent.rs`) — a second producer
   collapses the G1 rig's discrimination: the presence capability (`agent_brokering =
   28`) is re-checked at EVERY request inside the drain loop, after the pure driver has
@@ -3491,6 +3513,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   ADR 0017; offered IFF `serve_inference` is configured, fail-closed;
   chunked-symmetric framed streams with progress heartbeats; the stream
   semantics stay a two-way door behind the ALPN version);
+  `proxenos/agent/1` (**BOUND**, gortyn/4.1–4.2 — the ssh-agent-forwarding
+  tenant; offered IFF a `MeshConfig` `agent_handler` is configured, the
+  `ssh/1` fail-closed rule verbatim, and set only when `serve_agent` is
+  configured AND the seat is Unix with a resolvable upstream. FRAMED prost,
+  never 0-RTT; it publishes NO directory service string (unlike `presence`,
+  `a2a`, `inference` and `coord`), because a seat that holds keys must not
+  advertise that it does. The mesh crate carries the wire and stays
+  GRANT-BLIND: every authorization question belongs to the injected handler);
   `proxenos/ssh/1` (**BOUND**, gortyn/1.1, ADR 0029 — the fleet-SSH stream
   bridge's admission point; offered IFF a `MeshConfig` `ssh_handler` is
   configured — fail-closed on the SERVING direction; since gortyn/2.1 P2-1
@@ -4517,7 +4547,75 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   because a sweep that closed an advisory-admitted connection would make
   `audit` HARSHER than `on` at the connection level — `on` refuses only the
   uncovered stream and the connection stands. Audit observes and never
-  enforces, the sweep included; membership teardown is unaffected.
+  enforces, the sweep included; membership teardown is unaffected. **The one
+  exception is a PEER requester** — see the key-holding seat below: there the
+  collapse is skipped as a property of the requester TYPE, never of a posture
+  read.
+- **The `proxenos/agent/1` key-holding seat enforces by requester TYPE, not by
+  posture, and resolves the requester per REQUEST from ONE snapshot**
+  (gortyn/4.2, `proxenos-daemon/src/mesh_agent.rs`). The local agent door
+  (`src/agent.rs`) serves a SANDBOX over a Unix socket and its attribution is
+  the listener's; this door serves a PEER SEAT over the mesh and its
+  attribution is the CONNECTION's. Everything below follows from that one
+  difference.
+  **Enforcement (decision 4).** For `Requester::Peer(_)` both posture
+  short-circuits are unreachable: `enforced = matches!(requester,
+  Requester::Peer(_))` gates them, so neither `off` nor `audit` can be read on
+  this path at all. The rule is a property of the TYPE and not a posture
+  comparison precisely so that a key-holding seat left at `off` — the default
+  — cannot become `ForwardAgent yes` to the whole fleet. Retention does not
+  collapse either: coverage loss closes the connection at EVERY posture.
+  **The snapshot (decision 3).** ONE `AuthorizedSet` per request serves the
+  requester resolution, the cert-EXPIRY check (membership is otherwise
+  time-blind between installs, `future/0120`), the naming gate, the identities
+  coverage filter and the verdict's membership. The session holds NO resolved
+  uuid: a newer set that re-bound the endpoint to another device must change
+  the next request's verdict on the SAME stream. The `_against(set)` siblings
+  (`covered_signing_keys_against`, `signing_records_naming_against`) exist for
+  this; the live-handle readers are the local door's and must not be shared
+  here. No wire field influences the resolution — the TLS-verified peer is the
+  only input.
+  **The two coverage reads are different lists, from the same snapshot.** The
+  core's per-request pre-check reads the NAMED keys (prompt-marked included,
+  `advisory = false`) so a prompt-only key reaches the verdict and is refused
+  `prompt_unavailable` rather than `key_not_covered`; the identities answer
+  reads the STANDING union only, so a prompt-only key is WITHHELD from the
+  list. One naming read feeds both the P4-15 gate and the P4-18 pre-check, so
+  they cannot disagree by construction.
+  **Bounds before any verdict.** A per-peer TURN (the mesh layer's permit,
+  taken before the snapshot) holds one requester seat to ONE in-flight
+  request; a daemon-wide pending-sign semaphore
+  (`AGENT_PENDING_SIGN_LIMIT`) is the fleet-wide multiplier and refuses
+  `sign_capacity` on the MESSAGE TYPE byte, before the core parses — a refusal
+  discovered after the core produced a `Step::Sign` would have to drop the
+  pending (`SignPending` resolves only with a `DenyReason`, and
+  `sign_capacity` has no such variant), which poisons the connection. The
+  local door takes NO permit from that semaphore: the operator is never
+  refused because the fleet is busy.
+  **The key record gates the upstream (decision 7).** On an ALLOW the key
+  fingerprint is recorded AND acknowledged with the supervisor before any
+  upstream contact; until that resolves `Ok` the connection is not provably
+  sweepable, so a signature released on it could outlive a revocation. A
+  refused acknowledgment resolves the pending, DISCARDS its reply and ends the
+  stream having contacted nothing.
+  **Refusals cross typed, and the FAILURE byte is the upstream's alone**
+  (P4-20). Every refusal this seat makes crosses as `refused{reason}`; the
+  core's FAILURE reply is discarded. A `reply` carrying FAILURE therefore
+  means the UPSTREAM said so, which is what makes the byte diagnostic.
+  **Each stream has its OWN upstream connection** (P4-22), never pooled,
+  dialed lazily and closed with the stream, with its own broker connection
+  state — OpenSSH keeps bind state per agent connection, so sharing it would
+  judge one stream's request against another's proved destination.
+  **The attested slot is never an authorization input** (ADR 0029 decision 2,
+  P4-30). `AgentOpen.principal` is RECORDED on every row and consulted by
+  nothing: the verdict is invariant under every value including absent, pinned
+  by a table twin over the values a mistake would key on and a proptest twin
+  weighted to the same space. It holds under a compromised SANDBOX behind an
+  honest seat; under a compromised SEAT it is misattribution, which is why the
+  row scopes it by `peer_device_uuid` and no join crosses seats.
+  **The protocol core is untouched** (P4-31): the seat re-frames received
+  bytes with the core's own encoder and runs its own connection state, and the
+  crate's diff over the phase is empty — phase 3's door tests pass unmodified.
 - **The three verdict kinds are append-only and carry ALL-None actors**
   (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
   in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`
@@ -4529,8 +4627,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   CI. `advisory` sits on both verdict payloads so an audit-posture row can never
   read as a refusal that happened. Per-point attribution: ssh admission carries
   the resolved peer uuid beside the hex TLS endpoint; signing carries the
-  requester uuid (empty for `Requester::SelfSeat`) and no endpoint, which this
-  seam does not receive; egress carries neither, because the host listener has
+  requester uuid (empty for `Requester::SelfSeat`) and, on the MESH path only,
+  the presenting endpoint (`GrantDeniedPayload.presenting_endpoint_id`, hex) —
+  the local path still carries none, because that seam receives none, and on
+  an unresolvable peer the endpoint is the ONLY identity the row can carry; egress carries neither, because the host listener has
   no caller auth BY DESIGN and `route.decided` records `actor_sandbox` one row
   away on the same chain.
 - **A `grant_set_stale` denial is audited once per class per window; every
@@ -4540,6 +4640,51 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   every operation in its class, so one identical row per request would bury the
   chain under a fact its first occurrence already states. **Suppression governs
   the CHAIN only**: the refusal still happens every time.
+- **On the `proxenos/agent/1` tenant a REMOTE party sets the refusal rate, so
+  no-spend refusals are budgeted per (peer, reason) per window** (gortyn/4.2,
+  decision 8, `grants/refusal_budget.rs`). The stale-set rule above assumed a
+  LOCAL caller — "every other reason is worth a row each time" — and on this
+  plane that is false: a member opens streams and sends requests, and each
+  refusal that spent nothing would otherwise be a permanent row on an
+  append-only chain with one process-wide writer. The budget REPLACES the
+  stale-denial window on the mesh path rather than stacking with it, so the
+  pair below stays atomic.
+  **The unit is an EVENT, not a row.** A refusal writes either one row or a
+  `grant.denied` + `agent.request` PAIR, and the pair debits one unit and is
+  written or withheld TOGETHER — a budget of B admits B events and therefore
+  at most 2B rows, and `suppressed` counts EVENTS. Splitting the pair would
+  put half a denial on the chain.
+  **Clock-keyed, not tick-refilled**: the bucket index is `now / window`, the
+  `should_audit_stale_denial` property, so a restart lands in the SAME bucket
+  instead of handing a flooder a fresh budget (the supervisor's
+  `RejectionThrottle` gives the count and the roll-up but starts full on a
+  tick). The residual — a restart forgets that the current window already
+  fired, costing one window's rows rather than resetting the rate, and a clock
+  stepped backwards re-arms one window the same way — is stated rather than
+  defended: the alternative puts a write on the refusal path.
+  **Never suppressed**: an ALLOW row, any row for a request whose verdict
+  SPENT a use, a SERVED row (which reports `suppressed: None`, not `Some(0)` —
+  no budget ran for it), and the CLOSE row of a stream that carried a request.
+  The last is the stated concession, not an oversight: a NAMED requester keeps
+  an unbudgeted permanent-append path, bounded by its own stream and request
+  rates and cut at its very next request by omission, and budgeting close rows
+  would not close it while a truncated close record is worse than a bounded
+  one. The tracing WARN is UNCONDITIONAL at every refusal and happens first;
+  only the durable row is budgeted, so a flood stays visible in logs after the
+  chain stops growing.
+  **A stale bucket is dropped only once it has nothing left to report**
+  (`bucket.window >= window || bucket.suppressed > 0`): the obvious
+  drop-every-stale-bucket sweep discards the `suppressed` tally, which is the
+  one thing the tally exists to carry across a window boundary.
+  **The key space is the bound**: membership × the REGISTERED reason
+  vocabulary, `&'static str` from the registered array, so a peer cannot grow
+  the map by inventing reasons, and a `PeerRefusalGate` is bound to one peer
+  so a cross-peer debit is unrepresentable rather than merely unwritten.
+  The numbers are MEASURED, and the measurement is recorded beside them and in
+  `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: a named peer forces
+  20,726 refusal events/s while the chain absorbs 5,991 rows/s, so unbudgeted
+  ONE hostile member denies the chain to the whole daemon. This is an
+  availability control that happens to bound disk, not the reverse.
 - **The advisory aging band reports once per installed set, in EVERY posture
   including `off`.** `grant.set_aging` fires when the set's age passes half the
   effective ceiling OR the seat's own cert `not_after` falls within half of it

@@ -242,10 +242,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;
   `capability_denied` is single-sited; the presence cap is re-checked per
   REQUEST before any upstream contact, posture-blind.
-- SSH-agent brokering: attribution is the listener's on EVERY tier, never a byte
-  or a peer credential (the VM guest relay adds no authority, absent ⇒
-  fail-closed; the client files ride tag 17; HCS refuses typed); no idle
-  deadline by decision.
+- SSH-agent brokering: attribution is the LISTENER's on every local tier and the
+  CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
+  credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
+  files ride tag 17; HCS refuses typed); no idle deadline by decision.
 - Egress is the ONLY off-box path, **CONNECT-passthrough only** for every
   declared protocol (the label is a declaration; host+port enforced — ADR
   0037); the proxy terminates nothing; MITM refused at create (`future/0013`).
