@@ -10,7 +10,7 @@
 //! runs the whole gate — the per-request requester resolution, the
 //! `ssh-signing` verdict, the identities filter, the audit chain — and this
 //! module never learns what a grant is. Binding is FAIL-CLOSED: the
-//! supervisor offers the ALPN iff [`MeshConfig::agent_handler`] resolved a
+//! supervisor offers the ALPN iff [`MeshConfig::agent_handler`](crate::MeshConfig::agent_handler) resolved a
 //! handler, so an unconfigured seat is UNREACHABLE on this plane rather than
 //! merely refusing on it, and `register()`'s `None` leg closes
 //! `agent-not-served` as the refusal a missing handler must produce.
@@ -92,7 +92,7 @@
 //! The registry is peer-keyed but `register()` pushes connections uncapped,
 //! and a serve loop sees only its OWN connection — so neither a per-stream
 //! nor a per-connection counter can express "this peer's concurrent streams".
-//! [`AgentPeerSlots`] is held by the supervisor, shared with every serve loop
+//! `AgentPeerSlots` is held by the supervisor, shared with every serve loop
 //! for that peer, and consulted in the ACCEPT LOOP before a stream task
 //! exists (deliberately unlike `serve_ssh_conn`, whose `JoinSet` is
 //! unbounded). The connection bound has no stream to refuse on, so an excess
