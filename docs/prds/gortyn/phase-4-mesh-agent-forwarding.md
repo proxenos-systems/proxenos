@@ -1289,6 +1289,13 @@ here. The measurement is opt-in
 clock; the default gate skips it in milliseconds.
 
 **4.2 — the key-holding seat**
+
+*Close texts (2026-09-18, gortyn/4.2 — sub-PR #338, merged into the feature
+branch at `96526595`, the heavy two-reviewer security review's corrections
+folded in). Evidence `results/M4.2.jsonl`, collected on CI run 35394894783 at
+`96526595` — every lane green, Windows included; verdict MET. Splice run ids
+are local `cargo-nextest` ids on the 4.2 and review worktrees.*
+
 - **P4-11 — one snapshot per request.** Shipped: `request()` resolves the
   requester from the TLS-verified peer through the `AuthorizedSet` it is
   handed, and that same object serves the cert-expiry check, the naming gate,
