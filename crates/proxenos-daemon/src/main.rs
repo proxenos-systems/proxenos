@@ -1751,6 +1751,7 @@ async fn main() -> anyhow::Result<()> {
                         // wakes the supervisor's sweep so a revocation-by-
                         // omission never waits out a poll tick.
                         Some(supervisor.grant_sweep_client()),
+                        serve_agent,
                         shutdown.clone(),
                     ));
                 }

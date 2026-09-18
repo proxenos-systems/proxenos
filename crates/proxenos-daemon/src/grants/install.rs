@@ -172,6 +172,7 @@ pub(crate) async fn install_grant_set(
     bytes: &[u8],
     source: GrantSetSource,
     sweep: Option<&GrantSweepClient>,
+    serve_agent: bool,
 ) -> GrantSetOutcome {
     let Some(seat) = plane.seat_device_uuid() else {
         // DEBUG, not WARN: on a seat that is simply not enrolled this is the
@@ -240,11 +241,25 @@ pub(crate) async fn install_grant_set(
     let refresh_interval_secs = verified.refresh_interval_secs().unwrap_or(0);
     let scope_device_uuid = verified.scope_device_uuid().unwrap_or_default().to_owned();
 
+    // Capture the exact candidate before moving it into the install gate. The
+    // warning describes this installation even if another source races it.
+    #[cfg(unix)]
+    let warning_sets = serve_agent.then(|| (plane.installed(), verified.clone()));
+    #[cfg(not(unix))]
+    let _ = serve_agent;
     match plane.install_if_greater(verified) {
         GrantSetDisposition::Installed {
             seq,
             revoked_grant_ids,
         } => {
+            #[cfg(unix)]
+            if let Some((previous, installed)) = warning_sets {
+                crate::mesh_agent::warn_changed_requester_rows(
+                    plane,
+                    &installed,
+                    previous.as_deref(),
+                );
+            }
             tracing::info!(
                 target: "grants",
                 seq,
@@ -343,6 +358,7 @@ pub(crate) struct GrantSetPoller {
     /// The supervisor's install-triggered sweep wake, handed through to the
     /// gate on every install attempt. `None` on rigs without a supervisor.
     sweep: Option<GrantSweepClient>,
+    serve_agent: bool,
     /// The clock the aging band is judged against.
     ///
     /// A field rather than a direct `now_unix()` call, because the band is the
@@ -367,6 +383,7 @@ impl GrantSetPoller {
             root_pub_sec1,
             last_bytes: None,
             sweep: None,
+            serve_agent: false,
             clock: super::now_unix,
         }
     }
@@ -375,6 +392,11 @@ impl GrantSetPoller {
     /// does; rigs without a supervisor stay `None`).
     fn with_sweep(mut self, sweep: Option<GrantSweepClient>) -> Self {
         self.sweep = sweep;
+        self
+    }
+
+    fn with_serve_agent(mut self, serve_agent: bool) -> Self {
+        self.serve_agent = serve_agent;
         self
     }
 
@@ -420,6 +442,7 @@ impl GrantSetPoller {
             &bytes,
             GrantSetSource::File,
             self.sweep.as_ref(),
+            self.serve_agent,
         )
         .await;
         // Remember the bytes on every verdict EXCEPT a park. A rejected file
@@ -483,6 +506,7 @@ impl GrantSetPoller {
 /// rather than a cadence later. It will usually PARK: the mesh supervisor's own
 /// first tick has not necessarily landed the snapshot yet, so the seat cannot
 /// name itself — which is exactly why a park does not consume the bytes.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn grant_set_file_task(
     plane: Arc<GrantPlane>,
     audit: Arc<dyn AuditLog>,
@@ -490,9 +514,12 @@ pub(crate) async fn grant_set_file_task(
     set_path: PathBuf,
     interval: Duration,
     sweep: Option<GrantSweepClient>,
+    serve_agent: bool,
     shutdown: CancellationToken,
 ) {
-    let mut poller = GrantSetPoller::new(plane, audit, root_pub_sec1).with_sweep(sweep);
+    let mut poller = GrantSetPoller::new(plane, audit, root_pub_sec1)
+        .with_sweep(sweep)
+        .with_serve_agent(serve_agent);
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -597,6 +624,106 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn serving_warns_when_peer_grants_first_land_and_change() {
+        use proxenos_grants::SshSigningBindingV1;
+        use proxenos_mesh_cert::GRANT_SSH_SIGNING_PROFILE_V1;
+        let log = tempfile::NamedTempFile::new().unwrap();
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        )
+        .unwrap();
+        let mut rig = Rig::new();
+        rig.enroll();
+        rig.plane = Arc::new(GrantPlane::new(
+            Arc::new(NeverSpends),
+            rig.authorized.clone(),
+            endpoint(1),
+            Some(proxenos_types::UserId(USER.parse().unwrap())),
+            3600,
+            EnforcePosture::Off,
+        ));
+        crate::mesh_agent::warn_live_requester_rows(&rig.plane);
+        let now = super::super::now_unix();
+        let record = |namespace: &str| {
+            rig.root
+                .mint_grant_record(
+                    GRANT_SSH_SIGNING_PROFILE_V1,
+                    GrantRecordPayload {
+                        format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                        grant_id: "peer-signing".into(),
+                        subject_user: USER.into(),
+                        seat_device_uuid: SEAT.into(),
+                        class: GrantClass::SshSigning.discriminant(),
+                        binding: encode_binding(&Binding::SshSigningV1(SshSigningBindingV1 {
+                            requester_device_uuids: vec![OTHER.into()],
+                            key_fingerprints: vec![
+                                "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+                            ],
+                            kinds: vec!["sshsig".into()],
+                            sshsig_namespaces: vec![namespace.into()],
+                            ..Default::default()
+                        }))
+                        .unwrap(),
+                        not_before_unix: now - 60,
+                        expires_at_unix: now + 3600,
+                        use_count: None,
+                        human_in_loop: false,
+                    },
+                )
+                .unwrap()
+        };
+        let first = record("git");
+        let changed = record("file");
+        let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
+        for (seq, record) in [(1, first.clone()), (2, first), (3, changed)] {
+            let bytes = rig
+                .root
+                .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, vec![record])
+                .unwrap()
+                .encode_to_vec();
+            assert_eq!(
+                poller.on_tick(Some(bytes.clone())).await,
+                Some(GrantSetOutcome::Installed { seq })
+            );
+            assert!(poller.on_tick(Some(bytes)).await.is_none());
+        }
+        // A seat that is not serving installs the same authority silently.
+        let bytes = rig
+            .root
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                4,
+                now,
+                None,
+                None,
+                vec![record("off")],
+            )
+            .unwrap()
+            .encode_to_vec();
+        let mut not_serving = rig.poller_at(|| NOW);
+        assert_eq!(
+            not_serving.on_tick(Some(bytes)).await,
+            Some(GrantSetOutcome::Installed { seq: 4 })
+        );
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(logs.matches("NO grant set is installed").count(), 1);
+        assert_eq!(
+            logs.matches("goes LIVE now").count(),
+            2,
+            "initial and changed peer records must WARN; unchanged delivery must not repeat them"
+        );
+        assert!(logs.contains(OTHER));
+        assert!(logs.contains("peer-signing"));
+        assert!(logs.contains("namespaces=file"));
+        assert!(logs.contains("any_destination=false"));
+    }
+
     /// A ledger that refuses every spend. Install never reaches the ledger —
     /// the verdict path lands with the enforcement points — but `GrantPlane`
     /// requires one, and refusing is the fail-closed choice for a seam under
@@ -660,6 +787,7 @@ mod tests {
                 bytes,
                 GrantSetSource::File,
                 None,
+                false,
             )
             .await
         }
@@ -1100,6 +1228,7 @@ mod tests {
             path,
             Duration::from_secs(3600),
             None,
+            false,
             shutdown.clone(),
         ));
         for _ in 0..1000 {

@@ -1080,7 +1080,7 @@ async fn refuse(
 /// new dependency — petnames live on the signing device and the Fleet pane's
 /// map is app-local, both by the `future/0065` doctrine — so the uuid IS the
 /// approval surface's named gap, restated at startup rather than papered over.
-pub(crate) fn warn_live_requester_rows(plane: &Arc<GrantPlane>) {
+pub(crate) fn warn_live_requester_rows(plane: &GrantPlane) {
     let Some(set) = plane.installed() else {
         // The honest answer at boot, before the first poll tick lands, and on
         // a seat whose courier has never delivered. Silence here would read as
@@ -1093,6 +1093,16 @@ pub(crate) fn warn_live_requester_rows(plane: &Arc<GrantPlane>) {
         );
         return;
     };
+    warn_changed_requester_rows(plane, &set, None);
+}
+
+/// Warn for the peer authority added or changed by this exact installation.
+/// A sequence-only refresh must not repeat the entire authority inventory.
+pub(crate) fn warn_changed_requester_rows(
+    plane: &GrantPlane,
+    set: &proxenos_mesh_cert::VerifiedGrantSet,
+    previous: Option<&proxenos_mesh_cert::VerifiedGrantSet>,
+) {
     let now = now_unix();
     let Some(seat) = plane.seat_device_uuid() else {
         tracing::warn!(
@@ -1130,12 +1140,35 @@ pub(crate) fn warn_live_requester_rows(plane: &Arc<GrantPlane>) {
             continue;
         }
         named += 1;
+        if previous.is_some_and(|set| {
+            set.records().iter().any(|old| {
+                old.valid_at(now).is_some_and(|old| {
+                    old.grant_id() == current.grant_id()
+                        && old.profile() == current.profile()
+                        && old.subject_user() == current.subject_user()
+                        && old.seat_device_uuid() == current.seat_device_uuid()
+                        && old.binding() == current.binding()
+                        && old.not_before_unix() == current.not_before_unix()
+                        && old.expires_at_unix() == current.expires_at_unix()
+                        && old.use_count() == current.use_count()
+                        && old.human_in_loop() == current.human_in_loop()
+                })
+            })
+        }) {
+            continue;
+        }
         tracing::warn!(
             target: "grants",
             grant_id = %current.grant_id(),
             requesters = %binding.requester_device_uuids.join(","),
             keys = %binding.key_fingerprints.join(","),
             kinds = %binding.kinds.join(","),
+            any_user = binding.any_user,
+            users = %binding.users.join(","),
+            any_destination = binding.any_destination,
+            allow_unbound_destination = binding.allow_unbound_destination,
+            destinations = %binding.dest_hostkey_fingerprints.join(","),
+            namespaces = %binding.sshsig_namespaces.join(","),
             human_in_loop = current.human_in_loop(),
             expires_at_unix = current.expires_at_unix(),
             "serve_agent: this ssh-signing record names a PEER requester and goes LIVE now \

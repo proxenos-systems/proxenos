@@ -354,6 +354,7 @@ impl LiveLeg {
             &bytes,
             GrantSetSource::File,
             wake.then_some(&self.sweep),
+            false,
         )
         .await;
         assert_eq!(outcome, GrantSetOutcome::Installed { seq });
@@ -820,6 +821,7 @@ impl TwoSeatRig {
             bytes,
             GrantSetSource::File,
             wake.then_some(&self.sweep),
+            false,
         )
         .await;
         assert_eq!(outcome, GrantSetOutcome::Installed { seq });

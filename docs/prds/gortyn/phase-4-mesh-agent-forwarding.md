@@ -1552,6 +1552,17 @@ clock; the default gate skips it in milliseconds.
   `serve_agent_refuses_startup_without_an_upstream_and_on_windows`.
   DISCRIMINATED: returning `Ok` unconditionally reds it (run
   `cfb3e178-d4c3-4f26-87b3-9901247109d5`).
+  Security-review correction: the configuration pin proves refusals, not
+  warnings. The original startup-only call always saw an empty plane and
+  nothing warned when the first grant set landed. The install gate now emits
+  the added/changed peer-record warnings while serving; a sequence-only
+  refresh is silent, and a non-serving seat emits no activation warning.
+  `serving_warns_when_peer_grants_first_land_and_change` drives the production
+  poller, including the initial unknown warning, first installation, changed
+  binding and unchanged redelivery. It failed before the fix with zero
+  activation warnings instead of two (run
+  `a03637c5-680a-44e0-8b11-6ce16e40c0a4`). These warnings now include the
+  record's user, destination and namespace scope beside requester/key/kind.
 - **P4-29 — the audit surface.** Shipped: the request payload's appends 27–34,
   the closed payload's 6–8, `GrantDeniedPayload.suppressed` 7, both
   `suppressed` scalars with EXPLICIT presence because zero is meaningful;
