@@ -1,0 +1,1231 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The key-holding seat's pins (gortyn/4.2, P4-11 … P4-31).
+//!
+//! In-module rather than a `tests/` binary, deliberately: the macOS
+//! test-binary count is this repo's standing build-time pain, and these need
+//! no harness a binary would give them.
+//!
+//! The rig drives the HANDLER SEAM directly — `open`, `request`, `ended`,
+//! `retains_key` — rather than through the mesh wire. That is the right level
+//! for these items: 4.1 already pins the wire over a real adapter, and every
+//! obligation here is about what the daemon DECIDES, which a wire test would
+//! only observe at one remove. The one place that is not enough is the key
+//! record's acknowledgment, where the rig supplies its own sink so the
+//! `Ok` / `ConnectionGone` / `SupervisorGone` matrix is reachable.
+
+use super::*;
+use proxenos_audit::{AuditQuery, SqliteAuditLog};
+use proxenos_grants::{Binding, SshSigningBindingV1, encode_binding};
+use proxenos_kernel::EnforcePosture;
+use proxenos_mesh::AgentKeySinkError;
+use proxenos_mesh_cert::{
+    CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_SIGNING_PROFILE_V1, GrantRecordPayload, MeshRoot,
+    VerifierPolicy, verify_grant_set,
+};
+use proxenos_ssh_agent_broker::generators::{
+    KeyAlgorithm, TestKey, encode_session_bind, encode_sign_request,
+};
+use proxenos_ssh_agent_broker::identities::{
+    Identity, encode_identities_answer, parse_identities_answer,
+};
+use proxenos_ssh_agent_broker::tbs::parse_sign_request;
+use proxenos_ssh_agent_broker::wire::Writer;
+use std::sync::{Mutex, RwLock};
+use tokio::net::UnixListener;
+
+const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
+const PEER: &str = "00000000-0000-4000-8000-00000000bee2";
+const OTHER: &str = "00000000-0000-4000-8000-0000000003d3";
+const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+fn endpoint(n: u8) -> MeshId {
+    [n; 32]
+}
+
+/// The key-holding seat under test, with a REAL store, audit chain, grant
+/// ledger and upstream ssh-agent.
+struct Rig {
+    handler: KernelAgentHandler,
+    root: MeshRoot,
+    membership: Arc<RwLock<AuthorizedSet>>,
+    plane: Arc<GrantPlane>,
+    audit: Arc<SqliteAuditLog>,
+    key: TestKey,
+    other: TestKey,
+    host: TestKey,
+    /// Every message type the upstream agent was asked for. `is_empty()` is
+    /// the "the upstream was never contacted" assertion.
+    seen: Arc<Mutex<Vec<u8>>>,
+    /// Released to let a HELD upstream answer, and signalled once it has been
+    /// asked. The G6 instrument: "contacted" and "answered" have to be
+    /// separable to observe a release that did not happen.
+    #[allow(dead_code, reason = "the G6 rig lands next")]
+    release: Arc<tokio::sync::Notify>,
+    #[allow(dead_code, reason = "the G6 rig lands next")]
+    entered: Arc<tokio::sync::Notify>,
+    upstream_task: tokio::task::JoinHandle<()>,
+    _dir: tempfile::TempDir,
+    _store: proxenos_store::Store,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.upstream_task.abort();
+    }
+}
+
+impl Rig {
+    async fn new(posture: EnforcePosture) -> Self {
+        Self::with_members(posture, &[(SEAT, 1), (PEER, 2)], false).await
+    }
+
+    /// `hold_upstream` parks every upstream exchange until `release` fires —
+    /// the G6 instrument, and the only way to observe "no signature byte is
+    /// released after the close".
+    async fn with_members(
+        posture: EnforcePosture,
+        members: &[(&str, u8)],
+        hold_upstream: bool,
+    ) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = proxenos_store::Store::open(dir.path()).await.unwrap();
+        let audit = Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
+        let root = MeshRoot::generate();
+        let now = now_unix();
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(uuid, n)| {
+                root.mint(CertPayload {
+                    endpoint_id: endpoint(*n).to_vec(),
+                    device_uuid: (*uuid).to_owned(),
+                    chain_depth: 1,
+                    not_before_unix: now - 60,
+                    not_after_unix: now + 3600,
+                    ..Default::default()
+                })
+                .unwrap()
+            })
+            .collect();
+        let set = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            now,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let membership = Arc::new(RwLock::new(set));
+        let plane = Arc::new(GrantPlane::new(
+            Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+                store.pool().clone(),
+            )),
+            membership.clone(),
+            endpoint(1),
+            Some(proxenos_types::UserId(USER.parse().unwrap())),
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+            posture,
+        ));
+        let key = TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]);
+        let other = TestKey::from_seed(KeyAlgorithm::Ed25519, [2; 32]);
+        let host = TestKey::from_seed(KeyAlgorithm::Ed25519, [3; 32]);
+
+        let socket_path = dir.path().join("upstream.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let fake_seen = seen.clone();
+        let fake_release = release.clone();
+        let fake_entered = entered.clone();
+        let upstream_task = tokio::spawn(async move {
+            let mut clients = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let (mut socket, _) = accepted.unwrap();
+                        let seen = fake_seen.clone();
+                        let release = fake_release.clone();
+                        let entered = fake_entered.clone();
+                        clients.spawn(async move {
+                            let a = TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]);
+                            let b = TestKey::from_seed(KeyAlgorithm::Ed25519, [2; 32]);
+                            while let Ok(frame) = read_frame(&mut socket).await {
+                                // Recorded BEFORE the hold, so "the upstream
+                                // was contacted" and "the upstream answered"
+                                // stay separable — G6 needs exactly that gap.
+                                seen.lock().unwrap().push(frame.kind());
+                                if hold_upstream {
+                                    entered.notify_one();
+                                    release.notified().await;
+                                }
+                                let response = match frame.kind() {
+                                    11 => encode_identities_answer(&[
+                                        Identity {
+                                            blob: &a.public_blob(),
+                                            comment: b"private operator label",
+                                        },
+                                        Identity {
+                                            blob: &b.public_blob(),
+                                            comment: b"another private label",
+                                        },
+                                    ])
+                                    .unwrap(),
+                                    13 => {
+                                        let request =
+                                            parse_sign_request(frame.payload()).unwrap();
+                                        let key = if request.key_blob == a.public_blob() {
+                                            &a
+                                        } else {
+                                            &b
+                                        };
+                                        let mut w = Writer::new();
+                                        w.put_string(&key.sign(request.data));
+                                        encode_frame(14, &w.into_bytes()).unwrap()
+                                    }
+                                    other => panic!("unexpected upstream message {other}"),
+                                };
+                                if socket.write_all(&response).await.is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                    Some(done) = clients.join_next() => { done.unwrap(); }
+                }
+            }
+        });
+
+        Self {
+            handler: KernelAgentHandler::new(
+                plane.clone(),
+                audit.clone(),
+                Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
+                socket_path,
+                endpoint(1),
+            ),
+            root,
+            membership,
+            plane,
+            audit,
+            key,
+            other,
+            host,
+            seen,
+            release,
+            entered,
+            upstream_task,
+            _dir: dir,
+            _store: store,
+        }
+    }
+
+    /// A `userauth` + `sshsig` binding covering this rig's key for `peers`.
+    fn binding(&self, peers: &[&str]) -> SshSigningBindingV1 {
+        SshSigningBindingV1 {
+            allow_self_requester: false,
+            requester_device_uuids: peers.iter().map(|p| (*p).to_string()).collect(),
+            key_fingerprints: vec![Fingerprint::of_blob(&self.key.public_blob()).to_string()],
+            kinds: vec!["sshsig".into(), "userauth".into()],
+            users: vec!["git".into()],
+            dest_hostkey_fingerprints: vec![
+                Fingerprint::of_blob(&self.host.public_blob()).to_string(),
+            ],
+            sshsig_namespaces: vec!["git".into()],
+            ..Default::default()
+        }
+    }
+
+    fn install(&self, seq: u64, binding: SshSigningBindingV1) {
+        self.install_marked(seq, binding, false, None);
+    }
+
+    fn install_marked(
+        &self,
+        seq: u64,
+        binding: SshSigningBindingV1,
+        human_in_loop: bool,
+        use_count: Option<u32>,
+    ) {
+        let now = now_unix();
+        let record = self
+            .root
+            .mint_grant_record(
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                GrantRecordPayload {
+                    format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                    grant_id: format!("agent-test-{seq}"),
+                    subject_user: USER.into(),
+                    seat_device_uuid: SEAT.into(),
+                    class: GRANT_SSH_SIGNING_PROFILE_V1.class(),
+                    binding: encode_binding(&Binding::SshSigningV1(binding)).unwrap(),
+                    not_before_unix: now - 60,
+                    expires_at_unix: now + 3600,
+                    use_count,
+                    human_in_loop,
+                },
+            )
+            .unwrap();
+        let set = self
+            .root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, vec![record])
+            .unwrap();
+        self.plane.install_if_greater(
+            verify_grant_set(&set, &self.root.root_public_sec1(), SEAT).unwrap(),
+        );
+    }
+
+    /// Install a set with NO records — the omission that revokes.
+    fn omit(&self, seq: u64) {
+        let now = now_unix();
+        let set = self
+            .root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, vec![])
+            .unwrap();
+        self.plane.install_if_greater(
+            verify_grant_set(&set, &self.root.root_public_sec1(), SEAT).unwrap(),
+        );
+    }
+
+    /// Replace the installed membership — the DETACH that revokes.
+    fn detach(&self, members: &[(&str, u8)]) {
+        let now = now_unix();
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(uuid, n)| {
+                self.root
+                    .mint(CertPayload {
+                        endpoint_id: endpoint(*n).to_vec(),
+                        device_uuid: (*uuid).to_owned(),
+                        chain_depth: 1,
+                        not_before_unix: now - 60,
+                        not_after_unix: now + 3600,
+                        ..Default::default()
+                    })
+                    .unwrap()
+            })
+            .collect();
+        let set = AuthorizedSet::from_snapshot(
+            &self.root.sign_snapshot(2, &certs, &[]).unwrap(),
+            &self.root.root_public_sec1(),
+            now,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        *self.membership.write().unwrap() = set;
+    }
+
+    fn snapshot(&self) -> AuthorizedSet {
+        self.membership.read().unwrap().clone()
+    }
+
+    async fn open(&self, peer: MeshId) -> AgentOpenVerdict {
+        self.handler.open(peer, self.snapshot(), open_frame()).await
+    }
+
+    /// Open, expecting acceptance.
+    async fn accept(&self, peer: MeshId) -> Box<dyn AgentSession> {
+        match self.open(peer).await {
+            AgentOpenVerdict::Accepted(session) => session,
+            AgentOpenVerdict::Refused { reason } => {
+                panic!("expected an acceptance, got refused {reason}")
+            }
+        }
+    }
+
+    async fn rows(&self) -> Vec<AgentRequestPayload> {
+        self.decode("agent.request").await
+    }
+
+    #[allow(dead_code, reason = "the close-row pins land next")]
+    async fn closed(&self) -> Vec<AgentConnectionClosedPayload> {
+        self.decode("agent.connection_closed").await
+    }
+
+    async fn denials(&self) -> Vec<proxenos_proto::audit::GrantDeniedPayload> {
+        self.decode("grant.denied").await
+    }
+
+    async fn allows(&self) -> Vec<proxenos_proto::audit::GrantAllowedPayload> {
+        self.decode("grant.allowed").await
+    }
+
+    async fn decode<P: proxenos_audit::AuditPayload + Default>(&self, kind: &str) -> Vec<P> {
+        self.audit
+            .query(AuditQuery::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.event_kind == kind)
+            .map(|e| {
+                // Every row this seat writes is the authority's record of a
+                // FOREIGN principal, so the actor columns must be empty.
+                assert!(
+                    e.actor_user.is_none()
+                        && e.actor_session.is_none()
+                        && e.actor_task.is_none()
+                        && e.actor_sandbox.is_none(),
+                    "a served row carries ALL-None actors; attribution is in-payload"
+                );
+                P::decode(e.payload.as_slice()).unwrap()
+            })
+            .collect()
+    }
+}
+
+fn open_frame() -> AgentOpen {
+    AgentOpen {
+        correlation_id: "00000000-0000-4000-8000-0000000c0de1".into(),
+        principal: Some(proxenos_mesh::AttestedPrincipal {
+            sandbox_id: "00000000-0000-4000-8000-00000005b0c5".into(),
+            recipe_content_hash: "a".repeat(64),
+        }),
+    }
+}
+
+/// A sink that records what it was asked and answers as scripted.
+struct Sink {
+    answer: Result<(), AgentKeySinkError>,
+    served: Mutex<Vec<String>>,
+}
+
+impl Sink {
+    fn ok() -> Self {
+        Self {
+            answer: Ok(()),
+            served: Mutex::new(Vec::new()),
+        }
+    }
+    fn failing(error: AgentKeySinkError) -> Self {
+        Self {
+            answer: Err(error),
+            served: Mutex::new(Vec::new()),
+        }
+    }
+    fn keys(&self) -> Vec<String> {
+        self.served.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentKeySink for Sink {
+    async fn served(&self, key_fp: &str) -> Result<(), AgentKeySinkError> {
+        self.served.lock().unwrap().push(key_fp.to_owned());
+        self.answer
+    }
+}
+
+/// Name an outcome WITHOUT printing its body.
+///
+/// `AgentOutcome` deliberately has no `Debug`: it carries relayed protocol
+/// bodies and signatures, and the audit rule ("never payloads, signatures or
+/// protocol bodies — in rows or in logs") is easier to keep when the type
+/// cannot be printed at all. A test that wants to say what it got says the
+/// variant and the reason, which is all a failure message needs.
+fn describe(outcome: &AgentOutcome) -> String {
+    match outcome {
+        AgentOutcome::Reply(message) => format!("Reply({} bytes)", message.len()),
+        AgentOutcome::Refused { reason } => format!("Refused({reason})"),
+        AgentOutcome::RefusedThenEnd { reason } => format!("RefusedThenEnd({reason})"),
+        AgentOutcome::End => "End".to_owned(),
+    }
+}
+
+fn identities_request() -> Vec<u8> {
+    vec![kind::REQUEST_IDENTITIES]
+}
+
+fn sshsig(namespace: &str) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.put_raw(b"SSHSIG")
+        .put_string(namespace.as_bytes())
+        .put_string(b"")
+        .put_string(b"sha256")
+        .put_string(&[7; 32]);
+    w.into_bytes()
+}
+
+#[allow(dead_code, reason = "the P4-19 destination pins land next")]
+fn userauth(key: &TestKey, host: Option<&TestKey>, user: &str) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.put_string(&[8; 32])
+        .put_u8(50)
+        .put_string(user.as_bytes())
+        .put_string(b"ssh-connection")
+        .put_string(if host.is_some() {
+            b"publickey-hostbound-v00@openssh.com"
+        } else {
+            b"publickey"
+        })
+        .put_u8(1)
+        .put_string(b"ssh-ed25519")
+        .put_string(&key.public_blob());
+    if let Some(host) = host {
+        w.put_string(&host.public_blob());
+    }
+    w.into_bytes()
+}
+
+/// A verifiable `session-bind@openssh.com`, as it crosses the mesh.
+fn bind_message(host: &TestKey) -> Vec<u8> {
+    let mut message = vec![kind::EXTENSION];
+    message.extend_from_slice(
+        &encode_session_bind(&host.public_blob(), &[8; 32], &host.sign(&[8; 32]), 0).bytes,
+    );
+    message
+}
+
+/// A raw sign request as it crosses the mesh: the type byte and its payload,
+/// with NO length prefix.
+fn sign_request(key: &TestKey, data: &[u8]) -> Vec<u8> {
+    let mut message = vec![kind::SIGN_REQUEST];
+    message.extend_from_slice(&encode_sign_request(&key.public_blob(), data, 0).bytes);
+    message
+}
+
+// ---- P4-12, P4-13, P4-14, P4-15: the open gate ----
+
+/// **P4-12.** A peer the snapshot does not bind is refused `peer_not_member`
+/// at open, with a `grant.denied` row carrying the PRESENTING endpoint and no
+/// upstream contact.
+///
+/// The endpoint is what makes the refusal attributable at all: the name did
+/// not resolve, so `peer_device_uuid` is empty and the hex endpoint is the
+/// only identity the row can carry.
+#[tokio::test]
+async fn an_unresolvable_peer_is_refused_at_open_with_its_presenting_endpoint() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+
+    let verdict = rig.open(endpoint(9)).await;
+    assert!(
+        matches!(&verdict, AgentOpenVerdict::Refused { reason } if reason == "peer_not_member"),
+        "a peer the snapshot does not bind must be refused peer_not_member"
+    );
+    let denials = rig.denials().await;
+    assert_eq!(denials.len(), 1);
+    assert_eq!(denials[0].reason, "peer_not_member");
+    assert_eq!(denials[0].peer_device_uuid, "", "the name did not resolve");
+    assert_eq!(denials[0].presenting_endpoint_id, hex(&endpoint(9)));
+    assert!(!denials[0].advisory, "a peer denial is never advisory");
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "an open-time refusal must never contact the upstream"
+    );
+}
+
+/// **P4-13.** A requester whose cert has EXPIRED per the request's snapshot is
+/// refused `peer_not_member` — the first per-peer expiry check in the tree.
+///
+/// Membership is otherwise time-blind between snapshot installs
+/// (`future/0120`), and a path attacker can delay the snapshot that would
+/// detach a seat, so the seat checks the deadline the snapshot already carries.
+///
+/// The control leg is what makes this a check rather than a coincidence: the
+/// SAME peer with an unexpired cert is served.
+#[tokio::test]
+async fn a_requester_whose_cert_expired_per_the_snapshot_is_refused() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    // Control: the cert in `Rig::new` is valid, and the peer opens.
+    assert!(matches!(
+        rig.open(endpoint(2)).await,
+        AgentOpenVerdict::Accepted(_)
+    ));
+
+    // Re-mint the same peer with a cert that lapsed a minute ago. The
+    // snapshot still BINDS it — membership has not changed — so only the
+    // expiry check can refuse it.
+    let now = now_unix();
+    let seat = rig
+        .root
+        .mint(CertPayload {
+            endpoint_id: endpoint(1).to_vec(),
+            device_uuid: SEAT.to_owned(),
+            chain_depth: 1,
+            not_before_unix: now - 60,
+            not_after_unix: now + 3600,
+            ..Default::default()
+        })
+        .unwrap();
+    let lapsed = rig
+        .root
+        .mint(CertPayload {
+            endpoint_id: endpoint(2).to_vec(),
+            device_uuid: PEER.to_owned(),
+            chain_depth: 1,
+            not_before_unix: now - 7200,
+            not_after_unix: now - 60,
+            ..Default::default()
+        })
+        .unwrap();
+    // Verified at a time the cert was still live, so the SET installs; the
+    // lapse is only visible to a per-request check.
+    let set = AuthorizedSet::from_snapshot(
+        &rig.root.sign_snapshot(2, &[seat, lapsed], &[]).unwrap(),
+        &rig.root.root_public_sec1(),
+        now - 120,
+        VerifierPolicy::AllowDevSoftware,
+    )
+    .unwrap();
+    assert!(
+        set.sole_device_uuid_of(&endpoint(2)).is_some(),
+        "the snapshot must still BIND the peer, or this test pins membership \
+         rather than expiry"
+    );
+    *rig.membership.write().unwrap() = set;
+
+    let verdict = rig.open(endpoint(2)).await;
+    assert!(
+        matches!(&verdict, AgentOpenVerdict::Refused { reason } if reason == "peer_not_member"),
+        "an expired requester cert refuses peer_not_member"
+    );
+    assert!(rig.seen.lock().unwrap().is_empty());
+}
+
+/// **P4-14.** A resolved peer equal to the LOCAL seat is refused `self_dial`
+/// at open, before any verdict, spending nothing.
+///
+/// Pinned with a grant whose `allow_self_requester` is TRUE, so removing the
+/// guard flips the outcome to SERVED rather than to another refusal — the
+/// discriminating fixture the PRD asks for.
+#[tokio::test]
+async fn a_seat_dialing_itself_is_refused_before_any_verdict() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    let mut binding = rig.binding(&[PEER]);
+    binding.allow_self_requester = true;
+    rig.install(1, binding);
+
+    let verdict = rig.open(endpoint(1)).await;
+    assert!(
+        matches!(&verdict, AgentOpenVerdict::Refused { reason } if reason == "self_dial"),
+        "a seat dialing itself refuses, though the grant would allow it"
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].reason, "self_dial");
+    assert_eq!(rows[0].direction, "served");
+    assert_eq!(rows[0].peer_device_uuid, SEAT);
+    assert!(
+        rig.denials().await.is_empty() && rig.allows().await.is_empty(),
+        "self_dial is refused BEFORE any verdict, so the plane wrote nothing"
+    );
+    assert!(rig.seen.lock().unwrap().is_empty());
+}
+
+/// **P4-15, the open half.** Refused `no_matching_grant` iff NO `ssh-signing`
+/// record names the requester — and a requester named ONLY by a prompt-marked
+/// record still OPENS, because its keys are withheld and its demand must show
+/// as `identities_withheld` rather than as a closed door.
+#[tokio::test]
+async fn the_open_gate_refuses_an_unnamed_requester_and_admits_a_prompt_only_one() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    // A record naming somebody ELSE.
+    rig.install(1, rig.binding(&[OTHER]));
+    let verdict = rig.open(endpoint(2)).await;
+    assert!(
+        matches!(&verdict, AgentOpenVerdict::Refused { reason } if reason == "no_matching_grant"),
+        "a member no record names holds no stream open past one frame"
+    );
+
+    // The same requester, named by a record a human must approve.
+    rig.install_marked(2, rig.binding(&[PEER]), true, None);
+    assert!(
+        matches!(rig.open(endpoint(2)).await, AgentOpenVerdict::Accepted(_)),
+        "a prompt-marked record still NAMES its requester, so the stream opens"
+    );
+}
+
+/// The seat's OWN faults refuse under their own reasons, never as
+/// `no_matching_grant`: an operator reading the row has to be able to tell
+/// "you are not authorized" from "this seat is not set up".
+#[tokio::test]
+async fn the_seats_own_faults_refuse_the_open_under_their_own_reasons() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    // No grant set installed at all.
+    let verdict = rig.open(endpoint(2)).await;
+    assert!(
+        matches!(&verdict, AgentOpenVerdict::Refused { reason } if reason == "no_grant_set"),
+        "an unarmed seat says so, rather than blaming the requester"
+    );
+    let denials = rig.denials().await;
+    assert_eq!(denials.len(), 1);
+    assert_eq!(denials[0].reason, "no_grant_set");
+    assert_eq!(denials[0].presenting_endpoint_id, hex(&endpoint(2)));
+}
+
+// ---- P4-17, P4-18: the two coverage reads ----
+
+/// **P4-17 + P4-18.** A peer's identities answer is `upstream ∩
+/// covered(Peer(x))` at EVERY posture, and a key covered ONLY by a
+/// prompt-marked record is WITHHELD from it while a sign for that key still
+/// reaches the verdict and is told `prompt_unavailable`.
+///
+/// The upstream offers TWO keys and the grant covers one, so the answer is
+/// neither empty (the local door's `off` behaviour) nor unfiltered (no
+/// coverage applied) — the two faults decision 4 names, distinguished.
+#[tokio::test]
+async fn a_peers_identities_are_filtered_at_every_posture_and_a_prompt_only_key_is_withheld() {
+    for posture in [
+        EnforcePosture::Off,
+        EnforcePosture::Audit,
+        EnforcePosture::On,
+    ] {
+        let rig = Rig::new(posture).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let mut session = rig.accept(endpoint(2)).await;
+        let sink = Sink::ok();
+
+        let outcome = session
+            .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+            .await;
+        let AgentOutcome::Reply(message) = outcome else {
+            panic!("identities must be served at posture {}", posture.as_str());
+        };
+        // The mesh wire carries the raw message: type byte then payload, with
+        // NO length prefix.
+        assert_eq!(message[0], 12, "an identities answer");
+        let listed = parse_identities_answer(&message[1..]).unwrap();
+        assert_eq!(
+            listed.len(),
+            1,
+            "exactly the covered key at posture {} — neither empty nor \
+             unfiltered",
+            posture.as_str()
+        );
+        assert_eq!(listed[0].blob, rig.key.public_blob());
+        assert_eq!(
+            listed[0].comment,
+            Fingerprint::of_blob(&rig.key.public_blob())
+                .to_string()
+                .as_bytes(),
+            "an operator's private key comment never crosses; the fingerprint \
+             replaces it"
+        );
+
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].identities_answered, Some(1));
+        assert_eq!(rows[0].identities_withheld, Some(1));
+        assert_eq!(rows[0].direction, "served");
+        assert_eq!(rows[0].peer_device_uuid, PEER);
+        assert_eq!(rows[0].request_index, Some(0));
+        assert_eq!(
+            rows[0].suppressed, None,
+            "a SERVED row is never suppressed, so it reports no withheld count"
+        );
+    }
+
+    // The prompt-marked half: the SAME key, covered only by a record a human
+    // must approve.
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install_marked(1, rig.binding(&[PEER]), true, None);
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    let outcome = session
+        .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+        .await;
+    let AgentOutcome::Reply(message) = outcome else {
+        panic!("identities are still SERVED; the key is what is withheld")
+    };
+    let listed = parse_identities_answer(&message[1..]).unwrap();
+    assert!(
+        listed.is_empty(),
+        "a key covered only by a prompt-marked record is withheld, so a stock \
+         client never asks to sign with it"
+    );
+    assert_eq!(rig.rows().await[0].identities_withheld, Some(2));
+
+    // And a sign for it REACHES the verdict rather than being refused
+    // `key_not_covered` by the core's pre-check — which is the whole reason
+    // the two coverage reads are different lists.
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "prompt_unavailable"),
+        "the demand must show as prompt_unavailable, not key_not_covered: {}",
+        describe(&outcome)
+    );
+    assert!(
+        sink.keys().is_empty(),
+        "a refused sign records no key: nothing was served"
+    );
+}
+
+// ---- P4-20, P4-21, P4-22, P4-25: the sign path ----
+
+/// **P4-21.** On an ALLOW the key fingerprint is RECORDED with the supervisor
+/// BEFORE the upstream is contacted, and the reply is the upstream's.
+#[tokio::test]
+async fn an_allowed_sign_records_its_key_before_the_upstream_and_relays_the_signature() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")),
+            &sink,
+        )
+        .await;
+    let AgentOutcome::Reply(message) = outcome else {
+        panic!("a covered sign must be served: {}", describe(&outcome))
+    };
+    assert_eq!(message[0], 14, "a sign response");
+    assert_eq!(
+        sink.keys(),
+        vec![Fingerprint::of_blob(&rig.key.public_blob()).to_string()],
+        "the served key is reported exactly once, by fingerprint"
+    );
+    assert_eq!(*rig.seen.lock().unwrap(), vec![13u8]);
+
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, "served");
+    assert_eq!(rows[0].sign_kind, "sshsig");
+    assert_eq!(rows[0].namespace, "git");
+    assert_eq!(rows[0].peer_device_uuid, PEER);
+    assert_eq!(rows[0].request_index, Some(0));
+    // The attested slot, recorded scoped by the row's own peer and never as
+    // authority.
+    assert_eq!(
+        rows[0].peer_attested_sandbox_id,
+        "00000000-0000-4000-8000-00000005b0c5"
+    );
+    assert_eq!(rows[0].peer_attested_recipe_content_hash, "a".repeat(64));
+    assert_eq!(rig.allows().await.len(), 1);
+}
+
+/// **P4-21, the two refusals.** A key record that is not acknowledged ends the
+/// stream and the upstream is NEVER contacted; and as a cancellation it leaves
+/// no `agent.request` row, while the spend and its `grant.allowed` stand.
+#[tokio::test]
+async fn an_unacknowledged_key_record_ends_the_stream_before_any_upstream_contact() {
+    for error in [
+        AgentKeySinkError::ConnectionGone,
+        AgentKeySinkError::SupervisorGone,
+    ] {
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let mut session = rig.accept(endpoint(2)).await;
+        let sink = Sink::failing(error);
+
+        let outcome = session
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                sign_request(&rig.key, &sshsig("git")),
+                &sink,
+            )
+            .await;
+        assert!(
+            matches!(outcome, AgentOutcome::End),
+            "{error:?} ends the stream with no frame"
+        );
+        assert!(
+            rig.seen.lock().unwrap().is_empty(),
+            "{error:?} must NEVER reach the upstream"
+        );
+        assert!(
+            rig.rows().await.is_empty(),
+            "a cancellation writes no terminal request row ({error:?})"
+        );
+        assert_eq!(
+            rig.allows().await.len(),
+            1,
+            "the spend and its grant.allowed stand ({error:?})"
+        );
+    }
+}
+
+/// **P4-20.** Every refusal the key-holding seat makes crosses as
+/// `refused{reason}`; the core's FAILURE reply is discarded, so a `reply`
+/// carrying the FAILURE byte can only ever be the upstream's own answer.
+#[tokio::test]
+async fn a_refusal_crosses_typed_and_never_as_a_failure_reply() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    // A key no record covers: the core's own pre-check refuses it.
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.other, &sshsig("git")),
+            &sink,
+        )
+        .await;
+    match outcome {
+        AgentOutcome::Refused { reason } => assert_eq!(reason, "key_not_covered"),
+        other => panic!(
+            "a refusal must cross typed, not as a reply: {}",
+            describe(&other)
+        ),
+    }
+    assert!(rig.seen.lock().unwrap().is_empty());
+
+    // A covered key with a namespace the record does not cover: the VERDICT
+    // refuses, and the pair is one budgeted event.
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("not-git")),
+            &sink,
+        )
+        .await;
+    match outcome {
+        AgentOutcome::Refused { reason } => assert_eq!(reason, "no_matching_grant"),
+        other => panic!("a verdict refusal crosses typed: {}", describe(&other)),
+    }
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "a refused sign never reaches the upstream"
+    );
+    let denials = rig.denials().await;
+    assert_eq!(denials.len(), 1, "the verdict's half of the pair");
+    assert_eq!(denials[0].presenting_endpoint_id, hex(&endpoint(2)));
+    assert_eq!(denials[0].suppressed, Some(0));
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 2, "the tenant's half of each refusal");
+    assert_eq!(rows[1].reason, "no_matching_grant");
+    assert_eq!(rows[1].suppressed, Some(0));
+}
+
+/// **P4-22.** Each stream has its OWN upstream agent connection: two
+/// concurrent sessions never share one, and OpenSSH's per-connection bind
+/// state is what makes that load-bearing rather than tidy.
+#[tokio::test]
+async fn two_streams_never_share_an_upstream_connection() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut a = rig.accept(endpoint(2)).await;
+    let mut b = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    for session in [&mut a, &mut b] {
+        let outcome = session
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                sign_request(&rig.key, &sshsig("git")),
+                &sink,
+            )
+            .await;
+        assert!(matches!(outcome, AgentOutcome::Reply(_)));
+    }
+    // Two sessions, two sign requests — and the rows carry DIFFERENT
+    // connection ids, which is the observable form of "its own connection".
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 2);
+    assert_ne!(
+        rows[0].connection_id, rows[1].connection_id,
+        "each stream is its own connection on the chain"
+    );
+    assert_eq!(rows[0].request_index, Some(0));
+    assert_eq!(
+        rows[1].request_index,
+        Some(0),
+        "the index counts per STREAM, so a second stream starts at zero again"
+    );
+}
+
+// ---- P4-11, P4-15: resolution and the naming gate, PER REQUEST ----
+
+/// **P4-11.** A set installed between two requests on ONE stream changes the
+/// second's resolution and verdict — which is only true because the session
+/// holds no resolved requester.
+///
+/// The splice this discriminates is "cache the uuid at open": with a cached
+/// uuid the second request would still be judged as the peer it was at open,
+/// and the re-binding below would be invisible.
+#[tokio::test]
+async fn a_set_installed_between_two_requests_changes_the_seconds_verdict() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    let first = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(first, AgentOutcome::Reply(_)),
+        "the first request is served under the set that was installed"
+    );
+
+    // The SAME endpoint, re-bound to a different device uuid by a newer
+    // snapshot. Nothing about the stream changed; only the set did.
+    rig.detach(&[(SEAT, 1), (OTHER, 2)]);
+    let second = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&second, AgentOutcome::RefusedThenEnd { reason } if reason == "no_matching_grant"),
+        "the second request resolves to the NEW uuid, which no record names: {}",
+        describe(&second)
+    );
+    assert_eq!(
+        *rig.seen.lock().unwrap(),
+        vec![13u8],
+        "only the first request ever reached the upstream"
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows[1].peer_device_uuid, OTHER, "resolved afresh");
+}
+
+/// **P4-15, the per-request half.** On an open stream whose requester no
+/// record names any longer, the next request — an IDENTITIES request
+/// included — is answered `RefusedThenEnd{no_matching_grant}` and the stream
+/// ends.
+///
+/// The identities leg is the one that matters: an identities-only stream
+/// records no key, so the sweep's key-record rule has nothing to act on and
+/// would serve it, empty, until detach. Splice: skip the per-request gate, and
+/// this stream is served an empty answer after the omission instead of being
+/// cut.
+#[tokio::test]
+async fn omission_cuts_an_identities_only_stream_at_its_next_request() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    let served = session
+        .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+        .await;
+    assert!(matches!(served, AgentOutcome::Reply(_)));
+
+    // Omission: a newer set with no records at all. No key was ever recorded
+    // on this stream, so nothing but the naming gate can cut it.
+    rig.omit(2);
+    let outcome = session
+        .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "no_matching_grant"),
+        "omission cuts the stream at its next request, whatever that request \
+         is: {}",
+        describe(&outcome)
+    );
+    assert_eq!(
+        *rig.seen.lock().unwrap(),
+        vec![11u8],
+        "the cut request never reached the upstream"
+    );
+}
+
+// ---- P4-19: the sole authority parser ----
+
+/// **P4-19.** The key-holding seat runs its OWN broker connection state per
+/// stream and judges every request through it.
+///
+/// Two halves, and the pair is the claim. A session-bind + classic-`publickey`
+/// flow — the git front-end case — is SERVED under a destination-bound record
+/// whose `allow_unbound_destination` is false, which is only possible because
+/// the bind CROSSED and this seat proved the destination itself. And a sign
+/// whose session id disagrees with the bound one refuses
+/// `bind_session_mismatch` HERE, whatever the dialer did.
+#[tokio::test]
+async fn the_seat_proves_the_destination_itself_and_catches_a_session_mismatch() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    // The bind crosses as a raw extension message and this seat verifies it.
+    let bind = bind_message(&rig.host);
+    let outcome = session
+        .request(endpoint(2), rig.snapshot(), bind, &sink)
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "a verifiable bind is served: {}",
+        describe(&outcome)
+    );
+
+    // Now a classic `publickey` userauth against the BOUND destination. The
+    // record has `allow_unbound_destination: false`, so this can only be
+    // served if the seat proved the destination from its own bind state.
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &userauth(&rig.key, None, "git")),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "the git front-end flow must be served under a destination-bound \
+         record: {}",
+        describe(&outcome)
+    );
+    let rows = rig.rows().await;
+    let signed = rows.last().unwrap();
+    assert_eq!(signed.bound_by, "session_bind");
+    assert_eq!(
+        signed.destination_fingerprint,
+        Fingerprint::of_blob(&rig.host.public_blob()).to_string()
+    );
+    assert_eq!(signed.bind_attempt, "verified");
+
+    // A blob whose session id differs from the bound one refuses HERE.
+    let mut other_session = userauth(&rig.key, None, "git");
+    other_session[..4].copy_from_slice(&[0, 0, 0, 32]);
+    other_session[4..36].copy_from_slice(&[9u8; 32]);
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &other_session),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "bind_session_mismatch"),
+        "the seat catches a session mismatch whatever the dialer did: {}",
+        describe(&outcome)
+    );
+}
+
+/// Connection state is never shared across streams: a bind on one stream does
+/// not prove a destination on another. Without this, one sandbox's verified
+/// bind would authorize another's unbound request.
+#[tokio::test]
+async fn one_streams_bind_does_not_prove_another_streams_destination() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let sink = Sink::ok();
+    let mut bound = rig.accept(endpoint(2)).await;
+    let mut unbound = rig.accept(endpoint(2)).await;
+
+    assert!(matches!(
+        bound
+            .request(endpoint(2), rig.snapshot(), bind_message(&rig.host), &sink)
+            .await,
+        AgentOutcome::Reply(_)
+    ));
+
+    let outcome = unbound
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &userauth(&rig.key, None, "git")),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "no_matching_grant"),
+        "the other stream proved nothing, so its request is UNBOUND and the \
+         record does not cover it: {}",
+        describe(&outcome)
+    );
+}
+
+// ---- P4-23: retention ----
+
+/// **P4-23.** Retention answers from `covered_signing_keys(Peer(x))`: it never
+/// spends, it has no advisory collapse, and an unresolvable peer retains
+/// nothing.
+#[tokio::test]
+async fn retention_never_spends_has_no_advisory_collapse_and_fails_closed() {
+    let served =
+        Fingerprint::of_blob(&TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]).public_blob())
+            .to_string();
+
+    for posture in [
+        EnforcePosture::Off,
+        EnforcePosture::Audit,
+        EnforcePosture::On,
+    ] {
+        let rig = Rig::new(posture).await;
+        // A count-of-1 record, EXHAUSTED by a real signature.
+        rig.install_marked(1, rig.binding(&[PEER]), false, Some(1));
+        let mut session = rig.accept(endpoint(2)).await;
+        let sink = Sink::ok();
+        assert!(matches!(
+            session
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.key, &sshsig("git")),
+                    &sink
+                )
+                .await,
+            AgentOutcome::Reply(_)
+        ));
+
+        assert!(
+            rig.handler
+                .retains_key(endpoint(2), &rig.snapshot(), &served),
+            "an exhausted budget is not a withdrawal of authorization \
+             (posture {})",
+            posture.as_str()
+        );
+        // The spend is real: a second sign is refused. So the retention
+        // answer above is not "the budget was never touched".
+        assert!(
+            matches!(
+                session
+                    .request(
+                        endpoint(2),
+                        rig.snapshot(),
+                        sign_request(&rig.key, &sshsig("git")),
+                        &sink
+                    )
+                    .await,
+                AgentOutcome::Refused { .. }
+            ),
+            "the count-of-1 record really was exhausted (posture {})",
+            posture.as_str()
+        );
+        assert!(
+            rig.handler
+                .retains_key(endpoint(2), &rig.snapshot(), &served),
+            "and retention STILL keeps it (posture {})",
+            posture.as_str()
+        );
+
+        // Omission withdraws coverage, and retention says so at every
+        // posture — there is no advisory keep.
+        rig.omit(2);
+        assert!(
+            !rig.handler
+                .retains_key(endpoint(2), &rig.snapshot(), &served),
+            "coverage loss closes the connection at posture {}",
+            posture.as_str()
+        );
+    }
+
+    // An unresolvable peer retains nothing.
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    assert!(
+        !rig.handler
+            .retains_key(endpoint(9), &rig.snapshot(), &served),
+        "a peer the snapshot does not bind retains nothing"
+    );
+}

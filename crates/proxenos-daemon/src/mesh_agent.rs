@@ -1026,3 +1026,6 @@ pub(crate) fn warn_live_requester_rows(plane: &Arc<GrantPlane>) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;
