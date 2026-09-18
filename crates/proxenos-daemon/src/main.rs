@@ -20,8 +20,14 @@ mod a2a;
 // has no agent transport (the HCS tier refuses the directive typed).
 #[cfg(unix)]
 mod agent;
+// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `cfg(unix)` for the
+// same reason the local door is — it drives the same upstream Unix agent
+// socket — which is also why a Windows seat never offers the tenant
+// (PRD decision 13) rather than offering it and refusing.
 mod cli;
 mod config;
+#[cfg(unix)]
+mod mesh_agent;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
 // the plane exists on every seat, mesh or not, and answers honestly on a
 // mesh-less one rather than being structurally absent.
@@ -124,6 +130,16 @@ async fn main() -> anyhow::Result<()> {
     let mesh_file = launch.mesh;
     #[cfg(not(feature = "mesh"))]
     config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
+
+    // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_agent` names
+    // a SECOND prerequisite (a resolvable upstream agent) and a platform the
+    // tenant does not exist on, and both refuse here — before the store opens,
+    // and before anything can bind an ALPN this seat could not serve.
+    config::refuse_serve_agent_if_unsatisfiable(
+        &mesh_file,
+        launch.ssh_agent_socket.as_deref(),
+        cfg!(target_os = "windows"),
+    )?;
 
     // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
     // honour — arming without enrollment, an unparseable posture, a zero
@@ -1296,7 +1312,7 @@ async fn main() -> anyhow::Result<()> {
     // gortyn/2.2 P2-11: the ssh host-key pin store, on every daemon (mesh
     // or not — the fleet_view idiom); the ssh doors refuse `unavailable`
     // when it is unset, so this set is load-bearing.
-    let _ = kernel.ssh_pins.set(ssh_pins);
+    let _ = kernel.ssh_pins.set(ssh_pins.clone());
     // gortyn/3.2 S9: the state dir, the N12 hook-path warn's third hook. Any
     // bind over it, read-only included, exposes every sandbox's control
     // sockets; a writable bind also exposes the daemon's store to changes.
@@ -1473,6 +1489,10 @@ async fn main() -> anyhow::Result<()> {
         // once the resolved config exists. gortyn/2.1 adds the handler's two
         // bridge knobs, defaulted here (the wiring-time-default convention).
         let serve_ssh = mesh_file.serve_ssh.unwrap_or(false);
+        // gortyn/4.2: read before the move, like its `serve_ssh` sibling. Its
+        // two prerequisites were already refused at startup, so `true` here
+        // means the handler can be built.
+        let serve_agent = mesh_file.serve_agent.unwrap_or(false);
         let ssh_host_keys_dir = mesh_file
             .ssh_host_keys_dir
             .clone()
@@ -1552,6 +1572,34 @@ async fn main() -> anyhow::Result<()> {
                 ssh_target_port,
             )));
         }
+        // gortyn/4.2: the key-holding seat, on the same fail-closed binding —
+        // the ALPN is offered IFF this handler is configured, so an
+        // unconfigured seat is UNREACHABLE on this plane rather than merely
+        // refusing on it. Like `ssh_handler` it is deliberately NOT gated on
+        // the grant posture: the tenant is inert by REFUSAL, not by absence,
+        // and for a peer requester that refusal is enforced at every posture.
+        //
+        // `cfg(unix)` because the handler drives the same upstream Unix agent
+        // socket the local door does; on Windows `serve_agent` has already
+        // refused startup, so this arm's absence is not a silent second
+        // behaviour.
+        #[cfg(unix)]
+        if serve_agent {
+            let upstream = launch
+                .ssh_agent_socket
+                .clone()
+                .expect("serve_agent without an upstream refuses at startup");
+            cfg.agent_handler = Some(std::sync::Arc::new(mesh_agent::KernelAgentHandler::new(
+                grant_plane.clone(),
+                audit.clone(),
+                ssh_pins.clone(),
+                upstream,
+                local_id,
+            )));
+            mesh_agent::warn_live_requester_rows(&grant_plane);
+        }
+        #[cfg(not(unix))]
+        let _ = serve_agent;
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: the refresh task POSTs the FULL SEC1 root key (the
         // hash preimage is the endpoint's auth bar), and `start` consumes the

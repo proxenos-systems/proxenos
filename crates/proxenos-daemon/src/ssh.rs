@@ -1301,6 +1301,7 @@ mod tests {
                     now: now_unix(),
                     set: None,
                     presenting_endpoint_id: String::new(),
+                    budget: None,
                 },
             )
             .await
@@ -1328,6 +1329,7 @@ mod tests {
                     now: now_unix(),
                     set: Some(self.set.clone()),
                     presenting_endpoint_id: hex(&peer),
+                    budget: None,
                 },
             )
             .await

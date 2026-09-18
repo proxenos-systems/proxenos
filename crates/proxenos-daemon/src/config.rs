@@ -215,6 +215,29 @@ pub struct MeshFileConfig {
     /// connect.
     /// Meaningless without `serve_ssh`.
     pub ssh_target_port: Option<NonZeroU16>,
+    /// Serve the mesh agent-forwarding tenant (gortyn/4.2, ADR 0029).
+    /// **Absent = OFF** (the byte-identical-daemon default): `true` binds
+    /// `proxenos/agent/1` (fail-closed — the ALPN is offered iff the handler
+    /// is configured) and makes this seat a KEY-HOLDING seat, whose upstream
+    /// ssh-agent signs for named peer requesters through its own `ssh-signing`
+    /// verdict. It publishes NO directory service, decided against rather than
+    /// deferred: an `agent` flag would be a fleet-wide map of where the keys
+    /// are, readable passively by every member, with zero consumers — the
+    /// dialing seat names its key-holding seat by uuid. The rollout ordering
+    /// rider (binary-before-config, the `serve_inference` precedent) applies.
+    ///
+    /// Two configurations REFUSE STARTUP rather than serving something the
+    /// operator did not mean: set with no resolvable `ssh_agent_socket` (there
+    /// would be no upstream to sign with, and every request would answer
+    /// `upstream_unavailable` forever), and set on Windows (the door and the
+    /// upstream client are Unix-only, so the tenant is never offered there).
+    ///
+    /// Unlike `serve_ssh`, arming this on a seat whose `[grants]` posture is
+    /// `off` does NOT make it inert-by-refusal-at-`off`: the tenant enforces
+    /// at EVERY posture for a peer (PRD decision 4), so an unarmed seat
+    /// refuses because no grant covers the requester, not because the posture
+    /// declines to look.
+    pub serve_agent: Option<bool>,
     /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
     /// the fleet-view puller and merges peers' pools into routing snapshots
     /// (and, from 4.3, permits the remote divert).
@@ -297,6 +320,55 @@ pub fn load(state_dir: &Path) -> anyhow::Result<FileConfig> {
         }
     };
     toml::from_str(&text).with_context(|| format!("parse daemon config at {}", path.display()))
+}
+
+/// `[mesh].serve_agent` refuses STARTUP when this seat cannot honour it
+/// (gortyn/4.2, P4-28).
+///
+/// The `Settings::resolve` doctrine, applied to a second key: honour the
+/// intent or refuse it loudly; never accept it and do nothing. Both refusals
+/// name what to change.
+///
+/// - **No resolvable upstream.** A key-holding seat with no ssh-agent socket
+///   has nothing to sign with. It would bind the ALPN, accept streams, run
+///   verdicts, SPEND counted uses, and then answer `upstream_unavailable`
+///   forever — the loudest possible way to do nothing. Both keys are named
+///   because the fix could be either.
+/// - **Windows.** The door and the upstream client are `cfg(unix)`, so a
+///   Windows seat never offers the tenant (PRD decision 13). Accepting the key
+///   there would leave an operator believing a seat serves when the ALPN is
+///   not even bound.
+///
+/// `cfg!(target_os = "windows")` inside a PURE function rather than a
+/// `#[cfg]`-gated one, deliberately: the `agent_socket_refused_by_platform`
+/// idiom, so the refusal's table test exercises BOTH arms on every lane
+/// instead of leaving the Windows arm unrun everywhere it is not Windows.
+pub fn refuse_serve_agent_if_unsatisfiable(
+    mesh: &Option<MeshFileConfig>,
+    agent_socket: Option<&Path>,
+    on_windows: bool,
+) -> anyhow::Result<()> {
+    if !mesh.as_ref().and_then(|m| m.serve_agent).unwrap_or(false) {
+        return Ok(());
+    }
+    if on_windows {
+        anyhow::bail!(
+            "[mesh] serve_agent = true is not supported on Windows: the agent door and \
+             the upstream agent client are Unix-only, so this seat never offers \
+             proxenos/agent/1. Remove the key."
+        );
+    }
+    if agent_socket.is_none() {
+        anyhow::bail!(
+            "[mesh] serve_agent = true requires a resolvable ssh_agent_socket: a \
+             key-holding seat with no upstream agent has nothing to sign with, and \
+             every forwarded request would answer upstream_unavailable. Set \
+             ssh_agent_socket in config.toml (or --ssh-agent-socket / \
+             PROXENOS_SSH_AGENT_SOCKET, or export SSH_AUTH_SOCK for the daemon), or \
+             remove serve_agent."
+        );
+    }
+    Ok(())
 }
 
 /// A mesh-less build refuses operator mesh intent LOUDLY, never silently:
@@ -711,6 +783,10 @@ mod tests {
             "absent = OFF, applied at wiring (gortyn/1.1)"
         );
         assert!(
+            mesh.serve_agent.is_none(),
+            "absent = OFF, applied at wiring (gortyn/4.2)"
+        );
+        assert!(
             mesh.ssh_host_keys_dir.is_none(),
             "absent = /etc/ssh, applied at wiring (gortyn/2.1)"
         );
@@ -780,6 +856,7 @@ mod tests {
              serve_inference = true\n\
              serve_coordinator = true\n\
              serve_ssh = true\n\
+             serve_agent = true\n\
              ssh_target_port = 2222\n\
              use_fleet_inference = true\n\
              fleet_view_poll_secs = 10\n\
@@ -820,6 +897,7 @@ mod tests {
         assert_eq!(mesh.serve_inference, Some(true));
         assert_eq!(mesh.serve_coordinator, Some(true));
         assert_eq!(mesh.serve_ssh, Some(true));
+        assert_eq!(mesh.serve_agent, Some(true));
         assert_eq!(mesh.ssh_target_port.map(NonZeroU16::get), Some(2222));
         assert_eq!(mesh.use_fleet_inference, Some(true));
         assert_eq!(mesh.fleet_view_poll_secs, Some(10));
@@ -861,6 +939,60 @@ mod tests {
             load(dir.path()).is_err(),
             "coordinator entries have NO direct_hints (deliberate; refused)"
         );
+    }
+
+    /// **gortyn/4.2 P4-28.** Both refusals, and both platform arms, on EVERY
+    /// lane: the pivot is `cfg!` rather than a `#[cfg]`-gated function, so the
+    /// Windows refusal is exercised on macOS and Linux too instead of being
+    /// unrun everywhere it is not Windows.
+    #[test]
+    fn serve_agent_refuses_startup_without_an_upstream_and_on_windows() {
+        let socket = std::path::PathBuf::from("/tmp/agent.sock");
+        let with_agent = |serve_agent: Option<bool>| {
+            Some(MeshFileConfig {
+                serve_agent,
+                ..empty_mesh()
+            })
+        };
+
+        // Absent and false are both OFF, with or without an upstream.
+        for serve in [None, Some(false)] {
+            refuse_serve_agent_if_unsatisfiable(&with_agent(serve), None, false)
+                .expect("absent or false asks for nothing");
+            refuse_serve_agent_if_unsatisfiable(&with_agent(serve), None, true)
+                .expect("and asks for nothing on Windows either");
+        }
+        // No table at all is the same.
+        refuse_serve_agent_if_unsatisfiable(&None, None, false).expect("no [mesh] table");
+
+        // Set, with an upstream, off Windows: the one configuration that
+        // serves.
+        refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), Some(&socket), false)
+            .expect("an upstream and a Unix seat is exactly what serves");
+
+        // Set with no upstream: refused, naming BOTH keys so an operator can
+        // tell which one to change.
+        let err = refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), None, false)
+            .expect_err("no upstream must refuse startup");
+        let text = format!("{err}");
+        assert!(text.contains("serve_agent"), "{text}");
+        assert!(text.contains("ssh_agent_socket"), "{text}");
+
+        // Windows: refused even WITH an upstream, and the upstream arm must
+        // not be the one that fires — the platform is the reason.
+        let err = refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), Some(&socket), true)
+            .expect_err("Windows must refuse startup");
+        let text = format!("{err}");
+        assert!(text.contains("Windows"), "{text}");
+        assert!(
+            !text.contains("ssh_agent_socket"),
+            "the platform refusal must not blame the upstream: {text}"
+        );
+    }
+
+    /// A `[mesh]` table with every key absent.
+    fn empty_mesh() -> MeshFileConfig {
+        toml::from_str("").expect("an empty mesh table parses")
     }
 
     #[test]
@@ -917,6 +1049,7 @@ mod tests {
                 serve_inference: None,
                 serve_coordinator: None,
                 serve_ssh: None,
+                serve_agent: None,
                 ssh_host_keys_dir: None,
                 ssh_target_port: None,
                 use_fleet_inference: None,

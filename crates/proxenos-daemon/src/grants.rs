@@ -41,6 +41,11 @@ mod spike;
 // rather than here — so gating this module would trade a compile-time
 // impossibility for a second, weaker guard.
 mod egress;
+// The key-holding seat's refusal-row budget (gortyn/4.2). Compiled on EVERY
+// platform although its only consumer is the `cfg(unix)` mesh agent handler:
+// the logic is platform-neutral, and a `cfg(unix)` gate would leave its table
+// tests unrun on the Windows lane for no gain.
+pub(crate) mod refusal_budget;
 pub(crate) mod signing;
 pub(crate) use egress::GrantEgressAuthorizer;
 

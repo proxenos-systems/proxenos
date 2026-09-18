@@ -249,6 +249,7 @@ impl AgentBroker {
                                 // there is) and no presented endpoint.
                                 set: None,
                                 presenting_endpoint_id: String::new(),
+                                budget: None,
                             },
                         )
                         .await;
@@ -286,7 +287,7 @@ impl AgentBroker {
                     tainted |= bind == BindOutcome::Refused(BindRefusal::Forwarding);
                 }
                 let mut row = request_row(
-                    sandbox,
+                    &sandbox.0.to_string(),
                     connection,
                     record,
                     self.plane.posture(),
@@ -499,14 +500,14 @@ impl AgentConnectionSink for AgentBroker {
 }
 
 #[derive(Debug)]
-enum UpstreamError {
+pub(crate) enum UpstreamError {
     Unavailable,
     Io,
     Framing,
 }
 
 impl UpstreamError {
-    fn close_reason(&self) -> Option<&'static str> {
+    pub(crate) fn close_reason(&self) -> Option<&'static str> {
         match self {
             Self::Unavailable => None,
             Self::Io => Some("io"),
@@ -523,7 +524,9 @@ impl UpstreamError {
     }
 }
 
-async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Frame, UpstreamError> {
+pub(crate) async fn read_frame<S: AsyncRead + Unpin>(
+    stream: &mut S,
+) -> Result<Frame, UpstreamError> {
     let mut header = [0u8; 4];
     stream
         .read_exact(&mut header)
@@ -544,8 +547,14 @@ async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Frame, Upstr
         .ok_or(UpstreamError::Framing)
 }
 
-fn request_row(
-    sandbox: SandboxId,
+/// The ONE `Record` -> `AgentRequestPayload` mapping, shared by the local
+/// door and the `proxenos/agent/1` key-holding seat (gortyn/4.2). `sandbox_id`
+/// is a string rather than a [`SandboxId`] because a SERVED mesh row has no
+/// local sandbox: its attribution is the peer, in-payload. The two callers
+/// must not grow separate mappings — a row that said `destination_bound` on
+/// one door and nothing on the other would be a silent reporting split.
+pub(crate) fn request_row(
+    sandbox_id: &str,
     connection: &str,
     record: Record,
     posture: EnforcePosture,
@@ -558,7 +567,7 @@ fn request_row(
         Outcome::Refused { reason, detail } => ("refused", reason, detail.unwrap_or_default()),
     };
     let mut row = AgentRequestPayload {
-        sandbox_id: sandbox.0.to_string(),
+        sandbox_id: sandbox_id.to_owned(),
         connection_id: connection.to_owned(),
         message_type: record.request.into(),
         outcome: outcome.to_owned(),
@@ -621,14 +630,14 @@ fn request_row(
     row
 }
 
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
 
-fn micros(started: Instant) -> u64 {
+pub(crate) fn micros(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
