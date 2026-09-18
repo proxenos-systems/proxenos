@@ -24,7 +24,7 @@ mod g6;
 
 use proxenos_grants::{Binding, SshSigningBindingV1, encode_binding};
 use proxenos_kernel::EnforcePosture;
-use proxenos_mesh::AgentKeySinkError;
+use proxenos_mesh::{AgentKeySinkError, AttestedPrincipal};
 use proxenos_mesh_cert::{
     CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_SIGNING_PROFILE_V1, GrantRecordPayload, MeshRoot,
     VerifierPolicy, verify_grant_set,
@@ -1703,4 +1703,247 @@ async fn a_close_row_is_written_even_once_the_peers_refusals_are_all_withheld() 
         true
     })
     .await;
+}
+
+// ---- P4-30: the attested slot is never an authorization input ----
+
+/// Everything one stream can be observed to DECIDE, as a comparable value.
+///
+/// `describe` rather than the reply bytes: an `AgentOutcome` carries
+/// signatures and protocol bodies and deliberately has no `Debug`, and the
+/// variant plus the reply's LENGTH is already a fingerprint of the decision —
+/// an ed25519 signature reply is a fixed size, so a different verdict cannot
+/// produce the same string.
+#[derive(Debug, PartialEq, Eq)]
+struct Decided {
+    /// A sign the installed record covers.
+    covered: String,
+    /// A sign for a key no record covers.
+    uncovered: String,
+    /// The identities the peer is served, by fingerprint.
+    identities: Vec<String>,
+}
+
+/// Drive one stream, opened with `principal`, through the three decisions.
+async fn decide(rig: &Rig, principal: Option<AttestedPrincipal>) -> Decided {
+    let open = AgentOpen {
+        principal,
+        ..open_frame()
+    };
+    let AgentOpenVerdict::Accepted(mut session) =
+        rig.handler.open(endpoint(2), rig.snapshot(), open).await
+    else {
+        panic!("the slot must not change the OPEN verdict either");
+    };
+    let sink = Sink::ok();
+    let covered = describe(
+        &session
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                sign_request(&rig.key, &sshsig("git")),
+                &sink,
+            )
+            .await,
+    );
+    let uncovered = describe(
+        &session
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                sign_request(&rig.other, &sshsig("git")),
+                &sink,
+            )
+            .await,
+    );
+    let identities = match session
+        .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+        .await
+    {
+        AgentOutcome::Reply(message) => parse_identities_answer(&message[1..])
+            .unwrap()
+            .iter()
+            .map(|identity| Fingerprint::of_blob(identity.blob).to_string())
+            .collect(),
+        other => panic!("identities must be served: {}", describe(&other)),
+    };
+    Decided {
+        covered,
+        uncovered,
+        identities,
+    }
+}
+
+/// **P4-30, the table twin.** The verdict is invariant under every attested
+/// slot value, including absent — and the row RECORDS the slot verbatim.
+///
+/// The values are not arbitrary: each is one something would plausibly consult
+/// if the slot were ever wired into a decision. The seat's own uuid, the
+/// requester's own uuid and a third member's are the three a "trust the
+/// sandbox that says it is us" bug would key on; a covered key's fingerprint
+/// in the recipe-hash field is what a coverage check reading the wrong string
+/// would match; the empty slot is the shape a sandbox-less host request has,
+/// and absence is what a pre-4.2 dialer sends.
+///
+/// ADR 0029 decision 2 is the rule this pins: MUST-IGNORE for authorization
+/// under every v1 grant profile. It holds under a compromised SANDBOX behind
+/// an honest seat; under a compromised SEAT the slot is misattribution, which
+/// is why the row scopes it by `peer_device_uuid` and no join crosses seats.
+#[tokio::test]
+async fn the_attested_slot_is_never_an_authorization_input() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let covered_key = Fingerprint::of_blob(&rig.key.public_blob()).to_string();
+    let baseline = decide(&rig, None).await;
+    assert_eq!(
+        baseline.identities,
+        vec![covered_key.clone()],
+        "the baseline must actually DECIDE something, or invariance is vacuous"
+    );
+
+    for (sandbox_id, recipe_content_hash) in [
+        // The wire-admissible shapes: a canonical uuid, and 64 lowercase hex
+        // or empty. Anything else the mesh layer refuses before this handler
+        // is consulted — but the handler must not depend on that.
+        ("00000000-0000-4000-8000-00000005b0c5", "a".repeat(64)),
+        (SEAT, "b".repeat(64)),
+        (PEER, "c".repeat(64)),
+        (OTHER, "d".repeat(64)),
+        (USER, String::new()),
+        ("00000000-0000-4000-8000-00000005b0c5", String::new()),
+        // The shapes the wire would refuse, asserted anyway: this seat's
+        // invariance must not be a property of the grammar upstream of it.
+        ("", String::new()),
+        ("not-a-uuid", "not-hex".to_owned()),
+        (SEAT, covered_key.clone()),
+        (
+            "../../etc/passwd",
+            "'; DROP TABLE audit_entries; --".to_owned(),
+        ),
+    ] {
+        let decided = decide(
+            &rig,
+            Some(AttestedPrincipal {
+                sandbox_id: sandbox_id.to_owned(),
+                recipe_content_hash: recipe_content_hash.clone(),
+            }),
+        )
+        .await;
+        assert_eq!(
+            decided, baseline,
+            "the slot ({sandbox_id:?}, {recipe_content_hash:?}) changed a decision"
+        );
+    }
+
+    // RECORDED, never consulted — the other half, and the reason the field
+    // exists at all. A served row is unbudgeted, so every one of these is on
+    // the chain.
+    let rows = rig.rows().await;
+    let served: Vec<_> = rows.iter().filter(|r| r.outcome == "served").collect();
+    // Two served rows per stream — the covered sign and the identities answer
+    // — so the baseline's are [0..2] and the first table entry's are [2..4].
+    for row in &served[..2] {
+        assert_eq!(
+            row.peer_attested_sandbox_id, "",
+            "an absent slot records nothing rather than a placeholder"
+        );
+        assert_eq!(row.peer_attested_recipe_content_hash, "");
+    }
+    for row in &served[2..4] {
+        assert_eq!(
+            row.peer_attested_sandbox_id, "00000000-0000-4000-8000-00000005b0c5",
+            "and a present slot is echoed verbatim"
+        );
+        assert_eq!(row.peer_attested_recipe_content_hash, "a".repeat(64));
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig {
+        // One rig serves every case, so a case is a few stream opens rather
+        // than a fresh store; 256 is affordable and the space is small.
+        cases: 256,
+        ..proptest::prelude::ProptestConfig::default()
+    })]
+
+    /// **P4-30, the proptest twin.** No attested slot changes what this seat
+    /// decides.
+    ///
+    /// The generator is weighted toward the values a mistake would key on —
+    /// the three member uuids and the covered key's fingerprint — because
+    /// uniform random strings would almost never produce them and the table
+    /// twin already carries the fixed cases. The rig and its runtime are built
+    /// ONCE outside the loop: a store per case would make this minutes.
+    #[test]
+    fn no_attested_slot_changes_what_the_seat_decides(
+        slot in proptest::prelude::prop::option::of((
+            proptest::prop_oneof![
+                proptest::prelude::Just(SEAT.to_owned()),
+                proptest::prelude::Just(PEER.to_owned()),
+                proptest::prelude::Just(OTHER.to_owned()),
+                proptest::prelude::Just(USER.to_owned()),
+                proptest::prelude::Just(String::new()),
+                "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+                ".{0,64}",
+            ],
+            proptest::prop_oneof![
+                proptest::prelude::Just(String::new()),
+                "[0-9a-f]{64}",
+                proptest::prelude::Just(
+                    Fingerprint::of_blob(
+                        &TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]).public_blob(),
+                    )
+                    .to_string(),
+                ),
+                ".{0,80}",
+            ],
+        )),
+    ) {
+        let (runtime, rig, baseline) = attested_slot_fixture();
+        let decided = runtime.block_on(decide(rig, slot.clone().map(
+            |(sandbox_id, recipe_content_hash)| AttestedPrincipal {
+                sandbox_id,
+                recipe_content_hash,
+            },
+        )));
+        proptest::prop_assert_eq!(
+            &decided,
+            baseline,
+            "the attested slot {:?} changed a decision",
+            slot
+        );
+    }
+}
+
+/// The proptest's shared runtime, rig and baseline, built once.
+///
+/// A `OnceLock` rather than a `lazy_static`-shaped dependency, and the runtime
+/// is held beside the rig because the rig's fake upstream is a task ON that
+/// runtime: dropping it would take the upstream down under the next case.
+fn attested_slot_fixture() -> (
+    &'static tokio::runtime::Runtime,
+    &'static Rig,
+    &'static Decided,
+) {
+    static FIXTURE: std::sync::OnceLock<(tokio::runtime::Runtime, Rig, Decided)> =
+        std::sync::OnceLock::new();
+    let (runtime, rig, baseline) = FIXTURE.get_or_init(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (rig, baseline) = runtime.block_on(async {
+            let rig = Rig::new(EnforcePosture::On).await;
+            rig.install(1, rig.binding(&[PEER]));
+            let baseline = decide(&rig, None).await;
+            assert_eq!(
+                baseline.identities.len(),
+                1,
+                "the baseline must DECIDE something, or invariance is vacuous"
+            );
+            (rig, baseline)
+        });
+        (runtime, rig, baseline)
+    });
+    (runtime, rig, baseline)
 }

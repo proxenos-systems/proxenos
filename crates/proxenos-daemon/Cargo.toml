@@ -167,6 +167,10 @@ tokio = { workspace = true, features = ["process"] }
 # feature; dev-only, so the shipped graph is unchanged.
 iroh.workspace = true
 rand_core.workspace = true
+# gortyn/4.2 P4-30: the attested slot's invariance twin. In-module rather than
+# `tests/*_proptest.rs` because proxd is a BINARY crate and an integration
+# target cannot construct `KernelAgentHandler`; the table twin sits beside it.
+proptest.workspace = true
 
 # Phase 12 (M12.5b slice F): the Windows daemon e2e launches a console helper
 # child alongside proxd (the split's separate privileged process) and resolves
