@@ -637,6 +637,65 @@ impl GrantPlane {
         )
     }
 
+    /// [`Self::covered_signing_keys`] answered against a CALLER-SUPPLIED
+    /// membership snapshot — the `verify` / `verify_against` split, applied to
+    /// the coverage read (gortyn/4.2).
+    ///
+    /// The mesh serving planes snapshot the installed `AuthorizedSet` once per
+    /// REQUEST and hand it to their injected handler, so re-reading the live
+    /// handle here would answer against a different set than the one the
+    /// request's requester was resolved from — the identities answer and the
+    /// verdict would then disagree about who is asking. The caller's set wins.
+    pub fn covered_signing_keys_against(
+        &self,
+        requester: proxenos_grants::Requester<'_>,
+        set: &AuthorizedSet,
+        now_unix: u64,
+    ) -> Vec<String> {
+        let Some(subject) = self.subject_user() else {
+            return Vec::new();
+        };
+        let Some(seat) = set.sole_device_uuid_of(&self.local_endpoint_id) else {
+            return Vec::new();
+        };
+        let installed = self.installed();
+        proxenos_grants::covered_signing_keys(
+            requester,
+            &self.ctx(set, seat, &subject, installed.as_deref(), now_unix),
+        )
+    }
+
+    /// Every `ssh-signing` record that NAMES this requester, against a
+    /// CALLER-SUPPLIED snapshot (gortyn/4.2, P4-15 + P4-18).
+    ///
+    /// The key-holding seat's open gate and its sign coverage pre-check are
+    /// this ONE read, so the two cannot disagree about who is named. Unlike
+    /// [`Self::covered_signing_keys_against`] it applies no standing
+    /// eligibility: a prompt-marked or over-window record still NAMES its
+    /// requester, and refusing it here would hide the verdict's own
+    /// `prompt_unavailable` / `class_window_exceeded` behind the wrong
+    /// `no_matching_grant`. It authorizes nothing — the verdict still runs.
+    ///
+    /// The `Err` arm is the SEAT's own fault, under its own reason.
+    pub fn signing_records_naming_against(
+        &self,
+        requester: proxenos_grants::Requester<'_>,
+        set: &AuthorizedSet,
+        now_unix: u64,
+    ) -> Result<proxenos_grants::SigningRecordsNaming, proxenos_grants::DenyReason> {
+        let Some(subject) = self.subject_user() else {
+            return Err(proxenos_grants::DenyReason::SubjectUserUnknown);
+        };
+        let Some(seat) = set.sole_device_uuid_of(&self.local_endpoint_id) else {
+            return Err(proxenos_grants::DenyReason::SubjectSeatNotMember);
+        };
+        let installed = self.installed();
+        proxenos_grants::signing_records_naming(
+            requester,
+            &self.ctx(set, seat, &subject, installed.as_deref(), now_unix),
+        )
+    }
+
     /// The ONE `VerifyCtx` assembly, shared by the verdict and the retention
     /// predicate so the two can never disagree about the context a grant is
     /// read in — this type's whole reason for existing.

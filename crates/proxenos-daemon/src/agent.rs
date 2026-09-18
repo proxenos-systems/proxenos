@@ -62,7 +62,7 @@ use tokio::net::UnixStream;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use crate::grants::signing::{SigningVerdict, signing_verdict};
+use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
 
 #[derive(Clone)]
 pub(crate) struct AgentBroker {
@@ -238,10 +238,18 @@ impl AgentBroker {
                         let decision = signing_verdict(
                             &self.plane,
                             &self.audit,
-                            context.key_fp.as_str(),
-                            Requester::SelfSeat,
-                            context.sign_kind(),
-                            now_unix(),
+                            SigningRequest {
+                                key_fp: context.key_fp.as_str(),
+                                requester: Requester::SelfSeat,
+                                kind: context.sign_kind(),
+                                now: now_unix(),
+                                // The local door's two `None`s, each a
+                                // property of being local: no per-request
+                                // snapshot (the live handle is the only set
+                                // there is) and no presented endpoint.
+                                set: None,
+                                presenting_endpoint_id: String::new(),
+                            },
                         )
                         .await;
                         grant_id = decision.grant_id;
