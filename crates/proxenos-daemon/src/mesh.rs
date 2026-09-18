@@ -179,6 +179,9 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // the advisory directory contributes only relay hints, so an ssh flag
         // would add no routing fact.
         ssh_handler: None,
+        // gortyn/4.1: `None` IS the inertness claim — no daemon
+        // handler exists, so no configuration here can serve.
+        agent_handler: None,
         // gortyn/1.1: the membership handle the grant plane shares is
         // allocated by main (which owns both consumers) and injected there,
         // beside the events sender — config resolution stays pure.
