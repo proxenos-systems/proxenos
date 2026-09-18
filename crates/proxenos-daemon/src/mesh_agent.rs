@@ -110,54 +110,29 @@ const SIGNING_POINT: &str = "ssh_signing";
 
 /// Refusal EVENTS one (peer, reason) bucket may put on the chain per window.
 ///
-/// # What the measurement found (gortyn/4.2 OQ5, thor / macOS, 2026-09-18)
+/// # Measured pressure and conservative bound (gortyn/4.2 OQ5)
 ///
-/// `measure_the_refusal_rate_a_hostile_peer_can_force` measured three things
-/// on a rig with a real store and a real chain. A named peer forces **20,726
-/// refusal events/s** through this handler. The audit chain — append-only,
-/// hash-linked, ONE process-wide writer shared with every other subsystem —
-/// absorbs **5,991 rows/s**. A verdict denial is a PAIR, so the chain
-/// saturates at ~3,000 events/s: **14% of the rate one peer can force.**
+/// The 2026-09-18 security-review rerun, on this macOS host, measured 14,754
+/// verdict-denial events/s with every WARN formatted and written to a file,
+/// and 5,544 rows/s appending populated denial pairs to the real audit chain.
+/// Two rows per denial exceed that standalone writer capacity on this path.
+/// These are local handler/store measurements, not fleet throughput guarantees.
 ///
-/// That is the finding this number is chosen from, and it is not the one the
-/// design assumed. Unbudgeted, a single hostile member does not merely grow
-/// the chain — it DENIES it to the whole daemon, because every other
-/// subsystem's rows queue behind its refusals at the one writer. This is an
-/// availability control that happens to bound disk, not the other way round.
+/// The original seven-reason sample was incomplete. The corrected witnesses
+/// reach 15 reasons, but still do not prove an exhaustive census. Use ALL 41
+/// registered reasons as the conservative multiplier: 41 × 4 events × 2 rows
+/// × 1440 windows = 472,320 rows/day per peer, or 4,250,880 for nine members.
+/// That is 49.2 rows/s, about 113 times below the measured writer capacity.
 ///
-/// The third measurement is the census: **7** reasons are reachable by a
-/// named peer (`forbidden_type`, `key_not_covered`, `malformed`,
-/// `no_matching_grant`, `peer_not_member`, `self_dial`, `unknown_type`), not
-/// the registered array's 41. The budget is per (peer, reason), so the census
-/// is the multiplier — using 41 would have overstated the bound six-fold.
+/// At the explicitly assumed 300 B/row, the budgeted-refusal component is
+/// 1.28 GB/day across nine members. This is not a total disk-growth bound:
+/// decision 8 leaves allowed/spent/served/close rows and refusal WARNs
+/// unbudgeted. Restart/clock residuals are unchanged. The measurement
+/// corrects the rationale; it changes neither the 4-event budget nor the
+/// 60-second forensic window. See the PRD's OQ5 record for run id and scope.
 ///
-/// # The derivation
-///
-/// 7 reasons × 4 events × 2 rows × 1440 windows = 80,640 rows/day for one
-/// peer, 725,760 across the nine-member fleet, against a chain that absorbs
-/// 517M/day. **0.14% of capacity, a ~700× margin**, versus 1.035 BILLION
-/// rows/day unbudgeted — which is to say, saturated.
-///
-/// # What the measurement does NOT settle, stated rather than papered over
-///
-/// The availability threat is closed decisively; the DISK one only partly. A
-/// sustained all-member attack still grows the chain by roughly 218 MB/day at
-/// ~300 B/row. That is an operator-VISIBLE condition — the tracing WARN is
-/// unconditional at every refusal, budget or no budget — rather than a silent
-/// one, which is why it is a residual and not a defect. A longer window would
-/// tighten it at the cost of forensic resolution; the measurement does not
-/// pick between them, so 60 s stays as the unit an operator reasons in.
-///
-/// # On the number 4
-///
-/// It is the same value as the supervisor's
-/// `REJECTION_ROWS_PER_SOURCE_PER_TICK`, and that is a coincidence, not the
-/// derivation. That constant is recorded in `future/0084` as an explicit
-/// GUESS with no measurement behind it; inheriting it "because the mould uses
-/// 4" would launder a guess into a justification, which is precisely the
-/// failure `future/0083` records. Note also that the two rates differ by more
-/// than the shared numeral suggests: the mould admits 4 per 5 s tick per
-/// source, this admits 4 per 60 s per bucket — 12× tighter per bucket.
+/// The supervisor's similarly numbered rejection budget is independent and
+/// remains the unmeasured follow-up recorded in `future/0084`.
 pub(crate) const AGENT_REFUSAL_EVENTS_PER_WINDOW: u32 = 4;
 
 /// The refusal budget's window, in seconds. See

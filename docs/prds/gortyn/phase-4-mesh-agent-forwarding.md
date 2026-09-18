@@ -1681,52 +1681,62 @@ every one of the K is genuinely outstanding before the operator's is issued —
 and the curve went from flat to linear-in-K at 3% error. Per the phase's own
 rule, a disagreement of that shape is an INSTRUMENT FAULT, never a ruling.
 
-*The OQ5 measurement — the refusal-row budget (2026-09-18, thor / macOS, the
-seam rig with a real store, a real `SqliteAuditLog` and a real grant ledger).*
+*The OQ5 measurement — security-review correction (2026-09-18, local macOS
+seam rig with a real store, audit chain and ledger).*
 
-| | |
-|---|---|
-| refusal EVENTS a named peer forces | **20,726 /s** |
-| rows the audit chain absorbs | **5,991 /s** |
-| distinct reasons one named peer can reach | **7** |
-| | `forbidden_type`, `key_not_covered`, `malformed`, `no_matching_grant`, `peer_not_member`, `self_dial`, `unknown_type` |
+The original measurement omitted verdict-refusal WARNs because the code did
+not emit them. Its seven-reason sample omitted extension and stateful bind
+failures, sent the "uncovered user" blob without a SIGN_REQUEST envelope, and
+included synthetic self/nonmember opens in a named-remote-peer count. Seven
+was not an exhaustive bound. The previous 700× margin and 218 MB/day figures
+therefore do not establish the claimed fleet-wide bound.
 
-**The finding is not the one the design assumed.** A verdict denial is a row
-PAIR, so the chain saturates at ~3,000 events/s — **14% of the rate one peer
-can force**. Unbudgeted, a single hostile member does not merely grow the
-chain; it DENIES it to the whole daemon, because every other subsystem's rows
-queue behind its refusals at the one process-wide writer. The refusal budget
-is an availability control that happens to bound disk, not the reverse. Both
-this bound and the supervisor's were originally argued from disk.
+The corrected instrument enables proxd's INFO/WARN formatter, writing to a
+temporary file and asserting one WARN for every measured refusal. It measures
+chain capacity using the actual populated `grant.denied` + `agent.request`
+pair, and checks explicit named-peer request sequences against their expected
+reasons. A temporary file measures that sink's cost; it is not a benchmark of
+any fleet log collector or rotation policy.
 
-The census is the other correction. The registered array is 41 strings; a
-named peer reaches 7. Since the budget is per (peer, reason), the census is
-the multiplier, and using 41 would have overstated the fleet-wide bound
-six-fold.
+Rerun: `measure_the_refusal_rate_a_hostile_peer_can_force`,
+`PROXENOS_LIVE_AGENT_BUDGET_MEASUREMENT=1`, nextest run
+`c66a37c1-f116-4246-9e39-1699a03124e6`:
 
-*The derivation.* 7 reasons × 4 events × 2 rows × 1440 windows = 80,640
-rows/day for one peer, 725,760 across the nine-member fleet, against a chain
-that absorbs 517M/day: **0.14% of capacity, a ~700× margin**, versus 1.035
-billion rows/day unbudgeted — which is to say, saturated.
-**`AGENT_REFUSAL_EVENTS_PER_WINDOW` stays 4 and `AGENT_REFUSAL_WINDOW_SECS`
-stays 60**; again, what changed is the justification.
+| Quantity | Observed |
+|---|---:|
+| covered-key, unmatched-namespace verdict denials | 14,754 events/s |
+| unconditional WARNs during the two-second sample | 29,509 |
+| formatted log bytes during that sample | 6,344,435 |
+| populated denial-pair append throughput | 5,544 rows/s |
+| distinct named-peer reason witnesses | 15 (sample only) |
+| registered vocabulary used for the conservative bound | 41 |
 
-*On the numeral 4.* It is the same value as the supervisor's
-`REJECTION_ROWS_PER_SOURCE_PER_TICK`, and that is a coincidence, not the
-derivation. `future/0084` records that constant as an explicit GUESS with no
-measurement behind it, so inheriting it "because the mould uses 4" would
-launder a guess into a justification — precisely the failure `future/0083`
-records. The two rates also differ by more than the shared numeral suggests:
-the mould admits 4 per 5 s tick per source, this admits 4 per 60 s per bucket,
-12× tighter per bucket.
+The witnesses include `unsupported_extension`, `bind_malformed`,
+`bind_forwarding`, `tainted`, `already_bound`, `bind_session_mismatch`,
+`bind_signature_invalid`, `bind_session_id_empty`,
+`bound_connection_non_userauth` and `destination_disagreement`, in addition
+to the five ordinary request-refusal reasons. The registered vocabulary is
+used even though some entries belong only to other doors: overcounting is
+safe for this upper bound; an incomplete sample is not.
 
-*The residual.* The availability threat is closed decisively; the DISK one
-only partly. A sustained all-member attack still grows the chain by roughly
-218 MB/day at ~300 B/row. That is an operator-VISIBLE condition — the tracing
-WARN is unconditional at every refusal, budgeted or not — rather than a silent
-one, which is why it is a residual and not a defect. A longer window would
-tighten it at the cost of forensic resolution; the measurement does not pick
-between them, so 60 s stays as the unit an operator reasons in.
+*Derivation.* 41 reasons × 4 events × 2 rows × 1440 windows = **472,320
+budgeted-refusal rows/day per peer**, or **4,250,880 across nine members**.
+That is **49.2 rows/s**, about **113× below** the measured standalone writer
+capacity. On the measured denial path, unbudgeted demand is 29,508 rows/s,
+above that capacity; demand and sustainable throughput are separate figures.
+At the explicitly assumed 300 B/row, the budgeted-refusal component is
+**1,275,264,000 bytes/day (1.28 GB/day)**. Physical SQLite/log growth was not
+measured. These figures exclude the deliberately unbudgeted allowed, spent,
+served and close rows and refusal WARNs; they are not a total disk-growth cap.
+The previously stated restart/backward-clock residuals also remain.
+
+**The budget stays 4 events per 60 seconds.** No settled policy or capacity
+constant changes. The supervisor's independent rejection budget remains the
+unmeasured `future/0084` follow-up. The witness regression
+`reason_samples_include_extension_and_stateful_bind_refusals` failed before
+the correction at the missing `unsupported_extension` case (run
+`1e0b94a6-f70f-478c-9099-471cdc57c31f`); the corrected table also asserts that
+"uncovered user" actually reaches `no_matching_grant`.
 
 *Scope, both measurements.* One host, hermetic, opt-in
 (`PROXENOS_LIVE_AGENT_SIGN_MEASUREMENT=1` and
@@ -1734,8 +1744,8 @@ between them, so 60 s stays as the unit an operator reasons in.
 FAILS rather than skips if OpenSSH is absent, because a measurement that
 self-skipped into a pass would read as a number. The chain's absorption rate
 is a property of this host's disk and will differ on the fleet's Linux boxes;
-the RATIO it is compared against (one peer out-runs the writer several-fold)
-is the part that generalises. `future/0084` — which recorded the supervisor's
+the ratio above describes this host, request path and logging sink; other
+fleet platforms require their own measurement. `future/0084` — which recorded the supervisor's
 two bounds as guesses and asked what evidence would move them — is updated
 with what this contributes and what it does not.
 

@@ -4681,10 +4681,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   the map by inventing reasons, and a `PeerRefusalGate` is bound to one peer
   so a cross-peer debit is unrepresentable rather than merely unwritten.
   The numbers are MEASURED, and the measurement is recorded beside them and in
-  `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: a named peer forces
-  20,726 refusal events/s while the chain absorbs 5,991 rows/s, so unbudgeted
-  ONE hostile member denies the chain to the whole daemon. This is an
-  availability control that happens to bound disk, not the reverse.
+  `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: the security-review
+  rerun measured 14,754 verdict-denial events/s with every WARN enabled and
+  5,544 populated pair rows/s. The conservative bound uses all 41 registered
+  reasons, not the incomplete original seven-reason sample: 49.2 budgeted
+  refusal rows/s across nine members. These are local measurements and a
+  bound on that component, not a total audit/log disk-growth cap.
 - **The advisory aging band reports once per installed set, in EVERY posture
   including `off`.** `grant.set_aging` fires when the set's age passes half the
   effective ceiling OR the seat's own cert `not_after` falls within half of it

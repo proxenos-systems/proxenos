@@ -9,9 +9,9 @@
 //! it runs in — `future/0083` is this repo's own example of a constant whose
 //! stated basis quietly stopped being true.
 //!
-//! Both are opt-in. They spend real wall clock and one of them needs OpenSSH
-//! on the host; the default gate must stay fast, and a measurement that
-//! silently self-skipped into a pass would be worse than no measurement.
+//! Both throughput measurements are opt-in. They spend real wall clock and
+//! one needs OpenSSH. The refusal-reason witnesses run in the default gate;
+//! an opt-in leg reports its skip explicitly so it cannot masquerade as data.
 
 use super::*;
 
@@ -317,7 +317,7 @@ async fn run(dir: &std::path::Path, socket: &std::path::Path, program: &str, arg
 // ---- OPEN QUESTION 5: the refusal-row budget's numbers ----
 
 /// The rate a hostile NAMED peer can force, against the rate the chain can
-/// absorb — and the census of distinct reasons it can reach.
+/// absorb — and concrete samples of reachable refusal reasons.
 ///
 /// The question decision 8 left open is "rows per tick a hostile named peer
 /// can force on a rig, and what tick". Three things have to be measured to
@@ -332,10 +332,9 @@ async fn run(dir: &std::path::Path, socket: &std::path::Path, program: &str, arg
 ///    subsystem's rows. If (1) exceeds (2) the budget is an AVAILABILITY
 ///    control, not merely a disk-growth one — that is the finding that decides
 ///    how tight the number has to be.
-/// 3. **The reason census.** The budget is per (peer, REASON), so a peer's
-///    per-window ceiling is `reasons_reachable × events_per_window`. The
-///    registered array is 41 strings, but a peer cannot reach all of them, and
-///    using 41 would overstate the bound by an order of magnitude.
+/// 3. **Reachable reason witnesses**, not an exhaustive census. The full
+///    registered vocabulary is the conservative per-peer multiplier; a sample
+///    cannot prove other reasons unreachable.
 ///
 /// Opt-in (`PROXENOS_LIVE_AGENT_BUDGET_MEASUREMENT=1`): it spends ~5 s.
 #[tokio::test]
@@ -347,13 +346,25 @@ async fn measure_the_refusal_rate_a_hostile_peer_can_force() {
         );
         return;
     }
+    // Match proxd's enabled INFO/WARN formatter and include its synchronous
+    // write cost. A temporary file is an explicit sink, not a fleet logging
+    // benchmark; retain its byte count so logging cannot silently disappear.
+    let log = tempfile::NamedTempFile::new().unwrap();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
+            .with_ansi(false)
+            .with_writer(log.reopen().unwrap())
+            .finish(),
+    )
+    .unwrap();
     let rig = Rig::new(EnforcePosture::On).await;
     rig.install(1, rig.binding(&[PEER]));
     let sink = Sink::ok();
 
     // (1) The event rate: a covered key in an uncovered namespace, refused by
-    // the VERDICT — the most expensive refusal a peer can ask for, so this is
-    // the conservative end of the rate.
+    // the VERDICT. This is one measured attack path, not a universal ceiling
+    // on all request shapes, devices or logging configurations.
     let mut session = rig.accept(endpoint(2)).await;
     let started = Instant::now();
     let mut events = 0u64;
@@ -369,63 +380,77 @@ async fn measure_the_refusal_rate_a_hostile_peer_can_force() {
         events += 1;
     }
     let event_rate = events as f64 / started.elapsed().as_secs_f64();
+    let logged = std::fs::read_to_string(log.path()).unwrap();
+    assert_eq!(
+        logged.matches("agent tenant refused a request").count() as u64,
+        events,
+        "the measured verdict path must actually emit every unconditional WARN"
+    );
+    let log_bytes = logged.len();
 
-    // (2) The chain's append rate, on the SAME store, with the same payload
-    // shape the refusal path writes.
+    // (2) Append the actual populated denial pair from this run, including
+    // its requester, key and context, rather than an unrealistically sparse row.
+    let denial = rig.denials().await.into_iter().next().unwrap();
+    let request = rig.rows().await.into_iter().next().unwrap();
     let started = Instant::now();
     let mut appended = 0u64;
     while started.elapsed() < SAMPLE {
         rig.audit
             .append_or_log(proxenos_audit::build_event(
-                AgentRequestPayload {
-                    outcome: "refused".into(),
-                    reason: "no_matching_grant".into(),
-                    ..Default::default()
-                },
+                denial.clone(),
                 None,
                 None,
                 None,
                 None,
             ))
             .await;
-        appended += 1;
+        rig.audit
+            .append_or_log(proxenos_audit::build_event(
+                request.clone(),
+                None,
+                None,
+                None,
+                None,
+            ))
+            .await;
+        appended += 2;
     }
     let append_rate = appended as f64 / started.elapsed().as_secs_f64();
 
-    // (3) The census: every DISTINCT reason this peer reached, from a fresh
-    // rig driven through the hostile shapes a named member can send.
-    let census = reason_census().await;
-
-    eprintln!("\n=== gortyn/4.2 OQ5 — the refusal-row budget ===");
-    eprintln!("refusal EVENTS a named peer forces:  {event_rate:>10.0} /s");
-    eprintln!("rows the audit chain absorbs:        {append_rate:>10.0} /s");
+    let samples = reason_samples().await;
+    let reason_bound = proxenos_audit::AGENT_REQUEST_REASONS.len();
+    eprintln!("\n=== gortyn/4.2 OQ5 — security-review correction ===");
+    eprintln!("measured verdict-denial events: {event_rate:.0} /s");
+    eprintln!("unconditional WARNs: {events}; log bytes: {log_bytes}");
+    eprintln!("populated audit-pair rows: {append_rate:.0} /s");
     eprintln!(
-        "unbudgeted, one peer would write:    {:>10.0} rows/s (2 per verdict-denial event)",
-        event_rate.min(append_rate) * 2.0
+        "witnessed named-peer reasons (sample, not a bound): {}",
+        samples.len()
     );
-    eprintln!(
-        "\ndistinct reasons one named peer can reach: {}",
-        census.len()
-    );
-    for reason in &census {
+    for reason in &samples {
         eprintln!("  {reason}");
     }
-    eprintln!(
-        "\nbudget {AGENT_REFUSAL_EVENTS_PER_WINDOW} events / {AGENT_REFUSAL_WINDOW_SECS}s \
-         per (peer, reason):"
-    );
-    let per_peer_day = census.len() as f64
+    eprintln!("conservative registered-reason bound: {reason_bound}");
+    let per_peer_day = reason_bound as f64
         * f64::from(AGENT_REFUSAL_EVENTS_PER_WINDOW)
         * 2.0
         * (86400.0 / AGENT_REFUSAL_WINDOW_SECS as f64);
-    eprintln!("  one peer, worst case:  {per_peer_day:>12.0} rows/day");
+    let fleet_day = per_peer_day * 9.0;
     eprintln!(
-        "  nine members:          {:>12.0} rows/day",
-        per_peer_day * 9.0
+        "budgeted-refusal rows/day, per peer: {per_peer_day:.0}; nine members: {fleet_day:.0}"
     );
     eprintln!(
-        "  vs unbudgeted:         {:>12.0} rows/day\n",
-        event_rate.min(append_rate) * 2.0 * 86400.0
+        "conservative fleet rows/s: {:.2}; capacity margin: {:.1}x",
+        fleet_day / 86400.0,
+        append_rate / (fleet_day / 86400.0)
+    );
+    eprintln!(
+        "at assumed 300 B/row: {:.0} bytes/day (budgeted refusals only)",
+        fleet_day * 300.0
+    );
+    eprintln!(
+        "unbudgeted demand on measured path: {:.0} rows/s; standalone capacity: {append_rate:.0} rows/s",
+        event_rate * 2.0
     );
 
     assert!(
@@ -434,65 +459,161 @@ async fn measure_the_refusal_rate_a_hostile_peer_can_force() {
     );
 }
 
-/// Drive a named peer through every hostile shape it can send and collect the
-/// DISTINCT reasons that reached the chain.
-///
-/// A fresh rig per shape: the budget would otherwise withhold the later ones,
-/// and this is a census of what is REACHABLE, not of what one window admits.
-async fn reason_census() -> Vec<String> {
-    let mut reasons = std::collections::BTreeSet::new();
-    let shapes: Vec<(&str, Vec<u8>)> = vec![
+/// Concrete named-remote-peer traces, including stateful extension failures.
+/// These are witnesses, not proof that the remaining registered reasons are
+/// unreachable. Every session uses the same authenticated remote endpoint.
+async fn reason_samples() -> Vec<String> {
+    let key = TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]);
+    let other = TestKey::from_seed(KeyAlgorithm::Ed25519, [2; 32]);
+    let host = TestKey::from_seed(KeyAlgorithm::Ed25519, [3; 32]);
+    let mut extension = Writer::new();
+    extension.put_string(b"unsupported@test");
+    let mut unsupported = vec![kind::EXTENSION];
+    unsupported.extend_from_slice(&extension.into_bytes());
+    let mut malformed_bind = Writer::new();
+    malformed_bind.put_string(b"session-bind@openssh.com");
+    let mut malformed_bind_message = vec![kind::EXTENSION];
+    malformed_bind_message.extend_from_slice(&malformed_bind.into_bytes());
+    let mut different_session = vec![kind::EXTENSION];
+    different_session.extend_from_slice(
+        &encode_session_bind(&host.public_blob(), &[9; 32], &host.sign(&[9; 32]), 0).bytes,
+    );
+    let mut empty_session = vec![kind::EXTENSION];
+    empty_session.extend_from_slice(
+        &encode_session_bind(&host.public_blob(), &[], &host.sign(&[]), 0).bytes,
+    );
+    let mut invalid_signature = vec![kind::EXTENSION];
+    invalid_signature.extend_from_slice(
+        &encode_session_bind(&host.public_blob(), &[8; 32], &other.sign(&[8; 32]), 0).bytes,
+    );
+    let shapes = vec![
         (
             "uncovered key",
-            sign_request(
-                &TestKey::from_seed(KeyAlgorithm::Ed25519, [2; 32]),
-                &sshsig("git"),
-            ),
+            vec![sign_request(&other, &sshsig("git"))],
+            vec![Some("key_not_covered")],
         ),
         (
             "uncovered namespace",
-            sign_request(
-                &TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]),
-                &sshsig("not-git"),
-            ),
+            vec![sign_request(&key, &sshsig("not-git"))],
+            vec![Some("no_matching_grant")],
         ),
         (
             "uncovered user",
-            userauth(
-                &TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]),
-                None,
-                "root",
-            ),
+            vec![sign_request(&key, &userauth(&key, Some(&host), "root"))],
+            vec![Some("no_matching_grant")],
         ),
-        ("add identity", vec![17]),
-        ("remove identity", vec![18]),
-        ("lock", vec![22]),
-        ("unknown type", vec![200]),
-        ("malformed sign", vec![kind::SIGN_REQUEST, 0, 0]),
-        ("identities", identities_request()),
+        ("add identity", vec![vec![17]], vec![Some("forbidden_type")]),
+        (
+            "remove identity",
+            vec![vec![18]],
+            vec![Some("forbidden_type")],
+        ),
+        ("lock", vec![vec![22]], vec![Some("forbidden_type")]),
+        ("unknown type", vec![vec![200]], vec![Some("unknown_type")]),
+        (
+            "malformed sign",
+            vec![vec![kind::SIGN_REQUEST, 0, 0]],
+            vec![Some("malformed")],
+        ),
+        ("identities", vec![identities_request()], vec![None]),
+        (
+            "unsupported extension",
+            vec![unsupported],
+            vec![Some("unsupported_extension")],
+        ),
+        (
+            "malformed bind",
+            vec![malformed_bind_message],
+            vec![Some("bind_malformed")],
+        ),
+        (
+            "forwarding then tainted",
+            vec![forwarding_bind(&host), identities_request()],
+            vec![Some("bind_forwarding"), Some("tainted")],
+        ),
+        (
+            "bound non-userauth",
+            vec![bind_message(&host), sign_request(&key, &sshsig("git"))],
+            vec![None, Some("bound_connection_non_userauth")],
+        ),
+        (
+            "second bind",
+            vec![bind_message(&host), bind_message(&host)],
+            vec![None, Some("already_bound")],
+        ),
+        (
+            "session mismatch",
+            vec![
+                different_session,
+                sign_request(&key, &userauth(&key, Some(&host), "git")),
+            ],
+            vec![None, Some("bind_session_mismatch")],
+        ),
+        (
+            "destination disagreement",
+            vec![
+                bind_message(&host),
+                sign_request(&key, &userauth(&key, Some(&other), "git")),
+            ],
+            vec![None, Some("destination_disagreement")],
+        ),
+        (
+            "empty session",
+            vec![empty_session],
+            vec![Some("bind_session_id_empty")],
+        ),
+        (
+            "invalid bind signature",
+            vec![invalid_signature],
+            vec![Some("bind_signature_invalid")],
+        ),
     ];
-    for (label, message) in shapes {
+    let mut reasons = std::collections::BTreeSet::new();
+    for (label, messages, expected) in shapes {
         let rig = Rig::new(EnforcePosture::On).await;
         rig.install(1, rig.binding(&[PEER]));
         let mut session = rig.accept(endpoint(2)).await;
-        let outcome = session
-            .request(endpoint(2), rig.snapshot(), message.into(), &Sink::ok())
-            .await;
+        for (message, expected) in messages.into_iter().zip(expected) {
+            let outcome = session
+                .request(endpoint(2), rig.snapshot(), message.into(), &Sink::ok())
+                .await;
+            let reason = match &outcome {
+                AgentOutcome::Reply(_) => None,
+                AgentOutcome::Refused { reason } | AgentOutcome::RefusedThenEnd { reason } => {
+                    Some(reason.as_str())
+                }
+                AgentOutcome::End => panic!("{label}: unexpected stream end"),
+            };
+            assert_eq!(reason, expected, "{label} must exercise its stated path");
+        }
         for row in rig.rows().await {
             if row.outcome == "refused" {
+                assert!(proxenos_audit::AGENT_REQUEST_REASONS.contains(&row.reason.as_str()));
                 reasons.insert(row.reason);
             }
         }
-        eprintln!("  census: {label:<22} -> {}", describe(&outcome));
-    }
-    // The open gate's own two, each on a fresh rig for the same reason.
-    let rig = Rig::new(EnforcePosture::On).await;
-    rig.install(1, rig.binding(&[PEER]));
-    if let AgentOpenVerdict::Refused { reason } = rig.open(endpoint(9)).await {
-        reasons.insert(reason);
-    }
-    if let AgentOpenVerdict::Refused { reason } = rig.open(endpoint(1)).await {
-        reasons.insert(reason);
     }
     reasons.into_iter().collect()
+}
+
+#[tokio::test]
+async fn reason_samples_include_extension_and_stateful_bind_refusals() {
+    let reasons = reason_samples().await;
+    for reason in [
+        "unsupported_extension",
+        "bind_forwarding",
+        "tainted",
+        "bind_session_mismatch",
+    ] {
+        assert!(
+            reasons.iter().any(|seen| seen == reason),
+            "the named-peer witnesses omitted reachable reason {reason}"
+        );
+    }
+    assert!(
+        !reasons
+            .iter()
+            .any(|reason| reason == "self_dial" || reason == "peer_not_member"),
+        "an authenticated named remote peer's sample must not count synthetic self/nonmember opens"
+    );
 }

@@ -57,23 +57,26 @@ QUESTION 5 required a measurement before the number.
 (`crates/proxenos-daemon/src/mesh_agent/tests/measure.rs`, opt-in behind
 `PROXENOS_LIVE_AGENT_BUDGET_MEASUREMENT=1`) is that instrument, and it is
 reusable here: it measures the rate a hostile source can force, the rate the
-chain absorbs, and the census of distinct reasons reachable.
+chain absorbs, and concrete reachable-reason witnesses (not an exhaustive census).
 
-**What it found, on thor / macOS.** A hostile source forces 20,726 refusal
-events/s; the chain absorbs 5,991 rows/s. The rate one source can force is
-**~7× the single writer's capacity** (~3.5× once a refusal's row PAIR is
-counted). That reframes what a rejection budget is for on this chain: it is an
-AVAILABILITY control first — unbudgeted, one flooding source starves every
-other subsystem's rows at the one writer — and a disk-growth control second.
-The disk framing is what both bounds were originally argued from.
+**Security-review correction, local macOS rerun.** With every refusal WARN
+formatted and written to a temporary file, the measured verdict-denial path
+produces 14,754 events/s; the chain appends populated denial pairs at 5,544
+rows/s. Two rows per event imply 29,508 rows/s of unbudgeted demand, about
+5.3 times that standalone capacity. The original 20,726/5,991 figures omitted
+verdict-refusal logging and used sparse append payloads. Its seven-reason
+sample also was not exhaustive; the corrected budget calculation uses all 41
+registered reasons. Run and scope are recorded under OQ5 in the phase-4 PRD.
+This supports measuring writer contention as well as disk growth; it does
+not establish throughput on another platform, request path or logging sink.
 
 **What this does and does not settle for the two numbers above.** It does not
 measure the supervisor's own path: `mesh.snapshot_rejected` refusals arrive
 from three sources on a 5 s poll tick, and a snapshot install costs far more
 than an agent refusal, so the forceable rate there is certainly lower and is
 still unmeasured. What it does establish is that the chain's capacity is the
-right denominator, that it is ~6,000 rows/s on this class of host, and that the
-instrument to measure the numerator now exists and is cheap to point at another
+right denominator, that the local populated-pair measurement is ~5,500
+rows/s, and that the instrument to measure the numerator now exists and is cheap to point at another
 path. Anyone moving `REJECTION_ROWS_PER_SOURCE_PER_TICK` should measure that
 path the same way rather than reason from disk.
 
