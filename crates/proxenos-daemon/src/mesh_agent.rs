@@ -513,15 +513,7 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
     let audit = inner.audit.clone();
     let pins = inner.pins.clone();
     if let Err(error) = tokio::spawn(async move {
-        if let Ok(fingerprint) = Fingerprint::parse(&row.destination_fingerprint) {
-            row.derived_device_uuid =
-                tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .flatten()
-                    .unwrap_or_default();
-        }
+        decorate_request(&pins, &mut row).await;
         row.duration_us = micros(started);
         audit
             .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
@@ -530,6 +522,23 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
     .await
     {
         tracing::error!(%error, "agent tenant request audit task failed");
+    }
+}
+
+/// Pin lookup decorates audit metadata; it never grants authority.
+async fn decorate_request(
+    pins: &Arc<proxenos_kernel::ssh::SshPinStore>,
+    row: &mut AgentRequestPayload,
+) {
+    let pins = pins.clone();
+    if let Ok(fingerprint) = Fingerprint::parse(&row.destination_fingerprint) {
+        row.derived_device_uuid =
+            tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .unwrap_or_default();
     }
 }
 
@@ -753,7 +762,8 @@ impl AgentSession for KeyHoldingSession {
 
         let mut grant_id = None;
         let mut close_after_reply = None;
-        let mut denial_row = None;
+        let mut verdict_denied = false;
+        let mut spent = false;
         let (reply, record) = match step {
             Step::Reply { frame, record } => (frame, record),
             Step::Identities(pending) => {
@@ -789,6 +799,37 @@ impl AgentSession for KeyHoldingSession {
             Step::Sign(pending) => {
                 let context = pending.context();
                 let key_fp = context.key_fp.as_str().to_owned();
+                // Copy only verified audit metadata before the await. The verdict
+                // task owns a complete denial event even if this stream resets.
+                let mut denial_row = request_row(
+                    "",
+                    connection_id,
+                    proxenos_ssh_agent_broker::connection::Record {
+                        request: kind::SIGN_REQUEST,
+                        outcome: Outcome::Served,
+                        key_fp: Some(context.key_fp.clone()),
+                        context: Some(context.clone()),
+                        identities: None,
+                        bind: None,
+                        bind_hostkey_fp: None,
+                        is_forwarding: None,
+                        advisory: false,
+                    },
+                    inner.plane.posture(),
+                    None,
+                    None,
+                    0,
+                );
+                denial_row.tainted |= *tainted;
+                denial_row.bind_attempt = match *bind_attempt {
+                    None => "",
+                    Some(BindOutcome::Verified) => "verified",
+                    Some(BindOutcome::Refused(_)) => "refused",
+                }
+                .into();
+                stamp(&mut denial_row, &requester, open);
+                denial_row.request_index = Some(index);
+                decorate_request(&inner.pins, &mut denial_row).await;
                 let decision = signing_verdict(
                     &inner.plane,
                     &inner.audit,
@@ -802,11 +843,16 @@ impl AgentSession for KeyHoldingSession {
                         set: Some(set.clone()),
                         presenting_endpoint_id: hex(&peer),
                         budget: Some(gate.clone()),
+                        denial_request: Some(crate::grants::signing::DenialRequest {
+                            row: denial_row,
+                            started,
+                        }),
                     },
                 )
                 .await;
                 grant_id = decision.grant_id.clone();
-                denial_row = decision.denial_row;
+                spent = decision.spent;
+                verdict_denied = matches!(decision.verdict, SigningVerdict::Refuse { .. });
                 match decision.verdict {
                     SigningVerdict::Refuse { reason } => pending.deny(reason),
                     SigningVerdict::Sign => {
@@ -883,32 +929,23 @@ impl AgentSession for KeyHoldingSession {
         stamp(&mut row, &requester, open);
         row.request_index = Some(index);
 
-        // A refusal's row is budgeted; a SERVED row never is, and neither is a
-        // row for a request whose verdict spent a use. When the verdict
-        // already debited a unit for its `grant.denied`, this row MIRRORS that
-        // decision rather than debiting again: the pair is one EVENT.
-        let write = match (refused, denial_row) {
-            (None, _) => RowVerdict::Write { suppressed: 0 },
-            (Some(_), Some(already)) => already,
-            (Some(reason), None) => {
-                tracing::warn!(
-                    target: "mesh",
-                    peer = %hex(&peer),
-                    requester = %requester,
-                    reason = reason,
-                    "agent tenant refused a request"
-                );
-                gate.admit(reason)
+        // The detached verdict worker already wrote (or withheld) its denial
+        // pair. Other refusals are budgeted only if they spent no counted use.
+        if !verdict_denied {
+            if let Some(reason) = refused {
+                tracing::warn!(target: "mesh", peer = %hex(&peer), requester = %requester,
+                    reason, "agent tenant refused a request");
             }
-        };
-        match write {
-            RowVerdict::Write { suppressed } => {
-                // Present only when a budget ran, and a SERVED row is never
-                // suppressed, so it reports nothing withheld.
-                row.suppressed = refused.map(|_| suppressed);
+            let budgeted = refused.is_some() && !spent;
+            let write = if budgeted {
+                gate.admit(refused.expect("a budgeted event is a refusal"))
+            } else {
+                RowVerdict::Write { suppressed: 0 }
+            };
+            if let RowVerdict::Write { suppressed } = write {
+                row.suppressed = budgeted.then_some(suppressed);
                 record_request(inner, row, started).await;
             }
-            RowVerdict::Withhold => {}
         }
 
         if let Some(reason) = refused {

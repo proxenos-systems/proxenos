@@ -1302,6 +1302,7 @@ mod tests {
                     set: None,
                     presenting_endpoint_id: String::new(),
                     budget: None,
+                    denial_request: None,
                 },
             )
             .await
@@ -1330,6 +1331,7 @@ mod tests {
                     set: Some(self.set.clone()),
                     presenting_endpoint_id: hex(&peer),
                     budget: None,
+                    denial_request: None,
                 },
             )
             .await

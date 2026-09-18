@@ -74,18 +74,15 @@ pub(crate) struct SigningDecision {
     pub verdict: SigningVerdict,
     pub grant_id: Option<String>,
     pub advisory_denial: Option<DenyReason>,
-    /// What the refusal-row budget decided for THIS denial, when one ran.
-    ///
-    /// The caller needs it because a verdict denial on the mesh path writes a
-    /// PAIR — the `grant.denied` row this module wrote, and the tenant's own
-    /// `agent.request{refused}` — and decision 8 requires the pair to be
-    /// written or withheld TOGETHER, debiting one unit. The budget can only be
-    /// consulted once the reason is known, which is here, so the decision has
-    /// to travel back out rather than be re-taken (and re-taking it would
-    /// debit twice).
-    ///
-    /// `None` on an allow, and on every caller that supplied no budget.
-    pub denial_row: Option<RowVerdict>,
+    /// True only when the authorizing verdict consumed a counted use.
+    pub spent: bool,
+}
+
+/// Metadata retained when a peer cancels after its verdict has been computed.
+#[derive(Clone)]
+pub(crate) struct DenialRequest {
+    pub row: audit_proto::AgentRequestPayload,
+    pub started: std::time::Instant,
 }
 
 /// One signing question, as its caller assembled it.
@@ -121,6 +118,10 @@ pub(crate) struct SigningRequest<'a> {
     /// peer. `None` off the mesh plane: the budget exists because a REMOTE
     /// member controls the refusal rate, which is not true of the local door.
     pub budget: Option<PeerRefusalGate>,
+    /// Owned metadata for the mesh denial's second row. No protocol bytes.
+    /// This travels into the detached verdict task so cancellation cannot
+    /// split a denial event. Absent for the local door.
+    pub denial_request: Option<DenialRequest>,
 }
 
 /// The operation's strings, owned — what crosses into the spawned task.
@@ -218,7 +219,7 @@ pub(crate) async fn signing_verdict(
             verdict: SigningVerdict::Sign,
             grant_id: None,
             advisory_denial: None,
-            denial_row: None,
+            spent: false,
         };
     }
     let advisory = !enforced && plane.posture() == EnforcePosture::Audit;
@@ -255,6 +256,7 @@ pub(crate) async fn signing_verdict(
         presenting_endpoint_id: request.presenting_endpoint_id,
         advisory,
         budget: request.budget,
+        denial_request: request.denial_request,
     };
     let now = request.now;
     let set = request.set;
@@ -267,11 +269,22 @@ pub(crate) async fn signing_verdict(
     // it debits under is only known once the verdict has answered.
     let spawned_attribution = attribution.clone();
     match tokio::spawn(async move {
-        let verdict = match &set {
-            Some(set) => spawned.verify_against(&op.as_op(), set, now).await,
-            None => spawned.verify(&op.as_op(), now).await,
+        let (verdict, spent) = match &set {
+            Some(set) => {
+                spawned
+                    .verify_against_with_spend(&op.as_op(), set, now)
+                    .await
+            }
+            None => spawned.verify_with_spend(&op.as_op(), now).await,
         };
-        record_signing(&spawned, &spawned_audit, verdict, spawned_attribution).await
+        record_signing(
+            &spawned,
+            &spawned_audit,
+            verdict,
+            spent,
+            spawned_attribution,
+        )
+        .await
     })
     .await
     {
@@ -282,6 +295,7 @@ pub(crate) async fn signing_verdict(
                 plane,
                 audit,
                 Verdict::Deny(DenyReason::LedgerUnavailable),
+                false,
                 attribution,
             )
             .await
@@ -303,6 +317,7 @@ struct Attribution {
     advisory: bool,
     /// The mesh tenant's per-(peer, reason) refusal-row budget, or `None`.
     budget: Option<PeerRefusalGate>,
+    denial_request: Option<DenialRequest>,
 }
 
 /// Audit the signing verdict and translate it for the caller.
@@ -315,6 +330,7 @@ async fn record_signing(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
     verdict: Verdict,
+    spent: bool,
     attribution: Attribution,
 ) -> SigningDecision {
     let Attribution {
@@ -322,21 +338,17 @@ async fn record_signing(
         presenting_endpoint_id,
         advisory,
         budget,
+        denial_request,
     } = attribution;
     match verdict {
         Verdict::Allow { grant_id } => {
-            let counted = plane.installed().is_some_and(|set| {
-                set.records()
-                    .iter()
-                    .any(|r| r.grant_id() == grant_id && r.use_count().is_some())
-            });
             audit
                 .append_or_log(proxenos_audit::build_event(
                     audit_proto::GrantAllowedPayload {
                         grant_id: grant_id.clone(),
                         class: proxenos_grants::GrantClass::SshSigning.as_str().to_owned(),
                         enforcement_point: SIGNING_POINT.to_owned(),
-                        counted,
+                        counted: spent,
                         advisory,
                         peer_device_uuid,
                     },
@@ -350,10 +362,19 @@ async fn record_signing(
                 verdict: SigningVerdict::Sign,
                 grant_id: Some(grant_id),
                 advisory_denial: None,
-                denial_row: None,
+                spent,
             }
         }
         Verdict::Deny(reason) => {
+            if budget.is_some() {
+                tracing::warn!(
+                    target: "mesh",
+                    peer = %presenting_endpoint_id,
+                    requester = %peer_device_uuid,
+                    reason = reason.as_str(),
+                    "agent tenant refused a request"
+                );
+            }
             // Which suppression rule applies is decided by which caller this
             // is, and the two do NOT stack.
             //
@@ -364,9 +385,9 @@ async fn record_signing(
             //
             // On the mesh plane: the per-(peer, reason) budget REPLACES that
             // window for this denial. Stacking them would break the property
-            // decision 8 requires of the PAIR — the tenant's own
-            // `agent.request` row is written or withheld together with this
-            // one, and it can only mirror ONE decision. The budget is also
+            // decision 8 requires of the PAIR — this detached task writes
+            // both rows using ONE decision, even if its caller is cancelled.
+            // The budget is also
             // strictly the stronger rule here: it bounds every reason at a
             // remote-controlled rate, where the window bounds `grant_set_stale`
             // alone.
@@ -407,6 +428,16 @@ async fn record_signing(
                         None,
                     ))
                     .await;
+                if let Some(DenialRequest { mut row, started }) = denial_request {
+                    row.duration_us =
+                        u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                    row.outcome = "refused".into();
+                    row.reason = reason.as_str().into();
+                    row.suppressed = budget.as_ref().map(|_| suppressed);
+                    audit
+                        .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
+                        .await;
+                }
             }
             SigningDecision {
                 verdict: if advisory {
@@ -416,7 +447,7 @@ async fn record_signing(
                 },
                 grant_id: None,
                 advisory_denial: advisory.then_some(reason),
-                denial_row: budget.as_ref().map(|_| row),
+                spent: false,
             }
         }
     }

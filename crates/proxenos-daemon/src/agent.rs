@@ -250,6 +250,7 @@ impl AgentBroker {
                                 set: None,
                                 presenting_endpoint_id: String::new(),
                                 budget: None,
+                                denial_request: None,
                             },
                         )
                         .await;

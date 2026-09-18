@@ -1481,6 +1481,11 @@ clock; the default gate skips it in milliseconds.
   which asserts the empty row set beside the surviving `grant.allowed`.
   DISCRIMINATED: writing a terminal row on the cancelled path reds it (run
   `8d775256-310b-4477-a4fc-a5bc8bc3f359`).
+  Security-review correction: that original pin uses an uncounted grant and
+  a rejected acknowledgement, not task cancellation. The additional
+  `cancelled_counted_allow_keeps_spend_and_no_terminal_request_row` drives a
+  real counted grant through cancellation during the allowed-row append and
+  during the upstream wait, then proves a retry is `budget_exhausted`.
 - **P4-26 — the turn and the cap.** Shipped: the per-peer TURN is a
   `Semaphore` of one owned by the mesh layer, taken before the snapshot and
   released after the reply or refused frame is written or the stream ends,
@@ -1522,6 +1527,21 @@ clock; the default gate skips it in milliseconds.
   refusals (run `e5499961-36e8-4c3d-a3fb-f055c0ebd921`); served rows budgeted
   under the peer's bucket (run `a730054a-1c3d-4201-9b58-c72fecc885ea`). The
   NUMBERS are measured; see the OQ5 record below.
+  Security-review correction: the original completed-request flood omitted
+  cancellation, spent-but-failed requests and tracing. The detached verdict
+  task now owns both denial rows, preserves their request metadata after
+  cancellation, and WARNs before budgeting. Counted-use metadata comes from
+  the verdict's own grant set; upstream failures after a spend are unbudgeted.
+  `cancelled_verdict_denial_keeps_both_audit_rows` and
+  `every_verdict_refusal_warns_even_after_audit_budget_exhaustion` failed on
+  the reviewed baseline (missing second row and zero WARNs). Restoring the
+  original outcome budgeting makes
+  `spent_requests_keep_outcomes_when_upstream_is_unavailable` fail with four
+  rows for six consumed uses (run `16cbb535-bf71-46e1-acf0-51627e3d363d`).
+  The grant-plane concurrent-replacement pin verifies that a later uncounted
+  replacement cannot erase the in-flight spend marker. The local door's
+  cancellation and advisory contracts are unchanged. No wire or custody
+  change; the additional retained context is existing audit metadata only.
 - **P4-28 — `serve_agent`.** Shipped: absent is OFF; set with no resolvable
   upstream refuses startup naming both keys; set on Windows refuses startup;
   when set, startup WARNs one line per installed record naming a peer
