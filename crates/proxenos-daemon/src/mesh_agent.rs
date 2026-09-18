@@ -109,9 +109,61 @@ const DIRECTION_SERVED: &str = "served";
 const SIGNING_POINT: &str = "ssh_signing";
 
 /// Refusal EVENTS one (peer, reason) bucket may put on the chain per window.
+///
+/// # What the measurement found (gortyn/4.2 OQ5, thor / macOS, 2026-09-18)
+///
+/// `measure_the_refusal_rate_a_hostile_peer_can_force` measured three things
+/// on a rig with a real store and a real chain. A named peer forces **20,726
+/// refusal events/s** through this handler. The audit chain — append-only,
+/// hash-linked, ONE process-wide writer shared with every other subsystem —
+/// absorbs **5,991 rows/s**. A verdict denial is a PAIR, so the chain
+/// saturates at ~3,000 events/s: **14% of the rate one peer can force.**
+///
+/// That is the finding this number is chosen from, and it is not the one the
+/// design assumed. Unbudgeted, a single hostile member does not merely grow
+/// the chain — it DENIES it to the whole daemon, because every other
+/// subsystem's rows queue behind its refusals at the one writer. This is an
+/// availability control that happens to bound disk, not the other way round.
+///
+/// The third measurement is the census: **7** reasons are reachable by a
+/// named peer (`forbidden_type`, `key_not_covered`, `malformed`,
+/// `no_matching_grant`, `peer_not_member`, `self_dial`, `unknown_type`), not
+/// the registered array's 41. The budget is per (peer, reason), so the census
+/// is the multiplier — using 41 would have overstated the bound six-fold.
+///
+/// # The derivation
+///
+/// 7 reasons × 4 events × 2 rows × 1440 windows = 80,640 rows/day for one
+/// peer, 725,760 across the nine-member fleet, against a chain that absorbs
+/// 517M/day. **0.14% of capacity, a ~700× margin**, versus 1.035 BILLION
+/// rows/day unbudgeted — which is to say, saturated.
+///
+/// # What the measurement does NOT settle, stated rather than papered over
+///
+/// The availability threat is closed decisively; the DISK one only partly. A
+/// sustained all-member attack still grows the chain by roughly 218 MB/day at
+/// ~300 B/row. That is an operator-VISIBLE condition — the tracing WARN is
+/// unconditional at every refusal, budget or no budget — rather than a silent
+/// one, which is why it is a residual and not a defect. A longer window would
+/// tighten it at the cost of forensic resolution; the measurement does not
+/// pick between them, so 60 s stays as the unit an operator reasons in.
+///
+/// # On the number 4
+///
+/// It is the same value as the supervisor's
+/// `REJECTION_ROWS_PER_SOURCE_PER_TICK`, and that is a coincidence, not the
+/// derivation. That constant is recorded in `future/0084` as an explicit
+/// GUESS with no measurement behind it; inheriting it "because the mould uses
+/// 4" would launder a guess into a justification, which is precisely the
+/// failure `future/0083` records. Note also that the two rates differ by more
+/// than the shared numeral suggests: the mould admits 4 per 5 s tick per
+/// source, this admits 4 per 60 s per bucket — 12× tighter per bucket.
 pub(crate) const AGENT_REFUSAL_EVENTS_PER_WINDOW: u32 = 4;
 
-/// The refusal budget's window, in seconds.
+/// The refusal budget's window, in seconds. See
+/// [`AGENT_REFUSAL_EVENTS_PER_WINDOW`] for the measurement both numbers come
+/// from; 60 s is the unit an operator reasons in ("refusals in the last
+/// minute") and the measurement does not argue for another.
 pub(crate) const AGENT_REFUSAL_WINDOW_SECS: u64 = 60;
 
 /// Pending signs this daemon holds at its upstream agent across ALL peers.
@@ -119,6 +171,42 @@ pub(crate) const AGENT_REFUSAL_WINDOW_SECS: u64 = 60;
 /// The per-peer turn already bounds one requester seat to ONE pending sign, so
 /// this is the fleet-wide multiplier bound decision 2 asks for — "a per-peer
 /// bound cannot bound nine peers".
+///
+/// # What this is a bound ON (gortyn/4.2 OQ6, thor / macOS, 2026-09-18)
+///
+/// Not descriptors: each STREAM carries its own upstream connection (P4-22),
+/// dialed lazily, so a permit costs no socket. Not the per-requester bound:
+/// the turn already holds each seat to one in-flight request. It is the
+/// FLEET'S SHARE of one resource the operator also uses — the upstream agent,
+/// a single process behind a single socket — and the local door takes no
+/// permit from this semaphore, deliberately, so the operator's own request is
+/// never refused because the fleet is busy.
+///
+/// `measure_the_upstream_agents_sign_latency_and_concurrency` measured what
+/// that costs the operator. OpenSSH's `ssh-agent` SERIALIZES: per-sign is flat
+/// at ~370 µs while wall time grows linearly in concurrency (5.9 ms at K=16,
+/// 10.5 ms at K=32), so throughput plateaus around 2,700 signs/s. And the
+/// queue is strict FIFO ACROSS CONNECTIONS — the operator's own ed25519 sign
+/// issued behind K outstanding rsa-4096 signs waits K × 7.0 ms, measured to
+/// within 3% at every K from 1 to 64 (109.1 ms observed against 111.9 ms
+/// predicted at K=16; 451.4 against 447.7 at K=64).
+///
+/// # The derivation
+///
+/// The operator's worst-case wait is `cap × upstream_per_sign`, measured, not
+/// assumed. From BELOW, the cap must not refuse legitimate fleet traffic: the
+/// turn bounds the fleet to one sign per member, so a cap under the fleet size
+/// (9) would refuse a lawful burst. From ABOVE, 16 holds the operator to 8 ms
+/// behind a saturated fleet at the measured ed25519 upstream, 112 ms at
+/// rsa-4096, and ~1.6 s at a 100 ms hardware-backed one.
+///
+/// # The residual
+///
+/// A touch-required or prompting upstream (~1 s/sign) puts the worst case at
+/// 16 s, past any budget worth stating. The honest answer is that such an
+/// upstream should not be serving the mesh at all rather than that this
+/// constant should shrink — a cap small enough for it would refuse the
+/// fleet's lawful traffic. No knob is added for a configuration nobody runs.
 pub(crate) const AGENT_PENDING_SIGN_LIMIT: usize = 16;
 
 /// The `proxenos/agent/1` key-holding seat.

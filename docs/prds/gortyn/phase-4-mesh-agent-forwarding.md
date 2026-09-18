@@ -1420,6 +1420,120 @@ clock; the default gate skips it in milliseconds.
 - **P4-31** The local tiers are behaviour-unchanged: phase 3's door tests
   pass UNMODIFIED and the protocol-core crate's diff over the phase is empty.
 
+*The OQ6 measurement — the pending-sign cap (2026-09-18, thor / macOS, a REAL
+OpenSSH `ssh-agent`, ed25519 and rsa-4096 keys, each sign on its own
+connection as a stream of this seat makes it).*
+
+| | |
+|---|---|
+| ed25519 sign, sequential | median 515.8 µs, p99 684.3 µs (n=50) |
+| per-sign under concurrency | 416.6 µs at K=2 → 329.3 µs at K=32 — FLAT |
+| wall under concurrency | 833 µs at K=2 → 10.5 ms at K=32 — LINEAR in K |
+| throughput ceiling | ~2,700–3,000 signs/s |
+| rsa-4096 sign | median 7.0 ms (n=20) — the queue's unit |
+| operator's ed25519 sign behind K rsa-4096 signs | K=1 7.1 ms · K=8 55.9 ms · K=16 109.1 ms · K=32 218.9 ms · K=64 451.4 ms |
+| against `K × rsa_median` | 7.0 · 56.0 · 111.9 · 223.8 · 447.7 ms — within 3% at every K |
+
+**`ssh-agent` serializes, and the queue is strict FIFO ACROSS CONNECTIONS.**
+Per-sign cost does not fall with concurrency and wall time grows linearly, so
+the upstream is one worker; and a cheap request arriving behind K expensive
+ones waits for all K, not for a fair share. The operator's own wait is
+therefore `cap × upstream_per_sign`, measured rather than assumed.
+
+*What the cap is a bound on.* Not descriptors — each stream carries its own
+upstream connection (P4-22), so a permit costs no socket. Not the
+per-requester bound — the turn already holds each seat to one in-flight
+request. It is the FLEET'S SHARE of a resource the operator also uses, and
+the local door deliberately takes no permit from this semaphore, so the
+operator is never refused because the fleet is busy. That is exactly why the
+FIFO result matters: not being refused is not the same as not waiting.
+
+*The derivation.* From below, the cap must not refuse lawful traffic: the turn
+bounds the fleet to one sign per member, so a cap under the fleet size (9)
+would refuse a legitimate burst. From above, 16 holds the operator to 8 ms
+behind a saturated fleet at the measured ed25519 upstream, 112 ms at rsa-4096
+and ~1.6 s at a 100 ms hardware-backed one. **`AGENT_PENDING_SIGN_LIMIT` stays
+16; what changed is that it now has a derivation instead of a placeholder.**
+
+*The residual, stated rather than closed.* A touch-required or prompting
+upstream (~1 s/sign) puts the worst case at 16 s, past any budget worth
+stating. The honest answer is that such an upstream should not serve the mesh
+at all, not that the constant should shrink — a cap small enough for it would
+refuse the fleet's lawful traffic. No knob is added for a configuration nobody
+runs.
+
+*Instrument proof — one fault found and fixed before any number was recorded.*
+The first version of the operator-wait leg used ed25519 for the K background
+signs and did not synchronise on them, and reported a FLAT operator wait
+(1.3×–1.9× unloaded at every K from 1 to 64) — which would have read as "the
+upstream interleaves fairly, so the cap does not matter". It was an artifact
+twice over: a 0.4 ms sign drains as fast as it is issued, so no queue ever
+formed, and on a current-thread runtime the K spawned tasks had not reliably
+reached the socket when the operator's did. The fix is both halves — rsa-4096
+for the background load (an order of magnitude slower, a real key type) and a
+semaphore each background task releases once its request is ON THE WIRE, so
+every one of the K is genuinely outstanding before the operator's is issued —
+and the curve went from flat to linear-in-K at 3% error. Per the phase's own
+rule, a disagreement of that shape is an INSTRUMENT FAULT, never a ruling.
+
+*The OQ5 measurement — the refusal-row budget (2026-09-18, thor / macOS, the
+seam rig with a real store, a real `SqliteAuditLog` and a real grant ledger).*
+
+| | |
+|---|---|
+| refusal EVENTS a named peer forces | **20,726 /s** |
+| rows the audit chain absorbs | **5,991 /s** |
+| distinct reasons one named peer can reach | **7** |
+| | `forbidden_type`, `key_not_covered`, `malformed`, `no_matching_grant`, `peer_not_member`, `self_dial`, `unknown_type` |
+
+**The finding is not the one the design assumed.** A verdict denial is a row
+PAIR, so the chain saturates at ~3,000 events/s — **14% of the rate one peer
+can force**. Unbudgeted, a single hostile member does not merely grow the
+chain; it DENIES it to the whole daemon, because every other subsystem's rows
+queue behind its refusals at the one process-wide writer. The refusal budget
+is an availability control that happens to bound disk, not the reverse. Both
+this bound and the supervisor's were originally argued from disk.
+
+The census is the other correction. The registered array is 41 strings; a
+named peer reaches 7. Since the budget is per (peer, reason), the census is
+the multiplier, and using 41 would have overstated the fleet-wide bound
+six-fold.
+
+*The derivation.* 7 reasons × 4 events × 2 rows × 1440 windows = 80,640
+rows/day for one peer, 725,760 across the nine-member fleet, against a chain
+that absorbs 517M/day: **0.14% of capacity, a ~700× margin**, versus 1.035
+billion rows/day unbudgeted — which is to say, saturated.
+**`AGENT_REFUSAL_EVENTS_PER_WINDOW` stays 4 and `AGENT_REFUSAL_WINDOW_SECS`
+stays 60**; again, what changed is the justification.
+
+*On the numeral 4.* It is the same value as the supervisor's
+`REJECTION_ROWS_PER_SOURCE_PER_TICK`, and that is a coincidence, not the
+derivation. `future/0084` records that constant as an explicit GUESS with no
+measurement behind it, so inheriting it "because the mould uses 4" would
+launder a guess into a justification — precisely the failure `future/0083`
+records. The two rates also differ by more than the shared numeral suggests:
+the mould admits 4 per 5 s tick per source, this admits 4 per 60 s per bucket,
+12× tighter per bucket.
+
+*The residual.* The availability threat is closed decisively; the DISK one
+only partly. A sustained all-member attack still grows the chain by roughly
+218 MB/day at ~300 B/row. That is an operator-VISIBLE condition — the tracing
+WARN is unconditional at every refusal, budgeted or not — rather than a silent
+one, which is why it is a residual and not a defect. A longer window would
+tighten it at the cost of forensic resolution; the measurement does not pick
+between them, so 60 s stays as the unit an operator reasons in.
+
+*Scope, both measurements.* One host, hermetic, opt-in
+(`PROXENOS_LIVE_AGENT_SIGN_MEASUREMENT=1` and
+`PROXENOS_LIVE_AGENT_BUDGET_MEASUREMENT=1`); the sign measurement additionally
+FAILS rather than skips if OpenSSH is absent, because a measurement that
+self-skipped into a pass would read as a number. The chain's absorption rate
+is a property of this host's disk and will differ on the fleet's Linux boxes;
+the RATIO it is compared against (one peer out-runs the writer several-fold)
+is the part that generalises. `future/0084` — which recorded the supervisor's
+two bounds as guesses and asked what evidence would move them — is updated
+with what this contributes and what it does not.
+
 **4.3 — the dialing seat, sandboxes**
 - **P4-32** `AgentForward` at tag 29: the raw-byte tag pin, the discriminant
   string, encode/decode round trips (populated and empty), non-uuid targets

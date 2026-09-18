@@ -22,6 +22,9 @@ use proxenos_audit::{AuditQuery, SqliteAuditLog};
 /// rig; everything else here drives the handler seam.
 mod g6;
 
+/// The two opt-in MEASUREMENTS the seat's bounds rest on.
+mod measure;
+
 use proxenos_grants::{Binding, SshSigningBindingV1, encode_binding};
 use proxenos_kernel::EnforcePosture;
 use proxenos_mesh::{AgentKeySinkError, AttestedPrincipal};
