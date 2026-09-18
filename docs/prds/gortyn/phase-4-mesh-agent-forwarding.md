@@ -1020,11 +1020,13 @@ Codex round Q12; the numbers themselves do not change).
   sweep's kind/direction conjuncts and cannot prove the write guard.)
 
 *Close texts (2026-09-17, gortyn/4.1 — the wire, INERT; no daemon handler
-exists, so no configuration of this tree can serve a request).* One line per
+exists, so no configuration of this tree can serve a request. Evidence
+`results/M4.1.jsonl`, collected on CI run 35306588346 at `b18e6491` — every
+lane green, Windows included; verdict MET).* One line per
 numbered item — what shipped, how it differs from the spec, which test pins
 it and the red that proved the test discriminates. Run ids are local
 `cargo-nextest` ids on the `gortyn/4.1-wire` worktree; the accepted-tree
-verdict and `results/M4.1.jsonl` come from the feature branch's draft-PR run.
+verdict is CI run 35306588346 on PR #337.
 
 - **P4-1 — the ALPN and the kind.** Shipped: `AGENT_ALPN =
   b"proxenos/agent/1"` and `ConnKind::Agent`, appended; the ALPN offered by
