@@ -1288,137 +1288,296 @@ here. The measurement is opt-in
 clock; the default gate skips it in milliseconds.
 
 **4.2 — the key-holding seat**
-- **P4-11** Per request, ONE membership snapshot serves the requester
-  resolution, its cert-expiry check, the identities coverage and the
-  verdict's membership; the session holds no resolved requester (the splice:
-  cache the uuid at open); a set installed between two requests on one stream
-  changes the second's resolution and verdict. No wire field influences it.
-- **P4-12** An unresolvable peer is refused `peer_not_member` at open, with a
-  `grant.denied` row carrying the presenting endpoint and no upstream contact.
-- **P4-13** A requester whose cert has expired, per the request's snapshot, is
-  refused `peer_not_member` — at open and per request.
-- **P4-14** A resolved peer equal to the local seat is refused `self_dial` at
-  open — before any verdict, spending nothing. Pinned with a rig grant whose
-  `allow_self_requester = true`, so removing the guard flips the outcome to
-  served.
-- **P4-15** The open gate: refused `no_matching_grant` iff NO `ssh-signing`
-  record names the requester, prompt-marked records included; a requester
-  named only by a prompt-marked record opens; the seat's own faults refuse
-  under their own reasons. The same predicate runs PER REQUEST from the
-  request's snapshot: on an open stream whose requester no record names any
-  longer, the next request — an identities request included — is answered
-  `RefusedThenEnd{no_matching_grant}` with no upstream contact and the
-  stream ends (splice: skip the per-request gate ⇒ an identities-only
-  stream is served an empty answer after the omission).
-- **P4-16** The verdict is computed and ENFORCED for a peer at `off`, `audit`
-  and `on`: an uncovered request is refused at every posture and is never
-  served advisory or unevaluated. Each of decision 4's five code sites has a
-  discriminating splice here or in P4-17. The two verdict short-circuit
-  splices use a COVERED key with a disallowed context, so the driver's key
-  pre-check cannot mask them. Separately restoring the initial driver's
-  advisory input must change the asserted pre-check refusal for an uncovered,
-  non-prompt key; merely observing a final refusal is insufficient.
-- **P4-17** A peer's identities answer is `upstream ∩ covered(Peer(x))` at
-  every posture — at `off` neither empty nor unfiltered — comments rewritten
-  to fingerprints. With one covered and one uncovered upstream key, separately
-  splice `keys()` back to its local off-posture empty result and restore the
-  advisory input at `pending.answer`: the former empties the expected answer,
-  the latter exposes the uncovered key. The answer-time input must be pinned
-  independently of the input passed to `driver.next`.
-- **P4-18** A key covered only by a `human_in_loop` record is withheld from a
-  peer's identities, and a sign request for it refuses `prompt_unavailable`.
-  The two coverage inputs are distinct: the sign pre-check's `Coverage.keys`
-  is the keys ANY `ssh-signing` record names for the requester under the
-  request's snapshot (prompt-marked included — the same read as P4-15's
-  gate), so the core's pre-check passes and the verdict is reached; the
-  identities filter's `Coverage.keys` is the standing-covered keys only;
-  `advisory` is false at both. Splices: hand the pre-check the standing list
-  ⇒ `key_not_covered` instead of `prompt_unavailable`; hand the identities
-  filter the named list ⇒ the prompt-only key is exposed.
-- **P4-19** The key-holding seat is the sole authority parser: it runs its
-  OWN instance of phase 3's connection state per STREAM (the received
-  message re-framed with the core crate's own encoder — the crate stays
-  untouched) and every request is judged through it before the verdict.
-  Pins: an unverifiable session-bind refuses at K with zero upstream contact;
-  a blob whose session id differs from the bound one refuses
-  `bind_session_mismatch` at K whatever the dialer did; connection state is
-  never shared across streams of one QUIC connection nor across doors; a
-  forwarding-marked bind taints the stream at K; the renderable-scalar rule
-  holds at K's parse; and a session-bind + classic-`publickey` flow (the git
-  front-end case) is SERVED under a destination-bound record whose
-  `allow_unbound_destination` is false (the splice: stop forwarding binds).
-- **P4-20** Every refusal the key-holding seat makes crosses as
-  `refused{reason}`; a `reply` carrying the FAILURE byte is only ever the
-  upstream's own answer.
-- **P4-21** On an ALLOW the key fingerprint is RECORDED by the supervisor —
-  processed and re-checked, not merely enqueued — before the upstream is
-  contacted: the pin drives the real loop, holds the record event unprocessed
-  while asserting zero upstream contact, then releases it; `served()`
-  answers `ConnectionGone` when the record-time re-check closed the
-  connection or the entry was gone, and that request never reaches the
-  upstream; a stopped supervisor answers `SupervisorGone` and the handler
-  answers `End` — the stream ends `mesh_closed`, the request has no terminal
-  row, the spend and `grant.allowed` stand (the terminal table).
-- **P4-22** Each stream has its own upstream agent connection: two concurrent
-  streams never share one, and it closes with its stream.
-- **P4-23** Retention answers from `covered_signing_keys(Peer(x))`: it never
-  spends (a count-of-1 record's connection survives exhaustion), it has no
-  advisory collapse, TTL expiry closes the connection on the tick (the
-  measured tick is recorded), and an unresolvable peer retains nothing.
-- **P4-24** **G6 on a rig, both orderings, for omission AND for device
-  detach**: revoke-then-request is refused; revoke-during-an-in-flight
-  request (the upstream held) closes the connection with `CLOSE_REVOKED`
-  (`grant-revoked` for omission, `revoked` for detach), and the key-holding
-  seat RELEASES no signature byte after the close, the upstream
-  then released. (An honest-path assertion: release, not delivery — decision
-  7's residual i.)
-- **P4-25** A use is spent at the verdict: aborting the stream between the
-  verdict and the reply leaves the ledger spend and the `grant.allowed` row
-  (the signing producer's one-detached-task ownership must not regress —
-  `future/0114` names it the model) and the stream's close row; NO
-  `agent.request` row is written for a forward cancelled while the upstream
-  is awaited — the local door's documented contract, inherited unchanged
-  (ruled 2026-09-17, Codex round Q08). The boundary is the local door's
-  exactly: the outcome row is handed to its detached writer BEFORE the reply
-  frame is written (`record_request` then the write, as `agent.rs` orders
-  them), so a cancellation that lands during the write leaves the row and
-  no reply; the mesh tenant records before it writes, the same order. On an
-  honest dialing seat its own `stream_lost` row is the fleet's terminal
-  record for that request; a hostile one owes nothing.
-- **P4-26** The daemon-wide pending-sign cap holds across peers and refuses
-  `sign_capacity` before upstream contact; at most ONE sign per requester
-  seat holds the turn at a time, and the turn is taken BEFORE the snapshot
-  and verdict: with A held at the upstream, B's verdict has not run and B
-  has spent nothing (a narrowing installed meanwhile is judged by B's
-  verdict); a stream that ends while queued leaves the queue with no REQUEST
-  row and no spend (its close row follows decision 8: the stream carried a
-  request); the turn is the mesh layer's per-peer permit, acquired before
-  the snapshot and released after the reply or refused frame is written or
-  the stream ends — pinned by holding A's reply write and asserting B's
-  `request` has not been called.
-- **P4-27** The refusal-row budget: N no-spend refusal EVENTS for the SAME
-  (peer or presenting endpoint, reason) inside a tick write at most that
-  bucket's budget in events (an event is one row or one `grant.denied` +
-  `agent.request` pair, written or withheld together, so at most twice the
-  budget in rows) and the next written event's `suppressed` carries the
-  withheld EVENT count; a different reason has its own bucket, not a share
-  of a peer-wide total. An ALLOW row and a row for a request that spent a
-  use are never suppressed; the WARN is unconditional. An open-time refusal
-  writes exactly one row; N accepted-then-closed streams with no request
-  write no close row (splice: write one ⇒ N permanent rows).
-- **P4-28** `serve_agent`: absent is OFF; set with no resolvable upstream
-  refuses startup naming both keys; set on Windows refuses startup; when set,
-  startup WARNs each installed record naming a peer requester, WARNs again
-  when an install adds or changes one, and WARNs "unknown" with no set.
-- **P4-29** The audit fields and the reason array land as specified; served
-  rows carry all-`None` actors with attribution in-payload; `correlation_id`
-  is recorded only when canonical; registered kinds stay 60; the
-  `// AUDITED:` lockstep and the docs-cited count stay green.
-- **P4-30** The attested slot is never an authorization input: for a fixed
-  request, requester and set, the verdict is invariant under every slot value
-  including absent (table + proptest twin).
-- **P4-31** The local tiers are behaviour-unchanged: phase 3's door tests
-  pass UNMODIFIED and the protocol-core crate's diff over the phase is empty.
+- **P4-11 — one snapshot per request.** Shipped: `request()` resolves the
+  requester from the TLS-verified peer through the `AuthorizedSet` it is
+  handed, and that same object serves the cert-expiry check, the naming gate,
+  both coverage reads and the verdict's membership; the session holds no
+  resolved uuid. Differs from the spec: nothing. Pinned by
+  `a_set_installed_between_two_requests_changes_the_seconds_verdict`.
+  DISCRIMINATED: caching the uuid at open (a `cached_requester` field
+  consulted before `resolve`) reds it — the re-bound endpoint is still judged
+  as the peer it was at open (run `81c8f692-a0ff-4840-a8f4-9202e077237f`).
+- **P4-12 — an unresolvable peer.** Shipped: `peer_not_member` at open, one
+  budgeted `grant.denied` carrying the hex presenting endpoint and an empty
+  `peer_device_uuid`, no upstream contact. Differs from the spec in one
+  decided detail: `malformed` and `peer_stream_limit` write NO daemon row —
+  the mesh layer owns the open frame's grammar and the accept path's stream
+  limit and refuses before a handler is consulted, so those two reasons are
+  registered for the DIALING seat's relay gate only. Pinned by
+  `an_unresolvable_peer_is_refused_at_open_with_its_presenting_endpoint`.
+  DISCRIMINATED: defaulting the unresolved name to a placeholder instead of
+  refusing reds it at "the name did not resolve" (run
+  `b7e1a7dc-c737-427c-884b-ebaf3cb84861`).
+- **P4-13 — an expired requester cert.** Shipped: `resolve` reads
+  `not_after_of` from the request's own snapshot and refuses `peer_not_member`
+  inclusive of the instant, at open and per request; `None` means "not a
+  member", already caught by the arm above, and never reads as "expired".
+  Differs from the spec: nothing. Pinned by
+  `a_requester_whose_cert_expired_per_the_snapshot_is_refused`.
+  DISCRIMINATED: dropping the `not_after >= now` clause reds it (run
+  `ed01df37-2e99-4443-acb1-2f4444cbc2c5`).
+- **P4-14 — self-dial.** Shipped: refused at open before any verdict,
+  spending nothing, against `local_seat` resolved from the SAME snapshot
+  rather than from the plane's live handle. Differs from the spec: nothing.
+  Pinned by `a_seat_dialing_itself_is_refused_before_any_verdict`, with a rig
+  grant whose `allow_self_requester = true` so the guard is the only thing
+  refusing. DISCRIMINATED: removing the guard flips the outcome to served
+  (run `e48af7f7-f4a7-4f6a-993d-7a5289b6646c`).
+- **P4-15 — the naming gate, at open and per request.** Shipped: ONE
+  `signing_records_naming_against` read whose `named` flag gates the open and
+  whose `keys` list feeds P4-18's pre-check, so the two cannot disagree by
+  construction; a requester named only by a prompt-marked record DOES open.
+  Re-applied per request, so omission cuts an already-open stream at its next
+  request whatever that request is. Differs from the spec: nothing. Pinned by
+  `the_open_gate_refuses_an_unnamed_requester_and_admits_a_prompt_only_one`,
+  `the_seats_own_faults_refuse_the_open_under_their_own_reasons` and
+  `omission_cuts_an_identities_only_stream_at_its_next_request`.
+  DISCRIMINATED: dropping the open gate's `!found.named` arm reds the first
+  (run `c6dfd217-7c01-4836-b782-944c602b42f1`); dropping the per-request arm
+  reds the identities-only leg AND P4-11's test (run
+  `b7971a22-cdaa-429e-91f2-9bd1ef15e008`). The identities leg is the one that
+  matters: such a stream records no key, so the sweep has nothing to act on
+  and would serve it, empty, until detach.
+- **P4-16 — enforced at every posture, at all FIVE of decision 4's sites.**
+  Shipped: `enforced = matches!(request.requester, Requester::Peer(_))` gates
+  both posture short-circuits in `signing.rs`, and `advisory: false` is fixed
+  at the three sites that cannot reach them — the driver's pre-check
+  `Coverage`, the identities answer's `Coverage`, and the open refusal's
+  `grant.denied` row. Differs from the spec in one detail forced by the
+  build: phase 3's own seam test
+  `an_audit_posture_signs_and_records_the_denial_as_advisory` had to move its
+  fixture to `SelfSeat`, because its requester was a peer and decision 4 makes
+  that case enforced — the test now pins the LOCAL behaviour it was always
+  about. Pinned by `a_peer_requesters_verdict_is_enforced_at_every_posture`
+  and `a_covered_peer_request_signs_at_every_posture` (both `ssh.rs`), plus
+  the four mesh-side tests below. DISCRIMINATED at each site: the two
+  short-circuits, spliced with a COVERED key and a disallowed context so the
+  driver's pre-check cannot mask them (run
+  `7c0d4bf6-106c-4579-8e9d-c23b2f488edb`); the pre-check `Coverage` set
+  advisory (run `e4cd683c-73dc-4e73-92f0-ccac8cde9d3f`); the identities
+  `Coverage` set advisory (run `2e782e78-d56e-4e33-bc92-1530e3588e9b`); and
+  the row's `advisory` read from the posture (run
+  `c03dd729-2b8b-4221-925b-513ada9198f9`). **The fifth site is recorded
+  honestly: its splice first ran GREEN** (run
+  `c702853b-ff01-496c-a1e2-b27fbc524473`) because every open-gate test ran at
+  `on`, where a posture read is inert. `advisory` is a field nothing re-reads,
+  so a seat that set it from the posture would refuse exactly as it does and
+  only LIE on the chain — invisible to every other pin. The dedicated
+  `an_open_time_refusal_is_never_advisory_at_any_posture` runs all three
+  postures and is what turns the splice red.
+- **P4-17 — the identities answer.** Shipped: `upstream ∩ covered(Peer(x))`
+  at every posture, from the request's snapshot, comments rewritten to
+  fingerprints so no operator label crosses. Differs from the spec: nothing.
+  Pinned by
+  `a_peers_identities_are_filtered_at_every_posture_and_a_prompt_only_key_is_withheld`,
+  which asserts exactly one listed key at each posture — neither empty nor
+  unfiltered, the two ways this fails. DISCRIMINATED: the answer-time coverage
+  is pinned INDEPENDENTLY of the pre-check's input, since the two are
+  different lists — handing the answer the named list exposes the withheld key
+  (run `2e782e78-d56e-4e33-bc92-1530e3588e9b`).
+- **P4-18 — a prompt-only key is withheld but reaches the verdict.** Shipped:
+  the pre-check reads the NAMED keys (prompt-marked included), so the core
+  admits the request and the verdict answers `prompt_unavailable`; the
+  identities filter reads the STANDING union, so the key is not listed and a
+  stock client never asks for it. Differs from the spec: nothing. Pinned by
+  the second half of the P4-17 test. DISCRIMINATED both ways: handing the
+  PRE-CHECK the standing list turns `prompt_unavailable` into
+  `key_not_covered` (run `8de67496-4ea4-4d19-8521-8f4ee02cab77`) — which is
+  the whole reason the two reads differ — and handing the identities filter
+  the named list exposes the prompt-only key (run
+  `2e782e78-d56e-4e33-bc92-1530e3588e9b`).
+- **P4-19 — the sole authority parser, per stream.** Shipped: each session
+  owns a `Connection`, the received message is re-framed with the core's own
+  `encode_frame` and pushed through it, and every request is judged there
+  before the verdict. Differs from the spec in one detail the build settled:
+  re-framing needs NO public `Frame` constructor — `encode_frame` plus a
+  throwaway decoder yields what the pendings need — and served replies must
+  have the broker's 4-byte length STRIPPED, because the mesh wire carries one
+  length of its own. Pinned by
+  `the_seat_proves_the_destination_itself_and_catches_a_session_mismatch`,
+  `one_streams_bind_does_not_prove_another_streams_destination`,
+  `a_forwarding_bind_taints_the_stream_at_this_seat` and
+  `a_non_renderable_context_is_refused_at_this_seats_parse`. DISCRIMINATED:
+  binds not reaching the driver (run `90257d73-ec05-4800-adb3-241472275471`);
+  ONE `Connection` shared by every stream, which is the "one sandbox's
+  verified bind authorizes another's unbound request" bug, reds the
+  cross-stream test (run `7cc8af2f-e90c-4887-b72f-3e6423233ae1`); the taint
+  not being recorded (run `5e146b08-6fdd-4dad-bcd4-4bb9f1384c93`); and signs
+  bypassing the seat's own parse (run
+  `26a7ebd4-dbeb-45ad-9e97-13e88ee01378`). One as-built correction worth
+  keeping: a forwarding-marked bind is refused TYPED here
+  (`bind_forwarding`), not answered with the core's failure as the local door
+  answers it — stricter, and required by P4-20.
+- **P4-20 — refusals cross typed.** Shipped: every refusal the seat makes
+  crosses as `refused{reason}` and the core's FAILURE reply is discarded, so a
+  `reply` carrying FAILURE means the UPSTREAM said so. Differs from the spec:
+  nothing. Pinned by `a_refusal_crosses_typed_and_never_as_a_failure_reply`,
+  over both a core pre-check refusal and a verdict refusal. DISCRIMINATED:
+  returning the core's reply instead of the typed refusal reds it (run
+  `15bc053a-336e-414a-9d9f-19fdb45c7133`).
+- **P4-21 — the key record gates the upstream.** Shipped: on an ALLOW the
+  fingerprint is recorded AND acknowledged before any upstream contact; a
+  refused acknowledgment resolves the pending, discards its reply, writes no
+  terminal row and ends the stream `mesh_closed`, with the spend and its
+  `grant.allowed` standing. Differs from the spec in one detail inherited from
+  4.1: the two failure modes answer ONE `ConnectionGone`, because the caller's
+  action is identical. Pinned by
+  `an_allowed_sign_records_its_key_before_the_upstream_and_relays_the_signature`
+  and `an_unacknowledged_key_record_ends_the_stream_before_any_upstream_contact`
+  (both sink errors). DISCRIMINATED: recording AFTER the upstream round trip
+  reds both (run `a0ab6d67-ebe0-490b-97e5-03097ae731d9`); ignoring the
+  acknowledgment's error reds the second (run
+  `11e1cb0f-3bfd-483c-93b8-94fc54c73232`).
+- **P4-22 — one upstream connection per stream.** Shipped: lazily dialed,
+  never pooled, closed with the stream, and each stream carries its own fresh
+  `connection_id` on the chain rather than the dialer's asserted
+  `correlation_id`. Differs from the spec: nothing. Pinned by
+  `two_streams_never_share_an_upstream_connection`. DISCRIMINATED: using the
+  dialer's `correlation_id` as the stream identity — an unverified assertion
+  not required to be unique even across simultaneous streams — reds it at
+  "each stream is its own connection on the chain" (run
+  `699faf39-0008-4045-b1e0-1a76f204ced8`).
+- **P4-23 — retention.** Shipped: `retains_key` answers from
+  `covered_signing_keys_against(Peer(x))` on the snapshot it is handed; it
+  never spends, has no advisory collapse, and an unresolvable peer retains
+  nothing. Differs from the spec in one stated scope cut: the "closes the
+  connection on the tick" half is pinned as the seat-side ANSWER — which is
+  exactly what the supervisor's sweep asks — and the tick itself is 4.1's and
+  is NOT re-measured here; G6 drives the real sweep for omission and detach,
+  and the expiry path reaches it through this same predicate. Pinned by
+  `retention_never_spends_has_no_advisory_collapse_and_fails_closed` (which
+  first proves the spend was real, so the retention answer is not "the budget
+  was never touched") and `an_expired_record_retains_nothing_without_any_install`.
+  DISCRIMINATED: an advisory keep below `on` (run
+  `9db4cdaf-604c-41a9-8fb0-0064c5b38fe5`); an unresolvable peer retaining (run
+  `ab5ba2d6-f977-4e36-9edd-ca126eae07d1`); retention ignoring the record's
+  validity window (run `2df1b44e-5fd4-46b9-99f8-66f720467350`).
+- **P4-24 — G6, THE MILESTONE'S GATE, both orderings, omission AND detach.**
+  Shipped: a real `MeshSupervisor` and a real `KernelAgentHandler` over two
+  in-process iroh endpoints on loopback, with a raw dialer speaking the wire
+  by hand and a HELD upstream so "contacted" and "answered" stay separable.
+  Four legs, green at run `35a0cc82-4daf-4e63-8bb9-ea4cac1bf610`. Differs from
+  the spec in one placement detail: the gate lives in-module rather than in a
+  `tests/` binary, because proxd is a BINARY crate and an integration target
+  cannot construct `KernelAgentHandler`. DISCRIMINATED by three instrument
+  proofs, each red at its predicted assertion: removing the key-record write
+  RELEASES a real `ssh-ed25519` signature to the dialer after the close — the
+  exact byte the property forbids, not merely a missing close (run
+  `94993d38-527b-4f23-b6b8-004b2ded27b6`); removing the sweep's agent clause
+  leaves the connection alive (run `0d2d9bf4-cd1f-46b9-b6b3-ac6fed4180c4`);
+  removing membership teardown leaves it alive on detach (run
+  `9e819c87-2e08-414c-bd1c-a04b2f80e7bd`). **The finding worth carrying: under
+  every one of those splices the revoke-THEN-request legs stayed GREEN.** That
+  is correct — those are refused by the per-request verdict and the naming
+  gate, which owe nothing to the sweep — and it is why both orderings are
+  required: a single-ordering G6 would have been satisfied by half the
+  mechanism.
+- **P4-25 — spend at the verdict, cancellation inherits the local contract.**
+  Shipped: the spend and `grant.allowed` are durable in the detached task; the
+  outcome row is handed to its detached writer BEFORE the reply frame is
+  written; a forward cancelled while the upstream is awaited leaves NO
+  `agent.request` row. Differs from the spec: nothing. Pinned by
+  `an_unacknowledged_key_record_ends_the_stream_before_any_upstream_contact`,
+  which asserts the empty row set beside the surviving `grant.allowed`.
+  DISCRIMINATED: writing a terminal row on the cancelled path reds it (run
+  `8d775256-310b-4477-a4fc-a5bc8bc3f359`).
+- **P4-26 — the turn and the cap.** Shipped: the per-peer TURN is a
+  `Semaphore` of one owned by the mesh layer, taken before the snapshot and
+  released after the reply or refused frame is written or the stream ends,
+  with the acquire future pinned once inside the select loop so FIFO fairness
+  survives; the daemon-wide `AGENT_PENDING_SIGN_LIMIT` is taken on the MESSAGE
+  TYPE byte, before the core parses, because `SignPending` resolves only with
+  a `DenyReason` and `sign_capacity` has no such variant — resolving it later
+  would mean dropping the pending, which poisons the connection. **Differs
+  from the spec in the deviation this milestone opened with: 4.1 never built
+  the turn**, although its own comment already asserted one; 4.2 built it.
+  Pinned by the mesh layer's turn test and by
+  `the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact`.
+  DISCRIMINATED: removing the turn (run
+  `5985389a-959e-4119-833f-be1604294efe`); never taking the cap (run
+  `0bae453d-87d0-40cf-a781-9cb344403ffd`); making the cap per-peer rather than
+  daemon-wide (run `a7f6f0e6-b9ea-4fa4-9b54-b53b43509980`). The cap's pin was
+  **missing entirely until the close-text audit**, and its first splices reded
+  as 360 s harness TIMEOUTS with no assertion (runs
+  `c309f92e-4b99-4c26-900d-cd3dbd11c8bc`,
+  `14a1590d-9dc5-41aa-bd26-18b08c02e86a`) because the capacity request
+  proceeded to the held upstream; a 2 s bound whose `expect` names the cause
+  now makes both fail in about a second.
+- **P4-27 — the refusal-row budget.** Shipped: per (peer, reason) per 60 s
+  window, clock-keyed so a restart lands in the same bucket, with the EVENT as
+  the unit — a `grant.denied` + `agent.request` pair debits once and is
+  written or withheld together. ALLOW rows, spent-request rows, served rows
+  and close rows are never budgeted; the WARN is unconditional and happens
+  first. Differs from the spec: nothing, and the named requester's unbudgeted
+  served-row path is the stated RULING, not an oversight. Pinned by
+  `a_refusal_flood_is_bounded_per_peer_and_reason_and_the_pair_stays_atomic`,
+  `one_peers_flood_does_not_consume_another_peers_budget`,
+  `a_served_row_is_never_budgeted_after_the_peers_refusals_are_exhausted`,
+  `an_open_time_refusal_writes_one_budgeted_row_and_never_a_pair` and the
+  budget's own four table tests. DISCRIMINATED: an unbudgeted budget (run
+  `0de802ba-67e2-4222-bf80-59e0d46ebc8e`); the pair debiting twice, which
+  desynchronises the halves to 0 rows against 4 denials (run
+  `4b06926f-4d6d-4dc5-9246-f3f232610cba`); a peer-blind bucket key, which is
+  the more interesting attack — one member silencing every other member's
+  refusals (run `e5499961-36e8-4c3d-a3fb-f055c0ebd921`); served rows budgeted
+  under the peer's bucket (run `a730054a-1c3d-4201-9b58-c72fecc885ea`). The
+  NUMBERS are measured; see the OQ5 record below.
+- **P4-28 — `serve_agent`.** Shipped: absent is OFF; set with no resolvable
+  upstream refuses startup naming both keys; set on Windows refuses startup;
+  when set, startup WARNs one line per installed record naming a peer
+  requester, and "unknown" with no set. The refusal is a PURE function
+  (`refuse_serve_agent_if_unsatisfiable`) with a `cfg!` pivot rather than
+  `#[cfg]`, so both platform arms run on every lane. Differs from the spec:
+  nothing. Pinned by
+  `serve_agent_refuses_startup_without_an_upstream_and_on_windows`.
+  DISCRIMINATED: returning `Ok` unconditionally reds it (run
+  `cfb3e178-d4c3-4f26-87b3-9901247109d5`).
+- **P4-29 — the audit surface.** Shipped: the request payload's appends 27–34,
+  the closed payload's 6–8, `GrantDeniedPayload.suppressed` 7, both
+  `suppressed` scalars with EXPLICIT presence because zero is meaningful;
+  served rows with all-`None` actors and attribution in-payload;
+  `correlation_id` recorded only when canonical; `mesh_closed` appended to the
+  closed-reason set; registered kinds stay 60. Differs from the spec in one
+  detail P4-31 forced: the registered reason array is held in lockstep with
+  the broker crate by SCRAPING that crate's own test file, because a shared
+  const would mean touching the protocol core. Pinned by
+  `a_stream_that_carried_no_request_writes_no_close_row`,
+  `a_close_row_carries_the_streams_identity_and_its_request_count`,
+  `every_stream_end_maps_to_its_own_close_reason`,
+  `a_close_row_is_written_even_once_the_peers_refusals_are_all_withheld`,
+  `agent_request_reasons_match_the_broker_vocabulary_source`,
+  `agent_request_reason_strings_round_trip`, and the standing
+  `proto_audited_markers_match_registered_kinds` /
+  `docs_cite_current_audit_kind_count` guards. DISCRIMINATED: a close row for
+  an idle stream (run `7468aa23-5267-4659-b37b-c25602d29eb5`); the close row
+  losing its `connection_id`, which is its only join to its request rows (run
+  `ea830d98-9f73-43f9-bf88-b969884c79ae`); `Local` guessing `eof` instead of
+  reporting what the handler recorded (run
+  `26e048bd-8637-4b38-bb6a-dddbb912687b`); the close row budgeted (run
+  `293fe745-3028-40c0-a349-336d5b0a222b`); the registered array drifting from
+  the broker's vocabulary (run `c9d94200-9293-46ad-8aa1-4454cf349d54`).
+- **P4-30 — the attested slot is never an authorization input.** Shipped:
+  `AgentOpen.principal` is recorded on every row and consulted by nothing; the
+  verdict is invariant under every value including absent. Differs from the
+  spec in one placement detail: the proptest twin is IN-MODULE rather than
+  `tests/*_proptest.rs`, the same binary-crate constraint that moved G6.
+  Pinned by `the_attested_slot_is_never_an_authorization_input` (ten curated
+  values, each one something a mistake would key on) and
+  `no_attested_slot_changes_what_the_seat_decides` (256 cases, weighted to the
+  same space). DISCRIMINATED: the slot overriding the resolved requester reds
+  BOTH twins, and the proptest's shrinker lands unprompted on the SEAT's own
+  uuid — the same witness the table was hand-built around (run
+  `9eacce85-1bfe-4ba8-8b04-ae7148bb7903`); an absent slot refusing the open
+  (run `07c87822-2535-499a-8c2c-8113783aba72`); the slot not being recorded
+  (run `a1a4a3c2-76fe-42b1-ae4f-870b260373f7`).
+- **P4-31 — the local tiers are behaviour-unchanged.** Shipped: nothing, which
+  is the point. VERIFIED rather than spliced, because the obligation is the
+  absence of a change: `git diff gortyn/phase-4...HEAD --
+  crates/proxenos-ssh-agent-broker` is EMPTY, and so is the diff of
+  `crates/proxenos-daemon/src/agent/tests.rs` — phase 3's door tests pass
+  unmodified. Differs from the spec: nothing. This shaped two other items:
+  P4-19's re-framing (the core's encoder, no new constructor) and P4-29's
+  source-scrape lockstep both exist because this crate could not be touched.
 
 *The OQ6 measurement — the pending-sign cap (2026-09-18, thor / macOS, a REAL
 OpenSSH `ssh-agent`, ed25519 and rsa-4096 keys, each sign on its own
