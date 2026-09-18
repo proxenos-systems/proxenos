@@ -734,19 +734,33 @@ pub trait AgentKeySink: Send + Sync {
 // The per-peer bounds
 // =============================================================================
 
-/// The per-PEER stream bound, held by the supervisor and shared with every
-/// serve loop for that peer.
+/// The per-PEER agent gates, held by the supervisor and shared with every
+/// serve loop for that peer: the concurrent-STREAM bound (gortyn/4.1) and the
+/// requester's TURN (gortyn/4.2, P4-26).
 ///
-/// Why it cannot live anywhere else: the registry is peer-keyed but
+/// Why neither can live anywhere else: the registry is peer-keyed but
 /// `register()` pushes connections uncapped, and a serve loop sees only its
 /// own connection — so a per-connection counter cannot express "this peer's
-/// concurrent streams across all of them". The supervisor creates one of
-/// these per peer at the first agent registration and drops it when the
+/// concurrent streams across all of them", and a per-stream permit cannot
+/// express "one verdict in flight per REQUESTER SEAT". The supervisor creates
+/// one of these per peer at the first agent registration and drops it when the
 /// peer's last agent connection deregisters, so the map is bounded by
 /// membership.
+///
+/// One peer IS one requester seat, which is what makes a per-peer permit the
+/// right shape for the turn.
 pub(crate) struct AgentPeerSlots {
     held: AtomicU32,
     cap: u32,
+    /// The requester's turn: exactly one permit, so at most one request per
+    /// peer is past the membership snapshot at any moment.
+    ///
+    /// The bound this buys is decision 12's and decision 7's together. At most
+    /// ONE verdict per requester seat is in flight past any install, which is
+    /// what makes decision 7's residual (iv) "at most one signature"; and
+    /// upstream prompts from one requester arrive SINGLY rather than as a
+    /// burst of up to [`AGENT_PEER_STREAM_LIMIT`].
+    turn: Arc<tokio::sync::Semaphore>,
 }
 
 impl AgentPeerSlots {
@@ -754,7 +768,23 @@ impl AgentPeerSlots {
         Self {
             held: AtomicU32::new(0),
             cap,
+            turn: Arc::new(tokio::sync::Semaphore::new(1)),
         }
+    }
+
+    /// Wait for this peer's turn.
+    ///
+    /// `None` only if the semaphore were closed, which nothing does — the
+    /// caller ends the stream rather than panicking, because a permit that
+    /// cannot be obtained is indistinguishable from teardown and neither
+    /// deserves an abort.
+    async fn turn(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        self.turn.clone().acquire_owned().await.ok()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn turn_is_held(&self) -> bool {
+        self.turn.available_permits() == 0
     }
 
     /// Claim one stream slot, or `None` when the peer is at its bound.
@@ -803,6 +833,15 @@ impl AgentPeerSlots {
 /// could fail against a full or closed channel.
 struct AgentStreamSlot {
     slots: Arc<AgentPeerSlots>,
+}
+
+impl AgentStreamSlot {
+    /// The peer's gates, for the request loop's TURN. Reached through the
+    /// slot rather than passed separately so a serving stream cannot hold one
+    /// peer's stream slot while queueing on another's turn.
+    fn gates(&self) -> &Arc<AgentPeerSlots> {
+        &self.slots
+    }
 }
 
 impl Drop for AgentStreamSlot {
@@ -967,8 +1006,9 @@ fn decode_open(frame: AgentOpenFrame) -> Option<AgentOpen> {
 
 /// One agent stream: open -> decision -> (serve requests | end).
 ///
-/// `_slot` is held for the whole call and released by its `Drop` on every
-/// exit path, cancellation included.
+/// `slot` is held for the whole call and released by its `Drop` on every exit
+/// path, cancellation included; the request loop borrows the peer's gates out
+/// of it for the TURN.
 #[allow(clippy::too_many_arguments)]
 async fn serve_one_agent_stream(
     mut wire: AgentWire,
@@ -977,7 +1017,7 @@ async fn serve_one_agent_stream(
     handler: Arc<dyn AgentHandler>,
     authorized: Arc<RwLock<AuthorizedSet>>,
     tx: mpsc::Sender<Event>,
-    _slot: AgentStreamSlot,
+    slot: AgentStreamSlot,
     closing: CancellationToken,
 ) {
     let open: AgentOpenFrame = match tokio::time::timeout(
@@ -1049,8 +1089,17 @@ async fn serve_one_agent_stream(
                 );
                 return;
             }
-            let end =
-                serve_accepted(&mut wire, peer, key, &authorized, &tx, session, &closing).await;
+            let end = serve_accepted(
+                &mut wire,
+                peer,
+                key,
+                &authorized,
+                &tx,
+                session,
+                slot.gates(),
+                &closing,
+            )
+            .await;
             tracing::debug!(
                 target: "mesh",
                 peer = %hex(&peer),
@@ -1088,6 +1137,7 @@ async fn refuse_decided(wire: &mut AgentWire, peer: MeshId, reason: &str) {
 /// (a drop guard cannot tell a clean FIN from a framing fault, and cannot
 /// await the audit log). The serve loop therefore CANCELS its streams and
 /// DRAINS them rather than aborting them — see `serve_agent_conn`.
+#[allow(clippy::too_many_arguments)]
 async fn serve_accepted(
     wire: &mut AgentWire,
     peer: MeshId,
@@ -1095,16 +1145,18 @@ async fn serve_accepted(
     authorized: &Arc<RwLock<AuthorizedSet>>,
     tx: &mpsc::Sender<Event>,
     session: Box<dyn AgentSession>,
+    gates: &Arc<AgentPeerSlots>,
     closing: &CancellationToken,
 ) -> AgentStreamEnd {
     let (end, requests, session) =
-        serve_requests(wire, peer, key, authorized, tx, session, closing).await;
+        serve_requests(wire, peer, key, authorized, tx, session, gates, closing).await;
     session.ended(end, requests).await;
     end
 }
 
 /// The accepted-stream request loop: idle under the progress cadence until a
 /// request arrives, serve it, repeat.
+#[allow(clippy::too_many_arguments)]
 async fn serve_requests(
     wire: &mut AgentWire,
     peer: MeshId,
@@ -1112,6 +1164,7 @@ async fn serve_requests(
     authorized: &Arc<RwLock<AuthorizedSet>>,
     tx: &mpsc::Sender<Event>,
     mut session: Box<dyn AgentSession>,
+    gates: &Arc<AgentPeerSlots>,
     closing: &CancellationToken,
 ) -> (AgentStreamEnd, u64, Box<dyn AgentSession>) {
     let mut requests: u64 = 0;
@@ -1162,10 +1215,31 @@ async fn serve_requests(
                         return (AgentStreamEnd::Framing, requests, session);
                     }
                     requests = requests.saturating_add(1);
+                    // The requester's TURN, taken BEFORE the snapshot
+                    // (gortyn/4.2 P4-26). A queued request holds no snapshot
+                    // and has spent nothing, and the handler never sees one:
+                    // it is the MESH layer that queues, so `request` itself
+                    // never waits for a turn. Bound inside this arm so the
+                    // permit is released at its closing brace — after the
+                    // reply or refused frame is written — rather than held for
+                    // the stream's whole life.
+                    let _turn = match await_turn(wire, gates, &mut ticker, closing).await {
+                        Turn::Held(permit) => permit,
+                        // A stream that ends while QUEUED simply leaves the
+                        // queue: no snapshot was taken, no verdict ran, the
+                        // session's `request` was never called and nothing was
+                        // spent. Its close row still follows decision 8 — the
+                        // stream DID carry a request, which is why `requests`
+                        // was incremented above rather than here.
+                        Turn::End(end) => return (end, requests, session),
+                    };
                     // ONE snapshot per request, taken here: the session holds
                     // no resolved requester, so this read is what the
                     // requester resolution, its cert-expiry check, the
-                    // identities coverage and the verdict all see.
+                    // identities coverage and the verdict all see. Taken AFTER
+                    // the turn, so a request that waited judges the set that
+                    // is current when it runs rather than the one it queued
+                    // under.
                     let set = authorized
                         .read()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -1317,6 +1391,90 @@ async fn serve_one_request(
         }
         AgentOutcome::End => Pending::End(AgentStreamEnd::Local),
     }
+}
+
+/// Wait for this peer's TURN while the stream stays alive.
+///
+/// Three things must keep running while a request is queued, and each is why
+/// this is a select loop rather than a bare await:
+///
+/// - the progress cadence, because the dialer's 60 s gap timeout does not stop
+///   for a queue and a queued request is exactly the long silence it would
+///   otherwise read as a dead peer;
+/// - the inbound read, so a FIN, a reset or an illegal frame ends the stream
+///   WHILE it waits rather than only when its turn comes;
+/// - the connection's own teardown.
+///
+/// The acquire future is created ONCE and polled by reference. Re-creating it
+/// each iteration would drop the queue position and lose the semaphore's FIFO
+/// fairness, so a peer whose stream ticks often could starve one that does
+/// not.
+async fn await_turn(
+    wire: &mut AgentWire,
+    gates: &Arc<AgentPeerSlots>,
+    ticker: &mut tokio::time::Interval,
+    closing: &CancellationToken,
+) -> Turn {
+    let waiting = gates.turn();
+    tokio::pin!(waiting);
+    loop {
+        let step = tokio::select! {
+            held = &mut waiting => TurnStep::Held(held),
+            read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN) => TurnStep::Read(read),
+            _ = ticker.tick() => TurnStep::Progress,
+            () = closing.cancelled() => TurnStep::Closing,
+        };
+        match step {
+            TurnStep::Held(Some(permit)) => return Turn::Held(permit),
+            // Only reachable if the semaphore were closed, which nothing does.
+            TurnStep::Held(None) => return Turn::End(AgentStreamEnd::MeshClosed),
+            TurnStep::Closing => return Turn::End(AgentStreamEnd::MeshClosed),
+            TurnStep::Progress => {
+                if write_progress(wire).await.is_err() {
+                    return Turn::End(AgentStreamEnd::Io);
+                }
+            }
+            TurnStep::Read(Err(e)) => {
+                let end = e.stream_end();
+                if e.is_violation() {
+                    wire.reset();
+                }
+                return Turn::End(end);
+            }
+            // A request is PENDING for this stream from the moment its frame
+            // was read, so every one of these is illegal exactly as it is
+            // while the handler runs — a second `request` included, and for
+            // the same reason: the broker's bind and taint state is
+            // order-dependent.
+            TurnStep::Read(Ok(frame)) => match frame.body {
+                Some(agent_frame::Body::Request(_))
+                | Some(agent_frame::Body::Reply(_))
+                | Some(agent_frame::Body::Refused(_))
+                | Some(agent_frame::Body::Progress(_)) => {
+                    wire.reset();
+                    return Turn::End(AgentStreamEnd::Framing);
+                }
+                None => {}
+            },
+        }
+    }
+}
+
+/// One step of the QUEUED loop, carried out of the `select!` expression so the
+/// wire's borrow ends with it.
+enum TurnStep {
+    Held(Option<tokio::sync::OwnedSemaphorePermit>),
+    Read(Result<AgentFrame, AgentFrameError>),
+    Progress,
+    Closing,
+}
+
+/// The queued request's outcome.
+enum Turn {
+    /// The turn is held for as long as the permit lives.
+    Held(tokio::sync::OwnedSemaphorePermit),
+    /// The stream ended before its turn came.
+    End(AgentStreamEnd),
 }
 
 /// A fresh progress ticker. `tokio::time::interval` fires its first tick
@@ -2688,6 +2846,270 @@ mod tests {
 
     /// A SECOND request while one is pending ends the stream before any
     /// verdict for it — the session sees exactly ONE request, not two.
+    /// A session that parks in `request` until released, and reports what it
+    /// saw. The instrument behind every turn test below: "B's `request` has
+    /// not been called" is only observable if A can be held.
+    struct Parked {
+        observed: Arc<Mutex<Observed>>,
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentSession for Parked {
+        async fn request(
+            &mut self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            message: Vec<u8>,
+            _keys: &dyn AgentKeySink,
+        ) -> AgentOutcome {
+            self.observed.lock().unwrap().requests.push(message);
+            self.release.notified().await;
+            AgentOutcome::Reply(b"sig".to_vec())
+        }
+        async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64) {
+            self.observed.lock().unwrap().ended.push((end, requests));
+        }
+    }
+
+    struct ParkingHandler {
+        observed: Arc<Mutex<Observed>>,
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentHandler for ParkingHandler {
+        async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
+            AgentOpenVerdict::Accepted(Box::new(Parked {
+                observed: self.observed.clone(),
+                release: self.release.clone(),
+            }))
+        }
+        fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+            true
+        }
+    }
+
+    /// Spawn one serving stream on `gates`, drive its open, and hand back the
+    /// client end and the task.
+    async fn parked_stream(
+        gates: &Arc<AgentPeerSlots>,
+        handler: Arc<ParkingHandler>,
+        id: u64,
+    ) -> (
+        tokio::io::DuplexStream,
+        tokio::task::JoinHandle<()>,
+        mpsc::Receiver<Event>,
+    ) {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        // The receiver is handed BACK rather than dropped: these streams emit
+        // no events, but a dropped receiver would make any future send fail
+        // and end the stream for a reason the test did not intend.
+        let (tx, events) = mpsc::channel(16);
+        let slot = gates.try_acquire().expect("a free stream slot");
+        let task = tokio::spawn(async move {
+            serve_one_agent_stream(
+                AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                [3u8; 32],
+                ConnKey {
+                    peer: [3u8; 32],
+                    id,
+                },
+                handler,
+                Arc::new(RwLock::new(AuthorizedSet::default())),
+                tx,
+                slot,
+                CancellationToken::new(),
+            )
+            .await;
+        });
+        client.write_all(&framed(&open_frame())).await.unwrap();
+        client.flush().await.unwrap();
+        let mut header = [0u8; 4];
+        client.read_exact(&mut header).await.unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        client.read_exact(&mut body).await.unwrap();
+        (client, task, events)
+    }
+
+    /// Poll until `f` holds, or give up — the rig's one wait primitive.
+    async fn until(mut f: impl FnMut() -> bool) -> bool {
+        for _ in 0..400 {
+            if f() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        false
+    }
+
+    /// **gortyn/4.2 P4-26, the mesh half.** One peer is one requester seat, so
+    /// at most ONE of its requests is past the membership snapshot at a time.
+    /// With A held at the handler, B's `request` must NOT have been called —
+    /// B is queued in the MESH layer, which is what makes "a queued request
+    /// holds no snapshot and has spent nothing" true of the handler by
+    /// construction rather than by the handler's own care.
+    #[tokio::test]
+    async fn one_requester_seats_request_is_past_the_snapshot_at_a_time() {
+        let observed = Arc::new(Mutex::new(Observed::default()));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let handler = Arc::new(ParkingHandler {
+            observed: observed.clone(),
+            release: release.clone(),
+        });
+        let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+
+        let (mut a, task_a, _events_a) = parked_stream(&gates, handler.clone(), 1).await;
+        let (mut b, task_b, _events_b) = parked_stream(&gates, handler.clone(), 2).await;
+
+        a.write_all(&framed(&request_frame(b"A".to_vec())))
+            .await
+            .unwrap();
+        a.flush().await.unwrap();
+        assert!(
+            until(|| !observed.lock().unwrap().requests.is_empty()).await,
+            "A's request must reach the handler"
+        );
+        assert!(gates.turn_is_held(), "A holds the peer's turn");
+
+        b.write_all(&framed(&request_frame(b"B".to_vec())))
+            .await
+            .unwrap();
+        b.flush().await.unwrap();
+        // Long enough that a missing turn would have let B through: B's frame
+        // is already on the wire and its serve loop is running.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(
+            observed.lock().unwrap().requests,
+            vec![b"A".to_vec()],
+            "B's request must NOT reach the handler while A holds the turn"
+        );
+
+        // Releasing A hands the turn on, and B is served without a second
+        // request ever being sent — the queue really was a queue.
+        release.notify_waiters();
+        assert!(
+            until(|| observed.lock().unwrap().requests.len() == 2).await,
+            "B must be served once A releases the turn"
+        );
+        release.notify_waiters();
+
+        drop(a);
+        drop(b);
+        let _ = tokio::time::timeout(Duration::from_secs(5), task_a).await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), task_b).await;
+    }
+
+    /// A stream that ends while QUEUED leaves the queue: its session's
+    /// `request` is never called, so no snapshot was taken and nothing was
+    /// spent. Its close row still says the stream carried a request
+    /// (decision 8), which is why the counter is incremented when the frame
+    /// is read rather than when the turn is won.
+    #[tokio::test]
+    async fn a_stream_that_ends_while_queued_reaches_no_verdict_and_still_counts_its_request() {
+        let observed = Arc::new(Mutex::new(Observed::default()));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let handler = Arc::new(ParkingHandler {
+            observed: observed.clone(),
+            release: release.clone(),
+        });
+        let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+
+        let (mut a, task_a, _events_a) = parked_stream(&gates, handler.clone(), 1).await;
+        let (mut b, task_b, _events_b) = parked_stream(&gates, handler.clone(), 2).await;
+
+        a.write_all(&framed(&request_frame(b"A".to_vec())))
+            .await
+            .unwrap();
+        a.flush().await.unwrap();
+        assert!(until(|| !observed.lock().unwrap().requests.is_empty()).await);
+
+        b.write_all(&framed(&request_frame(b"B".to_vec())))
+            .await
+            .unwrap();
+        b.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // B FINs while queued.
+        drop(b);
+        let _ = tokio::time::timeout(Duration::from_secs(5), task_b).await;
+
+        // A BLOCK, not a `drop`: `clippy::await_holding_lock` is
+        // flow-insensitive, so an explicit drop does not end the guard's
+        // region as far as the lint is concerned.
+        {
+            let obs = observed.lock().unwrap();
+            assert_eq!(
+                obs.requests,
+                vec![b"A".to_vec()],
+                "the queued stream's request must never reach a verdict"
+            );
+            assert_eq!(
+                obs.ended,
+                vec![(AgentStreamEnd::Fin, 1)],
+                "a clean FIN while queued ends `eof`, and the close row still \
+                 reports the request the stream carried"
+            );
+        }
+
+        release.notify_waiters();
+        drop(a);
+        let _ = tokio::time::timeout(Duration::from_secs(5), task_a).await;
+    }
+
+    /// The progress cadence keeps running while a request is QUEUED. Without
+    /// it the dialer's 60 s gap timeout would read a long queue as a dead peer
+    /// and kill the stream — the same reason the cadence runs while a request
+    /// is pending at the handler.
+    #[tokio::test(start_paused = true)]
+    async fn the_progress_cadence_runs_while_a_request_is_queued() {
+        let observed = Arc::new(Mutex::new(Observed::default()));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let handler = Arc::new(ParkingHandler {
+            observed: observed.clone(),
+            release: release.clone(),
+        });
+        let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+
+        let (mut a, task_a, _events_a) = parked_stream(&gates, handler.clone(), 1).await;
+        let (mut b, task_b, _events_b) = parked_stream(&gates, handler.clone(), 2).await;
+
+        a.write_all(&framed(&request_frame(b"A".to_vec())))
+            .await
+            .unwrap();
+        a.flush().await.unwrap();
+        while observed.lock().unwrap().requests.is_empty() {
+            tokio::task::yield_now().await;
+        }
+        b.write_all(&framed(&request_frame(b"B".to_vec())))
+            .await
+            .unwrap();
+        b.flush().await.unwrap();
+
+        // Three consecutive intervals, so one frame written at acceptance
+        // cannot pass for a cadence.
+        for n in 1..=3 {
+            tokio::time::advance(PROGRESS_INTERVAL).await;
+            let mut header = [0u8; 4];
+            tokio::time::timeout(Duration::from_secs(5), b.read_exact(&mut header))
+                .await
+                .unwrap_or_else(|_| panic!("no progress frame {n} while queued"))
+                .unwrap();
+            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+            b.read_exact(&mut body).await.unwrap();
+            let frame = AgentFrame::decode(body.as_slice()).unwrap();
+            assert!(
+                matches!(frame.body, Some(agent_frame::Body::Progress(_))),
+                "frame {n} while queued must be progress"
+            );
+        }
+
+        release.notify_waiters();
+        drop(a);
+        drop(b);
+        let _ = tokio::time::timeout(Duration::from_secs(5), task_a).await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), task_b).await;
+    }
+
     #[tokio::test]
     async fn a_second_request_while_one_is_pending_ends_the_stream() {
         struct Parked {
