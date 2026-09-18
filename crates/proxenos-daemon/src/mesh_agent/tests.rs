@@ -68,6 +68,8 @@ struct Rig {
     /// Every message type the upstream agent was asked for. `is_empty()` is
     /// the "the upstream was never contacted" assertion.
     seen: Arc<Mutex<Vec<u8>>>,
+    upstream_connections: Arc<Mutex<Vec<Vec<u8>>>>,
+    upstream_closed: Arc<Mutex<Vec<usize>>>,
     /// Released to let a HELD upstream answer, and signalled once it has been
     /// asked. The G6 instrument: "contacted" and "answered" have to be
     /// separable to observe a release that did not happen.
@@ -145,6 +147,10 @@ impl Rig {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let release = Arc::new(tokio::sync::Notify::new());
         let entered = Arc::new(tokio::sync::Notify::new());
+        let upstream_connections = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let upstream_closed = Arc::new(Mutex::new(Vec::new()));
+        let fake_connections = upstream_connections.clone();
+        let fake_closed = upstream_closed.clone();
         let fake_seen = seen.clone();
         let fake_release = release.clone();
         let fake_entered = entered.clone();
@@ -154,6 +160,14 @@ impl Rig {
                 tokio::select! {
                     accepted = listener.accept() => {
                         let (mut socket, _) = accepted.unwrap();
+                        let connections = fake_connections.clone();
+                        let closed = fake_closed.clone();
+                        let connection = {
+                            let mut connections = connections.lock().unwrap();
+                            let id = connections.len();
+                            connections.push(Vec::new());
+                            id
+                        };
                         let seen = fake_seen.clone();
                         let release = fake_release.clone();
                         let entered = fake_entered.clone();
@@ -165,6 +179,7 @@ impl Rig {
                                 // was contacted" and "the upstream answered"
                                 // stay separable — G6 needs exactly that gap.
                                 seen.lock().unwrap().push(frame.kind());
+                                connections.lock().unwrap()[connection].push(frame.kind());
                                 if hold_upstream {
                                     entered.notify_one();
                                     release.notified().await;
@@ -199,6 +214,7 @@ impl Rig {
                                     break;
                                 }
                             }
+                            closed.lock().unwrap().push(connection);
                         });
                     }
                     Some(done) = clients.join_next() => { done.unwrap(); }
@@ -222,6 +238,8 @@ impl Rig {
             other,
             host,
             seen,
+            upstream_connections,
+            upstream_closed,
             release,
             entered,
             upstream_task,
@@ -965,25 +983,65 @@ async fn two_streams_never_share_an_upstream_connection() {
     let mut b = rig.accept(endpoint(2)).await;
     let sink = Sink::ok();
 
-    for session in [&mut a, &mut b] {
-        let outcome = session
-            .request(
-                endpoint(2),
-                rig.snapshot(),
-                sign_request(&rig.key, &sshsig("git")).into(),
-                &sink,
-            )
-            .await;
-        assert!(matches!(outcome, AgentOutcome::Reply(_)));
+    let (first, second) = tokio::join!(
+        a.request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink
+        ),
+        b.request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink
+        ),
+    );
+    assert!(matches!(first, AgentOutcome::Reply(_)));
+    assert!(matches!(second, AgentOutcome::Reply(_)));
+    assert_eq!(
+        *rig.upstream_connections.lock().unwrap(),
+        vec![vec![kind::SIGN_REQUEST]; 2],
+        "each stream must actually dial a different upstream socket"
+    );
+    a.ended(AgentStreamEnd::Fin, 1).await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if rig.upstream_closed.lock().unwrap().len() == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("ending one stream must close exactly its upstream socket");
+    let still_live = b
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(matches!(still_live, AgentOutcome::Reply(_)));
+    {
+        let sockets = rig.upstream_connections.lock().unwrap();
+        let closed = rig.upstream_closed.lock().unwrap();
+        assert_eq!(
+            sockets.len(),
+            2,
+            "the surviving stream must reuse its own socket"
+        );
+        assert_eq!(sockets[closed[0]].len(), 1);
+        assert_eq!(sockets[1 - closed[0]].len(), 2);
     }
-    // Two sessions, two sign requests — and the rows carry DIFFERENT
-    // connection ids, which is the observable form of "its own connection".
     let rows = rig.rows().await;
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     assert_ne!(
         rows[0].connection_id, rows[1].connection_id,
         "each stream is its own connection on the chain"
     );
+    assert_eq!(rows[2].request_index, Some(1));
     assert_eq!(rows[0].request_index, Some(0));
     assert_eq!(
         rows[1].request_index,

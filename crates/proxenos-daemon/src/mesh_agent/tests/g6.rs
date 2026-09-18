@@ -122,6 +122,7 @@ fn spawn_held_upstream(path: std::path::PathBuf) -> HeldUpstream {
 
 /// The two-endpoint G6 rig.
 struct G6 {
+    conn: Box<dyn proxenos_ipc::MeshConn>,
     stream: Box<dyn proxenos_ipc::MeshStream>,
     upstream: HeldUpstream,
     plane: Arc<GrantPlane>,
@@ -266,6 +267,7 @@ impl G6 {
         .await;
         let decision: AgentDecision = read_mesh_frame(&mut stream)
             .await
+            .expect("a valid decision frame")
             .expect("a decision frame");
         assert!(
             matches!(decision.body, Some(agent_decision::Body::Accepted(_))),
@@ -273,6 +275,7 @@ impl G6 {
         );
 
         Self {
+            conn,
             stream,
             upstream,
             plane,
@@ -303,30 +306,47 @@ impl G6 {
         .await;
     }
 
-    /// Read until a frame that is not `progress`, or the stream ends.
-    ///
-    /// Progress frames are the tenant's liveness cadence and carry no outcome,
-    /// so a test that did not skip them would be asserting on a heartbeat.
-    /// `None` means the stream ended, which for G6 is an outcome rather than a
-    /// fault.
-    async fn next_outcome(&mut self, within: Duration) -> Option<AgentFrame> {
+    /// Timeouts and malformed frames are faults, never evidence of closure.
+    async fn next_outcome(&mut self, within: Duration) -> Result<Option<AgentFrame>, ReadFault> {
         let deadline = tokio::time::Instant::now() + within;
         loop {
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if left.is_zero() {
-                return None;
-            }
-            match tokio::time::timeout(left, read_mesh_frame::<AgentFrame>(&mut self.stream)).await
+            let frame = match tokio::time::timeout_at(
+                deadline,
+                read_mesh_frame::<AgentFrame>(&mut self.stream),
+            )
+            .await
             {
-                Err(_) | Ok(None) => return None,
-                Ok(Some(frame)) => {
-                    if matches!(frame.body, Some(agent_frame::Body::Progress(_))) {
-                        continue;
-                    }
-                    return Some(frame);
+                Err(_) => return Err(ReadFault::TimedOut),
+                Ok(frame) => frame?,
+            };
+            match frame {
+                Some(frame) if matches!(frame.body, Some(agent_frame::Body::Progress(_))) => {
+                    continue;
                 }
+                frame => return Ok(frame),
             }
         }
+    }
+
+    async fn assert_connection_closed(&self, reason: &[u8]) {
+        let cause = tokio::time::timeout(PATIENCE, self.conn.closed())
+            .await
+            .expect("the QUIC connection must actually close; silence is not closure");
+        assert_eq!(
+            cause,
+            proxenos_ipc::CloseCause::Peer {
+                code: 2,
+                reason: reason.to_vec()
+            }
+        );
+    }
+
+    async fn assert_no_reply_on_closed_stream(&mut self) {
+        let outcome = self.next_outcome(QUIET).await;
+        assert!(
+            matches!(outcome, Ok(None) | Err(ReadFault::Io)),
+            "a closed connection must terminate the stream without any frame; got {outcome:?}"
+        );
     }
 
     /// The control every leg runs first: one sign that IS served. Without it a
@@ -340,6 +360,7 @@ impl G6 {
         let frame = self
             .next_outcome(PATIENCE)
             .await
+            .expect("the control sign must be readable")
             .expect("the control sign must be answered");
         assert!(
             matches!(frame.body, Some(agent_frame::Body::Reply(_))),
@@ -392,14 +413,16 @@ async fn g6_omission_refuses_the_next_request() {
 
     rig.omit();
     rig.send_sign().await;
-    match rig.next_outcome(PATIENCE).await.and_then(|f| f.body) {
-        Some(agent_frame::Body::Refused(refused)) => assert_eq!(
+    match rig.next_outcome(PATIENCE).await {
+        Ok(Some(AgentFrame {
+            body: Some(agent_frame::Body::Refused(refused)),
+        })) => assert_eq!(
             refused.reason, "no_matching_grant",
             "an omitted record refuses the next request"
         ),
         // The per-request naming gate answers `RefusedThenEnd`, so an ended
         // stream is the same outcome arriving a beat earlier.
-        None => {}
+        Ok(None) | Err(ReadFault::Io) => rig.assert_connection_closed(b"grant-revoked").await,
         other => panic!("expected a refusal or an ended stream, got {other:?}"),
     }
     assert_eq!(
@@ -432,20 +455,10 @@ async fn g6_omission_releases_no_signature_after_the_close() {
     rig.omit();
     rig.sweep.grant_set_installed().await;
 
-    let outcome = rig.next_outcome(PATIENCE).await;
-    assert!(
-        outcome.is_none(),
-        "the connection must close without a reply; got {outcome:?}"
-    );
-
-    // The signature now EXISTS at the upstream. It must still never reach the
-    // dialer: the seat released nothing after the revocation installed.
+    rig.assert_connection_closed(b"grant-revoked").await;
+    rig.assert_no_reply_on_closed_stream().await;
     rig.upstream.release.notify_waiters();
-    let late = rig.next_outcome(QUIET).await;
-    assert!(
-        late.is_none(),
-        "no signature may be released after the revocation installs; got {late:?}"
-    );
+    rig.assert_no_reply_on_closed_stream().await;
     rig.shutdown().await;
 }
 
@@ -460,15 +473,17 @@ async fn g6_detach_refuses_the_next_request() {
 
     rig.detach();
     rig.send_sign().await;
-    match rig.next_outcome(PATIENCE).await.and_then(|f| f.body) {
-        Some(agent_frame::Body::Refused(refused)) => {
+    match rig.next_outcome(PATIENCE).await {
+        Ok(Some(AgentFrame {
+            body: Some(agent_frame::Body::Refused(refused)),
+        })) => {
             assert_eq!(refused.reason, "peer_not_member")
         }
         // Membership teardown closes the whole CONNECTION, so the stream
         // ending first is the same revocation by the other mechanism — and on
         // detach that mechanism is independently effective, which is exactly
         // what distinguishes this leg from the omission one.
-        None => {}
+        Ok(None) | Err(ReadFault::Io) => rig.assert_connection_closed(b"revoked").await,
         other => panic!("expected a refusal or an ended stream, got {other:?}"),
     }
     assert_eq!(
@@ -493,17 +508,10 @@ async fn g6_detach_releases_no_signature_after_the_close() {
 
     rig.detach();
 
-    let outcome = rig.next_outcome(PATIENCE).await;
-    assert!(
-        outcome.is_none(),
-        "membership teardown must close the connection; got {outcome:?}"
-    );
+    rig.assert_connection_closed(b"revoked").await;
+    rig.assert_no_reply_on_closed_stream().await;
     rig.upstream.release.notify_waiters();
-    let late = rig.next_outcome(QUIET).await;
-    assert!(
-        late.is_none(),
-        "no signature may be released after a detach; got {late:?}"
-    );
+    rig.assert_no_reply_on_closed_stream().await;
     rig.shutdown().await;
 }
 
@@ -571,12 +579,66 @@ async fn write_frame<M: prost::Message>(stream: &mut Box<dyn proxenos_ipc::MeshS
     stream.flush().await.expect("flush");
 }
 
+#[derive(Debug)]
+enum ReadFault {
+    Io,
+    Malformed,
+    TimedOut,
+}
+
 async fn read_mesh_frame<M: prost::Message + Default>(
     stream: &mut Box<dyn proxenos_ipc::MeshStream>,
-) -> Option<M> {
+) -> Result<Option<M>, ReadFault> {
     let mut header = [0u8; 4];
-    stream.read_exact(&mut header).await.ok()?;
-    let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
-    stream.read_exact(&mut body).await.ok()?;
-    M::decode(body.as_slice()).ok()
+    match stream.read(&mut header[..1]).await {
+        Ok(0) => return Ok(None),
+        Ok(_) => {}
+        Err(_) => return Err(ReadFault::Io),
+    }
+    // Once any frame byte arrives, truncation is a malformed frame rather
+    // than a clean close that could satisfy the no-reply assertion.
+    stream
+        .read_exact(&mut header[1..])
+        .await
+        .map_err(|_| ReadFault::Malformed)?;
+    let len = u32::from_be_bytes(header);
+    if len > proxenos_mesh::agent::AGENT_MAX_FRAME_LEN {
+        return Err(ReadFault::Malformed);
+    }
+    let mut body = Zeroizing::new(vec![0u8; len as usize]);
+    stream
+        .read_exact(&mut body)
+        .await
+        .map_err(|_| ReadFault::Malformed)?;
+    M::decode(body.as_slice())
+        .map(Some)
+        .map_err(|_| ReadFault::Malformed)
+}
+
+#[tokio::test]
+async fn g6_silence_is_a_timeout_not_evidence_of_closure() {
+    let mut rig = G6::start().await;
+    assert!(
+        matches!(
+            rig.next_outcome(Duration::from_millis(20)).await,
+            Err(ReadFault::TimedOut)
+        ),
+        "an idle live connection must report timeout, not EOF"
+    );
+    rig.shutdown().await;
+}
+
+#[tokio::test]
+async fn g6_partial_or_malformed_frames_are_not_clean_eof() {
+    for bytes in [vec![0], vec![0, 0, 0, 1, 0xff]] {
+        let (mut client, server) = tokio::io::duplex(64);
+        let mut stream: Box<dyn proxenos_ipc::MeshStream> =
+            Box::new(proxenos_ipc::PlainMeshStream::new(server));
+        client.write_all(&bytes).await.unwrap();
+        client.shutdown().await.unwrap();
+        assert!(matches!(
+            read_mesh_frame::<AgentFrame>(&mut stream).await,
+            Err(ReadFault::Malformed)
+        ));
+    }
 }

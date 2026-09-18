@@ -1437,6 +1437,11 @@ clock; the default gate skips it in milliseconds.
   not required to be unique even across simultaneous streams — reds it at
   "each stream is its own connection on the chain" (run
   `699faf39-0008-4045-b1e0-1a76f204ced8`).
+  Security-review correction: the original test issued requests sequentially
+  and checked only audit connection IDs; that splice did not test pooling.
+  The pin now drives two concurrent sessions, records two actual Unix socket
+  accepts and their request histories, closes one session and observes its
+  upstream EOF, then proves the other still signs on its original socket.
 - **P4-23 — retention.** Shipped: `retains_key` answers from
   `covered_signing_keys_against(Peer(x))` on the snapshot it is handed; it
   never spends, has no advisory collapse, and an unresolvable peer retains
@@ -1472,6 +1477,16 @@ clock; the default gate skips it in milliseconds.
   gate, which owe nothing to the sweep — and it is why both orderings are
   required: a single-ordering G6 would have been satisfied by half the
   mechanism.
+  Security-review correction: the original helper mapped both timeout and
+  read/decode errors to EOF, so the assertions did not independently establish
+  an observed close. G6 now retains the dialer's connection and requires its
+  attributed QUIC close (`2/grant-revoked` for omission, `2/revoked` for detach)
+  before releasing the held upstream. Timeout, malformed/truncated frame,
+  EOF and I/O failure are distinguished. The live-idle control failed under
+  the original timeout mapping (run `ce3886af-f3cf-4f5a-96f7-faf6e55a7053`).
+  A deliberate retain-revoked-keys splice now fails specifically at the
+  actual-connection-close assertion (run `38fea73f-8358-4dc2-b142-66f5332f22f3`),
+  before the held upstream is released. Both splices were removed.
 - **P4-25 — spend at the verdict, cancellation inherits the local contract.**
   Shipped: the spend and `grant.allowed` are durable in the detached task; the
   outcome row is handed to its detached writer BEFORE the reply frame is
