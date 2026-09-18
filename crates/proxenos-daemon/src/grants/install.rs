@@ -252,7 +252,7 @@ pub(crate) async fn install_grant_set(
             seq,
             revoked_grant_ids,
         } => {
-            #[cfg(unix)]
+            #[cfg(all(unix, feature = "mesh"))]
             if let Some((previous, installed)) = warning_sets {
                 crate::mesh_agent::warn_changed_requester_rows(
                     plane,

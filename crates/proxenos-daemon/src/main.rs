@@ -26,7 +26,12 @@ mod agent;
 // (PRD decision 13) rather than offering it and refusing.
 mod cli;
 mod config;
-#[cfg(unix)]
+// Unix because a Windows seat never offers the tenant (PRD decision 13), AND
+// `feature = "mesh"` because the whole module — handler, session and tests —
+// speaks `proxenos_mesh`'s seam types, which the `--no-default-features`
+// opt-out does not link. The Unix gate alone compiles on every developer's
+// machine and fails only on CI's no-mesh lane.
+#[cfg(all(unix, feature = "mesh"))]
 mod mesh_agent;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
 // the plane exists on every seat, mesh or not, and answers honestly on a
@@ -1583,7 +1588,7 @@ async fn main() -> anyhow::Result<()> {
         // socket the local door does; on Windows `serve_agent` has already
         // refused startup, so this arm's absence is not a silent second
         // behaviour.
-        #[cfg(unix)]
+        #[cfg(all(unix, feature = "mesh"))]
         if serve_agent {
             let upstream = launch
                 .ssh_agent_socket

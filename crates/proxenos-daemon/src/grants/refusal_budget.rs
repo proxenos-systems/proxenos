@@ -63,14 +63,24 @@
 // the Windows lane reports as dead code. The `AgentSocketSource` idiom, and
 // the reason is the same one: platform-neutral LOGIC belongs on every lane.
 #![cfg_attr(
-    not(unix),
-    allow(dead_code, reason = "the agent tenant is Unix-only (PRD decision 13)")
+    not(all(unix, feature = "mesh")),
+    allow(
+        dead_code,
+        reason = "the agent tenant is Unix-only (PRD decision 13) and needs the                   mesh feature; the logic and its table tests belong on every lane"
+    )
 )]
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use proxenos_ipc::MeshId;
+/// The peer a bucket belongs to: a mesh endpoint id, as bytes.
+///
+/// Deliberately NOT `proxenos_ipc::PeerKey`, although it is the same type. That
+/// alias lives behind the mesh feature, and importing it would put this
+/// module — whose logic is a rate limiter and needs no transport — behind that
+/// feature too, taking its table tests off the `--no-default-features` lane
+/// with it. CI's no-mesh opt-out check is what found that.
+pub(crate) type PeerKey = [u8; 32];
 
 /// What the budget decided for one refusal event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +124,7 @@ struct Bucket {
 pub(crate) struct RefusalBudget {
     events_per_window: u32,
     window_secs: u64,
-    buckets: Mutex<HashMap<(MeshId, &'static str), Bucket>>,
+    buckets: Mutex<HashMap<(PeerKey, &'static str), Bucket>>,
 }
 
 impl RefusalBudget {
@@ -136,7 +146,7 @@ impl RefusalBudget {
     /// `reason` is a `&'static str` deliberately: every value is a registered
     /// vocabulary entry, so the key cannot be remote-authored text and the map
     /// cannot be grown by a peer inventing reasons.
-    pub(crate) fn admit(&self, peer: MeshId, reason: &'static str, now_unix: u64) -> RowVerdict {
+    pub(crate) fn admit(&self, peer: PeerKey, reason: &'static str, now_unix: u64) -> RowVerdict {
         let window = now_unix / self.window_secs;
         let mut buckets = self
             .buckets
@@ -181,12 +191,12 @@ impl RefusalBudget {
 #[derive(Clone)]
 pub(crate) struct PeerRefusalGate {
     budget: Arc<RefusalBudget>,
-    peer: MeshId,
+    peer: PeerKey,
     now_unix: u64,
 }
 
 impl PeerRefusalGate {
-    pub(crate) fn new(budget: Arc<RefusalBudget>, peer: MeshId, now_unix: u64) -> Self {
+    pub(crate) fn new(budget: Arc<RefusalBudget>, peer: PeerKey, now_unix: u64) -> Self {
         Self {
             budget,
             peer,
@@ -204,8 +214,8 @@ impl PeerRefusalGate {
 mod tests {
     use super::*;
 
-    const PEER: MeshId = [7u8; 32];
-    const OTHER: MeshId = [9u8; 32];
+    const PEER: PeerKey = [7u8; 32];
+    const OTHER: PeerKey = [9u8; 32];
 
     /// The table the shape rests on: a bucket admits its budget in EVENTS,
     /// withholds the rest, rolls the withheld count onto the next written
