@@ -693,6 +693,7 @@ implementation chooses:
 | A frame that does not decode as its expected message; a length claim over the cap; a recognized arm in an illegal direction or state; a second `request` while one is pending; an inner `message` that is EMPTY or above the broker's `MAX_FRAME_LEN` (the core's framing treats both as fatal `FrameError`s and its encoder cannot even encode them, so there is no core reason to relay — the tenant checks them itself, before the core sees the bytes) | the stream ends (reset), nothing is replied | `agent.connection_closed{framing}` |
 | An inner message the core REFUSES with a FAILURE reply and a refused record — a forbidden message type, a malformed to-be-signed blob, a bind it cannot verify | `refused{reason}` with the core's reason verbatim; the stream stays up | `agent.request{refused}` (budgeted) |
 | An inner message the core treats as a FRAMING error on the re-framed bytes (`Connection::next` returns `Err`) | the handler answers `End`: the stream ends, no frame | `agent.connection_closed{framing}` |
+| An upstream that ANSWERS, with its own `SSH_AGENT_FAILURE` / `EXTENSION_FAILURE` (added by the gortyn/4.2 security review, which found this row missing) | the core maps it to `Outcome::Refused{upstream_failed}` and the seat crosses it TYPED, discarding the byte; the stream stays up | `agent.request{refused, upstream_failed}` (budgeted) |
 | An upstream I/O or framing fault on a request (the local driver's refuse-then-close) | the handler answers `RefusedThenEnd{reason}`: `refused{reason}` is written, then the stream ends | `agent.request{refused}` then `agent.connection_closed` with the local driver's own close reason for that fault — `io` or `framing` (`UpstreamError::close_reason`) |
 | The supervisor is gone when the key record is reported (`SupervisorGone`) | the handler answers `End`; the request has no terminal outcome, as a cancellation (P4-25): the spend and the `grant.allowed` row stand | `agent.connection_closed{mesh_closed}`, no request row |
 | Dialer FIN with no request pending | a clean end | `agent.connection_closed{eof}` |
@@ -1409,11 +1410,24 @@ clock; the default gate skips it in milliseconds.
   (`bind_forwarding`), not answered with the core's failure as the local door
   answers it — stricter, and required by P4-20.
 - **P4-20 — refusals cross typed.** Shipped: every refusal the seat makes
-  crosses as `refused{reason}` and the core's FAILURE reply is discarded, so a
-  `reply` carrying FAILURE means the UPSTREAM said so. Differs from the spec:
-  nothing. Pinned by `a_refusal_crosses_typed_and_never_as_a_failure_reply`,
-  over both a core pre-check refusal and a verdict refusal. DISCRIMINATED:
-  returning the core's reply instead of the typed refusal reds it (run
+  crosses as `refused{reason}` and the core's FAILURE reply is discarded.
+  **Corrected by the security review:** the original text went on "so a `reply`
+  carrying FAILURE means the UPSTREAM said so", which implies a path that does
+  not exist. The core maps an upstream FAILURE to
+  `Outcome::Refused{upstream_failed}`, so it too crosses TYPED and a reply on
+  this door never carries FAILURE at all. The rule is the stronger one: the
+  seat sends no reply for a refusal, so it cannot manufacture that byte.
+  Normalising rather than relaying is deliberate — the reason survives where a
+  bare byte carries none, the wire stays typed, and the dialing seat renders a
+  FAILURE byte for its local client anyway, so a stock ssh client sees the same
+  bytes either way. Differs from the spec: the terminal table had NO row for a
+  clean upstream FAILURE, only for I/O and framing faults; one is added above.
+  Pinned by `a_refusal_crosses_typed_and_never_as_a_failure_reply` over a core
+  pre-check refusal and a verdict refusal, and by
+  `an_upstream_failure_crosses_typed_and_never_as_a_relayed_byte` over the
+  upstream's own answer — which asserts the upstream really was asked, so the
+  refusal is its answer and not a seat-side pre-check. DISCRIMINATED: returning
+  the core's reply instead of the typed refusal reds it (run
   `15bc053a-336e-414a-9d9f-19fdb45c7133`).
 - **P4-21 — the key record gates the upstream.** Shipped: on an ALLOW the
   fingerprint is recorded AND acknowledged before any upstream contact; a

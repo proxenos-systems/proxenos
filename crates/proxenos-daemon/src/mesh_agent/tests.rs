@@ -68,6 +68,8 @@ struct Rig {
     /// Every message type the upstream agent was asked for. `is_empty()` is
     /// the "the upstream was never contacted" assertion.
     seen: Arc<Mutex<Vec<u8>>>,
+    /// Flip to make the fake upstream answer a sign with its OWN FAILURE.
+    upstream_fails: Arc<std::sync::atomic::AtomicBool>,
     upstream_connections: Arc<Mutex<Vec<Vec<u8>>>>,
     upstream_closed: Arc<Mutex<Vec<usize>>>,
     /// Released to let a HELD upstream answer, and signalled once it has been
@@ -145,6 +147,7 @@ impl Rig {
         let socket_path = dir.path().join("upstream.sock");
         let listener = UnixListener::bind(&socket_path).unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let upstream_fails = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let release = Arc::new(tokio::sync::Notify::new());
         let entered = Arc::new(tokio::sync::Notify::new());
         let upstream_connections = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
@@ -152,6 +155,7 @@ impl Rig {
         let fake_connections = upstream_connections.clone();
         let fake_closed = upstream_closed.clone();
         let fake_seen = seen.clone();
+        let fake_fails = upstream_fails.clone();
         let fake_release = release.clone();
         let fake_entered = entered.clone();
         let upstream_task = tokio::spawn(async move {
@@ -169,6 +173,7 @@ impl Rig {
                             id
                         };
                         let seen = fake_seen.clone();
+                        let fails = fake_fails.clone();
                         let release = fake_release.clone();
                         let entered = fake_entered.clone();
                         clients.spawn(async move {
@@ -196,6 +201,11 @@ impl Rig {
                                         },
                                     ])
                                     .unwrap(),
+                                    13 if fails.load(std::sync::atomic::Ordering::SeqCst) => {
+                                        // The upstream's OWN refusal: the one
+                                        // byte the seat must not manufacture.
+                                        encode_frame(5, &[]).unwrap()
+                                    }
                                     13 => {
                                         let request =
                                             parse_sign_request(frame.payload()).unwrap();
@@ -230,6 +240,7 @@ impl Rig {
                 socket_path,
                 endpoint(1),
             ),
+            upstream_fails,
             root,
             membership,
             plane,
@@ -2781,5 +2792,62 @@ async fn a_close_row_names_its_peer_by_endpoint_and_that_endpoint_decides_nothin
         rows.iter()
             .all(|row| row.presenting_endpoint_id == hex(&endpoint(2))),
         "every row of the stream is attributable to the same verified endpoint"
+    );
+}
+
+/// **P4-20, the upstream's own FAILURE** (security review Q2).
+///
+/// The seat NORMALISES an upstream `SSH_AGENT_FAILURE` into
+/// `refused{upstream_failed}` rather than relaying the byte. That is a
+/// deliberate answer to a question the spec's terminal table did not cover: it
+/// listed upstream I/O and FRAMING faults, but not a clean upstream refusal.
+///
+/// Normalising is the better of the two. The reason survives — a relayed bare
+/// byte carries none — the mesh wire stays typed, and the dialing seat turns
+/// the refusal back into a FAILURE byte for its local client, so a stock ssh
+/// client sees exactly the same bytes either way. Nothing is lost and the
+/// chain gains a reason.
+///
+/// The consequence for P4-20, which its close text stated too strongly: a
+/// `reply` carrying FAILURE cannot occur on this door at all. The rule is not
+/// "FAILURE in a reply means the upstream said so" but "the seat never
+/// manufactures a FAILURE reply, because it never sends a reply for a refusal
+/// at all".
+#[tokio::test]
+async fn an_upstream_failure_crosses_typed_and_never_as_a_relayed_byte() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    rig.upstream_fails
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } | AgentOutcome::RefusedThenEnd { reason }
+            if reason == "upstream_failed"),
+        "an upstream FAILURE crosses TYPED, carrying its reason: {}",
+        describe(&outcome)
+    );
+    assert_eq!(
+        *rig.seen.lock().unwrap(),
+        vec![13u8],
+        "the upstream really was asked, so this is its answer and not a \
+         seat-side pre-check"
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.last().unwrap().reason, "upstream_failed");
+    assert_eq!(
+        rows.last().unwrap().outcome,
+        "refused",
+        "the chain records a refusal with the upstream's reason, which a \
+         relayed byte could not carry"
     );
 }
