@@ -121,6 +121,7 @@ use proxenos_mesh_cert::{AuthorizedSet, is_canonical_device_uuid};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::a2a::A2aCallError;
 #[cfg(test)]
@@ -334,22 +335,85 @@ pub mod agent_frame {
 ///
 /// The agent protocol's own length prefix is NOT carried — one length, one
 /// parser. `1 <= message.len() <= ` [`AGENT_MAX_INNER_MESSAGE_LEN`].
-#[derive(Clone, PartialEq, Message)]
+#[derive(Clone, PartialEq, Default)]
 pub struct AgentRequest {
     /// The raw ssh-agent message.
-    #[prost(bytes = "vec", tag = "1")]
     pub message: Vec<u8>,
 }
 
 /// The upstream agent's raw reply, relayed verbatim. A FAILURE byte in here
 /// is only ever the UPSTREAM's own answer — every refusal the key-holding
 /// seat makes crosses as [`AgentRefused`] instead.
-#[derive(Clone, PartialEq, Message)]
+#[derive(Clone, PartialEq, Default)]
 pub struct AgentReply {
     /// The raw ssh-agent message.
-    #[prost(bytes = "vec", tag = "1")]
     pub message: Vec<u8>,
 }
+
+// These two payloads need owned, wiping storage even when a decoded frame is
+// rejected or a queued request is cancelled. A derived bytes-field merger can
+// replace an allocation without wiping it, and can make an intermediate Bytes
+// copy. Decode directly into guarded storage, preserving protobuf's last-field
+// wins semantics and the existing tag/wire type.
+macro_rules! agent_payload_impl {
+    ($name:ident) => {
+        impl Drop for $name {
+            fn drop(&mut self) {
+                self.message.zeroize();
+            }
+        }
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    .field("len", &self.message.len())
+                    .finish_non_exhaustive()
+            }
+        }
+        impl Message for $name {
+            fn encode_raw(&self, buf: &mut impl prost::bytes::BufMut) {
+                if !self.message.is_empty() {
+                    prost::encoding::bytes::encode(1, &self.message, buf);
+                }
+            }
+            fn merge_field(
+                &mut self,
+                tag: u32,
+                wire_type: prost::encoding::WireType,
+                buf: &mut impl prost::bytes::Buf,
+                ctx: prost::encoding::DecodeContext,
+            ) -> Result<(), prost::DecodeError> {
+                if tag != 1 {
+                    return prost::encoding::skip_field(wire_type, tag, buf, ctx);
+                }
+                prost::encoding::check_wire_type(
+                    prost::encoding::WireType::LengthDelimited,
+                    wire_type,
+                )?;
+                let len = prost::encoding::decode_varint(buf)?;
+                if len > buf.remaining() as u64 {
+                    return Err(prost::DecodeError::new("buffer underflow"));
+                }
+                let mut message = Zeroizing::new(vec![0; len as usize]);
+                buf.copy_to_slice(&mut message);
+                self.message.zeroize();
+                self.message = std::mem::take(&mut *message);
+                Ok(())
+            }
+            fn encoded_len(&self) -> usize {
+                if self.message.is_empty() {
+                    0
+                } else {
+                    prost::encoding::bytes::encoded_len(1, &self.message)
+                }
+            }
+            fn clear(&mut self) {
+                self.message.zeroize();
+            }
+        }
+    };
+}
+agent_payload_impl!(AgentRequest);
+agent_payload_impl!(AgentReply);
 
 /// The liveness heartbeat. Empty, and extensible if it ever needs not to be.
 #[derive(Clone, PartialEq, Message)]
@@ -424,7 +488,7 @@ impl AgentFrameError {
 pub struct AgentWire {
     stream: Box<dyn MeshStream>,
     /// The frame in progress: 4 header bytes, then the body.
-    buf: Vec<u8>,
+    buf: Zeroizing<Vec<u8>>,
     /// How many bytes of `buf` are valid. Reset to 0 once a frame is
     /// consumed; NEVER reset by a cancelled read.
     filled: usize,
@@ -435,7 +499,7 @@ impl AgentWire {
     pub fn new(stream: Box<dyn MeshStream>) -> Self {
         Self {
             stream,
-            buf: Vec::new(),
+            buf: Zeroizing::new(Vec::new()),
             filled: 0,
         }
     }
@@ -488,8 +552,15 @@ impl AgentWire {
         &mut self,
         cap: u32,
     ) -> Result<M, AgentFrameError> {
-        let len = self.read_frame_bytes(cap).await?;
-        Ok(M::decode(self.body(len))?)
+        let result = match self.read_frame_bytes(cap).await {
+            Ok(len) => M::decode(self.body(len)).map_err(AgentFrameError::from),
+            Err(error) => Err(error),
+        };
+        // A cancelled read retains its prefix so the next poll can resume.
+        // A completed read, including every error, has no such owner.
+        self.buf.as_mut_slice().zeroize();
+        self.filled = 0;
+        result
     }
 
     /// Write one length-prefixed frame. A message that encodes above
@@ -497,14 +568,15 @@ impl AgentWire {
     /// inner-message checks upstream of here make it unreachable — and is
     /// refused rather than truncated.
     pub async fn write_frame<M: Message>(&mut self, msg: &M) -> Result<(), AgentFrameError> {
-        let bytes = msg.encode_to_vec();
-        let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+        let len = u32::try_from(msg.encoded_len()).unwrap_or(u32::MAX);
         if len > AGENT_MAX_FRAME_LEN {
             return Err(AgentFrameError::TooLarge {
                 claimed: len,
                 cap: AGENT_MAX_FRAME_LEN,
             });
         }
+        let mut bytes = Zeroizing::new(Vec::with_capacity(len as usize));
+        msg.encode_raw(&mut *bytes);
         self.stream.write_all(&len.to_be_bytes()).await?;
         self.stream.write_all(&bytes).await?;
         self.stream.flush().await?;
@@ -515,6 +587,8 @@ impl AgentWire {
     /// Every "the stream ends" outcome that names a wire violation goes
     /// through here.
     pub fn reset(&mut self) {
+        self.buf.as_mut_slice().zeroize();
+        self.filled = 0;
         self.stream.reset();
     }
 }
@@ -574,7 +648,7 @@ pub enum AgentOpenVerdict {
 /// What the handler produced for one request.
 pub enum AgentOutcome {
     /// The upstream's raw reply, relayed verbatim.
-    Reply(Vec<u8>),
+    Reply(Zeroizing<Vec<u8>>),
     /// A typed refusal. The stream STAYS UP — teardown authority is the
     /// sweep's.
     Refused {
@@ -682,7 +756,7 @@ pub trait AgentSession: Send {
         &mut self,
         peer: MeshId,
         set: AuthorizedSet,
-        message: Vec<u8>,
+        message: Zeroizing<Vec<u8>>,
         keys: &dyn AgentKeySink,
     ) -> AgentOutcome;
 
@@ -1204,7 +1278,7 @@ async fn serve_requests(
                 return (end, requests, session);
             }
             Idle::Read(Ok(frame)) => match frame.body {
-                Some(agent_frame::Body::Request(req)) => {
+                Some(agent_frame::Body::Request(mut req)) => {
                     if !inner_message_is_relayable(&req.message) {
                         // The core's framing treats an empty or over-cap
                         // message as a fatal error and its encoder cannot
@@ -1251,7 +1325,7 @@ async fn serve_requests(
                         key,
                         tx,
                         set,
-                        req.message,
+                        Zeroizing::new(std::mem::take(&mut req.message)),
                         &mut ticker,
                         closing,
                     )
@@ -1293,7 +1367,7 @@ async fn serve_one_request(
     key: ConnKey,
     tx: &mpsc::Sender<Event>,
     set: AuthorizedSet,
-    message: Vec<u8>,
+    message: Zeroizing<Vec<u8>>,
     ticker: &mut tokio::time::Interval,
     closing: &CancellationToken,
 ) -> Pending {
@@ -1351,7 +1425,7 @@ async fn serve_one_request(
     };
 
     match outcome {
-        AgentOutcome::Reply(message) => {
+        AgentOutcome::Reply(mut message) => {
             if !inner_message_is_relayable(&message) {
                 // Unreachable through the broker crate, whose encoder cannot
                 // produce one — kept because "the only caller is careful" is
@@ -1366,7 +1440,9 @@ async fn serve_one_request(
                 return Pending::End(AgentStreamEnd::Framing);
             }
             let frame = AgentFrame {
-                body: Some(agent_frame::Body::Reply(AgentReply { message })),
+                body: Some(agent_frame::Body::Reply(AgentReply {
+                    message: std::mem::take(&mut *message),
+                })),
             };
             if wire.write_frame(&frame).await.is_err() {
                 return Pending::End(AgentStreamEnd::Io);
@@ -1612,61 +1688,73 @@ impl AgentClientStream {
     /// may be prompting a human. An absent or unrecognized body is ignored
     /// and resets NOTHING, so a peer cannot hold the stream open with
     /// frames this version does not understand.
-    pub async fn request(&mut self, message: Vec<u8>) -> Result<Vec<u8>, AgentClientError> {
-        let frame = AgentFrame {
-            body: Some(agent_frame::Body::Request(AgentRequest { message })),
-        };
-        self.wire
-            .write_frame(&frame)
-            .await
-            .map_err(|e| AgentClientError::Lost(e.to_string()))?;
-        loop {
-            let read = tokio::time::timeout(
-                GAP_TIMEOUT,
-                self.wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN),
-            )
-            .await;
-            let frame = match read {
-                Err(_) => {
-                    // A gap timeout ends the stream — and therefore the local
-                    // connection. It is not a wire violation, so no reset.
-                    return Err(AgentClientError::Lost("gap timeout".into()));
-                }
-                Ok(Err(e)) => {
-                    if e.is_violation() {
-                        self.wire.reset();
-                    }
-                    return Err(AgentClientError::Lost(e.to_string()));
-                }
-                Ok(Ok(f)) => f,
+    pub fn request(
+        &mut self,
+        message: Vec<u8>,
+    ) -> impl std::future::Future<Output = Result<Zeroizing<Vec<u8>>, AgentClientError>> + Send + '_
+    {
+        // Guard at call time, even if the returned future is never polled.
+        let mut message = Zeroizing::new(message);
+        async move {
+            let frame = AgentFrame {
+                body: Some(agent_frame::Body::Request(AgentRequest {
+                    message: std::mem::take(&mut *message),
+                })),
             };
-            match frame.body {
-                Some(agent_frame::Body::Reply(reply)) => {
-                    if !inner_message_is_relayable(&reply.message) {
-                        self.wire.reset();
-                        return Err(AgentClientError::Lost("reply message out of bounds".into()));
+            self.wire
+                .write_frame(&frame)
+                .await
+                .map_err(|e| AgentClientError::Lost(e.to_string()))?;
+            loop {
+                let read = tokio::time::timeout(
+                    GAP_TIMEOUT,
+                    self.wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN),
+                )
+                .await;
+                let frame = match read {
+                    Err(_) => {
+                        // A gap timeout ends the stream — and therefore the local
+                        // connection. It is not a wire violation, so no reset.
+                        return Err(AgentClientError::Lost("gap timeout".into()));
                     }
-                    return Ok(reply.message);
+                    Ok(Err(e)) => {
+                        if e.is_violation() {
+                            self.wire.reset();
+                        }
+                        return Err(AgentClientError::Lost(e.to_string()));
+                    }
+                    Ok(Ok(f)) => f,
+                };
+                match frame.body {
+                    Some(agent_frame::Body::Reply(mut reply)) => {
+                        if !inner_message_is_relayable(&reply.message) {
+                            self.wire.reset();
+                            return Err(AgentClientError::Lost(
+                                "reply message out of bounds".into(),
+                            ));
+                        }
+                        return Ok(Zeroizing::new(std::mem::take(&mut reply.message)));
+                    }
+                    Some(agent_frame::Body::Refused(r)) => {
+                        return Err(AgentClientError::Refused(r.reason));
+                    }
+                    // Legal in both accepted-idle and request-pending; resets the
+                    // gap timer by arriving.
+                    Some(agent_frame::Body::Progress(_)) => continue,
+                    // A `request` arriving at the DIALER is a recognized arm in
+                    // an illegal direction: a wire violation.
+                    Some(agent_frame::Body::Request(_)) => {
+                        self.wire.reset();
+                        return Err(AgentClientError::Lost(
+                            "request arrived at the dialer".into(),
+                        ));
+                    }
+                    // Absent or unrecognized: ignored, resets no timer. The
+                    // timeout below is re-armed from the SAME deadline budget
+                    // because the loop re-enters `timeout` — see the note on the
+                    // gap timer's reset rule.
+                    None => continue,
                 }
-                Some(agent_frame::Body::Refused(r)) => {
-                    return Err(AgentClientError::Refused(r.reason));
-                }
-                // Legal in both accepted-idle and request-pending; resets the
-                // gap timer by arriving.
-                Some(agent_frame::Body::Progress(_)) => continue,
-                // A `request` arriving at the DIALER is a recognized arm in
-                // an illegal direction: a wire violation.
-                Some(agent_frame::Body::Request(_)) => {
-                    self.wire.reset();
-                    return Err(AgentClientError::Lost(
-                        "request arrived at the dialer".into(),
-                    ));
-                }
-                // Absent or unrecognized: ignored, resets no timer. The
-                // timeout below is re-armed from the SAME deadline budget
-                // because the loop re-enters `timeout` — see the note on the
-                // gap timer's reset rule.
-                None => continue,
             }
         }
     }
@@ -1942,6 +2030,99 @@ mod tests {
     const SANDBOX: &str = "00000000-0000-4000-8000-0000000005b0";
     const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
+    #[tokio::test]
+    async fn consumed_and_malformed_frames_leave_no_body_in_the_wire_buffer() {
+        for malformed in [false, true] {
+            let (mut client, server) = tokio::io::duplex(4096);
+            let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
+            let mut body = request_frame(b"SIGNATURE-OR-TBS-SENTINEL".to_vec()).encode_to_vec();
+            if malformed {
+                body.push(0xff);
+            }
+            client
+                .write_all(&framed_claim(body.len() as u32, &body))
+                .await
+                .unwrap();
+            let read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN).await;
+            assert_eq!(read.is_err(), malformed);
+            assert!(
+                wire.buf.iter().all(|byte| *byte == 0),
+                "a consumed or rejected frame must be scrubbed from the reusable buffer"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_partial_read_is_preserved_until_reset_then_scrubbed() {
+        let (mut client, server) = tokio::io::duplex(4096);
+        let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
+        client
+            .write_all(&framed_claim(100, b"PARTIAL-SECRET"))
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(10),
+                wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN)
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            wire.filled > 4,
+            "the read consumed a partial body before cancellation"
+        );
+        assert!(
+            wire.buf
+                .windows(b"PARTIAL-SECRET".len())
+                .any(|w| w == b"PARTIAL-SECRET")
+        );
+        wire.reset();
+        assert!(wire.buf.iter().all(|b| *b == 0));
+        assert_eq!(wire.filled, 0);
+    }
+
+    #[test]
+    fn guarded_payloads_preserve_protobuf_encoding_and_last_field_wins() {
+        #[derive(Clone, PartialEq, Message)]
+        struct Original {
+            #[prost(bytes = "vec", tag = "1")]
+            message: Vec<u8>,
+        }
+        let first = Original {
+            message: b"first-secret".to_vec(),
+        }
+        .encode_to_vec();
+        let last = Original {
+            message: b"last-secret".to_vec(),
+        }
+        .encode_to_vec();
+        let mut duplicate = first;
+        duplicate.extend_from_slice(&last);
+        duplicate.extend_from_slice(&[0x12, 1, 0]); // unknown field
+        let mut request = AgentRequest::decode(duplicate.as_slice()).unwrap();
+        let reply = AgentReply::decode(duplicate.as_slice()).unwrap();
+        assert_eq!(request.encode_to_vec(), last);
+        assert_eq!(reply.encode_to_vec(), last);
+        request.clear();
+        assert!(request.message.is_empty());
+        assert!(request.encode_to_vec().is_empty());
+        // A payload followed by an invalid field must reject the whole frame.
+        duplicate.push(0xff);
+        assert!(AgentRequest::decode(duplicate.as_slice()).is_err());
+    }
+
+    #[test]
+    fn agent_payload_debug_is_redacted() {
+        let frame = request_frame(b"PAYLOAD-SENTINEL".to_vec());
+        let formatted = format!("{frame:?}");
+        assert!(
+            !formatted.contains("80, 65, 89, 76, 79, 65, 68"),
+            "protobuf Debug must not disclose protocol payload bytes"
+        );
+        assert!(!formatted.contains("PAYLOAD-SENTINEL"));
+    }
+
     // -------------------------------------------------------------------
     // Fixtures (`Rig`, never `Harness` — `Harness` is a domain type here)
     // -------------------------------------------------------------------
@@ -2076,10 +2257,14 @@ mod tests {
             &mut self,
             _peer: MeshId,
             _set: AuthorizedSet,
-            message: Vec<u8>,
+            message: Zeroizing<Vec<u8>>,
             keys: &dyn AgentKeySink,
         ) -> AgentOutcome {
-            self.observed.lock().unwrap().requests.push(message);
+            self.observed
+                .lock()
+                .unwrap()
+                .requests
+                .push(message.to_vec());
             if let Some(fp) = &self.report_key {
                 let answer = keys.served(fp).await;
                 self.observed
@@ -2641,7 +2826,7 @@ mod tests {
             AgentOutcome::Refused {
                 reason: "key_not_covered".into(),
             },
-            AgentOutcome::Reply(b"signature".to_vec()),
+            AgentOutcome::Reply(b"signature".to_vec().into()),
         ]);
         let mut rig = StreamRig::start(handler, observed);
         rig.write(&framed(&open_frame())).await;
@@ -2760,10 +2945,14 @@ mod tests {
                 &mut self,
                 _peer: MeshId,
                 _set: AuthorizedSet,
-                message: Vec<u8>,
+                message: Zeroizing<Vec<u8>>,
                 _keys: &dyn AgentKeySink,
             ) -> AgentOutcome {
-                self.observed.lock().unwrap().requests.push(message);
+                self.observed
+                    .lock()
+                    .unwrap()
+                    .requests
+                    .push(message.to_vec());
                 std::future::pending().await
             }
             async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64) {
@@ -2860,12 +3049,16 @@ mod tests {
             &mut self,
             _peer: MeshId,
             _set: AuthorizedSet,
-            message: Vec<u8>,
+            message: Zeroizing<Vec<u8>>,
             _keys: &dyn AgentKeySink,
         ) -> AgentOutcome {
-            self.observed.lock().unwrap().requests.push(message);
+            self.observed
+                .lock()
+                .unwrap()
+                .requests
+                .push(message.to_vec());
             self.release.notified().await;
-            AgentOutcome::Reply(b"sig".to_vec())
+            AgentOutcome::Reply(b"sig".to_vec().into())
         }
         async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64) {
             self.observed.lock().unwrap().ended.push((end, requests));
@@ -3122,12 +3315,16 @@ mod tests {
                 &mut self,
                 _peer: MeshId,
                 _set: AuthorizedSet,
-                message: Vec<u8>,
+                message: Zeroizing<Vec<u8>>,
                 _keys: &dyn AgentKeySink,
             ) -> AgentOutcome {
-                self.observed.lock().unwrap().requests.push(message);
+                self.observed
+                    .lock()
+                    .unwrap()
+                    .requests
+                    .push(message.to_vec());
                 self.release.notified().await;
-                AgentOutcome::Reply(b"sig".to_vec())
+                AgentOutcome::Reply(b"sig".to_vec().into())
             }
             async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64) {
                 self.observed.lock().unwrap().ended.push((end, requests));
@@ -3317,7 +3514,7 @@ mod tests {
                 &mut self,
                 _p: MeshId,
                 _s: AuthorizedSet,
-                _m: Vec<u8>,
+                _m: Zeroizing<Vec<u8>>,
                 _k: &dyn AgentKeySink,
             ) -> AgentOutcome {
                 std::future::pending().await
@@ -3412,7 +3609,7 @@ mod tests {
             .request(b"sign".to_vec())
             .await
             .expect("progress must reset the gap");
-        assert_eq!(reply, b"sig".to_vec());
+        assert_eq!(reply.as_slice(), b"sig");
         server_task.await.unwrap();
 
         // Half two: silence past the gap ends the stream, terminally.

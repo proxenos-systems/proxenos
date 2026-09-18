@@ -362,7 +362,7 @@ async fn measure_the_refusal_rate_a_hostile_peer_can_force() {
             .request(
                 endpoint(2),
                 rig.snapshot(),
-                sign_request(&rig.key, &sshsig("not-git")),
+                sign_request(&rig.key, &sshsig("not-git")).into(),
                 &sink,
             )
             .await;
@@ -476,7 +476,7 @@ async fn reason_census() -> Vec<String> {
         rig.install(1, rig.binding(&[PEER]));
         let mut session = rig.accept(endpoint(2)).await;
         let outcome = session
-            .request(endpoint(2), rig.snapshot(), message, &Sink::ok())
+            .request(endpoint(2), rig.snapshot(), message.into(), &Sink::ok())
             .await;
         for row in rig.rows().await {
             if row.outcome == "refused" {

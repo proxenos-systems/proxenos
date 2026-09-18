@@ -717,7 +717,12 @@ async fn a_peers_identities_are_filtered_at_every_posture_and_a_prompt_only_key_
         let sink = Sink::ok();
 
         let outcome = session
-            .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                identities_request().into(),
+                &sink,
+            )
             .await;
         let AgentOutcome::Reply(message) = outcome else {
             panic!("identities must be served at posture {}", posture.as_str());
@@ -764,7 +769,12 @@ async fn a_peers_identities_are_filtered_at_every_posture_and_a_prompt_only_key_
     let sink = Sink::ok();
 
     let outcome = session
-        .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &sink,
+        )
         .await;
     let AgentOutcome::Reply(message) = outcome else {
         panic!("identities are still SERVED; the key is what is withheld")
@@ -784,7 +794,7 @@ async fn a_peers_identities_are_filtered_at_every_posture_and_a_prompt_only_key_
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &sshsig("git")),
+            sign_request(&rig.key, &sshsig("git")).into(),
             &sink,
         )
         .await;
@@ -814,7 +824,7 @@ async fn an_allowed_sign_records_its_key_before_the_upstream_and_relays_the_sign
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &sshsig("git")),
+            sign_request(&rig.key, &sshsig("git")).into(),
             &sink,
         )
         .await;
@@ -864,7 +874,7 @@ async fn an_unacknowledged_key_record_ends_the_stream_before_any_upstream_contac
             .request(
                 endpoint(2),
                 rig.snapshot(),
-                sign_request(&rig.key, &sshsig("git")),
+                sign_request(&rig.key, &sshsig("git")).into(),
                 &sink,
             )
             .await;
@@ -903,7 +913,7 @@ async fn a_refusal_crosses_typed_and_never_as_a_failure_reply() {
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.other, &sshsig("git")),
+            sign_request(&rig.other, &sshsig("git")).into(),
             &sink,
         )
         .await;
@@ -922,7 +932,7 @@ async fn a_refusal_crosses_typed_and_never_as_a_failure_reply() {
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &sshsig("not-git")),
+            sign_request(&rig.key, &sshsig("not-git")).into(),
             &sink,
         )
         .await;
@@ -960,7 +970,7 @@ async fn two_streams_never_share_an_upstream_connection() {
             .request(
                 endpoint(2),
                 rig.snapshot(),
-                sign_request(&rig.key, &sshsig("git")),
+                sign_request(&rig.key, &sshsig("git")).into(),
                 &sink,
             )
             .await;
@@ -1002,7 +1012,7 @@ async fn a_set_installed_between_two_requests_changes_the_seconds_verdict() {
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &sshsig("git")),
+            sign_request(&rig.key, &sshsig("git")).into(),
             &sink,
         )
         .await;
@@ -1018,7 +1028,7 @@ async fn a_set_installed_between_two_requests_changes_the_seconds_verdict() {
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &sshsig("git")),
+            sign_request(&rig.key, &sshsig("git")).into(),
             &sink,
         )
         .await;
@@ -1054,7 +1064,12 @@ async fn omission_cuts_an_identities_only_stream_at_its_next_request() {
     let sink = Sink::ok();
 
     let served = session
-        .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &sink,
+        )
         .await;
     assert!(matches!(served, AgentOutcome::Reply(_)));
 
@@ -1062,7 +1077,12 @@ async fn omission_cuts_an_identities_only_stream_at_its_next_request() {
     // on this stream, so nothing but the naming gate can cut it.
     rig.omit(2);
     let outcome = session
-        .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &sink,
+        )
         .await;
     assert!(
         matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "no_matching_grant"),
@@ -1098,7 +1118,7 @@ async fn the_seat_proves_the_destination_itself_and_catches_a_session_mismatch()
     // The bind crosses as a raw extension message and this seat verifies it.
     let bind = bind_message(&rig.host);
     let outcome = session
-        .request(endpoint(2), rig.snapshot(), bind, &sink)
+        .request(endpoint(2), rig.snapshot(), bind.into(), &sink)
         .await;
     assert!(
         matches!(outcome, AgentOutcome::Reply(_)),
@@ -1113,7 +1133,7 @@ async fn the_seat_proves_the_destination_itself_and_catches_a_session_mismatch()
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &userauth(&rig.key, None, "git")),
+            sign_request(&rig.key, &userauth(&rig.key, None, "git")).into(),
             &sink,
         )
         .await;
@@ -1140,7 +1160,7 @@ async fn the_seat_proves_the_destination_itself_and_catches_a_session_mismatch()
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &other_session),
+            sign_request(&rig.key, &other_session).into(),
             &sink,
         )
         .await;
@@ -1164,7 +1184,12 @@ async fn one_streams_bind_does_not_prove_another_streams_destination() {
 
     assert!(matches!(
         bound
-            .request(endpoint(2), rig.snapshot(), bind_message(&rig.host), &sink)
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                bind_message(&rig.host).into(),
+                &sink
+            )
             .await,
         AgentOutcome::Reply(_)
     ));
@@ -1173,7 +1198,7 @@ async fn one_streams_bind_does_not_prove_another_streams_destination() {
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &userauth(&rig.key, None, "git")),
+            sign_request(&rig.key, &userauth(&rig.key, None, "git")).into(),
             &sink,
         )
         .await;
@@ -1211,7 +1236,7 @@ async fn retention_never_spends_has_no_advisory_collapse_and_fails_closed() {
                 .request(
                     endpoint(2),
                     rig.snapshot(),
-                    sign_request(&rig.key, &sshsig("git")),
+                    sign_request(&rig.key, &sshsig("git")).into(),
                     &sink
                 )
                 .await,
@@ -1233,7 +1258,7 @@ async fn retention_never_spends_has_no_advisory_collapse_and_fails_closed() {
                     .request(
                         endpoint(2),
                         rig.snapshot(),
-                        sign_request(&rig.key, &sshsig("git")),
+                        sign_request(&rig.key, &sshsig("git")).into(),
                         &sink
                     )
                     .await,
@@ -1338,7 +1363,7 @@ async fn a_refusal_flood_is_bounded_per_peer_and_reason_and_the_pair_stays_atomi
                 .request(
                     endpoint(2),
                     rig.snapshot(),
-                    sign_request(&rig.key, &sshsig("not-git")),
+                    sign_request(&rig.key, &sshsig("not-git")).into(),
                     &sink,
                 )
                 .await;
@@ -1355,7 +1380,7 @@ async fn a_refusal_flood_is_bounded_per_peer_and_reason_and_the_pair_stays_atomi
                 .request(
                     endpoint(2),
                     rig.snapshot(),
-                    sign_request(&rig.other, &sshsig("git")),
+                    sign_request(&rig.other, &sshsig("git")).into(),
                     &sink,
                 )
                 .await;
@@ -1440,7 +1465,7 @@ async fn one_peers_flood_does_not_consume_another_peers_budget() {
                 .request(
                     endpoint(2),
                     rig.snapshot(),
-                    sign_request(&rig.key, &sshsig("not-git")),
+                    sign_request(&rig.key, &sshsig("not-git")).into(),
                     &sink,
                 )
                 .await;
@@ -1449,7 +1474,7 @@ async fn one_peers_flood_does_not_consume_another_peers_budget() {
             .request(
                 endpoint(3),
                 rig.snapshot(),
-                sign_request(&rig.key, &sshsig("not-git")),
+                sign_request(&rig.key, &sshsig("not-git")).into(),
                 &sink,
             )
             .await;
@@ -1500,7 +1525,7 @@ async fn a_served_row_is_never_budgeted_after_the_peers_refusals_are_exhausted()
                 .request(
                     endpoint(2),
                     rig.snapshot(),
-                    sign_request(&rig.key, &sshsig("not-git")),
+                    sign_request(&rig.key, &sshsig("not-git")).into(),
                     &sink,
                 )
                 .await;
@@ -1508,7 +1533,12 @@ async fn a_served_row_is_never_budgeted_after_the_peers_refusals_are_exhausted()
         // The same peer, same window, past its budget — and these are SERVED.
         for _ in 0..3 {
             let outcome = session
-                .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    identities_request().into(),
+                    &sink,
+                )
                 .await;
             assert!(
                 matches!(outcome, AgentOutcome::Reply(_)),
@@ -1603,7 +1633,12 @@ async fn a_close_row_carries_the_streams_identity_and_its_request_count() {
     let sink = Sink::ok();
     for _ in 0..2 {
         let outcome = session
-            .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                identities_request().into(),
+                &sink,
+            )
             .await;
         assert!(matches!(outcome, AgentOutcome::Reply(_)));
     }
@@ -1677,7 +1712,7 @@ async fn every_stream_end_maps_to_its_own_close_reason() {
         .request(
             endpoint(2),
             rig.snapshot(),
-            identities_request(),
+            identities_request().into(),
             &Sink::ok(),
         )
         .await;
@@ -1716,7 +1751,7 @@ async fn a_close_row_is_written_even_once_the_peers_refusals_are_all_withheld() 
                 .request(
                     endpoint(2),
                     rig.snapshot(),
-                    sign_request(&rig.key, &sshsig("not-git")),
+                    sign_request(&rig.key, &sshsig("not-git")).into(),
                     &sink,
                 )
                 .await;
@@ -1777,7 +1812,7 @@ async fn decide(rig: &Rig, principal: Option<AttestedPrincipal>) -> Decided {
             .request(
                 endpoint(2),
                 rig.snapshot(),
-                sign_request(&rig.key, &sshsig("git")),
+                sign_request(&rig.key, &sshsig("git")).into(),
                 &sink,
             )
             .await,
@@ -1787,13 +1822,18 @@ async fn decide(rig: &Rig, principal: Option<AttestedPrincipal>) -> Decided {
             .request(
                 endpoint(2),
                 rig.snapshot(),
-                sign_request(&rig.other, &sshsig("git")),
+                sign_request(&rig.other, &sshsig("git")).into(),
                 &sink,
             )
             .await,
     );
     let identities = match session
-        .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &sink,
+        )
         .await
     {
         AgentOutcome::Reply(message) => parse_identities_answer(&message[1..])
@@ -2022,7 +2062,7 @@ async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact()
             session.request(
                 endpoint(2),
                 rig.snapshot(),
-                sign_request(&rig.key, &sshsig("git")),
+                sign_request(&rig.key, &sshsig("git")).into(),
                 &sink,
             )
         })
@@ -2055,7 +2095,7 @@ async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact()
         other.request(
             endpoint(3),
             rig.snapshot(),
-            sign_request(&rig.key, &sshsig("git")),
+            sign_request(&rig.key, &sshsig("git")).into(),
             &sink,
         ),
     )
@@ -2127,7 +2167,7 @@ async fn a_forwarding_bind_taints_the_stream_at_this_seat() {
         .request(
             endpoint(2),
             rig.snapshot(),
-            forwarding_bind(&rig.host),
+            forwarding_bind(&rig.host).into(),
             &sink,
         )
         .await;
@@ -2142,7 +2182,7 @@ async fn a_forwarding_bind_taints_the_stream_at_this_seat() {
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &sshsig("git")),
+            sign_request(&rig.key, &sshsig("git")).into(),
             &sink,
         )
         .await;
@@ -2168,7 +2208,7 @@ async fn a_forwarding_bind_taints_the_stream_at_this_seat() {
         .request(
             endpoint(2),
             rig.snapshot(),
-            sign_request(&rig.key, &sshsig("git")),
+            sign_request(&rig.key, &sshsig("git")).into(),
             &sink,
         )
         .await;
@@ -2200,7 +2240,7 @@ async fn a_non_renderable_context_is_refused_at_this_seats_parse() {
             .request(
                 endpoint(2),
                 rig.snapshot(),
-                sign_request(&rig.key, &sshsig(bad)),
+                sign_request(&rig.key, &sshsig(bad)).into(),
                 &sink,
             )
             .await;

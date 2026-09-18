@@ -766,7 +766,7 @@ pub struct AgentOpen { pub correlation_id: String, pub principal: Option<Atteste
 pub struct AttestedPrincipal { pub sandbox_id: String, pub recipe_content_hash: String }
 pub enum AgentOpenVerdict { Accepted(Box<dyn AgentSession>), Refused { reason: String } }
 pub enum AgentOutcome {
-    Reply(Vec<u8>),
+    Reply(Zeroizing<Vec<u8>>),
     Refused { reason: String },
     /// Write `refused{reason}`, then end the stream — the local driver's
     /// refuse-then-close for an upstream I/O or framing fault.
@@ -794,7 +794,7 @@ pub trait AgentSession: Send {
     /// One request. `peer` and `set` arrive PER REQUEST — the session holds
     /// no resolved requester. An allowed signature's key is reported through
     /// `keys` BEFORE any upstream contact.
-    async fn request(&mut self, peer: MeshId, set: AuthorizedSet, message: Vec<u8>,
+    async fn request(&mut self, peer: MeshId, set: AuthorizedSet, message: Zeroizing<Vec<u8>>,
                      keys: &dyn AgentKeySink) -> AgentOutcome;
     /// Exactly once, after the last `request` returned or was cancelled:
     /// the session writes its close row here (`Drop` cannot tell a clean
@@ -2106,6 +2106,25 @@ label (threat model). Absorbing the spent-count read (decision 11).
 | Key comments (operator metadata) | The key-holding seat only | Rewritten to fingerprints before any identities answer leaves the seat | Never another seat's wire, rows or logs |
 | A signature in transit | Both proxds' RAM; the QUIC stream | Plaintext inside TLS 1.3 between the two endpoints; zeroized buffers | The two daemons; never the relay |
 | The host-door socket | `<state_dir>/ssh/agent.sock` on the dialing seat | A 0600 Unix socket in a 0700 directory, peer-uid checked at accept | Any process at the daemon user's uid |
+
+Security-review implementation correction: application-owned mesh read/write
+buffers, decoded request/reply payloads and the daemon seam's message carriers
+now wipe their bytes on completion or drop, including cancelled queued work and
+malformed frames. Partial reads retain their bytes only while they can still be
+resumed, and reset scrubs them. The two raw-payload protobuf messages preserve
+the same tags and encoding; their decoder wipes replaced fields without an
+intermediate byte allocation, and Debug reports length only. The Rust seam uses
+`Zeroizing<Vec<u8>>` for requests and replies; the dialing convenience method
+still accepts a `Vec<u8>` and guards it before returning its future. No wire,
+private-key custody, or protocol-core change. This describes application-owned
+storage; it is not an allocator or QUIC-dependency memory-erasure proof.
+
+The pins `consumed_and_malformed_frames_leave_no_body_in_the_wire_buffer` and
+`agent_payload_debug_is_redacted` both failed before the fix (run
+`728185ef-8b0b-4d5c-9b36-33c3dc132c66`). Cancellation/reset and duplicate-field
+protobuf compatibility have separate pins, and the committed wire vectors
+remain byte-identical.
+
 
 Nothing new is generated, backed up, or recovered.
 

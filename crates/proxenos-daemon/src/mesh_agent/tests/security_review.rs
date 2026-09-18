@@ -53,7 +53,7 @@ async fn cancelled_verdict_denial_keeps_both_audit_rows() {
     let message = sign_request(&rig.key, &sshsig("not-git"));
     let request = tokio::spawn(async move {
         session
-            .request(endpoint(2), set, message, &Sink::ok())
+            .request(endpoint(2), set, message.into(), &Sink::ok())
             .await
     });
     tokio::time::timeout(Duration::from_secs(2), held.entered.notified())
@@ -100,7 +100,7 @@ async fn spent_requests_keep_outcomes_when_upstream_is_unavailable() {
         for _ in 0..count {
             let mut session = rig.accept(endpoint(2)).await;
             let outcome = session.request(endpoint(2), rig.snapshot(),
-                sign_request(&rig.key, &sshsig("git")), &Sink::ok()).await;
+                sign_request(&rig.key, &sshsig("git")).into(), &Sink::ok()).await;
             assert!(matches!(outcome, AgentOutcome::Refused { reason } | AgentOutcome::RefusedThenEnd { reason } if reason == "upstream_unavailable"));
         }
         if window() != start { return false; }
@@ -110,7 +110,7 @@ async fn spent_requests_keep_outcomes_when_upstream_is_unavailable() {
         assert!(rows.iter().all(|row| row.suppressed.is_none()));
         let mut session = rig.accept(endpoint(2)).await;
         let exhausted = session.request(endpoint(2), rig.snapshot(),
-            sign_request(&rig.key, &sshsig("git")), &Sink::ok()).await;
+            sign_request(&rig.key, &sshsig("git")).into(), &Sink::ok()).await;
         assert!(matches!(exhausted, AgentOutcome::Refused { reason } if reason == "budget_exhausted"));
         true
     }).await;
@@ -136,7 +136,7 @@ async fn every_verdict_refusal_warns_even_after_audit_budget_exhaustion() {
             .request(
                 endpoint(2),
                 rig.snapshot(),
-                sign_request(&rig.key, &sshsig("not-git")),
+                sign_request(&rig.key, &sshsig("not-git")).into(),
                 &Sink::ok(),
             )
             .await;
@@ -169,7 +169,7 @@ async fn cancelled_counted_allow_keeps_spend_and_no_terminal_request_row() {
         let message = sign_request(&rig.key, &sshsig("git"));
         let request = tokio::spawn(async move {
             session
-                .request(endpoint(2), set, message, &Sink::ok())
+                .request(endpoint(2), set, message.into(), &Sink::ok())
                 .await
         });
         let entered = if cancel_at_audit {
@@ -199,7 +199,7 @@ async fn cancelled_counted_allow_keeps_spend_and_no_terminal_request_row() {
             .request(
                 endpoint(2),
                 rig.snapshot(),
-                sign_request(&rig.key, &sshsig("git")),
+                sign_request(&rig.key, &sshsig("git")).into(),
                 &Sink::ok(),
             )
             .await;
@@ -222,7 +222,7 @@ async fn uncounted_upstream_refusals_still_obey_the_budget() {
                 .request(
                     endpoint(2),
                     rig.snapshot(),
-                    sign_request(&rig.key, &sshsig("git")),
+                    sign_request(&rig.key, &sshsig("git")).into(),
                     &Sink::ok(),
                 )
                 .await;

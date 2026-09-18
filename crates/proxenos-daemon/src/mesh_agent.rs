@@ -578,8 +578,8 @@ use tokio::io::AsyncWriteExt as _;
 
 /// Strip the broker's 4-byte length prefix: the mesh wire carries ONE length,
 /// and the inner message is the type byte and its payload.
-fn inner_message(framed: &[u8]) -> Option<Vec<u8>> {
-    (framed.len() > 4).then(|| framed[4..].to_vec())
+fn inner_message(framed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    (framed.len() > 4).then(|| Zeroizing::new(framed[4..].to_vec()))
 }
 
 #[async_trait::async_trait]
@@ -588,7 +588,7 @@ impl AgentSession for KeyHoldingSession {
         &mut self,
         peer: MeshId,
         set: AuthorizedSet,
-        message: Vec<u8>,
+        message: Zeroizing<Vec<u8>>,
         keys: &dyn AgentKeySink,
     ) -> AgentOutcome {
         // Destructured up front so the borrow checker can see that the
@@ -733,6 +733,7 @@ impl AgentSession for KeyHoldingSession {
             *local_close = Some("framing");
             return AgentOutcome::End;
         };
+        let framed = Zeroizing::new(framed);
         if driver.push(&framed).is_err() {
             *local_close = Some("framing");
             return AgentOutcome::End;
