@@ -941,6 +941,11 @@ message AgentRequestPayload {
   // written one. Present zero reports no withheld rows; ABSENT means
   // suppression accounting is not reported at all (older or local producers).
   optional uint32 suppressed = 34;
+  // gortyn/4.2 security review: the TLS-verified connection peer (hex), or ""
+  // off the mesh plane. Attributable even when the requester does not resolve,
+  // which is exactly when `peer_device_uuid` is empty. Recorded, never an
+  // authorization input.
+  string presenting_endpoint_id = 35;
 }
 
 // AUDITED: kind = "agent.connection_closed"
@@ -957,4 +962,10 @@ message AgentConnectionClosedPayload {
   string peer_device_uuid = 6;        // empty = local
   string direction = 7;               // served | dialed | empty (local)
   string correlation_id = 8;          // canonical uuid, else empty
+  // gortyn/4.2 security review: the TLS-verified connection peer (hex), or ""
+  // off the mesh plane. The close row's ONLY authenticated attribution — its
+  // `connection_id` join to the request rows fails when those rows were
+  // cancelled or withheld by the refusal budget, and `correlation_id` is a
+  // dialer assertion, not identity. Recorded, never an authorization input.
+  string presenting_endpoint_id = 9;
 }

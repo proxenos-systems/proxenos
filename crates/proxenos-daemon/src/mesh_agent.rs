@@ -415,7 +415,7 @@ impl AgentHandler for KernelAgentHandler {
                     suppressed: Some(suppressed),
                     ..Default::default()
                 };
-                stamp(&mut row, &requester, &open);
+                stamp(&mut row, peer, &requester, &open);
                 inner.append(row).await;
             }
             return AgentOpenVerdict::Refused {
@@ -447,9 +447,11 @@ impl AgentHandler for KernelAgentHandler {
                     reason: DenyReason::NoMatchingGrant.as_str().to_owned(),
                 }
             }
-            Ok(_) => {
-                AgentOpenVerdict::Accepted(Box::new(KeyHoldingSession::new(inner.clone(), open)))
-            }
+            Ok(_) => AgentOpenVerdict::Accepted(Box::new(KeyHoldingSession::new(
+                inner.clone(),
+                peer,
+                open,
+            ))),
         }
     }
 
@@ -477,8 +479,9 @@ impl AgentHandler for KernelAgentHandler {
 }
 
 /// The mesh appends every row this seat writes carries.
-fn stamp(row: &mut AgentRequestPayload, requester: &str, open: &AgentOpen) {
+fn stamp(row: &mut AgentRequestPayload, peer: MeshId, requester: &str, open: &AgentOpen) {
     row.peer_device_uuid = requester.to_owned();
+    row.presenting_endpoint_id = hex(&peer);
     row.direction = DIRECTION_SERVED.into();
     row.correlation_id = open.correlation_id.clone();
     if let Some(principal) = &open.principal {
@@ -492,6 +495,15 @@ fn stamp(row: &mut AgentRequestPayload, requester: &str, open: &AgentOpen) {
 struct KeyHoldingSession {
     inner: Arc<Inner>,
     open: AgentOpen,
+    /// The TLS-verified connection peer, kept for the CLOSE row's attribution.
+    ///
+    /// This is a TRANSPORT fact, not an authorization one, and decision 3 is
+    /// untouched by it: D3 forbids caching a resolved requester UUID, because
+    /// a newer set may re-bind an endpoint to another device. The endpoint
+    /// itself cannot be re-bound — it is what the TLS layer authenticated for
+    /// this connection — and nothing reads this field to decide anything.
+    /// `the_stored_endpoint_is_never_an_authorization_input` is the pin.
+    peer: MeshId,
     /// This STREAM's identity on the chain. A fresh uuid rather than the
     /// dialer's `correlation_id`, which is an unverified assertion and not
     /// required to be unique even across simultaneous streams.
@@ -519,10 +531,11 @@ struct KeyHoldingSession {
 }
 
 impl KeyHoldingSession {
-    fn new(inner: Arc<Inner>, open: AgentOpen) -> Self {
+    fn new(inner: Arc<Inner>, peer: MeshId, open: AgentOpen) -> Self {
         Self {
             inner,
             open,
+            peer,
             connection_id: uuid::Uuid::new_v4().to_string(),
             driver: Connection::new(),
             upstream: None,
@@ -633,6 +646,7 @@ impl AgentSession for KeyHoldingSession {
         let Self {
             inner,
             open,
+            peer: _session_peer,
             connection_id,
             driver,
             upstream,
@@ -869,7 +883,7 @@ impl AgentSession for KeyHoldingSession {
                     Some(BindOutcome::Refused(_)) => "refused",
                 }
                 .into();
-                stamp(&mut denial_row, &requester, open);
+                stamp(&mut denial_row, peer, &requester, open);
                 denial_row.request_index = Some(index);
                 let decision = signing_verdict(
                     &inner.plane,
@@ -974,7 +988,7 @@ impl AgentSession for KeyHoldingSession {
             Some(BindOutcome::Refused(_)) => "refused",
         }
         .into();
-        stamp(&mut row, &requester, open);
+        stamp(&mut row, peer, &requester, open);
         row.request_index = Some(index);
 
         // The detached verdict worker already wrote (or withheld) its denial
@@ -1057,6 +1071,11 @@ impl AgentSession for KeyHoldingSession {
                     // close path does not have; the row's correlation is the
                     // `connection_id` its request rows carry.
                     peer_device_uuid: String::new(),
+                    // The close path holds no snapshot to resolve a requester
+                    // from, but the ENDPOINT is authenticated and always
+                    // present — so a close row is attributable even when its
+                    // request rows were cancelled or withheld.
+                    presenting_endpoint_id: hex(&self.peer),
                     direction: DIRECTION_SERVED.to_owned(),
                     correlation_id: self.open.correlation_id.clone(),
                 },
@@ -1103,7 +1122,7 @@ async fn refuse(
             request_index: Some(index),
             ..Default::default()
         };
-        stamp(&mut row, requester, open);
+        stamp(&mut row, peer, requester, open);
         inner.append(row).await;
     }
 }

@@ -4414,6 +4414,7 @@ mod audit_payload_tests {
         let unchecked = audit_proto::AgentRequestPayload {
             sandbox_id: "sb-1".into(),
             connection_id: "c-1".into(),
+            presenting_endpoint_id: String::new(),
             message_type: 13,
             outcome: "served".into(),
             reason: String::new(),
@@ -4522,6 +4523,7 @@ mod audit_payload_tests {
         let closed = audit_proto::AgentConnectionClosedPayload {
             sandbox_id: "sb-1".into(),
             connection_id: "c-1".into(),
+            presenting_endpoint_id: String::new(),
             reason: "eof".into(),
             requests: 4,
             duration_us: 12_345,

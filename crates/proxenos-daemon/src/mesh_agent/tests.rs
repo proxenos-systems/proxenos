@@ -2699,3 +2699,87 @@ async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_a
         describe(&outcome)
     );
 }
+
+/// **Security review Q1 + D3.** The close row names its peer by the
+/// TLS-verified endpoint, and that stored endpoint is never an authorization
+/// input.
+///
+/// The gap this closes: `ended()` wrote an empty `peer_device_uuid`, so a
+/// close row's only link to a peer was the `connection_id` join to its request
+/// rows — and cancellation or the refusal budget is exactly what removes
+/// those. Under a flood the attribution disappeared precisely when it was
+/// wanted. The dialer's `correlation_id` is not a substitute: it is an
+/// assertion, not identity.
+///
+/// The second half is why this needed care rather than a field. Decision 3
+/// forbids the session holding a resolved requester UUID, because a newer set
+/// may re-bind an endpoint to a different device — so a cached UUID could let
+/// a stale connection sign. An ENDPOINT cannot be re-bound: it is what TLS
+/// authenticated for this connection. Keeping it is a transport fact, not an
+/// authorization one — but only while nothing reads it to decide. This asserts
+/// that directly, the P4-30 way: re-bind the endpoint to a device no record
+/// names, and the verdict must still change.
+#[tokio::test]
+async fn a_close_row_names_its_peer_by_endpoint_and_that_endpoint_decides_nothing() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    // A request that is REFUSED and whose row the budget would withhold under
+    // a flood — the case where the join to a request row is worth nothing.
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("not-git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Refused { .. }),
+        "{}",
+        describe(&outcome)
+    );
+
+    // The endpoint is authenticated and does NOT decide: re-bind it to a
+    // device no record names and the very next request must be refused.
+    rig.detach(&[(SEAT, 1), (OTHER, 2)]);
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "no_matching_grant"),
+        "the stored endpoint must not short-circuit the per-request resolution \
+         (D3): {}",
+        describe(&outcome)
+    );
+
+    session.ended(AgentStreamEnd::Local, 2).await;
+    let closed = rig.closed().await;
+    assert_eq!(closed.len(), 1);
+    assert_eq!(
+        closed[0].presenting_endpoint_id,
+        hex(&endpoint(2)),
+        "the close row is attributable to the TLS-verified peer whatever \
+         became of its request rows"
+    );
+    assert!(
+        closed[0].peer_device_uuid.is_empty(),
+        "and still names no RESOLVED requester: the close path holds no \
+         snapshot, and guessing one would be the cached-uuid bug D3 forbids"
+    );
+    // The request rows carry it too, including the one whose requester
+    // resolved to a device no record names.
+    let rows = rig.rows().await;
+    assert!(
+        rows.iter()
+            .all(|row| row.presenting_endpoint_id == hex(&endpoint(2))),
+        "every row of the stream is attributable to the same verified endpoint"
+    );
+}

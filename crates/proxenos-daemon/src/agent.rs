@@ -106,6 +106,8 @@ impl AgentBroker {
                     // that could read as one.
                     peer_device_uuid: String::new(),
                     direction: String::new(),
+                    // The local door has no mesh peer to name.
+                    presenting_endpoint_id: String::new(),
                     correlation_id: String::new(),
                 },
                 None,
