@@ -1950,3 +1950,113 @@ fn attested_slot_fixture() -> (
     });
     (runtime, rig, baseline)
 }
+
+// ---- P4-26: the daemon-wide pending-sign cap ----
+
+/// **P4-26, the cap half.** The daemon-wide pending-sign cap holds ACROSS
+/// peers and refuses `sign_capacity` before any upstream contact, leaving the
+/// stream up.
+///
+/// The turn is the per-peer half and lives in the mesh layer (pinned there);
+/// this is the fleet-wide multiplier decision 2 asks for — "a per-peer bound
+/// cannot bound nine peers" — and it is only observable with the upstream
+/// HELD, because a permit is released the moment a sign completes.
+///
+/// Two properties the arithmetic alone would not give. The cap is taken on the
+/// MESSAGE TYPE byte, before the core parses, so the refused request never
+/// reaches the upstream and never reaches the verdict; and the stream STAYS UP
+/// (`Refused`, not `RefusedThenEnd`) because teardown authority belongs to the
+/// sweep, not to a transient bound.
+#[tokio::test]
+async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact() {
+    let rig = Rig::with_members(
+        EnforcePosture::On,
+        &[(SEAT, 1), (PEER, 2), (OTHER, 3)],
+        true,
+    )
+    .await;
+    rig.install(1, rig.binding(&[PEER, OTHER]));
+    let sink = Sink::ok();
+
+    // Fill every permit from ONE peer, each on its own stream.
+    let mut held: Vec<Box<dyn AgentSession>> = Vec::new();
+    for _ in 0..AGENT_PENDING_SIGN_LIMIT {
+        held.push(rig.accept(endpoint(2)).await);
+    }
+    let mut inflight: Vec<_> = held
+        .iter_mut()
+        .map(|session| {
+            session.request(
+                endpoint(2),
+                rig.snapshot(),
+                sign_request(&rig.key, &sshsig("git")),
+                &sink,
+            )
+        })
+        .collect();
+    // Drive them to the held upstream. They cannot complete — the rig's
+    // upstream is parked until `release` — so a timeout here is the SUCCESS
+    // path and the way every permit ends up taken.
+    let parked = std::pin::pin!(futures_util::future::join_all(inflight.drain(..)));
+    tokio::select! {
+        _ = parked => panic!("the HELD upstream must not answer; the rig is broken"),
+        () = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+    }
+    assert_eq!(
+        rig.seen.lock().unwrap().len(),
+        AGENT_PENDING_SIGN_LIMIT,
+        "every permit is held by a request parked AT the upstream"
+    );
+
+    // A DIFFERENT peer, with its own turn and its own grant: the cap is
+    // daemon-wide, so it is refused all the same.
+    let mut other = rig.accept(endpoint(3)).await;
+    // BOUNDED, and the bound is load-bearing evidence rather than hygiene.
+    // With the cap removed this request proceeds to the HELD upstream and
+    // never returns, so without the timeout the splice reds as a 360 s
+    // harness timeout carrying no assertion — which is exactly the
+    // "incomplete evidence is never green" shape the testing rules warn
+    // about. With it, the splice fails in a second and says what happened.
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        other.request(
+            endpoint(3),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")),
+            &sink,
+        ),
+    )
+    .await
+    .expect(
+        "the cap must refuse WITHOUT contacting the upstream; a request that \
+         blocked here reached the held upstream, which means no permit was \
+         taken and the bound does not exist",
+    );
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "sign_capacity"),
+        "the cap is DAEMON-wide, not per peer, and REFUSES rather than ending \
+         the stream — teardown authority is the sweep's: {}",
+        describe(&outcome)
+    );
+    assert_eq!(
+        rig.seen.lock().unwrap().len(),
+        AGENT_PENDING_SIGN_LIMIT,
+        "the refused request never reached the upstream"
+    );
+    assert!(
+        rig.rows()
+            .await
+            .iter()
+            .any(|row| row.reason == "sign_capacity" && row.peer_device_uuid == OTHER),
+        "and it is recorded against the peer that was refused"
+    );
+
+    // Nothing else is driven here on purpose. Every upstream exchange on this
+    // rig is PARKED, so a follow-up request would block rather than observe
+    // anything — the first version of this pin added an identities leg to show
+    // the stream had stayed up and simply hung on the held upstream.
+    // `Refused` versus `RefusedThenEnd` already IS that property: the former
+    // leaves the session live, the latter ends it, and the assertion above
+    // discriminates between them.
+    rig.release.notify_waiters();
+}
