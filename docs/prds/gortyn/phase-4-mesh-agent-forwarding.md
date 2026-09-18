@@ -877,7 +877,7 @@ string forward_capability = 32;
 // open-time refusal, a request refused before forwarding. Zero is a real
 // index, so presence is explicit.
 optional uint64 request_index = 33;
-optional uint32 suppressed = 34;                // refusal rows withheld since the last written one
+optional uint32 suppressed = 34;                // refusal EVENTS withheld since the last written one
 
 // AgentConnectionClosedPayload — appends.
 string peer_device_uuid = 6;

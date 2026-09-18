@@ -176,6 +176,16 @@ gate ownership). The operator ruled the rest, each as recommended:
 11. **Q12 — compound items close with one line per sub-obligation** in the
     close text (`P4-1a`, …); the numbers do not change.
 
+Three read-only follow-ups followed (2026-09-17): round 1 BLOCK (nine
+completions the tree dictated — the mesh-owned turn, residual (ii) as the
+install→effective-sweep interval, the terminal table re-derived from the
+core, the handler's terminal outcomes, the budget's event unit and its
+stated concession, the set-of-halves door), round 2 BLOCK (the naming gate
+re-applied per request; the denied payload's fields; the reset rule), round
+3 **CLEAR** with one note: already-accepted request-carrying streams still
+write their final close rows after an omission — a finite tail bounded by
+P4-7, outside the refusal budget by decision 8.
+
 ## Declined, with the reason
 
 - **An idle ceiling on a stream with no request pending** (lenses f, g). It
