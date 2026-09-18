@@ -179,6 +179,28 @@ by leaving `future/0038`'s persona unserved.
    closed** rather than being ignored. No new grammar; the org narrows using the
    vocabulary that already exists.
 
+   - *Design input from the gortyn/4 planning (2026-09-17; this ADR is still
+     Draft).* Mesh agent forwarding shows where a discriminant-subset ceiling
+     has purchase and where it does not. On the DIALING seat it has: forwarding
+     is mediated by its own engine-plane variant (`agent_forward`, tag 29),
+     created deliberately so a ceiling can forbid "use another seat's agent"
+     without forbidding the local agent door (tag 28) — and because the door
+     checks the capability per request, the ceiling must be enforced at
+     CHECK, not only at issue: the host-side door's capabilities are
+     owner-issued User-bound through the ordinary issue door (the gortyn/4
+     Codex round replaced daemon issuance from config, 2026-09-17), so an
+     issue-time filter would see them, but a per-request check is still the
+     enforcement that binds. On the KEY-HOLDING seat it has NONE: serving
+     `proxenos/agent/1` is gated by `[mesh].serve_agent` plus a class-2
+     verdict, so a ceiling could forbid a seat from SERVING its agent only by
+     excluding `ssh-signing` entirely, which also ends local signing.
+     gortyn/4 names this and does not build around it. Two ways to close it
+     when this ADR leaves Draft: a serving-side engine-plane variant,
+     owner-armed like the host door's pair (so the retrofit costs operators
+     one arm step), or a binding-level narrowing on class 2's requester
+     dimension ("no peer requesters") — the second is a grammar beyond
+     "subset over discriminants", which is the thing to decide.
+
 7. **An org sees nothing about a seat.** No telemetry, no inventory, no
    heartbeat, no confirmation that a ceiling was applied. The org signs ceilings;
    it does not receive state. This is not an omission to be filled in later — it

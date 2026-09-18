@@ -139,6 +139,22 @@ both, differently:
      granted SSH to a specific mesh device (a test machine), and an agent
      granted a devcontainer target — neither of which has a live caller yet.*
 
+     *Re-asked at the gortyn/4 planning (2026-09-17) and answered the same
+     way for `ssh-signing`: mesh agent forwarding attributes to the SEAT
+     under signing-v1. The gate (decision 2) is still unbuilt, `ssh-signing`
+     was already born v1 at gortyn/3, and gortyn/4 adds no class — it consumes
+     v1's `requester_device_uuids`. What gortyn/4 does do is keep the v2 path
+     cheap across the mesh: `proxenos/agent/1`'s open frame names a
+     must-ignore attestation slot (ADR 0029 decision 2's scheduled duty),
+     populated today with the dialing seat's sandbox id and recipe content
+     hash and open to an agent uuid later, so a signing-v2 profile serves the
+     local door and the mesh tenant in ONE profile event. Reopening trigger:
+     decision 2 ships. Meanwhile per-sandbox control of forwarding exists on
+     the dialing seat through a new engine-plane grant (`agent_forward`, tag
+     29) — a separate discriminant from `SshDial`, not the `AgentBound` dial
+     authority sketched above, because dialing a seat and using a seat's
+     agent are different operations a ceiling must be able to separate.*
+
 5. **An agent belongs to exactly one seat-user and is created locally.** The
    owning `UserId` is fixed at creation and immutable; there is no transfer.
    Creation is an ordinary local operation on the owning seat, requiring no

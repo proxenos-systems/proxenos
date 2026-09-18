@@ -21,7 +21,13 @@
 > is deliberately NOT a resolution source. Any future authoritative
 > naming — phone-signed name bindings, the only form the naming
 > invariant admits as wire truth — serves BOTH surfaces; neither grows
-> a private name layer meanwhile.
+> a private name layer meanwhile. gortyn/phase-4's planning (2026-09-17)
+> names the THIRD consumer surface the trigger below anticipates: a
+> recipe's agent directive and the host-door config key each name their
+> key-holding seat by canonical uuid. Phase 4 stays uuid-only under this
+> doctrine; a future naming layer resolves name→uuid on the dialing seat
+> BEFORE the dial, so neither `proxenos/agent/1` nor any grant ever
+> carries a name.
 > **Trigger:** demand for fleet-consistent names across seats (the
 > alias file and the app map are both per-box), or a third consumer
 > surface appearing.
