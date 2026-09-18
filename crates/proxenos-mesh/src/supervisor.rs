@@ -4212,7 +4212,7 @@ mod tests {
     use super::*;
     use crate::coord_server::CoordServerState;
     use crate::{CLOSE_REVOKED, load_or_create_transport_key};
-    use proxenos_ipc::{AdmissionHook, MeshStream, PathMetrics};
+    use proxenos_ipc::{AdmissionHook, MeshStream, PathMetrics, PlainMeshStream};
     use proxenos_mesh_cert::{CertPayload, MeshRoot};
     use std::path::Path;
 
@@ -9183,11 +9183,14 @@ mod tests {
         let candidate_a = SeededConn::new(
             id_d,
             vec![
-                Box::new(a_near_one) as Box<dyn MeshStream>,
-                Box::new(a_near_two) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(a_near_one)) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(a_near_two)) as Box<dyn MeshStream>,
             ],
         );
-        let candidate_b = SeededConn::new(id_d, vec![Box::new(b_near) as Box<dyn MeshStream>]);
+        let candidate_b = SeededConn::new(
+            id_d,
+            vec![Box::new(PlainMeshStream::new(b_near)) as Box<dyn MeshStream>],
+        );
         let conn_a: Arc<dyn MeshConn> = Arc::new(candidate_a.clone());
         let conn_b: Arc<dyn MeshConn> = Arc::new(candidate_b.clone());
         let (loop_tx, mut loop_rx) = mpsc::channel(2);
@@ -9302,8 +9305,8 @@ mod tests {
         let candidate = SeededConn::new(
             id_d,
             vec![
-                Box::new(near_one) as Box<dyn MeshStream>,
-                Box::new(near_two) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(near_one)) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(near_two)) as Box<dyn MeshStream>,
             ],
         );
         let candidate_conn: Arc<dyn MeshConn> = Arc::new(candidate.clone());
@@ -9365,8 +9368,10 @@ mod tests {
         // Arc identity must select the newer canonical, never evict it merely
         // because the event carries SOME stale token.
         let (_late_far, late_near) = tokio::io::duplex(64);
-        let late_candidate =
-            SeededConn::new(id_d, vec![Box::new(late_near) as Box<dyn MeshStream>]);
+        let late_candidate = SeededConn::new(
+            id_d,
+            vec![Box::new(PlainMeshStream::new(late_near)) as Box<dyn MeshStream>],
+        );
         let late_conn: Arc<dyn MeshConn> = Arc::new(late_candidate.clone());
         let late_open = {
             let conn = late_conn.clone();
@@ -9455,7 +9460,10 @@ mod tests {
         // The live cached conn: injected directly (the raced-insert idiom),
         // seeded with one duplex stream whose far end serves the handshake.
         let (mut theirs, ours) = tokio::io::duplex(64 * 1024);
-        let cached = SeededConn::new(id_d, vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let cached = SeededConn::new(
+            id_d,
+            vec![Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>],
+        );
         let far_end = tokio::spawn(async move {
             let open: crate::ssh::SshOpenFrame =
                 crate::coord::read_frame(&mut theirs).await.unwrap();

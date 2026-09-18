@@ -79,8 +79,9 @@ pub use peer::PeerInfo;
 pub use peer::read_peer_info;
 #[cfg(feature = "mesh")]
 pub use transport::{
-    AdmissionHook, CloseCause, IrohConn, IrohTransport, MembershipView, MeshConn, MeshError,
-    MeshId, MeshStream, MeshTransport, PathKind, PathMetrics,
+    AdmissionHook, CloseCause, IrohBiStream, IrohConn, IrohTransport, MembershipView, MeshConn,
+    MeshError, MeshId, MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream,
+    STREAM_RESET_PROTOCOL_ERROR,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
 #[cfg(unix)]

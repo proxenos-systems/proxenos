@@ -787,7 +787,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use proxenos_ipc::{CloseCause, MeshError, MeshStream, PathMetrics};
+    use proxenos_ipc::{CloseCause, MeshError, MeshStream, PathMetrics, PlainMeshStream};
 
     use super::*;
 
@@ -887,7 +887,7 @@ mod tests {
             if self.handed_out.swap(true, Ordering::SeqCst) {
                 std::future::pending().await
             } else {
-                Ok(Box::new(StalledStream))
+                Ok(Box::new(PlainMeshStream::new(StalledStream)))
             }
         }
         fn close(&self, code: u32, reason: &[u8]) {

@@ -25,7 +25,10 @@
 //!   presence live above this seam.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
+use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -59,12 +62,168 @@ pub enum MeshError {
     Closed,
 }
 
-/// A mesh bidirectional stream. This bound is identical to the crate's
-/// `AsyncReadWriteUnpin`, so any `MeshStream` boxes straight into
+/// The stream error code [`MeshStream::reset`] aborts with. QUIC stream
+/// error codes are a SEPARATE space from the connection close codes in
+/// `proxenos-mesh`'s table, and like them this value is informational only —
+/// never trust-bearing. The number echoes `CLOSE_PROTOCOL_ERROR` because a
+/// reset is what a wire violation earns.
+pub const STREAM_RESET_PROTOCOL_ERROR: u32 = 4;
+
+/// A mesh bidirectional stream. The read/write bound is identical to the
+/// crate's `AsyncReadWriteUnpin`, so any `MeshStream` boxes straight into
 /// [`Connection::from_iroh_stream`](crate::Connection::from_iroh_stream) —
 /// the H5 seam.
-pub trait MeshStream: AsyncRead + AsyncWrite + Unpin + Send {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> MeshStream for T {}
+///
+/// **Why this is not a blanket impl over every duplex** (gortyn/4.1): the
+/// `proxenos/agent/1` tenant's terminal table distinguishes a clean FIN from
+/// a wire violation, and the peer must be able to tell them apart. Dropping
+/// a QUIC send half calls `finish()` — a clean FIN, which the peer reads as
+/// `Ok(0)`/EOF — so "drop the stream on a violation" would make every
+/// violation indistinguishable from an orderly end. [`Self::reset`] is the
+/// explicit abort: the peer's read fails with
+/// [`std::io::ErrorKind::ConnectionReset`] instead. A type that cannot
+/// actually reset has to say so ([`PlainMeshStream`]), which is why the
+/// blanket impl is gone.
+pub trait MeshStream: AsyncRead + AsyncWrite + Unpin + Send {
+    /// Abort the stream in BOTH directions, so the peer observes a transport
+    /// RESET rather than a FIN. Idempotent, synchronous, and infallible from
+    /// the caller's side: a stream already finished, reset, or riding a dead
+    /// connection has nothing left to abort, and the caller's next action is
+    /// the same either way.
+    ///
+    /// After `reset` the stream is unusable; reads and writes fail.
+    fn reset(&mut self);
+}
+
+impl MeshStream for Box<dyn MeshStream> {
+    fn reset(&mut self) {
+        (**self).reset();
+    }
+}
+
+/// A [`MeshStream`] over a duplex byte stream with no transport-level reset
+/// — an in-memory `tokio::io::duplex` pair, a pipe, a test stub.
+///
+/// `reset()` records the request and nothing else. **That recording is not
+/// evidence that any peer observed a reset**: a fake stream whose reset is a
+/// flag (or a drop) proves nothing about the wire, which is exactly why
+/// gortyn/4.1's P4-6 reset pin runs over the real iroh adapter and not over
+/// this type. Use [`Self::reset_observer`] to assert that the code under
+/// test ASKED for a reset; use a real endpoint pair to assert that the peer
+/// SAW one.
+pub struct PlainMeshStream<T> {
+    inner: T,
+    reset: Arc<AtomicBool>,
+}
+
+impl<T> PlainMeshStream<T> {
+    /// Wrap `inner`.
+    pub fn new(inner: T) -> Self {
+        Self {
+            inner,
+            reset: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// A handle that reads `true` once [`MeshStream::reset`] has been called
+    /// on this stream. See the type docs for what it does and does not prove.
+    pub fn reset_observer(&self) -> Arc<AtomicBool> {
+        self.reset.clone()
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for PlainMeshStream<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for PlainMeshStream<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> MeshStream for PlainMeshStream<T> {
+    fn reset(&mut self) {
+        // A duplex has no reset frame, and shutting the write side down
+        // needs a poll context this sync method does not have — so the
+        // honest act is to record the ask and let the caller drop the
+        // stream. See the type docs on what this does not prove.
+        self.reset.store(true, Ordering::SeqCst);
+    }
+}
+
+/// One iroh bidirectional stream: the `(recv, send)` pair joined into the
+/// one `AsyncRead + AsyncWrite` the seam speaks, retaining access to both
+/// halves so [`MeshStream::reset`] can abort them (gortyn/4.1).
+pub struct IrohBiStream {
+    inner: tokio::io::Join<iroh::endpoint::RecvStream, iroh::endpoint::SendStream>,
+}
+
+impl IrohBiStream {
+    fn new(recv: iroh::endpoint::RecvStream, send: iroh::endpoint::SendStream) -> Self {
+        Self {
+            inner: tokio::io::join(recv, send),
+        }
+    }
+}
+
+impl AsyncRead for IrohBiStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for IrohBiStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+impl MeshStream for IrohBiStream {
+    fn reset(&mut self) {
+        // RESET_STREAM on our send side is what the peer's reader turns into
+        // `ErrorKind::ConnectionReset`; STOP_SENDING on our recv side tells
+        // the peer to stop writing at us. Both answer `Err` on an already
+        // finished/reset/dead stream, which is nothing left to do.
+        let code = iroh::endpoint::VarInt::from_u32(STREAM_RESET_PROTOCOL_ERROR);
+        let _ = self.inner.writer_mut().reset(code);
+        let _ = self.inner.reader_mut().stop(code);
+    }
+}
 
 /// How a connection currently reaches its peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -789,7 +948,7 @@ impl MeshConn for IrohConn {
             .open_bi()
             .await
             .map_err(|e| MeshError::Stream(format!("open_bi: {e}")))?;
-        Ok(Box::new(tokio::io::join(recv, send)))
+        Ok(Box::new(IrohBiStream::new(recv, send)))
     }
 
     async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
@@ -798,7 +957,7 @@ impl MeshConn for IrohConn {
             .accept_bi()
             .await
             .map_err(|e| MeshError::Stream(format!("accept_bi: {e}")))?;
-        Ok(Box::new(tokio::io::join(recv, send)))
+        Ok(Box::new(IrohBiStream::new(recv, send)))
     }
 
     fn close(&self, code: u32, reason: &[u8]) {
@@ -1107,6 +1266,126 @@ mod tests {
         );
         let _ = done_tx.send(());
         assert_eq!(server.await.unwrap(), CloseCause::Local);
+    }
+
+    /// gortyn/4.1 P4-6, the SEAM half: over the REAL iroh adapter, a
+    /// `MeshStream::reset()` makes the peer's read fail
+    /// `ConnectionReset`, while dropping the stream makes the same read
+    /// return EOF. Both legs run on one connection pair, because the claim
+    /// is the DIFFERENCE between them — a test that only proved "reset ends
+    /// the stream" would pass against the pre-4.1 drop-is-finish behaviour
+    /// the tenant's terminal table cannot live with.
+    ///
+    /// This is deliberately not a stub test. `PlainMeshStream::reset` sets a
+    /// flag and `Drop` on a duplex half yields EOF for both cases, so a fake
+    /// stream cannot tell these two apart at all: only a real QUIC pair
+    /// carries RESET_STREAM.
+    #[tokio::test]
+    async fn reset_is_observed_as_a_transport_reset_and_drop_as_eof() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member_payload(id_a, "00000000-0000-4000-8000-0000000000ca"))
+                .unwrap(),
+            root.mint(member_payload(id_b, "00000000-0000-4000-8000-0000000000cb"))
+                .unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign snapshot");
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let authorized = Arc::new(RwLock::new(set));
+
+        let a = IrohTransport::bind_local(
+            sk_a,
+            vec![ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let b =
+            IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
+                .await
+                .unwrap();
+        let (a_id, a_hints) = (a.local_id(), a.bound_sockets());
+        let d = Duration::from_secs(10);
+
+        // The accepting side: two streams, the first reset, the second
+        // dropped. A byte is written on each first so the lazy QUIC stream
+        // actually reaches the peer's `accept_stream`.
+        //
+        // `primed` / `observed` remove two confounds a blind sleep leaves
+        // in: the dialer reads its priming bytes BEFORE either ending is
+        // issued (so an ending cannot race ahead of the data), and the
+        // endpoint stays alive until the dialer has observed both (so the
+        // no-reset splice below produces a clean EOF — the exact wrong
+        // behaviour — instead of an endpoint-drop transport error).
+        let (primed_tx, primed_rx) = tokio::sync::oneshot::channel::<()>();
+        let (observed_tx, observed_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let conn = a.accept().await.unwrap();
+            let mut reset_me = conn.accept_stream().await.unwrap();
+            reset_me.write_all(b"x").await.unwrap();
+            reset_me.flush().await.unwrap();
+            let mut drop_me = conn.accept_stream().await.unwrap();
+            drop_me.write_all(b"y").await.unwrap();
+            drop_me.flush().await.unwrap();
+            primed_rx.await.expect("dialer read its priming bytes");
+            reset_me.reset();
+            drop(reset_me);
+            drop(drop_me);
+            let _ = observed_rx.await;
+            conn
+        });
+
+        let conn = tokio::time::timeout(d, b.dial(a_id, &a_hints, ALPN))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut reset_side = conn.open_stream().await.unwrap();
+        reset_side.write_all(b"1").await.unwrap();
+        reset_side.flush().await.unwrap();
+        let mut drop_side = conn.open_stream().await.unwrap();
+        drop_side.write_all(b"2").await.unwrap();
+        drop_side.flush().await.unwrap();
+
+        let mut one = [0u8; 1];
+        reset_side.read_exact(&mut one).await.unwrap();
+        assert_eq!(&one, b"x");
+        drop_side.read_exact(&mut one).await.unwrap();
+        assert_eq!(&one, b"y");
+        primed_tx.send(()).expect("server awaiting the priming ack");
+
+        // The reset stream: the next read is an ERROR, and specifically
+        // ConnectionReset — not EOF, not a generic failure.
+        let err = tokio::time::timeout(d, reset_side.read(&mut one))
+            .await
+            .expect("reset read timed out")
+            .expect_err("a reset stream must not read EOF");
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::ConnectionReset,
+            "reset must surface as ConnectionReset, got {err:?}"
+        );
+
+        // The dropped stream: the next read is a clean EOF. This is the
+        // discriminating half — it is what makes "drop the stream" the WRONG
+        // answer for a wire violation.
+        let n = tokio::time::timeout(d, drop_side.read(&mut one))
+            .await
+            .expect("drop read timed out")
+            .expect("a finished stream reads EOF, not an error");
+        assert_eq!(n, 0, "a dropped send half FINISHES: the peer reads EOF");
+
+        let _ = observed_tx.send(());
+        drop(server.await.unwrap());
     }
 
     #[tokio::test]
