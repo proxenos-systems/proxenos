@@ -650,7 +650,7 @@ mod tests {
         ));
         crate::mesh_agent::warn_live_requester_rows(&rig.plane);
         let now = super::super::now_unix();
-        let record = |namespace: &str| {
+        let record = |namespace: &str, not_before_unix: u64| {
             rig.root
                 .mint_grant_record(
                     GRANT_SSH_SIGNING_PROFILE_V1,
@@ -670,7 +670,7 @@ mod tests {
                             ..Default::default()
                         }))
                         .unwrap(),
-                        not_before_unix: now - 60,
+                        not_before_unix,
                         expires_at_unix: now + 3600,
                         use_count: None,
                         human_in_loop: false,
@@ -678,10 +678,17 @@ mod tests {
                 )
                 .unwrap()
         };
-        let first = record("git");
-        let changed = record("file");
+        let first = record("git", now - 60);
+        let changed = record("file", now - 60);
         let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
-        for (seq, record) in [(1, first.clone()), (2, first), (3, changed)] {
+        let future = record("scheduled", now + 600);
+        for (seq, record) in [
+            (1, first.clone()),
+            (2, first),
+            (3, changed),
+            (4, future.clone()),
+            (5, future),
+        ] {
             let bytes = rig
                 .root
                 .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, vec![record])
@@ -698,29 +705,32 @@ mod tests {
             .root
             .sign_grant_set(
                 GRANT_SET_PROFILE_V1,
-                4,
+                6,
                 now,
                 None,
                 None,
-                vec![record("off")],
+                vec![record("off", now - 60)],
             )
             .unwrap()
             .encode_to_vec();
         let mut not_serving = rig.poller_at(|| NOW);
         assert_eq!(
             not_serving.on_tick(Some(bytes)).await,
-            Some(GrantSetOutcome::Installed { seq: 4 })
+            Some(GrantSetOutcome::Installed { seq: 6 })
         );
         let logs = std::fs::read_to_string(log.path()).unwrap();
         assert_eq!(logs.matches("NO grant set is installed").count(), 1);
         assert_eq!(
-            logs.matches("goes LIVE now").count(),
-            2,
-            "initial and changed peer records must WARN; unchanged delivery must not repeat them"
+            logs.matches("record names a PEER requester").count(),
+            3,
+            "initial, changed and future peer records must WARN; unchanged delivery must not repeat them"
         );
         assert!(logs.contains(OTHER));
         assert!(logs.contains("peer-signing"));
         assert!(logs.contains("namespaces=file"));
+        assert!(logs.contains("namespaces=scheduled"));
+        assert!(logs.contains("valid_now=false"));
+        assert!(logs.contains(&format!("not_before_unix={}", now + 600)));
         assert!(logs.contains("any_destination=false"));
     }
 

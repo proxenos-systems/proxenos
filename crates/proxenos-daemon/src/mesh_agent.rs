@@ -1037,7 +1037,7 @@ async fn refuse(
 }
 
 /// WARN one line per installed `ssh-signing` record that names a PEER
-/// requester — the rows going LIVE the moment this seat serves (P4-28).
+/// requester — authority that can become live while this seat serves (P4-28).
 ///
 /// This is the first of the approval surface's three carrying duties, and it
 /// exists because the phone's grant rendering cannot yet show a requester
@@ -1104,7 +1104,11 @@ pub(crate) fn warn_changed_requester_rows(
         {
             continue;
         }
-        let Some(current) = record.valid_at(now) else {
+        // A scheduled record needs disclosure when installed: its not-before
+        // boundary can activate it without another install or startup. This
+        // future instant is used only to READ the signed binding for the WARN;
+        // authorization continues to use the request's real clock.
+        let Some(current) = record.valid_at(now.max(record.not_before_unix())) else {
             continue;
         };
         let Ok(proxenos_grants::Binding::SshSigningV1(binding)) =
@@ -1118,17 +1122,18 @@ pub(crate) fn warn_changed_requester_rows(
         named += 1;
         if previous.is_some_and(|set| {
             set.records().iter().any(|old| {
-                old.valid_at(now).is_some_and(|old| {
-                    old.grant_id() == current.grant_id()
-                        && old.profile() == current.profile()
-                        && old.subject_user() == current.subject_user()
-                        && old.seat_device_uuid() == current.seat_device_uuid()
-                        && old.binding() == current.binding()
-                        && old.not_before_unix() == current.not_before_unix()
-                        && old.expires_at_unix() == current.expires_at_unix()
-                        && old.use_count() == current.use_count()
-                        && old.human_in_loop() == current.human_in_loop()
-                })
+                old.valid_at(now.max(old.not_before_unix()))
+                    .is_some_and(|old| {
+                        old.grant_id() == current.grant_id()
+                            && old.profile() == current.profile()
+                            && old.subject_user() == current.subject_user()
+                            && old.seat_device_uuid() == current.seat_device_uuid()
+                            && old.binding() == current.binding()
+                            && old.not_before_unix() == current.not_before_unix()
+                            && old.expires_at_unix() == current.expires_at_unix()
+                            && old.use_count() == current.use_count()
+                            && old.human_in_loop() == current.human_in_loop()
+                    })
             })
         }) {
             continue;
@@ -1146,9 +1151,11 @@ pub(crate) fn warn_changed_requester_rows(
             destinations = %binding.dest_hostkey_fingerprints.join(","),
             namespaces = %binding.sshsig_namespaces.join(","),
             human_in_loop = current.human_in_loop(),
+            not_before_unix = current.not_before_unix(),
             expires_at_unix = current.expires_at_unix(),
-            "serve_agent: this ssh-signing record names a PEER requester and goes LIVE now \
-             — any principal on that seat can ask for these keys"
+            valid_now = current.not_before_unix() <= now,
+            "serve_agent: this ssh-signing record names a PEER requester \
+             — within its validity window, any principal on that seat can ask for these keys"
         );
     }
     if named == 0 {

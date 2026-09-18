@@ -1578,6 +1578,13 @@ clock; the default gate skips it in milliseconds.
   activation warnings instead of two (run
   `a03637c5-680a-44e0-8b11-6ce16e40c0a4`). These warnings now include the
   record's user, destination and namespace scope beside requester/key/kind.
+  The final review also found that a future-dated record was skipped by the
+  warning's current-time validity filter and could activate without another
+  install. Scheduled, unexpired records are now disclosed too, with
+  `not_before_unix`, expiry and `valid_now`; enforcement still uses the real
+  request clock. Extending the same pin with a scheduled record and its
+  unchanged refresh failed before this correction with two warnings instead
+  of three (run `5c5d34b5-a4f7-410f-8f1f-15a24efc4288`).
 - **P4-29 — the audit surface.** Shipped: the request payload's appends 27–34,
   the closed payload's 6–8, `GrantDeniedPayload.suppressed` 7, both
   `suppressed` scalars with EXPLICIT presence because zero is meaningful;
