@@ -132,6 +132,13 @@ pub enum Mount {
     AgentSocket {
         /// Presence authority; rechecked on each agent request.
         capability_id: Option<proxenos_types::CapabilityId>,
+        /// gortyn/4.3: the key-holding seat this door forwards to, a canonical
+        /// device uuid. `None` = the local upstream (every pre-4.3 spec).
+        /// Present together with `forward_capability_id` or the create refuses.
+        forward_target_device_uuid: Option<String>,
+        /// The tag-29 `AgentForward` capability authorizing that target;
+        /// rechecked on each forwarded request, exactly as the presence one.
+        forward_capability_id: Option<proxenos_types::CapabilityId>,
     },
 }
 

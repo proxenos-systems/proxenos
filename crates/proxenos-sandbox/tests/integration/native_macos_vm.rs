@@ -353,7 +353,7 @@ struct RecordingAgentSink {
 }
 
 impl AgentConnectionSink for RecordingAgentSink {
-    fn available(&self) -> bool {
+    fn available(&self, _forward_target: Option<&str>) -> bool {
         true
     }
 
@@ -362,6 +362,16 @@ impl AgentConnectionSink for RecordingAgentSink {
             .store(true, std::sync::atomic::Ordering::Release);
         let (sender, _receiver) = tokio::sync::mpsc::channel(1);
         AgentChannelHandle::new(sender, self.stop.clone())
+    }
+
+    /// This fixture watches the listener's LIFETIME, which is the same on
+    /// both doors; it never drives a forwarding mount.
+    fn open_forward(
+        &self,
+        scope: AgentScope,
+        _forward: proxenos_sandbox::agent::AgentForwardScope,
+    ) -> AgentChannelHandle {
+        self.open(scope)
     }
 }
 
@@ -384,6 +394,8 @@ async fn vm_wall_clock_exit_cancels_agent_listener() {
     spec.limits.wall_time = Duration::from_secs(5);
     spec.mounts.push(Mount::AgentSocket {
         capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::new_v4())),
+        forward_target_device_uuid: None,
+        forward_capability_id: None,
     });
     let baseline = crate::lifecycle_parity::TaskBaseline::capture();
     let sandbox = match harness

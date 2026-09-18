@@ -676,6 +676,11 @@ async fn main() -> anyhow::Result<()> {
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
         Arc::new(agent::AgentBroker {
             upstream: launch.ssh_agent_socket.clone(),
+            // gortyn/4.3: `[mesh]` presence IS mesh-on (byzantion/1.3), and a
+            // mesh-less build has already refused a mesh config above
+            // (`refuse_mesh_config_if_unbuilt`), so this cannot be true on a
+            // build that could not dial — no feature conjunct needed.
+            mesh_configured: mesh_file.is_some(),
             plane: grant_plane.clone(),
             audit: audit.clone(),
             capabilities: capabilities.clone(),

@@ -25,6 +25,7 @@ use proxenos_sandbox::{ResourceLimits, SandboxKindRequest};
 use proxenos_types::{CredentialId, RecipeId};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use uuid::Uuid;
 
 /// Which launch-time host path a [`RecipeMount`] binds. The recipe bakes
 /// the guest-side structure; `recipe_launch`'s params supply one host path
@@ -184,6 +185,14 @@ pub struct HarnessRecipe {
     /// Attach a brokered SSH-agent socket. False preserves existing recipes.
     /// This declares presence only; factor grants control each signature.
     pub agent_brokering: bool,
+    /// The key-holding seat this recipe's agent door forwards to (gortyn/4.3).
+    /// `None` = the local upstream, which is what every pre-4.3 descriptor
+    /// decodes to. Requires `agent_brokering`, and must be a CANONICAL
+    /// lowercase hyphenated device uuid: `validate` refuses another spelling
+    /// rather than rewriting it, because [`content_hash`](crate::content_hash)
+    /// is taken over the encoded descriptor and a rewrite would move the hash
+    /// of a recipe the operator did not change.
+    pub agent_forward_target: Option<String>,
     /// Endpoint env-injection config.
     pub endpoint_config: EndpointConfig,
     /// How the launched sandbox's `owning_task` is scoped.
@@ -259,6 +268,21 @@ impl HarnessRecipe {
             return Err(RecipeError::InvalidDescriptor(
                 "SSH_AUTH_SOCK is supplied by agent brokering",
             ));
+        }
+        if let Some(target) = &self.agent_forward_target {
+            if !self.agent_brokering {
+                return Err(RecipeError::InvalidDescriptor(
+                    "agent_forward_target requires agent_brokering",
+                ));
+            }
+            // REFUSED, not rewritten: `content_hash` is over the encoded
+            // descriptor, so canonicalizing here would silently move the hash
+            // of a recipe nobody edited.
+            if Uuid::parse_str(target).map(|u| u.to_string()).as_deref() != Ok(target.as_str()) {
+                return Err(RecipeError::InvalidDescriptor(
+                    "agent_forward_target is not a canonical device uuid",
+                ));
+            }
         }
         let (base_var, _key_var, model_var) = endpoint_vars(self.endpoint_config.api_flavor);
         let mut env_names = HashSet::new();

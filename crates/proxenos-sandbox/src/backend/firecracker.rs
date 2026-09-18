@@ -714,16 +714,31 @@ impl FirecrackerBackend {
         // guest's `/run/proxenos` is this backend's own tmpfs, not the
         // control-directory bind. The capability is re-checked per REQUEST
         // by the daemon door; here it only has to exist.
-        let agent_capability = spec.mounts.iter().find_map(|mount| match mount {
-            Mount::AgentSocket { capability_id } => Some(*capability_id),
+        let agent_mount = spec.mounts.iter().find_map(|mount| match mount {
+            Mount::AgentSocket {
+                capability_id,
+                forward_target_device_uuid,
+                forward_capability_id,
+            } => Some((
+                *capability_id,
+                forward_target_device_uuid.as_deref(),
+                *forward_capability_id,
+            )),
             _ => None,
         });
-        let agent = match agent_capability {
+        // gortyn/4.3: still the AVF arm verbatim — the mount's forward target
+        // goes to the sink, which answers for the right plane; this tier
+        // decides nothing about forwarding.
+        let agent = match agent_mount {
             None => None,
-            Some(capability) => {
-                if self.agent.as_ref().is_none_or(|sink| !sink.available()) {
+            Some((capability, forward_target, forward_capability)) => {
+                if self
+                    .agent
+                    .as_ref()
+                    .is_none_or(|sink| !sink.available(forward_target))
+                {
                     return Err(SandboxError::ResourceUnavailable(
-                        "SSH-agent upstream is not configured; set ssh_agent_socket".into(),
+                        crate::agent::agent_unavailable_refusal(forward_target).into(),
                     ));
                 }
                 let Some(capability) = capability else {
@@ -731,7 +746,14 @@ impl FirecrackerBackend {
                         "SSH-agent presence capability was not resolved".into(),
                     ));
                 };
-                Some(capability)
+                Some(crate::agent::PlannedAgentChannel {
+                    capability,
+                    forward: crate::agent::plan_agent_forward(
+                        forward_target,
+                        forward_capability,
+                        &spec.recipe_content_hash,
+                    )?,
+                })
             }
         };
 
@@ -1364,12 +1386,15 @@ impl FirecrackerBackend {
         // this listener — the one production constructor on this tier,
         // never reachable from a guest byte.
         let agent_task = match (agent_listener, self.agent.as_ref(), agent) {
-            (Some(listener), Some(sink), Some(capability)) => {
-                let handle = sink.open(crate::agent::AgentScope {
-                    sandbox: sandbox_id,
-                    session: by_session,
-                    capability,
-                });
+            (Some(listener), Some(sink), Some(channel)) => {
+                let handle = channel.open_on(
+                    sink.as_ref(),
+                    crate::agent::AgentScope {
+                        sandbox: sandbox_id,
+                        session: by_session,
+                        capability: channel.capability,
+                    },
+                );
                 Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
                     listener, handle, sandbox_id,
                 )))
@@ -2845,6 +2870,8 @@ mod tests {
                     Mount::InferenceSocket,
                     Mount::AgentSocket {
                         capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+                        forward_target_device_uuid: None,
+                        forward_capability_id: None,
                     },
                 ],
                 vec!["/run/proxenos"],

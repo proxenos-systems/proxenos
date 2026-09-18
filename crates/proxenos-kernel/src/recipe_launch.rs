@@ -370,7 +370,7 @@ pub async fn recipe_launch(
             )
             .await?;
         for mount in &mut resolved.spec.mounts {
-            if let Mount::AgentSocket { capability_id } = mount {
+            if let Mount::AgentSocket { capability_id, .. } = mount {
                 *capability_id = Some(agent.id);
             }
         }

@@ -454,6 +454,7 @@ pub(crate) fn recipe(name: &str) -> HarnessRecipe {
         }],
         network_policy: policy(),
         agent_brokering: false,
+        agent_forward_target: None,
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: "http://127.0.0.1:8080/v1".into(),
@@ -1188,6 +1189,7 @@ async fn opted_in_launch_preissues_the_presence_capability_and_records_recipe_pr
             .find_map(|mount| match mount {
                 Mount::AgentSocket {
                     capability_id: Some(id),
+                    ..
                 } => Some(*id),
                 _ => None,
             })

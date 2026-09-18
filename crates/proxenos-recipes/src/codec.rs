@@ -70,6 +70,7 @@ pub fn recipe_to_proto(r: &HarnessRecipe) -> proto::HarnessRecipeProto {
             &r.network_policy,
         )),
         agent_brokering: r.agent_brokering,
+        agent_forward_target: r.agent_forward_target.clone().unwrap_or_default(),
         credential_handles: r
             .credential_handles
             .iter()
@@ -123,6 +124,8 @@ pub fn proto_to_recipe(p: proto::HarnessRecipeProto) -> Result<HarnessRecipe, Re
             .collect::<Result<Vec<_>, _>>()?,
         network_policy,
         agent_brokering: p.agent_brokering,
+        agent_forward_target: (!p.agent_forward_target.is_empty())
+            .then_some(p.agent_forward_target),
         credential_handles: p
             .credential_handles
             .into_iter()
@@ -344,6 +347,7 @@ mod tests {
             ],
             network_policy: policy(),
             agent_brokering: false,
+            agent_forward_target: None,
             credential_handles: vec![CredentialHandleRef {
                 credential_id: CredentialId(Uuid::from_u128(0x22)),
                 operation: CredentialOperation::EnvInject("GIT_TOKEN".into()),
@@ -379,6 +383,7 @@ mod tests {
             setup_command: None,
             mount_spec: vec![],
             agent_brokering: false,
+            agent_forward_target: None,
             credential_handles: vec![],
             extra_env: vec![],
             endpoint_config: EndpointConfig {
@@ -391,6 +396,69 @@ mod tests {
             ..sample()
         };
         assert_eq!(roundtrip(&r), r);
+    }
+
+    /// A canonical device uuid, the only spelling a recipe may carry.
+    const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+
+    /// gortyn/4.3 (P4-33): the target round-trips, and `""` on the wire is
+    /// `None` in the domain — which is what makes the absent field below
+    /// decode to the local upstream.
+    #[test]
+    fn agent_forward_target_roundtrips_and_empty_is_none() {
+        let mut r = sample();
+        r.agent_brokering = true;
+        r.agent_forward_target = Some(FORWARD_TARGET.into());
+        assert_eq!(roundtrip(&r), r);
+        assert_eq!(
+            recipe_to_proto(&r).agent_forward_target,
+            FORWARD_TARGET,
+            "the wire carries the uuid verbatim"
+        );
+
+        r.agent_forward_target = None;
+        assert_eq!(roundtrip(&r), r);
+        assert!(
+            recipe_to_proto(&r).agent_forward_target.is_empty(),
+            "absent encodes as the empty string"
+        );
+    }
+
+    /// gortyn/4.3 (P4-33): **the old-descriptor pin.** Recipes are a prost
+    /// BLOB re-decoded on every read, so an already-stored descriptor — one
+    /// encoded before field 26 existed — must decode ABSENT and hash the
+    /// same. The blob is built by encoding a recipe that does not set the
+    /// field, which is byte-identical to what a pre-4.3 daemon wrote (prost
+    /// omits an empty `string`), and the hash comparison is what proves no
+    /// stored recipe's `content_hash` moved.
+    #[test]
+    fn a_descriptor_without_field_26_decodes_absent_and_hashes_unchanged() {
+        let before = sample();
+        assert!(before.agent_forward_target.is_none());
+        let blob = encode_recipe(&before).expect("encode");
+        assert!(
+            !blob.windows(2).any(|w| w[0] == 0xD2 && w[1] == 0x01),
+            "an absent field 26 must not appear on the wire at all"
+        );
+
+        let decoded = decode_recipe(&blob).expect("decode");
+        assert_eq!(decoded.agent_forward_target, None);
+        assert_eq!(decoded, before);
+        assert_eq!(
+            crate::content_hash(&decoded).unwrap(),
+            crate::content_hash(&before).unwrap(),
+            "an untouched recipe's content hash does not move"
+        );
+
+        // And a recipe that SETS the field does hash differently — otherwise
+        // the assertion above would hold vacuously.
+        let mut after = sample();
+        after.agent_brokering = true;
+        after.agent_forward_target = Some(FORWARD_TARGET.into());
+        assert_ne!(
+            crate::content_hash(&after).unwrap(),
+            crate::content_hash(&before).unwrap()
+        );
     }
 
     #[test]
@@ -468,6 +536,43 @@ mod tests {
             (
                 |r| r.network_policy.bandwidth_cap_bps = Some(0),
                 "bandwidth_cap_bps",
+            ),
+            // gortyn/4.3: a forward target declares WHICH SEAT the recipe's
+            // agent door reaches, so it is meaningless without the door.
+            (
+                |r| r.agent_forward_target = Some(FORWARD_TARGET.into()),
+                "agent_forward_target requires agent_brokering",
+            ),
+            // Refused, not canonicalized: `content_hash` is over the encoded
+            // descriptor, so rewriting a spelling would move the hash of a
+            // recipe nobody edited.
+            (
+                |r| {
+                    r.agent_brokering = true;
+                    r.agent_forward_target = Some(FORWARD_TARGET.to_uppercase());
+                },
+                "not a canonical device uuid",
+            ),
+            (
+                |r| {
+                    r.agent_brokering = true;
+                    r.agent_forward_target = Some(FORWARD_TARGET.replace('-', ""));
+                },
+                "not a canonical device uuid",
+            ),
+            (
+                |r| {
+                    r.agent_brokering = true;
+                    r.agent_forward_target = Some("odin-dev".into());
+                },
+                "not a canonical device uuid",
+            ),
+            (
+                |r| {
+                    r.agent_brokering = true;
+                    r.agent_forward_target = Some(String::new());
+                },
+                "not a canonical device uuid",
             ),
         ];
         for (mutate, expect) in cases {

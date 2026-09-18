@@ -880,7 +880,11 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
             1 => Some(proxenos_types::CapabilityId(lifecycle.parse().unwrap())),
             _ => Some(agent_id),
         };
-        let directive = Mount::AgentSocket { capability_id };
+        let directive = Mount::AgentSocket {
+            capability_id,
+            forward_target_device_uuid: None,
+            forward_capability_id: None,
+        };
         spec.mounts = vec![Mount::DaemonSocket, directive.clone()];
         if index == 2 {
             spec.mounts.push(directive);

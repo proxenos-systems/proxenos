@@ -446,7 +446,7 @@ pub(crate) async fn create_sandbox_in_process(
         .mounts
         .iter()
         .filter_map(|mount| match mount {
-            Mount::AgentSocket { capability_id } => Some(*capability_id),
+            Mount::AgentSocket { capability_id, .. } => Some(*capability_id),
             _ => None,
         })
         .collect();
@@ -709,6 +709,8 @@ mod tests {
         };
         let agent = || Mount::AgentSocket {
             capability_id: Some(CapabilityId(Uuid::new_v4())),
+            forward_target_device_uuid: None,
+            forward_capability_id: None,
         };
         let cases: &[(Vec<Mount>, usize)] = &[
             (vec![bind("/home/u/.ssh", true), agent()], 1),
@@ -805,6 +807,8 @@ mod tests {
                 if brokered {
                     mounts.push(Mount::AgentSocket {
                         capability_id: Some(CapabilityId(Uuid::new_v4())),
+                        forward_target_device_uuid: None,
+                        forward_capability_id: None,
                     });
                 }
                 let warnings = std::sync::Arc::new(HookWarnings::default());

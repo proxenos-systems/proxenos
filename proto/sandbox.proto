@@ -102,6 +102,12 @@ message InferenceSocketMountProto {}
 // capability before create. Every create refuses a missing/unauthorized id.
 message AgentSocketMountProto {
   string capability_id = 1;
+  // gortyn/4.3: 2 and 3 are present together or the create refuses. Absent
+  // both = the local upstream (every pre-4.3 spec). The target is a canonical
+  // device uuid; the id names the tag-29 `AgentForward` capability whose value
+  // create checks as exactly `{that target}`.
+  string forward_target_device_uuid = 2;
+  string forward_capability_id = 3;
 }
 
 message EnvEntryProto {

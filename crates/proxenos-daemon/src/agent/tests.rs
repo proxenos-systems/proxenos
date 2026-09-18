@@ -129,6 +129,9 @@ impl Rig {
                     audit.clone(),
                 )),
                 upstream: Some(dir.path().join("upstream.sock")),
+                // gortyn/4.3: these are the LOCAL door's tests; they never
+                // build a forwarding mount, so the flag is never consulted.
+                mesh_configured: false,
                 plane,
                 audit,
             }),

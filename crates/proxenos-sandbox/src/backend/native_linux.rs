@@ -395,27 +395,55 @@ impl NativeLinuxBackend {
         by_session: SessionId,
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
-        let agent_capability = spec.mounts.iter().find_map(|mount| match mount {
-            Mount::AgentSocket { capability_id } => Some(*capability_id),
+        let agent_mount = spec.mounts.iter().find_map(|mount| match mount {
+            Mount::AgentSocket {
+                capability_id,
+                forward_target_device_uuid,
+                forward_capability_id,
+            } => Some((
+                *capability_id,
+                forward_target_device_uuid.as_deref(),
+                *forward_capability_id,
+            )),
             _ => None,
         });
-        if agent_capability.is_some() {
-            if !spec.mounts.contains(&Mount::DaemonSocket) {
-                return Err(SandboxError::FeatureUnsupported(
-                    "agent socket requires the sandbox control directory".into(),
-                ));
+        // gortyn/4.3: the gate's ORDER is unchanged and so is every local
+        // refusal. The only new input is the mount's forward target, handed
+        // to the sink so it can answer for the right plane (`[mesh]` for a
+        // forwarding mount, the upstream socket for a local one) — this
+        // backend decides nothing about either.
+        let agent_channel = match agent_mount {
+            None => None,
+            Some((capability, forward_target, forward_capability)) => {
+                if !spec.mounts.contains(&Mount::DaemonSocket) {
+                    return Err(SandboxError::FeatureUnsupported(
+                        "agent socket requires the sandbox control directory".into(),
+                    ));
+                }
+                if self
+                    .agent
+                    .as_ref()
+                    .is_none_or(|sink| !sink.available(forward_target))
+                {
+                    return Err(SandboxError::ResourceUnavailable(
+                        crate::agent::agent_unavailable_refusal(forward_target).into(),
+                    ));
+                }
+                let Some(capability) = capability else {
+                    return Err(SandboxError::ResourceUnavailable(
+                        "SSH-agent presence capability was not resolved".into(),
+                    ));
+                };
+                Some(crate::agent::PlannedAgentChannel {
+                    capability,
+                    forward: crate::agent::plan_agent_forward(
+                        forward_target,
+                        forward_capability,
+                        &spec.recipe_content_hash,
+                    )?,
+                })
             }
-            if self.agent.as_ref().is_none_or(|sink| !sink.available()) {
-                return Err(SandboxError::ResourceUnavailable(
-                    "SSH-agent upstream is not configured; set ssh_agent_socket".into(),
-                ));
-            }
-            if agent_capability == Some(None) {
-                return Err(SandboxError::ResourceUnavailable(
-                    "SSH-agent presence capability was not resolved".into(),
-                ));
-            }
-        }
+        };
         // Reject WASM specs early: this backend handles native-Linux
         // only. WASM lands in 4.6's WasmSandboxBackend.
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
@@ -571,7 +599,7 @@ impl NativeLinuxBackend {
                 None
             };
 
-        let agent_listener = if agent_capability.is_some() {
+        let agent_listener = if agent_channel.is_some() {
             match bind_control_socket(
                 &control_socket_dir,
                 &control_socket_dir.join(crate::agent::AGENT_SOCKET_FILENAME),
@@ -600,7 +628,7 @@ impl NativeLinuxBackend {
         if spec.mounts.contains(&Mount::DaemonSocket)
             && let Some(plumbing) = crate::ssh_plumbing::plan_plumbing(
                 &spec.networking,
-                agent_capability.is_some(),
+                agent_channel.is_some(),
                 &self.operator_known_hosts,
             )
         {
@@ -791,17 +819,16 @@ impl NativeLinuxBackend {
             _ => None,
         };
         // The sandbox row now exists, so every request can carry its audit FK.
-        let agent_task = match (
-            agent_listener,
-            self.agent.as_ref(),
-            agent_capability.flatten(),
-        ) {
-            (Some(listener), Some(sink), Some(capability)) => {
-                let handle = sink.open(crate::agent::AgentScope {
-                    sandbox: sandbox_id,
-                    session: by_session,
-                    capability,
-                });
+        let agent_task = match (agent_listener, self.agent.as_ref(), agent_channel) {
+            (Some(listener), Some(sink), Some(channel)) => {
+                let handle = channel.open_on(
+                    sink.as_ref(),
+                    crate::agent::AgentScope {
+                        sandbox: sandbox_id,
+                        session: by_session,
+                        capability: channel.capability,
+                    },
+                );
                 Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
                     listener, handle, sandbox_id,
                 )))
@@ -1682,6 +1709,7 @@ fn classify_destroy(init_pid: i32, evidence: &StopEvidence) -> DestroyOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ResourceLimits, WasiFeatures};
     use proxenos_capabilities::CredentialOperation;
     use proxenos_proto::ipc;
     use proxenos_types::HandleId;
@@ -2007,6 +2035,23 @@ mod tests {
         SessionId,
         CapabilityId,
     ) {
+        teardown_fixture_with_agent(None).await
+    }
+
+    /// [`teardown_fixture`] with a daemon agent sink wired (gortyn/4.3, so the
+    /// container tier's create gate can be driven the way the two VM tiers'
+    /// tables drive theirs).
+    async fn teardown_fixture_with_agent(
+        agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
+    ) -> (
+        Arc<NativeLinuxBackend>,
+        tempfile::TempDir,
+        proxenos_store::Store,
+        CapabilityCheckPass,
+        UserId,
+        SessionId,
+        CapabilityId,
+    ) {
         use proxenos_audit::SqliteAuditLog;
         use proxenos_capabilities::{
             CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
@@ -2096,7 +2141,7 @@ mod tests {
             egress: Some(egress),
             egress_socket_path: None,
             inference: None,
-            agent: None,
+            agent,
             operator_known_hosts: Vec::new(),
         }));
         (backend, tmp, store, pass, user.id, session.id, cap.id)
@@ -2317,6 +2362,164 @@ mod tests {
             "{who}: the live control channel must be removed — otherwise exec_in on a dead \
              sandbox reaches a dead channel instead of not_found"
         );
+    }
+
+    // ---- gortyn/4.3 (P4-33): the container tier's agent create gate ------
+
+    /// A canonical device uuid, the only spelling a spec carries.
+    const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+
+    /// Recording sink: `available` answers per PLANE and keeps every argument
+    /// it was asked with, which is what pins that this backend hands the
+    /// MOUNT's forward target through instead of inventing one.
+    struct GateSink {
+        upstream: bool,
+        mesh: bool,
+        asked: std::sync::Mutex<Vec<Option<String>>>,
+    }
+
+    impl GateSink {
+        fn wired(upstream: bool, mesh: bool) -> Arc<Self> {
+            Arc::new(Self {
+                upstream,
+                mesh,
+                asked: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl crate::agent::AgentConnectionSink for GateSink {
+        fn available(&self, forward_target: Option<&str>) -> bool {
+            self.asked
+                .lock()
+                .unwrap()
+                .push(forward_target.map(str::to_string));
+            match forward_target {
+                None => self.upstream,
+                Some(_) => self.mesh,
+            }
+        }
+        fn open(&self, _scope: crate::agent::AgentScope) -> crate::agent::AgentChannelHandle {
+            unreachable!("this table never reaches an admission")
+        }
+        fn open_forward(
+            &self,
+            _scope: crate::agent::AgentScope,
+            _forward: crate::agent::AgentForwardScope,
+        ) -> crate::agent::AgentChannelHandle {
+            unreachable!("this table never reaches an admission")
+        }
+    }
+
+    fn gate_spec(mounts: Vec<Mount>) -> SandboxSpec {
+        SandboxSpec {
+            kind_requested: SandboxKindRequest::Native,
+            limits: ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 100,
+                pids_max: Some(32),
+                wall_time: std::time::Duration::from_secs(5),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts,
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "gate".into(),
+            recipe_content_hash: String::new(),
+            name_hint: "gate".into(),
+        }
+    }
+
+    fn gate_agent_mount(forward: bool) -> Mount {
+        Mount::AgentSocket {
+            capability_id: Some(CapabilityId(Uuid::new_v4())),
+            forward_target_device_uuid: forward.then(|| FORWARD_TARGET.to_string()),
+            forward_capability_id: forward.then(|| CapabilityId(Uuid::new_v4())),
+        }
+    }
+
+    /// The container tier's refusal rows (the AVF `avf_agent_gate_table` and
+    /// Firecracker twins): an upstream-only seat refuses a FORWARDING mount
+    /// naming the MESH, a mesh-only seat refuses a LOCAL mount with phase 3's
+    /// own text (P4-31), and the sink is asked with the mount's own target.
+    /// Every row refuses before any container work, so no privileges are
+    /// needed and the test never self-skips.
+    #[tokio::test]
+    async fn agent_create_gate_is_target_aware_on_the_container_tier() {
+        for (label, upstream, mesh, forward, needle) in [
+            (
+                "upstream-only seat, forwarding mount",
+                true,
+                false,
+                true,
+                "no [mesh] config",
+            ),
+            (
+                "mesh-only seat, local mount",
+                false,
+                true,
+                false,
+                "set ssh_agent_socket",
+            ),
+        ] {
+            let sink = GateSink::wired(upstream, mesh);
+            let (backend, _tmp, _store, pass, user, session, _cap) =
+                teardown_fixture_with_agent(Some(sink.clone())).await;
+            let spec = gate_spec(vec![Mount::DaemonSocket, gate_agent_mount(forward)]);
+            let err = backend
+                .create(pass, spec, user, None, session, None)
+                .await
+                .expect_err(&format!("{label}: expected a typed refusal"));
+            assert!(
+                matches!(&err, SandboxError::ResourceUnavailable(m) if m.contains(needle)),
+                "{label}: expected unavailable naming {needle:?}, got {err:?}"
+            );
+            let expected = if forward {
+                vec![Some(FORWARD_TARGET.to_string())]
+            } else {
+                vec![None]
+            };
+            assert_eq!(
+                *sink.asked.lock().unwrap(),
+                expected,
+                "{label}: the sink must be asked with the MOUNT's target"
+            );
+        }
+    }
+
+    /// The `DaemonSocket` precondition is still FIRST on this tier, before the
+    /// sink is consulted at all — a forwarding mount does not buy its way past
+    /// the control directory.
+    #[tokio::test]
+    async fn the_control_directory_precondition_precedes_the_sink_for_both_doors() {
+        for forward in [false, true] {
+            let sink = GateSink::wired(true, true);
+            let (backend, _tmp, _store, pass, user, session, _cap) =
+                teardown_fixture_with_agent(Some(sink.clone())).await;
+            let spec = gate_spec(vec![gate_agent_mount(forward)]);
+            let err = backend
+                .create(pass, spec, user, None, session, None)
+                .await
+                .expect_err("expected a typed refusal");
+            assert!(
+                matches!(&err, SandboxError::FeatureUnsupported(m)
+                         if m.contains("sandbox control directory")),
+                "forward={forward}: got {err:?}"
+            );
+            assert!(
+                sink.asked.lock().unwrap().is_empty(),
+                "forward={forward}: the sink must not be consulted"
+            );
+        }
     }
 
     #[tokio::test]
