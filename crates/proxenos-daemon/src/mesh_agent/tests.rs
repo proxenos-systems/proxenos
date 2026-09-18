@@ -17,6 +17,11 @@
 
 use super::*;
 use proxenos_audit::{AuditQuery, SqliteAuditLog};
+
+/// G6 — the milestone's GATE — needs a real supervisor and therefore its own
+/// rig; everything else here drives the handler seam.
+mod g6;
+
 use proxenos_grants::{Binding, SshSigningBindingV1, encode_binding};
 use proxenos_kernel::EnforcePosture;
 use proxenos_mesh::AgentKeySinkError;
