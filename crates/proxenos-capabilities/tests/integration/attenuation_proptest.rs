@@ -90,8 +90,8 @@ const DEVICE_UUIDS: [&str; 3] = [
     "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
 ];
 
-/// A (possibly empty, deduped) subset of the dial-target alphabet — the
-/// shape of an `SshDial` grant's `target_device_uuids`.
+/// A (possibly empty, deduped) subset of the device-uuid alphabet — the
+/// shape of an `SshDial` or `AgentForward` grant's `target_device_uuids`.
 fn device_uuid_set_strategy() -> impl Strategy<Value = Vec<String>> {
     vec(0usize..DEVICE_UUIDS.len(), 0..4).prop_map(|mut idx| {
         idx.sort_unstable();
@@ -194,6 +194,14 @@ proptest! {
     #[test]
     fn ssh_dial_reflexive(targets in device_uuid_set_strategy()) {
         let g = CapabilityGrant::SshDial {
+            target_device_uuids: targets,
+        };
+        prop_assert!(g.is_at_most_as_permissive_as(&g));
+    }
+
+    #[test]
+    fn agent_forward_reflexive(targets in device_uuid_set_strategy()) {
+        let g = CapabilityGrant::AgentForward {
             target_device_uuids: targets,
         };
         prop_assert!(g.is_at_most_as_permissive_as(&g));
@@ -385,6 +393,25 @@ proptest! {
             target_device_uuids: child,
         };
         let pg = CapabilityGrant::SshDial {
+            target_device_uuids: parent,
+        };
+        prop_assert_eq!(cg.is_at_most_as_permissive_as(&pg), child_is_subset);
+    }
+
+    #[test]
+    fn agent_forward_subset_is_at_most(
+        parent in device_uuid_set_strategy(),
+        child in device_uuid_set_strategy(),
+    ) {
+        // gortyn/4.3: child ≤ parent IFF the child's target set is a subset
+        // of the parent's — exact strings, both directions (narrowing
+        // accepted, widening rejected) for every generated pair. The
+        // empty-child case is the lattice bottom, generated here.
+        let child_is_subset = child.iter().all(|t| parent.contains(t));
+        let cg = CapabilityGrant::AgentForward {
+            target_device_uuids: child,
+        };
+        let pg = CapabilityGrant::AgentForward {
             target_device_uuids: parent,
         };
         prop_assert_eq!(cg.is_at_most_as_permissive_as(&pg), child_is_subset);
@@ -610,6 +637,13 @@ fn anchor_set() -> Vec<CapabilityGrant> {
         },
         // gortyn/2.2 (the fleet-SSH dial door) — same lockstep.
         CapabilityGrant::SshDial {
+            target_device_uuids: vec![DEVICE_UUIDS[0].into()],
+        },
+        // gortyn/4.3 (the mesh agent-forwarding dialing seat) — the SAME
+        // uuid set as the dial anchor on purpose: the all-pairs sweep then
+        // proves the two discriminants are incomparable on identical
+        // targets, the conflation a mistake would make.
+        CapabilityGrant::AgentForward {
             target_device_uuids: vec![DEVICE_UUIDS[0].into()],
         },
     ]

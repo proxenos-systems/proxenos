@@ -468,6 +468,28 @@ pub enum CapabilityGrant {
         /// is an identity. Empty = the lattice bottom (dials nothing).
         target_device_uuids: Vec<String>,
     },
+
+    // ---- gortyn/4.3 (the mesh agent-forwarding dialing seat) ----
+    /// Authority for a forwarding SSH-agent door to reach the named
+    /// key-holding seats over `proxenos/agent/1`. A DIALING-seat control:
+    /// it scopes WHICH SEAT a sandbox (or the host door) may forward to,
+    /// never which keys — every key the target seat covers for this seat
+    /// is reachable under it, and the signature verdict is the target
+    /// seat's alone. A separate discriminant from
+    /// [`SshDial`](CapabilityGrant::SshDial) because dialing a seat and
+    /// using a seat's agent are different operations an organization
+    /// ceiling must be able to separate. Never template-seeded:
+    /// `recipe_launch` pre-issues a single-target instance from the
+    /// recipe's declared target, or an owner issues one User-bound to arm
+    /// the config-declared host door.
+    AgentForward {
+        /// Canonical lowercase hyphenated device uuids this grant admits
+        /// as forwarding targets. Exact strings, never patterns: a device
+        /// uuid is an identity. Empty = the lattice bottom (forwards
+        /// nowhere), which is why a check's *required* value is always
+        /// exactly the one target being asked for.
+        target_device_uuids: Vec<String>,
+    },
 }
 
 impl CapabilityGrant {
@@ -678,6 +700,18 @@ impl Attenuable for CapabilityGrant {
                     target_device_uuids: c,
                 },
                 SshDial {
+                    target_device_uuids: p,
+                },
+            ) => c.iter().all(|id| p.contains(id)),
+
+            // ---- gortyn/4.3 (the mesh agent-forwarding dialing seat) ----
+            // `SshDial`'s shape, a separate discriminant: forwarding to a
+            // seat and dialing it are different operations.
+            (
+                AgentForward {
+                    target_device_uuids: c,
+                },
+                AgentForward {
                     target_device_uuids: p,
                 },
             ) => c.iter().all(|id| p.contains(id)),
