@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 /// binary rather than its own (the consolidation direction above) and reuses
 /// the helpers below.
 mod local_twin;
+mod path_open_spin;
 
 const NEVER_EXPIRES: u64 = u64::MAX;
 /// Generous outer bound for every await (the ~20x multiplier discipline).
