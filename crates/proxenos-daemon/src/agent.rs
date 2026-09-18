@@ -101,6 +101,12 @@ impl AgentBroker {
                     reason: reason.to_owned(),
                     requests,
                     duration_us: micros(started),
+                    // A LOCAL connection: the gortyn/4.2 appends describe the
+                    // other seat, and there is none. Empty, never a default
+                    // that could read as one.
+                    peer_device_uuid: String::new(),
+                    direction: String::new(),
+                    correlation_id: String::new(),
                 },
                 None,
                 None,

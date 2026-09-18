@@ -243,6 +243,10 @@ impl GrantEgressAuthorizer {
                                 // No mesh connection is involved in this seat's
                                 // own egress.
                                 presenting_endpoint_id: String::new(),
+                                // No refusal budget on this path: suppression accounting is the
+                                // agent tenant's alone, and ABSENT says "not reported" rather
+                                // than "none".
+                                suppressed: None,
                             },
                             None,
                             None,

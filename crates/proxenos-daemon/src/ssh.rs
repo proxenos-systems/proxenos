@@ -379,6 +379,10 @@ impl KernelSshHandler {
                                 // denial is attributable even when the name did
                                 // not resolve.
                                 presenting_endpoint_id: hex(&peer),
+                                // No refusal budget on this path: suppression accounting is the
+                                // agent tenant's alone, and ABSENT says "not reported" rather
+                                // than "none".
+                                suppressed: None,
                             },
                             None,
                             None,
