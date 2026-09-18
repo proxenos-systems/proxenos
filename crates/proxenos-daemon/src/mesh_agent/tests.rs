@@ -342,7 +342,6 @@ impl Rig {
         self.decode("agent.request").await
     }
 
-    #[allow(dead_code, reason = "the close-row pins land next")]
     async fn closed(&self) -> Vec<AgentConnectionClosedPayload> {
         self.decode("agent.connection_closed").await
     }
@@ -1233,4 +1232,475 @@ async fn retention_never_spends_has_no_advisory_collapse_and_fails_closed() {
             .retains_key(endpoint(9), &rig.snapshot(), &served),
         "a peer the snapshot does not bind retains nothing"
     );
+}
+
+// ---- P4-27: the refusal-row budget, end to end through the handler ----
+
+/// The refusal window this run falls in.
+///
+/// The budget keys on the WALL CLOCK deliberately — a restart must land in the
+/// same bucket rather than hand a flooder a fresh one — so a flood that
+/// straddles a window boundary sees a refill and its row count is not the
+/// bound. Each flood below runs in milliseconds, so a straddle is rare; the
+/// tests retry a few times and fail loudly if every attempt straddled, which
+/// would be the instrument rather than the property.
+fn window() -> u64 {
+    now_unix() / AGENT_REFUSAL_WINDOW_SECS
+}
+
+/// Retry `attempt` until one of them ran inside a single window.
+async fn within_one_window<F, Fut>(attempt: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for _ in 0..4 {
+        if attempt().await {
+            return;
+        }
+    }
+    panic!(
+        "four consecutive floods straddled a {AGENT_REFUSAL_WINDOW_SECS}s refusal \
+         window: the instrument is broken, not the property"
+    );
+}
+
+/// **P4-27.** A flood of refusals from one peer puts at most the budget's
+/// EVENTS on the chain per (peer, reason), the pair stays atomic, and a
+/// different reason from the same peer draws on its own bucket.
+///
+/// Three claims in one flood, because they are one mechanism:
+///
+/// 1. `no_matching_grant` is a PAIR — the verdict's `grant.denied` and the
+///    tenant's `agent.request` — and the two counts must be EQUAL. A budget
+///    that debited the halves separately, or that let the verdict write while
+///    the tenant row was withheld, would put half a denial on an append-only
+///    chain; the equality is what makes that unrepresentable here rather than
+///    merely unwritten.
+/// 2. The bound is per REASON: `key_not_covered` gets its own full budget
+///    after `no_matching_grant` is exhausted. A single per-peer counter would
+///    show the second reason starved by the first.
+/// 3. Every refusal still CROSSES, budget or no budget. The budget bounds the
+///    durable row, never the answer the requester gets — a peer that stopped
+///    being refused once its rows stopped would be a far worse bug than the
+///    chain growth this bounds.
+#[tokio::test]
+async fn a_refusal_flood_is_bounded_per_peer_and_reason_and_the_pair_stays_atomic() {
+    within_one_window(|| async {
+        let budget = AGENT_REFUSAL_EVENTS_PER_WINDOW as usize;
+        let over = budget + 3;
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let mut session = rig.accept(endpoint(2)).await;
+        let sink = Sink::ok();
+        let start = window();
+
+        // A covered key in a namespace no record covers: the VERDICT refuses,
+        // so each refusal is a pair.
+        for _ in 0..over {
+            let outcome = session
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.key, &sshsig("not-git")),
+                    &sink,
+                )
+                .await;
+            assert!(
+                matches!(&outcome, AgentOutcome::Refused { reason } if reason == "no_matching_grant"),
+                "the refusal crosses on every request, budgeted or not: {}",
+                describe(&outcome)
+            );
+        }
+        // A key NO record covers: the core's own pre-check refuses, a single
+        // row under a different reason.
+        for _ in 0..over {
+            let outcome = session
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.other, &sshsig("git")),
+                    &sink,
+                )
+                .await;
+            assert!(
+                matches!(&outcome, AgentOutcome::Refused { reason } if reason == "key_not_covered"),
+                "{}",
+                describe(&outcome)
+            );
+        }
+        if window() != start {
+            return false;
+        }
+
+        let rows = rig.rows().await;
+        let paired: Vec<_> = rows
+            .iter()
+            .filter(|r| r.reason == "no_matching_grant")
+            .collect();
+        let alone: Vec<_> = rows
+            .iter()
+            .filter(|r| r.reason == "key_not_covered")
+            .collect();
+        let denials = rig.denials().await;
+        assert_eq!(
+            paired.len(),
+            budget,
+            "{over} verdict refusals, {budget} rows: the bucket's budget in EVENTS"
+        );
+        assert_eq!(
+            denials.len(),
+            budget,
+            "the verdict's half of the pair is bounded by the SAME events"
+        );
+        assert_eq!(
+            paired.len(),
+            denials.len(),
+            "the pair is written or withheld TOGETHER; half a denial is never on the chain"
+        );
+        assert_eq!(
+            alone.len(),
+            budget,
+            "a different reason draws on its OWN bucket rather than the peer's remainder"
+        );
+        assert!(
+            rows.iter().all(|r| r.suppressed == Some(0)),
+            "nothing rolls up inside one window: every withheld event is still owed"
+        );
+        assert!(
+            rig.seen.lock().unwrap().is_empty(),
+            "not one of these refusals reached the upstream"
+        );
+        true
+    })
+    .await;
+}
+
+/// **P4-27.** The bucket is keyed on the PEER: one member's flood cannot
+/// starve another member's first refusal row.
+///
+/// The splice this discriminates is a peer-blind key — a budget keyed on the
+/// reason alone. Under it `OTHER`'s single refusal below is withheld, and a
+/// hostile member could silence every other member's refusals on the chain,
+/// which is the more interesting attack than growing it.
+#[tokio::test]
+async fn one_peers_flood_does_not_consume_another_peers_budget() {
+    within_one_window(|| async {
+        let over = AGENT_REFUSAL_EVENTS_PER_WINDOW as usize + 3;
+        let rig = Rig::with_members(
+            EnforcePosture::On,
+            &[(SEAT, 1), (PEER, 2), (OTHER, 3)],
+            false,
+        )
+        .await;
+        rig.install(1, rig.binding(&[PEER, OTHER]));
+        let mut flooder = rig.accept(endpoint(2)).await;
+        let mut quiet = rig.accept(endpoint(3)).await;
+        let sink = Sink::ok();
+        let start = window();
+
+        for _ in 0..over {
+            let _ = flooder
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.key, &sshsig("not-git")),
+                    &sink,
+                )
+                .await;
+        }
+        let outcome = quiet
+            .request(
+                endpoint(3),
+                rig.snapshot(),
+                sign_request(&rig.key, &sshsig("not-git")),
+                &sink,
+            )
+            .await;
+        assert!(
+            matches!(&outcome, AgentOutcome::Refused { reason } if reason == "no_matching_grant"),
+            "{}",
+            describe(&outcome)
+        );
+        if window() != start {
+            return false;
+        }
+
+        let rows = rig.rows().await;
+        assert_eq!(
+            rows.iter().filter(|r| r.peer_device_uuid == OTHER).count(),
+            1,
+            "the quiet peer's first refusal earns its row whatever the flooder spent"
+        );
+        assert_eq!(
+            rows.iter().filter(|r| r.peer_device_uuid == PEER).count(),
+            AGENT_REFUSAL_EVENTS_PER_WINDOW as usize,
+            "and the flooder is still held to its own bucket"
+        );
+        true
+    })
+    .await;
+}
+
+/// **P4-27.** A SERVED row is never budgeted and never reports suppression,
+/// however many refusals the same peer has already had withheld.
+///
+/// The named requester's unbudgeted append path, asserted rather than left
+/// implicit: it is the stated concession of decision 8, not an oversight, and
+/// a future reader who "fixes" it by budgeting served rows will fail here and
+/// read why.
+#[tokio::test]
+async fn a_served_row_is_never_budgeted_after_the_peers_refusals_are_exhausted() {
+    within_one_window(|| async {
+        let over = AGENT_REFUSAL_EVENTS_PER_WINDOW as usize + 3;
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let mut session = rig.accept(endpoint(2)).await;
+        let sink = Sink::ok();
+        let start = window();
+
+        for _ in 0..over {
+            let _ = session
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.key, &sshsig("not-git")),
+                    &sink,
+                )
+                .await;
+        }
+        // The same peer, same window, past its budget — and these are SERVED.
+        for _ in 0..3 {
+            let outcome = session
+                .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+                .await;
+            assert!(
+                matches!(outcome, AgentOutcome::Reply(_)),
+                "{}",
+                describe(&outcome)
+            );
+        }
+        if window() != start {
+            return false;
+        }
+
+        let rows = rig.rows().await;
+        let served: Vec<_> = rows.iter().filter(|r| r.outcome == "served").collect();
+        assert_eq!(served.len(), 3, "every served row reaches the chain");
+        assert!(
+            served.iter().all(|r| r.suppressed.is_none()),
+            "a served row reports no suppression: no budget ran for it, and \
+             `Some(0)` would claim one did"
+        );
+        true
+    })
+    .await;
+}
+
+/// **P4-27, the open gate.** An open-time refusal writes exactly ONE row —
+/// never the pair a verdict denial writes — and is budgeted the same way.
+#[tokio::test]
+async fn an_open_time_refusal_writes_one_budgeted_row_and_never_a_pair() {
+    within_one_window(|| async {
+        let over = AGENT_REFUSAL_EVENTS_PER_WINDOW as usize + 3;
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let start = window();
+
+        for _ in 0..over {
+            match rig.open(endpoint(9)).await {
+                AgentOpenVerdict::Refused { reason } => assert_eq!(reason, "peer_not_member"),
+                AgentOpenVerdict::Accepted(_) => panic!("a non-member must not open a stream"),
+            }
+        }
+        if window() != start {
+            return false;
+        }
+
+        assert_eq!(
+            rig.denials().await.len(),
+            AGENT_REFUSAL_EVENTS_PER_WINDOW as usize,
+            "the open gate's refusal is budgeted too"
+        );
+        assert!(
+            rig.rows().await.is_empty(),
+            "an open-time refusal is ONE row: no stream exists to write a \
+             request row for"
+        );
+        true
+    })
+    .await;
+}
+
+// ---- P4-29: the close row ----
+
+/// **P4-29.** A stream that carried NO request leaves no permanent row.
+///
+/// The lever this closes: opening and closing streams costs a peer nothing,
+/// so a close row per accepted stream would be unbounded chain growth from a
+/// member that never asked for a key.
+#[tokio::test]
+async fn a_stream_that_carried_no_request_writes_no_close_row() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    for _ in 0..8 {
+        rig.accept(endpoint(2))
+            .await
+            .ended(AgentStreamEnd::Fin, 0)
+            .await;
+    }
+    assert!(
+        rig.closed().await.is_empty(),
+        "eight accepted-then-idle streams leave the chain exactly as it was"
+    );
+}
+
+/// **P4-29.** The close row carries the stream's own connection id, the
+/// dialer's correlation id, the served direction, the request count and a
+/// duration — and no peer uuid, because the close path holds no snapshot to
+/// resolve one from.
+#[tokio::test]
+async fn a_close_row_carries_the_streams_identity_and_its_request_count() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+    for _ in 0..2 {
+        let outcome = session
+            .request(endpoint(2), rig.snapshot(), identities_request(), &sink)
+            .await;
+        assert!(matches!(outcome, AgentOutcome::Reply(_)));
+    }
+    let rows = rig.rows().await;
+    session.ended(AgentStreamEnd::Fin, 2).await;
+
+    let closed = rig.closed().await;
+    assert_eq!(closed.len(), 1, "exactly one close row per stream");
+    let row = &closed[0];
+    assert_eq!(row.reason, "eof");
+    assert_eq!(row.requests, 2);
+    assert_eq!(
+        row.connection_id, rows[0].connection_id,
+        "the close row joins to its request rows by connection id"
+    );
+    assert_eq!(row.correlation_id, open_frame().correlation_id);
+    assert_eq!(row.direction, "served");
+    assert!(
+        row.peer_device_uuid.is_empty(),
+        "the close path resolves no peer: the connection id is its correlation"
+    );
+    assert!(
+        row.sandbox_id.is_empty(),
+        "no sandbox on this seat drove this stream"
+    );
+}
+
+/// **P4-29.** Every `AgentStreamEnd` maps to a reason in the payload's
+/// append-only set, and `Local` reports the reason the HANDLER recorded rather
+/// than a guess.
+///
+/// The table is the pin: a new end variant that fell through to a default
+/// would land here as a wrong string, and `Local`'s two arms are the ones a
+/// refactor most easily collapses.
+#[tokio::test]
+async fn every_stream_end_maps_to_its_own_close_reason() {
+    /// The reasons this seat can write, as the proto's comment enumerates
+    /// them. `sandbox_closed` and `capability_denied` are the LOCAL door's and
+    /// `door_closed` is gortyn/4.4's; none is reachable from here.
+    const REASONS: &[&str] = &["eof", "framing", "io", "mesh_closed"];
+
+    for (end, expected) in [
+        (AgentStreamEnd::Fin, "eof"),
+        (AgentStreamEnd::Framing, "framing"),
+        (AgentStreamEnd::Io, "io"),
+        (AgentStreamEnd::MeshClosed, "mesh_closed"),
+        // No handler-recorded reason: a locally-ended stream the handler did
+        // not label is a framing fault, never a silent `eof`.
+        (AgentStreamEnd::Local, "framing"),
+    ] {
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install(1, rig.binding(&[PEER]));
+        rig.accept(endpoint(2)).await.ended(end, 1).await;
+        let closed = rig.closed().await;
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].reason, expected, "for {end:?}");
+        assert!(
+            REASONS.contains(&closed[0].reason.as_str()),
+            "{} is not in the payload's append-only reason set",
+            closed[0].reason
+        );
+    }
+
+    // `Local` after the handler recorded its own reason: the naming gate cuts
+    // the stream and says why, and the close row must carry THAT.
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    rig.omit(2);
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "no_matching_grant"),
+        "{}",
+        describe(&outcome)
+    );
+    session.ended(AgentStreamEnd::Local, 1).await;
+    let closed = rig.closed().await;
+    assert_eq!(
+        closed[0].reason, "mesh_closed",
+        "the mesh layer does not guess why the handler ended a stream"
+    );
+}
+
+/// **P4-27 + P4-29.** The close row is NOT budgeted, and that is the decision,
+/// not an omission.
+///
+/// A peer whose every refusal row has been withheld still gets a close row for
+/// each stream that carried a request. Budgeting them would not close the
+/// named requester's append path — its SERVED rows are unbudgeted by ruling —
+/// and a truncated close record is worse than a bounded one.
+#[tokio::test]
+async fn a_close_row_is_written_even_once_the_peers_refusals_are_all_withheld() {
+    within_one_window(|| async {
+        let streams = AGENT_REFUSAL_EVENTS_PER_WINDOW as usize + 3;
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let sink = Sink::ok();
+        let start = window();
+
+        for _ in 0..streams {
+            let mut session = rig.accept(endpoint(2)).await;
+            let _ = session
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.key, &sshsig("not-git")),
+                    &sink,
+                )
+                .await;
+            session.ended(AgentStreamEnd::Fin, 1).await;
+        }
+        if window() != start {
+            return false;
+        }
+
+        assert_eq!(
+            rig.rows().await.len(),
+            AGENT_REFUSAL_EVENTS_PER_WINDOW as usize,
+            "the refusal rows really were exhausted"
+        );
+        assert_eq!(
+            rig.closed().await.len(),
+            streams,
+            "and every stream that carried a request still closed on the chain"
+        );
+        true
+    })
+    .await;
 }
