@@ -1696,7 +1696,7 @@ async fn an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails() {
                 .request(
                     endpoint(2),
                     rig.snapshot(),
-                    sign_request(&rig.key, &sshsig("git")),
+                    sign_request(&rig.key, &sshsig("git")).into(),
                     &sink,
                 )
                 .await;
@@ -1768,7 +1768,7 @@ async fn a_pre_core_refusal_row_survives_the_requests_cancellation() {
         let mut request = std::pin::pin!(session.request(
             endpoint(2),
             rig.snapshot(),
-            identities_request(),
+            identities_request().into(),
             &sink,
         ));
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
@@ -1837,7 +1837,7 @@ async fn a_verdict_denial_warns_on_every_refusal_even_once_its_rows_are_withheld
                 .request(
                     endpoint(2),
                     rig.snapshot(),
-                    sign_request(&rig.key, &sshsig("not-git")),
+                    sign_request(&rig.key, &sshsig("not-git")).into(),
                     &sink,
                 )
                 .await;
