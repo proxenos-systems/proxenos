@@ -818,6 +818,11 @@ message GrantDeniedPayload {
   bool advisory = 4;                // posture "audit": recorded, and the operation proceeded anyway
   string peer_device_uuid = 5;      // the dialing/requesting peer; "" for a local-only operation
   string presenting_endpoint_id = 6; // the TLS-verified connection peer (hex); "" off the mesh plane
+  // gortyn/4.2 (decision 8, the `mesh.snapshot_rejected` mould): denial EVENTS
+  // withheld by the key-holding seat's per-(peer, reason) refusal budget since
+  // the last written one. Present zero reports no withheld rows; absent means
+  // suppression accounting is not reported (every non-mesh producer).
+  optional uint32 suppressed = 7;
 }
 
 // AUDITED: kind = "grant.set_aging"
@@ -910,13 +915,57 @@ message AgentRequestPayload {
   string bind_attempt = 24;           // verified | refused | empty (no attempt)
   optional bool is_forwarding = 25;   // current bind's flag, absent when not established
   string presence_capability = 26;    // listener's engine-plane capability, never client input
+  // gortyn/4.2 (decision 8) — the mesh agent-forwarding appends. The OTHER
+  // seat: the requester on served rows, the upstream seat on dialed rows.
+  string peer_device_uuid = 27;                   // empty = local
+  string direction = 28;                          // served | dialed | empty (local)
+  // Dialer-ASSERTED and audit-only, recorded ONLY when it passed the canonical
+  // uuid check — a `malformed` refusal records it empty rather than putting
+  // attacker-chosen bytes on the chain.
+  string correlation_id = 29;
+  // The attestation slot (ADR 0029 decision 2), as CLAIMED by whoever held the
+  // connection. Meaningful only scoped by this row's own peer_device_uuid,
+  // never joined across seats, never an authorization input. Served rows only.
+  string peer_attested_sandbox_id = 30;
+  string peer_attested_recipe_content_hash = 31;
+  // The tag-29 capability a forwarding door checked (gortyn/4.3's producer):
+  // `presence_capability` carries only tag 28's, and a denial must say which.
+  string forward_capability = 32;
+  // Present on a row for a request that CROSSED the tenant — the key-holding
+  // seat's row for a received request, the dialing seat's for a forwarded one —
+  // counting from 0 per stream. Absent otherwise: a local row, an open-time
+  // refusal, a request refused before forwarding. ZERO is a real index, so
+  // presence is explicit.
+  optional uint64 request_index = 33;
+  // Refusal EVENTS withheld by the per-(peer, reason) budget since the last
+  // written one. Present zero reports no withheld rows; ABSENT means
+  // suppression accounting is not reported at all (older or local producers).
+  optional uint32 suppressed = 34;
+  // gortyn/4.2 security review: the TLS-verified connection peer (hex), or ""
+  // off the mesh plane. Attributable even when the requester does not resolve,
+  // which is exactly when `peer_device_uuid` is empty. Recorded, never an
+  // authorization input.
+  string presenting_endpoint_id = 35;
 }
 
 // AUDITED: kind = "agent.connection_closed"
 message AgentConnectionClosedPayload {
   string sandbox_id = 1;
   string connection_id = 2;
-  string reason = 3;                  // eof | framing | io | sandbox_closed | capability_denied
+  // eof | framing | io | sandbox_closed | capability_denied | mesh_closed (the
+  // carrying stream or connection ended, gortyn/4.2) | door_closed (the host
+  // door's listener was shut, gortyn/4.4). Append-only.
+  string reason = 3;
   uint64 requests = 4;
   uint64 duration_us = 5;
+  // gortyn/4.2 (decision 8) — the same three appends as the request row.
+  string peer_device_uuid = 6;        // empty = local
+  string direction = 7;               // served | dialed | empty (local)
+  string correlation_id = 8;          // canonical uuid, else empty
+  // gortyn/4.2 security review: the TLS-verified connection peer (hex), or ""
+  // off the mesh plane. The close row's ONLY authenticated attribution — its
+  // `connection_id` join to the request rows fails when those rows were
+  // cancelled or withheld by the refusal budget, and `correlation_id` is a
+  // dialer assertion, not identity. Recorded, never an authorization input.
+  string presenting_endpoint_id = 9;
 }

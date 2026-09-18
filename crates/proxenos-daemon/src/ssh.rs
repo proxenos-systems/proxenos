@@ -14,19 +14,27 @@
 //! whose wire is the per-sandbox `agent.sock` door (`crate::agent`, Unix-only;
 //! gortyn/3.2).
 //!
-//! The three entry points ask DIFFERENT predicates, and the split is the one
-//! thing a reviewer should check hardest:
+//! The entry points ask DIFFERENT predicates, and the split is the one thing a
+//! reviewer should check hardest:
 //!
 //! | | predicate | membership set | ledger | staleness | audits |
 //! |---|---|---|---|---|---|
 //! | [`SshHandler::admit`] | `verify_against` | the stream's | SPENT | enforced | yes |
 //! | [`SshHandler::retains`] | `covered_against` | the live one, per sweep tick | skipped | skipped | no |
-//! | [`crate::grants::signing::signing_verdict`] | `verify` | LIVE | SPENT | enforced | yes |
+//! | `signing_verdict`, LOCAL door | `verify` | LIVE | SPENT | enforced | yes |
+//! | `signing_verdict`, agent TENANT | `verify_against` | the REQUEST's | SPENT | enforced | yes |
 //!
-//! Signing takes the LIVE membership handle because a SIGN_REQUEST arrives on
-//! an agent socket rather than on a mesh stream: there is no per-stream
-//! snapshot it could answer against, so the current set is both the right one
-//! and the only one available. Retention reads the live set too — the sweep
+//! [`crate::grants::signing::signing_verdict`] takes the LIVE membership
+//! handle for the local door because a SIGN_REQUEST arrives on an agent
+//! socket rather than on a mesh stream: there is no per-request snapshot it
+//! could answer against, so the current set is both the right one and the only
+//! one available. The `proxenos/agent/1` key-holding seat (gortyn/4.2) DOES
+//! have one — the same snapshot its requester was resolved from — and hands it
+//! in, because re-reading the live handle there would judge a set the
+//! requester was not resolved in. Which of the two runs is the caller's
+//! choice, carried explicitly by
+//! [`crate::grants::signing::SigningRequest::set`].
+//! Retention reads the live set too — the sweep
 //! passes what it holds at each tick — and for the opposite reason: it
 //! re-checks a standing stream against CURRENT authority, and answering
 //! against the set the stream was admitted under would let revocation never
@@ -53,7 +61,7 @@ use proxenos_mesh::ssh::{SshAdmission, SshHandler, SshOpen, SshStreamClosed};
 use proxenos_proto::audit as audit_proto;
 
 #[cfg(test)]
-use crate::grants::signing::{SigningVerdict, signing_verdict};
+use crate::grants::signing::{SigningDecision, SigningRequest, SigningVerdict, signing_verdict};
 use crate::mesh::hex;
 #[cfg(test)]
 use proxenos_grants::{Requester, SignKind};
@@ -379,6 +387,10 @@ impl KernelSshHandler {
                                 // denial is attributable even when the name did
                                 // not resolve.
                                 presenting_endpoint_id: hex(&peer),
+                                // No refusal budget on this path: suppression accounting is the
+                                // agent tenant's alone, and ABSENT says "not reported" rather
+                                // than "none".
+                                suppressed: None,
                             },
                             None,
                             None,
@@ -979,7 +991,16 @@ mod tests {
         fn sole<P: proxenos_audit::AuditPayload + Default>(&self) -> P {
             let events = self.0.lock().unwrap();
             let [event] = events.as_slice() else {
-                panic!("expected exactly one audit row, got {:?}", self.kinds());
+                // The kinds are read from the guard we already hold, NOT
+                // through `self.kinds()`: `std::sync::Mutex` is not
+                // reentrant, so the obvious spelling DEADLOCKS on exactly the
+                // path this message exists for — a wrong-row-count failure
+                // would hang the binary until the runner killed it instead of
+                // naming what it found. Found by a gortyn/4.2 splice whose
+                // predicted red was a zero-row assertion (the first caller to
+                // reach this arm with an EMPTY log).
+                let kinds: Vec<_> = events.iter().map(|e| e.kind.clone()).collect();
+                panic!("expected exactly one audit row, got {kinds:?}");
             };
             assert_eq!(event.kind, P::KIND, "wrong kind appended");
             assert!(
@@ -1003,7 +1024,9 @@ mod tests {
         ) -> P {
             let events = self.0.lock().unwrap();
             let [event] = events.as_slice() else {
-                panic!("expected exactly one audit row, got {:?}", self.kinds());
+                // Same non-reentrancy trap as `sole`'s.
+                let kinds: Vec<_> = events.iter().map(|e| e.kind.clone()).collect();
+                panic!("expected exactly one audit row, got {kinds:?}");
             };
             assert_eq!(event.kind, P::KIND, "wrong kind appended");
             assert_eq!(
@@ -1264,12 +1287,54 @@ mod tests {
             self.handler.retains(endpoint(2), &self.set, SERVICE)
         }
 
-        /// Ask the signing point about `KEY_FP`.
+        /// Ask the signing point about `KEY_FP` as the LOCAL door does: the
+        /// live membership handle, no presented endpoint, no refusal budget.
         async fn sign(&self, requester: Requester<'_>, kind: SignKind<'_>) -> SigningVerdict {
             let audit: Arc<dyn AuditLog> = self.audit.clone();
-            signing_verdict(&self.plane, &audit, KEY_FP, requester, kind, now_unix())
-                .await
-                .verdict
+            signing_verdict(
+                &self.plane,
+                &audit,
+                SigningRequest {
+                    key_fp: KEY_FP,
+                    requester,
+                    kind,
+                    now: now_unix(),
+                    set: None,
+                    presenting_endpoint_id: String::new(),
+                    budget: None,
+                    denial_request: None,
+                },
+            )
+            .await
+            .verdict
+        }
+
+        /// Ask the signing point as the `proxenos/agent/1` KEY-HOLDING SEAT
+        /// does: a per-request membership snapshot, the presenting endpoint,
+        /// and a peer requester — so the posture short-circuits are
+        /// unreachable (gortyn/4.2, decision 4).
+        async fn sign_over_the_mesh(
+            &self,
+            peer: MeshId,
+            requester: Requester<'_>,
+            kind: SignKind<'_>,
+        ) -> SigningDecision {
+            let audit: Arc<dyn AuditLog> = self.audit.clone();
+            signing_verdict(
+                &self.plane,
+                &audit,
+                SigningRequest {
+                    key_fp: KEY_FP,
+                    requester,
+                    kind,
+                    now: now_unix(),
+                    set: Some(self.set.clone()),
+                    presenting_endpoint_id: hex(&peer),
+                    budget: None,
+                    denial_request: None,
+                },
+            )
+            .await
         }
     }
 
@@ -1722,14 +1787,21 @@ mod tests {
     /// advisory denial has no authorizing grant for `Verdict::Allow` to name —
     /// so `audit` posture would refuse signatures while egress and admission
     /// allowed them.
+    ///
+    /// **A LOCAL requester** (gortyn/4.2). The advisory collapse is the local
+    /// door's, and its fixture says so: at gortyn/4.1 this test happened to
+    /// ask as `Requester::Peer(DIALER)`, which decision 4 now makes a
+    /// contradiction — a peer's verdict is ENFORCED at every posture. The
+    /// peer's side of the same posture is
+    /// `a_peer_requesters_verdict_is_enforced_at_every_posture` below.
     #[tokio::test]
     async fn an_audit_posture_signs_and_records_the_denial_as_advisory() {
         let rig = Rig::new(EnforcePosture::Audit);
         assert_eq!(
-            rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
-                .await,
+            rig.sign(Requester::SelfSeat, userauth(Some(HOST_FP))).await,
             SigningVerdict::Sign,
-            "audit posture never refuses; it records what it would have done"
+            "audit posture never refuses a LOCAL request; it records what it \
+             would have done"
         );
         let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
         assert_eq!(row.reason, "no_grant_set");
@@ -1737,8 +1809,120 @@ mod tests {
         assert!(row.advisory);
         assert_eq!(
             row.presenting_endpoint_id, "",
-            "this seam carries no EndpointId; the requester arrives resolved"
+            "the LOCAL path carries no EndpointId; the requester arrives resolved"
         );
+        assert_eq!(
+            row.suppressed, None,
+            "no refusal budget ran, so suppression accounting is NOT REPORTED \
+             rather than reported as none"
+        );
+    }
+
+    /// **gortyn/4.2 P4-16, the two verdict short-circuits.** Enforcement is a
+    /// property of the requester TYPE: for `Requester::Peer(_)` neither
+    /// posture short-circuit exists. A key-holding seat at `off` or `audit`
+    /// reached from the mesh would hand every fleet member a signature from
+    /// every upstream key — `ForwardAgent yes` to the whole fleet, and `off`
+    /// is the fleet's default.
+    ///
+    /// The fixture is deliberately a COVERED key with a DISALLOWED context —
+    /// `any_destination` with `allow_unbound_destination: false`, asked with
+    /// no proved destination (the
+    /// `any_destination_does_not_cover_an_unproved_destination` shape). An
+    /// UNCOVERED key would never reach the verdict at all: the broker's own
+    /// coverage pre-check refuses it first, so such a test would stay red
+    /// under either splice and discriminate neither.
+    ///
+    /// Both postures, in one test, because the two splices are
+    /// posture-DISJOINT: restoring `if !plane.posture().evaluates()` bites
+    /// only at `off`, and restoring `advisory = posture == Audit` bites only
+    /// at `audit`, so a single-posture test lets the other splice through.
+    #[tokio::test]
+    async fn a_peer_requesters_verdict_is_enforced_at_every_posture() {
+        for posture in [
+            EnforcePosture::Off,
+            EnforcePosture::Audit,
+            EnforcePosture::On,
+        ] {
+            let rig = Rig::new(posture);
+            rig.signing_grant(userauth_binding(false, vec![DIALER.into()]));
+
+            let decision = rig
+                .sign_over_the_mesh(endpoint(2), Requester::Peer(DIALER), userauth(None))
+                .await;
+            assert_eq!(
+                decision.verdict,
+                SigningVerdict::Refuse {
+                    reason: DenyReason::NoMatchingGrant
+                },
+                "a peer's uncovered CONTEXT must be refused at posture {}, \
+                 never served unevaluated or advisory",
+                posture.as_str()
+            );
+            assert_eq!(
+                decision.advisory_denial,
+                None,
+                "a peer denial is never advisory at posture {}",
+                posture.as_str()
+            );
+
+            let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+            assert_eq!(row.reason, "no_matching_grant");
+            assert_eq!(row.enforcement_point, SIGNING_POINT);
+            assert!(
+                !row.advisory,
+                "the row must not claim an advisory that did not happen at \
+                 posture {}",
+                posture.as_str()
+            );
+            assert_eq!(row.peer_device_uuid, DIALER);
+            // The mesh path fills what the local path cannot: the
+            // TLS-verified endpoint beside the resolved name (the `admit`
+            // precedent), so a denial stays attributable even when the name
+            // did not resolve.
+            assert_eq!(row.presenting_endpoint_id, hex(&endpoint(2)));
+        }
+    }
+
+    /// The companion half: a peer whose context IS covered still signs at
+    /// every posture. Without it the test above is satisfied by a seam that
+    /// refuses every peer, which would be a fail-CLOSED bug rather than the
+    /// enforcement the decision asks for.
+    #[tokio::test]
+    async fn a_covered_peer_request_signs_at_every_posture() {
+        for posture in [
+            EnforcePosture::Off,
+            EnforcePosture::Audit,
+            EnforcePosture::On,
+        ] {
+            let rig = Rig::new(posture);
+            rig.signing_grant(userauth_binding(false, vec![DIALER.into()]));
+
+            let decision = rig
+                .sign_over_the_mesh(
+                    endpoint(2),
+                    Requester::Peer(DIALER),
+                    userauth(Some(HOST_FP)),
+                )
+                .await;
+            assert_eq!(
+                decision.verdict,
+                SigningVerdict::Sign,
+                "a covered peer request must be SERVED at posture {}",
+                posture.as_str()
+            );
+            // An ALLOW at `off` is the tell that the verdict really RAN: the
+            // local door at `off` returns Sign with no row at all, so the row
+            // is what separates "evaluated and allowed" from "never asked".
+            let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+            assert_eq!(row.enforcement_point, SIGNING_POINT);
+            assert_eq!(row.peer_device_uuid, DIALER);
+            assert!(
+                !row.advisory,
+                "a peer's allow is never advisory at posture {}",
+                posture.as_str()
+            );
+        }
     }
 
     // ---- gortyn/2.1 P2-2: the dialed-direction flow audit ----

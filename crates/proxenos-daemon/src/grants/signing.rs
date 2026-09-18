@@ -3,11 +3,31 @@
 
 //! The shared local and mesh SSH signing enforcement point. The protocol
 //! broker supplies parsed, verified context; this module owns grant evaluation.
+//!
+//! # One point, two listeners (gortyn/4.2)
+//!
+//! `ssh_signing` stays ONE enforcement point with two callers, and they differ
+//! in three ways the [`SigningRequest`] carries explicitly:
+//!
+//! | | the local door | the `proxenos/agent/1` tenant |
+//! |---|---|---|
+//! | requester | `SelfSeat` | `Peer(uuid)`, resolved per request from the connection |
+//! | membership set | the LIVE handle (`verify`) | the request's own snapshot (`verify_against`) |
+//! | posture | `off` signs unevaluated, `audit` signs advisory | ENFORCED at every posture |
+//!
+//! **Enforcement is a property of the requester TYPE, not a posture read**
+//! (decision 4). A key-holding seat at `off` or `audit` reached from the mesh
+//! would hand every fleet member a signature from every upstream key — which
+//! is `ForwardAgent yes` to the whole fleet, and `off` is the fleet's default
+//! posture. An advisory ssh ADMISSION is still backstopped by sshd's own
+//! authentication; an advisory signature has no second layer. So for
+//! `Requester::Peer(_)` both posture short-circuits below are unreachable.
 
-// The only production caller is the per-sandbox agent door (`crate::agent`),
-// which is `cfg(unix)`: the Windows daemon has no agent listener until the
-// HCS transport lands (PRD decision 8), so there this module is reached only
-// by `ssh.rs`'s tests. Silencing dead-code on that target keeps the ssh.rs
+// The only production callers are the per-sandbox agent door (`crate::agent`)
+// and the mesh key-holding seat (`crate::mesh_agent`), both `cfg(unix)`: the
+// Windows daemon has no agent listener and never offers the tenant (PRD
+// decision 8 / decision 13), so there this module is reached only by
+// `ssh.rs`'s tests. Silencing dead-code on that target keeps the ssh.rs
 // intra-doc links to this module resolving on every platform's doc build.
 #![cfg_attr(
     not(unix),
@@ -17,8 +37,11 @@
 use proxenos_audit::{AuditLog, AuditLogExt as _};
 use proxenos_grants::{ClassOperation, DenyReason, GrantClass, Requester, SignKind, Verdict};
 use proxenos_kernel::{EnforcePosture, GrantPlane};
+use proxenos_mesh_cert::AuthorizedSet;
 use proxenos_proto::audit as audit_proto;
 use std::sync::Arc;
+
+use super::refusal_budget::{PeerRefusalGate, RowVerdict};
 
 const SIGNING_POINT: &str = "ssh_signing";
 
@@ -51,6 +74,90 @@ pub(crate) struct SigningDecision {
     pub verdict: SigningVerdict,
     pub grant_id: Option<String>,
     pub advisory_denial: Option<DenyReason>,
+    /// True only when the authorizing verdict consumed a counted use.
+    pub spent: bool,
+}
+
+/// Metadata retained when a peer cancels after its verdict has been computed.
+#[derive(Clone)]
+pub(crate) struct DenialRequest {
+    pub row: audit_proto::AgentRequestPayload,
+    pub started: std::time::Instant,
+    /// Decorating the row is deferred to THIS task rather than done by the
+    /// caller before the verdict: the lookup is blocking and only a denial
+    /// ever writes the row, so doing it up front charged every ALLOWED
+    /// signature for work it then discarded.
+    pub pins: Arc<proxenos_kernel::ssh::SshPinStore>,
+}
+
+/// Decorate an agent request row with the device its destination hostkey pins
+/// to. Audit metadata only; it never grants authority.
+///
+/// It lives HERE rather than in the tenant because both callers need it and
+/// the tenant is `cfg(unix)` (the agent tenant is Unix-only, PRD decision 13)
+/// while this module compiles on every platform. The Windows lane is what
+/// found that: a `cfg(unix)` item called from a shared file compiles on macOS
+/// AND Linux and fails only there.
+///
+/// The verdict seam runs it inside its DETACHED task. Running it before the
+/// verdict — where the denial row is built — charged a blocking pin-store
+/// lookup to the critical path of every sign INCLUDING the allowed ones,
+/// where the result was discarded and then recomputed by `record_request`.
+pub(crate) async fn decorate_request(
+    pins: &Arc<proxenos_kernel::ssh::SshPinStore>,
+    row: &mut audit_proto::AgentRequestPayload,
+) {
+    let pins = pins.clone();
+    if let Ok(fingerprint) =
+        proxenos_ssh_agent_broker::fingerprint::Fingerprint::parse(&row.destination_fingerprint)
+    {
+        row.derived_device_uuid =
+            tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .unwrap_or_default();
+    }
+}
+
+/// One signing question, as its caller assembled it.
+///
+/// A struct rather than five more positional parameters: the mesh tenant adds
+/// three inputs the local door has no answer for, and a caller that got their
+/// ORDER wrong would silently judge the wrong set or attribute the wrong
+/// endpoint.
+pub(crate) struct SigningRequest<'a> {
+    /// The key the request names, already parsed and fingerprinted.
+    pub key_fp: &'a str,
+    /// Who is asking. `Peer(_)` makes both posture short-circuits unreachable
+    /// (decision 4) — see the module doc's table.
+    pub requester: Requester<'a>,
+    /// The proved signing context.
+    pub kind: SignKind<'a>,
+    pub now: u64,
+    /// The membership snapshot to judge against, when the caller HAS one.
+    ///
+    /// `Some`: the mesh tenant's per-REQUEST snapshot, the same read its
+    /// requester was resolved from and its identities filtered by, so the
+    /// verdict cannot answer against a set the requester was not resolved in
+    /// (`verify_against`). `None`: the local door, where a SIGN_REQUEST
+    /// arrives on an agent socket, there is no per-request snapshot, and the
+    /// live handle is the only set there is (`verify`).
+    pub set: Option<AuthorizedSet>,
+    /// The TLS-verified connection peer, hex — the `ssh/1` admission
+    /// precedent, so a denial is attributable even when the name did not
+    /// resolve. Empty off the mesh plane, where there is no presented
+    /// endpoint to record beside the name.
+    pub presenting_endpoint_id: String,
+    /// The per-(peer, reason) refusal-row budget, bound to this request's
+    /// peer. `None` off the mesh plane: the budget exists because a REMOTE
+    /// member controls the refusal rate, which is not true of the local door.
+    pub budget: Option<PeerRefusalGate>,
+    /// Owned metadata for the mesh denial's second row. No protocol bytes.
+    /// This travels into the detached verdict task so cancellation cannot
+    /// split a denial event. Absent for the local door.
+    pub denial_request: Option<DenialRequest>,
 }
 
 /// The operation's strings, owned — what crosses into the spawned task.
@@ -115,10 +222,13 @@ impl OwnedSignOp {
 /// no admission state, so hanging the signing verdict off that type would make
 /// phase-3 construct an admission gate in order to ask a signing question.
 ///
-/// [`GrantPlane::verify`], not `verify_against`: a SIGN_REQUEST arrives on an
-/// agent socket rather than on a mesh stream, so there is no per-stream
-/// snapshot to answer against and the live membership handle is the only set
-/// there is.
+/// Which membership set is judged is the CALLER's, through
+/// [`SigningRequest::set`]: `None` reads the live handle
+/// ([`GrantPlane::verify`]) because a SIGN_REQUEST on an agent socket has no
+/// per-request snapshot, and `Some` answers against the snapshot the mesh
+/// tenant resolved its requester from ([`GrantPlane::verify_against`]).
+/// Re-reading the live handle for a peer would judge a set the requester was
+/// not resolved in, which is the whole regression decision 3 forbids.
 ///
 /// **No ssh blob parsing happens here, by design.** `key_fp`, `requester` and
 /// `kind` arrive already parsed and already PROVED. In particular
@@ -133,34 +243,37 @@ impl OwnedSignOp {
 pub(crate) async fn signing_verdict(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
-    key_fp: &str,
-    requester: Requester<'_>,
-    kind: SignKind<'_>,
-    now: u64,
+    request: SigningRequest<'_>,
 ) -> SigningDecision {
-    if !plane.posture().evaluates() {
+    // Decision 4, at its two sites. `enforced` is a property of the requester
+    // TYPE: a peer's verdict is computed and honoured at every posture, and
+    // for it the two short-circuits below do not exist. Restoring either
+    // `!enforced &&` is the splice P4-16 has to turn red.
+    let enforced = matches!(request.requester, Requester::Peer(_));
+    if !enforced && !plane.posture().evaluates() {
         return SigningDecision {
             verdict: SigningVerdict::Sign,
             grant_id: None,
             advisory_denial: None,
+            spent: false,
         };
     }
-    let advisory = plane.posture() == EnforcePosture::Audit;
+    let advisory = !enforced && plane.posture() == EnforcePosture::Audit;
     // Attribution is per-point: a peer's resolved uuid, or empty for the seat
     // asking on its own behalf. The caller resolved it from the authenticated
     // connection, exactly as `admit` does — never from anything the requester
     // asserts.
-    let peer_device_uuid = match requester {
+    let peer_device_uuid = match request.requester {
         Requester::SelfSeat => String::new(),
         Requester::Peer(uuid) => uuid.to_owned(),
     };
     let op = OwnedSignOp {
-        key_fp: key_fp.to_owned(),
-        requester: match requester {
+        key_fp: request.key_fp.to_owned(),
+        requester: match request.requester {
             Requester::SelfSeat => OwnedRequester::SelfSeat,
             Requester::Peer(uuid) => OwnedRequester::Peer(uuid.to_owned()),
         },
-        kind: match kind {
+        kind: match request.kind {
             SignKind::Userauth {
                 user,
                 dest_hostkey_fp,
@@ -174,14 +287,40 @@ pub(crate) async fn signing_verdict(
         },
     };
 
+    let attribution = Attribution {
+        peer_device_uuid,
+        presenting_endpoint_id: request.presenting_endpoint_id,
+        advisory,
+        budget: request.budget,
+        denial_request: request.denial_request,
+    };
+    let now = request.now;
+    let set = request.set;
     let spawned = plane.clone();
     let spawned_audit = audit.clone();
     // Keep the ledger spend AND its audit in the detached task. Cancellation
-    // of the socket handler must not lose the record of a consumed use.
-    let spawned_peer = peer_device_uuid.clone();
+    // of the socket handler must not lose the record of a consumed use. The
+    // snapshot and the peer-bound budget ride in OWNED, for the same reason
+    // the strings do — and the budget must reach this task, because the reason
+    // it debits under is only known once the verdict has answered.
+    let spawned_attribution = attribution.clone();
     match tokio::spawn(async move {
-        let verdict = spawned.verify(&op.as_op(), now).await;
-        record_signing(&spawned, &spawned_audit, verdict, advisory, spawned_peer).await
+        let (verdict, spent) = match &set {
+            Some(set) => {
+                spawned
+                    .verify_against_with_spend(&op.as_op(), set, now)
+                    .await
+            }
+            None => spawned.verify_with_spend(&op.as_op(), now).await,
+        };
+        record_signing(
+            &spawned,
+            &spawned_audit,
+            verdict,
+            spent,
+            spawned_attribution,
+        )
+        .await
     })
     .await
     {
@@ -192,12 +331,29 @@ pub(crate) async fn signing_verdict(
                 plane,
                 audit,
                 Verdict::Deny(DenyReason::LedgerUnavailable),
-                advisory,
-                peer_device_uuid,
+                false,
+                attribution,
             )
             .await
         }
     }
+}
+
+/// What a verdict row is attributed to, and whether it earns a place on the
+/// chain — everything `record_signing` needs that the verdict itself does not
+/// carry.
+#[derive(Clone)]
+struct Attribution {
+    /// The requester's resolved uuid; empty for the seat asking on its own
+    /// behalf.
+    peer_device_uuid: String,
+    /// The TLS-verified connection peer, hex; empty off the mesh plane.
+    presenting_endpoint_id: String,
+    /// Posture `audit` on a LOCAL request — never for a peer (decision 4).
+    advisory: bool,
+    /// The mesh tenant's per-(peer, reason) refusal-row budget, or `None`.
+    budget: Option<PeerRefusalGate>,
+    denial_request: Option<DenialRequest>,
 }
 
 /// Audit the signing verdict and translate it for the caller.
@@ -210,23 +366,25 @@ async fn record_signing(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
     verdict: Verdict,
-    advisory: bool,
-    peer_device_uuid: String,
+    spent: bool,
+    attribution: Attribution,
 ) -> SigningDecision {
+    let Attribution {
+        peer_device_uuid,
+        presenting_endpoint_id,
+        advisory,
+        budget,
+        denial_request,
+    } = attribution;
     match verdict {
         Verdict::Allow { grant_id } => {
-            let counted = plane.installed().is_some_and(|set| {
-                set.records()
-                    .iter()
-                    .any(|r| r.grant_id() == grant_id && r.use_count().is_some())
-            });
             audit
                 .append_or_log(proxenos_audit::build_event(
                     audit_proto::GrantAllowedPayload {
                         grant_id: grant_id.clone(),
                         class: proxenos_grants::GrantClass::SshSigning.as_str().to_owned(),
                         enforcement_point: SIGNING_POINT.to_owned(),
-                        counted,
+                        counted: spent,
                         advisory,
                         peer_device_uuid,
                     },
@@ -240,16 +398,45 @@ async fn record_signing(
                 verdict: SigningVerdict::Sign,
                 grant_id: Some(grant_id),
                 advisory_denial: None,
+                spent,
             }
         }
         Verdict::Deny(reason) => {
-            // See `grants::egress::record`. The third consumer of the shared
-            // window: three enforcement points, one suppression rule, so a
-            // stale set cannot be quiet on two of them and deafening on the
-            // third.
-            if reason != DenyReason::GrantSetStale
-                || plane.should_audit_stale_denial(GrantClass::SshSigning, now_unix())
-            {
+            if budget.is_some() {
+                tracing::warn!(
+                    target: "mesh",
+                    peer = %presenting_endpoint_id,
+                    requester = %peer_device_uuid,
+                    reason = reason.as_str(),
+                    "agent tenant refused a request"
+                );
+            }
+            // Which suppression rule applies is decided by which caller this
+            // is, and the two do NOT stack.
+            //
+            // Off the mesh plane: `grants::egress::record`'s shared window,
+            // the third consumer of one suppression rule, so a stale set
+            // cannot be quiet on two enforcement points and deafening on the
+            // third. Unchanged.
+            //
+            // On the mesh plane: the per-(peer, reason) budget REPLACES that
+            // window for this denial. Stacking them would break the property
+            // decision 8 requires of the PAIR — this detached task writes
+            // both rows using ONE decision, even if its caller is cancelled.
+            // The budget is also
+            // strictly the stronger rule here: it bounds every reason at a
+            // remote-controlled rate, where the window bounds `grant_set_stale`
+            // alone.
+            let row = match &budget {
+                Some(gate) => gate.admit(reason.as_str()),
+                None if reason != DenyReason::GrantSetStale
+                    || plane.should_audit_stale_denial(GrantClass::SshSigning, now_unix()) =>
+                {
+                    RowVerdict::Write { suppressed: 0 }
+                }
+                None => RowVerdict::Withhold,
+            };
+            if let RowVerdict::Write { suppressed } = row {
                 audit
                     .append_or_log(proxenos_audit::build_event(
                         audit_proto::GrantDeniedPayload {
@@ -258,11 +445,18 @@ async fn record_signing(
                             enforcement_point: SIGNING_POINT.to_owned(),
                             advisory,
                             peer_device_uuid,
-                            // This seam carries no `EndpointId`: a signing
-                            // request reaches it as already-resolved fields, so
-                            // there is no presented endpoint to record beside
-                            // the name.
-                            presenting_endpoint_id: String::new(),
+                            // The mesh path fills this (the `ssh/1` admission
+                            // precedent: the CLAIMED name beside the
+                            // TLS-verified endpoint, so a denial is
+                            // attributable even when the name did not
+                            // resolve). The local path still carries none — a
+                            // signing request reaches it as already-resolved
+                            // fields, with no presented endpoint to record.
+                            presenting_endpoint_id,
+                            // ABSENT off the mesh plane — "not reported" —
+                            // and a real count, zero included, when a budget
+                            // ran (gortyn/4.2 P4-27).
+                            suppressed: budget.as_ref().map(|_| suppressed),
                         },
                         None,
                         None,
@@ -270,6 +464,22 @@ async fn record_signing(
                         None,
                     ))
                     .await;
+                if let Some(DenialRequest {
+                    mut row,
+                    started,
+                    pins,
+                }) = denial_request
+                {
+                    decorate_request(&pins, &mut row).await;
+                    row.duration_us =
+                        u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                    row.outcome = "refused".into();
+                    row.reason = reason.as_str().into();
+                    row.suppressed = budget.as_ref().map(|_| suppressed);
+                    audit
+                        .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
+                        .await;
+                }
             }
             SigningDecision {
                 verdict: if advisory {
@@ -279,6 +489,7 @@ async fn record_signing(
                 },
                 grant_id: None,
                 advisory_denial: advisory.then_some(reason),
+                spent: false,
             }
         }
     }

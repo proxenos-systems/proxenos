@@ -110,3 +110,18 @@ only cross-cutting rules.
 - Tag 99 is a local `SystemMetadata` read returning the whole set in signed
   order, never a verdict; `GrantObserve` is the recorded split with two
   triggers, one of which (an a2a grant-read op) fails open.
+
+### The `proxenos/agent/1` tenant (gortyn/4.1–4.2)
+- The tenant is BORN GATED: the key-holding seat's `ssh-signing` verdict is
+  enforced at EVERY posture for a peer (a property of the requester TYPE,
+  never a posture read); the requester is resolved per REQUEST from the
+  connection through the same membership snapshot the verdict uses, an expired
+  requester cert refuses, and nothing on the wire names it; a seat dialing
+  itself refuses; only raw agent-protocol messages cross and the key-holding
+  seat is the sole authority parser.
+- Agent connections sweep at KEY granularity (the key is recorded AND
+  acknowledged before upstream contact; the write-site guard is the control);
+  one local connection ↔ one stream for life; `/1` is framed, never 0-RTT,
+  publishes no directory string, and its attestation slot is must-ignore,
+  seat-attested, never authority; refusal rows are budgeted per (peer, reason)
+  and the budget's numbers are MEASURED, not chosen.

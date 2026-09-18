@@ -46,3 +46,39 @@ at their definitions. Neither number has a measurement behind it, and inventing
 one after the fact would be worse than saying so. This entry exists so the next
 person to touch the mesh supervisor at scale knows these two are open to being
 moved, and knows what evidence would move them.
+
+## The evidence this asked for now partly exists (gortyn/4.2, 2026-09-18)
+
+gortyn/4.2's key-holding seat needed the same bound on a different path — a
+per-(peer, reason) budget on `agent.request` / `grant.denied` refusals, where a
+REMOTE member rather than a local component sets the rate — and its OPEN
+QUESTION 5 required a measurement before the number.
+`measure_the_refusal_rate_a_hostile_peer_can_force`
+(`crates/proxenos-daemon/src/mesh_agent/tests/measure.rs`, opt-in behind
+`PROXENOS_LIVE_AGENT_BUDGET_MEASUREMENT=1`) is that instrument, and it is
+reusable here: it measures the rate a hostile source can force, the rate the
+chain absorbs, and concrete reachable-reason witnesses (not an exhaustive census).
+
+**Security-review correction, local macOS rerun.** With every refusal WARN
+formatted and written to a temporary file, the measured verdict-denial path
+produces 14,754 events/s; the chain appends populated denial pairs at 5,544
+rows/s. Two rows per event imply 29,508 rows/s of unbudgeted demand, about
+5.3 times that standalone capacity. The original 20,726/5,991 figures omitted
+verdict-refusal logging and used sparse append payloads. Its seven-reason
+sample also was not exhaustive; the corrected budget calculation uses all 41
+registered reasons. Run and scope are recorded under OQ5 in the phase-4 PRD.
+This supports measuring writer contention as well as disk growth; it does
+not establish throughput on another platform, request path or logging sink.
+
+**What this does and does not settle for the two numbers above.** It does not
+measure the supervisor's own path: `mesh.snapshot_rejected` refusals arrive
+from three sources on a 5 s poll tick, and a snapshot install costs far more
+than an agent refusal, so the forceable rate there is certainly lower and is
+still unmeasured. What it does establish is that the chain's capacity is the
+right denominator, that the local populated-pair measurement is ~5,500
+rows/s, and that the instrument to measure the numerator now exists and is cheap to point at another
+path. Anyone moving `REJECTION_ROWS_PER_SOURCE_PER_TICK` should measure that
+path the same way rather than reason from disk.
+
+`MAX_DIRECTORY_ENTRIES_PER_LISTING` is untouched by this and stays open as
+written.

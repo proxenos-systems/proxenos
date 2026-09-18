@@ -39,8 +39,9 @@ pub use binding::{
 };
 pub use ledger::{GrantLedger, LedgerError};
 pub use verify::{
-    ClassOperation, DenyReason, Requester, SetFreshness, SignKind, Verdict, VerifyCtx, covered,
-    covered_signing_keys, set_freshness, sign_verdict, verify,
+    ClassOperation, DenyReason, Requester, SetFreshness, SignKind, SigningRecordsNaming, Verdict,
+    VerifyCtx, covered, covered_signing_keys, set_freshness, sign_verdict, signing_records_naming,
+    verify,
 };
 
 use proxenos_mesh_cert::{

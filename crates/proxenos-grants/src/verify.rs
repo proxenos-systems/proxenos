@@ -729,8 +729,71 @@ pub fn covered(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
 /// Like [`covered`], this read skips staleness and budgets, and never spends a
 /// use. Membership, subject, seat, grant lifetime and requester scope apply.
 pub fn covered_signing_keys(requester: Requester<'_>, ctx: &VerifyCtx<'_>) -> Vec<String> {
+    signing_records_for(requester, ctx, Eligibility::StandingOnly)
+        .map(|found| found.keys)
+        .unwrap_or_default()
+}
+
+/// What the `ssh-signing` records say about a requester, WITHOUT the standing
+/// eligibility filter — every record that NAMES it, prompt-marked and
+/// over-window ones included (gortyn/4.2, P4-15 and P4-18).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SigningRecordsNaming {
+    /// At least one `ssh-signing` record names this requester.
+    pub named: bool,
+    /// The union of those records' key fingerprints, sorted and deduplicated.
+    pub keys: Vec<String>,
+}
+
+/// Every `ssh-signing` record that NAMES this requester — the key-holding
+/// seat's open gate and its sign pre-check read, in ONE call so the two can
+/// never disagree (gortyn/4.2 P4-15 + P4-18).
+///
+/// **No standing eligibility is applied**, and that is the whole point. This
+/// read decides whether the requester gets to REACH the verdict, not what the
+/// verdict is: a key covered only by a `human_in_loop` record must pass the
+/// core's coverage pre-check so the verdict can answer the named
+/// `prompt_unavailable`, and an over-window record must likewise reach
+/// [`class_max_validity_secs`]'s own `class_window_exceeded`. Filtering either
+/// here would collapse both into the wrong `no_matching_grant` and hide a
+/// demand the operator needs to see. It authorizes nothing on its own —
+/// [`verify`] still runs, with every gate.
+///
+/// The `Err` arm carries the seat's OWN faults under their own reasons, so an
+/// open-time refusal names what is actually wrong rather than blaming the
+/// requester. Like [`covered_signing_keys`] it skips staleness and the ledger
+/// and never spends.
+pub fn signing_records_naming(
+    requester: Requester<'_>,
+    ctx: &VerifyCtx<'_>,
+) -> Result<SigningRecordsNaming, DenyReason> {
+    signing_records_for(requester, ctx, Eligibility::Any)
+}
+
+/// Which records the shared walk keeps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Eligibility {
+    /// Only records that authorize automatically today — the identities
+    /// filter's rule ([`standing_eligibility`]).
+    StandingOnly,
+    /// Every record that names the requester, whatever the verdict would then
+    /// say about it.
+    Any,
+}
+
+/// The ONE walk behind [`covered_signing_keys`] and [`signing_records_naming`].
+///
+/// Sharing it is the construction that makes P4-15's open gate and P4-18's
+/// sign pre-check consistent by definition: the two answers differ only in
+/// which records the eligibility filter keeps, never in which records exist,
+/// which seat they bind, or which requester they name.
+fn signing_records_for(
+    requester: Requester<'_>,
+    ctx: &VerifyCtx<'_>,
+    eligibility: Eligibility,
+) -> Result<SigningRecordsNaming, DenyReason> {
     let Some(local) = local_device_uuid(ctx) else {
-        return Vec::new();
+        return Err(DenyReason::SubjectSeatNotMember);
     };
     // Only the operation's class/requester participate in candidate selection.
     // Empty key/context cannot authorize a signature through this read.
@@ -739,24 +802,36 @@ pub fn covered_signing_keys(requester: Requester<'_>, ctx: &VerifyCtx<'_>) -> Ve
         requester,
         kind: SignKind::Sshsig { namespace: "" },
     };
-    if !set_scope_binds_local(ctx, local) || !peer_is_member(&op, ctx, local) {
-        return Vec::new();
+    if !set_scope_binds_local(ctx, local) {
+        return Err(DenyReason::GrantSetScopeMismatch);
     }
-    let Ok((matched, _)) = candidates(&op, ctx, local) else {
-        return Vec::new();
-    };
+    if !peer_is_member(&op, ctx, local) {
+        return Err(DenyReason::PeerNotMember);
+    }
+    let (matched, _) = candidates(&op, ctx, local)?;
+    let mut found = SigningRecordsNaming::default();
     let mut keys = std::collections::BTreeSet::new();
     for (record, binding) in matched {
         let Binding::SshSigningV1(binding) = binding else {
             continue;
         };
-        if standing_eligibility(&record, GrantClass::SshSigning).is_ok()
-            && signing_requester_covered(&binding, requester, local)
-        {
+        let keep = match eligibility {
+            Eligibility::StandingOnly => {
+                standing_eligibility(&record, GrantClass::SshSigning).is_ok()
+            }
+            Eligibility::Any => true,
+        };
+        if keep && signing_requester_covered(&binding, requester, local) {
+            // Set independently of the key union: today a decodable binding
+            // always names at least one key (`check_set(.., required = true)`),
+            // but that is a validation rule in another module with nothing
+            // tying the two together.
+            found.named = true;
             keys.extend(binding.key_fingerprints);
         }
     }
-    keys.into_iter().collect()
+    found.keys = keys.into_iter().collect();
+    Ok(found)
 }
 
 /// The ssh-agent sign-verdict front door. A thin alias so the enforcement point

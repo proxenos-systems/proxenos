@@ -649,6 +649,14 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "bind_attempt": p.bind_attempt,
                 "is_forwarding": p.is_forwarding,
                 "presence_capability": p.presence_capability,
+                "peer_device_uuid": p.peer_device_uuid,
+                "direction": p.direction,
+                "correlation_id": p.correlation_id,
+                "peer_attested_sandbox_id": p.peer_attested_sandbox_id,
+                "peer_attested_recipe_content_hash": p.peer_attested_recipe_content_hash,
+                "forward_capability": p.forward_capability,
+                "request_index": p.request_index,
+                "suppressed": p.suppressed,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -660,6 +668,9 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "reason": p.reason,
                 "requests": p.requests,
                 "duration_us": p.duration_us,
+                "peer_device_uuid": p.peer_device_uuid,
+                "direction": p.direction,
+                "correlation_id": p.correlation_id,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -682,6 +693,7 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "advisory": p.advisory,
                 "peer_device_uuid": p.peer_device_uuid,
                 "presenting_endpoint_id": p.presenting_endpoint_id,
+                "suppressed": p.suppressed,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -4402,6 +4414,7 @@ mod audit_payload_tests {
         let unchecked = audit_proto::AgentRequestPayload {
             sandbox_id: "sb-1".into(),
             connection_id: "c-1".into(),
+            presenting_endpoint_id: String::new(),
             message_type: 13,
             outcome: "served".into(),
             reason: String::new(),
@@ -4426,6 +4439,14 @@ mod audit_payload_tests {
             bind_attempt: "verified".into(),
             is_forwarding: None,
             presence_capability: "cap-p".into(),
+            peer_device_uuid: String::new(),
+            direction: String::new(),
+            correlation_id: String::new(),
+            peer_attested_sandbox_id: String::new(),
+            peer_attested_recipe_content_hash: String::new(),
+            forward_capability: String::new(),
+            request_index: None,
+            suppressed: None,
         };
         let v = decode_payload("agent.request", &unchecked.encode_to_vec());
         no_stub(&v);
@@ -4444,6 +4465,39 @@ mod audit_payload_tests {
         assert_eq!(v["identities_withheld"], 0, "present zero is a zero: {v}");
         assert!(v["is_forwarding"].is_null(), "{v}");
         assert_eq!(v["tainted"], false);
+        assert!(
+            v["request_index"].is_null(),
+            "a local row carries no index: {v}"
+        );
+        assert!(v["suppressed"].is_null(), "no suppression accounting: {v}");
+        assert_eq!(v["direction"], "", "a local row has no direction: {v}");
+
+        // gortyn/4.2: a SERVED mesh row — index zero and a zero suppression
+        // count are both real answers, so both must render as numbers rather
+        // than as the absent they would be under an overloaded scalar.
+        let served_over_the_mesh = audit_proto::AgentRequestPayload {
+            direction: "served".into(),
+            peer_device_uuid: "00000000-0000-4000-8000-0000000000aa".into(),
+            correlation_id: "00000000-0000-4000-8000-0000000000bb".into(),
+            peer_attested_sandbox_id: "00000000-0000-4000-8000-0000000000cc".into(),
+            request_index: Some(0),
+            suppressed: Some(0),
+            ..unchecked.clone()
+        };
+        let v = decode_payload("agent.request", &served_over_the_mesh.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["direction"], "served");
+        assert_eq!(
+            v["peer_device_uuid"],
+            "00000000-0000-4000-8000-0000000000aa"
+        );
+        assert_eq!(v["correlation_id"], "00000000-0000-4000-8000-0000000000bb");
+        assert_eq!(
+            v["peer_attested_sandbox_id"],
+            "00000000-0000-4000-8000-0000000000cc"
+        );
+        assert_eq!(v["request_index"], 0, "index zero is an index: {v}");
+        assert_eq!(v["suppressed"], 0, "present zero is a zero: {v}");
 
         let refused = audit_proto::AgentRequestPayload {
             outcome: "refused".into(),
@@ -4469,9 +4523,13 @@ mod audit_payload_tests {
         let closed = audit_proto::AgentConnectionClosedPayload {
             sandbox_id: "sb-1".into(),
             connection_id: "c-1".into(),
+            presenting_endpoint_id: String::new(),
             reason: "eof".into(),
             requests: 4,
             duration_us: 12_345,
+            peer_device_uuid: String::new(),
+            direction: String::new(),
+            correlation_id: String::new(),
         };
         let v = decode_payload("agent.connection_closed", &closed.encode_to_vec());
         no_stub(&v);
@@ -4506,6 +4564,7 @@ mod audit_payload_tests {
             advisory: true,
             peer_device_uuid: "peer".into(),
             presenting_endpoint_id: "ep".into(),
+            suppressed: None,
         };
         let v = decode_payload("grant.denied", &denied.encode_to_vec());
         no_stub(&v);
