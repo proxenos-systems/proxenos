@@ -73,7 +73,7 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
 | 15 | a | Med-High | The seam did not make cached authority inexpressible (`request` took no `peer`); `covered_signing_keys` reads the LIVE handle and `verify_against` pins membership only | The seam takes `peer` per request; "the session holds no resolved requester"; the `_against` sibling named; decision 3 says which set is pinned |
 | 16 | a | Med | One upstream agent connection per stream was not normative, and descriptor pressure is the incentive to pool — OpenSSH keeps bind state per agent connection | Decision 2 + P4-22 |
 | 17 | e | High | Revocation by NARROWING a record is never swept (retention ignores kind, user and destination), and the in-flight residual was N-fold at a prompting upstream | One pending upstream sign per requester seat (P4-26); decision 7 residual iv restated; the disclosure says narrowing closes nothing |
-| 18 | e | Med | Unbounded — and up to 64 concurrent — human prompts at K's upstream from one named requester | Decision 12: prompts arrive singly; a counted record bounds the total (a declined prompt spent its use); the local off switch is named; the back-off is a NAMED deferral with phase 3's G8 |
+| 18 | e | Med | Unbounded — and up to 64 concurrent — human prompts at K's upstream from one named requester | Decision 12: proxd sign requests reach the upstream singly per requester seat (an upstream's own prompt may outlive the request that raised it — a stated residual); a counted record bounds the total (a declined prompt spent its use); the local off switch is named; the back-off is a NAMED deferral with phase 3's G8 |
 | 19 | g | Med | A counted budget burns from an UNAUTHENTICATED network position (drop the uniquely-sized progress frames → gap timeout → retries spend), and the dialer would have blamed K's upstream | Decision 11 ("a budget bounds what can be signed, never availability"); `peer_unreachable` / `stream_lost` instead of `upstream_*` (P4-42) |
 | 20 | g | Med | A relay can make G5 pass or fail falsely — the subtracted RTT is advisory telemetry, and a forced relay path starves the sample | Evidence plan: direct-path samples, an independent RTT cross-check, instrument fault ≠ ruling |
 | 21 | d | Med | The approval-surface block answered "no signed format changed" and skipped "changes what a human authorizes": a requester row renders a seat name only, and the cited "any principal" text is the SUBJECT row | The block rewritten as a NAMED ACCEPTED GAP with its closure and three carrying duties |
@@ -82,7 +82,7 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
 | 24 | d | Med | The first daemon-initiated issuance did not name its requestor | Superseded by ruling Q04: issuance is the owner's session's; the one attribution that remains kernel-side is the door's per-request CHECK with no calling session (`Requestor::Kernel` on that row) |
 | 25 | b, h | Med | 0600 alone is not the uid boundary (bind-then-chmod window; no peer-uid check; parent directory; stale and leftover sockets; a silent `AddrInUse` clear) | Decision 14 socket hygiene; P4-48, P4-51 |
 | 26 | b, h | Med | `enable --identity-agent` had no tie to the door; a live line REPLACES the operator's agent for `.mesh` hosts; a same-uid process can turn the door on | The flag refuses unless the forward key is set; the replacement and the config-write trust statement are in decision 14, the docs item and the disclosure |
-| 27 | f | High→Med | A forwarding sandbox has a write channel into ANOTHER seat's fleet-readable chain (`user`, `namespace`), and the agent-forward door is an off-box path that is not egress | Threat model and Audit name both: the strings are requester-chosen, not proved identities. Their per-value size is bounded; the refusal-row budget limits no-spend refusals, not ALLOW or spent-request rows, so it is not an overall channel-rate bound. The invariants delta gives both the CLAUDE.md egress headline and the full invariant their one exception |
+| 27 | f | High→Med | A forwarding sandbox has a write channel into ANOTHER seat's fleet-readable chain (`user`, `namespace`), and the agent-forward door is an off-box path that is not egress | Threat model and Audit name both: the strings are requester-chosen, not proved identities. Their per-value size is bounded; the refusal-row budget limits no-spend refusals, not ALLOW or spent-request rows, so it is not an overall channel-rate bound — a named requester's served rows and the close rows of its request-carrying streams are an unbudgeted append path by decision 8's stated concession. The invariants delta gives both the CLAUDE.md egress headline and the full invariant their one exception |
 | 28 | f | Med | Tag 29 scopes which SEAT, not which keys — decision 10's "per-sandbox control" overstated it | Decision 5 reworded; a key axis is a named deferral on the `allow_writable_binds` precedent |
 | 29 | f | Med | The sweep is connection-granular and a dialing seat's doors share one cached connection — revoking one key drops siblings' streams | Decision 7 residual vi, stated (the `proxenos/ssh/1` precedent) |
 | 30 | a, d, e | Low-Med | The slot: cross-SEAT misattribution under fleet-readable rows; the must-ignore argument named the wrong mechanism; an absent slot had no meaning under a future principal-bearing profile; absence was overloaded | Decision 9: `peer_attested_*`, scoped by the row's own peer uuid, never joined across seats; the record's fail-open rule cited; the forward rule for an absent slot; sandbox doors always send it (P4-37) |
@@ -142,20 +142,35 @@ gate ownership). The operator ruled the rest, each as recommended:
    dissolve rather than mitigate.
 6. **Q01 — `served()` acknowledges the RECORD, not the enqueue:** it resolves
    after the supervisor recorded and re-checked the key; `ConnectionGone`
-   ends the stream before any upstream contact (decision 7, P4-21).
+   ends the stream before any upstream contact (decision 7, P4-21). The
+   round-1 follow-up showed the acknowledgment does not linearize the
+   re-check's set read with an install that lands concurrently (the set is
+   swapped outside the supervisor and the wake queued after), so residual
+   (ii) is stated as the install→effective-sweep interval, not as
+   "acknowledged before the install"; the acknowledgment wait is bounded by
+   the supervisor loop's liveness alone, which every tenant shares.
 7. **Q02 — the requester's turn precedes the verdict:** queue → turn →
    snapshot → verdict → upstream → reply → release; a queued request holds no
    snapshot and spends nothing, which is what makes residual (iv) one
    signature (decision 12, P4-26). Stated residual: dropping the upstream
-   connection proves nothing about an upstream's own prompt.
+   connection proves nothing about an upstream's own prompt. The round-1
+   follow-up placed the turn: it is the MESH layer's per-peer permit, taken
+   before the stream task snapshots `set` and released after it writes the
+   reply or refused frame, so the handler never queues and never holds a
+   snapshot it should not.
 8. **Q07 — the per-peer CONNECTION bound closes at registration** with
    `CLOSE_PROTOCOL_ERROR` / `agent-connection-limit`; `peer_stream_limit`
    stays the stream bound's typed refusal (P4-7).
 9. **Q08 — a cancelled forward inherits the local door's rows:** the spend
    and `grant.allowed`, the close row, no `agent.request` (P4-25).
 10. **Q09 — the budget's rows:** one row per open-time refusal; a
-    `grant.denied` + `agent.request` pair debits one unit; no close row for a
-    stream that carried no request (decision 8, P4-27).
+    `grant.denied` + `agent.request` pair debits one unit (the unit is an
+    EVENT, so a budget of B admits at most 2B rows); no close row for a
+    stream that carried no request (decision 8, P4-27). The round-1
+    follow-up showed a named requester keeps an unbudgeted append path
+    either way — served rows are exempt by ruling, and an identities request
+    is served — so close rows of request-carrying streams are NOT budgeted
+    and the concession is stated in decision 8 rather than papered over.
 11. **Q12 — compound items close with one line per sub-obligation** in the
     close text (`P4-1a`, …); the numbers do not change.
 
@@ -177,7 +192,10 @@ gate ownership). The operator ruled the rest, each as recommended:
   an extensible message.
 - **Closing the CONNECTION after k consecutive refusals** (lens e). It would
   hand a peer a way to drop its own live streams, against the refusal-ends-
-  the-stream rule; the row budget bounds the cost.
+  the-stream rule; the row budget bounds the refusal cost, and a NAMED
+  requester's remaining permanent-append path (served rows, close rows of
+  request-carrying streams) is decision 8's stated concession, cut by
+  omission.
 - **Stream-granular teardown** (lens f). More supervisor machinery for an
   availability blip on a rare, operator-initiated event; the residual is
   stated instead.

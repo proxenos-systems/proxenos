@@ -296,7 +296,12 @@ seat** is the seat whose sandbox or host-side shell asks.
    that re-check closed the connection, in which case the request ends with
    the stream and the upstream is never contacted (the `proxenos/ssh/1`
    admission awaits the send alone; one oneshot per allowed request buys the
-   stronger order). The agent GRANT-COVERAGE
+   stronger order). The acknowledgment wait is bounded only by the
+   supervisor loop's own liveness — the property every tenant already
+   depends on (the `ssh/1` admission awaits the same loop, and the loop's
+   snapshot-file read has no deadline) — and no timer is added for it; while
+   it waits, the holder's stream keeps its progress cadence and its turn.
+   The agent GRANT-COVERAGE
    clause closes a
    `ConnKind::Agent` + `TheyDialed` connection iff any recorded key ∉
    `covered_signing_keys(Peer(x))` under the CURRENT set — an existing
@@ -308,9 +313,15 @@ seat** is the seat whose sandbox or host-side shell asks.
    is NOT one. *Residuals,
    stated:* (i) the guarantee is RELEASE-side — bytes the key-holding seat
    already put on the wire are an on-path party's to deliver, before or after
-   the close; (ii) a request whose record was acknowledged before the install
-   and whose upstream replies inside the install→sweep interval (install-woken,
-   milliseconds) is released; (iii) nothing wakes the sweep at
+   the close; (ii) the install→effective-sweep interval: a request whose
+   record-time re-check read a set that an install then replaced — the
+   installed set is swapped outside the supervisor (`grant_plane.rs`'s
+   `install_if_greater`) and the sweep wake is queued after it, so the
+   re-check can pass on the OLD set and be acknowledged AFTER the install —
+   and whose upstream replies before that wake is processed, is released
+   (install-woken, milliseconds; the acknowledgment proves the record was
+   processed, not that the read, the install and the acknowledgment were
+   linearized); (iii) nothing wakes the sweep at
    a TTL boundary, so expiry's in-flight bound is one poll tick; (iv) an
    in-flight request whose exact context lost coverage while its key stays
    covered — by another record, or by a NARROWED replacement of the same one —
@@ -369,7 +380,17 @@ seat** is the seat whose sandbox or host-side shell asks.
    unit and both rows are written or withheld together; and
    `agent.connection_closed` is written only for an accepted stream that
    carried at least one request, so a stream opened and closed with nothing
-   on it leaves no permanent row and needs no third `suppressed` field.
+   on it leaves no permanent row and needs no third `suppressed` field. The
+   budget's UNIT is a refusal EVENT — one row, or a pair — so a budget of B
+   admits B events, at most 2B rows, and `suppressed` counts EVENTS.
+   *Stated concession (the round-1 follow-up):* the budget bounds what a
+   member that is NOT a named requester can write (open-time refusals) and
+   what refusal bursts write; a NAMED requester holds an unbudgeted
+   permanent-append path by ruling — every served row (an identities request
+   is served, spends nothing and is never suppressed) and every close row of
+   a stream that carried a request — bounded only by its own stream and
+   request rates, and cut by omission. Budgeting close rows would not close
+   that path, so they are not budgeted.
    The sandbox only ever sees the agent protocol's FAILURE byte. Logs obey the
    audit rule at every level: never to-be-signed payloads, signatures or
    protocol bodies.
@@ -455,16 +476,29 @@ seat** is the seat whose sandbox or host-side shell asks.
     spends), contacts the upstream and writes the reply or refusal, releasing
     the turn on that write or on the stream's end; a queued request holds no
     snapshot and has spent nothing, and a stream that ends while queued
-    simply leaves the queue. So at most one VERDICT per requester seat is in
-    flight past any install, which is what makes decision 7's residual (iv)
-    "at most one signature". Stated residual: the bound is on proxd's pending
-    requests — dropping the upstream connection does not prove an arbitrary
-    upstream cancelled a human prompt it had raised. In place of
+    simply leaves the queue (no request row; the stream's close row follows
+    decision 8's rule). *The turn is owned by the MESH layer, not the
+    handler* (the round-1 follow-up): it is a per-PEER permit in the
+    supervisor's registry entry — one peer is one requester seat, so per
+    peer is per seat — that the stream task acquires BEFORE it snapshots
+    `set` and calls `request`, and releases AFTER the reply or refused frame
+    is written or the stream ends; `request` itself never waits for anything
+    but the upstream, and the handler never sees a queued request. The wait
+    for the turn is bounded by the holder's own bounds — the acknowledgment
+    wait (decision 7), the upstream's answer, the dialer's gap timeout on
+    the holder's stream — never by a timer of its own. So at most one
+    VERDICT per requester seat is in flight past any install, which is what
+    makes decision 7's residual (iv) "at most one signature". Stated
+    residual: the bound is on proxd's pending requests — dropping the
+    upstream connection does not prove an arbitrary upstream cancelled a
+    human prompt it had raised. In place of
     proxd prompts the operator guidance is: forwarding grants
     destination-bound, short-lived, counted, one record per requester seat.
 13. **Tiers and Windows.** Forwarding is tier-BLIND by construction — it
     consumes the door's output behind the listener — so this phase adds no
-    per-tier code and makes no new per-tier claim. Every "every tier"
+    per-tier LOGIC (each backend passes the mount's forward target through
+    to the daemon's sink, one field, no decision — P4-33) and makes no new
+    per-tier claim. Every "every tier"
     statement in this phase means: Linux-container and AVF on the fleet;
     Firecracker NOT exercised for forwarding (its door record stays the M3.3
     rig record); Windows/HCS no tier. Windows seats neither dial nor serve
@@ -500,14 +534,26 @@ seat** is the seat whose sandbox or host-side shell asks.
     SOCKET; the pair supplies the AUTHORITY: per request the door selects the
     owner's live User-bound capabilities of those two kinds (the tag-29 one
     must cover exactly `{the seat}`) and checks both at its single site with
-    no calling session (`CheckContext.calling_session: Option<SessionId>`,
-    `None` ⇒ the row is attributed `Requestor::Kernel`, and a session-bound
-    capability answers `binding_mismatch`); no live pair ⇒ `capability_denied`
-    and a startup or first-connection WARN naming the arm step. Revocation is
-    the ordinary `capability revoke` of either half — sticky by construction
-    (nothing re-mints), restart-proof (rows persist) — and re-arming is an
-    explicit owner act; a duplicate live pair is tolerated (any live pair
-    serves). No daemon-initiated issuance exists anywhere in the tree, and
+    no calling session (`CheckContext.calling_session: Option<SessionId>`;
+    a session-bound capability answers `binding_mismatch`). The attribution
+    of those check rows is concrete, not a new representation: the
+    `capability.checked` / `capability.denied` payloads carry an EMPTY
+    `calling_session` and `calling_sandbox` and an `operation_summary` naming
+    the host door; the entry's actor columns are the owner user with NO
+    session — the same owner-user, no-session shape P4-50 gives the door's
+    own `agent.*` rows, and the shape the threaded `Requestor::Kernel { reason:
+    "ssh_agent_forward_door" }` renders to. No live pair ⇒ `capability_denied`
+    and a startup or first-connection WARN naming the arm step. *The door's
+    authority is the SET of the owner's live qualifying capabilities:*
+    revocation is the ordinary `capability revoke`; the door refuses once no
+    live `agent_brokering` or no live `AgentForward{[the seat]}` remains —
+    with the one pair the arm step issues (it refuses to issue while a live
+    pair exists), revoking either half is exactly that; a second pair issued
+    deliberately keeps the door open until it too is revoked. A revoked row
+    never serves again (nothing re-mints, rows persist across restarts), and
+    re-arming is an explicit owner act — a live pair left in place serves
+    again on its own when the config returns to its seat. No daemon-initiated
+    issuance exists anywhere in the tree, and
     the seat's owner user must exist to arm, so the fresh-seat trap never
     arises. A ceiling that excludes tag 29 stops host-side forwarding too,
     provided ceilings are enforced at CHECK.
@@ -519,11 +565,13 @@ seat** is the seat whose sandbox or host-side shell asks.
     door extends the dialing seat's uid trust domain to that seat's forwarded
     grants — any same-uid process, un-sandboxed harnesses included, can ask,
     its requests are indistinguishable from the operator's own, and it can
-    turn the door ON by editing the launch default and restarting the daemon.
-    "Hand-edited, not on the app's write surface" is a control against the
-    app and IPC callers, not against that process; config write access is
-    inside the door's trust domain, and the only authority control is the
-    key-holding seat's requester row. `proxenos-ssh enable` rewrites its
+    turn the door ON by editing the launch default, restarting the daemon and
+    arming the pair through the owner's IPC authority it shares. "Hand-edited,
+    not on the app's write surface" is a control against the app and IPC
+    callers, not against that process; config write access and the owner's
+    issue authority are both inside the door's trust domain, and the
+    authority controls that stand outside it are the key-holding seat's
+    requester row and an organization ceiling. `proxenos-ssh enable` rewrites its
     reserved comment and writes a LIVE `IdentityAgent` line only under an
     explicit opt-in flag that refuses unless the forward key is set — a
     dangling `IdentityAgent` would hide the operator's normal agent keys for
@@ -592,7 +640,7 @@ message AttestedPrincipal {
   string recipe_content_hash = 2;   // 64 lowercase hex, or empty (a raw create has none)
 }
 
-// server → dialer: exactly one per stream, always written.
+// server → dialer: exactly one per stream, always ATTEMPTED.
 message AgentDecision {
   oneof body { AgentAccepted accepted = 1; AgentRefused refused = 2; }
 }
@@ -626,23 +674,33 @@ A recognized arm that is illegal where it arrives ends the stream. After
 acceptance an absent or unrecognized body is ignored and resets no timer; an
 absent decision body is fatal. The open has no `body`: a missing or invalid
 `correlation_id` refuses `malformed`. Unknown FIELDS are ignored everywhere.
-Every inner-message fault — an empty `message`, a forbidden type, a
-malformed blob — is a per-request `refused` or a stream end, NEVER a
-connection close (the local driver's socket-close maps to a stream end
+Every inner-message fault is a per-request `refused` or a stream end, NEVER
+a connection close (the local driver's socket-close maps to a stream end
 here), so one stream cannot take a peer's other streams down. Which of the
-two it is follows the untouched core's own classification, so no
+two it is follows the untouched core's own classification where the core
+has one, and the tenant's own rule where it does not; either way no
 implementation chooses:
 
 | Event on an accepted stream | Outcome | The key-holding seat's row |
 |---|---|---|
-| A frame that does not decode as its expected message; a length claim over the cap; a recognized arm in an illegal direction or state; a second `request` while one is pending | the stream ends (reset), nothing is replied | `agent.connection_closed{framing}` |
-| An inner message the core REFUSES — whatever the local driver answers with a FAILURE reply and a refused record: a forbidden type, an empty or over-cap `message`, a malformed to-be-signed blob | `refused{reason}` with the core's reason verbatim; the stream stays up | `agent.request{refused}` (budgeted) |
-| An inner message the core treats as a FRAMING error (`Connection::next` returns `Err`) | the stream ends | `agent.connection_closed{framing}` |
+| A frame that does not decode as its expected message; a length claim over the cap; a recognized arm in an illegal direction or state; a second `request` while one is pending; an inner `message` that is EMPTY or above the broker's `MAX_FRAME_LEN` (the core's framing treats both as fatal `FrameError`s and its encoder cannot even encode them, so there is no core reason to relay — the tenant checks them itself, before the core sees the bytes) | the stream ends (reset), nothing is replied | `agent.connection_closed{framing}` |
+| An inner message the core REFUSES with a FAILURE reply and a refused record — a forbidden message type, a malformed to-be-signed blob, a bind it cannot verify | `refused{reason}` with the core's reason verbatim; the stream stays up | `agent.request{refused}` (budgeted) |
+| An inner message the core treats as a FRAMING error on the re-framed bytes (`Connection::next` returns `Err`) | the handler answers `End`: the stream ends, no frame | `agent.connection_closed{framing}` |
+| An upstream I/O or framing fault on a request (the local driver's refuse-then-close) | the handler answers `RefusedThenEnd{reason}`: `refused{reason}` is written, then the stream ends | `agent.request{refused}` then `agent.connection_closed{io}` |
+| The supervisor is gone when the key record is reported (`SupervisorGone`) | the handler answers `End`; the request has no terminal outcome, as a cancellation (P4-25): the spend and the `grant.allowed` row stand | `agent.connection_closed{mesh_closed}`, no request row |
 | Dialer FIN with no request pending | a clean end | `agent.connection_closed{eof}` |
-| Dialer FIN or reset while a request is pending | the request is CANCELLED: no reply is written, the stream's upstream connection closes, a use spent at the verdict stands (P4-25) | `agent.connection_closed{eof}` or `{io}` |
-| A gap timeout at the dialer; a dead carrying connection | the stream ends | `agent.connection_closed{io}` |
+| Dialer FIN or reset while a request is pending; a FIN inside a partial outer frame (which is a framing fault, and takes precedence over the clean-FIN row) | the request is CANCELLED: no reply is written, the stream's upstream connection closes, a use spent at the verdict stands (P4-25) | `agent.connection_closed{eof}` (FIN) or `{io}` (reset) or `{framing}` (partial frame) |
+| A reset with no request pending; a gap timeout at the dialer; a dead carrying connection | the stream ends | `agent.connection_closed{io}` |
 | The carrying connection closes under the seat's own hand — the sweep, shutdown | every accepted stream on it ends the same way | `agent.connection_closed{mesh_closed}` per stream |
-| The decision frame cannot be written | the stream ends; a refusal is ATTEMPTED, never guaranteed delivered | the open-time row already written stands |
+| The decision frame cannot be written | the stream ends; a decision is ATTEMPTED, never guaranteed delivered | the open-time refusal row, if the decision was a refusal, stands; an acceptance that failed to write leaves no row |
+
+The DIALER's side of the same faults: a `reply` or `refused` it cannot
+decode, an empty or over-cap reply, an arm in an illegal direction or
+state, or a partial frame at FIN is a wire violation the dialer answers by
+ending the stream and its local connection — the pending request gets the
+FAILURE byte and its row records `stream_lost` (whose definition includes
+"or the reply violated the wire"), and the local `agent.connection_closed`
+row records `framing`; the key-holding seat observes only a reset (`io`).
 
 An unaccepted stream (refused at open, or timed out before its open) writes
 no close row — its open-time refusal row is its whole record — and neither
@@ -684,7 +742,16 @@ seam (`proxenos-mesh` → `proxenos-daemon`):
 pub struct AgentOpen { pub correlation_id: String, pub principal: Option<AttestedPrincipal> }
 pub struct AttestedPrincipal { pub sandbox_id: String, pub recipe_content_hash: String }
 pub enum AgentOpenVerdict { Accepted(Box<dyn AgentSession>), Refused { reason: String } }
-pub enum AgentOutcome { Reply(Vec<u8>), Refused { reason: String } }
+pub enum AgentOutcome {
+    Reply(Vec<u8>),
+    Refused { reason: String },
+    /// Write `refused{reason}`, then end the stream — the local driver's
+    /// refuse-then-close for an upstream I/O or framing fault.
+    RefusedThenEnd { reason: String },
+    /// End the stream with no frame — the core's framing `Err` on the
+    /// re-framed bytes, or a gone supervisor.
+    End,
+}
 
 #[async_trait::async_trait]
 pub trait AgentHandler: Send + Sync {
@@ -695,8 +762,9 @@ pub trait AgentHandler: Send + Sync {
     fn retains_key(&self, peer: MeshId, set: &AuthorizedSet, key_fp: &str) -> bool;
 }
 /// Why an accepted stream ended, as the mesh layer observed it: the daemon
-/// owns the audit row, the mesh layer owns the transport fact.
-pub enum AgentStreamEnd { Fin, Framing, Io, MeshClosed }
+/// owns the audit row, the mesh layer owns the transport fact. `Local`: the
+/// handler's own `End` / `RefusedThenEnd` (it already knows why).
+pub enum AgentStreamEnd { Fin, Framing, Io, MeshClosed, Local }
 
 #[async_trait::async_trait]
 pub trait AgentSession: Send {
@@ -811,9 +879,10 @@ The enforcement point stays `ssh_signing` — one point, two listeners.
 Reason strings, and the set each joins. The `agent.request` reason vocabulary
 gains `self_dial`, `peer_stream_limit`, `sign_capacity` (key-holding seat) and
 `unregistered_refusal_reason`, `peer_unreachable` (the dial or the open
-failed), `stream_lost` (the stream or connection died, or the gap timeout
-fired, after a request was sent) — the last two produced by the daemon door's
-own mapping, the broker crate untouched. The `agent.connection_closed` reason
+failed), `stream_lost` (the stream or connection died, the reply violated
+the wire, or the gap timeout fired, after a request was sent) — the last two
+produced by the daemon door's own mapping, the broker crate untouched. The
+`agent.connection_closed` reason
 set gains `mesh_closed` (the carrying stream or connection ended) and
 `door_closed` (the host door's listener was shut); a wire violation closes
 under the existing `framing`. `proxenos-audit` gains ONE registered array for
@@ -848,9 +917,10 @@ Labels `gortyn/4.x`; evidence `results/M4.x.jsonl`.
 
 ### Numbered normative items
 
-One obligation per number, observable from a test. None closes without a
-per-item close-text line: what shipped, the deviation, the pinning test
-*proved to discriminate* (a splice that turns it red, run id recorded).
+One obligation per number — or, where a number bundles several, one close
+line per sub-obligation, below — each observable from a test. None closes
+without a per-item close-text line: what shipped, the deviation, the pinning
+test *proved to discriminate* (a splice that turns it red, run id recorded).
 Where a number bundles independently falsifiable obligations (P4-1, P4-8,
 P4-32, P4-49, P4-54 among them), its close text carries ONE LINE PER
 SUB-OBLIGATION — `P4-1a`, `P4-1b`, … in the close text only, each with its
@@ -871,8 +941,9 @@ Codex round Q12; the numbers themselves do not change).
 - **P4-3** The caps, enforced on the LENGTH CLAIM before allocation by the
   agent module's own reader: `AGENT_OPEN_MAX_LEN` on the first frame;
   `AGENT_MAX_FRAME_LEN` thereafter (a maximal legal request round-trips, one
-  byte more refuses); an inner `message` that is empty or above the broker's
-  cap refuses.
+  byte more ends the stream); an inner `message` that is empty or above the
+  broker's cap ends the stream `framing` before the core sees a byte (the
+  core's own framing treats both as fatal, and its encoder refuses them).
 - **P4-4** The state machine: a `request` while one is pending ends the
   stream before any verdict, upstream contact or spend for that second request;
   any first-request spend stands. Each recognized arm arriving in the wrong
@@ -987,8 +1058,9 @@ Codex round Q12; the numbers themselves do not change).
   while asserting zero upstream contact, then releases it; `served()`
   answers `ConnectionGone` when the record-time re-check closed the
   connection or the entry was gone, and that request never reaches the
-  upstream; a stopped supervisor answers `SupervisorGone` and the request is
-  refused.
+  upstream; a stopped supervisor answers `SupervisorGone` and the handler
+  answers `End` — the stream ends `mesh_closed`, the request has no terminal
+  row, the spend and `grant.allowed` stand (the terminal table).
 - **P4-22** Each stream has its own upstream agent connection: two concurrent
   streams never share one, and it closes with its stream.
 - **P4-23** Retention answers from `covered_signing_keys(Peer(x))`: it never
@@ -1006,27 +1078,36 @@ Codex round Q12; the numbers themselves do not change).
   verdict and the reply leaves the ledger spend and the `grant.allowed` row
   (the signing producer's one-detached-task ownership must not regress —
   `future/0114` names it the model) and the stream's close row; NO
-  `agent.request` row is written for the cancelled forward — the local
-  door's documented contract, inherited unchanged (ruled 2026-09-17, Codex
-  round Q08); the dialing seat's own `stream_lost` row is the fleet's
-  terminal record for that request.
+  `agent.request` row is written for a forward cancelled while the upstream
+  is awaited — the local door's documented contract, inherited unchanged
+  (ruled 2026-09-17, Codex round Q08). The boundary is the local door's
+  exactly: the outcome row is handed to its detached writer BEFORE the reply
+  frame is written (`record_request` then the write, as `agent.rs` orders
+  them), so a cancellation that lands during the write leaves the row and
+  no reply; the mesh tenant records before it writes, the same order. On an
+  honest dialing seat its own `stream_lost` row is the fleet's terminal
+  record for that request; a hostile one owes nothing.
 - **P4-26** The daemon-wide pending-sign cap holds across peers and refuses
   `sign_capacity` before upstream contact; at most ONE sign per requester
   seat holds the turn at a time, and the turn is taken BEFORE the snapshot
   and verdict: with A held at the upstream, B's verdict has not run and B
   has spent nothing (a narrowing installed meanwhile is judged by B's
-  verdict); a stream that ends while queued leaves the queue with no row and
-  no spend; the turn releases on the reply or refusal write, or on the
-  stream's end.
-- **P4-27** The refusal-row budget: N no-spend refusals for the SAME
+  verdict); a stream that ends while queued leaves the queue with no REQUEST
+  row and no spend (its close row follows decision 8: the stream carried a
+  request); the turn is the mesh layer's per-peer permit, acquired before
+  the snapshot and released after the reply or refused frame is written or
+  the stream ends — pinned by holding A's reply write and asserting B's
+  `request` has not been called.
+- **P4-27** The refusal-row budget: N no-spend refusal EVENTS for the SAME
   (peer or presenting endpoint, reason) inside a tick write at most that
-  bucket's budget in rows and the next written row's `suppressed` carries
-  the remainder; a different reason has its own bucket, not a share of a
-  peer-wide total. An ALLOW row and a row for a request that spent a use are
-  never suppressed; the WARN is unconditional. An open-time refusal writes
-  exactly one row; a `grant.denied` + `agent.request` pair debits one unit
-  and is written or withheld as a pair; N accepted-then-closed streams with
-  no request write no close row (splice: write one ⇒ N permanent rows).
+  bucket's budget in events (an event is one row or one `grant.denied` +
+  `agent.request` pair, written or withheld together, so at most twice the
+  budget in rows) and the next written event's `suppressed` carries the
+  withheld EVENT count; a different reason has its own bucket, not a share
+  of a peer-wide total. An ALLOW row and a row for a request that spent a
+  use are never suppressed; the WARN is unconditional. An open-time refusal
+  writes exactly one row; N accepted-then-closed streams with no request
+  write no close row (splice: write one ⇒ N permanent rows).
 - **P4-28** `serve_agent`: absent is OFF; set with no resolvable upstream
   refuses startup naming both keys; set on Windows refuses startup; when set,
   startup WARNs each installed record naming a peer requester, WARNs again
@@ -1119,9 +1200,14 @@ Codex round Q12; the numbers themselves do not change).
   `AgentForward` covering exactly `{the configured seat}`, both checked per
   request at the door's single site with `calling_session = None` (the row
   attributed `Requestor::Kernel`; a session-bound capability of the right
-  kind answers `binding_mismatch`); revoking EITHER half refuses the next
-  request `capability_denied` and existing connections, across a restart,
-  until the owner re-arms; a pair for another seat refuses; no code path
+  kind answers `binding_mismatch`); with the one pair the arm step issues,
+  revoking EITHER half refuses the next request `capability_denied` and
+  existing connections, across a restart, until the owner re-arms (the arm
+  step refuses while a live pair exists); a deliberately issued second pair
+  keeps the door open until it too is revoked (the door's authority is the
+  SET of live qualifying halves); the check rows carry an empty
+  `calling_session` and the owner user with no session; a pair for another
+  seat refuses; no code path
   mints a capability without an issuing session (a source scrape over the
   engine's callers, the `capability_denied`-single-site mould). The arm step
   is two `IssueCapability` calls from an owner session, exposed by
@@ -1252,10 +1338,12 @@ accepted: push → every lane green → collect → commit the record → push.
   965/1,557 µs odin-dev) and the verdict's own 62 µs. *Instrument proof, in
   two parts:* a known delay injected at the rig UPSTREAM must leave `added`
   unchanged (both durations grow by it — that is the subtraction working),
-  and a known delay injected on the PATH (the dialer's transport, or a
-  relay-forced path measured against the direct one) must move `added` by
-  that delay. A run whose upstream delay moves `added` has joined the wrong
-  rows.
+  and a CALIBRATED delay injected on the PATH (the dialer's transport in the
+  rig — a relay-forced path is an observation with its own `path_kind`, not
+  the instrument) must move `added` by that delay. The rig joins rows with
+  decision 8's direction-aware match on streams it opened itself, so the
+  join is unambiguous. A run whose upstream delay moves `added` has joined
+  the wrong rows.
 - **G6.** Rig legs at 4.2 (P4-24), fleet legs at 4.6 (P4-56), each ordering
   twice — omission and device detach. *Instrument proofs (splices, each
   recorded red):* on OMISSION with membership unchanged, remove the key-record
@@ -1294,9 +1382,10 @@ them and proves any bound destination and session-bind. The `user` and
 not proved identities. It cannot reach the key; its principal attribution is
 an assertion (decision 9). It CAN exhaust a shared counted budget, hold
 streams to the per-peer bounds, and ask repeatedly for a covered key whose
-upstream prompts —
-bounded to one pending prompt at a time and, if counted, in total (decision
-12). *A hostile sandbox on an honest dialing seat* WITHOUT tag 29 reaches
+upstream prompts — bounded to one pending proxd sign request per requester
+seat at a time (an upstream's own prompt may outlive the request that raised
+it — decision 12's stated residual) and, if counted, in total (decision 12).
+*A hostile sandbox on an honest dialing seat* WITHOUT tag 29 reaches
 nothing — tag 29 and the local protocol hygiene stop it before a byte
 reaches the mesh. One that legitimately HOLDS tag 29 has every power of a
 compromised dialing seat except lying about attribution: every key K covers
@@ -1400,7 +1489,7 @@ label (threat model). Absorbing the spent-count read (decision 11).
 | Open-frame assertions | `correlation_id`; the attested `sandbox_id` + `recipe_content_hash` | dialing seat → key-holding seat | The key-holding seat's audit rows, as `peer_attested_*` | Indefinite (append-only chain) |
 | Key-holding seat audit rows | `grant.*` + `agent.*` with the requester `device_uuid`, `direction = served`, parsed context; never payloads or signatures | Local hash-chained log; fleet-readable (N5) | `audit_entries` | Indefinite |
 | Dialing seat audit rows | Its sandbox's or host door's `agent.*` rows, `direction = dialed`, the upstream seat, the relayed or local reason | Local hash-chained log; fleet-readable (N5) | `audit_entries` | Indefinite |
-| The host door's owner-armed pair | Two User-bound capability rows (`agent_brokering`, `AgentForward{[seat]}`) and their `capability.issued` / `capability.revoked` rows, issued from an owner session | The capability store; the local hash-chained log, fleet-readable (N5) | `capabilities`, `audit_entries` | Until revoked (rows persist revoked); a duplicate live pair is tolerated |
+| The host door's owner-armed pair | Two User-bound capability rows (`agent_brokering`, `AgentForward{[seat]}`) and their `capability.issued` / `capability.revoked` rows, issued from an owner session | The capability store; the local hash-chained log, fleet-readable (N5) | `capabilities`, `audit_entries` | Capability rows: indefinite (revocation or expiry ends VALIDITY, never the row); audit rows: indefinite. Live authority lasts until every qualifying half is revoked or expired |
 | Served-key records | Key fingerprints served on a connection | In the key-holding seat's supervisor registry | RAM | The cached, reused CONNECTION's lifetime — not the stream's |
 | Configuration values | `serve_agent`; the host door's key-holding uuid | Operator-edited launch defaults | `<state_dir>/config.toml` | Until the operator edits it |
 | Daemon logs | Requester uuids, presenting endpoints, attested ids, refusal reasons — never payloads, signatures or protocol bodies | Local tracing output on each seat | The operator's log sink | Operator-managed rotation, outside the chain's discipline |
@@ -1450,8 +1539,9 @@ while that dimension was inert become LIVE authority the moment a seat sets
 `serve_agent` — review installed `ssh-signing` records' requester rows before
 serving (the daemon WARNs them at startup)**; naming a requester seat
 authorizes every forwarding principal on it, and with its host door on,
-every process at that uid — and a same-uid process can turn the door on by
-editing the launch default; NARROWING a record closes no connection — omit the key's
+every process at that uid — and a same-uid process can turn the door on
+(edit the launch default, restart, arm the pair); NARROWING a record closes
+no connection — omit the key's
 coverage to cut in-flight work; a key whose upstream prompts a human should
 be granted to remote requesters only as a COUNTED record, and unsetting
 `serve_agent` is the immediate off switch; a use is spent at the verdict, so
