@@ -389,8 +389,10 @@ seat** is the seat whose sandbox or host-side shell asks.
    permanent-append path by ruling — every served row (an identities request
    is served, spends nothing and is never suppressed) and every close row of
    a stream that carried a request — bounded only by its own stream and
-   request rates, and cut by omission. Budgeting close rows would not close
-   that path, so they are not budgeted.
+   request rates, and cut by omission at the very next request, since the
+   naming gate is re-applied per request (P4-15) and a sweep's key-record
+   rule is not what cuts it. Budgeting close rows would not close that
+   path, so they are not budgeted.
    The sandbox only ever sees the agent protocol's FAILURE byte. Logs obey the
    audit rule at every level: never to-be-signed payloads, signatures or
    protocol bodies.
@@ -482,8 +484,9 @@ seat** is the seat whose sandbox or host-side shell asks.
     supervisor's registry entry — one peer is one requester seat, so per
     peer is per seat — that the stream task acquires BEFORE it snapshots
     `set` and calls `request`, and releases AFTER the reply or refused frame
-    is written or the stream ends; `request` itself never waits for anything
-    but the upstream, and the handler never sees a queued request. The wait
+    is written or the stream ends; `request` itself never waits for the
+    turn (it does await the verdict, the record's acknowledgment and the
+    upstream), and the handler never sees a queued request. The wait
     for the turn is bounded by the holder's own bounds — the acknowledgment
     wait (decision 7), the upstream's answer, the dialer's gap timeout on
     the holder's stream — never by a timer of its own. So at most one
@@ -538,10 +541,12 @@ seat** is the seat whose sandbox or host-side shell asks.
     a session-bound capability answers `binding_mismatch`). The attribution
     of those check rows is concrete, not a new representation: the
     `capability.checked` / `capability.denied` payloads carry an EMPTY
-    `calling_session` and `calling_sandbox` and an `operation_summary` naming
-    the host door; the entry's actor columns are the owner user with NO
-    session — the same owner-user, no-session shape P4-50 gives the door's
-    own `agent.*` rows, and the shape the threaded `Requestor::Kernel { reason:
+    `calling_session` and `calling_sandbox` (the checked payload's
+    `operation_summary` names the host door; the denied payload has no
+    summary field and gains none); the entry's actor columns are the owner
+    user with NO session — the same owner-user, no-session shape P4-50
+    gives the door's own `agent.*` rows, and the shape the threaded
+    `Requestor::Kernel { reason:
     "ssh_agent_forward_door" }` renders to. No live pair ⇒ `capability_denied`
     and a startup or first-connection WARN naming the arm step. *The door's
     authority is the SET of the owner's live qualifying capabilities:*
@@ -686,7 +691,7 @@ implementation chooses:
 | A frame that does not decode as its expected message; a length claim over the cap; a recognized arm in an illegal direction or state; a second `request` while one is pending; an inner `message` that is EMPTY or above the broker's `MAX_FRAME_LEN` (the core's framing treats both as fatal `FrameError`s and its encoder cannot even encode them, so there is no core reason to relay — the tenant checks them itself, before the core sees the bytes) | the stream ends (reset), nothing is replied | `agent.connection_closed{framing}` |
 | An inner message the core REFUSES with a FAILURE reply and a refused record — a forbidden message type, a malformed to-be-signed blob, a bind it cannot verify | `refused{reason}` with the core's reason verbatim; the stream stays up | `agent.request{refused}` (budgeted) |
 | An inner message the core treats as a FRAMING error on the re-framed bytes (`Connection::next` returns `Err`) | the handler answers `End`: the stream ends, no frame | `agent.connection_closed{framing}` |
-| An upstream I/O or framing fault on a request (the local driver's refuse-then-close) | the handler answers `RefusedThenEnd{reason}`: `refused{reason}` is written, then the stream ends | `agent.request{refused}` then `agent.connection_closed{io}` |
+| An upstream I/O or framing fault on a request (the local driver's refuse-then-close) | the handler answers `RefusedThenEnd{reason}`: `refused{reason}` is written, then the stream ends | `agent.request{refused}` then `agent.connection_closed` with the local driver's own close reason for that fault — `io` or `framing` (`UpstreamError::close_reason`) |
 | The supervisor is gone when the key record is reported (`SupervisorGone`) | the handler answers `End`; the request has no terminal outcome, as a cancellation (P4-25): the spend and the `grant.allowed` row stand | `agent.connection_closed{mesh_closed}`, no request row |
 | Dialer FIN with no request pending | a clean end | `agent.connection_closed{eof}` |
 | Dialer FIN or reset while a request is pending; a FIN inside a partial outer frame (which is a framing fault, and takes precedence over the clean-FIN row) | the request is CANCELLED: no reply is written, the stream's upstream connection closes, a use spent at the verdict stands (P4-25) | `agent.connection_closed{eof}` (FIN) or `{io}` (reset) or `{framing}` (partial frame) |
@@ -716,14 +721,30 @@ bounds); the seat's own faults under their own registered reasons
 names this requester — prompt-marked records INCLUDED, so a requester whose
 only coverage needs a human still opens, sees its keys withheld and is told
 `prompt_unavailable` per request. A member that is not a named requester
-holds no stream open past one frame.
+holds no stream open past one frame — and that holds for the stream's whole
+life, not only at its open: the naming gate is re-applied PER REQUEST from
+the request's own snapshot (the same read the sign pre-check's key list
+comes from, P4-18), so a request from a requester NO record names any
+longer is answered `RefusedThenEnd{no_matching_grant}` — refused, budgeted,
+and the stream ends; the next open is refused the same way. Omission
+therefore cuts an already-open stream at its next request, whatever the
+request is and whether or not a key was ever recorded on the connection
+(the round-2 follow-up: an identities-only stream has no key record for the
+sweep to act on, so without this rule it would keep being served, empty,
+until detach).
 
 **Timers.** `FIRST_FRAME_TIMEOUT` 30 s on the open and decision frames (both
 ends; ends the stream only); `AgentProgress` every 10 s from ACCEPTANCE until
 the stream ends; a 60 s dialer gap timeout for the stream's whole life, reset
 by any RECOGNIZED frame (the `proxenos/inference/1` constants). A gap timeout
 ends the stream and therefore the local connection. Stream FIN from the
-dialer is a clean end; a reset or a dead connection is not. Close codes are
+dialer is a clean end; a reset or a dead connection is not — and a wire
+violation on EITHER side is answered with a RESET, never a FIN: today's
+`MeshStream` exposes only read and write halves whose drop FINISHES the
+send side (the pinned `noq` calls `finish` on drop), so 4.1 gives it an
+explicit `reset()` and every "the stream ends" row that names a violation
+uses it; a fake stream that treats drop as reset proves nothing (P4-6).
+Close codes are
 reused, none added: `CLOSE_REVOKED` with `grant-revoked` for grant-coverage
 loss, or `revoked` for membership loss (the existing sweep runs membership
 first); `CLOSE_PROTOCOL_ERROR` with `agent-not-served` for the no-handler
@@ -958,7 +979,9 @@ Codex round Q12; the numbers themselves do not change).
   `refused` with the core's reason and the stream stays up; one the core
   treats as a framing error ends the stream; the dialer's FIN mid-request
   cancels with no reply; `ended` is called exactly once per accepted stream
-  with the observed `AgentStreamEnd`, and never for an unaccepted one.
+  with the observed `AgentStreamEnd`, and never for an unaccepted one; a
+  violation ends the stream with a real transport RESET (the peer observes
+  `io`, never `eof`) — pinned over the real adapter, not a fake stream.
 - **P4-7** The per-peer bounds are kept per PEER at the supervisor's one
   registration point: concurrent agent streams across ALL that peer's agent
   connections (starting hypothesis 64, the local door's 32 driven + 32
@@ -1011,7 +1034,12 @@ Codex round Q12; the numbers themselves do not change).
 - **P4-15** The open gate: refused `no_matching_grant` iff NO `ssh-signing`
   record names the requester, prompt-marked records included; a requester
   named only by a prompt-marked record opens; the seat's own faults refuse
-  under their own reasons.
+  under their own reasons. The same predicate runs PER REQUEST from the
+  request's snapshot: on an open stream whose requester no record names any
+  longer, the next request — an identities request included — is answered
+  `RefusedThenEnd{no_matching_grant}` with no upstream contact and the
+  stream ends (splice: skip the per-request gate ⇒ an identities-only
+  stream is served an empty answer after the omission).
 - **P4-16** The verdict is computed and ENFORCED for a peer at `off`, `audit`
   and `on`: an uncovered request is refused at every posture and is never
   served advisory or unevaluated. Each of decision 4's five code sites has a
@@ -1489,7 +1517,7 @@ label (threat model). Absorbing the spent-count read (decision 11).
 | Open-frame assertions | `correlation_id`; the attested `sandbox_id` + `recipe_content_hash` | dialing seat → key-holding seat | The key-holding seat's audit rows, as `peer_attested_*` | Indefinite (append-only chain) |
 | Key-holding seat audit rows | `grant.*` + `agent.*` with the requester `device_uuid`, `direction = served`, parsed context; never payloads or signatures | Local hash-chained log; fleet-readable (N5) | `audit_entries` | Indefinite |
 | Dialing seat audit rows | Its sandbox's or host door's `agent.*` rows, `direction = dialed`, the upstream seat, the relayed or local reason | Local hash-chained log; fleet-readable (N5) | `audit_entries` | Indefinite |
-| The host door's owner-armed pair | Two User-bound capability rows (`agent_brokering`, `AgentForward{[seat]}`) and their `capability.issued` / `capability.revoked` rows, issued from an owner session | The capability store; the local hash-chained log, fleet-readable (N5) | `capabilities`, `audit_entries` | Capability rows: indefinite (revocation or expiry ends VALIDITY, never the row); audit rows: indefinite. Live authority lasts until every qualifying half is revoked or expired |
+| The host door's owner-armed pair | Two User-bound capability rows (`agent_brokering`, `AgentForward{[seat]}`) and their `capability.issued` / `capability.revoked` rows, issued from an owner session | The capability store; the local hash-chained log, fleet-readable (N5) | `capabilities`, `audit_entries` | Capability rows: indefinite (revocation or expiry ends VALIDITY, never the row); audit rows: indefinite. Live authority lasts while a live qualifying pair exists — it ends as soon as either family (`agent_brokering`, or `AgentForward` covering the seat) has no live member |
 | Served-key records | Key fingerprints served on a connection | In the key-holding seat's supervisor registry | RAM | The cached, reused CONNECTION's lifetime — not the stream's |
 | Configuration values | `serve_agent`; the host door's key-holding uuid | Operator-edited launch defaults | `<state_dir>/config.toml` | Until the operator edits it |
 | Daemon logs | Requester uuids, presenting endpoints, attested ids, refusal reasons — never payloads, signatures or protocol bodies | Local tracing output on each seat | The operator's log sink | Operator-managed rotation, outside the chain's discipline |

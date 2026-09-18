@@ -162,7 +162,9 @@ gate ownership). The operator ruled the rest, each as recommended:
    `CLOSE_PROTOCOL_ERROR` / `agent-connection-limit`; `peer_stream_limit`
    stays the stream bound's typed refusal (P4-7).
 9. **Q08 — a cancelled forward inherits the local door's rows:** the spend
-   and `grant.allowed`, the close row, no `agent.request` (P4-25).
+   and `grant.allowed`, the close row, and no `agent.request` for a forward
+   cancelled while the upstream is awaited — an outcome row already handed
+   to its detached writer (before the reply write) stands (P4-25).
 10. **Q09 — the budget's rows:** one row per open-time refusal; a
     `grant.denied` + `agent.request` pair debits one unit (the unit is an
     EVENT, so a budget of B admits at most 2B rows); no close row for a
@@ -195,7 +197,9 @@ gate ownership). The operator ruled the rest, each as recommended:
   the-stream rule; the row budget bounds the refusal cost, and a NAMED
   requester's remaining permanent-append path (served rows, close rows of
   request-carrying streams) is decision 8's stated concession, cut by
-  omission.
+  omission at the next request (the naming gate runs per request,
+  P4-15 — the round-2 follow-up found the sweep alone spares an
+  identities-only stream).
 - **Stream-granular teardown** (lens f). More supervisor machinery for an
   availability blip on a rare, operator-initiated event; the residual is
   stated instead.
