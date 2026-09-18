@@ -369,9 +369,39 @@ pub async fn recipe_launch(
                 format!("recipe_launch.{}.agent_brokering", recipe.name),
             )
             .await?;
+        // gortyn/4.3 (P4-34): a recipe that names a forwarding target gets a
+        // SECOND pre-issue, scoped to exactly that one seat. EXACTLY tag 28
+        // and tag 29{[target]} — the module doc's v1 bound, and the reason
+        // this is a single-target grant rather than a factory: the authority
+        // a sandbox holds must name its own target and leave a
+        // `capability.issued` row saying so.
+        let forward = match &recipe.agent_forward_target {
+            None => None,
+            Some(target) => Some(
+                kernel
+                    .capabilities
+                    .issue(
+                        CapabilityGrant::AgentForward {
+                            target_device_uuids: vec![target.clone()],
+                        },
+                        CapabilityBinding::Session(session_id),
+                        user_id,
+                        session_id,
+                        None,
+                        format!("recipe_launch.{}.agent_forward", recipe.name),
+                    )
+                    .await?,
+            ),
+        };
         for mount in &mut resolved.spec.mounts {
-            if let Mount::AgentSocket { capability_id, .. } = mount {
+            if let Mount::AgentSocket {
+                capability_id,
+                forward_capability_id,
+                ..
+            } = mount
+            {
                 *capability_id = Some(agent.id);
+                *forward_capability_id = forward.as_ref().map(|f| f.id);
             }
         }
     }

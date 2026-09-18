@@ -1243,3 +1243,120 @@ async fn opted_in_launch_preissues_the_presence_capability_and_records_recipe_pr
         .expect("created sandbox");
     assert_eq!(seen.recipe_content_hash, hash);
 }
+
+/// gortyn/4.3 (P4-34): a recipe naming a forwarding target pre-issues EXACTLY
+/// tag 28 AND tag 29 scoped to that ONE seat — two more than a non-agent
+/// launch, never a factory. The tag-29 grant's VALUE is what this asserts, in
+/// both directions: a re-`check` against `{the declared target}` passes, and
+/// one against another seat fails `grant_exceeded`.
+#[tokio::test]
+async fn a_forwarding_recipe_preissues_exactly_the_presence_and_one_target_forward_capability() {
+    const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    const OTHER: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+
+    // Two launches in one harness: a NON-AGENT one first, so what this test
+    // asserts is a delta against a measured baseline rather than an absolute
+    // nobody can read. The claim is "exactly TWO more than a launch without
+    // the directive" — the presence capability and one target-scoped forward
+    // capability, never a third and never a factory.
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let start = count_kind(&h.audit, "capability.issued").await;
+    let plain = h
+        .recipes
+        .register_recipe(recipe("no-agent"), h.session)
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, plain, params())
+        .await
+        .unwrap();
+    let after_plain = count_kind(&h.audit, "capability.issued").await;
+    let plain_delta = after_plain - start;
+
+    let mut recipe = recipe("forwards-to-a-seat");
+    recipe.agent_brokering = true;
+    recipe.agent_forward_target = Some(TARGET.into());
+    let id = h.recipes.register_recipe(recipe, h.session).await.unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    let forward_delta = count_kind(&h.audit, "capability.issued").await - after_plain;
+    assert_eq!(
+        forward_delta,
+        plain_delta + 2,
+        "a forwarding launch pre-issues the presence capability AND exactly one \
+         target-scoped forward capability — {forward_delta} vs the non-agent \
+         baseline's {plain_delta}"
+    );
+
+    let (presence, forward) = {
+        let creates = fake.creates.lock().unwrap();
+        assert_eq!(creates.len(), 2);
+        creates[1]
+            .spec_mounts
+            .iter()
+            .find_map(|mount| match mount {
+                Mount::AgentSocket {
+                    capability_id: Some(presence),
+                    forward_target_device_uuid: Some(target),
+                    forward_capability_id: Some(forward),
+                } => {
+                    assert_eq!(target, TARGET, "the mount carries the declared target");
+                    Some((*presence, *forward))
+                }
+                _ => None,
+            })
+            .expect("a forwarding launch resolves both capabilities")
+    };
+    assert_ne!(
+        presence, forward,
+        "two distinct capabilities, not one reused"
+    );
+
+    let cap = h.kernel.capabilities.get(forward).await.unwrap().unwrap();
+    assert_eq!(
+        cap.grant,
+        CapabilityGrant::AgentForward {
+            target_device_uuids: vec![TARGET.into()],
+        },
+        "scoped to exactly the declared seat"
+    );
+    assert_eq!(cap.owner_user, h.user);
+    assert_eq!(cap.bound_to_session, Some(h.session));
+    assert_eq!(cap.bound_to_task, None);
+    assert_eq!(cap.label, "recipe_launch.forwards-to-a-seat.agent_forward");
+
+    let context = || CheckContext {
+        calling_task: None,
+        calling_session: h.session,
+        calling_sandbox: None,
+        operation_summary: "test".into(),
+    };
+    h.kernel
+        .capabilities
+        .check(
+            forward,
+            &CapabilityGrant::AgentForward {
+                target_device_uuids: vec![TARGET.into()],
+            },
+            context(),
+        )
+        .await
+        .expect("the declared target checks out");
+    let err = h
+        .kernel
+        .capabilities
+        .check(
+            forward,
+            &CapabilityGrant::AgentForward {
+                target_device_uuids: vec![OTHER.into()],
+            },
+            context(),
+        )
+        .await
+        .expect_err("another seat must not");
+    assert!(
+        matches!(&err, proxenos_capabilities::CapabilityError::GrantExceeded),
+        "another seat must fail grant_exceeded, got {err:?}"
+    );
+}

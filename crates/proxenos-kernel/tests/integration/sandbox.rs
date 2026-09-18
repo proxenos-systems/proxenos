@@ -945,3 +945,142 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
     drop(conn);
     h.shutdown().await;
 }
+
+/// gortyn/4.3 (P4-34): the raw door's FORWARDING half. Written as a sibling
+/// table rather than more index branches in the test above: these rows differ
+/// in three inputs (the two spec fields and which capability is offered), and
+/// the one that matters most — a capability minted for K1 behind a spec naming
+/// K2 — cannot be expressed by an index at all.
+///
+/// The value check's `required` is `AgentForward{[the spec's target]}`, never
+/// an empty set: the empty set is the lattice bottom and would pass against
+/// any held forward capability, so K1-behind-K2 would silently be admitted.
+#[tokio::test]
+async fn agent_forward_create_checks_the_tag_29_capability_against_its_own_target() {
+    use proxenos_sandbox::Mount;
+    const K1: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    const K2: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+    let agent = wire_issue(&mut conn, 3, &CapabilityGrant::AgentBrokering, "agent").await;
+    let agent_id = proxenos_types::CapabilityId(agent.parse().unwrap());
+    // A tag-29 capability for K1 — and, deliberately, a tag-27 `SshDial` for
+    // the SAME seat: dialing K1 and using K1's agent are different operations,
+    // so the dial capability must not satisfy the forward requirement.
+    let forward_k1 = wire_issue(
+        &mut conn,
+        4,
+        &CapabilityGrant::AgentForward {
+            target_device_uuids: vec![K1.into()],
+        },
+        "forward-k1",
+    )
+    .await;
+    let forward_k1_id = proxenos_types::CapabilityId(forward_k1.parse().unwrap());
+    let dial_k1 = wire_issue(
+        &mut conn,
+        5,
+        &CapabilityGrant::SshDial {
+            target_device_uuids: vec![K1.into()],
+        },
+        "dial-k1",
+    )
+    .await;
+    let dial_k1_id = proxenos_types::CapabilityId(dial_k1.parse().unwrap());
+
+    struct Row {
+        label: &'static str,
+        target: Option<&'static str>,
+        forward: Option<proxenos_types::CapabilityId>,
+        expected: Option<&'static str>,
+    }
+
+    let rows = [
+        Row {
+            label: "a K1 capability behind a K2 spec refuses",
+            target: Some(K2),
+            forward: Some(forward_k1_id),
+            expected: Some(error_codes::PERMISSION_DENIED),
+        },
+        Row {
+            label: "a tag-27 dial capability is not a forward capability",
+            target: Some(K1),
+            forward: Some(dial_k1_id),
+            expected: Some(error_codes::PERMISSION_DENIED),
+        },
+        Row {
+            label: "a target with no capability is a bad request",
+            target: Some(K1),
+            forward: None,
+            expected: Some(error_codes::BAD_REQUEST),
+        },
+        Row {
+            label: "a capability with no target is a bad request",
+            target: None,
+            forward: Some(forward_k1_id),
+            expected: Some(error_codes::BAD_REQUEST),
+        },
+        Row {
+            label: "K1 behind a K1 spec is admitted",
+            target: Some(K1),
+            forward: Some(forward_k1_id),
+            expected: None,
+        },
+    ];
+
+    for (index, row) in rows.iter().enumerate() {
+        let mut spec = spec("agent-forward");
+        spec.recipe_content_hash = "untrusted-recipe-claim".into();
+        spec.mounts = vec![
+            Mount::DaemonSocket,
+            Mount::AgentSocket {
+                capability_id: Some(agent_id),
+                forward_target_device_uuid: row.target.map(str::to_string),
+                forward_capability_id: row.forward,
+            },
+        ];
+        let id = 10 + index as u64;
+        conn.send(&proto::ClientFrame {
+            request_id: id,
+            body: Some(proto::client_frame::Body::SandboxCreate(
+                proto::SandboxCreateRequest {
+                    spec_payload: sandbox_codec::encode_spec(&spec),
+                    owning_task: String::new(),
+                    lifecycle_capability_id: lifecycle.clone(),
+                    network_policy_capability_id: String::new(),
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        match row.expected {
+            Some(code) => {
+                expect_error(&mut conn, id, code).await;
+                assert!(
+                    fake.creates.lock().unwrap().is_empty(),
+                    "{}: the refusal precedes the create",
+                    row.label
+                );
+            }
+            None => {
+                match recv_frame(&mut conn).await.body {
+                    Some(proto::server_frame::Body::SandboxCreate(_)) => {}
+                    other => panic!("{}: expected SandboxCreate, got {other:?}", row.label),
+                }
+                let creates = fake.creates.lock().unwrap();
+                assert_eq!(creates.len(), 1, "{}", row.label);
+                assert!(
+                    creates[0].recipe_content_hash.is_empty(),
+                    "{}: a raw caller cannot assert recipe provenance",
+                    row.label
+                );
+            }
+        }
+    }
+    drop(conn);
+    h.shutdown().await;
+}
