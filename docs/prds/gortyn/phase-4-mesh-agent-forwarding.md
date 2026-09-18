@@ -1428,7 +1428,10 @@ clock; the default gate skips it in milliseconds.
   upstream's own answer — which asserts the upstream really was asked, so the
   refusal is its answer and not a seat-side pre-check. DISCRIMINATED: returning
   the core's reply instead of the typed refusal reds it (run
-  `15bc053a-336e-414a-9d9f-19fdb45c7133`).
+  `15bc053a-336e-414a-9d9f-19fdb45c7133`); and relaying the upstream's FAILURE
+  as a reply reds the new pin at `Reply(1 bytes)` — the bare byte itself, which
+  is the exact shape the rule forbids (run
+  `d34d7b14-aeb6-43af-9b88-332c20c7f729`).
 - **P4-21 — the key record gates the upstream.** Shipped: on an ALLOW the
   fingerprint is recorded AND acknowledged before any upstream contact; a
   refused acknowledgment resolves the pending, discards its reply, writes no
@@ -1542,7 +1545,22 @@ clock; the default gate skips it in milliseconds.
   the unit — a `grant.denied` + `agent.request` pair debits once and is
   written or withheld together. ALLOW rows, spent-request rows, served rows
   and close rows are never budgeted; the WARN is unconditional and happens
-  first. Differs from the spec: nothing, and the named requester's unbudgeted
+  first.
+
+  **Three of those claims were false when this text first made them, and none
+  of the three had a test.** Both reviewers found them independently. At
+  `f6686b77`: a SPENT request whose upstream then failed had its row budgeted
+  like any refusal, although the use was already gone; the "unconditional" WARN
+  sat only in the arm for refusals no verdict judged, so a VERDICT denial — a
+  named peer asking to sign outside its grant, the most security-relevant
+  refusal this seat makes — logged nothing at all once its four events were
+  spent; and "written or withheld together" held only while the request was not
+  cancelled. The text asserted a property the code did not have, and the stated
+  disk residual was argued FROM the WARN being unconditional. That is the
+  failure mode this milestone's own measurement commits exist to prevent,
+  reproduced in prose. Fixed and pinned below; the claims above are now true.
+
+  Differs from the spec: nothing, and the named requester's unbudgeted
   served-row path is the stated RULING, not an oversight. Pinned by
   `a_refusal_flood_is_bounded_per_peer_and_reason_and_the_pair_stays_atomic`,
   `one_peers_flood_does_not_consume_another_peers_budget`,
@@ -1567,6 +1585,22 @@ clock; the default gate skips it in milliseconds.
   original outcome budgeting makes
   `spent_requests_keep_outcomes_when_upstream_is_unavailable` fail with four
   rows for six consumed uses (run `16cbb535-bf71-46e1-acf0-51627e3d363d`).
+
+  The SECOND reviewer's tests for the same two defects are kept beside them and
+  pass against this implementation:
+  `a_verdict_denial_warns_on_every_refusal_even_once_its_rows_are_withheld`
+  (red at `left: 0, right: 7` on the reviewed baseline, run
+  `77c53ec6-25ee-4346-afac-fb3ff2c17cfe`),
+  `an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails` (red at
+  `left: 4, right: 7`), and
+  `a_pre_core_refusal_row_survives_the_requests_cancellation`. That last one is
+  a THIRD defect only the second reviewer found: `Inner::append` awaited inline
+  inside `request()`, and `SqliteAuditLog::append` rolls back when its future is
+  dropped — so a peer sending a request and a FIN together deleted its own
+  refusal row AND the `suppressed` tally that row carried. All three pass
+  against the first reviewer's implementations (run
+  `f7a385dd-c841-4f5f-a233-c9665f87c4e5`), so two independently written reviews
+  agree on the observable behaviour and not merely on the diagnosis.
   The grant-plane concurrent-replacement pin verifies that a later uncounted
   replacement cannot erase the in-flight spend marker. The local door's
   cancellation and advisory contracts are unchanged. No wire or custody
@@ -1599,12 +1633,39 @@ clock; the default gate skips it in milliseconds.
   request clock. Extending the same pin with a scheduled record and its
   unchanged refresh failed before this correction with two warnings instead
   of three (run `5c5d34b5-a4f7-410f-8f1f-15a24efc4288`).
-- **P4-29 — the audit surface.** Shipped: the request payload's appends 27–34,
-  the closed payload's 6–8, `GrantDeniedPayload.suppressed` 7, both
+- **P4-29 — the audit surface.** Shipped: the request payload's appends 27–34
+  plus `presenting_endpoint_id = 35`, the closed payload's 6–8 plus
+  `presenting_endpoint_id = 9`, `GrantDeniedPayload.suppressed` 7, both
   `suppressed` scalars with EXPLICIT presence because zero is meaningful;
   served rows with all-`None` actors and attribution in-payload;
   `correlation_id` recorded only when canonical; `mesh_closed` appended to the
-  closed-reason set; registered kinds stay 60. Differs from the spec in one
+  closed-reason set; registered kinds stay 60.
+
+  **Security-review correction — the attribution this text claimed did not
+  exist.** The close payload's `peer_device_uuid` was listed as shipped and is
+  never filled on the served path: `ended()` holds no snapshot, so it cannot
+  resolve a requester. The close row's only link to a peer was therefore its
+  `connection_id` join to its request rows — and cancellation or the refusal
+  budget is exactly what removes those, so attribution vanished precisely under
+  a flood, when an operator most wants it. `correlation_id` is no substitute:
+  it is a dialer assertion, not identity, and is not required to be unique even
+  across simultaneous streams. Both reviewers reached this independently, from
+  opposite directions.
+  The fix adds the TLS-VERIFIED presenting endpoint to both payloads. The
+  session keeps that endpoint, which is a transport fact rather than an
+  authorization one: decision 3 forbids caching a resolved requester UUID
+  because a newer set may re-bind an endpoint to another device, and an
+  endpoint cannot be re-bound — it is what TLS authenticated for this
+  connection. That is only safe while nothing READS it to decide, which is
+  asserted rather than asserted about:
+  `a_close_row_names_its_peer_by_endpoint_and_that_endpoint_decides_nothing`
+  re-binds the endpoint to a device no record names and requires the very next
+  request to be refused. DISCRIMINATED: a close row that does not name its
+  endpoint (run `dd443b4b-cdda-47f1-b529-93c1f69b9483`), and the requester
+  cached per session — the decision-3 bug a stored endpoint could invite,
+  P4-11's own splice reused so that it reds two tests instead of one (run
+  `f46fa8e4-0f03-4664-8e7a-f7d736f93804`). `peer_device_uuid` stays empty on a
+  close row, deliberately: guessing one is the cached-UUID bug D3 forbids. Differs from the spec in one
   detail P4-31 forced: the registered reason array is held in lockstep with
   the broker crate by SCRAPING that crate's own test file, because a shared
   const would mean touching the protocol core. Pinned by
@@ -1637,6 +1698,42 @@ clock; the default gate skips it in milliseconds.
   `9eacce85-1bfe-4ba8-8b04-ae7148bb7903`); an absent slot refusing the open
   (run `07c87822-2535-499a-8c2c-8113783aba72`); the slot not being recorded
   (run `a1a4a3c2-76fe-42b1-ae4f-870b260373f7`).
+- **SR-1 — the fleet's share of the operator's agent is bounded** (added by the
+  gortyn/4.2 security review; not a kickoff item, because nobody had asked the
+  question). Shipped: `AGENT_UPSTREAM_CONNECTION_LIMIT = 128`, a daemon-wide
+  semaphore taken before the upstream socket and held for the CONNECTION's
+  whole life.
+  Why it was needed, measured rather than argued: OpenSSH's `ssh-agent`
+  imposes no cap of its own — it served 700 concurrent connections without
+  refusing — and its real ceiling is its `RLIMIT_NOFILE`, which the same agent
+  under a deliberate 128-descriptor limit demonstrates by serving 118.
+  `launchctl limit maxfiles` is 256 on this host, so a launchd-started agent
+  serves roughly 246, while the mesh admits `AGENT_PEER_STREAM_LIMIT` = 64
+  streams per peer and nine members reach **576**. That exhausts 246 twice
+  over, and the failure lands on the OPERATOR — unable to reach their own
+  agent — rather than on the peers causing it.
+  `AGENT_PENDING_SIGN_LIMIT` does not bound this: it bounds pending SIGNS, and
+  an idle accepted stream holds its upstream connection (P4-22) without ever
+  taking a sign permit. Daemon-wide rather than a smaller per-peer stream
+  limit, for decision 2's own reason — a per-peer bound cannot bound nine
+  peers. 128 is half a conservative agent, so the operator keeps more capacity
+  (≥118) than the whole mesh can take at any moment. A refused stream is
+  answered `upstream_unavailable`, which is what it is from the requester's
+  side, so no audit vocabulary is appended.
+  Pinned by
+  `the_upstream_connection_bound_refuses_before_exhausting_the_operators_agent`,
+  whose second half is the unobvious one: every earlier stream is IDLE when the
+  bound is hit, and a closed stream returns its slot. DISCRIMINATED, both red
+  at "past the bound the seat refuses rather than opening another socket on the
+  operator's agent": no bound at all (run
+  `407da8a0-e529-4e9b-a644-11a21215982e`), and the permit released at the end
+  of the round trip instead of with the connection (run
+  `b3cab9a9-0704-4d5d-b15f-79d93fac63cf`) — which is what a reasonable author
+  would write, and which bounds nothing, because the sockets outlive the
+  requests. The measurement is
+  `measure_the_upstream_agents_concurrent_connection_ceiling`, opt-in behind
+  `PROXENOS_LIVE_AGENT_FD_MEASUREMENT=1` (run
+  `97cb6783-fcf6-439f-8028-81785caaf8d8`).
 - **P4-31 — the local tiers are behaviour-unchanged.** Shipped: nothing, which
   is the point. VERIFIED rather than spliced, because the obligation is the
   absence of a change: `git diff gortyn/phase-4...HEAD --
