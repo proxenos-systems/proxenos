@@ -503,7 +503,7 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
     let audit = inner.audit.clone();
     let pins = inner.pins.clone();
     if let Err(error) = tokio::spawn(async move {
-        decorate_request(&pins, &mut row).await;
+        crate::grants::signing::decorate_request(&pins, &mut row).await;
         row.duration_us = micros(started);
         audit
             .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
@@ -512,23 +512,6 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
     .await
     {
         tracing::error!(%error, "agent tenant request audit task failed");
-    }
-}
-
-/// Pin lookup decorates audit metadata; it never grants authority.
-async fn decorate_request(
-    pins: &Arc<proxenos_kernel::ssh::SshPinStore>,
-    row: &mut AgentRequestPayload,
-) {
-    let pins = pins.clone();
-    if let Ok(fingerprint) = Fingerprint::parse(&row.destination_fingerprint) {
-        row.derived_device_uuid =
-            tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .flatten()
-                .unwrap_or_default();
     }
 }
 
@@ -820,7 +803,6 @@ impl AgentSession for KeyHoldingSession {
                 .into();
                 stamp(&mut denial_row, &requester, open);
                 denial_row.request_index = Some(index);
-                decorate_request(&inner.pins, &mut denial_row).await;
                 let decision = signing_verdict(
                     &inner.plane,
                     &inner.audit,
@@ -837,6 +819,7 @@ impl AgentSession for KeyHoldingSession {
                         denial_request: Some(crate::grants::signing::DenialRequest {
                             row: denial_row,
                             started,
+                            pins: inner.pins.clone(),
                         }),
                     },
                 )

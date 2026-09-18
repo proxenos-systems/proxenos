@@ -83,6 +83,42 @@ pub(crate) struct SigningDecision {
 pub(crate) struct DenialRequest {
     pub row: audit_proto::AgentRequestPayload,
     pub started: std::time::Instant,
+    /// Decorating the row is deferred to THIS task rather than done by the
+    /// caller before the verdict: the lookup is blocking and only a denial
+    /// ever writes the row, so doing it up front charged every ALLOWED
+    /// signature for work it then discarded.
+    pub pins: Arc<proxenos_kernel::ssh::SshPinStore>,
+}
+
+/// Decorate an agent request row with the device its destination hostkey pins
+/// to. Audit metadata only; it never grants authority.
+///
+/// It lives HERE rather than in the tenant because both callers need it and
+/// the tenant is `cfg(unix)` (the agent tenant is Unix-only, PRD decision 13)
+/// while this module compiles on every platform. The Windows lane is what
+/// found that: a `cfg(unix)` item called from a shared file compiles on macOS
+/// AND Linux and fails only there.
+///
+/// The verdict seam runs it inside its DETACHED task. Running it before the
+/// verdict — where the denial row is built — charged a blocking pin-store
+/// lookup to the critical path of every sign INCLUDING the allowed ones,
+/// where the result was discarded and then recomputed by `record_request`.
+pub(crate) async fn decorate_request(
+    pins: &Arc<proxenos_kernel::ssh::SshPinStore>,
+    row: &mut audit_proto::AgentRequestPayload,
+) {
+    let pins = pins.clone();
+    if let Ok(fingerprint) =
+        proxenos_ssh_agent_broker::fingerprint::Fingerprint::parse(&row.destination_fingerprint)
+    {
+        row.derived_device_uuid =
+            tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .unwrap_or_default();
+    }
 }
 
 /// One signing question, as its caller assembled it.
@@ -428,7 +464,13 @@ async fn record_signing(
                         None,
                     ))
                     .await;
-                if let Some(DenialRequest { mut row, started }) = denial_request {
+                if let Some(DenialRequest {
+                    mut row,
+                    started,
+                    pins,
+                }) = denial_request
+                {
+                    decorate_request(&pins, &mut row).await;
                     row.duration_us =
                         u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
                     row.outcome = "refused".into();
