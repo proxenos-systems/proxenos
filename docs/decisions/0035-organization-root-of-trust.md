@@ -187,15 +187,17 @@ by leaving `future/0038`'s persona unserved.
      without forbidding the local agent door (tag 28) — and because the door
      checks the capability per request, the ceiling must be enforced at
      CHECK, not only at issue: the host-side door's capabilities are
-     daemon-issued from config, with no IPC door for an issue-time filter to
-     sit on. On the KEY-HOLDING seat it has NONE: serving
+     owner-issued User-bound through the ordinary issue door (the gortyn/4
+     Codex round replaced daemon issuance from config, 2026-09-17), so an
+     issue-time filter would see them, but a per-request check is still the
+     enforcement that binds. On the KEY-HOLDING seat it has NONE: serving
      `proxenos/agent/1` is gated by `[mesh].serve_agent` plus a class-2
      verdict, so a ceiling could forbid a seat from SERVING its agent only by
      excluding `ssh-signing` entirely, which also ends local signing.
      gortyn/4 names this and does not build around it. Two ways to close it
      when this ADR leaves Draft: a serving-side engine-plane variant,
-     daemon-issued from `serve_agent` (so the retrofit is transparent to
-     operators), or a binding-level narrowing on class 2's requester
+     owner-armed like the host door's pair (so the retrofit costs operators
+     one arm step), or a binding-level narrowing on class 2's requester
      dimension ("no peer requesters") — the second is a grammar beyond
      "subset over discriminants", which is the thing to decide.
 

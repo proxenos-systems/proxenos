@@ -269,9 +269,9 @@ seat** is the seat whose sandbox or host-side shell asks.
    10). *Named limitation (organization ceilings):* SERVING has no
    discriminant of its own — a ceiling could forbid a seat from serving its
    agent only by forbidding class 2 entirely. Not built here: a serving-side
-   capability would be daemon-issued from `serve_agent`, so retrofitting it
-   is transparent to operators, and ADR 0035 is still Draft; recorded there
-   as a design input.
+   capability would be owner-armed like the host door's pair, so retrofitting
+   it costs operators one arm step, and ADR 0035 is still Draft; recorded
+   there as a design input.
 6. **No agent-forwarding (`is_forwarding`) binds, ever.** Ordinary
    session-binds DO cross the tenant (decision 5); what never serves is a
    bind marked as agent forwarding. Phase 3's forwarding taint is inherited
@@ -289,7 +289,14 @@ seat** is the seat whose sandbox or host-side shell asks.
    fingerprint (the write-site guard refusing a non-`Agent` entry is the
    load-bearing control — the gortyn/1.1 landmine lesson; the loop re-checks
    the current set when it processes the record, so an install that overtakes
-   it cannot leave the connection unsweepable); the agent GRANT-COVERAGE
+   it cannot leave the connection unsweepable). *Ruled 2026-09-17 (Codex
+   round, Q01):* the record is ACKNOWLEDGED, not merely enqueued — `served()`
+   returns only after the supervisor has recorded the key and re-checked it
+   under the current set, and returns `Err` when the entry has vanished or
+   that re-check closed the connection, in which case the request ends with
+   the stream and the upstream is never contacted (the `proxenos/ssh/1`
+   admission awaits the send alone; one oneshot per allowed request buys the
+   stronger order). The agent GRANT-COVERAGE
    clause closes a
    `ConnKind::Agent` + `TheyDialed` connection iff any recorded key ∉
    `covered_signing_keys(Peer(x))` under the CURRENT set — an existing
@@ -301,8 +308,9 @@ seat** is the seat whose sandbox or host-side shell asks.
    is NOT one. *Residuals,
    stated:* (i) the guarantee is RELEASE-side — bytes the key-holding seat
    already put on the wire are an on-path party's to deliver, before or after
-   the close; (ii) a reply released inside the install→sweep interval
-   (install-woken, milliseconds) is released; (iii) nothing wakes the sweep at
+   the close; (ii) a request whose record was acknowledged before the install
+   and whose upstream replies inside the install→sweep interval (install-woken,
+   milliseconds) is released; (iii) nothing wakes the sweep at
    a TTL boundary, so expiry's in-flight bound is one poll tick; (iv) an
    in-flight request whose exact context lost coverage while its key stays
    covered — by another record, or by a NARROWED replacement of the same one —
@@ -354,6 +362,14 @@ seat** is the seat whose sandbox or host-side shell asks.
    `mesh.snapshot_rejected` mould — with the withheld count rolled into the
    next written row's `suppressed`; an ALLOW, and any row for a request whose
    verdict spent a use, is never suppressed; the tracing WARN is unconditional.
+   *Which rows (ruled 2026-09-17, Codex round Q09):* an open-time refusal
+   writes exactly ONE row — `grant.denied` for a grant-plane reason,
+   `agent.request` for a tenant reason — and it is budgeted; a request
+   refusal that yields a `grant.denied` + `agent.request` PAIR debits one
+   unit and both rows are written or withheld together; and
+   `agent.connection_closed` is written only for an accepted stream that
+   carried at least one request, so a stream opened and closed with nothing
+   on it leaves no permanent row and needs no third `suppressed` field.
    The sandbox only ever sees the agent protocol's FAILURE byte. Logs obey the
    audit rule at every level: never to-be-signed payloads, signatures or
    protocol bodies.
@@ -425,14 +441,25 @@ seat** is the seat whose sandbox or host-side shell asks.
     makes upstream prompts attacker-triggerable: a named requester can ask
     again and again for a covered key. What bounds it here is structural —
     the daemon-wide pending-sign cap, the per-peer stream bound, and ONE
-    pending upstream sign per requester seat at a time, so prompts arrive
-    singly, never as a burst — and a COUNTED record bounds their total, since
+    pending sign per requester seat at a time, so prompts arrive singly,
+    never as a burst — and a COUNTED record bounds their total, since
     a declined prompt spent its use at the verdict. A declined prompt CAN be
     re-raised at once on an uncounted record; the immediate remedy is local
     (unset `serve_agent` and restart), the durable one is omission. A per-peer
     back-off after an upstream failure was considered and stays with phase
     3's prompt-fatigue gate (G8) and the phone increment — it needs a measured
-    number, and a decline and a failure are the same byte. In place of
+    number, and a decline and a failure are the same byte. *Ruled 2026-09-17
+    (Codex round, Q02) — the requester's TURN precedes the verdict:* a sign
+    request queues for its requester seat's turn FIRST, and only the holder
+    of the turn takes the membership snapshot, computes the verdict (and
+    spends), contacts the upstream and writes the reply or refusal, releasing
+    the turn on that write or on the stream's end; a queued request holds no
+    snapshot and has spent nothing, and a stream that ends while queued
+    simply leaves the queue. So at most one VERDICT per requester seat is in
+    flight past any install, which is what makes decision 7's residual (iv)
+    "at most one signature". Stated residual: the bound is on proxd's pending
+    requests — dropping the upstream connection does not prove an arbitrary
+    upstream cancelled a human prompt it had raised. In place of
     proxd prompts the operator guidance is: forwarding grants
     destination-bound, short-lived, counted, one record per requester seat.
 13. **Tiers and Windows.** Forwarding is tier-BLIND by construction — it
@@ -458,21 +485,32 @@ seat** is the seat whose sandbox or host-side shell asks.
     left by an earlier run is unlinked at startup. Attribution is the
     daemon's owner user, host-side; the attestation slot is absent.
     *Principle 16:* the door checks tag 28 + tag 29{[that uuid]} per request,
-    like any forwarding door, against capabilities the DAEMON issues from the
-    config — **the tree's first daemon-initiated capability issuance** (every
-    `capability.issued` today sits behind an IPC door). It is consistent with
-    ADR 0007 (the daemon mints at will by design) and it is bounded by four
-    rules: **lazy** — issued at the first door connection once the seat's
-    owner user has latched (a fresh seat has none at startup; creating one
-    from the daemon is a documented trap, and refusing startup would
-    deadlock), with no owner ⇒ `capability_denied`; **idempotent** — never
-    re-minted while a matching live capability exists; **revocation-sticky** —
-    a revoked pair is not re-minted until the configured uuid changes
-    (otherwise every restart would silently undo a revocation); and
-    **kernel-attributed** — `Requestor::Kernel` with a fixed reason, no
-    session minted. Exactly these two grants for exactly the configured seat;
-    no other daemon-initiated issuance exists. A ceiling that excludes tag 29
-    stops host-side forwarding too, provided ceilings are enforced at CHECK.
+    like any forwarding door — against capabilities **the OWNER issues**, not
+    the daemon. *Ruled 2026-09-17 in the Codex round (question Q04), replacing
+    the first draft's daemon-initiated issuance:* the capability engine
+    requires an issuing session and the store's `issued_by_session` is
+    `NOT NULL` with a session foreign key, so daemon minting meant a rebuild
+    migration, a new issuer kind, and invented pair-identity semantics
+    (partial mints, restart, A→B→A). Instead the owner ARMS the door through
+    the existing `IssueCapability` RPC (owner-only `CapabilityIssue`,
+    unbounded by ADR 0007 D2; `binding = user`): a User-bound
+    `agent_brokering` (tag 28) and a User-bound `AgentForward{[the seat]}`
+    (tag 29), label `ssh-agent-forward:<seat uuid>` — the label is display
+    only, the door matches on grant content. The config key declares the
+    SOCKET; the pair supplies the AUTHORITY: per request the door selects the
+    owner's live User-bound capabilities of those two kinds (the tag-29 one
+    must cover exactly `{the seat}`) and checks both at its single site with
+    no calling session (`CheckContext.calling_session: Option<SessionId>`,
+    `None` ⇒ the row is attributed `Requestor::Kernel`, and a session-bound
+    capability answers `binding_mismatch`); no live pair ⇒ `capability_denied`
+    and a startup or first-connection WARN naming the arm step. Revocation is
+    the ordinary `capability revoke` of either half — sticky by construction
+    (nothing re-mints), restart-proof (rows persist) — and re-arming is an
+    explicit owner act; a duplicate live pair is tolerated (any live pair
+    serves). No daemon-initiated issuance exists anywhere in the tree, and
+    the seat's owner user must exist to arm, so the fresh-seat trap never
+    arises. A ceiling that excludes tag 29 stops host-side forwarding too,
+    provided ceilings are enforced at CHECK.
     *Socket hygiene:* the 0700 parent exists before the bind, the socket is
     never connectable before its mode is set, every accept checks the peer's
     uid (the IPC listener's precedent), a stale socket is unlinked under the
@@ -607,7 +645,9 @@ implementation chooses:
 | The decision frame cannot be written | the stream ends; a refusal is ATTEMPTED, never guaranteed delivered | the open-time row already written stands |
 
 An unaccepted stream (refused at open, or timed out before its open) writes
-no close row — its open-time refusal row is its whole record.
+no close row — its open-time refusal row is its whole record — and neither
+does an accepted stream that carried no request (decision 8): `ended` is
+still called, with `requests = 0`, and the session writes nothing.
 
 **Open-time refusals**, in this order, none contacting the upstream:
 `malformed` (the open frame); `peer_not_member` (unresolvable, or the
@@ -628,7 +668,9 @@ ends the stream and therefore the local connection. Stream FIN from the
 dialer is a clean end; a reset or a dead connection is not. Close codes are
 reused, none added: `CLOSE_REVOKED` with `grant-revoked` for grant-coverage
 loss, or `revoked` for membership loss (the existing sweep runs membership
-first); `CLOSE_PROTOCOL_ERROR` with `agent-not-served` for the no-handler leg.
+first); `CLOSE_PROTOCOL_ERROR` with `agent-not-served` for the no-handler
+leg and with `agent-connection-limit` for a connection over the per-peer
+connection bound (closed at registration, P4-7).
 The corresponding supervisor `GoneReason` strings are `grant_revoked` and
 `revoked`; these are distinct from the agent row's `mesh_closed` reason.
 
@@ -668,9 +710,14 @@ pub trait AgentSession: Send {
     /// FIN from a framing fault, and cannot await the audit log).
     async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64);
 }
+pub enum AgentKeySinkError { SupervisorGone, ConnectionGone }
 #[async_trait::async_trait]
 pub trait AgentKeySink: Send + Sync {
-    async fn served(&self, key_fp: &str) -> Result<(), SupervisorGone>;
+    /// Resolves after the supervisor has RECORDED `key_fp` on this
+    /// connection and re-checked it under the current set. `ConnectionGone`:
+    /// the entry vanished or that re-check closed it — end the stream, never
+    /// contact the upstream.
+    async fn served(&self, key_fp: &str) -> Result<(), AgentKeySinkError>;
 }
 ```
 
@@ -690,7 +737,7 @@ stream for a NEW local connection.
 ```proto
 // capabilities.proto — gortyn/4.3. Exact uuid-set subset attenuation; never
 // template-seeded; recipe-declared + pre-issued by recipe_launch, or
-// daemon-issued for a config-declared host door.
+// owner-issued User-bound to arm the config-declared host door.
 AgentForwardGrant agent_forward = 29;
 message AgentForwardGrant { repeated string target_device_uuids = 1; }
 
@@ -804,6 +851,12 @@ Labels `gortyn/4.x`; evidence `results/M4.x.jsonl`.
 One obligation per number, observable from a test. None closes without a
 per-item close-text line: what shipped, the deviation, the pinning test
 *proved to discriminate* (a splice that turns it red, run id recorded).
+Where a number bundles independently falsifiable obligations (P4-1, P4-8,
+P4-32, P4-49, P4-54 among them), its close text carries ONE LINE PER
+SUB-OBLIGATION — `P4-1a`, `P4-1b`, … in the close text only, each with its
+own splice or, for a documentation deliverable, its own artifact check — so
+one passing test cannot stand in for an uncovered sibling (ruled 2026-09-17,
+Codex round Q12; the numbers themselves do not change).
 
 **4.1 — the wire**
 - **P4-1** `AGENT_ALPN` and `ConnKind::Agent` are appended and frozen by
@@ -840,8 +893,13 @@ per-item close-text line: what shipped, the deviation, the pinning test
   connections (starting hypothesis 64, the local door's 32 driven + 32
   queued, settled against the transport's own stream limit at build), and
   serving agent connections per peer (an honest dialer caches and reuses
-  one). Over either bound is the typed refusal `peer_stream_limit`, never a
-  hang.
+  one). Over the STREAM bound is the typed refusal `peer_stream_limit`, never
+  a hang. Over the CONNECTION bound there is no stream to refuse on (ruled
+  2026-09-17, Codex round Q07): the excess connection is closed at the
+  registration point with `CLOSE_PROTOCOL_ERROR` and the reason string
+  `agent-connection-limit`, never registered; the peer's existing
+  connections and their streams are untouched — a registration refusal, like
+  membership, not a stream refusal.
 - **P4-8** The server emits `AgentProgress` on the 10 s cadence from
   acceptance until the stream ends; the dialer's 60 s gap timeout runs for
   the stream's whole life, is reset only by a recognized frame, and ends that
@@ -923,9 +981,14 @@ per-item close-text line: what shipped, the deviation, the pinning test
 - **P4-20** Every refusal the key-holding seat makes crosses as
   `refused{reason}`; a `reply` carrying the FAILURE byte is only ever the
   upstream's own answer.
-- **P4-21** On an ALLOW the key fingerprint is reported to the supervisor
-  BEFORE the upstream is contacted (ordering pinned against a fake sink and a
-  fake upstream); a closed supervisor refuses the request.
+- **P4-21** On an ALLOW the key fingerprint is RECORDED by the supervisor —
+  processed and re-checked, not merely enqueued — before the upstream is
+  contacted: the pin drives the real loop, holds the record event unprocessed
+  while asserting zero upstream contact, then releases it; `served()`
+  answers `ConnectionGone` when the record-time re-check closed the
+  connection or the entry was gone, and that request never reaches the
+  upstream; a stopped supervisor answers `SupervisorGone` and the request is
+  refused.
 - **P4-22** Each stream has its own upstream agent connection: two concurrent
   streams never share one, and it closes with its stream.
 - **P4-23** Retention answers from `covered_signing_keys(Peer(x))`: it never
@@ -940,19 +1003,30 @@ per-item close-text line: what shipped, the deviation, the pinning test
   then released. (An honest-path assertion: release, not delivery — decision
   7's residual i.)
 - **P4-25** A use is spent at the verdict: aborting the stream between the
-  verdict and the reply leaves the ledger spend AND both audit rows (the
-  signing producer's one-detached-task ownership must not regress —
-  `future/0114` names it the model).
+  verdict and the reply leaves the ledger spend and the `grant.allowed` row
+  (the signing producer's one-detached-task ownership must not regress —
+  `future/0114` names it the model) and the stream's close row; NO
+  `agent.request` row is written for the cancelled forward — the local
+  door's documented contract, inherited unchanged (ruled 2026-09-17, Codex
+  round Q08); the dialing seat's own `stream_lost` row is the fleet's
+  terminal record for that request.
 - **P4-26** The daemon-wide pending-sign cap holds across peers and refuses
-  `sign_capacity` before upstream contact; at most ONE upstream sign is
-  pending per requester seat at a time, later ones queue behind it within the
-  caps.
+  `sign_capacity` before upstream contact; at most ONE sign per requester
+  seat holds the turn at a time, and the turn is taken BEFORE the snapshot
+  and verdict: with A held at the upstream, B's verdict has not run and B
+  has spent nothing (a narrowing installed meanwhile is judged by B's
+  verdict); a stream that ends while queued leaves the queue with no row and
+  no spend; the turn releases on the reply or refusal write, or on the
+  stream's end.
 - **P4-27** The refusal-row budget: N no-spend refusals for the SAME
   (peer or presenting endpoint, reason) inside a tick write at most that
   bucket's budget in rows and the next written row's `suppressed` carries
   the remainder; a different reason has its own bucket, not a share of a
   peer-wide total. An ALLOW row and a row for a request that spent a use are
-  never suppressed; the WARN is unconditional.
+  never suppressed; the WARN is unconditional. An open-time refusal writes
+  exactly one row; a `grant.denied` + `agent.request` pair debits one unit
+  and is written or withheld as a pair; N accepted-then-closed streams with
+  no request write no close row (splice: write one ⇒ N permanent rows).
 - **P4-28** `serve_agent`: absent is OFF; set with no resolvable upstream
   refuses startup naming both keys; set on Windows refuses startup; when set,
   startup WARNs each installed record naming a peer requester, WARNs again
@@ -1040,16 +1114,18 @@ per-item close-text line: what shipped, the deviation, the pinning test
   leftover is unlinked; set ⇒ the socket at the specified path and a startup
   WARN naming the seat and the path; set without `[mesh]`, set to the local
   seat, or set on Windows ⇒ startup refusal.
-- **P4-49** The daemon-initiated issuance: exactly tag 28 and tag 29{[the
-  configured seat]}; LAZY (at the first door connection after the owner user
-  has latched — never `get_or_create_local_user`; no owner ⇒
-  `capability_denied`, startup unaffected); IDEMPOTENT (no re-mint while a
-  matching live capability exists — no row growth per restart);
-  REVOCATION-STICKY (a revoked pair stays revoked across restarts until the
-  configured uuid changes); `capability.issued` rows under
-  `Requestor::Kernel` with a fixed reason and no session; no other
-  daemon-initiated issuance exists; the door checks both per request at the
-  single site.
+- **P4-49** The owner-armed pair: the door serves a request iff the owner
+  holds a LIVE User-bound `agent_brokering` and a LIVE User-bound
+  `AgentForward` covering exactly `{the configured seat}`, both checked per
+  request at the door's single site with `calling_session = None` (the row
+  attributed `Requestor::Kernel`; a session-bound capability of the right
+  kind answers `binding_mismatch`); revoking EITHER half refuses the next
+  request `capability_denied` and existing connections, across a restart,
+  until the owner re-arms; a pair for another seat refuses; no code path
+  mints a capability without an issuing session (a source scrape over the
+  engine's callers, the `capability_denied`-single-site mould). The arm step
+  is two `IssueCapability` calls from an owner session, exposed by
+  `proxenos-test-client` for the phase (P4-47's verb).
 - **P4-50** Host-door rows attribute to the daemon's owner user, carry
   `direction = dialed`, and the open frame carries no slot.
 - **P4-51** Socket hygiene: the 0700 parent exists before the bind; the
@@ -1324,7 +1400,7 @@ label (threat model). Absorbing the spent-count read (decision 11).
 | Open-frame assertions | `correlation_id`; the attested `sandbox_id` + `recipe_content_hash` | dialing seat → key-holding seat | The key-holding seat's audit rows, as `peer_attested_*` | Indefinite (append-only chain) |
 | Key-holding seat audit rows | `grant.*` + `agent.*` with the requester `device_uuid`, `direction = served`, parsed context; never payloads or signatures | Local hash-chained log; fleet-readable (N5) | `audit_entries` | Indefinite |
 | Dialing seat audit rows | Its sandbox's or host door's `agent.*` rows, `direction = dialed`, the upstream seat, the relayed or local reason | Local hash-chained log; fleet-readable (N5) | `audit_entries` | Indefinite |
-| Daemon-initiated `capability.issued` rows | The host door's two grants, the configured seat | Local hash-chained log; fleet-readable (N5) | `audit_entries` | Indefinite; at most one pair per configured uuid (idempotent) |
+| The host door's owner-armed pair | Two User-bound capability rows (`agent_brokering`, `AgentForward{[seat]}`) and their `capability.issued` / `capability.revoked` rows, issued from an owner session | The capability store; the local hash-chained log, fleet-readable (N5) | `capabilities`, `audit_entries` | Until revoked (rows persist revoked); a duplicate live pair is tolerated |
 | Served-key records | Key fingerprints served on a connection | In the key-holding seat's supervisor registry | RAM | The cached, reused CONNECTION's lifetime — not the stream's |
 | Configuration values | `serve_agent`; the host door's key-holding uuid | Operator-edited launch defaults | `<state_dir>/config.toml` | Until the operator edits it |
 | Daemon logs | Requester uuids, presenting endpoints, attested ids, refusal reasons — never payloads, signatures or protocol bodies | Local tracing output on each seat | The operator's log sink | Operator-managed rotation, outside the chain's discipline |
@@ -1384,7 +1460,8 @@ ceremony; a key covered only by a prompt-marked record is WITHHELD from a
 forwarding door's identities list (`ssh-add -l` shows fewer keys than the
 upstream holds); a live `IdentityAgent` line replaces your own agent for
 `.mesh` hosts; the tenant enforces at EVERY posture, unlike the local door;
-`capability.issued` gains a daemon-initiated producer; this tenant is
+the host door serves only once the owner ARMS it (an owner-issued
+User-bound capability pair, revocable like any other); this tenant is
 unsupported on Windows; `ForwardAgent yes` is replaced.
 
 ## The invariants delta (drafted 2026-09-17; lands with the build, final at 4.6)
@@ -1429,8 +1506,10 @@ in `invariants.md` change alongside those headlines:
   ALLOW and spent-request rows exempt; the local path's suppression behavior
   is unchanged (decision 8, P4-27).
 - The `agent.*` paragraph gains the two reason sets' appends and the registered
-  reason array; the issuance rule gains the daemon-initiated bound (P4-49);
-  the accept-loop rule gains the host door.
+  reason array; the capability-check rule records the ONE check site with
+  no calling session (the host door, `CheckContext.calling_session = None`,
+  attributed `Requestor::Kernel`) and that no issuance path exists without an
+  issuing session (P4-49); the accept-loop rule gains the host door.
 
 Counts unchanged: audit kinds 60, owner set 8, issued 7.
 
@@ -1462,9 +1541,10 @@ the sweep clause and its tests, the idle-timeout record, `M4.1.jsonl`. 4.2:
 the daemon handler, `serve_agent`, the audit fields and the registered reason
 array, the refusal-row budget, the G6 rig, the code security review,
 `M4.2.jsonl`. 4.3: tag 29, the recipe and spec fields, the forwarding door,
-the client surfaces, the G5 baseline, `M4.3.jsonl`. 4.4: the host door,
-`enable --identity-agent`, the client docs with the three OpenSSH probes, the
-arming-runbook pre-serve step, `M4.4.jsonl`. Fleet-ops: the ceremony record.
+the client surfaces, the G5 baseline, `M4.3.jsonl`. 4.4: the host door and its
+arm step, `enable --identity-agent`, the client docs with the three OpenSSH
+probes, the arming-runbook pre-serve step, `M4.4.jsonl`. Fleet-ops: the
+ceremony record.
 4.5: `M4.5.jsonl`. 4.6: `M4.6.jsonl` + `M4.6-real-fleet.md`, the joint demo
 script and recording (the gortyn capstone, shared with phases 2 and 3), the
 invariants delta, the close text, `0.27.0`.

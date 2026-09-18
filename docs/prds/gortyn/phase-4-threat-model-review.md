@@ -61,8 +61,8 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
 | 3 | b, f | High | **Session-binds never crossed.** The untouched driver answers a bind locally, so K's bind state would be permanently empty, the destination dimension vacuous across the tenant, and `git push` (the session-bind channel) servable only under `allow_unbound_destination` — the opposite of the operator guidance | Decision 5 + P4-37: the crossing set is explicit (identities, sign, session-bind), K's reply is the client's reply; decision 6 reworded (what never serves is an `is_forwarding` bind); P4-19 pins a destination-bound record with `allow_unbound_destination = false` serving that flow |
 | 4 | e, f *(first run)* | High | The wire was not LOCKED to raw bytes + re-parse at K; a latency-driven build could forward parsed context, and nothing NUMBERED made K re-run the protocol hygiene | Decision 2 ("only raw agent-protocol messages cross") and P4-19: K runs its own phase-3 connection state per stream; three pins, including an unverifiable bind refusing at K and `bind_session_mismatch` at K whatever the dialer did |
 | 5 | b | High | **The forward target was never required to be inside the checked capability's set**, and the empty set is the lattice bottom — a check written with an empty requested set passes against ANY held forward capability, so a K1 capability could open a door to K2 | Decision 5, P4-34/35: the checked value is exactly `AgentForward{[the target]}`, at create and per request; the K1/K2 refusal is pinned at both |
-| 6 | b | High | **Startup re-issuance silently undoes a revocation** of the host door's capabilities, and grows `capability.issued` per boot | Decision 14 / P4-49: lazy, idempotent, revocation-sticky until the configured uuid changes |
-| 7 | b | Med-High | "Owner-bound" has no owner on a fresh seat; creating one from the daemon is a documented trap and refusing startup deadlocks | P4-49: lazy issuance after the owner latches; no owner ⇒ `capability_denied` |
+| 6 | b | High | **Startup re-issuance silently undoes a revocation** of the host door's capabilities, and grows `capability.issued` per boot | DISSOLVED by the Codex-round ruling Q04 (2026-09-17): no daemon issuance — the owner arms the door with a User-bound pair through the ordinary issue door; nothing re-mints, so a revocation holds across restarts by construction (decision 14, P4-49) |
+| 7 | b | Med-High | "Owner-bound" has no owner on a fresh seat; creating one from the daemon is a documented trap and refusing startup deadlocks | DISSOLVED by ruling Q04: the owner must exist to arm, so no daemon path ever needs an owner at startup; an unarmed door refuses `capability_denied` with a WARN naming the arm step (P4-49) |
 | 8 | c | High | "Strictly sequential" was a property, not an enforced rule, and the broker's bind/taint state is order-dependent | The state-machine paragraph + P4-4: a `request` while one is pending ends the stream before a verdict for that SECOND request; any spend already made for the first remains spent |
 | 9 | c | Med | `AgentFrame` mixed both directions with no legality rule; an unknown `oneof` arm decodes as ABSENT under prost, so making it fatal foreclosed every future frame type | Arms annotated by direction and state; progress is legal both idle and pending after acceptance; an unrecognized body after acceptance is ignored and resets no timer; an absent decision body is fatal. The open has no oneof body: its missing/invalid correlation id refuses `malformed` |
 | 10 | c, h | Med | The shared `coord` reader's cap is a fixed 4 MiB constant, and the open frame — reached by ANY member before membership is resolved — shared the 256 KiB cap | The agent module's own reader; `AGENT_OPEN_MAX_LEN` 1 KiB on the first frame (P4-3) |
@@ -78,8 +78,8 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
 | 20 | g | Med | A relay can make G5 pass or fail falsely — the subtracted RTT is advisory telemetry, and a forced relay path starves the sample | Evidence plan: direct-path samples, an independent RTT cross-check, instrument fault ≠ ruling |
 | 21 | d | Med | The approval-surface block answered "no signed format changed" and skipped "changes what a human authorizes": a requester row renders a seat name only, and the cited "any principal" text is the SUBJECT row | The block rewritten as a NAMED ACCEPTED GAP with its closure and three carrying duties |
 | 22 | d | Med | Release-note disclosure of inert→live requester rows has no instrument | P4-28: `serve_agent` WARNs the rows going live at startup and on changing installs |
-| 23 | d | Med | Five streams or steps had no inventory row (daemon-initiated `capability.issued` rows, the supervisor's served-key records, the config values, key comments' custody, daemon logs) | Data inventory and custody table extended; the "never payloads" promise extended to logs |
-| 24 | d | Med | The first daemon-initiated issuance did not name its requestor | P4-49: `Requestor::Kernel` with a fixed reason, no session |
+| 23 | d | Med | Five streams or steps had no inventory row (the host door's capability rows, the supervisor's served-key records, the config values, key comments' custody, daemon logs) | Data inventory and custody table extended; the "never payloads" promise extended to logs |
+| 24 | d | Med | The first daemon-initiated issuance did not name its requestor | Superseded by ruling Q04: issuance is the owner's session's; the one attribution that remains kernel-side is the door's per-request CHECK with no calling session (`Requestor::Kernel` on that row) |
 | 25 | b, h | Med | 0600 alone is not the uid boundary (bind-then-chmod window; no peer-uid check; parent directory; stale and leftover sockets; a silent `AddrInUse` clear) | Decision 14 socket hygiene; P4-48, P4-51 |
 | 26 | b, h | Med | `enable --identity-agent` had no tie to the door; a live line REPLACES the operator's agent for `.mesh` hosts; a same-uid process can turn the door on | The flag refuses unless the forward key is set; the replacement and the config-write trust statement are in decision 14, the docs item and the disclosure |
 | 27 | f | High→Med | A forwarding sandbox has a write channel into ANOTHER seat's fleet-readable chain (`user`, `namespace`), and the agent-forward door is an off-box path that is not egress | Threat model and Audit name both: the strings are requester-chosen, not proved identities. Their per-value size is bounded; the refusal-row budget limits no-spend refusals, not ALLOW or spent-request rows, so it is not an overall channel-rate bound. The invariants delta gives both the CLAUDE.md egress headline and the full invariant their one exception |
@@ -101,8 +101,8 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
    ceiling (ADR 0035 decision 6) cannot forbid a seat from SERVING without
    forbidding class 2 entirely — the same argument decision 5 makes for tag 29,
    unapplied to the serving side. *Ruled: not built; named.* A serving-side
-   capability would be daemon-issued from `serve_agent`, so retrofitting it is
-   transparent to operators, and ADR 0035 is Draft — it carries a dated
+   capability would be owner-armed like the host door's pair, so retrofitting
+   it costs operators one arm step, and ADR 0035 is Draft — it carries a dated
    design-input note.
 2. **G6's wording (lens g).** "A signature in flight is not delivered" is not
    achievable against an on-path party, who owns the delivery of bytes already
@@ -120,6 +120,44 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
    [`future/0120`](../../future/0120-membership-is-time-blind-between-snapshot-installs.md).
 4. **The open-time coverage gate (lenses a, h; lens g called it strictly
    good).** *Ruled:* ratified with the corrected predicate (finding 14).
+
+## Rulings from the Codex correctness round (2026-09-17, PR #333)
+
+The cross-model round (GPT-6, seven correction commits, thirteen questions —
+`.claude/codex-{report,questions}-333.md`, gitignored) ended BLOCK on the
+questions. Five were completions the tree or an existing rule dictates and
+are written into the PRD without a ruling (Q03 the prompt-only key's two
+coverage inputs, P4-18; Q06 the terminal-action table and the `ended` seam;
+Q10 G5's same-request subtraction and two-part instrument proof; Q11 the
+target-aware create gate, P4-33; Q13 the dial leg's and the runbook step's
+gate ownership). The operator ruled the rest, each as recommended:
+
+5. **Q04/Q05 — the host door is OWNER-ARMED, not daemon-minted.** The engine
+   needs an issuing session and the store's issuer column is `NOT NULL`, so
+   daemon issuance meant a rebuild migration, an issuer kind and invented
+   pair semantics. Decision 14 now: the owner issues the User-bound pair
+   through the ordinary issue door; the config key declares the socket; the
+   door checks both halves per request with no calling session; revocation
+   is the ordinary one and sticky by construction. Findings 6, 7 and 24
+   dissolve rather than mitigate.
+6. **Q01 — `served()` acknowledges the RECORD, not the enqueue:** it resolves
+   after the supervisor recorded and re-checked the key; `ConnectionGone`
+   ends the stream before any upstream contact (decision 7, P4-21).
+7. **Q02 — the requester's turn precedes the verdict:** queue → turn →
+   snapshot → verdict → upstream → reply → release; a queued request holds no
+   snapshot and spends nothing, which is what makes residual (iv) one
+   signature (decision 12, P4-26). Stated residual: dropping the upstream
+   connection proves nothing about an upstream's own prompt.
+8. **Q07 — the per-peer CONNECTION bound closes at registration** with
+   `CLOSE_PROTOCOL_ERROR` / `agent-connection-limit`; `peer_stream_limit`
+   stays the stream bound's typed refusal (P4-7).
+9. **Q08 — a cancelled forward inherits the local door's rows:** the spend
+   and `grant.allowed`, the close row, no `agent.request` (P4-25).
+10. **Q09 — the budget's rows:** one row per open-time refusal; a
+    `grant.denied` + `agent.request` pair debits one unit; no close row for a
+    stream that carried no request (decision 8, P4-27).
+11. **Q12 — compound items close with one line per sub-obligation** in the
+    close text (`P4-1a`, …); the numbers do not change.
 
 ## Declined, with the reason
 
@@ -157,4 +195,5 @@ review is gortyn/4.2's ship gate. The numbers (the per-peer bounds, the
 pending-sign cap, the refusal-row budget) are unmeasured by design. No
 refutation round ran, so a finding's severity is one reviewer's estimate.
 OpenSSH client behaviours the design leans on are probed at 4.4, not here. A
-cross-model correctness round on the amended PRD follows this record.
+cross-model correctness round on the amended PRD followed this record — its
+rulings are the section above.
