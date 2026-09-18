@@ -1656,6 +1656,227 @@ async fn an_open_time_refusal_writes_one_budgeted_row_and_never_a_pair() {
     .await;
 }
 
+/// **P4-27, never suppressed.** A request whose verdict ALLOWED writes its
+/// terminal row however many the same peer has had before it — even when that
+/// row is a REFUSAL, because the upstream then failed.
+///
+/// The allow has already put a `grant.allowed` on the chain, unbudgeted, and
+/// on a counted record it has consumed a use. Withholding the row that says
+/// what became of it saves nothing and leaves a spend the chain cannot
+/// explain — and makes "withheld" indistinguishable from "cancelled
+/// mid-forward", which writes no row by contract.
+///
+/// The upstream here is ABSENT, which is the one upstream failure a rig can
+/// force without an upstream that misbehaves; `upstream_failed` takes the
+/// same arm.
+#[tokio::test]
+async fn an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails() {
+    within_one_window(|| async {
+        let over = AGENT_REFUSAL_EVENTS_PER_WINDOW as usize + 3;
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install_marked(1, rig.binding(&[PEER]), false, Some(64));
+        let handler = KernelAgentHandler::new(
+            rig.plane.clone(),
+            rig.audit.clone(),
+            Arc::new(proxenos_kernel::ssh::SshPinStore::new(rig._dir.path())),
+            rig._dir.path().join("absent.sock"),
+            endpoint(1),
+        );
+        let AgentOpenVerdict::Accepted(mut session) = handler
+            .open(endpoint(2), rig.snapshot(), open_frame())
+            .await
+        else {
+            panic!("a named requester opens");
+        };
+        let sink = Sink::ok();
+        let start = window();
+
+        for _ in 0..over {
+            let outcome = session
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.key, &sshsig("git")),
+                    &sink,
+                )
+                .await;
+            assert!(
+                matches!(&outcome, AgentOutcome::Refused { reason } if reason == "upstream_unavailable"),
+                "{}",
+                describe(&outcome)
+            );
+        }
+        if window() != start {
+            return false;
+        }
+
+        let allows = rig.allows().await;
+        assert_eq!(allows.len(), over, "every request was ALLOWED");
+        assert!(
+            allows.iter().all(|row| row.counted),
+            "and every allow spent a counted use"
+        );
+        let rows = rig.rows().await;
+        assert_eq!(
+            rows.len(),
+            over,
+            "a spend is durable state the chain must explain: every allowed \
+             request keeps its terminal row, past the peer's refusal budget"
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r.reason == "upstream_unavailable" && !r.grant_id.is_empty()),
+            "each row names the grant its request spent"
+        );
+        assert!(
+            rows.iter().all(|r| r.suppressed.is_none()),
+            "no budget ran for these rows, and `Some(0)` would claim one did"
+        );
+        true
+    })
+    .await;
+}
+
+/// **P4-27, the event unit under cancellation.** A refusal the seat makes
+/// BEFORE the core sees the request keeps its row when the request is
+/// cancelled the moment after it debited.
+///
+/// The mesh layer drops `request()` on a FIN, a reset or a second frame, and a
+/// requester controls all three: request and FIN in one flight is enough. The
+/// chain's `append` rolls back when its future is dropped, so a row awaited
+/// INLINE is a row the refused party can delete — after the budget was debited
+/// and the withheld tally taken, which leaves an event that was neither
+/// written nor withheld. `record_request` already writes detached for exactly
+/// this reason; this pins the same for the pre-core refusals.
+///
+/// Polled ONCE and dropped, which is what the mesh layer's `select!` does when
+/// the inbound read is ready too. The `Pending` assertion is the instrument
+/// check: a request that finished inside one poll would make the row's
+/// survival prove nothing.
+#[tokio::test]
+async fn a_pre_core_refusal_row_survives_the_requests_cancellation() {
+    use std::future::Future as _;
+
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    // Omitted after the open: the next request is refused `no_matching_grant`
+    // by the per-request naming gate, before the core.
+    rig.omit(2);
+    let sink = Sink::ok();
+    {
+        let mut request = std::pin::pin!(session.request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request(),
+            &sink,
+        ));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(
+            request.as_mut().poll(&mut cx).is_pending(),
+            "instrument: the refusal's row must still be in flight when the \
+             request is dropped"
+        );
+    }
+
+    let landed = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let rows = rig.rows().await;
+            if !rows.is_empty() {
+                break rows;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect(
+        "the refusal debited its bucket, so its row must reach the chain \
+         although the request that produced it was cancelled",
+    );
+    assert_eq!(landed.len(), 1);
+    assert_eq!(landed[0].reason, "no_matching_grant");
+    assert_eq!(landed[0].peer_device_uuid, PEER);
+    assert_eq!(
+        landed[0].suppressed,
+        Some(0),
+        "the row the budget admitted is the row that lands"
+    );
+}
+
+/// **P4-27, the WARN.** A VERDICT denial logs its WARN on every refusal, the
+/// withheld ones included — the half of "the WARN is unconditional" that the
+/// tenant's own arm cannot give, because a verdict denial never reaches it.
+///
+/// This is the refusal an operator most needs to see: a NAMED requester asking
+/// to sign outside its grant. Its rows stop after the bucket's budget, so the
+/// log line is the only thing left that says the asking has not stopped, and
+/// the disk residual is only "operator-visible" if this holds.
+///
+/// The WARN is asserted from the DETACHED verdict task, which a current-thread
+/// test runtime runs under this thread's subscriber.
+#[tokio::test]
+async fn a_verdict_denial_warns_on_every_refusal_even_once_its_rows_are_withheld() {
+    within_one_window(|| async {
+        let budget = AGENT_REFUSAL_EVENTS_PER_WINDOW as usize;
+        let over = budget + 3;
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(log.reopen().unwrap())
+            .finish();
+        let _subscriber = tracing::subscriber::set_default(subscriber);
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let mut session = rig.accept(endpoint(2)).await;
+        let sink = Sink::ok();
+        let start = window();
+
+        for _ in 0..over {
+            let outcome = session
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.key, &sshsig("not-git")),
+                    &sink,
+                )
+                .await;
+            assert!(
+                matches!(&outcome, AgentOutcome::Refused { reason } if reason == "no_matching_grant"),
+                "{}",
+                describe(&outcome)
+            );
+        }
+        if window() != start {
+            return false;
+        }
+
+        assert_eq!(
+            rig.denials().await.len(),
+            budget,
+            "instrument: the flood must have outrun its rows, or the WARN count \
+             below proves nothing about the withheld ones"
+        );
+        let output = std::fs::read_to_string(log.path()).unwrap();
+        let warned = output
+            .lines()
+            .filter(|line| {
+                line.contains("WARN")
+                    && line.contains("no_matching_grant")
+                    && line.contains(PEER)
+                    && line.contains(&hex(&endpoint(2)))
+            })
+            .count();
+        assert_eq!(
+            warned, over,
+            "every verdict denial WARNs, naming the requester and its endpoint, \
+             budgeted or not: {output}"
+        );
+        true
+    })
+    .await;
+}
+
 // ---- P4-29: the close row ----
 
 /// **P4-29.** A stream that carried NO request leaves no permanent row.

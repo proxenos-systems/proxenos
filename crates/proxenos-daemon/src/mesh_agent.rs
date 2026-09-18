@@ -268,10 +268,25 @@ impl Inner {
     /// FOREIGN principal, attributed in-payload (the `ssh.stream_closed`
     /// served-row precedent). A local session in the actor columns would be a
     /// lie — no session on this seat drove this.
+    ///
+    /// Written from a DETACHED task and awaited, `record_request`'s shape and
+    /// for its reason. The chain's `append` rolls back when its future is
+    /// dropped, and the mesh layer drops `request()` on a FIN, a reset or a
+    /// second frame — all three the REQUESTER's to send. Awaited inline, a
+    /// refusal's row could be deleted by the party it refuses, after the
+    /// budget had been debited and the withheld tally taken: an event neither
+    /// written nor withheld.
     async fn append(&self, row: AgentRequestPayload) {
-        self.audit
-            .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
-            .await;
+        let audit = self.audit.clone();
+        if let Err(error) = tokio::spawn(async move {
+            audit
+                .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
+                .await;
+        })
+        .await
+        {
+            tracing::error!(%error, "agent tenant refusal audit task failed");
+        }
     }
 
     /// An open-time refusal whose reason is the grant plane's: exactly ONE
