@@ -283,6 +283,37 @@ impl Rig {
         );
     }
 
+    /// Install the same record already EXPIRED — the TTL that revokes without
+    /// an omission, a detach or any membership edit.
+    fn install_expired(&self, seq: u64, binding: SshSigningBindingV1) {
+        let now = now_unix();
+        let record = self
+            .root
+            .mint_grant_record(
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                GrantRecordPayload {
+                    format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                    grant_id: format!("agent-test-{seq}"),
+                    subject_user: USER.into(),
+                    seat_device_uuid: SEAT.into(),
+                    class: GRANT_SSH_SIGNING_PROFILE_V1.class(),
+                    binding: encode_binding(&Binding::SshSigningV1(binding)).unwrap(),
+                    not_before_unix: now - 120,
+                    expires_at_unix: now - 60,
+                    use_count: None,
+                    human_in_loop: false,
+                },
+            )
+            .unwrap();
+        let set = self
+            .root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, vec![record])
+            .unwrap();
+        self.plane.install_if_greater(
+            verify_grant_set(&set, &self.root.root_public_sec1(), SEAT).unwrap(),
+        );
+    }
+
     /// Install a set with NO records — the omission that revokes.
     fn omit(&self, seq: u64) {
         let now = now_unix();
@@ -2059,4 +2090,213 @@ async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact()
     // leaves the session live, the latter ends it, and the assertion above
     // discriminates between them.
     rig.release.notify_waiters();
+}
+
+/// A `session-bind@openssh.com` marked FORWARDING, as it crosses the mesh.
+fn forwarding_bind(host: &TestKey) -> Vec<u8> {
+    let mut message = vec![kind::EXTENSION];
+    message.extend_from_slice(
+        &encode_session_bind(&host.public_blob(), &[8; 32], &host.sign(&[8; 32]), 1).bytes,
+    );
+    message
+}
+
+/// **P4-19, the taint half.** A forwarding-marked bind TAINTS the stream at
+/// this seat, and every later request on it is refused with the taint recorded
+/// — whatever the dialing seat did or did not do with the same bind.
+///
+/// The property is the seat's own, which is the point of P4-19: the dialer
+/// forwards the bind bytes and this seat decides. A seat that trusted the
+/// dialer's judgement would serve a forwarded agent chain, which is the
+/// `ForwardAgent yes` hazard the whole tenant exists to avoid.
+#[tokio::test]
+async fn a_forwarding_bind_taints_the_stream_at_this_seat() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    // The bind itself is refused TYPED, and this is where the mesh seat is
+    // stricter than the local door: the local door hands the client the core's
+    // FAILURE reply and lets it draw its own conclusion, while here every
+    // refusal crosses as `refused{reason}` (P4-20). The taint is the side
+    // effect that outlives the refusal.
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            forwarding_bind(&rig.host),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "bind_forwarding"),
+        "a forwarding bind is refused typed, not answered: {}",
+        describe(&outcome)
+    );
+
+    // Everything after it is refused, including a request the record covers.
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "tainted"),
+        "a covered key is refused once the stream is tainted: {}",
+        describe(&outcome)
+    );
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "a tainted stream never reaches the upstream"
+    );
+    let rows = rig.rows().await;
+    assert!(
+        rows.iter().all(|row| row.tainted),
+        "the taint is RECORDED on every row of the stream, the bind's included"
+    );
+    assert_eq!(rows[0].bind_attempt, "refused");
+
+    // A FRESH stream is clean: the taint is per stream, not per peer.
+    let mut fresh = rig.accept(endpoint(2)).await;
+    let outcome = fresh
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "the taint does not outlive its stream: {}",
+        describe(&outcome)
+    );
+}
+
+/// **P4-19, the renderable-scalar half.** A sign whose context carries a
+/// non-renderable scalar is refused AT THIS SEAT's parse, with no upstream
+/// contact — the rule holds at K exactly as it does at the local door.
+///
+/// The three shapes are the local door's own table: a newline (which would
+/// forge an audit row), a right-to-left override and an ANSI escape (which
+/// would misrender an approval prompt). A seat that let them through would put
+/// attacker-chosen control characters into the one surface a human reads
+/// before approving a signature.
+#[tokio::test]
+async fn a_non_renderable_context_is_refused_at_this_seats_parse() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let sink = Sink::ok();
+
+    for bad in ["git\nforged row", "git\u{202e}", "git\u{1b}[0m"] {
+        let mut session = rig.accept(endpoint(2)).await;
+        let outcome = session
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                sign_request(&rig.key, &sshsig(bad)),
+                &sink,
+            )
+            .await;
+        assert!(
+            matches!(&outcome, AgentOutcome::Refused { .. }),
+            "{bad:?} must be refused at this seat: {}",
+            describe(&outcome)
+        );
+        assert!(
+            rig.seen.lock().unwrap().is_empty(),
+            "{bad:?} never reaches the upstream"
+        );
+    }
+    assert!(
+        rig.rows()
+            .await
+            .iter()
+            .all(|row| row.namespace.is_empty() && row.user.is_empty()),
+        "a rejected scalar never reaches the chain either — the row would be \
+         the very surface the rule protects"
+    );
+}
+
+/// **P4-23, the expiry half.** A record whose TTL has passed retains nothing,
+/// so the sweep closes the connection on its next tick with no install and no
+/// membership change.
+///
+/// Retention is what the supervisor's sweep asks; this pins the ANSWER, which
+/// is the seat-side half of "TTL expiry closes the connection". The tick
+/// itself is the supervisor's and is not re-measured here — G6 drives the real
+/// sweep for the omission and detach paths, and the expiry path reaches it
+/// through this same predicate.
+#[tokio::test]
+async fn an_expired_record_retains_nothing_without_any_install() {
+    let served =
+        Fingerprint::of_blob(&TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]).public_blob())
+            .to_string();
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    assert!(
+        rig.handler
+            .retains_key(endpoint(2), &rig.snapshot(), &served),
+        "the live record retains, or the expiry below proves nothing"
+    );
+
+    // The SAME record, expired. Nothing else changes: no omission, no detach,
+    // no membership edit — only the clock has moved past its TTL.
+    rig.install_expired(2, rig.binding(&[PEER]));
+    assert!(
+        !rig.handler
+            .retains_key(endpoint(2), &rig.snapshot(), &served),
+        "an expired record retains nothing, so the sweep closes the connection"
+    );
+}
+
+/// **P4-16, decision 4's fifth site.** An open-time refusal's `grant.denied`
+/// row is never ADVISORY, at any posture.
+///
+/// The other four sites are pinned by refusals that change shape under a
+/// posture read. This one does not: `advisory` is a field on a row nobody
+/// re-reads, so a seat that set it from the posture would refuse exactly as it
+/// does now and only LIE on the chain — an `audit`-posture row reading as "a
+/// refusal that did not really happen" when for a peer it certainly did. That
+/// makes it invisible to every other pin, which is why it needs its own, and
+/// why the pin has to run at `audit` rather than at `on`.
+#[tokio::test]
+async fn an_open_time_refusal_is_never_advisory_at_any_posture() {
+    for posture in [
+        EnforcePosture::Off,
+        EnforcePosture::Audit,
+        EnforcePosture::On,
+    ] {
+        let rig = Rig::new(posture).await;
+        rig.install(1, rig.binding(&[PEER]));
+        // A peer the snapshot does not bind, and a member no record names:
+        // the open gate's two `grant.denied` reasons.
+        assert!(matches!(
+            rig.open(endpoint(9)).await,
+            AgentOpenVerdict::Refused { .. }
+        ));
+        rig.omit(2);
+        assert!(matches!(
+            rig.open(endpoint(2)).await,
+            AgentOpenVerdict::Refused { .. }
+        ));
+
+        let denials = rig.denials().await;
+        assert_eq!(
+            denials.len(),
+            2,
+            "both refusals at posture {}",
+            posture.as_str()
+        );
+        assert!(
+            denials.iter().all(|row| !row.advisory),
+            "a peer's refusal is enforced at every posture, so no row may \
+             claim to be advisory (posture {})",
+            posture.as_str()
+        );
+    }
 }
