@@ -1,8 +1,10 @@
 # PRD: gortyn/phase-4 — mesh agent forwarding
 
-> **Status: PLANNED** — decisions **LOCKED 2026-09-17** (this phase's planning
+> **Status: OPEN** — decisions **LOCKED 2026-09-17** (this phase's planning
 > session; each discussed and greenlit one at a time, reasoning recorded
-> below). Status flips to OPEN when gortyn/4.1 starts. Carved out of
+> below); build opened 2026-09-17 with gortyn/4.1 on the `gortyn/phase-4`
+> feature branch. Per-item close texts P4-1 … P4-10: the dated
+> "Close texts (gortyn/4.1)" list under §Numbered normative items. Carved out of
 > [gortyn/phase-3](phase-3-ssh-agent-brokering.md) on 2026-09-04: phase 3's
 > Increment 2 (mesh agent forwarding, gates G5–G6) moved here verbatim,
 > together with the joint demo

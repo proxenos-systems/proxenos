@@ -123,6 +123,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::a2a::A2aCallError;
+#[cfg(test)]
+use crate::supervisor::path_kind_str;
 use crate::supervisor::{ConnKey, Event, hex};
 use crate::{AGENT_ALPN, CLOSE_SHUTDOWN};
 
@@ -2170,10 +2172,22 @@ mod tests {
             .await
             .unwrap();
         client.flush().await.unwrap();
-        let err = wire
-            .read_frame::<AgentOpenFrame>(AGENT_OPEN_MAX_LEN)
-            .await
-            .expect_err("an over-cap claim must be refused");
+        // The read is BOUNDED by the test, deliberately: "refused on the
+        // length claim" means the reader never waits for a body it will not
+        // accept, so a read that PARKS is the failure mode this pins. An
+        // unbounded read would turn that into a hang instead of an
+        // assertion.
+        let err = tokio::time::timeout(
+            Duration::from_secs(2),
+            wire.read_frame::<AgentOpenFrame>(AGENT_OPEN_MAX_LEN),
+        )
+        .await
+        .expect(
+            "the over-cap claim must be refused on the HEADER — a read that parks here \
+             means the cap is checked only after the body was read, which lets a peer \
+             park the reader on bytes it never sends",
+        )
+        .expect_err("an over-cap claim must be refused");
         assert!(
             matches!(
                 err,
@@ -3217,5 +3231,779 @@ mod tests {
             assert_eq!(err.stream_end(), end, "{name}: stream_end");
             assert_eq!(err.is_violation(), violation, "{name}: is_violation");
         }
+    }
+
+    // -------------------------------------------------------------------
+    // P4-2 — the raw-byte wire vectors
+    // -------------------------------------------------------------------
+    //
+    // **Why bytes and not round-trips.** Every other test here builds a
+    // frame with the same prost types it then decodes, so a tag
+    // renumbering, a field-type change, or a `oneof` arm moved between tags
+    // is invisible to all of them: encoder and decoder move together. This
+    // ALPN is append-only from birth and a peer on an older binary is a
+    // permanent possibility, so the ENCODING is frozen by committed bytes —
+    // the `proxenos-mesh-cert` golden-vector discipline, applied to this
+    // wire.
+    //
+    // The files live at `tests/vectors/agent/`, beside the crate's other
+    // fixtures, but the tests are IN-CRATE rather than a `tests/` binary:
+    // the macOS test-binary count is this repo's standing build-time pain
+    // and these need no harness of their own. `pub mod agent` means a
+    // future integration test could still reach every type by path.
+
+    /// Fixed inputs. Every committed byte is a pure function of these, so a
+    /// regeneration with different inputs is itself a reviewable diff.
+    /// A short, recognizable stand-in for an ssh-agent message — NOT a real
+    /// protocol message, because this wire carries the inner bytes opaquely
+    /// and pinning a real one would imply a parse this layer never performs.
+    const VECTOR_INNER: &[u8] = &[11, 0, 0, 0, 1];
+
+    fn vectors_dir() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/agent")
+    }
+
+    /// Every vector: its filename stem and the bytes it must hold.
+    fn vector_manifest() -> Vec<(&'static str, Vec<u8>)> {
+        vec![
+            // The open, fully populated — a sandbox-attributed request.
+            ("open-full", open_frame().encode_to_vec()),
+            // An ABSENT slot — a host-side or unattributed request, the
+            // shape gortyn/4.4's host door sends.
+            (
+                "open-no-principal",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: None,
+                }
+                .encode_to_vec(),
+            ),
+            // A slot whose hash is EMPTY — a raw create has no recipe.
+            // Distinct from an absent slot, and the distinction is on the
+            // wire.
+            (
+                "open-empty-hash",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: Some(AttestedPrincipalProto {
+                        sandbox_id: SANDBOX.into(),
+                        recipe_content_hash: String::new(),
+                    }),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "decision-accepted",
+                AgentDecision {
+                    body: Some(agent_decision::Body::Accepted(AgentAccepted {})),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "decision-refused",
+                AgentDecision {
+                    body: Some(agent_decision::Body::Refused(AgentRefused {
+                        reason: "no_matching_grant".into(),
+                    })),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "frame-request",
+                request_frame(VECTOR_INNER.to_vec()).encode_to_vec(),
+            ),
+            (
+                "frame-reply",
+                AgentFrame {
+                    body: Some(agent_frame::Body::Reply(AgentReply {
+                        message: VECTOR_INNER.to_vec(),
+                    })),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "frame-refused",
+                AgentFrame {
+                    body: Some(agent_frame::Body::Refused(AgentRefused {
+                        reason: "prompt_unavailable".into(),
+                    })),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "frame-progress",
+                AgentFrame {
+                    body: Some(agent_frame::Body::Progress(AgentProgress {})),
+                }
+                .encode_to_vec(),
+            ),
+        ]
+    }
+
+    /// The live pin: every committed file is byte-identical to what this
+    /// tree's encoder produces from the fixed inputs.
+    #[test]
+    fn agent_wire_vectors_are_byte_identical() {
+        for (stem, expected) in vector_manifest() {
+            let path = vectors_dir().join(format!("{stem}.bin"));
+            let committed = std::fs::read(&path).unwrap_or_else(|e| {
+                panic!(
+                    "read {}: {e} — run `regenerate_agent_wire_vectors -- --ignored` and \
+                     review the diff as a WIRE change",
+                    path.display()
+                )
+            });
+            assert_eq!(
+                committed, expected,
+                "{stem}: the committed encoding changed. `proxenos/agent/1` is \
+                 append-only from birth, so this is a wire break unless the change is \
+                 purely additive and deliberate."
+            );
+        }
+    }
+
+    /// The decode half, stated per message so a renumbered tag cannot hide
+    /// behind a byte-compare that was regenerated alongside it. The PAIR of
+    /// these two tests is the claim: a byte-compare alone passes against a
+    /// decoder that stopped understanding the bytes, and a decode alone
+    /// passes against a renumbered tag.
+    #[test]
+    fn agent_wire_vectors_decode_to_their_messages() {
+        let read = |stem: &str| {
+            std::fs::read(vectors_dir().join(format!("{stem}.bin"))).expect("read vector")
+        };
+
+        let full = AgentOpenFrame::decode(read("open-full").as_slice()).expect("open-full");
+        assert_eq!(full.correlation_id, CORRELATION);
+        let principal = full.principal.expect("open-full carries a slot");
+        assert_eq!(principal.sandbox_id, SANDBOX);
+        assert_eq!(principal.recipe_content_hash, HASH);
+        // And the committed bytes are a VALID open under the field rules —
+        // the vectors are executable, not decorative.
+        assert!(
+            decode_open(AgentOpenFrame::decode(read("open-full").as_slice()).unwrap()).is_some()
+        );
+
+        let bare = AgentOpenFrame::decode(read("open-no-principal").as_slice())
+            .expect("open-no-principal");
+        assert!(
+            bare.principal.is_none(),
+            "an absent slot must decode ABSENT, not as an empty slot — the two mean \
+             different things (host-side versus a sandbox with no recipe)"
+        );
+        assert!(decode_open(bare).is_some());
+
+        let empty_hash =
+            AgentOpenFrame::decode(read("open-empty-hash").as_slice()).expect("open-empty-hash");
+        let principal = empty_hash
+            .clone()
+            .principal
+            .expect("open-empty-hash carries a slot");
+        assert_eq!(principal.sandbox_id, SANDBOX);
+        assert!(principal.recipe_content_hash.is_empty());
+        assert!(decode_open(empty_hash).is_some());
+
+        assert!(matches!(
+            AgentDecision::decode(read("decision-accepted").as_slice())
+                .expect("decision-accepted")
+                .body,
+            Some(agent_decision::Body::Accepted(_))
+        ));
+        assert!(matches!(
+            AgentDecision::decode(read("decision-refused").as_slice())
+                .expect("decision-refused")
+                .body,
+            Some(agent_decision::Body::Refused(AgentRefused { ref reason }))
+                if reason == "no_matching_grant"
+        ));
+
+        assert!(matches!(
+            AgentFrame::decode(read("frame-request").as_slice())
+                .expect("frame-request")
+                .body,
+            Some(agent_frame::Body::Request(AgentRequest { ref message }))
+                if message.as_slice() == VECTOR_INNER
+        ));
+        assert!(matches!(
+            AgentFrame::decode(read("frame-reply").as_slice())
+                .expect("frame-reply")
+                .body,
+            Some(agent_frame::Body::Reply(AgentReply { ref message }))
+                if message.as_slice() == VECTOR_INNER
+        ));
+        assert!(matches!(
+            AgentFrame::decode(read("frame-refused").as_slice())
+                .expect("frame-refused")
+                .body,
+            Some(agent_frame::Body::Refused(AgentRefused { ref reason }))
+                if reason == "prompt_unavailable"
+        ));
+        assert!(matches!(
+            AgentFrame::decode(read("frame-progress").as_slice())
+                .expect("frame-progress")
+                .body,
+            Some(agent_frame::Body::Progress(_))
+        ));
+    }
+
+    /// The open cap's arithmetic, against the ENCODING rather than a
+    /// remembered number: the maximal DEFINED open is far under
+    /// [`AGENT_OPEN_MAX_LEN`], and the headroom is what lets an appended
+    /// `/1` field ride without a wire break.
+    #[test]
+    fn the_maximal_defined_open_is_well_under_its_cap() {
+        let maximal = open_frame().encode_to_vec();
+        assert_eq!(
+            maximal.len(),
+            144,
+            "the normative surface COMPUTES 144 bytes for the maximal defined open — a \
+             36-byte correlation id, a 36-byte sandbox id, a 64-byte hash, and 8 bytes \
+             of tags and lengths. A change here means that computation is stale."
+        );
+        assert!(
+            (maximal.len() as u32) < AGENT_OPEN_MAX_LEN,
+            "the cap must leave room for permitted unknown fields"
+        );
+    }
+
+    /// A maximal `AgentRequest`'s prost overhead is the 8 bytes the
+    /// normative surface computes — two tag bytes and two 3-byte length
+    /// varints — which is what the 64-byte framing allowance is sized
+    /// against.
+    #[test]
+    fn a_maximal_request_carries_the_computed_prost_overhead() {
+        let maximal = request_frame(vec![0u8; AGENT_MAX_INNER_MESSAGE_LEN]).encode_to_vec();
+        let overhead = maximal.len() - AGENT_MAX_INNER_MESSAGE_LEN;
+        assert_eq!(
+            overhead, 8,
+            "the normative surface computes 8 bytes of prost overhead for a maximal \
+             request; the 64-byte framing allowance is sized against it"
+        );
+    }
+
+    /// Write every vector. `#[ignore]`d so it never runs in the gate:
+    /// these bytes are a wire contract, and a diff in them is reviewed as a
+    /// wire break rather than accepted as a fixture refresh.
+    #[test]
+    #[ignore = "regenerates the committed wire vectors; run deliberately"]
+    fn regenerate_agent_wire_vectors() {
+        let dir = vectors_dir();
+        std::fs::create_dir_all(&dir).expect("create the vectors dir");
+        for (stem, bytes) in vector_manifest() {
+            let path = dir.join(format!("{stem}.bin"));
+            std::fs::write(&path, &bytes)
+                .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+            println!("wrote {} ({} bytes)", path.display(), bytes.len());
+        }
+    }
+
+    // -------------------------------------------------------------------
+    // P4-6 — a violation is a RESET, over the REAL adapter
+    // -------------------------------------------------------------------
+
+    /// Every in-module test above runs over [`PlainMeshStream`], whose
+    /// `reset()` is a recorded flag — so **none of them can discriminate
+    /// the reset**: neutering `AgentWire::reset` leaves them all green.
+    /// That is precisely why P4-6 forbids a fake stream here and the pin
+    /// below runs two REAL iroh endpoints.
+    ///
+    /// The claim: a wire violation on an accepted stream makes the peer
+    /// observe a transport RESET (`ConnectionReset`), never an orderly
+    /// `eof`. An over-cap length claim is the violation, because it is the
+    /// one a peer can commit without the serving side having to decode
+    /// anything.
+    #[tokio::test]
+    async fn a_violation_resets_the_stream_over_the_real_adapter() {
+        use proxenos_ipc::{AdmissionHook, IrohTransport, MeshTransport as _};
+        use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
+
+        fn member(id: [u8; 32], device: &str) -> CertPayload {
+            CertPayload {
+                endpoint_id: id.to_vec(),
+                device_uuid: device.to_string(),
+                user_id: "u".to_string(),
+                role: "member".to_string(),
+                chain_depth: 1,
+                allowed_routes: vec![],
+                not_after_unix: u64::MAX,
+                format_version: 0, // stamped by mint
+                capability_pubkey: vec![],
+                transport_key_kind: 0, // stamped by mint
+                not_before_unix: 0,
+                key_provenance: 0,       // stamped by mint
+                issuer_key_sec1: vec![], // stamped by mint
+            }
+        }
+        fn secret() -> iroh::SecretKey {
+            let mut seed = [0u8; 32];
+            rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
+            iroh::SecretKey::from_bytes(&seed)
+        }
+
+        let (sk_s, sk_c) = (secret(), secret());
+        let (id_s, id_c) = (*sk_s.public().as_bytes(), *sk_c.public().as_bytes());
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member(id_s, "00000000-0000-4000-8000-0000000000e1"))
+                .unwrap(),
+            root.mint(member(id_c, "00000000-0000-4000-8000-0000000000e2"))
+                .unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign");
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            1,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let authorized = Arc::new(RwLock::new(set));
+
+        let server = IrohTransport::bind_local(
+            sk_s,
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let client = IrohTransport::bind_local(
+            sk_c,
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let hints = server.bound_sockets();
+
+        // The serving side: one real accepted stream through the module's
+        // own serve path.
+        let (handler, _observed) = StubHandler::accepting(vec![]);
+        let authorized_srv = authorized.clone();
+        let serving = tokio::spawn(async move {
+            let conn = server.accept().await.expect("accept");
+            let stream = conn.accept_stream().await.expect("accept_stream");
+            let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+            let slot = slots.try_acquire().unwrap();
+            let (tx, _rx) = mpsc::channel(16);
+            serve_one_agent_stream(
+                AgentWire::new(stream),
+                conn.peer_id(),
+                ConnKey {
+                    peer: conn.peer_id(),
+                    id: 1,
+                },
+                handler,
+                authorized_srv,
+                tx,
+                slot,
+                CancellationToken::new(),
+            )
+            .await;
+            // Hold the endpoint up until the dialer has observed the
+            // ending, so an endpoint drop cannot masquerade as the reset.
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            conn
+        });
+
+        let conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial(id_s, &hints, crate::AGENT_ALPN),
+        )
+        .await
+        .expect("dial must not hang")
+        .expect("a member reaches the configured tenant");
+        let mut stream = conn.open_stream().await.expect("open_stream");
+
+        // A valid open, and the acceptance read back — so the stream is
+        // genuinely ACCEPTED when the violation lands.
+        stream.write_all(&framed(&open_frame())).await.unwrap();
+        stream.flush().await.unwrap();
+        let mut header = [0u8; 4];
+        tokio::time::timeout(Duration::from_secs(10), stream.read_exact(&mut header))
+            .await
+            .expect("the decision must arrive")
+            .unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        stream.read_exact(&mut body).await.unwrap();
+        assert!(
+            matches!(
+                AgentDecision::decode(body.as_slice()).unwrap().body,
+                Some(agent_decision::Body::Accepted(_))
+            ),
+            "the fixture must reach the ACCEPTED state before the violation"
+        );
+
+        // The violation: a length claim above the post-decision cap.
+        stream
+            .write_all(&framed_claim(AGENT_MAX_FRAME_LEN + 1, b"x"))
+            .await
+            .unwrap();
+        stream.flush().await.unwrap();
+
+        // THE assertion. Not "the stream ended" — which a clean FIN also
+        // satisfies, and which is what the pre-4.1 drop-is-finish behaviour
+        // produced — but specifically a transport RESET.
+        let mut one = [0u8; 1];
+        let observed = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut one))
+            .await
+            .expect("the ending must arrive");
+        let err = observed.expect_err(
+            "a wire violation must make the peer observe a RESET, never an orderly eof — \
+             `io`, not `eof`, in the terminal table's own vocabulary",
+        );
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::ConnectionReset,
+            "the violation must surface as ConnectionReset, got {err:?}"
+        );
+        drop(serving.await.unwrap());
+    }
+
+    /// The in-module companion, so a neutered `reset()` cannot pass the
+    /// whole module: every violation ROW is asserted to have ASKED for a
+    /// reset. This is the cheap, exhaustive half — it says nothing about
+    /// what a peer observed (see the real-adapter test above for that), but
+    /// it does cover every row rather than one.
+    #[tokio::test]
+    async fn every_violation_row_asks_for_a_reset() {
+        // Each case: a description, and the bytes that commit the violation
+        // on an already-accepted stream.
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "an over-cap length claim",
+                framed_claim(AGENT_MAX_FRAME_LEN + 1, b"x"),
+            ),
+            (
+                "a frame that does not decode as an AgentFrame",
+                // Tag 1 declared as a length-delimited message, whose body
+                // is not a valid AgentRequest: a 5-byte length with 1 byte.
+                framed_claim(3, &[(1u8 << 3) | 2, 5, 0xFF]),
+            ),
+            (
+                "a server-only arm in an illegal direction",
+                framed(&AgentFrame {
+                    body: Some(agent_frame::Body::Progress(AgentProgress {})),
+                }),
+            ),
+            (
+                "an inner message above the broker's cap",
+                framed(&request_frame(vec![1u8; AGENT_MAX_INNER_MESSAGE_LEN + 1])),
+            ),
+            ("an empty inner message", framed(&request_frame(Vec::new()))),
+        ];
+        for (name, violation) in cases {
+            let (client, server) = tokio::io::duplex(1 << 20);
+            let wrapped = PlainMeshStream::new(server);
+            let observer = wrapped.reset_observer();
+            let (tx, _events) = mpsc::channel(16);
+            let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+            let slot = slots.try_acquire().unwrap();
+            let (handler, _obs) = StubHandler::accepting(vec![]);
+            let task = tokio::spawn(async move {
+                serve_one_agent_stream(
+                    AgentWire::new(Box::new(wrapped)),
+                    [2u8; 32],
+                    ConnKey {
+                        peer: [2u8; 32],
+                        id: 1,
+                    },
+                    handler,
+                    Arc::new(RwLock::new(AuthorizedSet::default())),
+                    tx,
+                    slot,
+                    CancellationToken::new(),
+                )
+                .await;
+            });
+            let mut client = client;
+            client.write_all(&framed(&open_frame())).await.unwrap();
+            client.flush().await.unwrap();
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).await.unwrap();
+            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+            client.read_exact(&mut body).await.unwrap();
+            client.write_all(&violation).await.unwrap();
+            client.flush().await.unwrap();
+            let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+            assert!(
+                observer.load(std::sync::atomic::Ordering::SeqCst),
+                "{name}: a violation row must RESET the stream, never let it FIN"
+            );
+        }
+    }
+
+    /// The complement, and the half that makes the test above discriminating
+    /// rather than vacuous: a CLEAN ending must NOT reset. A pair that only
+    /// checked "violations reset" would pass against a module that reset
+    /// unconditionally, which would report every orderly end as `io`.
+    #[tokio::test]
+    async fn a_clean_ending_does_not_reset() {
+        for (name, outcome) in [
+            ("a dialer FIN on a frame boundary", None),
+            ("the handler's own End", Some(AgentOutcome::End)),
+            (
+                "the handler's own RefusedThenEnd",
+                Some(AgentOutcome::RefusedThenEnd {
+                    reason: "no_matching_grant".into(),
+                }),
+            ),
+        ] {
+            let (client, server) = tokio::io::duplex(1 << 20);
+            let wrapped = PlainMeshStream::new(server);
+            let observer = wrapped.reset_observer();
+            let (tx, _events) = mpsc::channel(16);
+            let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+            let slot = slots.try_acquire().unwrap();
+            let (handler, _obs) = StubHandler::accepting(outcome.into_iter().collect::<Vec<_>>());
+            let task = tokio::spawn(async move {
+                serve_one_agent_stream(
+                    AgentWire::new(Box::new(wrapped)),
+                    [4u8; 32],
+                    ConnKey {
+                        peer: [4u8; 32],
+                        id: 1,
+                    },
+                    handler,
+                    Arc::new(RwLock::new(AuthorizedSet::default())),
+                    tx,
+                    slot,
+                    CancellationToken::new(),
+                )
+                .await;
+            });
+            let mut client = client;
+            client.write_all(&framed(&open_frame())).await.unwrap();
+            client.flush().await.unwrap();
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).await.unwrap();
+            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+            client.read_exact(&mut body).await.unwrap();
+            if name != "a dialer FIN on a frame boundary" {
+                client
+                    .write_all(&framed(&request_frame(b"sign".to_vec())))
+                    .await
+                    .unwrap();
+                client.flush().await.unwrap();
+            }
+            drop(client);
+            let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+            assert!(
+                !observer.load(std::sync::atomic::Ordering::SeqCst),
+                "{name}: a clean ending must NOT reset — otherwise every orderly end \
+                 would be reported `io` instead of `eof`/`local`"
+            );
+        }
+    }
+
+    // -------------------------------------------------------------------
+    // P4-8 — the idle-timeout MEASUREMENT
+    // -------------------------------------------------------------------
+
+    /// **The measurement, not a claim.** The tree said two things about a
+    /// silent accepted stream and they could not both be the whole truth:
+    ///
+    /// - `inference.rs`: "the iroh ~30 s QUIC idle timeout is NOT
+    ///   overridden and keepalive pingers exist only on presence
+    ///   connections — model load and long prefill are silent windows that
+    ///   WOULD kill a naive stream".
+    /// - `ssh.rs`: "iroh keeps a reachable connection alive below this
+    ///   protocol, so its transport idle timeout cannot reclaim a stream
+    ///   whose opener never sends the first frame".
+    ///
+    /// Reading the pinned deps says why both sentences are locally
+    /// defensible and which conclusion is wrong: noq's `TransportConfig`
+    /// default sets `max_idle_timeout = 30 s` (RFC 9308 §3.2) and iroh
+    /// 1.0.1's `QuicTransportConfigBuilder::new` then sets
+    /// `keep_alive_interval = 5 s` and `default_path_keep_alive_interval =
+    /// 5 s` (`iroh/src/endpoint/quic.rs`). So the 30 s idle timeout is real
+    /// and unoverridden — and it never fires on a REACHABLE peer, because
+    /// the transport itself sends PINGs under the application. Nothing
+    /// about the application's silence matters.
+    ///
+    /// That is a hypothesis until executed, which is what this does: one
+    /// accepted stream, silent in BOTH directions, on a connection with no
+    /// other traffic, held well past the idle timeout — then a byte, to
+    /// prove the stream is still alive rather than merely un-errored.
+    ///
+    /// Opt-in (`PROXENOS_LIVE_IDLE_TIMEOUT_MEASUREMENT=1`) because it
+    /// deliberately spends real wall-clock seconds past a 30 s timeout; the
+    /// default gate must stay fast. Direct path only — a relayed leg needs
+    /// a live relay and is a fleet observation, not a hermetic one.
+    #[tokio::test]
+    async fn measure_a_silent_accepted_stream_against_the_quic_idle_timeout() {
+        use proxenos_ipc::{AdmissionHook, IrohTransport, MeshTransport as _};
+        use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
+
+        if std::env::var_os("PROXENOS_LIVE_IDLE_TIMEOUT_MEASUREMENT").is_none() {
+            eprintln!(
+                "DEFERRED[opt-in]: set PROXENOS_LIVE_IDLE_TIMEOUT_MEASUREMENT=1 to run the \
+                 gortyn/4.1 P4-8 idle-timeout measurement (spends ~80 s of wall clock)"
+            );
+            return;
+        }
+
+        /// Comfortably past noq's 30 s `max_idle_timeout`, and past two
+        /// 30 s windows, so a single missed timer cannot be mistaken for
+        /// survival.
+        const SILENCE: Duration = Duration::from_secs(75);
+
+        fn member(id: [u8; 32], device: &str) -> CertPayload {
+            CertPayload {
+                endpoint_id: id.to_vec(),
+                device_uuid: device.to_string(),
+                user_id: "u".to_string(),
+                role: "member".to_string(),
+                chain_depth: 1,
+                allowed_routes: vec![],
+                not_after_unix: u64::MAX,
+                format_version: 0,
+                capability_pubkey: vec![],
+                transport_key_kind: 0,
+                not_before_unix: 0,
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+            }
+        }
+        fn secret() -> iroh::SecretKey {
+            let mut seed = [0u8; 32];
+            rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
+            iroh::SecretKey::from_bytes(&seed)
+        }
+
+        let (sk_s, sk_c) = (secret(), secret());
+        let (id_s, id_c) = (*sk_s.public().as_bytes(), *sk_c.public().as_bytes());
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member(id_s, "00000000-0000-4000-8000-0000000000f1"))
+                .unwrap(),
+            root.mint(member(id_c, "00000000-0000-4000-8000-0000000000f2"))
+                .unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign");
+        let authorized = Arc::new(RwLock::new(
+            AuthorizedSet::from_snapshot(
+                &snapshot,
+                &root.root_public_sec1(),
+                1,
+                VerifierPolicy::AllowDevSoftware,
+            )
+            .unwrap(),
+        ));
+        let server = IrohTransport::bind_local(
+            sk_s,
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let client = IrohTransport::bind_local(
+            sk_c,
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let hints = server.bound_sockets();
+
+        // ---- Leg A: SILENT in both directions, no application traffic at
+        // all after the stream is established.
+        //
+        // The DIALER opens the stream and sends the priming byte, because
+        // QUIC streams are lazy: the peer's `accept_stream` completes only
+        // once the first bytes arrive. The serving side then reads that
+        // byte, stays silent for the whole window, and writes one byte at
+        // the end — so the silence is genuinely bidirectional and the final
+        // byte is what proves the stream still CARRIES data rather than
+        // merely being un-errored.
+        // `observed` is not optional bookkeeping — it is what keeps this a
+        // MEASUREMENT rather than an instrument fault. The serving
+        // `IrohTransport` is moved into this task and drops when the task
+        // returns; an endpoint drop closes the connection abruptly, so
+        // without this handshake the final byte can be written into a
+        // connection that is torn down before it flushes, and the dialer
+        // reads nothing for a reason that has nothing to do with the idle
+        // timeout. (Observed on the first run: `server_still_writable =
+        // true` with `no byte within the window` — a QUIC `write_all`
+        // succeeds into a local send buffer and says nothing about
+        // delivery.)
+        let (observed_tx, observed_rx) = tokio::sync::oneshot::channel::<()>();
+        let serving = tokio::spawn(async move {
+            let conn = server.accept().await.expect("accept");
+            let mut stream = conn.accept_stream().await.expect("accept_stream");
+            let mut one = [0u8; 1];
+            stream
+                .read_exact(&mut one)
+                .await
+                .expect("the dialer's priming byte");
+            assert_eq!(&one, b"A");
+            tokio::time::sleep(SILENCE).await;
+            let alive = stream.write_all(b"Z").await.is_ok() && stream.flush().await.is_ok();
+            let _ = observed_rx.await;
+            (conn, alive)
+        });
+
+        let conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial(id_s, &hints, crate::AGENT_ALPN),
+        )
+        .await
+        .expect("dial")
+        .expect("dial");
+        let mut stream = conn.open_stream().await.expect("open_stream");
+        let mut one = [0u8; 1];
+        stream.write_all(b"A").await.expect("prime");
+        stream.flush().await.expect("flush");
+
+        let opened_path = conn.path().path_kind;
+        let started = std::time::Instant::now();
+        let after_silence =
+            tokio::time::timeout(SILENCE + Duration::from_secs(20), stream.read(&mut one)).await;
+        let elapsed = started.elapsed();
+        let _ = observed_tx.send(());
+        let (conn_srv, writable) = serving.await.unwrap();
+
+        let read_outcome = match &after_silence {
+            Err(_) => "no byte within the window".to_string(),
+            Ok(Err(e)) => format!("io error: {:?}", e.kind()),
+            Ok(Ok(0)) => "eof".to_string(),
+            Ok(Ok(n)) => format!("{n} byte(s): {:?}", &one[..*n]),
+        };
+
+        // The record. Printed rather than asserted into a file so the
+        // evidence JSONL is assembled from an accepted-tree run, never from
+        // whatever a local run happened to produce.
+        println!("== gortyn/4.1 P4-8 idle-timeout measurement ==");
+        println!("iroh 1.0.1 / noq 1.0.1, loopback, RelayMode::Disabled");
+        println!("  noq TransportConfig::default max_idle_timeout = 30s (RFC 9308 3.2)");
+        println!("  iroh QuicTransportConfigBuilder::new keep_alive_interval = 5s");
+        println!("  iroh default_path_keep_alive_interval = 5s, PATH_MAX_IDLE_TIMEOUT = 15s");
+        println!("  silence_secs = {}", SILENCE.as_secs());
+        println!("  path_kind_at_open = {}", path_kind_str(opened_path));
+        println!(
+            "  path_kind_at_close = {}",
+            path_kind_str(conn_srv.path().path_kind)
+        );
+        println!("  elapsed_secs = {:.1}", elapsed.as_secs_f64());
+        println!("  server_still_writable = {writable}");
+        println!("  dialer_read_after_silence = {read_outcome}");
+
+        // The assertion the tree's comments disagreed about. A silent
+        // accepted stream on a REACHABLE peer survives the QUIC idle
+        // timeout, because the transport's own 5 s keep-alive resets it
+        // under the application.
+        assert!(
+            writable,
+            "a silent accepted stream must survive the idle timeout on a reachable peer \
+             — the transport's own keep-alive resets it under the application"
+        );
+        assert!(
+            matches!(after_silence, Ok(Ok(1))),
+            "and the stream must still CARRY a byte afterwards, not merely be un-errored: \
+             {read_outcome}"
+        );
+        assert!(
+            elapsed >= SILENCE,
+            "the measurement must actually have spent the silence: {elapsed:?}"
+        );
     }
 }
