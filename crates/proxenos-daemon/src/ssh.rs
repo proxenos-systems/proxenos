@@ -873,6 +873,7 @@ mod tests {
         SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBindingV1, SshSigningBindingV1,
     };
     use proxenos_grants::{Binding, GrantClass, GrantLedger, LedgerError, encode_binding};
+    use proxenos_ipc::PlainMeshStream;
     use proxenos_mesh_cert::{
         CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
         GRANT_SSH_SIGNING_PROFILE_V1, GrantRecord, GrantRecordPayload, MeshRoot, VerifierPolicy,
@@ -1893,7 +1894,7 @@ mod tests {
         assert!(
             reply_tx
                 .send(Ok(proxenos_mesh::SshDialed {
-                    stream: Box::new(near),
+                    stream: Box::new(PlainMeshStream::new(near)),
                     host_keys: vec!["ssh-ed25519 AAAACancelBoundary".into()],
                     path_open: proxenos_ipc::PathKind::Direct,
                     reused: false,
@@ -1934,7 +1935,7 @@ mod tests {
         let (flow_audit, flow_audit_task) = start_flow_audit(audit.clone());
         let (_far, near) = tokio::io::duplex(64);
         let guard = DialedStreamGuard {
-            inner: Box::new(near),
+            inner: Box::new(PlainMeshStream::new(near)),
             flow_audit: flow_audit.clone(),
             peer_device_uuid: SEAT.into(),
             target_service: SERVICE.into(),
@@ -2014,7 +2015,7 @@ mod tests {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let audit = Arc::new(RecordingAudit::default());
         let (mut far, near) = tokio::io::duplex(4096);
-        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        let mut guard = dialed_guard(audit.clone(), Box::new(PlainMeshStream::new(near)));
 
         bounded(guard.write_all(b"ping")).await.unwrap();
         let mut up = [0u8; 4];
@@ -2052,7 +2053,7 @@ mod tests {
 
         let audit = Arc::new(RecordingAudit::default());
         let (_far, near) = tokio::io::duplex(4096);
-        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        let mut guard = dialed_guard(audit.clone(), Box::new(PlainMeshStream::new(near)));
         guard.dial_kind = DIAL_KIND_WARM;
         guard.dial_us = 1234;
         let traces = Arc::new(Mutex::new(Vec::new()));
@@ -2115,7 +2116,7 @@ mod tests {
         use tokio::io::{AsyncRead as _, AsyncWriteExt as _};
         let audit = Arc::new(RecordingAudit::default());
         let (mut far, near) = tokio::io::duplex(4096);
-        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        let mut guard = dialed_guard(audit.clone(), Box::new(PlainMeshStream::new(near)));
         bounded(far.write_all(b"abc")).await.unwrap();
         // A buffer that already holds two bytes: `pre = 2`.
         let mut backing = [0u8; 8];
@@ -2156,7 +2157,7 @@ mod tests {
         use tokio::io::AsyncWriteExt as _;
         let audit = Arc::new(RecordingAudit::default());
         let (_far, near) = tokio::io::duplex(4096);
-        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        let mut guard = dialed_guard(audit.clone(), Box::new(PlainMeshStream::new(near)));
         bounded(guard.write_all(b"ping")).await.unwrap();
         drop(guard); // no EOF was ever read
 

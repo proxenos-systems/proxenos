@@ -708,6 +708,8 @@ mod tests {
                     as Arc<dyn InferenceHandler>
             }),
             ssh_handler: None,
+            // gortyn/4.1: `None` IS the inertness claim.
+            agent_handler: None,
             serve_coordinator: false,
             authorized: None,
         };

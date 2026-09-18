@@ -45,6 +45,7 @@
 //! | `proxenos/a2a/1` | **bound** (byzantion/3.2, `A2A_ALPN` — envelope-gated agent-to-agent dispatch; offered IFF an `A2aHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/inference/1` | **bound** (byzantion/4.3, `INFERENCE_ALPN` — the envelope-gated fleet inference data plane, ADR 0017; offered IFF an `InferenceHandler` is configured, fail-closed; chunked-symmetric framed streams with progress heartbeats; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/ssh/1` | **bound** (gortyn/1.1 admission + gortyn/2.1 splice, `SSH_ALPN`, ADR 0029 — the fleet-SSH stream bridge). Offered IFF an `SshHandler` is configured (`[mesh].serve_ssh`, fail-closed — the a2a idiom; the outbound dial leg registers handler-free, the inference `WeDialed` exemption's twin); membership gates the connection at accept, the `ssh-admission` grant gates each STREAM at its open frame, an admitted stream splices to the seat-local destination, and the grant-coverage sweep clause is scoped to `ConnKind::Ssh` + `Direction::TheyDialed` — obligations whose discriminating tests are NOT the obvious ones (see the `ssh` module docs) |
+//! | `proxenos/agent/1` | **bound** (gortyn/4.1, `AGENT_ALPN`, ADR 0029 — mesh agent forwarding: the key-holding seat's upstream ssh-agent reached per signature through its own `ssh-signing` verdict). Offered IFF an `AgentHandler` is configured (`[mesh].serve_agent`, fail-closed — the a2a idiom; the outbound dial leg registers handler-free, the ssh `WeDialed` exemption's twin); membership gates the connection at accept; framed throughout with its OWN caps, never the shared 4 MiB; ONE bidi stream per dialing agent connection FOR LIFE; bounds are per PEER across that peer's connections; retention is KEY-granular through the `Event::AgentKeyServed` write-site guard, and the grant-coverage sweep clause is scoped to `ConnKind::Agent` + `Direction::TheyDialed` — the same not-the-obvious-one discriminating-test shape as ssh (see the `agent` module docs). **INERT at gortyn/4.1**: no daemon handler exists, so no configuration can serve |
 //!
 //! # Close-code table (documented consts; informational, never trust-bearing)
 //!
@@ -114,6 +115,8 @@
 #[cfg(feature = "mesh")]
 pub mod a2a;
 #[cfg(feature = "mesh")]
+pub mod agent;
+#[cfg(feature = "mesh")]
 pub mod coord;
 #[cfg(feature = "mesh")]
 pub mod coord_server;
@@ -138,6 +141,14 @@ mod supervisor;
 
 #[cfg(feature = "mesh")]
 pub use a2a::{A2aCallError, A2aClient, A2aHandler, A2aRequest, A2aResponse};
+#[cfg(feature = "mesh")]
+pub use agent::{
+    AGENT_MAX_FRAME_LEN, AGENT_MAX_INNER_MESSAGE_LEN, AGENT_OPEN_MAX_LEN,
+    AGENT_PEER_CONNECTION_LIMIT, AGENT_PEER_STREAM_LIMIT, AgentClient, AgentClientError,
+    AgentClientStream, AgentDialed, AgentHandler, AgentKeySink, AgentKeySinkError, AgentOpen,
+    AgentOpenVerdict, AgentOutcome, AgentSession, AgentStreamEnd, AttestedPrincipal,
+    agent_stream_end_str,
+};
 /// The ONE managed-relay matching rule (byzantion/10.5a): the supervisor
 /// decides where a voucher attaches with it, and the daemon decides whether to
 /// fetch one at all with it.
@@ -215,6 +226,25 @@ pub const INFERENCE_ALPN: &[u8] = b"proxenos/inference/1";
 /// module docs for why the discriminating test is not the obvious one).
 #[cfg(feature = "mesh")]
 pub const SSH_ALPN: &[u8] = b"proxenos/ssh/1";
+
+/// The mesh agent-forwarding ALPN (gortyn/4.1; see the crate-level registry
+/// table) — **BOUND, and INERT at gortyn/4.1**: no daemon handler exists
+/// yet, so nothing can configure a seat to serve it. Offered by
+/// `MeshSupervisor::start` IFF [`MeshConfig::agent_handler`] is configured
+/// (`[mesh].serve_agent` at gortyn/4.2, fail-closed — the a2a idiom);
+/// `register()`'s no-handler leg closes it `agent-not-served`, which is
+/// unreachable through the transport and kept as the refusal a missing
+/// handler must produce rather than a panic.
+///
+/// Deliberately NOT paired with a directory-service publish, and not at
+/// gortyn/4.2 either: publishing an `agent` flag would be a fleet-wide map
+/// of where the keys are, readable passively by every member and by a hosted
+/// coordinator, in an append-only registry, with zero consumers — the
+/// dialing seat names its key-holding seat by uuid, so a discovery hint adds
+/// nothing. (What this does not hide: a member can still probe which seats
+/// offer the ALPN, and audit rows name the pairs.)
+#[cfg(feature = "mesh")]
+pub const AGENT_ALPN: &[u8] = b"proxenos/agent/1";
 
 /// The mDNS LAN-discovery service name (byzantion/2.1, the ratified rider) —
 /// announcements appear as `<endpoint-id>._proxenosv1._udp.local` on the

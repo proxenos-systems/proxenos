@@ -1,0 +1,4009 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The `proxenos/agent/1` mesh agent-forwarding tenant (gortyn/4.1) — the
+//! WIRE only, and **INERT**: no daemon handler exists yet, so no
+//! configuration of this milestone can serve a request.
+//!
+//! Like the a2a, inference and ssh modules this crate carries the wire and
+//! stays audit-free and grant-blind: the daemon-injected [`AgentHandler`]
+//! runs the whole gate — the per-request requester resolution, the
+//! `ssh-signing` verdict, the identities filter, the audit chain — and this
+//! module never learns what a grant is. Binding is FAIL-CLOSED: the
+//! supervisor offers the ALPN iff [`MeshConfig::agent_handler`] resolved a
+//! handler, so an unconfigured seat is UNREACHABLE on this plane rather than
+//! merely refusing on it, and `register()`'s `None` leg closes
+//! `agent-not-served` as the refusal a missing handler must produce.
+//!
+//! # What crosses, and what does not
+//!
+//! Only raw ssh-agent protocol messages. No frame here carries a parsed or
+//! policy-bearing fact — no key fingerprint, sign kind, user, destination,
+//! namespace or bind outcome. The key-holding seat is the SOLE authority
+//! parser: it runs the broker crate's strict validators over the received
+//! bytes and derives every verdict input itself, which is what makes "a
+//! compromised dialing seat cannot widen its own scope" true and why version
+//! skew between the two seats' broker crates cannot widen authority.
+//!
+//! The one exception is the open frame's two AUDIT-ONLY assertions — a
+//! dialer-chosen `correlation_id` and the attested principal (ADR 0029
+//! decision 2's slot). Both are MUST-IGNORE for authorization under every v1
+//! grant profile; this module checks only their GRAMMAR (canonical uuid, 64
+//! lowercase hex or empty) so a malformed open refuses before the handler is
+//! consulted.
+//!
+//! # Framing, and why this module does not use `coord::read_frame`
+//!
+//! Length-prefixed prost over one [`MeshStream`]: a `u32` big-endian byte
+//! length, then the message. Two reasons the shared `coord` reader is not
+//! reused, either of which alone would be sufficient:
+//!
+//! 1. **Its cap is a fixed 4 MiB** ([`crate::coord::MAX_FRAME_LEN`]) and both
+//!    existing tenants call it verbatim. Following "the shared coord framing"
+//!    literally would hand this tenant a 16× cap on a plane ANY member
+//!    reaches before membership is resolved.
+//! 2. **It is not cancellation-safe.** `read_exact` that loses a select race
+//!    drops the bytes it already consumed. This tenant's serving loop selects
+//!    a frame read against the progress cadence and against a pending
+//!    request, so a cancelled partial read has to resume, not corrupt the
+//!    stream. [`AgentWire`] keeps the frame in progress in its own buffer and
+//!    resumes exactly where it left off.
+//!
+//! Both caps are enforced on the LENGTH CLAIM, before the body is allocated
+//! (the [`crate::coord`] `oversized_frame_claim_is_refused_before_allocation`
+//! mould): [`AGENT_OPEN_MAX_LEN`] on the first frame in each direction and
+//! [`AGENT_MAX_FRAME_LEN`] thereafter.
+//!
+//! # The state machine is ENFORCED, not assumed
+//!
+//! Requests on one stream are strictly sequential. A `request` arriving while
+//! one is pending ends the stream BEFORE any verdict, upstream contact or
+//! spend for that second request — the broker's bind and taint state is
+//! order-dependent, so serving two concurrently would judge one of them
+//! against the other's state. Each recognized arm is legal in exactly one
+//! direction and set of states, and one arriving elsewhere ends the stream.
+//!
+//! After acceptance an absent or unrecognized body is IGNORED and resets no
+//! timer. That asymmetry is deliberate and load-bearing: with prost an
+//! unknown `oneof` arm decodes as ABSENT, so making it fatal would foreclose
+//! every future frame type on a forever-wire. On the open and decision frames
+//! an absent body IS fatal — those two have a closed shape by definition.
+//!
+//! # A violation is a RESET, never a FIN
+//!
+//! The terminal table distinguishes a clean dialer FIN (`eof`) from a wire
+//! violation (`io`), so the peer must be able to tell them apart. Dropping a
+//! QUIC send half FINISHES it, which the peer reads as EOF — hence
+//! [`MeshStream::reset`] (gortyn/4.1, proxenos-ipc) and
+//! [`AgentWire::reset`]: every "the stream ends" row that names a violation
+//! resets. A fake stream that treats drop as reset proves nothing, which is
+//! why that property is pinned over the real iroh adapter in proxenos-ipc.
+//!
+//! # A refusal ends at most the STREAM
+//!
+//! At the open or of a request, a refusal leaves the CONNECTION standing.
+//! Teardown authority belongs to the sweep, and closing the connection here
+//! would hand any peer a way to drop its own live streams by opening one it
+//! knows will refuse. Every inner-message fault is likewise a per-request
+//! `refused` or a stream end, never a connection close.
+//!
+//! # Bounds are per PEER, and the supervisor holds them
+//!
+//! The registry is peer-keyed but `register()` pushes connections uncapped,
+//! and a serve loop sees only its OWN connection — so neither a per-stream
+//! nor a per-connection counter can express "this peer's concurrent streams".
+//! [`AgentPeerSlots`] is held by the supervisor, shared with every serve loop
+//! for that peer, and consulted in the ACCEPT LOOP before a stream task
+//! exists (deliberately unlike `serve_ssh_conn`, whose `JoinSet` is
+//! unbounded). The connection bound has no stream to refuse on, so an excess
+//! connection is closed AT REGISTRATION and never registered.
+//!
+//! # Key-granular retention, and the write-site guard
+//!
+//! On a verdict ALLOW the handler reports the key fingerprint through
+//! [`AgentKeySink`] BEFORE any upstream contact, and `served()` resolves only
+//! once the supervisor has RECORDED it and re-checked it under the current
+//! set. The supervisor records it only against a `ConnKind::Agent` +
+//! `Direction::TheyDialed` entry: **that write-site guard is the
+//! load-bearing control**, not the sweep clause's own kind conjunct — the
+//! gortyn/1.1 landmine lesson, restated. The sweep's agent clause only fires
+//! on a connection with a non-empty record set, so what keeps agent
+//! retention policy off presence/a2a/coord/inference/ssh connections is that
+//! their record sets stay EMPTY.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
+
+use prost::Message;
+use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
+use proxenos_mesh_cert::{AuthorizedSet, is_canonical_device_uuid};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use crate::a2a::A2aCallError;
+#[cfg(test)]
+use crate::supervisor::path_kind_str;
+use crate::supervisor::{ConnKey, Event, hex};
+use crate::{AGENT_ALPN, CLOSE_SHUTDOWN};
+
+// =============================================================================
+// Caps and timers
+// =============================================================================
+
+/// Cap on the FIRST frame in each direction — the open the server reads and
+/// the decision the dialer reads. Any MEMBER reaches the open frame before
+/// membership is resolved, so this is the one cap an unauthorized-but-admitted
+/// peer can make the seat allocate against.
+///
+/// 1,024 bytes against a maximal DEFINED open of 144 (a 36-byte
+/// `correlation_id`, a 36-byte `sandbox_id`, a 64-byte hash, and 8 bytes of
+/// tags and lengths). The headroom is for permitted unknown fields — an
+/// appended `/1` field must not need a wire break — and nothing more.
+pub const AGENT_OPEN_MAX_LEN: u32 = 1_024;
+
+/// Cap on every frame after the decision: the ssh-agent broker's own
+/// `MAX_FRAME_LEN` (262,144 — the largest frame OpenSSH's agent accepts) plus
+/// 64 bytes of framing allowance. The COMPUTED prost overhead of a maximal
+/// [`AgentRequest`] is 8 bytes (two tag bytes and two 3-byte length varints);
+/// the rest is slack for appended fields.
+///
+/// Deliberately NOT the shared 4 MiB `coord` cap, and deliberately not a
+/// dependency on the broker crate — this crate stays a leaf of the mesh
+/// stack. `agent_frame_cap_tracks_the_broker_frame_len` keeps the two in
+/// lockstep by reading the broker's source, the
+/// `grant_denial_reasons_match_the_deny_reason_source` mould.
+pub const AGENT_MAX_FRAME_LEN: u32 = 262_144 + 64;
+
+/// The largest inner ssh-agent `message` this tenant relays: the broker's own
+/// cap. A request or reply whose inner message is EMPTY or larger is a
+/// framing fault the tenant refuses ITSELF, before the core sees a byte —
+/// the broker's framing treats both as fatal and its encoder cannot even
+/// encode them, so there is no core reason to relay.
+pub const AGENT_MAX_INNER_MESSAGE_LEN: usize = 262_144;
+
+/// Bound on each first protocol exchange: the serving open-frame read and the
+/// dialer's decision-frame read (the `proxenos/ssh/1` and
+/// `proxenos/inference/1` parity). A wedged peer must not park either end,
+/// and expiry ends THAT STREAM ONLY — a broken stream is not authority to
+/// close a connection.
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The server's [`AgentProgress`] cadence, from a stream's ACCEPTANCE until
+/// it ends — idle streams included.
+///
+/// Running the cadence on an idle accepted stream is what keeps "open early,
+/// sign late" alive across the mesh: a client may hold an agent connection
+/// for minutes before it signs, keepalive pingers exist only on presence
+/// connections, and a pending sign has no deadline at all (the upstream may
+/// be prompting a human). The cadence is also the dialer's only evidence
+/// that a long sign is still alive.
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
+
+/// The dialer's gap timeout, for the stream's WHOLE LIFE, reset only by a
+/// RECOGNIZED frame. Generous against the 10 s cadence: several consecutive
+/// lost frames mean the peer is gone. Expiry ends the stream, and therefore
+/// the local agent connection it is bound to for life.
+const GAP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Concurrent agent streams one PEER may hold, counted across ALL that peer's
+/// agent connections.
+///
+/// Derived, not chosen. One dialing door's own ceiling is
+/// `AGENT_DRIVEN_LIMIT + AGENT_QUEUE_DEPTH` = 32 + 32 = 64 local agent
+/// connections (`proxenos-sandbox`'s agent module), and one local agent
+/// connection maps 1:1 to one stream here for life — so 64 is exactly what a
+/// single honest door can present, and a smaller number would refuse honest
+/// work. It also sits below the transport's own limit of 100 concurrent
+/// incoming bidirectional streams per CONNECTION (noq's `TransportConfig`
+/// default, which iroh does not override), which is why this bound is
+/// load-bearing rather than decorative: the transport bounds one connection,
+/// this bounds a peer across all of them.
+///
+/// gortyn/4.3's per-door cap goes strictly below this (P4-45) so one sandbox
+/// cannot exhaust its seat's allowance at the key-holding seat.
+pub const AGENT_PEER_STREAM_LIMIT: u32 = 64;
+
+/// Serving agent connections one PEER may hold registered.
+///
+/// An honest dialer caches exactly ONE (the `proxenos/ssh/1` dial-leg
+/// discipline: the registry IS the cache). 4 leaves three windows of
+/// headroom for the transient overlaps an honest peer really produces — a
+/// stale-cache fall-through registering a fresh connection while the old
+/// entry's watcher has not yet fired, and a dialer restart whose previous
+/// connection is unreaped until the ~30 s QUIC idle timeout. Anything larger
+/// is a memory lever with no honest use.
+pub const AGENT_PEER_CONNECTION_LIMIT: usize = 4;
+
+// =============================================================================
+// The wire (tags append-only from birth)
+// =============================================================================
+
+/// The dialer's open frame: the ONE first frame of every stream.
+///
+/// Deliberately has NO `oneof body`. Its shape is closed, so "absent body" is
+/// not a state it can be in; the field rule on `correlation_id` is what a
+/// malformed open trips.
+#[derive(Clone, PartialEq, Message)]
+pub struct AgentOpenFrame {
+    /// Canonical lowercase hyphenated UUID, else the open refuses
+    /// `malformed`. **Dialer-asserted; audit-only; never authority;
+    /// uniqueness not required** — the cross-seat row join treats it as a
+    /// match candidate, never as a key.
+    #[prost(string, tag = "1")]
+    pub correlation_id: String,
+    /// Absent = a host-side or unattributed request. MUST-IGNORE for
+    /// authorization under every v1 grant profile (ADR 0029 decision 2).
+    #[prost(message, optional, tag = "2")]
+    pub principal: Option<AttestedPrincipalProto>,
+}
+
+/// The attestation slot's wire form. An append-only message with an OPEN
+/// taxonomy: an agent uuid (ADR 0031) or a user principal appends later.
+/// Populated rather than merely reserved because a dead reserved field's
+/// semantics rot.
+#[derive(Clone, PartialEq, Message)]
+pub struct AttestedPrincipalProto {
+    /// The dialing seat's sandbox id — canonical UUID, else the open refuses.
+    #[prost(string, tag = "1")]
+    pub sandbox_id: String,
+    /// The sandbox's recipe content hash — 64 lowercase hex, or empty (a raw
+    /// create has none).
+    #[prost(string, tag = "2")]
+    pub recipe_content_hash: String,
+}
+
+/// The key-holding seat's decision frame — exactly one per stream, always
+/// ATTEMPTED, never guaranteed delivered.
+#[derive(Clone, PartialEq, Message)]
+pub struct AgentDecision {
+    /// The decision. Absent is FATAL here (unlike an [`AgentFrame`] body):
+    /// this message's shape is closed.
+    #[prost(oneof = "agent_decision::Body", tags = "1, 2")]
+    pub body: Option<agent_decision::Body>,
+}
+
+/// The [`AgentDecision`] arms. Tags append-only.
+pub mod agent_decision {
+    /// One decision kind.
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Body {
+        /// Accepted; the stream carries requests until it ends.
+        #[prost(message, tag = "1")]
+        Accepted(super::AgentAccepted),
+        /// Refused; the STREAM ends and the connection stands.
+        #[prost(message, tag = "2")]
+        Refused(super::AgentRefused),
+    }
+}
+
+/// An acceptance. Deliberately EMPTY: a negotiated progress interval was
+/// considered and rejected (a faster cadence is always compatible with the
+/// fixed 60 s gap), and this message is extensible if that ever changes.
+#[derive(Clone, PartialEq, Message)]
+pub struct AgentAccepted {}
+
+/// A refusal. `reason` is carried VERBATIM from a registered vocabulary (the
+/// [`crate::a2a::A2aRefused`] / [`crate::ssh::SshRefused`] discipline); the
+/// dialing seat relays it only if it is in that seat's OWN registered set.
+#[derive(Clone, PartialEq, Message)]
+pub struct AgentRefused {
+    /// Why (append-only vocabulary).
+    #[prost(string, tag = "1")]
+    pub reason: String,
+}
+
+/// Every frame after an acceptance, both directions.
+#[derive(Clone, PartialEq, Message)]
+pub struct AgentFrame {
+    /// The frame body. Absent or unrecognized after acceptance is IGNORED
+    /// and resets no timer — with prost an unknown `oneof` arm decodes as
+    /// absent, so making it fatal would foreclose every future frame type.
+    #[prost(oneof = "agent_frame::Body", tags = "1, 2, 3, 4")]
+    pub body: Option<agent_frame::Body>,
+}
+
+/// The [`AgentFrame`] body arms. Tags append-only. Each arm is legal in
+/// exactly one direction and set of states; the annotations here are the
+/// normative statement of which.
+pub mod agent_frame {
+    /// One frame kind.
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Body {
+        /// One ssh-agent request. **Dialer → server ONLY**, and only while
+        /// no request is pending.
+        #[prost(message, tag = "1")]
+        Request(super::AgentRequest),
+        /// The upstream's reply. **Server → dialer ONLY**, and only while a
+        /// request is pending.
+        #[prost(message, tag = "2")]
+        Reply(super::AgentReply),
+        /// A typed refusal of the pending request. **Server → dialer
+        /// ONLY**, and only while a request is pending.
+        #[prost(message, tag = "3")]
+        Refused(super::AgentRefused),
+        /// The liveness heartbeat. **Server → dialer ONLY**, legal both
+        /// accepted-idle and request-pending.
+        #[prost(message, tag = "4")]
+        Progress(super::AgentProgress),
+    }
+}
+
+/// Exactly ONE ssh-agent protocol message: the type byte then its payload.
+///
+/// The agent protocol's own length prefix is NOT carried — one length, one
+/// parser. `1 <= message.len() <= ` [`AGENT_MAX_INNER_MESSAGE_LEN`].
+#[derive(Clone, PartialEq, Message)]
+pub struct AgentRequest {
+    /// The raw ssh-agent message.
+    #[prost(bytes = "vec", tag = "1")]
+    pub message: Vec<u8>,
+}
+
+/// The upstream agent's raw reply, relayed verbatim. A FAILURE byte in here
+/// is only ever the UPSTREAM's own answer — every refusal the key-holding
+/// seat makes crosses as [`AgentRefused`] instead.
+#[derive(Clone, PartialEq, Message)]
+pub struct AgentReply {
+    /// The raw ssh-agent message.
+    #[prost(bytes = "vec", tag = "1")]
+    pub message: Vec<u8>,
+}
+
+/// The liveness heartbeat. Empty, and extensible if it ever needs not to be.
+#[derive(Clone, PartialEq, Message)]
+pub struct AgentProgress {}
+
+// =============================================================================
+// Framing
+// =============================================================================
+
+/// Why a frame read or write failed. The three terminal shapes map straight
+/// onto [`AgentStreamEnd`]: [`Self::Eof`] is `Fin`, [`Self::PartialFrame`]
+/// and the two malformed variants are `Framing`, and [`Self::Io`] is `Io`.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentFrameError {
+    /// EOF exactly on a frame boundary — the peer FINished with nothing in
+    /// flight. A CLEAN end, and the only variant that is.
+    #[error("agent stream ended cleanly")]
+    Eof,
+    /// EOF inside a partial frame. A framing fault, NOT a clean end — and it
+    /// takes precedence over the clean-FIN row.
+    #[error("agent stream ended inside a partial frame")]
+    PartialFrame,
+    /// Stream I/O failure. A peer RESET arrives here as
+    /// [`std::io::ErrorKind::ConnectionReset`].
+    #[error("agent stream io: {0}")]
+    Io(#[from] std::io::Error),
+    /// The peer claimed a frame length above the cap in force. Refused on
+    /// the LENGTH CLAIM, before the body is allocated.
+    #[error("agent frame length {claimed} exceeds cap {cap}")]
+    TooLarge {
+        /// The claimed length.
+        claimed: u32,
+        /// The cap that was in force for this frame.
+        cap: u32,
+    },
+    /// The frame bytes are not a valid message of the expected type.
+    #[error("agent frame decode: {0}")]
+    Decode(#[from] prost::DecodeError),
+}
+
+impl AgentFrameError {
+    /// How this fault ends an accepted stream. `Eof` alone is clean.
+    fn stream_end(&self) -> AgentStreamEnd {
+        match self {
+            Self::Eof => AgentStreamEnd::Fin,
+            Self::PartialFrame | Self::TooLarge { .. } | Self::Decode(_) => AgentStreamEnd::Framing,
+            Self::Io(_) => AgentStreamEnd::Io,
+        }
+    }
+
+    /// Whether this fault is a WIRE VIOLATION, which is answered with a
+    /// reset. A clean `Eof` is not, and neither is an `Io` fault — the
+    /// stream is already gone in both cases and there is nothing to reset.
+    fn is_violation(&self) -> bool {
+        matches!(
+            self,
+            Self::PartialFrame | Self::TooLarge { .. } | Self::Decode(_)
+        )
+    }
+}
+
+/// One framed agent stream: the boxed [`MeshStream`] plus the frame in
+/// progress.
+///
+/// **Cancellation-safe by construction.** `read_frame` reads into `buf` in
+/// place and tracks how much of the current frame has arrived, so losing a
+/// select race leaves the partial frame intact and the next call resumes at
+/// the same byte. The buffer never holds more than one frame: the length
+/// claim is checked against the cap BEFORE the body is sized, and the
+/// allocation is reused across frames (it settles at the largest frame the
+/// stream has actually carried, bounded by the cap + 4).
+pub struct AgentWire {
+    stream: Box<dyn MeshStream>,
+    /// The frame in progress: 4 header bytes, then the body.
+    buf: Vec<u8>,
+    /// How many bytes of `buf` are valid. Reset to 0 once a frame is
+    /// consumed; NEVER reset by a cancelled read.
+    filled: usize,
+}
+
+impl AgentWire {
+    /// Wrap an opened stream.
+    pub fn new(stream: Box<dyn MeshStream>) -> Self {
+        Self {
+            stream,
+            buf: Vec::new(),
+            filled: 0,
+        }
+    }
+
+    /// Fill `buf` to exactly `target` valid bytes. Reads are bounded to what
+    /// is still needed, so the wire never buffers past the frame in
+    /// progress, and `AsyncReadExt::read` is cancel-safe — a lost race read
+    /// nothing.
+    async fn fill_to(&mut self, target: usize) -> Result<(), AgentFrameError> {
+        if self.buf.len() < target {
+            // Only ever GROW: a cancelled body read must not be truncated
+            // back to the header by the next call.
+            self.buf.resize(target, 0);
+        }
+        while self.filled < target {
+            let n = self.stream.read(&mut self.buf[self.filled..target]).await?;
+            if n == 0 {
+                return Err(if self.filled == 0 {
+                    AgentFrameError::Eof
+                } else {
+                    AgentFrameError::PartialFrame
+                });
+            }
+            self.filled += n;
+        }
+        Ok(())
+    }
+
+    /// Read one length-prefixed frame, refusing a claim over `cap` on the
+    /// HEADER. Returns the body length; the body is `self.body(len)`.
+    async fn read_frame_bytes(&mut self, cap: u32) -> Result<usize, AgentFrameError> {
+        self.fill_to(4).await?;
+        let len = u32::from_be_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]);
+        if len > cap {
+            // Before the body is sized: an oversized claim costs nothing.
+            return Err(AgentFrameError::TooLarge { claimed: len, cap });
+        }
+        let total = 4 + len as usize;
+        self.fill_to(total).await?;
+        self.filled = 0;
+        Ok(len as usize)
+    }
+
+    fn body(&self, len: usize) -> &[u8] {
+        &self.buf[4..4 + len]
+    }
+
+    /// Read one frame of the expected type under `cap`.
+    pub async fn read_frame<M: Message + Default>(
+        &mut self,
+        cap: u32,
+    ) -> Result<M, AgentFrameError> {
+        let len = self.read_frame_bytes(cap).await?;
+        Ok(M::decode(self.body(len))?)
+    }
+
+    /// Write one length-prefixed frame. A message that encodes above
+    /// [`AGENT_MAX_FRAME_LEN`] is a LOCAL bug, not a wire condition — the
+    /// inner-message checks upstream of here make it unreachable — and is
+    /// refused rather than truncated.
+    pub async fn write_frame<M: Message>(&mut self, msg: &M) -> Result<(), AgentFrameError> {
+        let bytes = msg.encode_to_vec();
+        let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+        if len > AGENT_MAX_FRAME_LEN {
+            return Err(AgentFrameError::TooLarge {
+                claimed: len,
+                cap: AGENT_MAX_FRAME_LEN,
+            });
+        }
+        self.stream.write_all(&len.to_be_bytes()).await?;
+        self.stream.write_all(&bytes).await?;
+        self.stream.flush().await?;
+        Ok(())
+    }
+
+    /// Abort the stream so the peer observes a transport RESET, not a FIN.
+    /// Every "the stream ends" outcome that names a wire violation goes
+    /// through here.
+    pub fn reset(&mut self) {
+        self.stream.reset();
+    }
+}
+
+/// Whether an inner ssh-agent `message` is relayable at all: non-empty and
+/// within the broker's own frame cap. Both bounds are the broker's, and both
+/// are checked HERE so the core never sees bytes it classifies as a fatal
+/// framing error and its encoder could not have produced.
+fn inner_message_is_relayable(message: &[u8]) -> bool {
+    !message.is_empty() && message.len() <= AGENT_MAX_INNER_MESSAGE_LEN
+}
+
+// =============================================================================
+// The seam (proxenos-mesh -> proxenos-daemon)
+// =============================================================================
+
+/// What a dialing seat asserts when it opens an agent stream. The DECODED
+/// form of [`AgentOpenFrame`], grammar-checked: by the time a handler sees
+/// one, `correlation_id` is a canonical uuid and any `principal` has a
+/// canonical `sandbox_id` and a 64-hex-or-empty hash.
+///
+/// Every field is an UNVERIFIED claim by whoever holds the connection,
+/// meaningful only scoped by the connection's own resolved peer, and never
+/// an authorization input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentOpen {
+    /// The dialer's audit-only correlation id (canonical uuid).
+    pub correlation_id: String,
+    /// The attestation slot. `None` = a host-side or unattributed request.
+    pub principal: Option<AttestedPrincipal>,
+}
+
+/// The attestation slot, decoded (ADR 0029 decision 2). Holds against a
+/// compromised sandbox under an honest seat; under a compromised seat it is
+/// misattribution, which is why it is recorded scoped by the row's own
+/// `peer_device_uuid` and never joined across seats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttestedPrincipal {
+    /// The dialing seat's sandbox id (canonical uuid).
+    pub sandbox_id: String,
+    /// The sandbox's recipe content hash (64 lowercase hex, or empty).
+    pub recipe_content_hash: String,
+}
+
+/// The key-holding seat's verdict on one stream's OPEN.
+pub enum AgentOpenVerdict {
+    /// Accepted — the session serves this stream's requests until it ends.
+    Accepted(Box<dyn AgentSession>),
+    /// Refused with an append-only reason string. The STREAM ends; the
+    /// connection stands.
+    Refused {
+        /// Why (append-only vocabulary).
+        reason: String,
+    },
+}
+
+/// What the handler produced for one request.
+pub enum AgentOutcome {
+    /// The upstream's raw reply, relayed verbatim.
+    Reply(Vec<u8>),
+    /// A typed refusal. The stream STAYS UP — teardown authority is the
+    /// sweep's.
+    Refused {
+        /// Why (append-only vocabulary).
+        reason: String,
+    },
+    /// Write `refused{reason}`, THEN end the stream — the local driver's
+    /// refuse-then-close for an upstream I/O or framing fault, and the
+    /// answer to a request whose requester no record names any longer.
+    RefusedThenEnd {
+        /// Why (append-only vocabulary).
+        reason: String,
+    },
+    /// End the stream with no frame — the core's framing `Err` on the
+    /// re-framed bytes, or a gone supervisor.
+    End,
+}
+
+/// Why an accepted stream ended, as the MESH layer observed it: the daemon
+/// owns the audit row, the mesh layer owns the transport fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStreamEnd {
+    /// The dialer FINished — a clean end.
+    Fin,
+    /// A framing fault: a partial frame at EOF, an over-cap length claim, a
+    /// frame that did not decode, a recognized arm in an illegal direction
+    /// or state, a second `request` while one was pending, or an inner
+    /// message the tenant itself refuses to relay.
+    Framing,
+    /// A reset, a dead carrying connection, or any other stream I/O fault.
+    Io,
+    /// The carrying connection closed under the seat's OWN hand — the sweep,
+    /// shutdown — or the supervisor is gone.
+    MeshClosed,
+    /// The handler's own `End` / `RefusedThenEnd`. It already knows why, so
+    /// the mesh layer does not guess.
+    Local,
+}
+
+/// The ONE lowercase mapping for [`AgentStreamEnd`], and the only way it
+/// reaches a log line or a wire field.
+///
+/// The `path_kind_str` / `backend_kind_str` rule, applied from birth: `{:?}`
+/// renders the variant name (`Fin`, `MeshClosed`) while every rendered form
+/// is the lowercase discriminant, and a seat that prints both spellings of
+/// one value is exactly the drift these functions exist to prevent. The
+/// discriminants are APPEND-ONLY.
+pub fn agent_stream_end_str(end: AgentStreamEnd) -> &'static str {
+    match end {
+        AgentStreamEnd::Fin => "fin",
+        AgentStreamEnd::Framing => "framing",
+        AgentStreamEnd::Io => "io",
+        AgentStreamEnd::MeshClosed => "mesh_closed",
+        AgentStreamEnd::Local => "local",
+    }
+}
+
+/// The serving-side agent seam: injected via
+/// [`MeshConfig::agent_handler`](crate::MeshConfig) by the daemon (which
+/// wraps its `GrantPlane` and the broker crate), keeping the dependency
+/// direction intact — this crate never depends on the kernel and never
+/// learns what a grant is.
+///
+/// **Fail-closed binding** (the [`crate::a2a::A2aHandler`] precedent): the
+/// supervisor offers `proxenos/agent/1` iff a handler is configured, so no
+/// handler means no ALPN and therefore no serving `ConnKind::Agent`
+/// connection can exist — which is what makes the sweep's agent clause
+/// unreachable rather than merely unused on a seat that does not serve.
+#[async_trait::async_trait]
+pub trait AgentHandler: Send + Sync {
+    /// Judge one stream's open against `set`, snapshotted for this call.
+    ///
+    /// The handler resolves the requester from `peer` through `set` and
+    /// nothing else — nothing in `open` may name, hint or override it. A
+    /// refusal ends the STREAM only. The handler owns all auditing.
+    async fn open(&self, peer: MeshId, set: AuthorizedSet, open: AgentOpen) -> AgentOpenVerdict;
+
+    /// May a connection that served `key_fp` stay up?
+    ///
+    /// **Sync, and deliberately so** (the [`crate::ssh::SshHandler::retains`]
+    /// reasoning): this runs inside `sweep()`, on the supervisor loop. An
+    /// async predicate here would put an await on the teardown path and
+    /// invite exactly the I/O this answer must not do. It never spends —
+    /// an exhausted budget is not a withdrawal of authorization — and an
+    /// unresolvable peer retains nothing.
+    fn retains_key(&self, peer: MeshId, set: &AuthorizedSet, key_fp: &str) -> bool;
+}
+
+/// One accepted stream's session. Created by
+/// [`AgentHandler::open`]; owns the stream's upstream agent connection and
+/// its own instance of the broker's per-connection state.
+#[async_trait::async_trait]
+pub trait AgentSession: Send {
+    /// Serve one request.
+    ///
+    /// `peer` and `set` arrive PER REQUEST and the session holds no resolved
+    /// requester: streams are long-lived, and caching the uuid at open would
+    /// let a stale connection sign under a grant a newer set re-bound to a
+    /// different endpoint.
+    ///
+    /// On a verdict ALLOW the key fingerprint is reported through `keys`
+    /// BEFORE any upstream contact, and the upstream is contacted only once
+    /// `served()` has resolved `Ok`.
+    async fn request(
+        &mut self,
+        peer: MeshId,
+        set: AuthorizedSet,
+        message: Vec<u8>,
+        keys: &dyn AgentKeySink,
+    ) -> AgentOutcome;
+
+    /// Exactly once, after the last `request` returned or was cancelled: the
+    /// session writes its close row here.
+    ///
+    /// Not `Drop`, for two reasons it cannot satisfy — `Drop` cannot tell a
+    /// clean FIN from a framing fault, and it cannot await the audit log.
+    /// `requests = 0` means the stream carried none, and the session writes
+    /// nothing: a stream opened and closed with nothing on it leaves no
+    /// permanent row.
+    async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64);
+}
+
+/// Why a key record could not be acknowledged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AgentKeySinkError {
+    /// The supervisor is gone. The request has no terminal outcome — as a
+    /// cancellation, the spend and its `grant.allowed` row stand.
+    #[error("the supervisor is gone")]
+    SupervisorGone,
+    /// The connection's registry entry vanished, or the record-time re-check
+    /// closed it. End the stream; NEVER contact the upstream.
+    #[error("the connection is gone")]
+    ConnectionGone,
+}
+
+/// Where an allowed signature's key fingerprint is reported, before the
+/// upstream is contacted.
+#[async_trait::async_trait]
+pub trait AgentKeySink: Send + Sync {
+    /// Resolves after the supervisor has RECORDED `key_fp` on this
+    /// connection and re-checked it under the CURRENT set.
+    ///
+    /// This is an acknowledgment, not an enqueue: the `proxenos/ssh/1`
+    /// admission awaits the channel send alone, and one oneshot per allowed
+    /// request buys the stronger order — an install that overtakes the
+    /// record cannot leave the connection unsweepable while a signature is
+    /// in flight on it.
+    ///
+    /// The wait is bounded only by the supervisor loop's own liveness, which
+    /// is the property every tenant already depends on; no timer is added
+    /// for it, and the holder's stream keeps its progress cadence while it
+    /// waits.
+    async fn served(&self, key_fp: &str) -> Result<(), AgentKeySinkError>;
+}
+
+// =============================================================================
+// The per-peer bounds
+// =============================================================================
+
+/// The per-PEER stream bound, held by the supervisor and shared with every
+/// serve loop for that peer.
+///
+/// Why it cannot live anywhere else: the registry is peer-keyed but
+/// `register()` pushes connections uncapped, and a serve loop sees only its
+/// own connection — so a per-connection counter cannot express "this peer's
+/// concurrent streams across all of them". The supervisor creates one of
+/// these per peer at the first agent registration and drops it when the
+/// peer's last agent connection deregisters, so the map is bounded by
+/// membership.
+pub(crate) struct AgentPeerSlots {
+    held: AtomicU32,
+    cap: u32,
+}
+
+impl AgentPeerSlots {
+    pub(crate) fn new(cap: u32) -> Self {
+        Self {
+            held: AtomicU32::new(0),
+            cap,
+        }
+    }
+
+    /// Claim one stream slot, or `None` when the peer is at its bound.
+    ///
+    /// A CAS loop rather than a fetch_add-then-undo: an undo makes the count
+    /// transiently exceed the cap, which a concurrent acquirer would observe.
+    fn try_acquire(self: &Arc<Self>) -> Option<AgentStreamSlot> {
+        let mut held = self.held.load(Ordering::Acquire);
+        loop {
+            if held >= self.cap {
+                return None;
+            }
+            match self.held.compare_exchange_weak(
+                held,
+                held + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Some(AgentStreamSlot {
+                        slots: self.clone(),
+                    });
+                }
+                Err(observed) => held = observed,
+            }
+        }
+    }
+
+    /// The bound, for the WARN that names it.
+    fn cap(&self) -> u32 {
+        self.cap
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> u32 {
+        self.held.load(Ordering::Acquire)
+    }
+}
+
+/// One claimed stream slot, returned on EVERY exit path.
+///
+/// A drop guard rather than an explicit release, and rather than a channel
+/// message to the supervisor: `JoinSet::abort` (which is how a closing
+/// connection tears its streams down) drops the task's future, which drops
+/// this — so the slot comes back on the abort path too, with no send that
+/// could fail against a full or closed channel.
+struct AgentStreamSlot {
+    slots: Arc<AgentPeerSlots>,
+}
+
+impl Drop for AgentStreamSlot {
+    fn drop(&mut self) {
+        self.slots.held.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+// =============================================================================
+// The serving loop
+// =============================================================================
+
+/// Serve agent streams on one accepted agent connection until it closes.
+///
+/// Each stream runs in its OWN task: a stream lives for its dialing agent
+/// connection's whole life (a client may open early and sign late), so a
+/// sequential loop would let the first stream block every later one — the
+/// `serve_ssh_conn` divergence, for the same reason.
+///
+/// The per-peer bound is consulted HERE, before a serving task exists. Two
+/// outcomes, differing only in whether the spawned task carries a slot:
+///
+/// - A slot was free: the task serves.
+/// - The peer is at its bound: the task's only job is to read the open under
+///   the first-frame timeout and answer the typed refusal
+///   `peer_stream_limit`. It holds no slot, because it will never serve.
+///   That refusal population is bounded by the transport itself — at most
+///   100 concurrent incoming bidirectional streams per connection (noq's
+///   default) times [`AGENT_PEER_CONNECTION_LIMIT`] registered connections —
+///   each living at most [`FIRST_FRAME_TIMEOUT`] and holding at most one
+///   1 KiB buffer. A refusal still owes the peer an answer, so it cannot be
+///   an unread reset; it must not be able to displace a serving stream, so
+///   it cannot hold a slot.
+pub(crate) async fn serve_agent_conn(
+    conn: Arc<dyn MeshConn>,
+    handler: Arc<dyn AgentHandler>,
+    authorized: Arc<RwLock<AuthorizedSet>>,
+    key: ConnKey,
+    slots: Arc<AgentPeerSlots>,
+    tx: mpsc::Sender<Event>,
+) {
+    let mut streams = tokio::task::JoinSet::new();
+    // Cancelled when this connection goes away, so each accepted stream ends
+    // `MeshClosed` and STILL reports through `AgentSession::ended`. A
+    // `JoinSet` abort would drop those futures mid-`ended` and lose the close
+    // row, which `ended`'s exactly-once contract does not allow — an abort is
+    // how `serve_ssh_conn` can do it, because its report is a `Drop` guard
+    // and this one cannot be (a guard can neither tell a FIN from a framing
+    // fault nor await the audit log).
+    let closing = CancellationToken::new();
+    loop {
+        tokio::select! {
+            accepted = conn.accept_stream() => {
+                let Ok(stream) = accepted else {
+                    // Connection closing/closed — the watcher attributes the
+                    // cause. Cancel, then DRAIN: each stream task's remaining
+                    // work is its own `ended`, whose promptness is the
+                    // daemon's contract (`run()`'s leaf-task drain bounds the
+                    // whole set at shutdown).
+                    closing.cancel();
+                    while streams.join_next().await.is_some() {}
+                    return;
+                };
+                let peer = conn.peer_id();
+                match slots.try_acquire() {
+                    Some(slot) => {
+                        let handler = handler.clone();
+                        let authorized = authorized.clone();
+                        let tx = tx.clone();
+                        let closing = closing.clone();
+                        streams.spawn(async move {
+                            serve_one_agent_stream(
+                                AgentWire::new(stream), peer, key, handler, authorized, tx, slot,
+                                closing,
+                            )
+                            .await;
+                        });
+                    }
+                    None => {
+                        tracing::warn!(
+                            target: "mesh",
+                            peer = %hex(&peer),
+                            cap = slots.cap(),
+                            "agent stream over the per-peer bound; refusing peer_stream_limit"
+                        );
+                        streams.spawn(async move {
+                            refuse_open(AgentWire::new(stream), peer, "peer_stream_limit").await;
+                        });
+                    }
+                }
+            }
+            // Reap finished streams so a long-lived connection does not
+            // accumulate completed join handles.
+            Some(_) = streams.join_next() => {}
+        }
+    }
+}
+
+/// Read a stream's open under the first-frame timeout and answer one typed
+/// refusal, with no handler consulted and no slot held.
+///
+/// The open still has to be READ: the client speaks first, so there is
+/// nowhere to write a decision until it has. A read fault at this point ends
+/// the stream and nothing else — an unaccepted stream leaves no close row,
+/// its refusal row (which the daemon writes at 4.2) being its whole record.
+async fn refuse_open(mut wire: AgentWire, peer: MeshId, reason: &str) {
+    if tokio::time::timeout(
+        FIRST_FRAME_TIMEOUT,
+        wire.read_frame_bytes(AGENT_OPEN_MAX_LEN),
+    )
+    .await
+    .is_err()
+    {
+        tracing::debug!(target: "mesh", peer = %hex(&peer), "agent open frame timed out");
+        return;
+    }
+    let frame = AgentDecision {
+        body: Some(agent_decision::Body::Refused(AgentRefused {
+            reason: reason.to_owned(),
+        })),
+    };
+    if let Err(e) = wire.write_frame(&frame).await {
+        tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "agent refusal write error");
+    }
+}
+
+/// Decode and grammar-check an open frame. `None` = refuse `malformed`.
+///
+/// The mesh layer owns the GRAMMAR so a malformed open never reaches the
+/// handler; the handler owns every POLICY question. An empty decoded open has
+/// a missing `correlation_id` and therefore lands here.
+fn decode_open(frame: AgentOpenFrame) -> Option<AgentOpen> {
+    if !is_canonical_device_uuid(&frame.correlation_id) {
+        return None;
+    }
+    let principal = match frame.principal {
+        None => None,
+        Some(p) => {
+            if !is_canonical_device_uuid(&p.sandbox_id) {
+                return None;
+            }
+            // 64 lowercase hex, or empty: a raw create has no recipe.
+            let hash_ok = p.recipe_content_hash.is_empty()
+                || (p.recipe_content_hash.len() == 64
+                    && p.recipe_content_hash
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')));
+            if !hash_ok {
+                return None;
+            }
+            Some(AttestedPrincipal {
+                sandbox_id: p.sandbox_id,
+                recipe_content_hash: p.recipe_content_hash,
+            })
+        }
+    };
+    Some(AgentOpen {
+        correlation_id: frame.correlation_id,
+        principal,
+    })
+}
+
+/// One agent stream: open -> decision -> (serve requests | end).
+///
+/// `_slot` is held for the whole call and released by its `Drop` on every
+/// exit path, cancellation included.
+#[allow(clippy::too_many_arguments)]
+async fn serve_one_agent_stream(
+    mut wire: AgentWire,
+    peer: MeshId,
+    key: ConnKey,
+    handler: Arc<dyn AgentHandler>,
+    authorized: Arc<RwLock<AuthorizedSet>>,
+    tx: mpsc::Sender<Event>,
+    _slot: AgentStreamSlot,
+    closing: CancellationToken,
+) {
+    let open: AgentOpenFrame = match tokio::time::timeout(
+        FIRST_FRAME_TIMEOUT,
+        wire.read_frame(AGENT_OPEN_MAX_LEN),
+    )
+    .await
+    {
+        Ok(Ok(f)) => f,
+        Ok(Err(e)) => {
+            // An UNACCEPTED stream writes no close row — its open-time
+            // refusal row, which the daemon owns, is its whole record. A
+            // violation still resets: the dialer must not read an
+            // over-cap open claim as an orderly end.
+            if e.is_violation() {
+                wire.reset();
+            }
+            tracing::debug!(
+                target: "mesh",
+                peer = %hex(&peer),
+                error = %e,
+                "agent open frame error"
+            );
+            return;
+        }
+        Err(_) => {
+            // iroh keeps a reachable connection alive below this
+            // protocol (its transport config sets a 5 s keep-alive), so
+            // the QUIC idle timeout cannot reclaim a stream whose opener
+            // never sends the first frame. End only THIS stream: a broken
+            // stream is not authority to close the connection.
+            tracing::debug!(
+                target: "mesh",
+                peer = %hex(&peer),
+                "agent open frame timed out"
+            );
+            return;
+        }
+    };
+    let Some(open) = decode_open(open) else {
+        refuse_decided(&mut wire, peer, "malformed").await;
+        return;
+    };
+
+    // Snapshotted PER STREAM for the open, and again PER REQUEST below:
+    // authority is never cached across either boundary.
+    let set = authorized
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    match handler.open(peer, set, open).await {
+        AgentOpenVerdict::Refused { reason } => {
+            refuse_decided(&mut wire, peer, &reason).await;
+        }
+        AgentOpenVerdict::Accepted(session) => {
+            let accepted = AgentDecision {
+                body: Some(agent_decision::Body::Accepted(AgentAccepted {})),
+            };
+            if let Err(e) = wire.write_frame(&accepted).await {
+                // A decision is ATTEMPTED, never guaranteed delivered. An
+                // acceptance that failed to write leaves NO row, so the
+                // session is dropped without `ended` — the stream was never
+                // accepted as far as either seat's record goes.
+                tracing::debug!(
+                    target: "mesh",
+                    peer = %hex(&peer),
+                    error = %e,
+                    "agent acceptance write error"
+                );
+                return;
+            }
+            let end =
+                serve_accepted(&mut wire, peer, key, &authorized, &tx, session, &closing).await;
+            tracing::debug!(
+                target: "mesh",
+                peer = %hex(&peer),
+                end = agent_stream_end_str(end),
+                "agent stream closed"
+            );
+        }
+    }
+}
+
+/// Write one refusal decision frame. The STREAM ends and the CONNECTION
+/// stands — a peer must not be able to drop its own live streams by opening
+/// one it knows will refuse.
+async fn refuse_decided(wire: &mut AgentWire, peer: MeshId, reason: &str) {
+    let frame = AgentDecision {
+        body: Some(agent_decision::Body::Refused(AgentRefused {
+            reason: reason.to_owned(),
+        })),
+    };
+    if let Err(e) = wire.write_frame(&frame).await {
+        tracing::debug!(
+            target: "mesh",
+            peer = %hex(&peer),
+            error = %e,
+            "agent refusal write error"
+        );
+    }
+}
+
+/// Serve an accepted stream until it ends, then report to the session
+/// EXACTLY once.
+///
+/// The `ended` call is the reason this function exists separately: it must
+/// happen on every path out of the request loop, and it must NOT be a `Drop`
+/// (a drop guard cannot tell a clean FIN from a framing fault, and cannot
+/// await the audit log). The serve loop therefore CANCELS its streams and
+/// DRAINS them rather than aborting them — see `serve_agent_conn`.
+async fn serve_accepted(
+    wire: &mut AgentWire,
+    peer: MeshId,
+    key: ConnKey,
+    authorized: &Arc<RwLock<AuthorizedSet>>,
+    tx: &mpsc::Sender<Event>,
+    session: Box<dyn AgentSession>,
+    closing: &CancellationToken,
+) -> AgentStreamEnd {
+    let (end, requests, session) =
+        serve_requests(wire, peer, key, authorized, tx, session, closing).await;
+    session.ended(end, requests).await;
+    end
+}
+
+/// The accepted-stream request loop: idle under the progress cadence until a
+/// request arrives, serve it, repeat.
+async fn serve_requests(
+    wire: &mut AgentWire,
+    peer: MeshId,
+    key: ConnKey,
+    authorized: &Arc<RwLock<AuthorizedSet>>,
+    tx: &mpsc::Sender<Event>,
+    mut session: Box<dyn AgentSession>,
+    closing: &CancellationToken,
+) -> (AgentStreamEnd, u64, Box<dyn AgentSession>) {
+    let mut requests: u64 = 0;
+    let mut ticker = progress_ticker();
+
+    loop {
+        // `select!` used as an EXPRESSION, deliberately: the frame-read
+        // future borrows `wire` and every handler below needs `wire` too, so
+        // the borrow has to end at this statement's semicolon. Arms therefore
+        // carry a value out and do no work.
+        let step = tokio::select! {
+            read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN) => Idle::Read(read),
+            _ = ticker.tick() => Idle::Progress,
+            () = closing.cancelled() => Idle::Closing,
+        };
+        match step {
+            // The carrying connection is going away under the SEAT's own
+            // hand (the sweep, shutdown). Every accepted stream on it ends
+            // the same way, and each one still gets its close report.
+            Idle::Closing => return (AgentStreamEnd::MeshClosed, requests, session),
+            Idle::Progress => {
+                if write_progress(wire).await.is_err() {
+                    return (AgentStreamEnd::Io, requests, session);
+                }
+            }
+            Idle::Read(Err(e)) => {
+                let end = e.stream_end();
+                if e.is_violation() {
+                    wire.reset();
+                }
+                tracing::debug!(
+                    target: "mesh",
+                    peer = %hex(&peer),
+                    error = %e,
+                    "agent stream ended"
+                );
+                return (end, requests, session);
+            }
+            Idle::Read(Ok(frame)) => match frame.body {
+                Some(agent_frame::Body::Request(req)) => {
+                    if !inner_message_is_relayable(&req.message) {
+                        // The core's framing treats an empty or over-cap
+                        // message as a fatal error and its encoder cannot
+                        // produce one, so there is no core reason to relay:
+                        // the tenant refuses it ITSELF, before the core sees
+                        // a byte.
+                        wire.reset();
+                        return (AgentStreamEnd::Framing, requests, session);
+                    }
+                    requests = requests.saturating_add(1);
+                    // ONE snapshot per request, taken here: the session holds
+                    // no resolved requester, so this read is what the
+                    // requester resolution, its cert-expiry check, the
+                    // identities coverage and the verdict all see.
+                    let set = authorized
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone();
+                    match serve_one_request(
+                        wire,
+                        &mut session,
+                        peer,
+                        key,
+                        tx,
+                        set,
+                        req.message,
+                        &mut ticker,
+                        closing,
+                    )
+                    .await
+                    {
+                        Pending::Continue => {}
+                        Pending::End(end) => return (end, requests, session),
+                    }
+                }
+                // Server -> dialer arms arriving AT the server: a recognized
+                // arm in an illegal direction.
+                Some(agent_frame::Body::Reply(_))
+                | Some(agent_frame::Body::Refused(_))
+                | Some(agent_frame::Body::Progress(_)) => {
+                    wire.reset();
+                    return (AgentStreamEnd::Framing, requests, session);
+                }
+                // Absent or unrecognized after acceptance: IGNORED, and it
+                // resets no timer — the ticker is untouched on this path.
+                None => {}
+            },
+        }
+    }
+}
+
+/// Serve one request while the stream keeps reading and ticking.
+///
+/// Three things run concurrently and all three are load-bearing: the
+/// handler's own work (which awaits the verdict, the key record's
+/// acknowledgment and the upstream, none of them time-bounded), the progress
+/// cadence (the dialer's only evidence that a long sign is alive), and the
+/// inbound read (so a second `request`, a FIN or a reset is noticed WHILE
+/// the upstream is silent rather than only at the next write).
+#[allow(clippy::too_many_arguments)]
+async fn serve_one_request(
+    wire: &mut AgentWire,
+    session: &mut Box<dyn AgentSession>,
+    peer: MeshId,
+    key: ConnKey,
+    tx: &mpsc::Sender<Event>,
+    set: AuthorizedSet,
+    message: Vec<u8>,
+    ticker: &mut tokio::time::Interval,
+    closing: &CancellationToken,
+) -> Pending {
+    let sink = SupervisorKeySink {
+        key,
+        tx: tx.clone(),
+    };
+    let request = session.request(peer, set, message, &sink);
+    tokio::pin!(request);
+
+    let outcome = loop {
+        let step = tokio::select! {
+            out = &mut request => PendingStep::Done(out),
+            read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN) => PendingStep::Read(read),
+            _ = ticker.tick() => PendingStep::Progress,
+            () = closing.cancelled() => PendingStep::Closing,
+        };
+        match step {
+            PendingStep::Done(out) => break out,
+            // Dropping `request` here CANCELS it. A use spent at the verdict
+            // stands, and so does its `grant.allowed` row — the local door's
+            // documented contract, inherited unchanged.
+            PendingStep::Closing => return Pending::End(AgentStreamEnd::MeshClosed),
+            PendingStep::Progress => {
+                if write_progress(wire).await.is_err() {
+                    return Pending::End(AgentStreamEnd::Io);
+                }
+            }
+            PendingStep::Read(Err(e)) => {
+                // A FIN or reset while a request is pending CANCELS the
+                // request: no reply is written, the session's upstream
+                // connection closes with the stream, and a use spent at the
+                // verdict stands.
+                let end = e.stream_end();
+                if e.is_violation() {
+                    wire.reset();
+                }
+                return Pending::End(end);
+            }
+            PendingStep::Read(Ok(frame)) => match frame.body {
+                // A SECOND request while one is pending ends the stream
+                // before any verdict, upstream contact or spend FOR THE
+                // SECOND REQUEST. The first request's spend, if it made one,
+                // stands.
+                Some(agent_frame::Body::Request(_))
+                | Some(agent_frame::Body::Reply(_))
+                | Some(agent_frame::Body::Refused(_))
+                | Some(agent_frame::Body::Progress(_)) => {
+                    wire.reset();
+                    return Pending::End(AgentStreamEnd::Framing);
+                }
+                None => {}
+            },
+        }
+    };
+
+    match outcome {
+        AgentOutcome::Reply(message) => {
+            if !inner_message_is_relayable(&message) {
+                // Unreachable through the broker crate, whose encoder cannot
+                // produce one — kept because "the only caller is careful" is
+                // not a property a reviewer can check.
+                tracing::warn!(
+                    target: "mesh",
+                    peer = %hex(&peer),
+                    len = message.len(),
+                    "agent reply message out of bounds; ending the stream"
+                );
+                wire.reset();
+                return Pending::End(AgentStreamEnd::Framing);
+            }
+            let frame = AgentFrame {
+                body: Some(agent_frame::Body::Reply(AgentReply { message })),
+            };
+            if wire.write_frame(&frame).await.is_err() {
+                return Pending::End(AgentStreamEnd::Io);
+            }
+            Pending::Continue
+        }
+        AgentOutcome::Refused { reason } => {
+            // The stream STAYS UP: teardown authority is the sweep's, and a
+            // refusal a peer can provoke must not let it drop its own live
+            // streams.
+            if write_refused(wire, reason).await.is_err() {
+                return Pending::End(AgentStreamEnd::Io);
+            }
+            Pending::Continue
+        }
+        AgentOutcome::RefusedThenEnd { reason } => {
+            // The write is attempted, then the stream ends regardless — the
+            // local driver's refuse-then-close. `Local`: the handler already
+            // knows why, so the mesh layer does not guess.
+            let _ = write_refused(wire, reason).await;
+            Pending::End(AgentStreamEnd::Local)
+        }
+        AgentOutcome::End => Pending::End(AgentStreamEnd::Local),
+    }
+}
+
+/// A fresh progress ticker. `tokio::time::interval` fires its first tick
+/// immediately, which would put a progress frame on the wire at acceptance;
+/// the cadence is specified as starting one interval AFTER it.
+fn progress_ticker() -> tokio::time::Interval {
+    let mut ticker = tokio::time::interval(PROGRESS_INTERVAL);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ticker.reset();
+    ticker
+}
+
+async fn write_progress(wire: &mut AgentWire) -> Result<(), AgentFrameError> {
+    let frame = AgentFrame {
+        body: Some(agent_frame::Body::Progress(AgentProgress {})),
+    };
+    wire.write_frame(&frame).await
+}
+
+async fn write_refused(wire: &mut AgentWire, reason: String) -> Result<(), AgentFrameError> {
+    let frame = AgentFrame {
+        body: Some(agent_frame::Body::Refused(AgentRefused { reason })),
+    };
+    wire.write_frame(&frame).await
+}
+
+/// One step of the idle (no request pending) loop, carried out of the
+/// `select!` expression so the wire's borrow ends with it.
+enum Idle {
+    Read(Result<AgentFrame, AgentFrameError>),
+    Progress,
+    Closing,
+}
+
+/// One step of the request-pending loop, same reason.
+enum PendingStep {
+    Done(AgentOutcome),
+    Read(Result<AgentFrame, AgentFrameError>),
+    Progress,
+    Closing,
+}
+
+/// Whether the stream continues after one request.
+enum Pending {
+    Continue,
+    End(AgentStreamEnd),
+}
+
+/// The [`AgentKeySink`] the serving loop hands each request: one
+/// `Event::AgentKeyServed` per allowed signature, ACKNOWLEDGED rather than
+/// merely enqueued.
+struct SupervisorKeySink {
+    key: ConnKey,
+    tx: mpsc::Sender<Event>,
+}
+
+#[async_trait::async_trait]
+impl AgentKeySink for SupervisorKeySink {
+    async fn served(&self, key_fp: &str) -> Result<(), AgentKeySinkError> {
+        let (ack, answered) = oneshot::channel();
+        // A full channel BACKPRESSURES here, which is the behaviour we want:
+        // the requester's turn is held and nothing else is pending for it, so
+        // waiting costs this request its own latency and nobody else's.
+        if self
+            .tx
+            .send(Event::AgentKeyServed {
+                key: self.key,
+                key_fp: key_fp.to_owned(),
+                ack,
+            })
+            .await
+            .is_err()
+        {
+            return Err(AgentKeySinkError::SupervisorGone);
+        }
+        // The answer comes AFTER the loop recorded the key and re-checked it
+        // under the current set. A dropped sender means the loop went away
+        // mid-record.
+        answered
+            .await
+            .map_err(|_| AgentKeySinkError::SupervisorGone)?
+    }
+}
+
+// =============================================================================
+// The dial plane
+// =============================================================================
+
+/// The dial leg's success payload.
+pub struct AgentDialed {
+    /// The accepted stream, framed.
+    pub stream: AgentClientStream,
+    /// The connection's `path()` read at handshake success.
+    pub path_open: proxenos_ipc::PathKind,
+    /// Whether the stream rode a connection to the peer that ALREADY existed
+    /// (`true`) or one dialed for this request (`false`). Defined by the
+    /// observable, not the mechanism — a stale-cache fall-through and a
+    /// coalesced-loser dial both dialed, so both are `false`.
+    pub reused: bool,
+}
+
+/// What the dial leg hands back through the oneshot.
+pub type AgentDialReply = Result<AgentDialed, A2aCallError>;
+
+/// A dialer-side agent stream: one request at a time, progress frames
+/// consumed, the gap timeout applied for the stream's whole life.
+///
+/// A dead stream is TERMINAL — the client stream is never re-opened. A fresh
+/// stream would reach the key-holding seat without this connection's
+/// verified bind state, and a request bound to a refused destination would be
+/// judged as unbound.
+pub struct AgentClientStream {
+    wire: AgentWire,
+}
+
+/// Why a dialer-side request did not produce a reply.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentClientError {
+    /// The key-holding seat refused this request, with its reason VERBATIM.
+    /// The stream stays up; the refusal is final for this request.
+    #[error("refused: {0}")]
+    Refused(String),
+    /// The stream is gone — it died, the gap timeout fired, or the reply
+    /// violated the wire. TERMINAL: end the local connection; never
+    /// re-stream.
+    #[error("stream lost: {0}")]
+    Lost(String),
+}
+
+impl AgentClientStream {
+    /// Round-trip one ssh-agent message.
+    ///
+    /// Progress frames are consumed and RESET THE GAP TIMER — that is their
+    /// whole purpose, since a pending sign has no deadline and the upstream
+    /// may be prompting a human. An absent or unrecognized body is ignored
+    /// and resets NOTHING, so a peer cannot hold the stream open with
+    /// frames this version does not understand.
+    pub async fn request(&mut self, message: Vec<u8>) -> Result<Vec<u8>, AgentClientError> {
+        let frame = AgentFrame {
+            body: Some(agent_frame::Body::Request(AgentRequest { message })),
+        };
+        self.wire
+            .write_frame(&frame)
+            .await
+            .map_err(|e| AgentClientError::Lost(e.to_string()))?;
+        loop {
+            let read = tokio::time::timeout(
+                GAP_TIMEOUT,
+                self.wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN),
+            )
+            .await;
+            let frame = match read {
+                Err(_) => {
+                    // A gap timeout ends the stream — and therefore the local
+                    // connection. It is not a wire violation, so no reset.
+                    return Err(AgentClientError::Lost("gap timeout".into()));
+                }
+                Ok(Err(e)) => {
+                    if e.is_violation() {
+                        self.wire.reset();
+                    }
+                    return Err(AgentClientError::Lost(e.to_string()));
+                }
+                Ok(Ok(f)) => f,
+            };
+            match frame.body {
+                Some(agent_frame::Body::Reply(reply)) => {
+                    if !inner_message_is_relayable(&reply.message) {
+                        self.wire.reset();
+                        return Err(AgentClientError::Lost("reply message out of bounds".into()));
+                    }
+                    return Ok(reply.message);
+                }
+                Some(agent_frame::Body::Refused(r)) => {
+                    return Err(AgentClientError::Refused(r.reason));
+                }
+                // Legal in both accepted-idle and request-pending; resets the
+                // gap timer by arriving.
+                Some(agent_frame::Body::Progress(_)) => continue,
+                // A `request` arriving at the DIALER is a recognized arm in
+                // an illegal direction: a wire violation.
+                Some(agent_frame::Body::Request(_)) => {
+                    self.wire.reset();
+                    return Err(AgentClientError::Lost(
+                        "request arrived at the dialer".into(),
+                    ));
+                }
+                // Absent or unrecognized: ignored, resets no timer. The
+                // timeout below is re-armed from the SAME deadline budget
+                // because the loop re-enters `timeout` — see the note on the
+                // gap timer's reset rule.
+                None => continue,
+            }
+        }
+    }
+
+    /// Abort the stream so the peer observes a RESET.
+    pub fn reset(&mut self) {
+        self.wire.reset();
+    }
+}
+
+/// The dialer's half of the one-frame handshake: write [`AgentOpenFrame`],
+/// read [`AgentDecision`] under the first-frame timeout.
+///
+/// Every refusal outcome leaves the CONNECTION standing (the serving side's
+/// own doctrine — teardown authority is the sweep's). An absent decision body
+/// is FATAL: this message's shape is closed.
+async fn handshake(
+    conn: &dyn MeshConn,
+    stream: Box<dyn MeshStream>,
+    open: &AgentOpen,
+    reused: bool,
+) -> AgentDialReply {
+    let mut wire = AgentWire::new(stream);
+    let frame = AgentOpenFrame {
+        correlation_id: open.correlation_id.clone(),
+        principal: open.principal.as_ref().map(|p| AttestedPrincipalProto {
+            sandbox_id: p.sandbox_id.clone(),
+            recipe_content_hash: p.recipe_content_hash.clone(),
+        }),
+    };
+    if let Err(e) = wire.write_frame(&frame).await {
+        return Err(A2aCallError::Unreachable(e.to_string()));
+    }
+    let decision: AgentDecision = match tokio::time::timeout(
+        FIRST_FRAME_TIMEOUT,
+        wire.read_frame(AGENT_OPEN_MAX_LEN),
+    )
+    .await
+    {
+        Ok(Ok(d)) => d,
+        Ok(Err(e)) => {
+            if e.is_violation() {
+                wire.reset();
+            }
+            return Err(A2aCallError::Unreachable(e.to_string()));
+        }
+        Err(_) => return Err(A2aCallError::Unreachable("agent decision timed out".into())),
+    };
+    match decision.body {
+        None => {
+            wire.reset();
+            Err(A2aCallError::Protocol("empty agent decision".into()))
+        }
+        Some(agent_decision::Body::Refused(r)) => Err(A2aCallError::Refused(r.reason)),
+        Some(agent_decision::Body::Accepted(_)) => Ok(AgentDialed {
+            path_open: conn.path().path_kind,
+            stream: AgentClientStream { wire },
+            reused,
+        }),
+    }
+}
+
+/// The outbound dial leg — spawned by the supervisor loop (which resolved
+/// membership and the dial address; NO mint, and no grant verdict: authority
+/// lives at the key-holding seat).
+///
+/// Reuses the loop's cached live `WeDialed` conn when one was handed over;
+/// otherwise dials `proxenos/agent/1` fresh and funnels that physical
+/// candidate back into the loop for canonical selection (the
+/// `proxenos/ssh/1` discipline, verbatim). **The stale-cache fall-through
+/// applies only when opening a stream for a NEW local connection** — never
+/// to re-stream a dead one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn dial(
+    transport: Arc<IrohTransport>,
+    peer: MeshId,
+    relay_url: Option<String>,
+    hints: Vec<std::net::SocketAddr>,
+    cached: Option<Arc<dyn MeshConn>>,
+    open: AgentOpen,
+    loop_tx: mpsc::Sender<Event>,
+    reply: oneshot::Sender<AgentDialReply>,
+) {
+    let stale = if let Some(conn) = cached {
+        match conn.open_stream().await {
+            Ok(stream) => {
+                let _ = reply.send(handshake(&*conn, stream, &open, true).await);
+                return;
+            }
+            Err(_) => Some(conn),
+        }
+    } else {
+        None
+    };
+    let dial = async {
+        match &relay_url {
+            Some(url) => {
+                transport
+                    .dial_with_relay(peer, url, &hints, AGENT_ALPN)
+                    .await
+            }
+            None => transport.dial(peer, &hints, AGENT_ALPN).await,
+        }
+    };
+    let conn = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, dial).await {
+        Ok(Ok(c)) => c,
+        Ok(Err(e)) => {
+            let _ = reply.send(Err(A2aCallError::Unreachable(e.to_string())));
+            return;
+        }
+        Err(_) => {
+            let _ = reply.send(Err(A2aCallError::Unreachable("dial timed out".into())));
+            return;
+        }
+    };
+    let conn: Arc<dyn MeshConn> = Arc::from(conn);
+    match open_registered_stream(conn, stale, &loop_tx).await {
+        Ok((registered_conn, stream)) => {
+            let _ = reply.send(handshake(&*registered_conn, stream, &open, false).await);
+        }
+        Err(e) => {
+            let _ = reply.send(Err(e));
+        }
+    }
+}
+
+/// Funnel a fresh agent connection through the supervisor's canonical cache
+/// selection before any stream is opened — the `proxenos/ssh/1`
+/// `open_registered_stream` discipline, on the agent event.
+///
+/// Register BEFORE first use: the sweep must cover the stream's whole life,
+/// and `register()`'s insert-then-check tears down a revoked peer's fresh
+/// connection immediately.
+pub(crate) async fn open_registered_stream(
+    candidate: Arc<dyn MeshConn>,
+    mut stale: Option<Arc<dyn MeshConn>>,
+    loop_tx: &mpsc::Sender<Event>,
+) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), A2aCallError> {
+    loop {
+        let (registration_complete, registered) = oneshot::channel();
+        if loop_tx
+            .send(Event::AgentOutbound {
+                conn: candidate.clone(),
+                stale: stale.take(),
+                registered: registration_complete,
+            })
+            .await
+            .is_err()
+        {
+            candidate.close(CLOSE_SHUTDOWN, b"shutdown");
+            return Err(A2aCallError::SupervisorStopped);
+        }
+        let selected = tokio::select! {
+            result = registered => match result {
+                Ok(selected) => selected,
+                Err(_) => {
+                    candidate.close(CLOSE_SHUTDOWN, b"shutdown");
+                    return Err(A2aCallError::SupervisorStopped);
+                }
+            },
+            // `run()` closes the receiver before draining leaf tasks. Observe
+            // that directly so a queued AgentOutbound cannot make shutdown
+            // wait for the drain timeout while this task waits on its
+            // undelivered ack.
+            _ = loop_tx.closed() => {
+                candidate.close(CLOSE_SHUTDOWN, b"shutdown");
+                return Err(A2aCallError::SupervisorStopped);
+            }
+        };
+        let Some(selected) = selected else {
+            // `register()` already removed and closed the candidate.
+            return Err(A2aCallError::Unreachable(
+                "peer left the installed authorized set during agent dial".into(),
+            ));
+        };
+
+        let opened = tokio::select! {
+            opened = selected.open_stream() => opened,
+            _ = loop_tx.closed() => {
+                if !Arc::ptr_eq(&selected, &candidate) {
+                    candidate.close(CLOSE_SHUTDOWN, b"shutdown");
+                }
+                return Err(A2aCallError::SupervisorStopped);
+            }
+        };
+        match opened {
+            Ok(stream) => {
+                if !Arc::ptr_eq(&selected, &candidate) {
+                    candidate.close(CLOSE_SHUTDOWN, b"agent-cache-coalesced");
+                }
+                return Ok((selected, stream));
+            }
+            Err(e) if Arc::ptr_eq(&selected, &candidate) => {
+                return Err(A2aCallError::Unreachable(e.to_string()));
+            }
+            Err(_) => {
+                stale = Some(selected);
+            }
+        }
+    }
+}
+
+/// The daemon-facing outbound agent handle (the [`crate::SshClient`]
+/// pattern): a clonable sender into the supervisor loop, obtained from
+/// [`MeshSupervisor::agent_client`](crate::MeshSupervisor::agent_client)
+/// between `start` and `run`. The loop owns membership + address resolution
+/// and the dial-leg spawn; the stream is driven on the caller's task.
+#[derive(Clone)]
+pub struct AgentClient {
+    pub(crate) tx: mpsc::Sender<Event>,
+}
+
+/// The reply half of an agent dial that has been successfully enqueued.
+///
+/// The split is load-bearing for cancellation ownership (the
+/// [`crate::ssh::EnqueuedSshDial`] reasoning): before this value exists,
+/// dropping the call cancels a backpressured send and nothing reaches the
+/// supervisor; afterward the supervisor owns the dial.
+#[must_use = "an enqueued agent dial's reply must be awaited or deliberately abandoned"]
+pub struct EnqueuedAgentDial {
+    reply: oneshot::Receiver<AgentDialReply>,
+}
+
+impl EnqueuedAgentDial {
+    /// Wait for the supervisor-owned dial leg's result.
+    pub async fn wait(self) -> AgentDialReply {
+        self.reply
+            .await
+            .map_err(|_| A2aCallError::SupervisorStopped)?
+    }
+}
+
+impl AgentClient {
+    /// Enqueue one agent open and return its reply half.
+    pub async fn enqueue_open(
+        &self,
+        peer_device_uuid: String,
+        open: AgentOpen,
+    ) -> Result<EnqueuedAgentDial, A2aCallError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Event::AgentDial {
+                peer_device_uuid,
+                open,
+                reply,
+            })
+            .await
+            .map_err(|_| A2aCallError::SupervisorStopped)?;
+        Ok(EnqueuedAgentDial { reply: rx })
+    }
+
+    /// Open one accepted agent stream on `peer_device_uuid`, reusing a live
+    /// outbound connection when the registry holds one.
+    pub async fn open(
+        &self,
+        peer_device_uuid: String,
+        open: AgentOpen,
+    ) -> Result<AgentDialed, A2aCallError> {
+        self.enqueue_open(peer_device_uuid, open)
+            .await?
+            .wait()
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxenos_ipc::PlainMeshStream;
+    use std::sync::Mutex;
+
+    const CORRELATION: &str = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+    const SANDBOX: &str = "00000000-0000-4000-8000-0000000005b0";
+    const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    // -------------------------------------------------------------------
+    // Fixtures (`Rig`, never `Harness` — `Harness` is a domain type here)
+    // -------------------------------------------------------------------
+
+    /// Hand-encode a length-prefixed frame, so a test can put bytes on the
+    /// wire that this module's own writer would refuse.
+    fn framed<M: Message>(msg: &M) -> Vec<u8> {
+        let body = msg.encode_to_vec();
+        let mut out = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
+        out.extend_from_slice(&body);
+        out
+    }
+
+    /// A frame whose declared length is a LIE about its body — the only way
+    /// to test that the cap is refused on the claim.
+    fn framed_claim(len: u32, body: &[u8]) -> Vec<u8> {
+        let mut out = len.to_be_bytes().to_vec();
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn open_frame() -> AgentOpenFrame {
+        AgentOpenFrame {
+            correlation_id: CORRELATION.into(),
+            principal: Some(AttestedPrincipalProto {
+                sandbox_id: SANDBOX.into(),
+                recipe_content_hash: HASH.into(),
+            }),
+        }
+    }
+
+    fn request_frame(message: Vec<u8>) -> AgentFrame {
+        AgentFrame {
+            body: Some(agent_frame::Body::Request(AgentRequest { message })),
+        }
+    }
+
+    /// What one stub session observed. The tests assert on this rather than
+    /// on log scraping.
+    #[derive(Default)]
+    struct Observed {
+        opens: Vec<AgentOpen>,
+        requests: Vec<Vec<u8>>,
+        /// One entry per `ended` call — so "exactly once" is countable, and
+        /// "never for an unaccepted stream" is an empty vec.
+        ended: Vec<(AgentStreamEnd, u64)>,
+        /// Fingerprints the session reported, and what `served()` answered.
+        keys: Vec<(String, Result<(), AgentKeySinkError>)>,
+    }
+
+    /// A stub handler whose open verdict and per-request outcomes are
+    /// scripted. `outcomes` is drained front-to-back; an exhausted script
+    /// answers `End`.
+    struct StubHandler {
+        accept: bool,
+        refusal: String,
+        outcomes: Arc<Mutex<std::collections::VecDeque<AgentOutcome>>>,
+        /// Fingerprints the session reports before each outcome.
+        report_key: Option<String>,
+        observed: Arc<Mutex<Observed>>,
+        retains: bool,
+    }
+
+    impl StubHandler {
+        fn accepting(outcomes: Vec<AgentOutcome>) -> (Arc<Self>, Arc<Mutex<Observed>>) {
+            let observed = Arc::new(Mutex::new(Observed::default()));
+            (
+                Arc::new(Self {
+                    accept: true,
+                    refusal: String::new(),
+                    outcomes: Arc::new(Mutex::new(outcomes.into())),
+                    report_key: None,
+                    observed: observed.clone(),
+                    retains: true,
+                }),
+                observed,
+            )
+        }
+
+        fn refusing(reason: &str) -> (Arc<Self>, Arc<Mutex<Observed>>) {
+            let observed = Arc::new(Mutex::new(Observed::default()));
+            (
+                Arc::new(Self {
+                    accept: false,
+                    refusal: reason.into(),
+                    outcomes: Arc::new(Mutex::new(Default::default())),
+                    report_key: None,
+                    observed: observed.clone(),
+                    retains: true,
+                }),
+                observed,
+            )
+        }
+    }
+
+    struct StubSession {
+        outcomes: Arc<Mutex<std::collections::VecDeque<AgentOutcome>>>,
+        report_key: Option<String>,
+        observed: Arc<Mutex<Observed>>,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentHandler for StubHandler {
+        async fn open(
+            &self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            open: AgentOpen,
+        ) -> AgentOpenVerdict {
+            self.observed.lock().unwrap().opens.push(open);
+            if self.accept {
+                AgentOpenVerdict::Accepted(Box::new(StubSession {
+                    outcomes: self.outcomes.clone(),
+                    report_key: self.report_key.clone(),
+                    observed: self.observed.clone(),
+                }))
+            } else {
+                AgentOpenVerdict::Refused {
+                    reason: self.refusal.clone(),
+                }
+            }
+        }
+
+        fn retains_key(&self, _peer: MeshId, _set: &AuthorizedSet, _key_fp: &str) -> bool {
+            self.retains
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AgentSession for StubSession {
+        async fn request(
+            &mut self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            message: Vec<u8>,
+            keys: &dyn AgentKeySink,
+        ) -> AgentOutcome {
+            self.observed.lock().unwrap().requests.push(message);
+            if let Some(fp) = &self.report_key {
+                let answer = keys.served(fp).await;
+                self.observed
+                    .lock()
+                    .unwrap()
+                    .keys
+                    .push((fp.clone(), answer));
+                if answer.is_err() {
+                    // The documented contract: never contact the upstream.
+                    return AgentOutcome::End;
+                }
+            }
+            self.outcomes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(AgentOutcome::End)
+        }
+
+        async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64) {
+            self.observed.lock().unwrap().ended.push((end, requests));
+        }
+    }
+
+    /// One serving stream over an in-memory duplex: the module's serve path
+    /// on one end, hand-written bytes on the other.
+    struct StreamRig {
+        client: tokio::io::DuplexStream,
+        task: tokio::task::JoinHandle<()>,
+        /// Kept alive so `Event`s the serve path emits do not fail their
+        /// send; drained by the tests that care.
+        events: mpsc::Receiver<Event>,
+        observed: Arc<Mutex<Observed>>,
+        closing: CancellationToken,
+    }
+
+    impl StreamRig {
+        fn start(handler: Arc<StubHandler>, observed: Arc<Mutex<Observed>>) -> Self {
+            Self::start_with_slots(handler, observed, AGENT_PEER_STREAM_LIMIT)
+        }
+
+        fn start_with_slots(
+            handler: Arc<StubHandler>,
+            observed: Arc<Mutex<Observed>>,
+            cap: u32,
+        ) -> Self {
+            let (client, server) = tokio::io::duplex(1 << 20);
+            let (tx, events) = mpsc::channel(16);
+            let slots = Arc::new(AgentPeerSlots::new(cap));
+            let slot = slots.try_acquire().expect("a fresh rig has a free slot");
+            let closing = CancellationToken::new();
+            let token = closing.clone();
+            let task = tokio::spawn(async move {
+                serve_one_agent_stream(
+                    AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                    [7u8; 32],
+                    ConnKey {
+                        peer: [7u8; 32],
+                        id: 1,
+                    },
+                    handler,
+                    Arc::new(RwLock::new(AuthorizedSet::default())),
+                    tx,
+                    slot,
+                    token,
+                )
+                .await;
+            });
+            Self {
+                client,
+                task,
+                events,
+                observed,
+                closing,
+            }
+        }
+
+        async fn write(&mut self, bytes: &[u8]) {
+            self.client.write_all(bytes).await.unwrap();
+            self.client.flush().await.unwrap();
+        }
+
+        /// Read one frame of the expected type off the client end.
+        async fn read<M: Message + Default>(&mut self) -> M {
+            let mut header = [0u8; 4];
+            self.client.read_exact(&mut header).await.unwrap();
+            let len = u32::from_be_bytes(header) as usize;
+            let mut body = vec![0u8; len];
+            self.client.read_exact(&mut body).await.unwrap();
+            M::decode(body.as_slice()).unwrap()
+        }
+
+        /// Read to EOF/error on the client end and report which it was.
+        async fn read_end(&mut self) -> std::io::Result<usize> {
+            let mut one = [0u8; 1];
+            self.client.read(&mut one).await
+        }
+
+        async fn finish(self) -> Vec<(AgentStreamEnd, u64)> {
+            drop(self.client);
+            let _ = tokio::time::timeout(Duration::from_secs(5), self.task).await;
+            let out = self.observed.lock().unwrap().ended.clone();
+            drop(self.events);
+            drop(self.closing);
+            out
+        }
+    }
+
+    // -------------------------------------------------------------------
+    // P4-2 — the open frame's grammar
+    // -------------------------------------------------------------------
+
+    /// The open's field rules, table-driven. `decode_open` is the ONE place
+    /// the mesh layer judges the open's grammar, so a handler never sees a
+    /// malformed one — and `None` here is exactly the `malformed` refusal.
+    #[test]
+    fn the_open_frames_field_rules() {
+        let cases: &[(&str, AgentOpenFrame, bool)] = &[
+            ("a canonical id with a full slot", open_frame(), true),
+            (
+                "an absent slot is accepted — a host-side or unattributed request",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: None,
+                },
+                true,
+            ),
+            (
+                "an empty hash is accepted — a raw create has no recipe",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: Some(AttestedPrincipalProto {
+                        sandbox_id: SANDBOX.into(),
+                        recipe_content_hash: String::new(),
+                    }),
+                },
+                true,
+            ),
+            (
+                // The empty decoded open lands here: a missing
+                // `correlation_id` is a MISSING field, not a permitted one.
+                "an empty decoded open has no correlation id",
+                AgentOpenFrame::default(),
+                false,
+            ),
+            (
+                "an uppercase correlation id is not canonical",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.to_uppercase(),
+                    principal: None,
+                },
+                false,
+            ),
+            (
+                "a correlation id without hyphens is not canonical",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.replace('-', ""),
+                    principal: None,
+                },
+                false,
+            ),
+            (
+                "a non-canonical sandbox id refuses the whole open",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: Some(AttestedPrincipalProto {
+                        sandbox_id: "not-a-uuid".into(),
+                        recipe_content_hash: HASH.into(),
+                    }),
+                },
+                false,
+            ),
+            (
+                "a 63-hex hash is not 64",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: Some(AttestedPrincipalProto {
+                        sandbox_id: SANDBOX.into(),
+                        recipe_content_hash: HASH[..63].into(),
+                    }),
+                },
+                false,
+            ),
+            (
+                "an UPPERCASE hash is not lowercase hex",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: Some(AttestedPrincipalProto {
+                        sandbox_id: SANDBOX.into(),
+                        recipe_content_hash: HASH.to_uppercase(),
+                    }),
+                },
+                false,
+            ),
+            (
+                "a non-hex hash of the right length is still not hex",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: Some(AttestedPrincipalProto {
+                        sandbox_id: SANDBOX.into(),
+                        recipe_content_hash: "z".repeat(64),
+                    }),
+                },
+                false,
+            ),
+        ];
+        for (name, frame, ok) in cases {
+            assert_eq!(
+                decode_open(frame.clone()).is_some(),
+                *ok,
+                "{name}: decode_open disagreed"
+            );
+        }
+    }
+
+    /// Unknown FIELDS are ignored everywhere — an appended `/1` field must
+    /// not need a wire break. Encoded by hand at an unused tag, because
+    /// nothing in the tree can produce one yet.
+    #[test]
+    fn unknown_open_fields_are_ignored() {
+        let mut bytes = open_frame().encode_to_vec();
+        // Tag 9, wire type 2 (length-delimited), 3 bytes: a field this
+        // version has never heard of.
+        bytes.extend_from_slice(&[(9 << 3) | 2, 3, b'a', b'b', b'c']);
+        let decoded = AgentOpenFrame::decode(bytes.as_slice()).expect("unknown fields decode");
+        assert_eq!(decoded.correlation_id, CORRELATION);
+        assert!(
+            decode_open(decoded).is_some(),
+            "an unknown field must not make an otherwise-valid open malformed"
+        );
+    }
+
+    // -------------------------------------------------------------------
+    // P4-3 — the caps, on the LENGTH CLAIM, before allocation
+    // -------------------------------------------------------------------
+
+    /// The open cap is refused on the header, and the body is never read.
+    /// Proved by the bytes LEFT ON THE WIRE: the rig writes a lying header
+    /// plus a marker, and the marker is still readable afterwards, so the
+    /// reader cannot have consumed a body it never allocated.
+    #[tokio::test]
+    async fn an_over_cap_open_claim_is_refused_before_the_body() {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
+        let marker = b"MARKER";
+        client
+            .write_all(&framed_claim(AGENT_OPEN_MAX_LEN + 1, marker))
+            .await
+            .unwrap();
+        client.flush().await.unwrap();
+        // The read is BOUNDED by the test, deliberately: "refused on the
+        // length claim" means the reader never waits for a body it will not
+        // accept, so a read that PARKS is the failure mode this pins. An
+        // unbounded read would turn that into a hang instead of an
+        // assertion.
+        let err = tokio::time::timeout(
+            Duration::from_secs(2),
+            wire.read_frame::<AgentOpenFrame>(AGENT_OPEN_MAX_LEN),
+        )
+        .await
+        .expect(
+            "the over-cap claim must be refused on the HEADER — a read that parks here \
+             means the cap is checked only after the body was read, which lets a peer \
+             park the reader on bytes it never sends",
+        )
+        .expect_err("an over-cap claim must be refused");
+        assert!(
+            matches!(
+                err,
+                AgentFrameError::TooLarge { claimed, cap }
+                    if claimed == AGENT_OPEN_MAX_LEN + 1 && cap == AGENT_OPEN_MAX_LEN
+            ),
+            "got {err:?}"
+        );
+        assert!(err.is_violation(), "an over-cap claim is a wire violation");
+        assert_eq!(err.stream_end(), AgentStreamEnd::Framing);
+        // The body was never read: the marker is still queued.
+        let mut left = [0u8; 6];
+        wire.stream.read_exact(&mut left).await.unwrap();
+        assert_eq!(&left, marker, "the reader consumed a body it must not have");
+    }
+
+    /// A maximal legal post-decision frame round-trips, and one byte more
+    /// ends the stream. The two halves together are the claim: a cap that
+    /// refused the maximal frame too would pass a one-sided test.
+    #[tokio::test]
+    async fn the_frame_cap_admits_the_maximal_frame_and_refuses_one_more() {
+        let (mut client, server) = tokio::io::duplex(1 << 20);
+        let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
+
+        // The largest inner message the tenant relays, inside a real frame.
+        let maximal = request_frame(vec![0xA5; AGENT_MAX_INNER_MESSAGE_LEN]);
+        let encoded = framed(&maximal);
+        assert!(
+            encoded.len() - 4 <= AGENT_MAX_FRAME_LEN as usize,
+            "a maximal request must fit the cap: {} vs {AGENT_MAX_FRAME_LEN}",
+            encoded.len() - 4
+        );
+        client.write_all(&encoded).await.unwrap();
+        client.flush().await.unwrap();
+        let got: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+        assert_eq!(got, maximal);
+
+        client
+            .write_all(&framed_claim(AGENT_MAX_FRAME_LEN + 1, b""))
+            .await
+            .unwrap();
+        client.flush().await.unwrap();
+        let err = wire
+            .read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN)
+            .await
+            .expect_err("one byte over the cap must be refused");
+        assert!(
+            matches!(err, AgentFrameError::TooLarge { .. }),
+            "got {err:?}"
+        );
+    }
+
+    /// The inner-message bounds, and that they are the TENANT's check rather
+    /// than a relayed core verdict: an empty or over-cap `message` ends the
+    /// stream `framing` with the session never seeing a request at all.
+    #[tokio::test]
+    async fn an_inner_message_out_of_bounds_ends_the_stream_before_the_core() {
+        for message in [Vec::new(), vec![1u8; AGENT_MAX_INNER_MESSAGE_LEN + 1]] {
+            let empty = message.is_empty();
+            assert!(!inner_message_is_relayable(&message));
+            let (handler, observed) = StubHandler::accepting(vec![]);
+            let mut rig = StreamRig::start(handler, observed);
+            rig.write(&framed(&open_frame())).await;
+            let decision: AgentDecision = rig.read().await;
+            assert!(matches!(
+                decision.body,
+                Some(agent_decision::Body::Accepted(_))
+            ));
+            rig.write(&framed(&request_frame(message))).await;
+            let observed = rig.observed.clone();
+            let ended = rig.finish().await;
+            // `requests = 0`, deliberately: the counter increments only
+            // AFTER the relayability check, so a frame the tenant refuses to
+            // relay never became a request. Under decision 8 that means the
+            // stream leaves NO permanent close row — the same answer every
+            // other pure-framing fault gets, and the reason the terminal
+            // table's `agent.connection_closed{framing}` row is what a close
+            // row WOULD say rather than a promise that one is written.
+            assert_eq!(
+                ended,
+                vec![(AgentStreamEnd::Framing, 0)],
+                "empty={empty}: an out-of-bounds inner message ends the stream \
+                 framing, and never counts as a request"
+            );
+            assert!(
+                observed.lock().unwrap().requests.is_empty(),
+                "empty={empty}: the session must never see an out-of-bounds message"
+            );
+        }
+    }
+
+    /// `AgentWire`'s reader is cancellation-safe, which is why this module
+    /// does not use `coord::read_frame`: the serving loop races a frame read
+    /// against the progress cadence and a pending request, so a lost race
+    /// must resume rather than corrupt the stream.
+    ///
+    /// Written as a torn frame plus an aborted read: the header arrives, the
+    /// read is cancelled, the body arrives, and the SAME wire then reads the
+    /// whole frame.
+    #[tokio::test]
+    async fn the_frame_reader_resumes_after_a_cancelled_read() {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
+        let frame = request_frame(b"hello agent".to_vec());
+        let encoded = framed(&frame);
+        // Only the header and one body byte.
+        client.write_all(&encoded[..5]).await.unwrap();
+        client.flush().await.unwrap();
+        // Cancel a read that cannot complete. Several times, so a single
+        // lucky poll cannot pass this.
+        for _ in 0..3 {
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_millis(20),
+                    wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN)
+                )
+                .await
+                .is_err(),
+                "the read must not complete on a partial frame"
+            );
+        }
+        client.write_all(&encoded[5..]).await.unwrap();
+        client.flush().await.unwrap();
+        let got: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+        assert_eq!(
+            got, frame,
+            "a resumed read must reassemble the frame byte-for-byte"
+        );
+    }
+
+    // -------------------------------------------------------------------
+    // P4-4 — the state machine
+    // -------------------------------------------------------------------
+
+    /// Each recognized arm arriving at the SERVER in an illegal direction
+    /// ends the stream — three server-only arms, plus the second-request
+    /// case below, are P4-4's four vectors.
+    #[tokio::test]
+    async fn a_server_only_arm_at_the_server_ends_the_stream() {
+        let arms: Vec<(&str, agent_frame::Body)> = vec![
+            (
+                "reply",
+                agent_frame::Body::Reply(AgentReply {
+                    message: b"x".to_vec(),
+                }),
+            ),
+            (
+                "refused",
+                agent_frame::Body::Refused(AgentRefused {
+                    reason: "nope".into(),
+                }),
+            ),
+            ("progress", agent_frame::Body::Progress(AgentProgress {})),
+        ];
+        for (name, body) in arms {
+            let (handler, observed) = StubHandler::accepting(vec![]);
+            let mut rig = StreamRig::start(handler, observed);
+            rig.write(&framed(&open_frame())).await;
+            let _: AgentDecision = rig.read().await;
+            rig.write(&framed(&AgentFrame { body: Some(body) })).await;
+            assert_eq!(
+                rig.finish().await,
+                vec![(AgentStreamEnd::Framing, 0)],
+                "{name} at the server is an illegal direction"
+            );
+        }
+    }
+
+    /// An absent or unrecognized body after acceptance is IGNORED and resets
+    /// no timer — with prost an unknown `oneof` arm decodes as absent, so
+    /// making it fatal would foreclose every future frame type.
+    ///
+    /// The "resets no timer" half is the discriminating one, and it is what
+    /// the paused clock buys: the stream sees two ignorable frames spanning
+    /// more than a cadence interval, and the cadence still fires on its own
+    /// schedule rather than being pushed out by them.
+    #[tokio::test(start_paused = true)]
+    async fn an_unrecognized_body_is_ignored_and_resets_no_timer() {
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed(&open_frame())).await;
+        let _: AgentDecision = rig.read().await;
+
+        // An unknown oneof arm, as a peer of a future version would send it:
+        // tag 77, which decodes as an ABSENT body.
+        let unknown = {
+            let mut body = Vec::new();
+            body.extend_from_slice(&[(77 << 3) | 2, 1, 0]);
+            let mut out = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
+            out.extend_from_slice(&body);
+            out
+        };
+        assert!(
+            AgentFrame::decode(&unknown[4..]).unwrap().body.is_none(),
+            "the fixture must actually decode as an absent body"
+        );
+
+        rig.write(&unknown).await;
+        tokio::time::sleep(PROGRESS_INTERVAL / 2).await;
+        rig.write(&unknown).await;
+        // Past one interval from ACCEPTANCE: the cadence must have fired
+        // once, from acceptance, not from the last ignored frame.
+        let progress: AgentFrame = tokio::time::timeout(PROGRESS_INTERVAL, rig.read())
+            .await
+            .unwrap();
+        assert!(
+            matches!(progress.body, Some(agent_frame::Body::Progress(_))),
+            "the cadence must not be pushed out by ignored frames"
+        );
+        // The stream is still up and the session saw no request.
+        assert!(rig.observed.lock().unwrap().requests.is_empty());
+        let ended = rig.finish().await;
+        assert_eq!(
+            ended,
+            vec![(AgentStreamEnd::Fin, 0)],
+            "ignored frames must not end the stream"
+        );
+    }
+
+    // -------------------------------------------------------------------
+    // P4-5 — the first-frame timeout
+    // -------------------------------------------------------------------
+
+    /// A stream whose opener never sends the first frame ends — and ONLY
+    /// that stream. No `ended` row, because it was never accepted.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_open_times_out_and_ends_only_that_stream() {
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let rig = StreamRig::start(handler, observed);
+        tokio::time::sleep(FIRST_FRAME_TIMEOUT + Duration::from_secs(1)).await;
+        let ended = rig.finish().await;
+        assert!(
+            ended.is_empty(),
+            "an unaccepted stream must not report through `ended`: {ended:?}"
+        );
+    }
+
+    // -------------------------------------------------------------------
+    // P4-6 — the terminal table
+    // -------------------------------------------------------------------
+
+    /// An open-time refusal: the decision frame carries the handler's reason
+    /// VERBATIM, the stream ends, and NO close row is written — an
+    /// unaccepted stream's refusal row is its whole record.
+    #[tokio::test]
+    async fn an_open_refusal_writes_the_reason_and_no_close_row() {
+        let (handler, observed) = StubHandler::refusing("no_matching_grant");
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed(&open_frame())).await;
+        let decision: AgentDecision = rig.read().await;
+        match decision.body {
+            Some(agent_decision::Body::Refused(r)) => {
+                assert_eq!(r.reason, "no_matching_grant", "reasons cross verbatim");
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        assert!(
+            rig.finish().await.is_empty(),
+            "an unaccepted stream writes no close row"
+        );
+    }
+
+    /// A malformed open refuses `malformed` — the mesh layer's own grammar
+    /// verdict, with the handler NEVER consulted.
+    #[tokio::test]
+    async fn a_malformed_open_refuses_without_consulting_the_handler() {
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed(&AgentOpenFrame {
+            correlation_id: "not-a-uuid".into(),
+            principal: None,
+        }))
+        .await;
+        let decision: AgentDecision = rig.read().await;
+        assert!(matches!(
+            decision.body,
+            Some(agent_decision::Body::Refused(AgentRefused { ref reason }))
+                if reason == "malformed"
+        ));
+        assert!(
+            rig.observed.lock().unwrap().opens.is_empty(),
+            "the handler must never see a malformed open"
+        );
+        assert!(rig.finish().await.is_empty());
+    }
+
+    /// A refused REQUEST leaves the stream up: teardown authority is the
+    /// sweep's, and a refusal a peer can provoke must not let it drop its
+    /// own live streams. A second request on the same stream is then served.
+    #[tokio::test]
+    async fn a_refused_request_leaves_the_stream_up() {
+        let (handler, observed) = StubHandler::accepting(vec![
+            AgentOutcome::Refused {
+                reason: "key_not_covered".into(),
+            },
+            AgentOutcome::Reply(b"signature".to_vec()),
+        ]);
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed(&open_frame())).await;
+        let _: AgentDecision = rig.read().await;
+
+        rig.write(&framed(&request_frame(b"sign me".to_vec())))
+            .await;
+        let frame: AgentFrame = rig.read().await;
+        assert!(matches!(
+            frame.body,
+            Some(agent_frame::Body::Refused(AgentRefused { ref reason }))
+                if reason == "key_not_covered"
+        ));
+
+        // Still up: the next request is served.
+        rig.write(&framed(&request_frame(b"sign me too".to_vec())))
+            .await;
+        let frame: AgentFrame = rig.read().await;
+        assert!(matches!(
+            frame.body,
+            Some(agent_frame::Body::Reply(AgentReply { ref message }))
+                if message == b"signature"
+        ));
+        assert_eq!(rig.finish().await, vec![(AgentStreamEnd::Fin, 2)]);
+    }
+
+    /// `RefusedThenEnd`: the refusal is written, THEN the stream ends —
+    /// the local driver's refuse-then-close, and the answer to a requester
+    /// no record names any longer. `Local`, because the handler already
+    /// knows why.
+    #[tokio::test]
+    async fn refused_then_end_writes_the_refusal_and_then_ends() {
+        let (handler, observed) = StubHandler::accepting(vec![AgentOutcome::RefusedThenEnd {
+            reason: "no_matching_grant".into(),
+        }]);
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed(&open_frame())).await;
+        let _: AgentDecision = rig.read().await;
+        rig.write(&framed(&request_frame(b"sign".to_vec()))).await;
+        let frame: AgentFrame = rig.read().await;
+        assert!(
+            matches!(
+                frame.body,
+                Some(agent_frame::Body::Refused(AgentRefused { ref reason }))
+                    if reason == "no_matching_grant"
+            ),
+            "the refusal must be written BEFORE the stream ends"
+        );
+        assert_eq!(
+            rig.finish().await,
+            vec![(AgentStreamEnd::Local, 1)],
+            "the handler's own ending is `local`"
+        );
+    }
+
+    /// `End`: the stream ends with no frame at all — the core's framing
+    /// `Err` on the re-framed bytes, or a gone supervisor.
+    #[tokio::test]
+    async fn end_ends_the_stream_with_no_frame() {
+        let (handler, observed) = StubHandler::accepting(vec![AgentOutcome::End]);
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed(&open_frame())).await;
+        let _: AgentDecision = rig.read().await;
+        rig.write(&framed(&request_frame(b"sign".to_vec()))).await;
+        // The next thing on the wire is the ending, not a frame.
+        let n = rig.read_end().await.unwrap_or(0);
+        assert_eq!(n, 0, "`End` writes no frame");
+        assert_eq!(rig.finish().await, vec![(AgentStreamEnd::Local, 1)]);
+    }
+
+    /// A clean dialer FIN with nothing pending is a CLEAN end, and it is
+    /// reported as such — the row the terminal table calls `eof`.
+    #[tokio::test]
+    async fn a_dialer_fin_with_nothing_pending_is_a_clean_end() {
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed(&open_frame())).await;
+        let _: AgentDecision = rig.read().await;
+        assert_eq!(
+            rig.finish().await,
+            vec![(AgentStreamEnd::Fin, 0)],
+            "a FIN on a frame boundary is `fin`, never `framing`"
+        );
+    }
+
+    /// A FIN inside a PARTIAL outer frame is a framing fault, and it takes
+    /// precedence over the clean-FIN row. The discriminating pair: the same
+    /// rig, one byte short, reports `framing` where the test above reports
+    /// `fin`.
+    #[tokio::test]
+    async fn a_fin_inside_a_partial_frame_is_framing_not_eof() {
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed(&open_frame())).await;
+        let _: AgentDecision = rig.read().await;
+        let torn = framed(&request_frame(b"sign".to_vec()));
+        rig.write(&torn[..torn.len() - 1]).await;
+        assert_eq!(
+            rig.finish().await,
+            vec![(AgentStreamEnd::Framing, 0)],
+            "a FIN mid-frame is a framing fault, not a clean end"
+        );
+    }
+
+    /// A FIN while a request is PENDING cancels it: no reply is written, and
+    /// the close row still lands with the request counted.
+    #[tokio::test]
+    async fn a_fin_while_a_request_is_pending_cancels_it() {
+        // A session that never answers: the request stays pending.
+        struct Parked {
+            observed: Arc<Mutex<Observed>>,
+        }
+        #[async_trait::async_trait]
+        impl AgentSession for Parked {
+            async fn request(
+                &mut self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                message: Vec<u8>,
+                _keys: &dyn AgentKeySink,
+            ) -> AgentOutcome {
+                self.observed.lock().unwrap().requests.push(message);
+                std::future::pending().await
+            }
+            async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64) {
+                self.observed.lock().unwrap().ended.push((end, requests));
+            }
+        }
+        struct ParkedHandler {
+            observed: Arc<Mutex<Observed>>,
+        }
+        #[async_trait::async_trait]
+        impl AgentHandler for ParkedHandler {
+            async fn open(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _open: AgentOpen,
+            ) -> AgentOpenVerdict {
+                AgentOpenVerdict::Accepted(Box::new(Parked {
+                    observed: self.observed.clone(),
+                }))
+            }
+            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+                true
+            }
+        }
+
+        let observed = Arc::new(Mutex::new(Observed::default()));
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let (tx, _events) = mpsc::channel(16);
+        let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+        let slot = slots.try_acquire().unwrap();
+        let obs = observed.clone();
+        let task = tokio::spawn(async move {
+            serve_one_agent_stream(
+                AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                [9u8; 32],
+                ConnKey {
+                    peer: [9u8; 32],
+                    id: 1,
+                },
+                Arc::new(ParkedHandler { observed: obs }),
+                Arc::new(RwLock::new(AuthorizedSet::default())),
+                tx,
+                slot,
+                CancellationToken::new(),
+            )
+            .await;
+        });
+        client.write_all(&framed(&open_frame())).await.unwrap();
+        client.flush().await.unwrap();
+        // Drain the acceptance.
+        let mut header = [0u8; 4];
+        client.read_exact(&mut header).await.unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        client.read_exact(&mut body).await.unwrap();
+
+        client
+            .write_all(&framed(&request_frame(b"sign".to_vec())))
+            .await
+            .unwrap();
+        client.flush().await.unwrap();
+        // Wait for the session to have the request in hand, then FIN.
+        for _ in 0..200 {
+            if !observed.lock().unwrap().requests.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(observed.lock().unwrap().requests.len(), 1);
+        drop(client);
+        let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+        assert_eq!(
+            observed.lock().unwrap().ended.clone(),
+            vec![(AgentStreamEnd::Fin, 1)],
+            "a FIN mid-request cancels it, and the close row still lands"
+        );
+        // Slot returned on the cancellation path.
+        assert_eq!(slots.held(), 0, "the slot must come back on every path");
+    }
+
+    /// A SECOND request while one is pending ends the stream before any
+    /// verdict for it — the session sees exactly ONE request, not two.
+    #[tokio::test]
+    async fn a_second_request_while_one_is_pending_ends_the_stream() {
+        struct Parked {
+            observed: Arc<Mutex<Observed>>,
+            release: Arc<tokio::sync::Notify>,
+        }
+        #[async_trait::async_trait]
+        impl AgentSession for Parked {
+            async fn request(
+                &mut self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                message: Vec<u8>,
+                _keys: &dyn AgentKeySink,
+            ) -> AgentOutcome {
+                self.observed.lock().unwrap().requests.push(message);
+                self.release.notified().await;
+                AgentOutcome::Reply(b"sig".to_vec())
+            }
+            async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64) {
+                self.observed.lock().unwrap().ended.push((end, requests));
+            }
+        }
+        struct H {
+            observed: Arc<Mutex<Observed>>,
+            release: Arc<tokio::sync::Notify>,
+        }
+        #[async_trait::async_trait]
+        impl AgentHandler for H {
+            async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
+                AgentOpenVerdict::Accepted(Box::new(Parked {
+                    observed: self.observed.clone(),
+                    release: self.release.clone(),
+                }))
+            }
+            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+                true
+            }
+        }
+
+        let observed = Arc::new(Mutex::new(Observed::default()));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let (tx, _events) = mpsc::channel(16);
+        let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+        let slot = slots.try_acquire().unwrap();
+        let task = tokio::spawn({
+            let observed = observed.clone();
+            let release = release.clone();
+            async move {
+                serve_one_agent_stream(
+                    AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                    [3u8; 32],
+                    ConnKey {
+                        peer: [3u8; 32],
+                        id: 1,
+                    },
+                    Arc::new(H { observed, release }),
+                    Arc::new(RwLock::new(AuthorizedSet::default())),
+                    tx,
+                    slot,
+                    CancellationToken::new(),
+                )
+                .await;
+            }
+        });
+        client.write_all(&framed(&open_frame())).await.unwrap();
+        client.flush().await.unwrap();
+        let mut header = [0u8; 4];
+        client.read_exact(&mut header).await.unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        client.read_exact(&mut body).await.unwrap();
+
+        client
+            .write_all(&framed(&request_frame(b"first".to_vec())))
+            .await
+            .unwrap();
+        client.flush().await.unwrap();
+        for _ in 0..200 {
+            if !observed.lock().unwrap().requests.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // The second request arrives while the first is still pending.
+        client
+            .write_all(&framed(&request_frame(b"second".to_vec())))
+            .await
+            .unwrap();
+        client.flush().await.unwrap();
+
+        let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+        let obs = observed.lock().unwrap();
+        assert_eq!(
+            obs.requests,
+            vec![b"first".to_vec()],
+            "the SECOND request must never reach a verdict"
+        );
+        assert_eq!(
+            obs.ended,
+            vec![(AgentStreamEnd::Framing, 1)],
+            "a second request while one is pending ends the stream framing"
+        );
+        drop(obs);
+        release.notify_waiters();
+        assert_eq!(slots.held(), 0);
+    }
+
+    // -------------------------------------------------------------------
+    // P4-7 — the per-peer stream bound
+    // -------------------------------------------------------------------
+
+    /// The slot counter's arithmetic, and that a slot returns on drop —
+    /// including when the holder is aborted rather than finishing.
+    #[test]
+    fn the_stream_slots_bound_and_return() {
+        let slots = Arc::new(AgentPeerSlots::new(2));
+        let a = slots.try_acquire().expect("1 of 2");
+        let b = slots.try_acquire().expect("2 of 2");
+        assert!(
+            slots.try_acquire().is_none(),
+            "the third acquire is over the bound"
+        );
+        assert_eq!(slots.held(), 2);
+        drop(a);
+        assert_eq!(slots.held(), 1, "a dropped slot comes back");
+        let _c = slots.try_acquire().expect("the freed slot is reusable");
+        assert!(slots.try_acquire().is_none());
+        drop(b);
+        assert_eq!(slots.held(), 1);
+    }
+
+    /// A stream over the per-peer bound gets the TYPED refusal
+    /// `peer_stream_limit` rather than a hang or a silent reset — and the
+    /// handler is never consulted for it.
+    #[tokio::test]
+    async fn a_stream_over_the_peer_bound_is_refused_typed() {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let task = tokio::spawn(async move {
+            refuse_open(
+                AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                [1u8; 32],
+                "peer_stream_limit",
+            )
+            .await;
+        });
+        client.write_all(&framed(&open_frame())).await.unwrap();
+        client.flush().await.unwrap();
+        let mut header = [0u8; 4];
+        client.read_exact(&mut header).await.unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        client.read_exact(&mut body).await.unwrap();
+        let decision = AgentDecision::decode(body.as_slice()).unwrap();
+        assert!(
+            matches!(
+                decision.body,
+                Some(agent_decision::Body::Refused(AgentRefused { ref reason }))
+                    if reason == "peer_stream_limit"
+            ),
+            "got {decision:?}"
+        );
+        task.await.unwrap();
+    }
+
+    // -------------------------------------------------------------------
+    // P4-8 — the progress cadence and the dialer's gap timeout
+    // -------------------------------------------------------------------
+
+    /// The cadence runs from ACCEPTANCE until the stream ends — on an IDLE
+    /// accepted stream, which is what keeps "open early, sign late" alive
+    /// across the mesh. Three consecutive intervals, so a single
+    /// acceptance-time frame cannot pass this.
+    #[tokio::test(start_paused = true)]
+    async fn the_progress_cadence_runs_on_an_idle_accepted_stream() {
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed(&open_frame())).await;
+        let decision: AgentDecision = rig.read().await;
+        assert!(matches!(
+            decision.body,
+            Some(agent_decision::Body::Accepted(_))
+        ));
+        for n in 1..=3 {
+            let frame: AgentFrame =
+                tokio::time::timeout(PROGRESS_INTERVAL + Duration::from_secs(1), rig.read())
+                    .await
+                    .unwrap_or_else(|_| panic!("no progress frame {n}"));
+            assert!(
+                matches!(frame.body, Some(agent_frame::Body::Progress(_))),
+                "frame {n} must be progress, got {frame:?}"
+            );
+        }
+        let _ = rig.finish().await;
+    }
+
+    /// The cadence keeps running while a request is PENDING — the dialer's
+    /// only evidence that a long sign (an upstream prompting a human) is
+    /// still alive.
+    #[tokio::test(start_paused = true)]
+    async fn the_progress_cadence_runs_while_a_request_is_pending() {
+        struct Parked;
+        #[async_trait::async_trait]
+        impl AgentSession for Parked {
+            async fn request(
+                &mut self,
+                _p: MeshId,
+                _s: AuthorizedSet,
+                _m: Vec<u8>,
+                _k: &dyn AgentKeySink,
+            ) -> AgentOutcome {
+                std::future::pending().await
+            }
+            async fn ended(self: Box<Self>, _e: AgentStreamEnd, _r: u64) {}
+        }
+        struct H;
+        #[async_trait::async_trait]
+        impl AgentHandler for H {
+            async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
+                AgentOpenVerdict::Accepted(Box::new(Parked))
+            }
+            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+                true
+            }
+        }
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let (tx, _events) = mpsc::channel(16);
+        let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+        let slot = slots.try_acquire().unwrap();
+        let task = tokio::spawn(async move {
+            serve_one_agent_stream(
+                AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                [5u8; 32],
+                ConnKey {
+                    peer: [5u8; 32],
+                    id: 1,
+                },
+                Arc::new(H),
+                Arc::new(RwLock::new(AuthorizedSet::default())),
+                tx,
+                slot,
+                CancellationToken::new(),
+            )
+            .await;
+        });
+        let read_frame = async |client: &mut tokio::io::DuplexStream| {
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).await.unwrap();
+            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+            client.read_exact(&mut body).await.unwrap();
+            body
+        };
+        client.write_all(&framed(&open_frame())).await.unwrap();
+        client.flush().await.unwrap();
+        let _ = read_frame(&mut client).await;
+        client
+            .write_all(&framed(&request_frame(b"sign".to_vec())))
+            .await
+            .unwrap();
+        client.flush().await.unwrap();
+        for n in 1..=3 {
+            let body = tokio::time::timeout(
+                PROGRESS_INTERVAL + Duration::from_secs(1),
+                read_frame(&mut client),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("no progress frame {n} under a pending request"));
+            let frame = AgentFrame::decode(body.as_slice()).unwrap();
+            assert!(matches!(frame.body, Some(agent_frame::Body::Progress(_))));
+        }
+        task.abort();
+    }
+
+    /// The dialer's gap timeout: it runs for the stream's whole life, and a
+    /// progress frame RESETS it. Two halves, and the pair is the claim —
+    /// a client that ignored progress would fail the first, and one with no
+    /// timeout at all would fail the second.
+    #[tokio::test(start_paused = true)]
+    async fn the_dialers_gap_timeout_is_reset_by_progress_and_fires_without_it() {
+        // Half one: progress keeps a long sign alive past the gap.
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let mut stream = AgentClientStream {
+            wire: AgentWire::new(Box::new(PlainMeshStream::new(client))),
+        };
+        let server_task = tokio::spawn(async move {
+            let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
+            let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+            // Well past the gap, in progress-sized steps.
+            for _ in 0..8 {
+                tokio::time::sleep(GAP_TIMEOUT / 2).await;
+                write_progress(&mut wire).await.unwrap();
+            }
+            let frame = AgentFrame {
+                body: Some(agent_frame::Body::Reply(AgentReply {
+                    message: b"sig".to_vec(),
+                })),
+            };
+            wire.write_frame(&frame).await.unwrap();
+        });
+        let reply = stream
+            .request(b"sign".to_vec())
+            .await
+            .expect("progress must reset the gap");
+        assert_eq!(reply, b"sig".to_vec());
+        server_task.await.unwrap();
+
+        // Half two: silence past the gap ends the stream, terminally.
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let mut stream = AgentClientStream {
+            wire: AgentWire::new(Box::new(PlainMeshStream::new(client))),
+        };
+        let silent = tokio::spawn(async move {
+            let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
+            let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+            // Hold the stream open, saying nothing.
+            std::future::pending::<()>().await;
+        });
+        let err = stream
+            .request(b"sign".to_vec())
+            .await
+            .expect_err("silence past the gap must end the stream");
+        assert!(
+            matches!(err, AgentClientError::Lost(ref m) if m.contains("gap timeout")),
+            "got {err:?}"
+        );
+        silent.abort();
+    }
+
+    /// The dialer's own side of the terminal table: a refusal is a REFUSAL
+    /// (the stream stays usable), while an arm in an illegal direction is a
+    /// wire violation the dialer answers by ending the stream.
+    #[tokio::test]
+    async fn the_dialer_separates_a_refusal_from_a_wire_violation() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let mut stream = AgentClientStream {
+            wire: AgentWire::new(Box::new(PlainMeshStream::new(client))),
+        };
+        let server_task = tokio::spawn(async move {
+            let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
+            let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+            write_refused(&mut wire, "budget_exhausted".into())
+                .await
+                .unwrap();
+            let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+            // A `request` arriving AT the dialer: an illegal direction.
+            wire.write_frame(&request_frame(b"nope".to_vec()))
+                .await
+                .unwrap();
+        });
+        let err = stream.request(b"sign".to_vec()).await.unwrap_err();
+        assert!(
+            matches!(err, AgentClientError::Refused(ref r) if r == "budget_exhausted"),
+            "a registered reason crosses verbatim: {err:?}"
+        );
+        let err = stream.request(b"sign again".to_vec()).await.unwrap_err();
+        assert!(
+            matches!(err, AgentClientError::Lost(_)),
+            "an arm in an illegal direction is a violation, not a refusal: {err:?}"
+        );
+        let _ = server_task.await;
+    }
+
+    // -------------------------------------------------------------------
+    // P4-9 — no code path offers 0-RTT on this ALPN
+    // -------------------------------------------------------------------
+
+    /// The 0-RTT mechanism lives in `proxenos-ipc`'s transport, shared by
+    /// EVERY ALPN, so it cannot be tested from inside this module: there is
+    /// no agent-specific dial to assert about. A source scrape over the
+    /// transport crate is the mechanism (the
+    /// `grant_denial_reasons_match_the_deny_reason_source` mould) — it
+    /// cannot fail at runtime, only at authoring time.
+    ///
+    /// A replayed sign request would spend a counted budget, and G5 is a
+    /// latency gate that will tempt exactly this.
+    #[test]
+    fn no_transport_path_offers_zero_rtt() {
+        // iroh 1.0's 0-RTT API: `Connecting::into_0rtt()` on the dial side,
+        // and `Connection::into_0rtt`/`accept_with` shapes on the accept
+        // side. `ZeroRttRejected` is the error a 0-RTT stream can carry.
+        const FORBIDDEN: &[&str] = &["into_0rtt", "ZeroRttRejected", "zero_rtt", "0rtt("];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../proxenos-ipc/src");
+        let mut stack = vec![dir.clone()];
+        let mut scanned = 0usize;
+        let mut offenders: Vec<String> = Vec::new();
+        while let Some(d) = stack.pop() {
+            for entry in
+                std::fs::read_dir(&d).unwrap_or_else(|e| panic!("read {}: {e}", d.display()))
+            {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("read source");
+                scanned += 1;
+                for (lineno, line) in text.lines().enumerate() {
+                    // The doc comment on `ReadError`-adjacent text may name
+                    // the API; only CODE counts, so skip comment lines.
+                    let trimmed = line.trim_start();
+                    if trimmed.starts_with("//") || trimmed.starts_with("///") {
+                        continue;
+                    }
+                    for needle in FORBIDDEN {
+                        if line.contains(needle) {
+                            offenders.push(format!("{}:{}: {needle}", path.display(), lineno + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            scanned > 3,
+            "the transport-crate scan found only {scanned} source files — the scrape is broken, \
+             not the property"
+        );
+        assert!(
+            offenders.is_empty(),
+            "`proxenos/agent/1` must never ride 0-RTT: a replayed sign request would spend a \
+             counted budget (gortyn/4.1 P4-9). Offenders: {offenders:#?}"
+        );
+    }
+
+    // -------------------------------------------------------------------
+    // Cap lockstep with the broker crate
+    // -------------------------------------------------------------------
+
+    /// `AGENT_MAX_FRAME_LEN` is defined as the ssh-agent broker's own
+    /// `MAX_FRAME_LEN` plus a framing allowance, and this crate takes no
+    /// dependency on that one — so the two are kept in lockstep by reading
+    /// its source (the `grant_denial_reasons_match_the_deny_reason_source`
+    /// mould). A cap bump there without a line here fails CI, instead of
+    /// silently truncating the largest frame OpenSSH's agent accepts.
+    #[test]
+    fn the_agent_caps_track_the_brokers_frame_len() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../proxenos-ssh-agent-broker/src/lib.rs");
+        let src = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {} for the cap lockstep check: {e}", path.display()));
+        let decl = "pub const MAX_FRAME_LEN: usize = ";
+        let rest = src
+            .split_once(decl)
+            .expect("MAX_FRAME_LEN not found — the scrape anchor moved")
+            .1;
+        let expr = rest.split_once(';').expect("unterminated const").0.trim();
+        // The declaration is an arithmetic expression (`256 * 1024`), so it
+        // is evaluated rather than parsed as a literal.
+        let broker: usize = match expr.split_once('*') {
+            Some((a, b)) => {
+                a.trim().replace('_', "").parse::<usize>().unwrap()
+                    * b.trim().replace('_', "").parse::<usize>().unwrap()
+            }
+            None => expr.replace('_', "").parse().unwrap(),
+        };
+        assert_eq!(
+            broker, AGENT_MAX_INNER_MESSAGE_LEN,
+            "AGENT_MAX_INNER_MESSAGE_LEN must equal the broker's MAX_FRAME_LEN"
+        );
+        assert_eq!(
+            AGENT_MAX_FRAME_LEN as usize,
+            broker + 64,
+            "AGENT_MAX_FRAME_LEN must be the broker's cap plus the 64-byte framing allowance"
+        );
+    }
+
+    /// The caps' own literals, frozen. Every other test here names them by
+    /// constant and would therefore accept any value; these are wire-visible
+    /// forever.
+    #[test]
+    fn the_agent_cap_literals_are_frozen() {
+        assert_eq!(AGENT_OPEN_MAX_LEN, 1_024);
+        assert_eq!(AGENT_MAX_FRAME_LEN, 262_208);
+        assert_eq!(AGENT_MAX_INNER_MESSAGE_LEN, 262_144);
+        assert_eq!(AGENT_PEER_STREAM_LIMIT, 64);
+        assert_eq!(AGENT_PEER_CONNECTION_LIMIT, 4);
+        assert_eq!(FIRST_FRAME_TIMEOUT, Duration::from_secs(30));
+        assert_eq!(PROGRESS_INTERVAL, Duration::from_secs(10));
+        assert_eq!(GAP_TIMEOUT, Duration::from_secs(60));
+    }
+
+    /// The ONE mapping for [`AgentStreamEnd`], exhaustively — the
+    /// `path_kind_str` discipline: these discriminants reach log lines and
+    /// (at gortyn/4.2) audit rows, and a seat that printed two spellings of
+    /// one value is the drift the function exists to prevent.
+    #[test]
+    fn the_stream_end_discriminants_are_frozen() {
+        let all = [
+            (AgentStreamEnd::Fin, "fin"),
+            (AgentStreamEnd::Framing, "framing"),
+            (AgentStreamEnd::Io, "io"),
+            (AgentStreamEnd::MeshClosed, "mesh_closed"),
+            (AgentStreamEnd::Local, "local"),
+        ];
+        for (end, expected) in all {
+            assert_eq!(agent_stream_end_str(end), expected);
+        }
+        let rendered: std::collections::BTreeSet<&str> = all.iter().map(|(_, s)| *s).collect();
+        assert_eq!(rendered.len(), all.len(), "discriminants must be distinct");
+    }
+
+    /// The frame-error classification: which faults are clean ends, which
+    /// are violations answered with a RESET, and what each reports. The
+    /// table is what the terminal table's rows rest on.
+    #[test]
+    fn the_frame_error_classification_table() {
+        let cases: Vec<(&str, AgentFrameError, AgentStreamEnd, bool)> = vec![
+            (
+                "clean eof",
+                AgentFrameError::Eof,
+                AgentStreamEnd::Fin,
+                false,
+            ),
+            (
+                "partial frame at eof",
+                AgentFrameError::PartialFrame,
+                AgentStreamEnd::Framing,
+                true,
+            ),
+            (
+                "over-cap claim",
+                AgentFrameError::TooLarge { claimed: 1, cap: 0 },
+                AgentStreamEnd::Framing,
+                true,
+            ),
+            (
+                "undecodable body",
+                AgentFrameError::Decode(prost::DecodeError::new("x")),
+                AgentStreamEnd::Framing,
+                true,
+            ),
+            (
+                "peer reset",
+                AgentFrameError::Io(std::io::Error::from(std::io::ErrorKind::ConnectionReset)),
+                AgentStreamEnd::Io,
+                false,
+            ),
+        ];
+        for (name, err, end, violation) in cases {
+            assert_eq!(err.stream_end(), end, "{name}: stream_end");
+            assert_eq!(err.is_violation(), violation, "{name}: is_violation");
+        }
+    }
+
+    // -------------------------------------------------------------------
+    // P4-2 — the raw-byte wire vectors
+    // -------------------------------------------------------------------
+    //
+    // **Why bytes and not round-trips.** Every other test here builds a
+    // frame with the same prost types it then decodes, so a tag
+    // renumbering, a field-type change, or a `oneof` arm moved between tags
+    // is invisible to all of them: encoder and decoder move together. This
+    // ALPN is append-only from birth and a peer on an older binary is a
+    // permanent possibility, so the ENCODING is frozen by committed bytes —
+    // the `proxenos-mesh-cert` golden-vector discipline, applied to this
+    // wire.
+    //
+    // The files live at `tests/vectors/agent/`, beside the crate's other
+    // fixtures, but the tests are IN-CRATE rather than a `tests/` binary:
+    // the macOS test-binary count is this repo's standing build-time pain
+    // and these need no harness of their own. `pub mod agent` means a
+    // future integration test could still reach every type by path.
+
+    /// Fixed inputs. Every committed byte is a pure function of these, so a
+    /// regeneration with different inputs is itself a reviewable diff.
+    /// A short, recognizable stand-in for an ssh-agent message — NOT a real
+    /// protocol message, because this wire carries the inner bytes opaquely
+    /// and pinning a real one would imply a parse this layer never performs.
+    const VECTOR_INNER: &[u8] = &[11, 0, 0, 0, 1];
+
+    fn vectors_dir() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/agent")
+    }
+
+    /// Every vector: its filename stem and the bytes it must hold.
+    fn vector_manifest() -> Vec<(&'static str, Vec<u8>)> {
+        vec![
+            // The open, fully populated — a sandbox-attributed request.
+            ("open-full", open_frame().encode_to_vec()),
+            // An ABSENT slot — a host-side or unattributed request, the
+            // shape gortyn/4.4's host door sends.
+            (
+                "open-no-principal",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: None,
+                }
+                .encode_to_vec(),
+            ),
+            // A slot whose hash is EMPTY — a raw create has no recipe.
+            // Distinct from an absent slot, and the distinction is on the
+            // wire.
+            (
+                "open-empty-hash",
+                AgentOpenFrame {
+                    correlation_id: CORRELATION.into(),
+                    principal: Some(AttestedPrincipalProto {
+                        sandbox_id: SANDBOX.into(),
+                        recipe_content_hash: String::new(),
+                    }),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "decision-accepted",
+                AgentDecision {
+                    body: Some(agent_decision::Body::Accepted(AgentAccepted {})),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "decision-refused",
+                AgentDecision {
+                    body: Some(agent_decision::Body::Refused(AgentRefused {
+                        reason: "no_matching_grant".into(),
+                    })),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "frame-request",
+                request_frame(VECTOR_INNER.to_vec()).encode_to_vec(),
+            ),
+            (
+                "frame-reply",
+                AgentFrame {
+                    body: Some(agent_frame::Body::Reply(AgentReply {
+                        message: VECTOR_INNER.to_vec(),
+                    })),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "frame-refused",
+                AgentFrame {
+                    body: Some(agent_frame::Body::Refused(AgentRefused {
+                        reason: "prompt_unavailable".into(),
+                    })),
+                }
+                .encode_to_vec(),
+            ),
+            (
+                "frame-progress",
+                AgentFrame {
+                    body: Some(agent_frame::Body::Progress(AgentProgress {})),
+                }
+                .encode_to_vec(),
+            ),
+        ]
+    }
+
+    /// The live pin: every committed file is byte-identical to what this
+    /// tree's encoder produces from the fixed inputs.
+    #[test]
+    fn agent_wire_vectors_are_byte_identical() {
+        for (stem, expected) in vector_manifest() {
+            let path = vectors_dir().join(format!("{stem}.bin"));
+            let committed = std::fs::read(&path).unwrap_or_else(|e| {
+                panic!(
+                    "read {}: {e} — run `regenerate_agent_wire_vectors -- --ignored` and \
+                     review the diff as a WIRE change",
+                    path.display()
+                )
+            });
+            assert_eq!(
+                committed, expected,
+                "{stem}: the committed encoding changed. `proxenos/agent/1` is \
+                 append-only from birth, so this is a wire break unless the change is \
+                 purely additive and deliberate."
+            );
+        }
+    }
+
+    /// The decode half, stated per message so a renumbered tag cannot hide
+    /// behind a byte-compare that was regenerated alongside it. The PAIR of
+    /// these two tests is the claim: a byte-compare alone passes against a
+    /// decoder that stopped understanding the bytes, and a decode alone
+    /// passes against a renumbered tag.
+    #[test]
+    fn agent_wire_vectors_decode_to_their_messages() {
+        let read = |stem: &str| {
+            std::fs::read(vectors_dir().join(format!("{stem}.bin"))).expect("read vector")
+        };
+
+        let full = AgentOpenFrame::decode(read("open-full").as_slice()).expect("open-full");
+        assert_eq!(full.correlation_id, CORRELATION);
+        let principal = full.principal.expect("open-full carries a slot");
+        assert_eq!(principal.sandbox_id, SANDBOX);
+        assert_eq!(principal.recipe_content_hash, HASH);
+        // And the committed bytes are a VALID open under the field rules —
+        // the vectors are executable, not decorative.
+        assert!(
+            decode_open(AgentOpenFrame::decode(read("open-full").as_slice()).unwrap()).is_some()
+        );
+
+        let bare = AgentOpenFrame::decode(read("open-no-principal").as_slice())
+            .expect("open-no-principal");
+        assert!(
+            bare.principal.is_none(),
+            "an absent slot must decode ABSENT, not as an empty slot — the two mean \
+             different things (host-side versus a sandbox with no recipe)"
+        );
+        assert!(decode_open(bare).is_some());
+
+        let empty_hash =
+            AgentOpenFrame::decode(read("open-empty-hash").as_slice()).expect("open-empty-hash");
+        let principal = empty_hash
+            .clone()
+            .principal
+            .expect("open-empty-hash carries a slot");
+        assert_eq!(principal.sandbox_id, SANDBOX);
+        assert!(principal.recipe_content_hash.is_empty());
+        assert!(decode_open(empty_hash).is_some());
+
+        assert!(matches!(
+            AgentDecision::decode(read("decision-accepted").as_slice())
+                .expect("decision-accepted")
+                .body,
+            Some(agent_decision::Body::Accepted(_))
+        ));
+        assert!(matches!(
+            AgentDecision::decode(read("decision-refused").as_slice())
+                .expect("decision-refused")
+                .body,
+            Some(agent_decision::Body::Refused(AgentRefused { ref reason }))
+                if reason == "no_matching_grant"
+        ));
+
+        assert!(matches!(
+            AgentFrame::decode(read("frame-request").as_slice())
+                .expect("frame-request")
+                .body,
+            Some(agent_frame::Body::Request(AgentRequest { ref message }))
+                if message.as_slice() == VECTOR_INNER
+        ));
+        assert!(matches!(
+            AgentFrame::decode(read("frame-reply").as_slice())
+                .expect("frame-reply")
+                .body,
+            Some(agent_frame::Body::Reply(AgentReply { ref message }))
+                if message.as_slice() == VECTOR_INNER
+        ));
+        assert!(matches!(
+            AgentFrame::decode(read("frame-refused").as_slice())
+                .expect("frame-refused")
+                .body,
+            Some(agent_frame::Body::Refused(AgentRefused { ref reason }))
+                if reason == "prompt_unavailable"
+        ));
+        assert!(matches!(
+            AgentFrame::decode(read("frame-progress").as_slice())
+                .expect("frame-progress")
+                .body,
+            Some(agent_frame::Body::Progress(_))
+        ));
+    }
+
+    /// The open cap's arithmetic, against the ENCODING rather than a
+    /// remembered number: the maximal DEFINED open is far under
+    /// [`AGENT_OPEN_MAX_LEN`], and the headroom is what lets an appended
+    /// `/1` field ride without a wire break.
+    #[test]
+    fn the_maximal_defined_open_is_well_under_its_cap() {
+        let maximal = open_frame().encode_to_vec();
+        assert_eq!(
+            maximal.len(),
+            144,
+            "the normative surface COMPUTES 144 bytes for the maximal defined open — a \
+             36-byte correlation id, a 36-byte sandbox id, a 64-byte hash, and 8 bytes \
+             of tags and lengths. A change here means that computation is stale."
+        );
+        assert!(
+            (maximal.len() as u32) < AGENT_OPEN_MAX_LEN,
+            "the cap must leave room for permitted unknown fields"
+        );
+    }
+
+    /// A maximal `AgentRequest`'s prost overhead is the 8 bytes the
+    /// normative surface computes — two tag bytes and two 3-byte length
+    /// varints — which is what the 64-byte framing allowance is sized
+    /// against.
+    #[test]
+    fn a_maximal_request_carries_the_computed_prost_overhead() {
+        let maximal = request_frame(vec![0u8; AGENT_MAX_INNER_MESSAGE_LEN]).encode_to_vec();
+        let overhead = maximal.len() - AGENT_MAX_INNER_MESSAGE_LEN;
+        assert_eq!(
+            overhead, 8,
+            "the normative surface computes 8 bytes of prost overhead for a maximal \
+             request; the 64-byte framing allowance is sized against it"
+        );
+    }
+
+    /// Write every vector. `#[ignore]`d so it never runs in the gate:
+    /// these bytes are a wire contract, and a diff in them is reviewed as a
+    /// wire break rather than accepted as a fixture refresh.
+    #[test]
+    #[ignore = "regenerates the committed wire vectors; run deliberately"]
+    fn regenerate_agent_wire_vectors() {
+        let dir = vectors_dir();
+        std::fs::create_dir_all(&dir).expect("create the vectors dir");
+        for (stem, bytes) in vector_manifest() {
+            let path = dir.join(format!("{stem}.bin"));
+            std::fs::write(&path, &bytes)
+                .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+            println!("wrote {} ({} bytes)", path.display(), bytes.len());
+        }
+    }
+
+    // -------------------------------------------------------------------
+    // P4-6 — a violation is a RESET, over the REAL adapter
+    // -------------------------------------------------------------------
+
+    /// Every in-module test above runs over [`PlainMeshStream`], whose
+    /// `reset()` is a recorded flag — so **none of them can discriminate
+    /// the reset**: neutering `AgentWire::reset` leaves them all green.
+    /// That is precisely why P4-6 forbids a fake stream here and the pin
+    /// below runs two REAL iroh endpoints.
+    ///
+    /// The claim: a wire violation on an accepted stream makes the peer
+    /// observe a transport RESET (`ConnectionReset`), never an orderly
+    /// `eof`. An over-cap length claim is the violation, because it is the
+    /// one a peer can commit without the serving side having to decode
+    /// anything.
+    #[tokio::test]
+    async fn a_violation_resets_the_stream_over_the_real_adapter() {
+        use proxenos_ipc::{AdmissionHook, IrohTransport, MeshTransport as _};
+        use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
+
+        fn member(id: [u8; 32], device: &str) -> CertPayload {
+            CertPayload {
+                endpoint_id: id.to_vec(),
+                device_uuid: device.to_string(),
+                user_id: "u".to_string(),
+                role: "member".to_string(),
+                chain_depth: 1,
+                allowed_routes: vec![],
+                not_after_unix: u64::MAX,
+                format_version: 0, // stamped by mint
+                capability_pubkey: vec![],
+                transport_key_kind: 0, // stamped by mint
+                not_before_unix: 0,
+                key_provenance: 0,       // stamped by mint
+                issuer_key_sec1: vec![], // stamped by mint
+            }
+        }
+        fn secret() -> iroh::SecretKey {
+            let mut seed = [0u8; 32];
+            rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
+            iroh::SecretKey::from_bytes(&seed)
+        }
+
+        let (sk_s, sk_c) = (secret(), secret());
+        let (id_s, id_c) = (*sk_s.public().as_bytes(), *sk_c.public().as_bytes());
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member(id_s, "00000000-0000-4000-8000-0000000000e1"))
+                .unwrap(),
+            root.mint(member(id_c, "00000000-0000-4000-8000-0000000000e2"))
+                .unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign");
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            1,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let authorized = Arc::new(RwLock::new(set));
+
+        let server = IrohTransport::bind_local(
+            sk_s,
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let client = IrohTransport::bind_local(
+            sk_c,
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let hints = server.bound_sockets();
+
+        // The serving side: one real accepted stream through the module's
+        // own serve path.
+        let (handler, _observed) = StubHandler::accepting(vec![]);
+        let authorized_srv = authorized.clone();
+        let serving = tokio::spawn(async move {
+            let conn = server.accept().await.expect("accept");
+            let stream = conn.accept_stream().await.expect("accept_stream");
+            let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+            let slot = slots.try_acquire().unwrap();
+            let (tx, _rx) = mpsc::channel(16);
+            serve_one_agent_stream(
+                AgentWire::new(stream),
+                conn.peer_id(),
+                ConnKey {
+                    peer: conn.peer_id(),
+                    id: 1,
+                },
+                handler,
+                authorized_srv,
+                tx,
+                slot,
+                CancellationToken::new(),
+            )
+            .await;
+            // Hold the endpoint up until the dialer has observed the
+            // ending, so an endpoint drop cannot masquerade as the reset.
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            conn
+        });
+
+        let conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial(id_s, &hints, crate::AGENT_ALPN),
+        )
+        .await
+        .expect("dial must not hang")
+        .expect("a member reaches the configured tenant");
+        let mut stream = conn.open_stream().await.expect("open_stream");
+
+        // A valid open, and the acceptance read back — so the stream is
+        // genuinely ACCEPTED when the violation lands.
+        stream.write_all(&framed(&open_frame())).await.unwrap();
+        stream.flush().await.unwrap();
+        let mut header = [0u8; 4];
+        tokio::time::timeout(Duration::from_secs(10), stream.read_exact(&mut header))
+            .await
+            .expect("the decision must arrive")
+            .unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        stream.read_exact(&mut body).await.unwrap();
+        assert!(
+            matches!(
+                AgentDecision::decode(body.as_slice()).unwrap().body,
+                Some(agent_decision::Body::Accepted(_))
+            ),
+            "the fixture must reach the ACCEPTED state before the violation"
+        );
+
+        // The violation: a length claim above the post-decision cap.
+        stream
+            .write_all(&framed_claim(AGENT_MAX_FRAME_LEN + 1, b"x"))
+            .await
+            .unwrap();
+        stream.flush().await.unwrap();
+
+        // THE assertion. Not "the stream ended" — which a clean FIN also
+        // satisfies, and which is what the pre-4.1 drop-is-finish behaviour
+        // produced — but specifically a transport RESET.
+        let mut one = [0u8; 1];
+        let observed = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut one))
+            .await
+            .expect("the ending must arrive");
+        let err = observed.expect_err(
+            "a wire violation must make the peer observe a RESET, never an orderly eof — \
+             `io`, not `eof`, in the terminal table's own vocabulary",
+        );
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::ConnectionReset,
+            "the violation must surface as ConnectionReset, got {err:?}"
+        );
+        drop(serving.await.unwrap());
+    }
+
+    /// The in-module companion, so a neutered `reset()` cannot pass the
+    /// whole module: every violation ROW is asserted to have ASKED for a
+    /// reset. This is the cheap, exhaustive half — it says nothing about
+    /// what a peer observed (see the real-adapter test above for that), but
+    /// it does cover every row rather than one.
+    #[tokio::test]
+    async fn every_violation_row_asks_for_a_reset() {
+        // Each case: a description, and the bytes that commit the violation
+        // on an already-accepted stream.
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "an over-cap length claim",
+                framed_claim(AGENT_MAX_FRAME_LEN + 1, b"x"),
+            ),
+            (
+                "a frame that does not decode as an AgentFrame",
+                // Tag 1 declared as a length-delimited message, whose body
+                // is not a valid AgentRequest: a 5-byte length with 1 byte.
+                framed_claim(3, &[(1u8 << 3) | 2, 5, 0xFF]),
+            ),
+            (
+                "a server-only arm in an illegal direction",
+                framed(&AgentFrame {
+                    body: Some(agent_frame::Body::Progress(AgentProgress {})),
+                }),
+            ),
+            (
+                "an inner message above the broker's cap",
+                framed(&request_frame(vec![1u8; AGENT_MAX_INNER_MESSAGE_LEN + 1])),
+            ),
+            ("an empty inner message", framed(&request_frame(Vec::new()))),
+        ];
+        for (name, violation) in cases {
+            let (client, server) = tokio::io::duplex(1 << 20);
+            let wrapped = PlainMeshStream::new(server);
+            let observer = wrapped.reset_observer();
+            let (tx, _events) = mpsc::channel(16);
+            let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+            let slot = slots.try_acquire().unwrap();
+            let (handler, _obs) = StubHandler::accepting(vec![]);
+            let task = tokio::spawn(async move {
+                serve_one_agent_stream(
+                    AgentWire::new(Box::new(wrapped)),
+                    [2u8; 32],
+                    ConnKey {
+                        peer: [2u8; 32],
+                        id: 1,
+                    },
+                    handler,
+                    Arc::new(RwLock::new(AuthorizedSet::default())),
+                    tx,
+                    slot,
+                    CancellationToken::new(),
+                )
+                .await;
+            });
+            let mut client = client;
+            client.write_all(&framed(&open_frame())).await.unwrap();
+            client.flush().await.unwrap();
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).await.unwrap();
+            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+            client.read_exact(&mut body).await.unwrap();
+            client.write_all(&violation).await.unwrap();
+            client.flush().await.unwrap();
+            let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+            assert!(
+                observer.load(std::sync::atomic::Ordering::SeqCst),
+                "{name}: a violation row must RESET the stream, never let it FIN"
+            );
+        }
+    }
+
+    /// The complement, and the half that makes the test above discriminating
+    /// rather than vacuous: a CLEAN ending must NOT reset. A pair that only
+    /// checked "violations reset" would pass against a module that reset
+    /// unconditionally, which would report every orderly end as `io`.
+    #[tokio::test]
+    async fn a_clean_ending_does_not_reset() {
+        for (name, outcome) in [
+            ("a dialer FIN on a frame boundary", None),
+            ("the handler's own End", Some(AgentOutcome::End)),
+            (
+                "the handler's own RefusedThenEnd",
+                Some(AgentOutcome::RefusedThenEnd {
+                    reason: "no_matching_grant".into(),
+                }),
+            ),
+        ] {
+            let (client, server) = tokio::io::duplex(1 << 20);
+            let wrapped = PlainMeshStream::new(server);
+            let observer = wrapped.reset_observer();
+            let (tx, _events) = mpsc::channel(16);
+            let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+            let slot = slots.try_acquire().unwrap();
+            let (handler, _obs) = StubHandler::accepting(outcome.into_iter().collect::<Vec<_>>());
+            let task = tokio::spawn(async move {
+                serve_one_agent_stream(
+                    AgentWire::new(Box::new(wrapped)),
+                    [4u8; 32],
+                    ConnKey {
+                        peer: [4u8; 32],
+                        id: 1,
+                    },
+                    handler,
+                    Arc::new(RwLock::new(AuthorizedSet::default())),
+                    tx,
+                    slot,
+                    CancellationToken::new(),
+                )
+                .await;
+            });
+            let mut client = client;
+            client.write_all(&framed(&open_frame())).await.unwrap();
+            client.flush().await.unwrap();
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).await.unwrap();
+            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+            client.read_exact(&mut body).await.unwrap();
+            if name != "a dialer FIN on a frame boundary" {
+                client
+                    .write_all(&framed(&request_frame(b"sign".to_vec())))
+                    .await
+                    .unwrap();
+                client.flush().await.unwrap();
+            }
+            drop(client);
+            let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
+            assert!(
+                !observer.load(std::sync::atomic::Ordering::SeqCst),
+                "{name}: a clean ending must NOT reset — otherwise every orderly end \
+                 would be reported `io` instead of `eof`/`local`"
+            );
+        }
+    }
+
+    // -------------------------------------------------------------------
+    // P4-8 — the idle-timeout MEASUREMENT
+    // -------------------------------------------------------------------
+
+    /// **The measurement, not a claim.** The tree said two things about a
+    /// silent accepted stream and they could not both be the whole truth:
+    ///
+    /// - `inference.rs`: "the iroh ~30 s QUIC idle timeout is NOT
+    ///   overridden and keepalive pingers exist only on presence
+    ///   connections — model load and long prefill are silent windows that
+    ///   WOULD kill a naive stream".
+    /// - `ssh.rs`: "iroh keeps a reachable connection alive below this
+    ///   protocol, so its transport idle timeout cannot reclaim a stream
+    ///   whose opener never sends the first frame".
+    ///
+    /// Reading the pinned deps says why both sentences are locally
+    /// defensible and which conclusion is wrong: noq's `TransportConfig`
+    /// default sets `max_idle_timeout = 30 s` (RFC 9308 §3.2) and iroh
+    /// 1.0.1's `QuicTransportConfigBuilder::new` then sets
+    /// `keep_alive_interval = 5 s` and `default_path_keep_alive_interval =
+    /// 5 s` (`iroh/src/endpoint/quic.rs`). So the 30 s idle timeout is real
+    /// and unoverridden — and it never fires on a REACHABLE peer, because
+    /// the transport itself sends PINGs under the application. Nothing
+    /// about the application's silence matters.
+    ///
+    /// That is a hypothesis until executed, which is what this does: one
+    /// accepted stream, silent in BOTH directions, on a connection with no
+    /// other traffic, held well past the idle timeout — then a byte, to
+    /// prove the stream is still alive rather than merely un-errored.
+    ///
+    /// Opt-in (`PROXENOS_LIVE_IDLE_TIMEOUT_MEASUREMENT=1`) because it
+    /// deliberately spends real wall-clock seconds past a 30 s timeout; the
+    /// default gate must stay fast. Direct path only — a relayed leg needs
+    /// a live relay and is a fleet observation, not a hermetic one.
+    #[tokio::test]
+    async fn measure_a_silent_accepted_stream_against_the_quic_idle_timeout() {
+        use proxenos_ipc::{AdmissionHook, IrohTransport, MeshTransport as _};
+        use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
+
+        if std::env::var_os("PROXENOS_LIVE_IDLE_TIMEOUT_MEASUREMENT").is_none() {
+            eprintln!(
+                "DEFERRED[opt-in]: set PROXENOS_LIVE_IDLE_TIMEOUT_MEASUREMENT=1 to run the \
+                 gortyn/4.1 P4-8 idle-timeout measurement (spends ~80 s of wall clock)"
+            );
+            return;
+        }
+
+        /// Comfortably past noq's 30 s `max_idle_timeout`, and past two
+        /// 30 s windows, so a single missed timer cannot be mistaken for
+        /// survival.
+        const SILENCE: Duration = Duration::from_secs(75);
+
+        fn member(id: [u8; 32], device: &str) -> CertPayload {
+            CertPayload {
+                endpoint_id: id.to_vec(),
+                device_uuid: device.to_string(),
+                user_id: "u".to_string(),
+                role: "member".to_string(),
+                chain_depth: 1,
+                allowed_routes: vec![],
+                not_after_unix: u64::MAX,
+                format_version: 0,
+                capability_pubkey: vec![],
+                transport_key_kind: 0,
+                not_before_unix: 0,
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+            }
+        }
+        fn secret() -> iroh::SecretKey {
+            let mut seed = [0u8; 32];
+            rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
+            iroh::SecretKey::from_bytes(&seed)
+        }
+
+        let (sk_s, sk_c) = (secret(), secret());
+        let (id_s, id_c) = (*sk_s.public().as_bytes(), *sk_c.public().as_bytes());
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member(id_s, "00000000-0000-4000-8000-0000000000f1"))
+                .unwrap(),
+            root.mint(member(id_c, "00000000-0000-4000-8000-0000000000f2"))
+                .unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]).expect("sign");
+        let authorized = Arc::new(RwLock::new(
+            AuthorizedSet::from_snapshot(
+                &snapshot,
+                &root.root_public_sec1(),
+                1,
+                VerifierPolicy::AllowDevSoftware,
+            )
+            .unwrap(),
+        ));
+        let server = IrohTransport::bind_local(
+            sk_s,
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let client = IrohTransport::bind_local(
+            sk_c,
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let hints = server.bound_sockets();
+
+        // ---- Leg A: SILENT in both directions, no application traffic at
+        // all after the stream is established.
+        //
+        // The DIALER opens the stream and sends the priming byte, because
+        // QUIC streams are lazy: the peer's `accept_stream` completes only
+        // once the first bytes arrive. The serving side then reads that
+        // byte, stays silent for the whole window, and writes one byte at
+        // the end — so the silence is genuinely bidirectional and the final
+        // byte is what proves the stream still CARRIES data rather than
+        // merely being un-errored.
+        // `observed` is not optional bookkeeping — it is what keeps this a
+        // MEASUREMENT rather than an instrument fault. The serving
+        // `IrohTransport` is moved into this task and drops when the task
+        // returns; an endpoint drop closes the connection abruptly, so
+        // without this handshake the final byte can be written into a
+        // connection that is torn down before it flushes, and the dialer
+        // reads nothing for a reason that has nothing to do with the idle
+        // timeout. (Observed on the first run: `server_still_writable =
+        // true` with `no byte within the window` — a QUIC `write_all`
+        // succeeds into a local send buffer and says nothing about
+        // delivery.)
+        let (observed_tx, observed_rx) = tokio::sync::oneshot::channel::<()>();
+        let serving = tokio::spawn(async move {
+            let conn = server.accept().await.expect("accept");
+            let mut stream = conn.accept_stream().await.expect("accept_stream");
+            let mut one = [0u8; 1];
+            stream
+                .read_exact(&mut one)
+                .await
+                .expect("the dialer's priming byte");
+            assert_eq!(&one, b"A");
+            tokio::time::sleep(SILENCE).await;
+            let alive = stream.write_all(b"Z").await.is_ok() && stream.flush().await.is_ok();
+            let _ = observed_rx.await;
+            (conn, alive)
+        });
+
+        let conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial(id_s, &hints, crate::AGENT_ALPN),
+        )
+        .await
+        .expect("dial")
+        .expect("dial");
+        let mut stream = conn.open_stream().await.expect("open_stream");
+        let mut one = [0u8; 1];
+        stream.write_all(b"A").await.expect("prime");
+        stream.flush().await.expect("flush");
+
+        let opened_path = conn.path().path_kind;
+        let started = std::time::Instant::now();
+        let after_silence =
+            tokio::time::timeout(SILENCE + Duration::from_secs(20), stream.read(&mut one)).await;
+        let elapsed = started.elapsed();
+        let _ = observed_tx.send(());
+        let (conn_srv, writable) = serving.await.unwrap();
+
+        let read_outcome = match &after_silence {
+            Err(_) => "no byte within the window".to_string(),
+            Ok(Err(e)) => format!("io error: {:?}", e.kind()),
+            Ok(Ok(0)) => "eof".to_string(),
+            Ok(Ok(n)) => format!("{n} byte(s): {:?}", &one[..*n]),
+        };
+
+        // The record. Printed rather than asserted into a file so the
+        // evidence JSONL is assembled from an accepted-tree run, never from
+        // whatever a local run happened to produce.
+        println!("== gortyn/4.1 P4-8 idle-timeout measurement ==");
+        println!("iroh 1.0.1 / noq 1.0.1, loopback, RelayMode::Disabled");
+        println!("  noq TransportConfig::default max_idle_timeout = 30s (RFC 9308 3.2)");
+        println!("  iroh QuicTransportConfigBuilder::new keep_alive_interval = 5s");
+        println!("  iroh default_path_keep_alive_interval = 5s, PATH_MAX_IDLE_TIMEOUT = 15s");
+        println!("  silence_secs = {}", SILENCE.as_secs());
+        println!("  path_kind_at_open = {}", path_kind_str(opened_path));
+        println!(
+            "  path_kind_at_close = {}",
+            path_kind_str(conn_srv.path().path_kind)
+        );
+        println!("  elapsed_secs = {:.1}", elapsed.as_secs_f64());
+        println!("  server_still_writable = {writable}");
+        println!("  dialer_read_after_silence = {read_outcome}");
+
+        // The assertion the tree's comments disagreed about. A silent
+        // accepted stream on a REACHABLE peer survives the QUIC idle
+        // timeout, because the transport's own 5 s keep-alive resets it
+        // under the application.
+        assert!(
+            writable,
+            "a silent accepted stream must survive the idle timeout on a reachable peer \
+             — the transport's own keep-alive resets it under the application"
+        );
+        assert!(
+            matches!(after_silence, Ok(Ok(1))),
+            "and the stream must still CARRY a byte afterwards, not merely be un-errored: \
+             {read_outcome}"
+        );
+        assert!(
+            elapsed >= SILENCE,
+            "the measurement must actually have spent the silence: {elapsed:?}"
+        );
+    }
+}

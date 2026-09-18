@@ -1,8 +1,10 @@
 # PRD: gortyn/phase-4 — mesh agent forwarding
 
-> **Status: PLANNED** — decisions **LOCKED 2026-09-17** (this phase's planning
+> **Status: OPEN** — decisions **LOCKED 2026-09-17** (this phase's planning
 > session; each discussed and greenlit one at a time, reasoning recorded
-> below). Status flips to OPEN when gortyn/4.1 starts. Carved out of
+> below); build opened 2026-09-17 with gortyn/4.1 on the `gortyn/phase-4`
+> feature branch. Per-item close texts P4-1 … P4-10: the dated
+> "Close texts (gortyn/4.1)" list under §Numbered normative items. Carved out of
 > [gortyn/phase-3](phase-3-ssh-agent-brokering.md) on 2026-09-04: phase 3's
 > Increment 2 (mesh agent forwarding, gates G5–G6) moved here verbatim,
 > together with the joint demo
@@ -1016,6 +1018,272 @@ Codex round Q12; the numbers themselves do not change).
   separately aim a key-record event at a non-agent or `WeDialed` entry and
   assert its record set stays empty; survival alone is also protected by the
   sweep's kind/direction conjuncts and cannot prove the write guard.)
+
+*Close texts (2026-09-17, gortyn/4.1 — the wire, INERT; no daemon handler
+exists, so no configuration of this tree can serve a request).* One line per
+numbered item — what shipped, how it differs from the spec, which test pins
+it and the red that proved the test discriminates. Run ids are local
+`cargo-nextest` ids on the `gortyn/4.1-wire` worktree; the accepted-tree
+verdict and `results/M4.1.jsonl` come from the feature branch's draft-PR run.
+
+- **P4-1 — the ALPN and the kind.** Shipped: `AGENT_ALPN =
+  b"proxenos/agent/1"` and `ConnKind::Agent`, appended; the ALPN offered by
+  `start()` iff `MeshConfig::agent_handler` is `Some`; `register()`'s
+  no-handler leg closes `CLOSE_PROTOCOL_ERROR` / `agent-not-served`; the
+  outbound `Direction::WeDialed` leg registers handler-free (the
+  inference/ssh exemption's third instance). Differs from the spec: nothing
+  — and deliberately NO directory service string, decided against rather
+  than deferred (decision 2). Pinned by
+  `agent_alpn_binds_fail_closed_on_a_configured_handler`, whose handler-OFF
+  leg runs with a2a, inference, coord AND ssh all configured, so a refusal
+  cannot be "this supervisor refuses everything"; the literal is frozen in
+  `alpn_registry_literals_are_frozen`; the routing arm is
+  `register_routes_agent_fail_closed_inbound_and_registers_the_outbound_dial_leg`.
+  DISCRIMINATED: making the offer unconditional turns the fail-closed test
+  red at "an unconfigured agent tenant must be UNREACHABLE, not merely
+  refusing" (run `a22fe9a5-adfc-4f82-ab08-6b12fce315d7`).
+- **P4-2 — the open frame.** Shipped: `correlation_id` canonical-checked,
+  the attestation slot's `sandbox_id` canonical and `recipe_content_hash`
+  64-lowercase-hex-or-empty, all judged in `decode_open` — the MESH layer
+  owns the grammar so a handler never sees a malformed open; an empty
+  decoded open has a missing `correlation_id` and refuses `malformed`;
+  unknown fields ignored; an absent decision body is fatal at the dialer.
+  Differs from the spec: the prost message is named `AttestedPrincipalProto`
+  so the decoded seam type can keep the spec's `AttestedPrincipal` name —
+  a Rust type name, not a wire fact. Pinned by
+  `the_open_frames_field_rules` (10 cases),
+  `unknown_open_fields_are_ignored`,
+  `a_malformed_open_refuses_without_consulting_the_handler` (which also
+  asserts the handler saw nothing), and raw-byte vectors at
+  `tests/vectors/agent/` under `agent_wire_vectors_are_byte_identical` +
+  `agent_wire_vectors_decode_to_their_messages` — the PAIR is the claim,
+  since a byte-compare alone passes against a decoder that stopped
+  understanding the bytes and a decode alone passes against a renumbered
+  tag. `open-full.bin` is 144 bytes, independently confirming the normative
+  surface's own computation.
+- **P4-3 — the caps.** Shipped: `AGENT_OPEN_MAX_LEN` 1,024 and
+  `AGENT_MAX_FRAME_LEN` 262,208 (the broker's 262,144 + 64), both enforced
+  on the LENGTH CLAIM before the body is sized, by the agent module's own
+  reader; an inner `message` that is empty or above the broker's cap ends
+  the stream `framing` before the core sees a byte. Differs from the spec:
+  the trap's SECOND option was taken — the module gets its own reader and
+  `coord::read_frame` is untouched — and not only for the 4 MiB cap.
+  `coord`'s reader is not cancellation-safe, and this tenant's loop races a
+  frame read against the progress cadence and a pending request, so a
+  cancelled partial read has to RESUME. That is `AgentWire`, pinned by
+  `the_frame_reader_resumes_after_a_cancelled_read` (three cancelled reads,
+  then a byte-for-byte reassembly). Caps pinned by
+  `an_over_cap_open_claim_is_refused_before_the_body` — which proves the
+  body was never read by finding the marker still on the wire —
+  `the_frame_cap_admits_the_maximal_frame_and_refuses_one_more` (both halves,
+  because a cap that refused the maximal frame too would pass a one-sided
+  test), and `an_inner_message_out_of_bounds_ends_the_stream_before_the_core`.
+  The broker lockstep is a source scrape (`the_agent_caps_track_the_brokers_frame_len`),
+  so the mesh crate takes no dependency on the broker crate.
+  DISCRIMINATED: moving the cap check after `fill_to(total)` makes the
+  reader PARK on a body the peer never sends — red at "the over-cap claim
+  must be refused on the HEADER" (run
+  `fe31ae8e-a7e9-4bd4-9b5c-66195593c93c`). The test bounds its own read
+  deliberately, so that failure mode is an assertion rather than a hang.
+- **P4-4 — the state machine.** Shipped: a second `request` while one is
+  pending ends the stream before any verdict, upstream contact or spend FOR
+  THAT SECOND REQUEST (the first's spend, if any, stands); each recognized
+  arm legal in one direction and state; after acceptance an absent or
+  unrecognized body ignored, resetting no timer. Differs from the spec:
+  nothing. Pinned by `a_second_request_while_one_is_pending_ends_the_stream`
+  — which asserts the session saw exactly ONE request, not that the stream
+  merely died — `a_server_only_arm_at_the_server_ends_the_stream` (three
+  vectors; the second-request case is the fourth), and
+  `an_unrecognized_body_is_ignored_and_resets_no_timer`, whose paused clock
+  is what buys the "resets no timer" half: two ignorable frames spanning
+  more than a cadence interval, and the cadence still fires from
+  ACCEPTANCE. DISCRIMINATED: tolerating any frame while a request is pending
+  turns the sequencing test red (run `658fb602-d6b0-4317-94c3-9f047ac6c0a2`).
+- **P4-5 — the first-frame timeout.** Shipped: `FIRST_FRAME_TIMEOUT` 30 s on
+  the open and on the dialer's decision read, ending THAT STREAM only — a
+  broken stream is not authority to close a connection. Differs from the
+  spec: nothing. Pinned by
+  `a_silent_open_times_out_and_ends_only_that_stream`, which additionally
+  asserts the stream reported NOTHING through `ended` — an unaccepted stream
+  writes no close row.
+- **P4-6 — a refusal ends at most the stream, and a violation RESETS.**
+  Shipped: open-time and per-request refusals leave the connection standing;
+  `ended` exactly once per accepted stream with the observed
+  `AgentStreamEnd`, and never for an unaccepted one; every violation row
+  calls `MeshStream::reset`. Differs from the spec in one shape, for a
+  reason the spec's own `ended` contract forces: the serve loop CANCELS and
+  DRAINS its stream tasks rather than aborting them, because a `JoinSet`
+  abort drops the future mid-`ended` and loses the close row —
+  `serve_ssh_conn` can abort only because its report is a `Drop` guard, and
+  this one cannot be (a guard can neither tell a FIN from a framing fault
+  nor await the audit log). Pinned per terminal-table row by
+  `an_open_refusal_writes_the_reason_and_no_close_row`,
+  `a_refused_request_leaves_the_stream_up` (which then serves a SECOND
+  request on the same stream), `refused_then_end_writes_the_refusal_and_then_ends`,
+  `end_ends_the_stream_with_no_frame`,
+  `a_dialer_fin_with_nothing_pending_is_a_clean_end` paired with
+  `a_fin_inside_a_partial_frame_is_framing_not_eof` (the pair is the claim),
+  `a_fin_while_a_request_is_pending_cancels_it` (which also proves the
+  per-peer slot returns on the cancellation path), and — for the RESET —
+  `a_violation_resets_the_stream_over_the_real_adapter`, two real iroh
+  endpoints asserting the peer observes `ConnectionReset` and not an
+  orderly `eof`. DISCRIMINATED, and this is the item's sharpest lesson:
+  neutering `AgentWire::reset` left ALL 33 then-existing in-module tests
+  GREEN, because every one of them runs over `PlainMeshStream`, whose reset
+  is a recorded flag — exactly the "a fake stream proves nothing" hazard the
+  spec names. Two pins were added to close it: the real-adapter test above
+  and `every_violation_row_asks_for_a_reset` (five rows, exhaustively),
+  balanced by `a_clean_ending_does_not_reset` so the pair cannot be
+  satisfied by resetting unconditionally. With those, the splice is red at
+  "a wire violation must make the peer observe a RESET, never an orderly
+  eof" and at "a violation row must RESET the stream, never let it FIN"
+  (run `61a058ba-8c94-4e9d-a875-348895a8d99e`; the pre-fix all-green run was
+  `a2cbcd8f-a76a-4895-ba46-ad4d67fc7485`).
+- **P4-7 — the per-peer bounds.** Shipped: `AGENT_PEER_STREAM_LIMIT` = 64
+  concurrent streams per PEER across all that peer's agent connections, held
+  by the supervisor in `agent_slots` and consulted in the serve loop's
+  ACCEPT LOOP before a stream task exists; over it, the typed refusal
+  `peer_stream_limit`. `AGENT_PEER_CONNECTION_LIMIT` = 4 serving connections
+  per peer, enforced at the ONE registration point: the excess connection is
+  closed `CLOSE_PROTOCOL_ERROR` / `agent-connection-limit` and never
+  registered, with the peer's existing connections and their streams
+  untouched (ruling Q07). Both numbers are DERIVED, not chosen: 64 is
+  `AGENT_DRIVEN_LIMIT + AGENT_QUEUE_DEPTH`, one dialing door's entire local
+  ceiling, and the connection↔stream map is 1:1 for life, so anything
+  smaller refuses honest work; the transport's own limit is 100 concurrent
+  incoming bidi streams per CONNECTION (noq's `TransportConfig` default,
+  which iroh does not override), which is why an app-level per-peer bound is
+  load-bearing rather than decorative. 4 is the honest dialer's one cached
+  connection plus three overlap windows (a stale-cache fall-through
+  registering while the old watcher has not fired; a dialer restart unreaped
+  until the ~30 s idle timeout). Differs from the spec: the over-bound
+  refusal task holds no slot, and that population's bound is the transport's
+  own per-connection stream limit rather than a counter of its own — stated
+  in situ. Pinned by `the_stream_slots_bound_and_return`,
+  `a_stream_over_the_peer_bound_is_refused_typed`, and the connection-bound
+  block of `register_routes_agent_fail_closed_inbound_and_registers_the_outbound_dial_leg`,
+  which also asserts the bound is serving-direction only. DISCRIMINATED:
+  disabling the connection-bound check turns it red at "an over-bound
+  connection is never registered" (run
+  `1213e609-a0b6-42a5-8dbb-cd75ec49feda`).
+- **P4-8 — the progress cadence, the gap timeout, and the MEASUREMENT.**
+  (a) Shipped: `AgentProgress` every 10 s from ACCEPTANCE until the stream
+  ends, idle streams included; the first tick is suppressed so the cadence
+  starts one interval after acceptance rather than at it. Pinned by
+  `the_progress_cadence_runs_on_an_idle_accepted_stream` (three consecutive
+  intervals, so one acceptance-time frame cannot pass) and
+  `the_progress_cadence_runs_while_a_request_is_pending`. DISCRIMINATED:
+  replacing the ticker with a never-ready future is red at "no progress
+  frame 1" (run `7dc29298-c9cc-4149-84de-e01e28063766`).
+  (b) Shipped: a 60 s dialer gap timeout for the stream's whole life, reset
+  only by a recognized frame, ending that stream. Pinned by
+  `the_dialers_gap_timeout_is_reset_by_progress_and_fires_without_it` —
+  both halves, since a client that ignored progress fails the first and one
+  with no timeout fails the second — and by
+  `the_dialer_separates_a_refusal_from_a_wire_violation`.
+  (c) MEASUREMENT: see the paragraph below; the tree comment it corrects is
+  named there.
+- **P4-9 — no 0-RTT.** Shipped: nothing, which is the point — the mechanism
+  lives in `proxenos-ipc`'s dial, shared by every ALPN, so there is no
+  agent-specific dial to assert about. Pinned by
+  `no_transport_path_offers_zero_rtt`, a source scrape over the whole
+  `proxenos-ipc/src` tree forbidding `into_0rtt` / `ZeroRttRejected` /
+  `zero_rtt` / `0rtt(` outside comments (the
+  `grant_denial_reasons_match_the_deny_reason_source` mould), with a
+  scanned-file floor so a broken scrape fails loudly rather than passing
+  vacuously. Differs from the spec: nothing. It cannot fail at runtime, only
+  at authoring time — which is the honest shape for "no code path offers".
+- **P4-10 — the key record and the sweep clause.** Shipped: `served_keys`
+  on the supervised connection, written ONLY by `Event::AgentKeyServed`'s
+  arm behind the write-site guard (`ConnKind::Agent` + `TheyDialed`); the
+  record ACKNOWLEDGED rather than enqueued (ruling Q01) —
+  `record_served_key` records, re-sweeps against the CURRENT set, and
+  answers `Ok` only if the entry survived; the sweep's agent clause closes a
+  coverage-lost agent connection `CLOSE_REVOKED` / `grant-revoked` and
+  spares every other kind. Differs from the spec in one decided detail: the
+  two failure modes answer ONE `ConnectionGone`, because the caller's action
+  is identical (end the stream, never contact the upstream), the close row
+  is `mesh_closed` either way, and the supervisor's own `conn_closed` line
+  already distinguishes them — a second variant would be a distinction no
+  consumer could act on. Pinned by
+  `the_agent_sweep_kills_a_coverage_lost_agent_conn_and_spares_every_other_kind`
+  (whose COMPLEMENTARY assertion is the discriminating one: the peer's live
+  presence, a2a, coord, inference and ssh connections — the ssh one holding
+  a valid admission of its own — are still REGISTERED after the sweep),
+  `the_key_record_guard_refuses_a_non_agent_or_dialed_entry`,
+  `an_agent_conn_with_no_served_keys_survives_the_sweep`,
+  `agent_retention_is_key_granular_across_connections`,
+  `an_install_wake_before_the_key_record_is_closed_by_the_recheck`, and
+  `an_install_wake_sweeps_an_agent_conn_without_a_tick`. DISCRIMINATED, and
+  the asymmetry is the ssh landmine reproduced from birth: removing the
+  whole clause reds three tests (run
+  `b86575ad-0e6c-4986-b984-45a1977e17fb`); removing the WRITE-SITE GUARD
+  leaves the sweep test GREEN and reds only the dedicated guard test, on its
+  record-set-stays-EMPTY assertion (run
+  `4925cb6e-7ffc-489c-b5a6-f2ad7431c7f6`); and removing the clause's
+  `ConnKind::Agent` conjunct alone leaves everything GREEN (run
+  `4584946f-e8d7-4a8a-8dd0-58de6d9cd22a`) — so the guard is the load-bearing
+  control and the conjunct is honest belt-and-braces, exactly as the ssh
+  module documents for its own. Removing the record-time re-check reds the
+  install-wake ordering test at "the record-time re-check refuses, so the
+  upstream is never contacted" (run
+  `e2d4a464-47fb-4e79-8757-f2fc47438034`).
+
+*The P4-8 measurement (2026-09-17, thor / macOS, iroh 1.0.1 + noq 1.0.1,
+loopback, `RelayMode::Disabled`, direct path).* One accepted stream, silent
+in BOTH directions for 75 s on a connection with no other application
+traffic, then one byte:
+
+| | |
+|---|---|
+| `silence_secs` | 75 (past two 30 s windows, so one missed timer cannot read as survival) |
+| `elapsed_secs` | 75.0 — the byte arrived AT the end of the silence, not at the 95 s read bound |
+| `server_still_writable` | true |
+| `dialer_read_after_silence` | 1 byte |
+| `path_kind` at open / close | direct / direct |
+
+**A silent accepted stream survives the QUIC idle timeout on a REACHABLE
+peer.** The mechanism, from the pinned deps: noq's `TransportConfig` default
+sets `max_idle_timeout = 30 s` (RFC 9308 §3.2) and iroh 1.0.1's
+`QuicTransportConfigBuilder::new` then sets `keep_alive_interval = 5 s` and
+`default_path_keep_alive_interval = 5 s` — so the 30 s timeout is real and
+unoverridden, and the TRANSPORT PINGs under the application, resetting it.
+Application silence is irrelevant while the peer answers.
+
+*Which comment was corrected, and which was not.* Both of the tree's
+sentences were locally defensible, because the timeout is per CONNECTION and
+neither named the transport-level keep-alive. `ssh.rs:365-367` ("iroh keeps a
+reachable connection alive below this protocol") is the accurate one and
+stands unchanged. `inference.rs`'s parenthetical justified its heartbeat with
+"model load and long prefill are silent windows that WOULD kill a naive
+stream", which the measurement shows wrong; that paragraph is rewritten with
+the mechanism, the measurement and an explicit note that the heartbeat is NOT
+thereby unnecessary — it still resets the requester's own application gap
+timeout and is still its only evidence that a silent server is working rather
+than wedged. What changed is the REASON, not the design.
+`lib.rs`'s "Keepalive vs the QUIC idle timeout" section is about an
+UNREACHABLE peer, where the keep-alive goes unanswered and the idle timeout
+does fire; this measurement does not touch it and it is unchanged.
+
+*Instrument proof, in two parts, both failures found before any number was
+recorded.* (i) The first version DEADLOCKED: both sides called
+`accept_stream`, and QUIC streams are lazy, so the dialer must open and
+prime. (ii) The second reported `server_still_writable = true` alongside `no
+byte within the window` at the full 95 s bound — a split result, and an
+artifact: the serving `IrohTransport` is moved into the task and drops when
+it returns, closing the connection before the byte flushed, while
+`write_all` on a QUIC send stream succeeds into a local buffer and says
+nothing about delivery. A oneshot now holds the endpoint up until the dialer
+has observed, and `elapsed_secs` fell from 95.0 (the timeout) to 75.0 (the
+silence) — the difference between the two runs is the instrument working.
+Per the phase's own rule a disagreement of that shape is an INSTRUMENT
+FAULT, never a ruling.
+
+*Scope.* Direct path, hermetic, one host. A RELAYED leg needs a live relay
+and is a fleet observation rather than a hermetic one; it is not claimed
+here. The measurement is opt-in
+(`PROXENOS_LIVE_IDLE_TIMEOUT_MEASUREMENT=1`) because it spends ~75 s of wall
+clock; the default gate skips it in milliseconds.
 
 **4.2 — the key-holding seat**
 - **P4-11** Per request, ONE membership snapshot serves the requester

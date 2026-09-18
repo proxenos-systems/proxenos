@@ -24,19 +24,38 @@
 //! per request). The stream semantics are a two-way door behind the ALPN
 //! version.
 //!
-//! Timeouts + heartbeats (the iroh ~30 s QUIC idle timeout is NOT
-//! overridden and keepalive pingers exist only on presence connections —
-//! model load and long prefill are silent windows that WOULD kill a naive
-//! stream): the serving side emits `InfProgress` on a ~10 s cadence from
-//! stream accept until the first response frame; the requester bounds
-//! dial+first-frame at ~30 s (the a2a parity) then applies a ~60 s
+//! Timeouts + heartbeats. The serving side emits `InfProgress` on a ~10 s
+//! cadence from stream accept until the first response frame; the requester
+//! bounds dial+first-frame at ~30 s (the a2a parity) then applies a ~60 s
 //! per-frame gap timeout reset by ANY frame, `InfProgress` included.
 //! `InfRefused` and a pre-header gap timeout are before-first-byte (the
 //! requester's chain walks on); after `InfRespHeader` everything is
 //! verbatim — a stream that dies mid-body is truncation (no `InfEnd`),
-//! never a retry. Post-header there is no application timeout: a stalled
-//! silent generation is the QUIC idle timeout's to kill (surfacing as
-//! truncation).
+//! never a retry. Post-header there is no application timeout.
+//!
+//! **Corrected 2026-09-17 by the gortyn/4.1 P4-8 measurement.** This
+//! paragraph used to justify the heartbeat with "model load and long
+//! prefill are silent windows that WOULD kill a naive stream", and that is
+//! not so. The ~30 s QUIC idle timeout is indeed not overridden (noq's
+//! `TransportConfig` default, RFC 9308 §3.2) and proxd's own keepalive
+//! pingers do exist only on presence connections — but iroh 1.0.1 sets a
+//! TRANSPORT-level `keep_alive_interval` of 5 s on every connection
+//! (`iroh/src/endpoint/quic.rs`), so the transport PINGs under the
+//! application and the idle timer never expires while the peer is
+//! reachable. Measured: one accepted stream, silent in both directions for
+//! 75 s on a connection with no other traffic, still carried a byte —
+//! `measure_a_silent_accepted_stream_against_the_quic_idle_timeout` in the
+//! `agent` module. `ssh.rs`'s "iroh keeps a reachable connection alive
+//! below this protocol" was the accurate half of the tree's two comments.
+//!
+//! The heartbeat is NOT thereby unnecessary, and must not be removed: it is
+//! what resets the requester's own ~60 s application gap timeout, and it is
+//! the requester's only evidence that a silent server is still working
+//! rather than wedged. What changed is the REASON, not the design. A
+//! stalled silent generation post-header is still reaped — by an
+//! UNREACHABLE peer's idle timeout, which is the case `lib.rs`'s
+//! "Keepalive vs the QUIC idle timeout" section describes and which this
+//! measurement does not touch.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, PoisonError, RwLock};
