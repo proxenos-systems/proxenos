@@ -617,3 +617,198 @@ async fn reason_samples_include_extension_and_stateful_bind_refusals() {
         "an authenticated named remote peer's sample must not count synthetic self/nonmember opens"
     );
 }
+
+// ---- The security review's Q3: what the upstream agent will actually hold ----
+
+/// How many concurrent connections a REAL `ssh-agent` serves before it refuses.
+///
+/// # Why this needs a number
+///
+/// Each accepted stream carries its OWN upstream connection (P4-22), and the
+/// mesh layer admits `AGENT_PEER_STREAM_LIMIT` = 64 streams per peer. At the
+/// fleet's nine members that is **576 potential concurrent upstream
+/// connections** against a single `ssh-agent` process — and nothing in this
+/// seat bounds them. `AGENT_PENDING_SIGN_LIMIT` bounds pending SIGNS, not
+/// sockets: an idle stream holds its connection open without ever taking a
+/// sign permit.
+///
+/// If the agent's ceiling is below 576 then some number of members can exhaust
+/// it, and the failure lands on the OPERATOR — their own `git push` gets a
+/// dead agent socket. That is a denial of service on precisely the thing this
+/// tenant exists to protect, so the bound cannot stay unmeasured. It is the
+/// same defect class as OQ5 and OQ6: a resource bound asserted rather than
+/// measured.
+///
+/// Opt-in (`PROXENOS_LIVE_AGENT_FD_MEASUREMENT=1`); needs OpenSSH.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn measure_the_upstream_agents_concurrent_connection_ceiling() {
+    if std::env::var_os("PROXENOS_LIVE_AGENT_FD_MEASUREMENT").is_none() {
+        eprintln!(
+            "DEFERRED[opt-in]: set PROXENOS_LIVE_AGENT_FD_MEASUREMENT=1 to run the \
+             gortyn/4.2 upstream-connection-ceiling measurement (needs OpenSSH)"
+        );
+        return;
+    }
+    for tool in ["ssh-agent", "ssh-add", "ssh-keygen"] {
+        assert!(
+            which(tool).is_some(),
+            "INSTRUMENT: {tool} is not on PATH, so the ceiling cannot be measured"
+        );
+    }
+
+    /// Past 9 members x 64 streams, so the fleet's worst case is inside the
+    /// range rather than at its edge.
+    const PROBE_TO: usize = 700;
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("upstream.sock");
+    run(
+        dir.path(),
+        &socket,
+        "ssh-keygen",
+        &["-q", "-t", "ed25519", "-N", "", "-f", "key"],
+    )
+    .await;
+    let mut agent = tokio::process::Command::new("ssh-agent")
+        .arg("-D")
+        .arg("-a")
+        .arg(&socket)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !socket.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("INSTRUMENT: ssh-agent never bound its socket");
+    run(dir.path(), &socket, "ssh-add", &["key"]).await;
+
+    // Hold every connection OPEN, and prove each one is live by completing an
+    // identities round trip on it. A connect that succeeds but is never served
+    // would overstate the ceiling.
+    let mut held: Vec<UnixStream> = Vec::new();
+    let mut failure = None;
+    for n in 1..=PROBE_TO {
+        let mut stream = match UnixStream::connect(&socket).await {
+            Ok(stream) => stream,
+            Err(error) => {
+                failure = Some(format!("connect failed at {n}: {error}"));
+                break;
+            }
+        };
+        if stream
+            .write_all(&encode_frame(kind::REQUEST_IDENTITIES, &[]).unwrap())
+            .await
+            .is_err()
+        {
+            failure = Some(format!("write failed at {n}"));
+            break;
+        }
+        match tokio::time::timeout(Duration::from_secs(5), read_frame(&mut stream)).await {
+            Ok(Ok(frame)) if frame.kind() == 12 => held.push(stream),
+            Ok(Ok(frame)) => {
+                failure = Some(format!("unexpected reply {} at {n}", frame.kind()));
+                break;
+            }
+            Ok(Err(_)) => {
+                failure = Some(format!("the agent closed the connection at {n}"));
+                break;
+            }
+            Err(_) => {
+                failure = Some(format!("the agent stopped answering at {n}"));
+                break;
+            }
+        }
+    }
+
+    eprintln!("\n=== gortyn/4.2 security-review Q3 — the upstream's connection ceiling ===");
+    eprintln!("concurrent connections served:  {}", held.len());
+    eprintln!(
+        "outcome:                        {}",
+        failure
+            .clone()
+            .unwrap_or_else(|| format!("no ceiling found below {PROBE_TO}"))
+    );
+    eprintln!(
+        "the fleet's worst case:         {} (9 members x AGENT_PEER_STREAM_LIMIT {})",
+        9 * proxenos_mesh::AGENT_PEER_STREAM_LIMIT,
+        proxenos_mesh::AGENT_PEER_STREAM_LIMIT,
+    );
+    eprintln!(
+        "verdict:                        {}\n",
+        if held.len() >= 9 * proxenos_mesh::AGENT_PEER_STREAM_LIMIT as usize {
+            "the agent outlasts the fleet's worst case; no seat-side cap is needed for IT"
+        } else {
+            "THE FLEET CAN EXHAUST THE OPERATOR'S AGENT — a seat-side bound is required"
+        }
+    );
+
+    agent.kill().await.ok();
+    drop(held);
+
+    // The leg that makes the first one mean something. The agent above
+    // inherited THIS PROCESS's descriptor limit, which is high; an operator's
+    // agent is launched by launchd (or a login shell) with whatever limit that
+    // gives it. So the first leg does not answer "is the operator safe" — it
+    // answers "does ssh-agent impose a cap of its own", and the answer is no.
+    // Run it again under a DELIBERATELY low limit to find what actually
+    // governs the ceiling.
+    const CONSTRAINED: usize = 128;
+    let socket = dir.path().join("constrained.sock");
+    let mut agent = tokio::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "ulimit -n {CONSTRAINED}; exec ssh-agent -D -a {}",
+            socket.display()
+        ))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !socket.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("INSTRUMENT: the constrained ssh-agent never bound its socket");
+
+    let mut held: Vec<UnixStream> = Vec::new();
+    for _ in 0..PROBE_TO {
+        let Ok(mut stream) = UnixStream::connect(&socket).await else {
+            break;
+        };
+        if stream
+            .write_all(&encode_frame(kind::REQUEST_IDENTITIES, &[]).unwrap())
+            .await
+            .is_err()
+        {
+            break;
+        }
+        match tokio::time::timeout(Duration::from_secs(5), read_frame(&mut stream)).await {
+            Ok(Ok(frame)) if frame.kind() == 12 => held.push(stream),
+            _ => break,
+        }
+    }
+    eprintln!(
+        "under a {CONSTRAINED}-descriptor limit the SAME agent served: {}",
+        held.len()
+    );
+    eprintln!(
+        "=> the ceiling is the agent's RLIMIT_NOFILE, not a cap of its own. The fleet's \n\
+         worst case of {} exhausts any agent whose limit is below it.\n",
+        9 * proxenos_mesh::AGENT_PEER_STREAM_LIMIT
+    );
+    agent.kill().await.ok();
+
+    assert!(
+        held.len() < PROBE_TO,
+        "INSTRUMENT: the constrained agent was not actually constrained, so this \
+         leg proves nothing about what governs the ceiling"
+    );
+}

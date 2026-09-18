@@ -2621,3 +2621,81 @@ async fn an_open_time_refusal_is_never_advisory_at_any_posture() {
         );
     }
 }
+
+/// **Security review Q3.** The daemon-wide upstream-connection bound refuses
+/// rather than spending the operator's agent descriptors, and the slot is held
+/// for the CONNECTION's life rather than a request's.
+///
+/// Measured: `ssh-agent` imposes no cap of its own — its ceiling is its
+/// `RLIMIT_NOFILE`, and a launchd-started agent inherits 256 on macOS, so it
+/// serves roughly 246. The mesh admits 64 streams per peer, so nine members
+/// reach 576 and would exhaust that twice over, locking the OPERATOR out of
+/// their own signing key. This is the bound that stops it.
+///
+/// The second half is the one a reader might not expect: an IDLE stream keeps
+/// its slot. Its socket is still open, so a permit released at the end of a
+/// request would bound nothing.
+#[tokio::test]
+async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_agent() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let sink = Sink::ok();
+
+    // Fill every slot. Each stream makes ONE request, then goes idle — it
+    // still holds its upstream connection, and therefore its permit.
+    let mut held: Vec<Box<dyn AgentSession>> = Vec::new();
+    for _ in 0..AGENT_UPSTREAM_CONNECTION_LIMIT {
+        let mut session = rig.accept(endpoint(2)).await;
+        let outcome = session
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                identities_request().into(),
+                &sink,
+            )
+            .await;
+        assert!(
+            matches!(outcome, AgentOutcome::Reply(_)),
+            "the first {AGENT_UPSTREAM_CONNECTION_LIMIT} streams are served: {}",
+            describe(&outcome)
+        );
+        held.push(session);
+    }
+
+    // One more. Every earlier stream is IDLE, so if the permit were a
+    // request's rather than a connection's this would be served.
+    let mut over = rig.accept(endpoint(2)).await;
+    let outcome = over
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } | AgentOutcome::Refused { reason }
+            if reason == "upstream_unavailable"),
+        "past the bound the seat refuses rather than opening another socket on \
+         the operator's agent: {}",
+        describe(&outcome)
+    );
+
+    // Dropping a stream returns its slot: the bound is a bound, not a budget
+    // that runs out for the life of the daemon.
+    held.truncate(AGENT_UPSTREAM_CONNECTION_LIMIT - 1);
+    let mut after = rig.accept(endpoint(2)).await;
+    let outcome = after
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "a closed stream returns its slot: {}",
+        describe(&outcome)
+    );
+}

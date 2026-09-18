@@ -141,6 +141,41 @@ pub(crate) const AGENT_REFUSAL_EVENTS_PER_WINDOW: u32 = 4;
 /// minute") and the measurement does not argue for another.
 pub(crate) const AGENT_REFUSAL_WINDOW_SECS: u64 = 60;
 
+/// Upstream agent CONNECTIONS this daemon holds open across ALL peers.
+///
+/// Distinct from [`AGENT_PENDING_SIGN_LIMIT`], which bounds pending SIGNS. An
+/// idle accepted stream holds its upstream connection open (P4-22) without
+/// ever taking a sign permit, so that bound does not bound this resource at
+/// all — and the mesh layer admits `AGENT_PEER_STREAM_LIMIT` = 64 streams per
+/// peer, so nine members reach **576 concurrent upstream connections**.
+///
+/// # The measurement (gortyn/4.2 security review Q3, thor / macOS)
+///
+/// `measure_the_upstream_agents_concurrent_connection_ceiling` found that
+/// OpenSSH's `ssh-agent` imposes NO cap of its own: it served 700 concurrent
+/// connections without refusing. Its ceiling is its `RLIMIT_NOFILE` — the same
+/// agent under a deliberate 128-descriptor limit served 118. And
+/// `launchctl limit maxfiles` on this host is **256**, which is what a
+/// launchd-started agent inherits, so a real operator's agent serves roughly
+/// 246.
+///
+/// **576 exhausts 246 twice over.** Four busy members would leave the operator
+/// unable to reach their own agent — a denial of service on precisely the key
+/// this tenant exists to protect, and the failure lands on the operator rather
+/// than on the peers causing it.
+///
+/// # The derivation
+///
+/// The fleet gets at most half of a conservative agent, so the operator always
+/// keeps more capacity than the whole mesh can take: 128 against ~246 leaves
+/// ≥118 for the operator and their tools at every moment. Deliberately
+/// DAEMON-WIDE and not a smaller per-peer stream limit, for decision 2's own
+/// reason — a per-peer bound cannot bound nine peers.
+///
+/// A stream refused here is answered `upstream_unavailable`, which is what it
+/// is from the requester's side, and costs no new audit vocabulary.
+pub(crate) const AGENT_UPSTREAM_CONNECTION_LIMIT: usize = 128;
+
 /// Pending signs this daemon holds at its upstream agent across ALL peers.
 ///
 /// The per-peer turn already bounds one requester seat to ONE pending sign, so
@@ -210,6 +245,8 @@ struct Inner {
     budget: Arc<RefusalBudget>,
     /// The daemon-wide pending-sign cap.
     signs: Arc<tokio::sync::Semaphore>,
+    /// The daemon-wide cap on OPEN upstream connections.
+    upstreams: Arc<tokio::sync::Semaphore>,
 }
 
 impl KernelAgentHandler {
@@ -232,6 +269,7 @@ impl KernelAgentHandler {
                     AGENT_REFUSAL_WINDOW_SECS,
                 )),
                 signs: Arc::new(tokio::sync::Semaphore::new(AGENT_PENDING_SIGN_LIMIT)),
+                upstreams: Arc::new(tokio::sync::Semaphore::new(AGENT_UPSTREAM_CONNECTION_LIMIT)),
             }),
         }
     }
@@ -466,6 +504,10 @@ struct KeyHoldingSession {
     /// This stream's OWN upstream agent connection, never pooled, closed with
     /// the stream. Lazily dialed: an idle client holds no upstream connection.
     upstream: Option<UnixStream>,
+    /// Held for as long as `upstream` is open, and dropped with the session.
+    /// The permit is the CONNECTION's, not a request's: an idle stream keeps
+    /// its socket, so it must keep its slot.
+    upstream_permit: Option<tokio::sync::OwnedSemaphorePermit>,
     /// Counted over RECEIVED requests, from 0, for the cross-seat join.
     request_index: u64,
     tainted: bool,
@@ -484,6 +526,7 @@ impl KeyHoldingSession {
             connection_id: uuid::Uuid::new_v4().to_string(),
             driver: Connection::new(),
             upstream: None,
+            upstream_permit: None,
             request_index: 0,
             tainted: false,
             bind_attempt: None,
@@ -529,15 +572,31 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
 /// write.
 async fn round_trip(
     upstream: &mut Option<UnixStream>,
+    permit: &mut Option<tokio::sync::OwnedSemaphorePermit>,
+    upstreams: &Arc<tokio::sync::Semaphore>,
     path: &std::path::Path,
     request: &[u8],
 ) -> Result<proxenos_ssh_agent_broker::framing::Frame, UpstreamError> {
     if upstream.is_none() {
+        // The slot is taken BEFORE the socket, and held for the connection's
+        // whole life. The operator's agent has a finite descriptor budget and
+        // the local door does not queue behind this semaphore, so the fleet's
+        // share of it is bounded here or nowhere.
+        let Ok(slot) = upstreams.clone().try_acquire_owned() else {
+            tracing::warn!(
+                target: "mesh",
+                limit = AGENT_UPSTREAM_CONNECTION_LIMIT,
+                "agent tenant is at its daemon-wide upstream connection bound; \
+                 refusing rather than spending the operator's agent descriptors"
+            );
+            return Err(UpstreamError::Unavailable);
+        };
         *upstream = Some(
             UnixStream::connect(path)
                 .await
                 .map_err(|_| UpstreamError::Unavailable)?,
         );
+        *permit = Some(slot);
     }
     let agent = upstream.as_mut().expect("connected above");
     agent
@@ -577,6 +636,7 @@ impl AgentSession for KeyHoldingSession {
             connection_id,
             driver,
             upstream,
+            upstream_permit,
             request_index,
             tainted,
             bind_attempt,
@@ -741,7 +801,15 @@ impl AgentSession for KeyHoldingSession {
         let (reply, record) = match step {
             Step::Reply { frame, record } => (frame, record),
             Step::Identities(pending) => {
-                match round_trip(upstream, &inner.upstream, &[0, 0, 0, 1, 11]).await {
+                match round_trip(
+                    upstream,
+                    upstream_permit,
+                    &inner.upstreams,
+                    &inner.upstream,
+                    &[0, 0, 0, 1, 11],
+                )
+                .await
+                {
                     Ok(frame) => {
                         // Coverage read #2, from the SAME snapshot: the STANDING
                         // union only, so a prompt-only key is withheld.
@@ -852,8 +920,14 @@ impl AgentSession for KeyHoldingSession {
                             *local_close = Some("mesh_closed");
                             return AgentOutcome::End;
                         }
-                        match round_trip(upstream, &inner.upstream, &forward.upstream_frame.clone())
-                            .await
+                        match round_trip(
+                            upstream,
+                            upstream_permit,
+                            &inner.upstreams,
+                            &inner.upstream,
+                            &forward.upstream_frame.clone(),
+                        )
+                        .await
                         {
                             Ok(frame) => forward.relay(&frame),
                             Err(error) => {
