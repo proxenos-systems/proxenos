@@ -1414,18 +1414,20 @@ const INJECTED: Duration = Duration::from_millis(20);
 ///
 /// # What "very nearly" means, and why it is not "exactly"
 ///
-/// The kickoff predicted `added` would be UNCHANGED. Measured, it is not: on
-/// this rig `added` retains about 5% of whatever the upstream costs —
-/// 832 µs at no delay, 1,233 / 1,558 / 1,814 / 2,708 µs at 5 / 10 / 20 / 40
-/// ms of injected upstream delay. The residual GROWS with the delay, so it
-/// is a leak, not a fixed offset. A path delay shows the same ~7% excess, so
-/// the cause is not the upstream: it is that R's per-request clock includes a
-/// scheduler wake whose cost grows with how long the request took, in a test
-/// process running both seats and a real agent on four worker threads.
+/// The kickoff predicted `added` would be UNCHANGED. Measured, it is not: it
+/// retains a few percent of whatever the upstream costs — 832 µs at no delay,
+/// 1,233 / 1,558 / 1,814 / 2,708 µs at 5 / 10 / 20 / 40 ms of injected delay.
+/// The residual GROWS with the delay, so it is a leak, not a fixed offset. A
+/// path delay shows the same order of excess, so the cause is not the
+/// upstream: R's per-request clock includes a scheduler wake whose cost grows
+/// with how long the request took.
 ///
-/// That bias is recorded beside the baseline, because it does not vanish on
-/// the fleet — a seat whose upstream is Bitwarden (phase 3: 8,380 µs p50)
-/// would carry roughly 400 µs of it.
+/// Its SIZE is not stable and this must not be quoted as a coefficient: six
+/// runs across two hosts gave 0.5% to 6%, and the same Linux box gave 0.5%
+/// under load and 4% idle — an idle CPU parks in deeper C-states and wakes
+/// slower, so a quiet box makes this bias LARGER. Recorded beside the
+/// baseline; it does not vanish on the fleet, where a Bitwarden-backed seat
+/// (phase 3: 8,380 µs p50) would carry several hundred µs of it.
 ///
 /// The assertion is therefore a DISCRIMINATION, not a physical constant: a
 /// sound join leaks a few percent, a join that paired a dialed row with the
@@ -1716,8 +1718,10 @@ async fn measure_the_g5_forwarding_baseline() {
         echo_p50, warm.0, warm.0
     );
     eprintln!(
-        "\nInstrument bias, measured: `added` retains ~5-6% of whatever the request costs \
-         (proof (i)). NOT corrected for here.\n"
+        "\nInstrument bias: `added` retains a small fraction of what the request costs — \
+         0.5-6% of a 20 ms injection across six runs on two hosts, LARGER on an idle box \
+         (deeper C-states wake slower). Bounded, not constant; NOT corrected for here. \
+         See M4.3-baselines.md.\n"
     );
 }
 

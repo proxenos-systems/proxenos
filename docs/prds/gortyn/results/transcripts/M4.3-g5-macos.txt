@@ -1,34 +1,35 @@
 # gortyn/4.3 G5 baseline — recorded run
-# host: macOS 27.0 arm64, Darwin 27.0.0 arm64
+# host: thor, macOS 27.0 arm64, Darwin 27.0.0 arm64
+# load at start: 1.11 2.39 3.13
 # rustc: rustc 1.98.0 (88d9e12ae 2026-08-18)
 # nextest: cargo-nextest 0.9.137 (75ddba7e9 2026-05-26)
-# tree: 707e3d7dfb96af230fbe3b2cc18936e3ca65d305 (+ uncommitted C7)
 # openssh: OpenSSH_10.3p1, LibreSSL 3.3.6
+# tree: bbcc0f36 (C7) + the C8 docs
 
 ────────────
- Nextest run ID 8d1f38ae-2c26-49db-a07a-4fb4715e6024 with nextest profile: default
+ Nextest run ID 82ff3cee-da6d-4a5e-a088-758f22a623ae with nextest profile: default
        START [         ] (1/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_a_calibrated_path_delay_moves_added
-G5 instrument (ii): path +20000 µs -> added p50 919 -> 25461 µs, served p50 620 -> 1420 µs (tolerance 5808)
+G5 instrument (ii): path +20000 µs -> added p50 869 -> 25301 µs, served p50 596 -> 1507 µs (tolerance 5776)
 test mesh_agent::tests::g5::measure_g5_a_calibrated_path_delay_moves_added ... ok
-        PASS [   1.688s] (1/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_a_calibrated_path_delay_moves_added
+        PASS [   1.620s] (1/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_a_calibrated_path_delay_moves_added
        START [         ] (2/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_an_upstream_delay_all_but_cancels_out_of_added
-G5 instrument (i): upstream +20000 µs -> served p50 628 -> 22993 µs, added p50 949 -> 2189 µs (leaked 1240 µs, 6%)
+G5 instrument (i): upstream +20000 µs -> served p50 604 -> 23357 µs, added p50 871 -> 2155 µs (leaked 1284 µs, 6%)
 test mesh_agent::tests::g5::measure_g5_an_upstream_delay_all_but_cancels_out_of_added ... ok
-        PASS [   1.588s] (2/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_an_upstream_delay_all_but_cancels_out_of_added
+        PASS [   1.554s] (2/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_an_upstream_delay_all_but_cancels_out_of_added
        START [         ] (3/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_the_g5_forwarding_baseline
 === gortyn/4.3 G5 — forwarding overhead, one-host loopback rig ===
 host: macos
      label      p50 us      p95 us      max us       N
-  accepted         867        1155        1531     200
-     fresh        1438        1968        2050      25
-      cold        4505        4953        4953       5
+  accepted         857         917        1017     200
+     fresh        1317        1755        1822      25
+      cold        4289        4372        4372       5
 added = R.duration_us - K.duration_us for the SAME request (joined on correlation id + request_index, on two separate chains)
-K's own served-sign p50:         625 us
-between-run p50 movement (null): 19 us over 3 identical no-delay runs
-rig-timed REFUSED round trip:    p50 1610 us, p95 2176 us
-  NOT a path RTT and NOT subtracted: it is a whole round trip through both doors and K's verdict, and on this rig it EXCEEDS `added` itself (1610 vs 867 us p50), so `added - echo` would be negative. No instrument here isolates the loopback path's own RTT, and on loopback that RTT is a rounding error against the 867 us of non-path overhead `added` reports. The path term is 4.6's to measure, on a fleet where it is not.
-Instrument bias, measured: `added` retains ~5-6% of whatever the request costs (proof (i)). NOT corrected for here.
+K's own served-sign p50:         599 us
+between-run p50 movement (null): 21 us over 3 identical no-delay runs
+rig-timed REFUSED round trip:    p50 1563 us, p95 1623 us
+  NOT a path RTT and NOT subtracted: it is a whole round trip through both doors and K's verdict, and on this rig it EXCEEDS `added` itself (1563 vs 857 us p50), so `added - echo` would be negative. No instrument here isolates the loopback path's own RTT, and on loopback that RTT is a rounding error against the 857 us of non-path overhead `added` reports. The path term is 4.6's to measure, on a fleet where it is not.
+Instrument bias: `added` retains a HOST-DEPENDENT fraction of what the request costs — ~6% on macOS, ~0.5% on a 32-core Linux box (proof (i)). NOT corrected for here; see M4.3-baselines.md.
 test mesh_agent::tests::g5::measure_the_g5_forwarding_baseline ... ok
-        PASS [   1.418s] (3/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_the_g5_forwarding_baseline
+        PASS [   1.322s] (3/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_the_g5_forwarding_baseline
 ────────────
-     Summary [   4.695s] 3 tests run: 3 passed, 281 skipped
+     Summary [   4.497s] 3 tests run: 3 passed, 281 skipped
