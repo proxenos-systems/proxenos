@@ -103,29 +103,1457 @@ async fn availability_does_not_judge_which_seat() {
     }
 }
 
-/// S4a's forwarding door is the honest stub: it accepts nothing. A sandbox
-/// that reaches it has its connections refused rather than served locally —
-/// the one outcome that can never leak the dialing seat's own upstream to a
-/// sandbox that asked for another seat's keys.
+// =============================================================================
+// The forwarding door (S4b): P4-35…43, P4-45
+// =============================================================================
+
+use super::forward::{
+    AgentDoors, AgentForwarder, ForwardError, ForwardOpenError, ForwardSlot, ForwardStream,
+    ForwarderSlot, StreamGone, relayed_reason,
+};
+use proptest::strategy::Strategy as _;
+use prost::Message as _;
+use proxenos_audit::AuditQuery;
+use proxenos_sandbox::agent::AgentConnectionSink as _;
+use proxenos_ssh_agent_broker::framing::encode_frame;
+use proxenos_ssh_agent_broker::generators::{
+    KeyAlgorithm, TestKey, encode_session_bind, encode_sign_request,
+};
+use proxenos_ssh_agent_broker::identities::{Identity, encode_identities_answer};
+use proxenos_ssh_agent_broker::wire::Writer;
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use tokio::net::UnixListener;
+
+/// Another key-holding seat, for the K1-behind-K2 cases.
+const OTHER_TARGET: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
+const RECIPE_HASH: &str = "5f2c0e7a9b1d4c6e8f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d1e";
+const FAILURE_BYTES: [u8; 5] = [0, 0, 0, 1, 5];
+
+// ---- the counting fake -------------------------------------------------------
+
+/// What the fake key-holding seat does with one request. Absent a script it
+/// answers as an honest seat would.
+#[derive(Clone)]
+enum Answer {
+    Reply(Vec<u8>),
+    Refused(String),
+    Lost,
+    Violation,
+    Hang,
+}
+
+#[derive(Clone, Copy)]
+enum Kill {
+    Lost,
+    Violation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Opened {
+    target: String,
+    correlation_id: String,
+    slot: Option<ForwardSlot>,
+}
+
+#[derive(Default)]
+struct Seen {
+    /// Every open ATTEMPT that reached the seam, refused ones included — the
+    /// dial events of this rig.
+    opens: Vec<Opened>,
+    /// Every message put on any stream, in order: the mesh's frame counter.
+    frames: Vec<Vec<u8>>,
+    live: usize,
+    peak: usize,
+    resets: usize,
+    /// Streams that ended WITHOUT a reset: the dialer's FIN.
+    fins: usize,
+}
+
+/// The second implementer of the seam: a key-holding seat that counts. It is
+/// what makes "ZERO frames on the mesh" and "zero dial events" assertions
+/// about the door rather than about an iroh rig.
+struct Fake {
+    seen: Mutex<Seen>,
+    refuse_open: Mutex<Option<ForwardOpenError>>,
+    script: Mutex<VecDeque<Answer>>,
+    kill: tokio::sync::watch::Sender<Option<Kill>>,
+    /// The key-holding seat's per-peer stream bound, as this seat meets it.
+    peer_stream_limit: usize,
+    key: TestKey,
+}
+
+impl Fake {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            seen: Mutex::new(Seen::default()),
+            refuse_open: Mutex::new(None),
+            script: Mutex::new(VecDeque::new()),
+            kill: tokio::sync::watch::channel(None).0,
+            // `proxenos_mesh::AGENT_PEER_STREAM_LIMIT`, restated: this module
+            // must build without the mesh crate. The adapter's const
+            // assertion is what ties the door's bound to the real number.
+            peer_stream_limit: 64,
+            key: TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]),
+        })
+    }
+
+    fn script(&self, answers: impl IntoIterator<Item = Answer>) {
+        self.script.lock().unwrap().extend(answers);
+    }
+
+    /// An honest seat's identities answer, as its own filter leaves it: plain
+    /// keys, each comment its fingerprint. `[type] ++ payload`, unframed.
+    fn identities_message(&self) -> Vec<u8> {
+        let blob = self.key.public_blob();
+        let fingerprint = Fingerprint::of_blob(&blob);
+        encode_identities_answer(&[Identity {
+            blob: &blob,
+            comment: fingerprint.as_str().as_bytes(),
+        }])
+        .unwrap()[4..]
+            .to_vec()
+    }
+
+    fn sign_message() -> Vec<u8> {
+        let mut w = Writer::new();
+        w.put_string(b"a signature from the key-holding seat");
+        encode_frame(14, &w.into_bytes()).unwrap()[4..].to_vec()
+    }
+
+    fn honest(&self, message: &[u8]) -> Answer {
+        Answer::Reply(match message[0] {
+            11 => self.identities_message(),
+            13 => Self::sign_message(),
+            27 => vec![6],
+            other => panic!("a message of type {other} must never cross"),
+        })
+    }
+}
+
+/// `Arc<Fake>` is the forwarder, so a test keeps its handle on the counters.
+struct FakeForwarder(Arc<Fake>);
+
+#[async_trait::async_trait]
+impl AgentForwarder for FakeForwarder {
+    async fn open(
+        &self,
+        target_device_uuid: &str,
+        correlation_id: &str,
+        slot: Option<ForwardSlot>,
+    ) -> Result<Box<dyn ForwardStream>, ForwardOpenError> {
+        let fake = &self.0;
+        let mut seen = fake.seen.lock().unwrap();
+        seen.opens.push(Opened {
+            target: target_device_uuid.to_owned(),
+            correlation_id: correlation_id.to_owned(),
+            slot,
+        });
+        if let Some(refusal) = fake.refuse_open.lock().unwrap().take() {
+            return Err(refusal);
+        }
+        if seen.live >= fake.peer_stream_limit {
+            return Err(ForwardOpenError::Refused("peer_stream_limit".into()));
+        }
+        seen.live += 1;
+        seen.peak = seen.peak.max(seen.live);
+        Ok(Box::new(FakeStream {
+            fake: fake.clone(),
+            kill: fake.kill.subscribe(),
+            reset: false,
+        }))
+    }
+}
+
+struct FakeStream {
+    fake: Arc<Fake>,
+    kill: tokio::sync::watch::Receiver<Option<Kill>>,
+    reset: bool,
+}
+
+impl Drop for FakeStream {
+    fn drop(&mut self) {
+        let mut seen = self.fake.seen.lock().unwrap();
+        seen.live -= 1;
+        if !self.reset {
+            seen.fins += 1;
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ForwardStream for FakeStream {
+    async fn request(
+        &mut self,
+        message: Zeroizing<Vec<u8>>,
+    ) -> Result<Zeroizing<Vec<u8>>, ForwardError> {
+        let answer = {
+            self.fake.seen.lock().unwrap().frames.push(message.to_vec());
+            let scripted = self.fake.script.lock().unwrap().pop_front();
+            scripted.unwrap_or_else(|| self.fake.honest(&message))
+        };
+        match answer {
+            Answer::Reply(reply) => Ok(Zeroizing::new(reply)),
+            Answer::Refused(reason) => Err(ForwardError::Refused(reason)),
+            Answer::Lost => Err(ForwardError::Gone(StreamGone::Lost("gap timeout".into()))),
+            Answer::Violation => {
+                // The client stream resets before it reports a violation.
+                self.reset();
+                Err(ForwardError::Gone(StreamGone::Violation(
+                    "request arrived at the dialer".into(),
+                )))
+            }
+            Answer::Hang => std::future::pending().await,
+        }
+    }
+
+    async fn idle(&mut self) -> StreamGone {
+        loop {
+            match *self.kill.borrow_and_update() {
+                Some(Kill::Lost) => return StreamGone::Lost("dead connection".into()),
+                Some(Kill::Violation) => {
+                    self.reset = true;
+                    self.fake.seen.lock().unwrap().resets += 1;
+                    return StreamGone::Violation("reply with nothing pending".into());
+                }
+                None => {}
+            }
+            if self.kill.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        if !self.reset {
+            self.reset = true;
+            self.fake.seen.lock().unwrap().resets += 1;
+        }
+    }
+}
+
+// ---- the rig -------------------------------------------------------------------
+
+struct DoorRig {
+    doors: AgentDoors,
+    fake: Arc<Fake>,
+    scope: AgentScope,
+    forward: AgentForwardScope,
+    session: String,
+    key: TestKey,
+    host: TestKey,
+    /// Message types this seat's OWN upstream agent was asked for. A
+    /// forwarding door must leave it empty, always (P4-40).
+    local_upstream: Arc<Mutex<Vec<u8>>>,
+    upstream_task: tokio::task::JoinHandle<()>,
+    pool: sqlx::SqlitePool,
+    _dir: TempDir,
+}
+
+impl Drop for DoorRig {
+    fn drop(&mut self) {
+        self.upstream_task.abort();
+    }
+}
+
+async fn insert_capability(
+    pool: &sqlx::SqlitePool,
+    session: &str,
+    grant: &CapabilityGrant,
+    kind: &str,
+) -> proxenos_types::CapabilityId {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let id = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, ?, ?, ?, ?, ?, ?, 'forward-test')")
+        .bind(id.to_string()).bind(kind).bind(proxenos_capabilities::encode_grant(grant))
+        .bind(USER).bind(session).bind(session).bind(&now).execute(pool).await.unwrap();
+    proxenos_types::CapabilityId(id)
+}
+
+async fn insert_session(pool: &sqlx::SqlitePool, auth: &str) -> String {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let later = (OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .format(&Rfc3339)
+        .unwrap();
+    let session = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, client_host, opened_at, expires_at) VALUES (?, ?, ?, 'forward-test', '0', 'localhost', ?, ?)")
+        .bind(&session).bind(USER).bind(auth).bind(&now).bind(&later).execute(pool).await.unwrap();
+    session
+}
+
+/// One sandbox row under `session`, with its own presence capability — the
+/// audit log's sandbox attribution is a foreign key.
+async fn insert_sandbox(pool: &sqlx::SqlitePool, session: &str) -> AgentScope {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let lifecycle = insert_capability(
+        pool,
+        session,
+        &CapabilityGrant::sandbox_lifecycle_any(),
+        "sandbox_lifecycle",
+    )
+    .await;
+    let sandbox = SandboxId(uuid::Uuid::new_v4());
+    sqlx::query("INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, created_at, label) VALUES (?, 'native_linux', ?, ?, ?, ?, X'', X'', 1000, ?, 'forward-test')")
+        .bind(sandbox.0.to_string()).bind(format!("forward-{}", sandbox.0)).bind(USER).bind(session)
+        .bind(lifecycle.0.to_string()).bind(&now).execute(pool).await.unwrap();
+    AgentScope {
+        sandbox,
+        session: proxenos_types::SessionId(session.parse().unwrap()),
+        capability: insert_capability(
+            pool,
+            session,
+            &CapabilityGrant::AgentBrokering,
+            "agent_brokering",
+        )
+        .await,
+    }
+}
+
+impl DoorRig {
+    /// A dialing seat named [`SEAT`], with NO grant set installed — so at
+    /// `on` its LOCAL door refuses every sign — forwarding to `target` under
+    /// a tag-29 capability minted for `capability_target`.
+    async fn new(posture: EnforcePosture, target: &str, capability_target: &str) -> Self {
+        use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+        let (dir, mut broker) = broker(true, true).await;
+        // The shared fixture's plane is `Off`; this rig's is the caller's.
+        let root = MeshRoot::generate();
+        let now = now_unix();
+        let endpoint = [1u8; 32];
+        let cert = root
+            .mint(CertPayload {
+                endpoint_id: endpoint.to_vec(),
+                device_uuid: SEAT.to_owned(),
+                chain_depth: 1,
+                not_before_unix: now - 60,
+                not_after_unix: now + 3600,
+                ..Default::default()
+            })
+            .unwrap();
+        let membership = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &[cert], &[]).unwrap(),
+            &root.root_public_sec1(),
+            now,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let pool = store.pool().clone();
+        broker.plane = Arc::new(GrantPlane::new(
+            Arc::new(proxenos_kernel::SqliteGrantLedger::new(pool.clone())),
+            Arc::new(RwLock::new(membership)),
+            endpoint,
+            Some(proxenos_types::UserId(USER.parse().unwrap())),
+            proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+            posture,
+        ));
+
+        let stamp = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        let auth = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO users (id, handle, display_name, created_at, updated_at) VALUES (?, 'forward-test', 'Forward test', ?, ?)")
+            .bind(USER).bind(&stamp).bind(&stamp).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) VALUES (?, ?, 'local_os', '{}', ?)")
+            .bind(&auth).bind(USER).bind(&stamp).execute(&pool).await.unwrap();
+        let session = insert_session(&pool, &auth).await;
+        let scope = insert_sandbox(&pool, &session).await;
+        let forward = AgentForwardScope {
+            target_device_uuid: target.to_owned(),
+            capability: insert_capability(
+                &pool,
+                &session,
+                &CapabilityGrant::AgentForward {
+                    target_device_uuids: vec![capability_target.to_owned()],
+                },
+                "agent_forward",
+            )
+            .await,
+            recipe_content_hash: RECIPE_HASH.to_owned(),
+        };
+
+        // This seat's OWN agent. It records and refuses: a forwarding door
+        // that ever reached it has already failed.
+        let listener = UnixListener::bind(dir.path().join("upstream.sock")).unwrap();
+        let local_upstream = Arc::new(Mutex::new(Vec::new()));
+        let recorded = local_upstream.clone();
+        let upstream_task = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let recorded = recorded.clone();
+                tokio::spawn(async move {
+                    while let Ok(frame) = read_frame(&mut socket).await {
+                        recorded.lock().unwrap().push(frame.kind());
+                        if socket.write_all(&FAILURE_BYTES).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        let fake = Fake::new();
+        let forwarder = ForwarderSlot::default();
+        assert!(forwarder.set(Arc::new(FakeForwarder(fake.clone()))).is_ok());
+        drop(store);
+        Self {
+            doors: AgentDoors { broker, forwarder },
+            fake,
+            scope,
+            forward,
+            session,
+            key: TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]),
+            host: TestKey::from_seed(KeyAlgorithm::Ed25519, [3; 32]),
+            local_upstream,
+            upstream_task,
+            pool,
+            _dir: dir,
+        }
+    }
+
+    async fn forwarding(posture: EnforcePosture) -> Self {
+        Self::new(posture, FORWARD_TARGET, FORWARD_TARGET).await
+    }
+
+    fn connect(&self) -> (UnixStream, CancellationToken, tokio::task::JoinHandle<()>) {
+        self.connect_as(self.scope, self.forward.clone())
+    }
+
+    fn connect_as(
+        &self,
+        scope: AgentScope,
+        forward: AgentForwardScope,
+    ) -> (UnixStream, CancellationToken, tokio::task::JoinHandle<()>) {
+        let (client, socket) = UnixStream::pair().unwrap();
+        let stop = CancellationToken::new();
+        let child = stop.clone();
+        let doors = self.doors.clone();
+        let task = tokio::spawn(async move {
+            doors.serve_forward(scope, &forward, socket, child).await;
+        });
+        (client, stop, task)
+    }
+
+    async fn revoke(&self, capability: proxenos_types::CapabilityId) {
+        sqlx::query(
+            "UPDATE capabilities SET revoked_at = issued_at, revoke_reason = 'test' WHERE id = ?",
+        )
+        .bind(capability.0.to_string())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn rows(&self) -> Vec<AgentRequestPayload> {
+        self.doors
+            .broker
+            .audit
+            .query(AuditQuery {
+                event_kind: Some("agent.request".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entry| AgentRequestPayload::decode(entry.payload.as_slice()).unwrap())
+            .collect()
+    }
+
+    async fn closes(&self) -> Vec<AgentConnectionClosedPayload> {
+        self.doors
+            .broker
+            .audit
+            .query(AuditQuery {
+                event_kind: Some("agent.connection_closed".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entry| AgentConnectionClosedPayload::decode(entry.payload.as_slice()).unwrap())
+            .collect()
+    }
+
+    fn seen<T>(&self, read: impl FnOnce(&Seen) -> T) -> T {
+        read(&self.fake.seen.lock().unwrap())
+    }
+
+    fn bind(&self, forwarding: u8) -> Vec<u8> {
+        let bind = encode_session_bind(
+            &self.host.public_blob(),
+            &[8; 32],
+            &self.host.sign(&[8; 32]),
+            forwarding,
+        );
+        encode_frame(27, &bind.bytes).unwrap()
+    }
+
+    fn sign(&self) -> Vec<u8> {
+        sign_request(&self.key, &sshsig("git"))
+    }
+}
+
+const IDENTITIES: [u8; 5] = [0, 0, 0, 1, 11];
+
+fn sshsig(namespace: &str) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.put_raw(b"SSHSIG")
+        .put_string(namespace.as_bytes())
+        .put_string(b"")
+        .put_string(b"sha256")
+        .put_string(&[7; 32]);
+    w.into_bytes()
+}
+
+/// A host-bound userauth under session id `[8; 32]` — the one [`DoorRig::bind`]
+/// proves.
+fn userauth(key: &TestKey, host: &TestKey) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.put_string(&[8; 32])
+        .put_u8(50)
+        .put_string(b"git")
+        .put_string(b"ssh-connection")
+        .put_string(b"publickey-hostbound-v00@openssh.com")
+        .put_u8(1)
+        .put_string(b"ssh-ed25519")
+        .put_string(&key.public_blob())
+        .put_string(&host.public_blob());
+    w.into_bytes()
+}
+
+fn sign_request(key: &TestKey, data: &[u8]) -> Vec<u8> {
+    encode_frame(13, &encode_sign_request(&key.public_blob(), data, 0).bytes).unwrap()
+}
+
+/// One request, and the reply's RAW bytes — several pins are about exactly
+/// which bytes the client is handed.
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut S, request: &[u8]) -> Vec<u8> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        socket.write_all(request).await.unwrap();
+        let mut header = [0u8; 4];
+        socket.read_exact(&mut header).await.unwrap();
+        let mut reply = header.to_vec();
+        reply.resize(4 + u32::from_be_bytes(header) as usize, 0);
+        socket.read_exact(&mut reply[4..]).await.unwrap();
+        reply
+    })
+    .await
+    .expect("the door must answer")
+}
+
+/// The serve task's end, bounded: a door that fails to CLOSE a connection it
+/// must close is a red, not a hung run.
+async fn ends(task: tokio::task::JoinHandle<()>) {
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the door ends the connection")
+        .unwrap();
+}
+
+async fn reads_eof<S: AsyncRead + Unpin>(socket: &mut S) -> bool {
+    matches!(
+        tokio::time::timeout(Duration::from_secs(5), socket.read(&mut [0u8; 1])).await,
+        Ok(Ok(0))
+    )
+}
+
+// ---- P4-35 ---------------------------------------------------------------------
+
+/// P4-35: the forward capability is value-checked per request against EXACTLY
+/// `{the door's target}`, and the engine re-validates its kind, holder and
+/// coverage each time. The discriminating row is the first: a capability
+/// minted for K1 behind a door targeting K2. An EMPTY requested set — the
+/// lattice bottom — passes against it, which is the splice this pin reds on.
 #[tokio::test]
-async fn the_forward_door_stub_serves_nothing() {
-    let (_dir, broker) = broker(true, true).await;
-    let handle = broker.open_forward(
-        AgentScope {
-            sandbox: SandboxId(uuid::Uuid::new_v4()),
-            session: proxenos_types::SessionId(uuid::Uuid::new_v4()),
-            capability: proxenos_types::CapabilityId(uuid::Uuid::new_v4()),
-        },
-        AgentForwardScope {
-            target_device_uuid: FORWARD_TARGET.into(),
-            capability: proxenos_types::CapabilityId(uuid::Uuid::new_v4()),
-            recipe_content_hash: String::new(),
-        },
+async fn a_forward_capability_that_does_not_cover_the_doors_target_refuses_before_any_dial() {
+    // (what the door is handed as its tag-29 capability, why it must refuse)
+    for case in ["minted for another seat", "another kind", "another holder"] {
+        let rig = DoorRig::new(EnforcePosture::Off, FORWARD_TARGET, OTHER_TARGET).await;
+        let mut forward = rig.forward.clone();
+        match case {
+            "minted for another seat" => {}
+            "another kind" => forward.capability = rig.scope.capability,
+            "another holder" => {
+                let auth: String = sqlx::query_scalar("SELECT id FROM auth_methods")
+                    .fetch_one(&rig.pool)
+                    .await
+                    .unwrap();
+                let stranger = insert_session(&rig.pool, &auth).await;
+                forward.capability = insert_capability(
+                    &rig.pool,
+                    &stranger,
+                    &CapabilityGrant::AgentForward {
+                        target_device_uuids: vec![FORWARD_TARGET.to_owned()],
+                    },
+                    "agent_forward",
+                )
+                .await;
+            }
+            _ => unreachable!(),
+        }
+        let (mut client, _stop, task) = rig.connect_as(rig.scope, forward.clone());
+        assert_eq!(
+            exchange(&mut client, &IDENTITIES).await,
+            FAILURE_BYTES,
+            "{case}"
+        );
+        ends(task).await;
+        assert!(
+            reads_eof(&mut client).await,
+            "{case}: the connection closes"
+        );
+        assert!(
+            rig.seen(|s| s.opens.is_empty()),
+            "{case}: refused BEFORE any mesh contact"
+        );
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), 1, "{case}");
+        assert_eq!(rows[0].reason, "capability_denied", "{case}");
+        assert_eq!(
+            rows[0].presence_capability,
+            rig.scope.capability.0.to_string()
+        );
+        assert_eq!(
+            rows[0].forward_capability,
+            forward.capability.0.to_string(),
+            "{case}: the row names the capability that refused"
+        );
+        assert_eq!(rows[0].direction, "dialed");
+        assert_eq!(rows[0].request_index, None, "refused before forwarding");
+        assert_eq!(rig.closes().await[0].reason, "capability_denied", "{case}");
+    }
+}
+
+/// P4-35: revoking EITHER capability refuses an EXISTING connection at its
+/// next request, before any mesh contact, and the row says which. A presence
+/// denial leaves `forward_capability` empty — tag 29 was never reached.
+#[tokio::test]
+async fn revoking_either_capability_refuses_an_existing_connection_and_the_row_names_which() {
+    for revoke_forward in [false, true] {
+        let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+        let (mut client, _stop, task) = rig.connect();
+        assert_eq!(exchange(&mut client, &IDENTITIES).await[4], 12);
+        rig.revoke(if revoke_forward {
+            rig.forward.capability
+        } else {
+            rig.scope.capability
+        })
+        .await;
+        assert_eq!(exchange(&mut client, &rig.sign()).await, FAILURE_BYTES);
+        ends(task).await;
+        assert!(reads_eof(&mut client).await);
+        assert_eq!(
+            rig.seen(|s| s.frames.len()),
+            1,
+            "the refused sign never reached the mesh"
+        );
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[0].forward_capability,
+            rig.forward.capability.0.to_string(),
+            "a served row carries both checked capabilities"
+        );
+        assert_eq!(rows[1].reason, "capability_denied");
+        assert_eq!(
+            rows[1].presence_capability,
+            rig.scope.capability.0.to_string()
+        );
+        assert_eq!(
+            rows[1].forward_capability,
+            if revoke_forward {
+                rig.forward.capability.0.to_string()
+            } else {
+                String::new()
+            },
+            "forward_capability is set IFF tag 29 is the check that refused"
+        );
+        assert_eq!(
+            rows[1].posture, "",
+            "a forwarding door reports no enforcement mode"
+        );
+        let closes = rig.closes().await;
+        assert_eq!(closes[0].reason, "capability_denied");
+        assert_eq!(closes[0].direction, "dialed");
+        assert_eq!(closes[0].peer_device_uuid, FORWARD_TARGET);
+        assert_eq!(
+            closes[0].correlation_id, rows[0].correlation_id,
+            "the close row joins the stream the connection had opened"
+        );
+    }
+}
+
+/// The denial is single-sited: ONE literal in the door's sources, in the one
+/// capability site both doors call. A second producer would let one door's
+/// refusal drift from the other's, and collapses the G1 rig's discrimination.
+#[test]
+fn the_capability_denial_has_exactly_one_producer() {
+    let sources = [
+        include_str!("../agent.rs"),
+        include_str!("forward.rs"),
+        include_str!("mesh_forward.rs"),
+    ];
+    let literal = concat!("\"capability", "_denied\"");
+    assert_eq!(
+        sources
+            .iter()
+            .map(|s| s.matches(literal).count())
+            .sum::<usize>(),
+        1,
+        "exactly one `capability_denied` literal, inside `check_request_capabilities`"
     );
-    let (client, sandbox_side) = tokio::io::duplex(64);
+    assert!(sources[0].contains("async fn check_request_capabilities"));
+}
+
+// ---- P4-36 ---------------------------------------------------------------------
+
+/// P4-36: the dialing seat is at `on` with NO grant set, where its LOCAL door
+/// refuses every sign — shown first, so the contrast is measured and not
+/// assumed. The forwarding door on the same seat serves the same sign,
+/// because grants are the ENFORCING seat's and this door runs no verdict; it
+/// hands the client the key-holding seat's identities answer byte for byte;
+/// and its rows leave the three local-verdict fields EMPTY.
+#[tokio::test]
+async fn a_door_at_on_with_no_grants_forwards_a_sign_and_relays_identities_unfiltered() {
+    let rig = DoorRig::forwarding(EnforcePosture::On).await;
+
+    let (mut local, socket) = UnixStream::pair().unwrap();
+    let stop = CancellationToken::new();
+    let (broker, scope, child) = (rig.doors.broker.clone(), rig.scope, stop.clone());
+    let local_task = tokio::spawn(async move { broker.serve(scope, socket, child).await });
+    assert_eq!(exchange(&mut local, &rig.sign()).await, FAILURE_BYTES);
+    stop.cancel();
+    ends(local_task).await;
+    let local_rows = rig.rows().await;
+    assert_eq!(
+        local_rows[0].reason, "key_not_covered",
+        "the LOCAL door refuses here"
+    );
+    assert_eq!(local_rows[0].posture, "on");
+
+    let (mut client, stop, task) = rig.connect();
+    let identities = exchange(&mut client, &IDENTITIES).await;
+    assert_eq!(
+        identities[4..],
+        rig.fake.identities_message()[..],
+        "the client receives the key-holding seat's answer, not one filtered by local coverage"
+    );
+    let signed = exchange(&mut client, &rig.sign()).await;
+    assert_eq!(signed[4..], Fake::sign_message()[..]);
+    stop.cancel();
+    ends(task).await;
+
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 3);
+    for row in &rows[1..] {
+        assert_eq!(row.outcome, "served");
+        assert_eq!(row.direction, "dialed");
+        assert_eq!(row.peer_device_uuid, FORWARD_TARGET);
+        assert_eq!(row.posture, "");
+        assert_eq!(row.key_covered, None);
+        assert_eq!(row.advisory_denial, "");
+        assert_eq!(row.grant_id, "", "no local grant authorized this");
+    }
+    assert_eq!(rows[1].identities_answered, Some(1));
+    assert_eq!(rows[1].identities_withheld, Some(0));
+    assert!(rig.local_upstream.lock().unwrap().is_empty());
+}
+
+/// The structural half of P4-36 and P4-40, which no behaviour test can show
+/// exhaustively: the door's source never reads the seat's enforcement mode,
+/// never asks for a grant verdict or a covered-key set, and has no path to
+/// this seat's own agent. The capability site's one mode read is in
+/// `agent.rs`, for the LOCAL door's row only.
+#[test]
+fn the_forwarding_door_never_reads_the_seats_grants_or_its_own_agent() {
+    let door = include_str!("forward.rs");
+    for forbidden in [
+        ".posture()",
+        "signing_verdict",
+        "covered_signing_keys",
+        ".keys()",
+        "round_trip",
+        ".upstream",
+        "UnixStream",
+    ] {
+        assert!(!door.contains(forbidden), "forward.rs names `{forbidden}`");
+    }
+    // And it names no mesh type: the no-mesh lane builds and tests it.
+    assert!(!door.contains(concat!("proxenos", "_mesh")));
+}
+
+// ---- P4-37 ---------------------------------------------------------------------
+
+/// P4-37: identities, a session-bind and a sign cross IN ORDER as the raw
+/// messages the client sent (`[type] ++ payload`, no second length), on ONE
+/// stream whose open carried the slot; `query`, which the core also answers
+/// itself, does NOT cross; and `request_index` counts forwarded requests only.
+#[tokio::test]
+async fn the_crossing_set_crosses_in_order_as_raw_messages_with_the_slot() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    let (mut client, stop, task) = rig.connect();
+    let bind = rig.bind(0);
+    let sign = sign_request(&rig.key, &userauth(&rig.key, &rig.host));
+    let mut query = Writer::new();
+    query.put_string(b"query");
+    let query = encode_frame(27, &query.into_bytes()).unwrap();
+
+    assert_eq!(exchange(&mut client, &IDENTITIES).await[4], 12);
+    assert_eq!(exchange(&mut client, &query).await[4], 29, "answered here");
+    assert_eq!(exchange(&mut client, &bind).await, [0, 0, 0, 1, 6]);
+    assert_eq!(
+        exchange(&mut client, &sign).await[4..],
+        Fake::sign_message()[..]
+    );
+    stop.cancel();
+    ends(task).await;
+
+    rig.seen(|seen| {
+        assert_eq!(
+            seen.frames,
+            [
+                IDENTITIES[4..].to_vec(),
+                bind[4..].to_vec(),
+                sign[4..].to_vec()
+            ],
+            "exactly the crossing set, in order, byte for byte"
+        );
+        assert_eq!(seen.opens.len(), 1, "one stream for the connection's life");
+        assert_eq!(seen.opens[0].target, FORWARD_TARGET);
+        assert_eq!(
+            seen.opens[0].slot,
+            Some(ForwardSlot {
+                sandbox_id: rig.scope.sandbox.0.to_string(),
+                recipe_content_hash: RECIPE_HASH.into(),
+            }),
+            "a sandbox door ALWAYS sends the slot"
+        );
+        let id = &seen.opens[0].correlation_id;
+        assert_eq!(
+            uuid::Uuid::parse_str(id).unwrap().to_string(),
+            *id,
+            "the correlation id is a canonical uuid"
+        );
+    });
+    let rows = rig.rows().await;
+    assert_eq!(
+        rows.iter().map(|r| r.request_index).collect::<Vec<_>>(),
+        [Some(0), None, Some(1), Some(2)],
+        "the index counts FORWARDED requests; a local answer has none"
+    );
+    let correlation = rig.seen(|s| s.opens[0].correlation_id.clone());
+    assert!(rows.iter().all(|r| r.correlation_id == correlation));
+    assert_eq!(rows[2].bound_by, "session_bind");
+    assert_eq!(rows[3].bind_attempt, "verified");
+}
+
+/// P4-37's other half: for a bind the local driver VERIFIED and would have
+/// answered SUCCESS itself, the client receives the KEY-HOLDING seat's answer
+/// — here a refusal. And a raw create's slot is still sent, with an empty hash.
+#[tokio::test]
+async fn the_client_receives_the_key_holding_seats_answer_to_a_bind() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    rig.fake
+        .script([Answer::Refused("bind_signature_invalid".into())]);
+    let mut raw_create = rig.forward.clone();
+    raw_create.recipe_content_hash = String::new();
+    let (mut client, stop, task) = rig.connect_as(rig.scope, raw_create);
+    assert_eq!(exchange(&mut client, &rig.bind(0)).await, FAILURE_BYTES);
+    // Refused per REQUEST: the stream and the connection stand.
+    assert_eq!(exchange(&mut client, &IDENTITIES).await[4], 12);
+    stop.cancel();
+    ends(task).await;
+    let rows = rig.rows().await;
+    assert_eq!(rows[0].outcome, "refused");
+    assert_eq!(rows[0].reason, "bind_signature_invalid");
+    assert_eq!(rows[0].request_index, Some(0));
+    rig.seen(|seen| {
+        assert_eq!(seen.opens.len(), 1);
+        assert_eq!(
+            seen.opens[0].slot,
+            Some(ForwardSlot {
+                sandbox_id: rig.scope.sandbox.0.to_string(),
+                recipe_content_hash: String::new(),
+            })
+        );
+    });
+}
+
+// ---- P4-38 ---------------------------------------------------------------------
+
+/// P4-38: a forbidden type, a malformed to-be-signed blob and everything on a
+/// tainted connection are refused HERE with zero frames on the mesh and zero
+/// dial events; and a taint on a connection whose stream is already open
+/// CLOSES that stream — a FIN, not a reset — and never opens another.
+#[tokio::test]
+async fn hygiene_refusals_put_nothing_on_the_mesh_and_a_taint_closes_an_open_stream() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    let malformed = sign_request(&rig.key, b"neither userauth nor SSHSIG");
+
+    let (mut client, stop, task) = rig.connect();
+    assert_eq!(
+        exchange(&mut client, &[0, 0, 0, 1, 17]).await,
+        FAILURE_BYTES
+    );
+    assert_eq!(exchange(&mut client, &malformed).await, FAILURE_BYTES);
+    assert_eq!(exchange(&mut client, &rig.bind(1)).await[4], 28);
+    for request in [IDENTITIES.to_vec(), rig.sign(), rig.bind(0)] {
+        assert_eq!(exchange(&mut client, &request).await, FAILURE_BYTES);
+    }
+    stop.cancel();
+    ends(task).await;
+    rig.seen(|seen| {
+        assert!(seen.frames.is_empty(), "ZERO frames: {:?}", seen.frames);
+        assert!(seen.opens.is_empty(), "and no dial event");
+    });
+    let rows = rig.rows().await;
+    assert_eq!(
+        rows.iter().map(|r| r.reason.as_str()).collect::<Vec<_>>(),
+        [
+            "forbidden_type",
+            "malformed",
+            "bind_forwarding",
+            "tainted",
+            "tainted",
+            "tainted"
+        ]
+    );
+    assert!(rows.iter().all(|r| r.request_index.is_none()));
     assert!(
-        !handle.push(Box::new(sandbox_side)),
-        "the stub door must refuse every connection until S4b lands the real one"
+        rows.iter()
+            .all(|r| r.direction == "dialed" && r.posture.is_empty())
     );
-    drop(client);
+
+    // The same taint, on a connection that already holds a stream.
+    let (mut client, stop, task) = rig.connect();
+    assert_eq!(exchange(&mut client, &IDENTITIES).await[4], 12);
+    assert_eq!(rig.seen(|s| (s.live, s.fins)), (1, 0));
+    assert_eq!(exchange(&mut client, &rig.bind(1)).await[4], 28);
+    assert_eq!(
+        rig.seen(|s| (s.live, s.fins, s.resets)),
+        (0, 1, 0),
+        "the taint closed the stream with a FIN: a local taint is not a wire violation"
+    );
+    assert_eq!(exchange(&mut client, &rig.sign()).await, FAILURE_BYTES);
+    rig.seen(|seen| {
+        assert_eq!(seen.frames.len(), 1, "the tainting bind never crossed");
+        assert_eq!(seen.opens.len(), 1, "and no second stream is ever opened");
+    });
+    stop.cancel();
+    ends(task).await;
+}
+
+// ---- P4-39 ---------------------------------------------------------------------
+
+/// P4-39: however the stream dies under a pending request, the client gets
+/// the FAILURE byte and then EOF; the request row says `stream_lost`; the
+/// close row says `mesh_closed` for a loss and `framing` for a violation; the
+/// dead connection never opens a second stream — a request PIPELINED behind
+/// the lost one is the probe — and the door keeps serving new connections.
+#[tokio::test]
+async fn a_lost_stream_fails_the_request_closes_the_connection_and_is_never_re_streamed() {
+    for (name, answer, close, reset) in [
+        (
+            "a dead stream or a gap timeout",
+            Answer::Lost,
+            "mesh_closed",
+            false,
+        ),
+        (
+            "a violation the client stream saw",
+            Answer::Violation,
+            "framing",
+            true,
+        ),
+        (
+            "a reply of the wrong type, which only the door can see",
+            Answer::Reply(vec![12, 0, 0, 0, 0]),
+            "framing",
+            true,
+        ),
+    ] {
+        let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+        let (mut client, _stop, task) = rig.connect();
+        assert_eq!(exchange(&mut client, &IDENTITIES).await[4], 12, "{name}");
+        rig.fake.script([answer]);
+        let mut pipelined = rig.sign();
+        pipelined.extend_from_slice(&rig.sign());
+        assert_eq!(
+            exchange(&mut client, &pipelined).await,
+            FAILURE_BYTES,
+            "{name}"
+        );
+        ends(task).await;
+        assert!(
+            reads_eof(&mut client).await,
+            "{name}: the connection CLOSES"
+        );
+        rig.seen(|seen| {
+            assert_eq!(seen.opens.len(), 1, "{name}: never re-streamed");
+            assert_eq!(
+                seen.frames.len(),
+                2,
+                "{name}: the pipelined sign never crossed"
+            );
+            assert_eq!(
+                seen.resets == 1,
+                reset,
+                "{name}: a violation is RESET, a loss is not"
+            );
+        });
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), 2, "{name}");
+        assert_eq!(
+            (rows[1].outcome.as_str(), rows[1].reason.as_str()),
+            ("refused", "stream_lost")
+        );
+        assert_eq!(rows[1].detail, "", "{name}");
+        assert_eq!(rows[1].request_index, Some(1), "{name}: it WAS forwarded");
+        let closes = rig.closes().await;
+        assert_eq!(closes[0].reason, close, "{name}");
+        assert_eq!(closes[0].correlation_id, rows[1].correlation_id, "{name}");
+
+        let (mut fresh, stop, task) = rig.connect();
+        assert_eq!(
+            exchange(&mut fresh, &rig.sign()).await[4],
+            14,
+            "{name}: the door keeps serving NEW connections"
+        );
+        assert_eq!(rig.seen(|s| s.opens.len()), 2);
+        stop.cancel();
+        ends(task).await;
+    }
+}
+
+/// Accepted-idle liveness is the door's (ruled Q-A): a stream that dies with
+/// NO request pending closes the local connection then, not at the client's
+/// next sign — and writes no request row, because nothing was judged.
+#[tokio::test]
+async fn a_stream_that_dies_while_idle_closes_the_local_connection() {
+    for (kill, close) in [(Kill::Lost, "mesh_closed"), (Kill::Violation, "framing")] {
+        let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+        let (mut client, _stop, task) = rig.connect();
+        assert_eq!(exchange(&mut client, &IDENTITIES).await[4], 12);
+        rig.fake.kill.send_replace(Some(kill));
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the idle loss ends the connection")
+            .unwrap();
+        assert!(reads_eof(&mut client).await);
+        assert_eq!(
+            rig.rows().await.len(),
+            1,
+            "no row for a loss nobody was waiting on"
+        );
+        assert_eq!(rig.closes().await[0].reason, close);
+    }
+}
+
+/// Teardown while a forwarded request is PENDING: the biased stop arm drops
+/// the forward mid-await. The stream ends with the connection (a FIN, so the
+/// key-holding seat cancels the request), the close row is `sandbox_closed`
+/// and carries the stream's correlation id, and there is no request row —
+/// the local door's documented gap, inherited.
+#[tokio::test]
+async fn teardown_under_a_pending_forward_ends_the_stream_and_records_the_close() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    rig.fake.script([Answer::Hang]);
+    let (mut client, stop, task) = rig.connect();
+    client.write_all(&rig.sign()).await.unwrap();
+    while rig.seen(|s| s.frames.is_empty()) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    stop.cancel();
+    ends(task).await;
+    assert_eq!(rig.seen(|s| (s.live, s.fins, s.resets)), (0, 1, 0));
+    assert!(rig.rows().await.is_empty());
+    let closes = rig.closes().await;
+    assert_eq!(closes[0].reason, "sandbox_closed");
+    assert_eq!(
+        closes[0].correlation_id,
+        rig.seen(|s| s.opens[0].correlation_id.clone())
+    );
+}
+
+// ---- P4-40 / P4-41 / P4-42 -------------------------------------------------------
+
+/// P4-40 + P4-41: a refusal is FINAL — one frame, no retry, no rewrite, and
+/// never this seat's own agent, which is configured here and would answer. A
+/// registered reason is recorded verbatim and an unregistered one as the one
+/// fixed string; the client is handed exactly the FAILURE byte either way.
+/// A per-request refusal leaves the stream and the connection up.
+#[tokio::test]
+async fn a_refusal_is_final_relayed_through_the_gate_and_never_falls_back() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    rig.fake.script([
+        Answer::Refused("budget_exhausted".into()),
+        Answer::Refused("a reason this build never registered\nagent.request forged".into()),
+    ]);
+    let (mut client, stop, task) = rig.connect();
+    assert_eq!(exchange(&mut client, &rig.sign()).await, FAILURE_BYTES);
+    assert_eq!(exchange(&mut client, &rig.sign()).await, FAILURE_BYTES);
+    assert_eq!(
+        exchange(&mut client, &rig.sign()).await[4],
+        14,
+        "the stream and the connection stood through both refusals"
+    );
+    stop.cancel();
+    ends(task).await;
+    rig.seen(|seen| {
+        assert_eq!(seen.frames.len(), 3, "one frame per request: no retry");
+        assert_eq!(seen.opens.len(), 1);
+    });
+    let rows = rig.rows().await;
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.outcome.as_str(), r.reason.as_str(), r.detail.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("refused", "budget_exhausted", ""),
+            ("refused", "unregistered_refusal_reason", ""),
+            ("served", "", ""),
+        ]
+    );
+    assert_eq!(
+        rows.iter().map(|r| r.request_index).collect::<Vec<_>>(),
+        [Some(0), Some(1), Some(2)]
+    );
+    assert!(
+        rig.local_upstream.lock().unwrap().is_empty(),
+        "a refusal never falls back to this seat's own agent"
+    );
+}
+
+/// Ruled Q-B: a refused or failed OPEN answers FAILURE, writes the request
+/// row without an index — nothing was forwarded — and closes the local
+/// connection `mesh_closed`; it is never retried. P4-42: a PATH failure is
+/// `peer_unreachable`, never an `upstream_*` fault of the key-holding seat's
+/// agent, although the core terminal the pending is resolved through says so.
+#[tokio::test]
+async fn a_failed_open_is_final_and_a_path_failure_is_never_an_upstream_fault() {
+    for (name, refusal, reason) in [
+        (
+            "refused at open, registered",
+            Some(ForwardOpenError::Refused("no_matching_grant".into())),
+            "no_matching_grant",
+        ),
+        (
+            "refused at open, unregistered",
+            Some(ForwardOpenError::Refused("made up".into())),
+            "unregistered_refusal_reason",
+        ),
+        (
+            "unreachable",
+            Some(ForwardOpenError::Unreachable("dial timed out".into())),
+            "peer_unreachable",
+        ),
+        ("no mesh seam landed", None, "peer_unreachable"),
+    ] {
+        let mut rig = DoorRig::forwarding(EnforcePosture::Off).await;
+        match refusal {
+            Some(refusal) => *rig.fake.refuse_open.lock().unwrap() = Some(refusal),
+            None => rig.doors.forwarder = ForwarderSlot::default(),
+        }
+        let (mut client, _stop, task) = rig.connect();
+        assert_eq!(
+            exchange(&mut client, &rig.sign()).await,
+            FAILURE_BYTES,
+            "{name}"
+        );
+        ends(task).await;
+        assert!(reads_eof(&mut client).await, "{name}");
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), 1, "{name}");
+        assert_eq!(
+            (rows[0].outcome.as_str(), rows[0].reason.as_str()),
+            ("refused", reason)
+        );
+        assert_eq!(rows[0].detail, "", "{name}");
+        assert!(!rows[0].reason.starts_with("upstream_"), "{name}");
+        assert_eq!(rows[0].request_index, None, "{name}: nothing was forwarded");
+        assert!(
+            !rows[0].key_fingerprint.is_empty(),
+            "{name}: the parsed context stays"
+        );
+        assert_eq!(rig.closes().await[0].reason, "mesh_closed", "{name}");
+        assert!(rig.seen(|s| s.opens.len()) <= 1, "{name}: never retried");
+        assert!(rig.seen(|s| s.frames.is_empty()), "{name}");
+        assert!(rig.local_upstream.lock().unwrap().is_empty(), "{name}");
+    }
+}
+
+/// P4-41, the table: every registered reason relays as itself, and nothing
+/// else relays at all — near-misses, padding, and a row-forging newline
+/// included.
+#[test]
+fn the_relay_gate_table() {
+    for registered in proxenos_audit::AGENT_REQUEST_REASONS
+        .iter()
+        .chain(proxenos_audit::GRANT_DENIAL_REASONS)
+    {
+        assert_eq!(relayed_reason(registered), *registered);
+    }
+    for unregistered in [
+        "",
+        " ",
+        "Budget_Exhausted",
+        "budget_exhausted ",
+        " budget_exhausted",
+        "budget_exhausted\n",
+        "stream_lost\nagent.request",
+        "no_matching_grant\0",
+        "unregistered",
+        "a future reason",
+    ] {
+        assert_eq!(
+            relayed_reason(unregistered),
+            "unregistered_refusal_reason",
+            "{unregistered:?}"
+        );
+    }
+    assert_eq!(
+        relayed_reason(&"x".repeat(1 << 20)),
+        "unregistered_refusal_reason"
+    );
+}
+
+// ---- P4-43 ---------------------------------------------------------------------
+
+/// P4-43: a forwarding target equal to THIS seat never dials — zero dial
+/// events on the seam — and is refused `self_dial`, closing the connection.
+#[tokio::test]
+async fn a_target_equal_to_this_seat_never_dials() {
+    let rig = DoorRig::new(EnforcePosture::Off, SEAT, SEAT).await;
+    let (mut client, _stop, task) = rig.connect();
+    assert_eq!(exchange(&mut client, &IDENTITIES).await, FAILURE_BYTES);
+    ends(task).await;
+    assert!(reads_eof(&mut client).await);
+    assert!(rig.seen(|s| s.opens.is_empty()), "ZERO dial events");
+    let rows = rig.rows().await;
+    assert_eq!(
+        (rows[0].outcome.as_str(), rows[0].reason.as_str()),
+        ("refused", "self_dial")
+    );
+    assert_eq!(rows[0].request_index, None);
+    assert_eq!(rows[0].correlation_id, "", "no stream was ever attempted");
+    assert_eq!(rig.closes().await[0].reason, "mesh_closed");
+}
+
+// ---- P4-45 ---------------------------------------------------------------------
+
+/// P4-45 (ruled Q-C): the per-door cap is STRUCTURAL. A door drives at most
+/// `AGENT_DRIVEN_LIMIT` connections, a queued connection holds no stream, and
+/// the map is 1:1 — so a sandbox that fills its own door AND its queue with
+/// signing clients holds `AGENT_DRIVEN_LIMIT` streams at the key-holding seat,
+/// below that seat's per-peer bound, and a second door on the same seat still
+/// opens. Un-cap the accept loop and the first door takes all 64.
+#[tokio::test]
+async fn a_saturated_door_leaves_a_second_door_able_to_open() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    let greedy = rig.doors.open_forward(rig.scope, rig.forward.clone());
+    let mut held = Vec::new();
+    for wave in 0..2 {
+        for _ in 0..AGENT_DRIVEN_LIMIT {
+            let (mut client, door_side) = tokio::io::duplex(1 << 16);
+            assert!(
+                greedy.push(Box::new(door_side)),
+                "wave {wave}: within the door's budget"
+            );
+            client.write_all(&IDENTITIES).await.unwrap();
+            held.push(client);
+        }
+        if wave == 0 {
+            // The first wave is DRIVEN: every client is answered.
+            for client in &mut held {
+                let mut reply = [0u8; 5];
+                tokio::time::timeout(Duration::from_secs(10), client.read_exact(&mut reply))
+                    .await
+                    .expect("a driven connection is answered")
+                    .unwrap();
+                assert_eq!(reply[4], 12);
+            }
+        }
+    }
+    // The second wave is QUEUED: no task, so no stream, however long it waits.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        rig.seen(|s| (s.live, s.peak, s.opens.len())),
+        (AGENT_DRIVEN_LIMIT, AGENT_DRIVEN_LIMIT, AGENT_DRIVEN_LIMIT),
+        "one door holds exactly its driven limit at the key-holding seat"
+    );
+
+    let second_scope = insert_sandbox(&rig.pool, &rig.session).await;
+    let second = rig.doors.open_forward(second_scope, rig.forward.clone());
+    let (mut client, door_side) = tokio::io::duplex(1 << 16);
+    assert!(second.push(Box::new(door_side)));
+    assert_eq!(
+        exchange(&mut client, &IDENTITIES).await[4],
+        12,
+        "a second door on the same seat still opens"
+    );
+    assert_eq!(rig.seen(|s| s.live), AGENT_DRIVEN_LIMIT + 1);
+    drop((greedy, second, held));
+}
+
+// ---- the crossing predicate: table + proptest twins ---------------------------------
+
+/// Drive ONE frame through a fresh core connection (after `prelude`) and ask
+/// the door's predicate about the step.
+fn crosses(prelude: &[Vec<u8>], frame: &[u8]) -> Option<u8> {
+    let coverage = Coverage {
+        keys: &[],
+        advisory: true,
+    };
+    let mut driver = Connection::new();
+    for earlier in prelude {
+        driver.push(earlier).unwrap();
+        // A `Reply` needs no resolution, and the preludes are binds.
+        assert!(matches!(
+            driver.next(&coverage).unwrap(),
+            Some(Step::Reply { .. })
+        ));
+    }
+    driver.push(frame).ok()?;
+    let step = driver.next(&coverage).ok()??;
+    forward::crossing_reply(&step)
+}
+
+/// P4-37/P4-38, the table: exactly identities, an admitted sign and a
+/// VERIFIED session-bind cross, each with the reply type the key-holding seat
+/// must answer; every local refusal, `query`, and everything on a tainted
+/// connection stays here.
+#[test]
+fn the_crossing_predicate_table() {
+    let key = TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]);
+    let host = TestKey::from_seed(KeyAlgorithm::Ed25519, [3; 32]);
+    let bind = |signer: &TestKey, forwarding: u8| {
+        let bind = encode_session_bind(
+            &host.public_blob(),
+            &[8; 32],
+            &signer.sign(&[8; 32]),
+            forwarding,
+        );
+        encode_frame(27, &bind.bytes).unwrap()
+    };
+    let mut query = Writer::new();
+    query.put_string(b"query");
+    let query = encode_frame(27, &query.into_bytes()).unwrap();
+    let mut unknown_extension = Writer::new();
+    unknown_extension.put_string(b"not-an-extension@example.com");
+    let unknown_extension = encode_frame(27, &unknown_extension.into_bytes()).unwrap();
+    let sign = sign_request(&key, &sshsig("git"));
+    let tainted = vec![bind(&host, 1)];
+    let bound = vec![bind(&host, 0)];
+
+    // (what, the frames before it, the frame, the reply type it crosses for)
+    type Case<'a> = (&'a str, &'a [Vec<u8>], Vec<u8>, Option<u8>);
+    let cases: Vec<Case<'_>> = vec![
+        ("identities", &[], IDENTITIES.to_vec(), Some(12)),
+        ("an admitted sign", &[], sign.clone(), Some(14)),
+        ("a verified bind", &[], bind(&host, 0), Some(6)),
+        (
+            "a bound sign",
+            &bound,
+            sign_request(&key, &userauth(&key, &host)),
+            Some(14),
+        ),
+        ("a forwarding bind", &[], bind(&host, 1), None),
+        (
+            "a bind the signature does not prove",
+            &[],
+            bind(&key, 0),
+            None,
+        ),
+        ("a second bind", &bound, bind(&host, 0), None),
+        ("query", &[], query, None),
+        ("an unsupported extension", &[], unknown_extension, None),
+        ("a forbidden type", &[], vec![0, 0, 0, 1, 17], None),
+        ("an unknown type", &[], vec![0, 0, 0, 1, 200], None),
+        ("a malformed sign", &[], sign_request(&key, b"junk"), None),
+        ("an unbound sign on a bound connection", &bound, sign, None),
+        (
+            "identities on a tainted connection",
+            &tainted,
+            IDENTITIES.to_vec(),
+            None,
+        ),
+        (
+            "a bind on a tainted connection",
+            &tainted,
+            bind(&host, 0),
+            None,
+        ),
+    ];
+    for (name, prelude, frame, expected) in cases {
+        assert_eq!(crosses(prelude, &frame), expected, "{name}");
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig {
+        cases: 512,
+        ..proptest::prelude::ProptestConfig::default()
+    })]
+
+    /// The crossing predicate's twin: whatever bytes a sandbox sends, a
+    /// message crosses only as one of the three crossing types, paired with
+    /// that type's OWN reply — so an arbitrary frame can never be forwarded
+    /// as something else, and a type outside the set never leaves the seat.
+    #[test]
+    fn only_the_three_crossing_types_ever_cross(
+        kind in proptest::prop_oneof![
+            proptest::prelude::Just(11u8),
+            proptest::prelude::Just(13u8),
+            proptest::prelude::Just(27u8),
+            proptest::prelude::any::<u8>(),
+        ],
+        payload in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..256),
+        tainted in proptest::prelude::any::<bool>(),
+    ) {
+        let host = TestKey::from_seed(KeyAlgorithm::Ed25519, [3; 32]);
+        let prelude = if tainted {
+            let bind = encode_session_bind(&host.public_blob(), &[8; 32], &host.sign(&[8; 32]), 1);
+            vec![encode_frame(27, &bind.bytes).unwrap()]
+        } else {
+            Vec::new()
+        };
+        let crossed = crosses(&prelude, &encode_frame(kind, &payload).unwrap());
+        if tainted {
+            proptest::prop_assert_eq!(crossed, None, "nothing crosses a tainted connection");
+        }
+        match crossed {
+            None => {}
+            Some(expect) => proptest::prop_assert!(
+                matches!((kind, expect), (11, 12) | (13, 14) | (27, 6)),
+                "type {} crossed expecting {}", kind, expect
+            ),
+        }
+    }
+
+    /// The relay gate's twin: the recorded reason is ALWAYS one of this
+    /// seat's own registered strings or the one fixed string, and equals the
+    /// remote text only when that text is registered.
+    #[test]
+    fn the_relay_gate_never_records_remote_text(
+        remote in proptest::prop_oneof![
+            proptest::sample::select(proxenos_audit::AGENT_REQUEST_REASONS)
+                .prop_map(|r| r.to_owned()),
+            (proptest::sample::select(proxenos_audit::AGENT_REQUEST_REASONS), ".{0,3}")
+                .prop_map(|(r, suffix)| format!("{r}{suffix}")),
+            ".{0,64}".prop_map(|s: String| s),
+        ],
+    ) {
+        let registered = |r: &str| {
+            proxenos_audit::AGENT_REQUEST_REASONS.contains(&r)
+                || proxenos_audit::GRANT_DENIAL_REASONS.contains(&r)
+        };
+        let recorded = relayed_reason(&remote);
+        proptest::prop_assert!(registered(recorded));
+        if registered(&remote) {
+            proptest::prop_assert_eq!(recorded, remote.as_str());
+        } else {
+            proptest::prop_assert_eq!(recorded, "unregistered_refusal_reason");
+        }
+    }
 }
