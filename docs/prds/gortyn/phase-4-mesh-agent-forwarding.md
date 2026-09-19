@@ -2006,7 +2006,11 @@ with what this contributes and what it does not.
 - **P4-60** The close: `0.27.0` (after `cargo clean`), the docs-cited counts,
   the invariants delta, per-item close texts.
 
-*Close texts (2026-09-19, gortyn/4.3 — the dialing seat, built across three
+*Close texts (2026-09-19, gortyn/4.3 — the dialing seat. Evidence
+[`results/M4.3.jsonl`](results/M4.3.jsonl), collected on CI run 35430155093
+at `07b9d5d8` — every lane green, Windows included; verdict MET. That record
+REFERENCES the items below by pinned line rather than copying them; the close
+texts here are the authority. Built across three
 sub-PRs into the feature branch: [#342](https://github.com/proxenos-systems/proxenos/pull/342)
 (S4a, tag 29 and the create gates, merged at `c2fd6a04`),
 [#343](https://github.com/proxenos-systems/proxenos/pull/343) (S4b, the mesh
