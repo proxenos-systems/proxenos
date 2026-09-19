@@ -108,8 +108,8 @@ async fn availability_does_not_judge_which_seat() {
 // =============================================================================
 
 use super::forward::{
-    AgentDoors, AgentForwarder, ForwardError, ForwardOpenError, ForwardSlot, ForwardStream,
-    ForwarderSlot, StreamGone, relayed_reason,
+    AgentDoors, AgentForwarder, DOOR_AUTHORED_REASONS, ForwardError, ForwardOpenError, ForwardSlot,
+    ForwardStream, ForwarderSlot, StreamGone, relayed_reason,
 };
 use proptest::strategy::Strategy as _;
 use prost::Message as _;
@@ -789,11 +789,7 @@ async fn revoking_either_capability_refuses_an_existing_connection_and_the_row_n
 /// refusal drift from the other's, and collapses the G1 rig's discrimination.
 #[test]
 fn the_capability_denial_has_exactly_one_producer() {
-    let sources = [
-        include_str!("../agent.rs"),
-        include_str!("forward.rs"),
-        include_str!("mesh_forward.rs"),
-    ];
+    let sources = door_sources();
     let literal = concat!("\"capability", "_denied\"");
     assert_eq!(
         sources
@@ -804,6 +800,127 @@ fn the_capability_denial_has_exactly_one_producer() {
         "exactly one `capability_denied` literal, inside `check_request_capabilities`"
     );
     assert!(sources[0].contains("async fn check_request_capabilities"));
+}
+
+/// The door's three sources with `DOOR_AUTHORED_REASONS`' own declaration cut
+/// out, so a scrape for a reason LITERAL sees only the sites that author one.
+///
+/// The const necessarily spells all five, and it is a classification, not a
+/// producer: counting it would red `the_capability_denial_has_exactly_one_producer`
+/// and would make the partition below compare a list against itself.
+fn door_sources() -> [String; 3] {
+    let forward = include_str!("forward.rs");
+    let anchor = concat!("const DOOR_AUTHORED", "_REASONS: &[&str] = &[");
+    let (before, rest) = forward
+        .split_once(anchor)
+        .expect("DOOR_AUTHORED_REASONS not found — the scrape anchor moved");
+    let after = rest
+        .split_once("\n];")
+        .expect("DOOR_AUTHORED_REASONS is unclosed")
+        .1;
+    [
+        include_str!("../agent.rs").to_string(),
+        format!("{before}{after}"),
+        include_str!("mesh_forward.rs").to_string(),
+    ]
+}
+
+/// R0 (gortyn/4.4): the excluded set is DECLARED once, beside the gate, and
+/// proved here against what the door's sources actually author. Every
+/// registered reason the door mentions is either authored by it — and so never
+/// relayable from a remote — or carries an explicit reason why a mention is not
+/// authorship. A sixth producer added without classifying it reds HERE rather
+/// than silently narrowing the gate, which is the same no-silent-fail-open
+/// property `proxenos-audit` keeps over its own broker/non-broker partition.
+#[test]
+fn the_relay_gate_excludes_exactly_the_reasons_this_door_authors() {
+    /// Registered reasons the door's sources MENTION without authoring. Each
+    /// entry carries why the mention is not a producer; a scrape cannot tell
+    /// the difference, and a reader of the gate must not have to guess.
+    const MENTIONED_BUT_NOT_AUTHORED: &[(&str, &str)] = &[(
+        "tainted",
+        "read, never written: `request_row` maps a reason of \"tainted\" onto \
+         the payload's `tainted` bool",
+    )];
+
+    let sources = door_sources();
+    let mentioned: std::collections::BTreeSet<&str> = proxenos_audit::AGENT_REQUEST_REASONS
+        .iter()
+        .copied()
+        .filter(|reason| {
+            let literal = format!("\"{reason}\"");
+            sources.iter().any(|s| s.contains(&literal))
+        })
+        .collect();
+    let classified: std::collections::BTreeSet<&str> = DOOR_AUTHORED_REASONS
+        .iter()
+        .copied()
+        .chain(MENTIONED_BUT_NOT_AUTHORED.iter().map(|(reason, _)| *reason))
+        .collect();
+    assert_eq!(
+        mentioned, classified,
+        "every registered reason the dialing door's sources mention must be \
+         classified: authored by this door (so never relayed from a remote), or \
+         listed in MENTIONED_BUT_NOT_AUTHORED with the reason a mention is not \
+         authorship"
+    );
+    // The two lists partition; an entry in both would make the gate's width
+    // depend on which one a reader believed.
+    for (reason, _) in MENTIONED_BUT_NOT_AUTHORED {
+        assert!(
+            !DOOR_AUTHORED_REASONS.contains(reason),
+            "{reason} is both authored and excused"
+        );
+    }
+    // The ruled width, stated once: the broker's 34 + the key-holding seat's 2.
+    assert_eq!(
+        proxenos_audit::AGENT_REQUEST_REASONS.len() - DOOR_AUTHORED_REASONS.len(),
+        36,
+        "the relay gate accepts 36 reasons (RULED 2026-09-19); a registered \
+         append moves this and needs a ruling, not a number bump"
+    );
+}
+
+/// The two reasons the accepted set keeps BEYOND the broker's own vocabulary
+/// are authored by the key-holding seat's serve path, not by this door — which
+/// is what makes accepting them from a remote honest.
+#[test]
+fn the_two_key_holding_reasons_are_authored_by_the_serving_seat() {
+    // `peer_stream_limit` is refused in the mesh layer's accept path, a
+    // different CRATE from `sign_capacity`'s serve loop; `mesh_agent.rs` carries
+    // only a doc comment explaining its absence. The audit crate's cross-crate
+    // scrape mould (a built path + `read_to_string`) is what reaches it.
+    let serving = [
+        (
+            "sign_capacity",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/src/mesh_agent.rs"),
+        ),
+        (
+            "peer_stream_limit",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../proxenos-mesh/src/agent.rs"),
+        ),
+    ];
+    let door = door_sources();
+    for (reason, path) in serving {
+        let src = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("read {path} for the K-side authorship check: {e}"));
+        let literal = format!("\"{reason}\"");
+        assert!(
+            src.contains(&literal),
+            "{reason} must be authored at {path} — if its producer moved, the \
+             relay gate's accept set needs re-justifying, not the path updating"
+        );
+        assert!(
+            !door.iter().any(|s| s.contains(&literal)),
+            "{reason} is accepted from a remote BECAUSE this door never authors \
+             it; a producer in the door's sources breaks that justification"
+        );
+        assert_eq!(
+            relayed_reason(reason),
+            reason,
+            "{reason} must relay verbatim"
+        );
+    }
 }
 
 // ---- P4-36 ---------------------------------------------------------------------
@@ -1283,17 +1400,44 @@ async fn a_failed_open_is_final_and_a_path_failure_is_never_an_upstream_fault() 
     }
 }
 
-/// P4-41, the table: every registered reason relays as itself, and nothing
-/// else relays at all — near-misses, padding, and a row-forging newline
-/// included.
+/// P4-41 as amended at gortyn/4.4, the table: every ACCEPTED registered reason
+/// relays as itself; each of the five this door authors becomes the fixed
+/// string, exactly as junk does; and nothing else relays at all — near-misses,
+/// padding, and a row-forging newline included.
 #[test]
 fn the_relay_gate_table() {
     for registered in proxenos_audit::AGENT_REQUEST_REASONS
         .iter()
         .chain(proxenos_audit::GRANT_DENIAL_REASONS)
     {
-        assert_eq!(relayed_reason(registered), *registered);
+        if DOOR_AUTHORED_REASONS.contains(registered) {
+            assert_eq!(
+                relayed_reason(registered),
+                "unregistered_refusal_reason",
+                "{registered:?} is authored by this door and must not relay"
+            );
+        } else {
+            assert_eq!(relayed_reason(registered), *registered);
+        }
     }
+    // The ruling, spelled out, so a reader meets it without re-deriving it from
+    // the const. Four of the five change behaviour here; the fifth is the
+    // fallback itself, which maps to the same string accepted or refused.
+    for authored in [
+        "capability_denied",
+        "peer_unreachable",
+        "self_dial",
+        "stream_lost",
+        "unregistered_refusal_reason",
+    ] {
+        assert_eq!(relayed_reason(authored), "unregistered_refusal_reason");
+    }
+    // The two the KEY-HOLDING seat authors: the whole reason the accepted set
+    // is 36 and not the broker's 34.
+    assert_eq!(relayed_reason("peer_stream_limit"), "peer_stream_limit");
+    assert_eq!(relayed_reason("sign_capacity"), "sign_capacity");
+    // A broker hygiene reason the door MENTIONS but never authors still relays.
+    assert_eq!(relayed_reason("tainted"), "tainted");
     for unregistered in [
         "",
         " ",
@@ -1533,7 +1677,8 @@ proptest::proptest! {
 
     /// The relay gate's twin: the recorded reason is ALWAYS one of this
     /// seat's own registered strings or the one fixed string, and equals the
-    /// remote text only when that text is registered.
+    /// remote text only when that text is registered AND is not one this door
+    /// authors itself (gortyn/4.4's amendment).
     #[test]
     fn the_relay_gate_never_records_remote_text(
         remote in proptest::prop_oneof![
@@ -1548,9 +1693,10 @@ proptest::proptest! {
             proxenos_audit::AGENT_REQUEST_REASONS.contains(&r)
                 || proxenos_audit::GRANT_DENIAL_REASONS.contains(&r)
         };
+        let relayable = |r: &str| registered(r) && !DOOR_AUTHORED_REASONS.contains(&r);
         let recorded = relayed_reason(&remote);
         proptest::prop_assert!(registered(recorded));
-        if registered(&remote) {
+        if relayable(&remote) {
             proptest::prop_assert_eq!(recorded, remote.as_str());
         } else {
             proptest::prop_assert_eq!(recorded, "unregistered_refusal_reason");

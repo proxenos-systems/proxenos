@@ -143,7 +143,10 @@ only cross-cutting rules.
   seat's own agent. A refusal is final for its request; a dialer-detected wire
   violation RESETS rather than FINs.
 - A remote reason is recorded only if it is in this seat's OWN registered
-  vocabulary, else the one fixed `unregistered_refusal_reason`; a PATH failure
-  is `peer_unreachable` / `stream_lost`, never `upstream_*`. A target equal to
-  the local seat never dials. Each door's concurrent streams are capped below
+  vocabulary AND is not one this door itself authors (the 36 = the broker's 34
+  + the key holder's 2; the excluded 5 are declared ONCE beside the gate and
+  scraped against the door's sources), else the one fixed
+  `unregistered_refusal_reason`; a PATH failure is `peer_unreachable` /
+  `stream_lost`, never `upstream_*`. A target equal to the local seat never
+  dials. Each door's concurrent streams are capped below
   the key-holding seat's per-peer bound, structurally.

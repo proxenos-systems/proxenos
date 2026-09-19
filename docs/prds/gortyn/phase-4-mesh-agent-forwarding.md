@@ -362,10 +362,15 @@ seat** is the seat whose sandbox or host-side shell asks.
    on simultaneous streams. No new wire sequence or uniqueness requirement
    is added, and none of these fields is authority. Refusal reasons cross the
    tenant VERBATIM from registered vocabularies; the dialing seat records a
-   remote reason only if it is in its OWN registered set and otherwise records
-   the one fixed string `unregistered_refusal_reason` — version skew stays
-   visible and no remote-authored text enters the local chain (the
-   `gate_reason` lesson). A failure of the PATH is recorded as such
+   remote reason only if it is in its OWN registered set AND is not one its own
+   door authors, and otherwise records the one fixed string
+   `unregistered_refusal_reason` — version skew stays visible, no
+   remote-authored text enters the local chain (the `gate_reason` lesson), and
+   no remote can write this seat's own verdict or its own account of the path.
+   *Amended 2026-09-19 (gortyn/4.4 planning; the operator's ruling).* The
+   clause was "only if it is in its OWN registered set"; the second conjunct is
+   new, and it completes this decision's own next sentence in the mirror
+   direction. A failure of the PATH is recorded as such
    (`peer_unreachable`, `stream_lost`), never as a fault of the key-holding
    seat's upstream agent. **Refusal rows are budgeted per peer.** A remote
    member now controls the rate of refusals, which the stale-set suppression's
@@ -916,7 +921,10 @@ crate by a source-scrape test (the
 `grant_denial_reasons_match_the_deny_reason_source` mould) — today that
 vocabulary is pinned only inside the broker crate's test file although it
 rides the hash chain. The dialing seat's relay gate is membership in that
-array or in `GRANT_DENIAL_REASONS`.
+array, minus the reasons the dialing door itself authors (P4-41 as amended
+2026-09-19 — `DOOR_AUTHORED_REASONS`, 36 accepted of the 41 registered).
+`GRANT_DENIAL_REASONS` is a strict subset of the array and so is not a separate
+disjunct; the shipped predicate never consulted it.
 
 ## Milestones and gates
 
@@ -1925,9 +1933,23 @@ with what this contributes and what it does not.
   as unbound; the door keeps serving NEW connections.
 - **P4-40** A refusal is final for that local connection: no retry, no
   rewrite, no fallback to a local upstream, from either side's refusal.
-- **P4-41** A registered remote reason is recorded verbatim; an unregistered
-  one is recorded as `unregistered_refusal_reason`; the sandbox receives only
-  the FAILURE byte in both cases.
+- **P4-41** A registered remote reason is recorded verbatim UNLESS it is one
+  this seat's own forwarding door authors; that reason, like an unregistered
+  one, is recorded as `unregistered_refusal_reason`; the sandbox receives only
+  the FAILURE byte in every case.
+  *Amended 2026-09-19 (gortyn/4.4 planning; the operator's ruling).* It read
+  "a registered remote reason is recorded verbatim", so membership in this
+  seat's own registered vocabulary was the whole gate — which let the remote
+  write this seat's own VERDICT (`capability_denied`) or this seat's own
+  account of the PATH (`peer_unreachable`, `stream_lost`, `self_dial`,
+  `unregistered_refusal_reason`) into this seat's chain. 4.4 raises the stakes:
+  host-door rows carry the OWNER USER as actor, so a forged `capability_denied`
+  would read as a verdict about a human's own capability. The accepted set is
+  now the broker crate's 34 plus the 2 only the key-holding seat's serve loop
+  authors (`peer_stream_limit`, `sign_capacity`) — **36** — and it is stated by
+  construction, not hand-picked: `DOOR_AUTHORED_REASONS` is scraped against the
+  door's own sources. Nothing else moves; the five stay members of the
+  append-only `AGENT_REQUEST_REASONS`, and P4-42/P4-43 are unchanged.
 - **P4-42** A path failure is recorded as `peer_unreachable` or
   `stream_lost`, never as `upstream_*`.
 - **P4-43** A forwarding target equal to the local seat never dials (zero
@@ -2764,6 +2786,11 @@ defect, each dispositioned here:*
   host door runs the same gate — narrowing it is a change to a normative rule
   and to what `.claude/rules/mesh.md` claims, which is the operator's to make.
   Recorded at `relayed_reason` where the next reader meets it.
+  **RULED 2026-09-19 (gortyn/4.4 planning): narrowed, to 36.** Every string the
+  dialing door itself authors is refused from a remote, `self_dial` included;
+  no proto field. P4-41, decision 8 and `.claude/rules/mesh.md` carry the dated
+  amendment; the close text is in the 4.4 block. This 4.3 line stays as the
+  as-built record of what shipped at 4.3.
 - **The per-door stream cap is not a per-SEAT cap** — P4-45 holds exactly as
   written, but each sandbox gets its own door, so three forwarding sandboxes
   can present 96 streams to a 64-stream per-peer bound and refuse each other
