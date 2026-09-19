@@ -2735,6 +2735,43 @@ module is behind `desktop` — so an app splice selects zero tests and
 instrument-errors: honest, but no proof. The precedent is
 `mutants-file-features`, registered for `proxenos-mesh`'s identical shape.
 
+*The light review (2026-09-19, one pass over what 4.3 adds — the door, the
+seam, the create gates; Opus 5 per CLAUDE.md). Three items, none folded as a
+defect, each dispositioned here:*
+
+- **`request_index` is assigned before the send** — the reviewer read
+  `Crossing`'s "present iff the message was actually SENT" and flagged the
+  contradiction. Investigated and NOT changed: a stream that dies has almost
+  always carried the message already, which
+  `a_lost_or_violating_stream_fails_the_request_and_closes_the_connection`
+  pins at `Some(1)`, and withholding the index there would lose a real join
+  candidate to guard against the rarer failed-write case the seam cannot
+  distinguish. The comment now says what the code does, with the residual
+  stated: in that rarer case a dialed row carries an index the key-holding
+  seat never counted — metadata, never authority, and decision 8 already makes
+  the join candidate-based rather than unique.
+- **The relay gate admits reasons only the DIALING seat can author** —
+  `capability_denied` (single-sited by invariant), `peer_unreachable` and
+  `stream_lost` are all registered, so a buggy or hostile key-holding seat can
+  choose a string that reads on this seat's chain as this seat's own verdict.
+  REAL, and deliberately NOT changed here: P4-41 specifies what shipped ("in
+  the seat's OWN registered set"), `the_relay_gate_table` pins it, and 4.4's
+  host door runs the same gate — narrowing it is a change to a normative rule
+  and to what `.claude/rules/mesh.md` claims, which is the operator's to make.
+  Recorded at `relayed_reason` where the next reader meets it.
+- **The per-door stream cap is not a per-SEAT cap** — P4-45 holds exactly as
+  written, but each sandbox gets its own door, so three forwarding sandboxes
+  can present 96 streams to a 64-stream per-peer bound and refuse each other
+  `peer_stream_limit`. Recorded as `docs/future/0122`, with why the obvious fix
+  is unsound (deriving the key holder's limit from the peer's sandbox count
+  lets the peer size its own quota) and a measurable revisit trigger.
+
+*One fix DID come out of it, for the gap the third item exposed rather than
+for the finding: a remote refusal at stream OPEN now WARNs at the dialing
+seat. That refusal is terminal and the sandbox sees only a FAILURE byte, so
+the only local trace was an audit row — the key-holding seat's WARN is on
+another machine. Per-request refusals stay unlogged there, being ordinary.*
+
 ## Increments and gates
 
 **Increment 1 — the forwarding tenant.** Moved verbatim from the phase-3 PRD
