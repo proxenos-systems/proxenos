@@ -2006,6 +2006,772 @@ with what this contributes and what it does not.
 - **P4-60** The close: `0.27.0` (after `cargo clean`), the docs-cited counts,
   the invariants delta, per-item close texts.
 
+*Close texts (2026-09-19, gortyn/4.3 — the dialing seat, built across three
+sub-PRs into the feature branch: [#342](https://github.com/proxenos-systems/proxenos/pull/342)
+(S4a, tag 29 and the create gates, merged at `c2fd6a04`),
+[#343](https://github.com/proxenos-systems/proxenos/pull/343) (S4b, the mesh
+dial-leg fixes and the forwarding door, merged at `a3572206`) and
+[#344](https://github.com/proxenos-systems/proxenos/pull/344) (S4c, the client
+surfaces, the rig and this close). Evidence `results/M4.3.jsonl`; the G5 table,
+its instrument proofs and the PROPOSED bracket are
+`results/M4.3-baselines.md`. Splice run ids are panoptest `discriminate` run
+ids (`.panoptest/runs/<id>/`) rather than 4.2's local nextest ids: the suite
+wraps the same `cargo nextest run` but makes a zero-selected filterset an
+`instrument_error` instead of a green, so a splice proof cannot read as met
+over nothing. Every run below is `kind: met` — under `expect = "fail"`, met
+means the selected test FAILED under the splice.*
+
+*Six deviations from the kickoff were decided during the build and are stated
+once here rather than repeated per item:*
+
+1. **The forwarder is NOT a field on `AgentBroker`.** Phase 3's
+   `agent/tests.rs` builds the broker by struct literal, so any new field
+   forces an edit there — the P4-31 tripwire. The installed sink is a new
+   `forward::AgentDoors { broker: AgentBroker, forwarder: ForwarderSlot }`;
+   `AgentBroker` no longer implements `AgentConnectionSink` (its `available`
+   and `open` are inherent now, bodies unchanged, so `broker.open(scope)` in
+   phase 3's tests resolves as before) and S4a's stub `open_forward` is GONE
+   rather than left as a second, dead door. `agent/tests.rs` diff over S4b:
+   EMPTY. `mesh_agent.rs` diff: EMPTY. Protocol-core crate diff: EMPTY.
+2. **One accept loop, two doors** (`agent::open_door`): the local `open`'s
+   loop moved verbatim into a fn both doors call. It is what makes P4-45's cap
+   the SAME line of code for both doors.
+3. **Every row and the close row of a forwarding door are `direction =
+   dialed` + `peer_device_uuid`, from the first request** — not only "when a
+   stream was ever opened". The PRD's own trap ("`request_index` is absent on
+   a DIALED row for a request refused before forwarding") makes a
+   pre-forwarding refusal a dialed row, and a connection whose request rows
+   say `dialed` while its close row says local would disagree with itself.
+   `correlation_id` is the part that waits: empty until an open is ATTEMPTED.
+4. **OQ2 — a local taint closes the STREAM, not the local connection.** The
+   PRD says only "a local taint closes the stream"; the connection stays up
+   answering `tainted`, byte-identical to phase 3's door (P4-31's "the local
+   tiers behave identically"). The link goes `Closed` even if no stream was
+   open yet, so a tainted connection can never open one (belt and braces —
+   the core already refuses everything on it before it could cross).
+5. **OQ3 — the door reads its seat from `plane.seat_device_uuid()`**, the
+   SOLE binding of this endpoint in the installed membership: K's own
+   `local_seat` rule, so the two ends agree, no new field, and nothing for the
+   seam to answer. Residual, inherited from that rule: an endpoint bound to
+   TWO uuids names no seat on either end, so neither refuses `self_dial` —
+   the dial then meets K's ordinary gates.
+6. **`forward_capability` on non-denial rows:** set whenever tag 29 was
+   CHECKED — so on every row past the capability site, refusals included —
+   and empty only on a tag-28 denial, where it never was.
+
+*The milestone also closes the defect gortyn/4.2's security review handed it,
+and records the plan's own mid-flight amendment:*
+
+- **The inherited gap-timeout defect (gortyn/4.2 security review, reviewer
+  `codex`, Q3; 4.1's code).** Shipped: `AgentClientStream` holds ONE absolute
+  `gap_deadline: tokio::time::Instant`, armed at acceptance
+  (`AgentClientStream::accepted`, the handshake's only constructor) and moved
+  ONLY by a recognized, legal arm — `progress`, `reply`, `refused`
+  (`heard_from_the_peer`). Every read is `timeout_at(gap_deadline, …)` through
+  one `read_body`; an absent/unknown body moves nothing. Differs from the
+  kickoff: nothing. Pinned by
+  `unknown_frames_faster_than_the_gap_do_not_hold_a_request_open` (unknown
+  oneof tag 77 every `GAP_TIMEOUT / 2` for ten gaps under a paused clock; the
+  request must end `Lost("gap timeout")` at EXACTLY `GAP_TIMEOUT`).
+  DISCRIMINATED against the PRE-FIX tree — the one red in this milestone that
+  already existed: run `20260919-014704Z-34896-000000`, 1 failed, the captured
+  red reads `unknown frames must not keep the request open past its gap:
+  Elapsed(())`. The idle half, `unknown_frames_do_not_keep_an_idle_stream_alive`,
+  is DISCRIMINATED by re-arming on the `None` arm (run
+  `20260919-015452Z-42989-000000`, 1 failed).
+- **`timeout_at` polls the read first — kept, and pinned.** A stream nobody
+  read for longer than the gap is NOT dead if the peer's progress frames are
+  buffered. Pinned by
+  `a_buffered_progress_frame_is_consumed_before_a_passed_deadline_fires` (no
+  read for a gap and a half, then a `request` that must succeed).
+  DISCRIMINATED: checking the clock before the read reds it (run
+  `20260919-015504Z-43378-000000`, 1 failed).
+- **`AgentClientError::Violation(String)`, split from `Lost`.** Shipped:
+  `Violation` is EXACTLY the set of endings this side resets — an undecodable
+  or over-cap frame, a FIN inside a partial frame, an empty or over-cap reply,
+  a `request` arm at the dialer, and (idle) any request-scoped arm with nothing
+  pending; `Lost` is the gap timeout, a dead stream, a clean FIN under a
+  pending request, and a write failure. Differs from the kickoff: nothing.
+  Pinned by `a_pending_requests_terminal_errors_split_violation_from_loss`
+  (seven endings; BOTH columns asserted per case — the variant and whether a
+  reset was asked for, through `PlainMeshStream::reset_observer`) and the
+  updated `the_dialer_separates_a_refusal_from_a_wire_violation`.
+  DISCRIMINATED: filing the request-at-the-dialer arm under `Lost` reds both
+  (run `20260919-015419Z-42300-000000`, 2 failed).
+- **`AgentClientStream::idle()` (ruled Q-A: the DOOR owns accepted-idle
+  liveness).** Shipped: reads under the same struct-held deadline; progress
+  moves it and continues; absent/unknown continues and moves nothing; a
+  `reply`/`refused`/`request` with nothing pending is a `Violation` (reset); a
+  read error or the deadline is `Lost`. Returns only an error. Cancel-safe by
+  construction — the frame in progress lives in `AgentWire`, the deadline in
+  the struct. Differs from the kickoff: nothing. Four pins, each DISCRIMINATED:
+  `the_idle_reader_is_kept_alive_by_progress_and_ended_by_silence` (18
+  progress frames then silence; ends at exactly `18 × 10 s + GAP_TIMEOUT`) —
+  ignoring progress reds it (run `20260919-015511Z-43568-000000`);
+  `the_idle_reader_separates_a_violation_from_a_loss` — ignoring request-scoped
+  arms reds it (run `20260919-015458Z-43179-000000`);
+  `cancelling_the_idle_reader_mid_frame_never_desyncs_the_stream` (cancelled
+  three times mid-HEADER and three times mid-BODY, then a `request` that must
+  read a stream in step) — zeroing the wire's fill mark on entry reds it (run
+  `20260919-015441Z-42579-000000`);
+  `cancelling_the_idle_reader_never_re_arms_the_gap` (silence, `idle()`
+  cancelled every ⅔ gap; must still end at exactly `GAP_TIMEOUT`) — re-arming
+  per call, i.e. a deadline that lives in the future, reds it (run
+  `20260919-015447Z-42790-000000`). 1 failed each.
+- **`AgentScope` is byte-unchanged and still `Copy`.** The plan (item 7,
+  amended 2026-09-18 after the anchor scout) replaced "add the forward fields
+  to `AgentScope`" with a SIBLING `AgentForwardScope { target_device_uuid,
+  capability, recipe_content_hash }` reaching the sink through a new
+  `open_forward(scope, forward)`, leaving `open(scope)` and `serve(scope, ..)`
+  byte-identical. The reason is P4-31: phase 3's `daemon/src/agent/tests.rs`
+  builds `AgentScope` by struct literal and relies on its `Copy`, and that
+  file's diff over the phase must stay empty. As built, it is: the local
+  door's tests are untouched apart from the single struct field the compiler
+  required of their rig, and the protocol-core crate's diff over the phase is
+  EMPTY.
+
+- **P4-32a — the raw-byte tag pin.** Shipped: `AgentForwardGrant
+  agent_forward = 29` appended to `CapabilityGrantProto.variant` after
+  `agent_brokering = 28`; tags stay contiguous 1–29, no `reserved` in the
+  oneof. Differs from the spec in one presentational detail: the PRD's comment
+  block is reproduced as substance under the file's own
+  `// ---- gortyn/4.3 (…) ----` section header rather than byte-verbatim (its
+  first line, `// capabilities.proto — gortyn/4.3.`, is the PRD labelling
+  which file the block belongs to, not proto text). Pinned by
+  `agent_forward_encodes_at_oneof_tag_29` (`&bytes[..2] == [0xEA, 0x01]`).
+  DISCRIMINATED: renumbering the field to 30 in the `.proto` reds it while
+  every round trip still passes (run `20260918-223817Z-18517-000000`, 1
+  failed).
+- **P4-32b — the discriminant string.** Shipped: `grant_kind_str` gains
+  `AgentForward { .. } => "agent_forward"` after `"agent_brokering"`, so the
+  store's `grant_kind_str(&grant) != row.grant_kind` guard admits the new
+  kind. Differs from the spec: nothing. Pinned by
+  `agent_forward_discriminant_is_stable`. DISCRIMINATED: mapping the variant
+  to `"ssh_dial"` reds it, and the round trips stay green because `roundtrip`
+  only asserts the kind is STABLE across encode/decode (run
+  `20260918-223919Z-20287-000000`, 1 failed).
+- **P4-32c — encode/decode round trips, populated and empty.** Shipped: both
+  codec arms beside `SshDial`'s. Differs from the spec: nothing. Pinned by
+  `roundtrip_agent_forward` (two-target AND empty). DISCRIMINATED: encoding
+  the target set as `Vec::new()` reds the populated case (run
+  `20260918-223929Z-20826-000000`, 1 failed).
+- **P4-32d — non-uuid targets rejected.** Shipped: validate-at-decode through
+  `decode_device_uuid`, which now takes the caller's static reason so tag 29
+  refuses under its OWN append-only string
+  (`"agent_forward target_device_uuid is not a uuid"`); tag 27's string is
+  byte-unchanged. Differs from the spec: nothing — the spec says the target
+  must be a canonical device uuid and leaves the error surface to the impl;
+  `CapabilityError::InvalidBinding` takes a `&'static str`, so a parameter is
+  the only way to avoid a `format!`. Pinned by
+  `agent_forward_rejects_non_uuid_targets`, which asserts the ERROR VALUE, not
+  merely that decode failed. DISCRIMINATED: passing the wire strings straight
+  through (no `decode_device_uuid`) reds it (run
+  `20260918-223944Z-21599-000000`, 1 failed).
+- **P4-32e — targets canonicalized at decode.** Shipped: upper-case, braced
+  and simple spellings all decode to lowercase-hyphenated, so a pre-issued
+  grant compares equal to the door's canonical target. Differs from the spec:
+  nothing. Pinned by `agent_forward_canonicalizes_targets_at_decode`.
+  DISCRIMINATED: validating without canonicalizing
+  (`decode_device_uuid(s.clone(), …).map(|_| s)`) reds it while P4-32d stays
+  green — the two obligations are separately pinned (run
+  `20260918-224000Z-22382-000000`, 1 failed).
+- **P4-32f — exact subset attenuation, IFF, both directions.** Shipped: the
+  `Attenuable` arm is `SshDial`'s shape (`c.iter().all(|id| p.contains(id))`)
+  under its own discriminant. Differs from the spec: nothing. Pinned by
+  `agent_forward_subset_is_at_most` (proptest, `prop_assert_eq!` against the
+  computed subset relation for every generated pair) and its table twin
+  `agent_forward_narrows_on_target_set`. DISCRIMINATED: collapsing the arm to
+  `true` reds both (run `20260918-224044Z-23668-000000`, 2 failed).
+- **P4-32g — the empty set is the lattice bottom.** Shipped: emergent from
+  vacuous truth, exactly as tag 27 — no clause, and deliberately none, because
+  a clause would be a second place for the rule to live. Differs from the
+  spec: nothing. Pinned by `agent_forward_narrows_on_target_set`'s empty-child
+  assertion (with the comment saying WHY it matters: it is why a door's
+  *required* value is always exactly `{the one target}`) and by the proptest,
+  whose committed regression seed now re-runs `parent = [], child = []` first
+  on every run. DISCRIMINATED: guarding the arm with `!c.is_empty() &&` reds
+  both (run `20260918-224103Z-24507-000000`, 2 failed).
+- **P4-32h — cross-variant incomparability, in BOTH anchor sets.** Shipped:
+  the table's `cross_variant_pairs_are_never_comparable` gains tag 29 against
+  `SshDial` WITH THE SAME UUID SET and against `AgentBrokering` — the two a
+  mistake would conflate; the proptest's `anchor_set()` gains a tag-29 anchor
+  carrying `DEVICE_UUIDS[0]`, the same uuid as the dial anchor, so the
+  all-pairs sweep proves the identical-target case too. Differs from the spec:
+  nothing. Pinned by `cross_variant_pairs_are_never_comparable` +
+  `cross_variant_pairs_never_comparable`. DISCRIMINATED: adding an
+  `(AgentForward, SshDial)` subset arm reds BOTH sweeps (run
+  `20260918-224124Z-25336-000000`, 2 failed).
+- **P4-32i — never template-seeded; owner 8 and issued 7 untouched.**
+  Shipped: no template; `agent_forward_is_never_template_seeded` clones tag
+  27's pin, and the owner-8 / issued-7 assertions are byte-unchanged. Differs
+  from the spec: nothing. Pinned by `agent_forward_is_never_template_seeded`,
+  with `baseline_set_has_expected_per_role_counts` and
+  `first_seed_inserts_baseline_set` as the counting twins. DISCRIMINATED:
+  seeding one owner `AgentForward` template reds all three — the dedicated pin
+  AND both counts (run `20260918-224146Z-26195-000000`, 3 failed).
+- **P4-33a — the recipe field requires `agent_brokering`.** Shipped:
+  `HarnessRecipeProto.agent_forward_target = 26` after `agent_brokering = 25`
+  (nothing to unreserve — `reserved 15 to 24` sits before 25);
+  `HarnessRecipe.agent_forward_target: Option<String>`, `""` ⇔ `None`;
+  `validate()` refuses a target without the door, beside the `SSH_AUTH_SOCK`
+  rule. Differs from the spec: nothing. Pinned by a new row in
+  `encode_rejects_invalid_descriptor`. DISCRIMINATED: deleting the
+  `!self.agent_brokering` arm reds it (run `20260918-231718Z-71031-000000`,
+  1 failed).
+- **P4-33b — a canonical device uuid, REFUSED not rewritten.** Shipped:
+  `validate()` compares the target against `Uuid::parse_str(t).to_string()`
+  and refuses any other spelling. The decision behind it: the recipe layer
+  must not canonicalize, because `content_hash` is taken over the ENCODED
+  descriptor and a rewrite would silently move the hash of a recipe the
+  operator never edited — the opposite choice from tag 29's grant decoder,
+  which canonicalizes precisely so a grant minted with any spelling still
+  compares equal. Differs from the spec: nothing (the spec says "canonical
+  device uuid" and leaves the mechanism open). Pinned by four rows in
+  `encode_rejects_invalid_descriptor` (upper-case, unhyphenated, a hostname,
+  empty). DISCRIMINATED: relaxing the check to `Uuid::parse_str(t).is_err()`
+  — accept-if-parseable, the shape that would have canonicalized — reds it
+  (run `20260918-231725Z-71374-000000`, 1 failed).
+- **P4-33c — old descriptors decode absent, hashes unmoved.** Shipped: prost
+  omits an empty `string`, so a pre-4.3 blob carries no field 26 at all and
+  decodes `None`. Differs from the spec: nothing. Pinned by
+  `a_descriptor_without_field_26_decodes_absent_and_hashes_unchanged`, which
+  asserts three things rather than one: the encoded blob contains no field-26
+  key (`0xD2 0x01`), it decodes `None`, and `content_hash` is byte-equal —
+  plus a non-vacuity check that a recipe which DOES set the field hashes
+  differently. DISCRIMINATED: decoding as `Some(p.agent_forward_target)`
+  without the empty check makes an old descriptor read as `Some("")` and reds
+  it (run `20260918-231754Z-72306-000000`, 1 failed).
+- **P4-33d — spec fields 2 and 3, present together or refused, BOTH orders.**
+  Shipped: `AgentSocketMountProto.forward_target_device_uuid = 2` /
+  `forward_capability_id = 3`; `Mount::AgentSocket` gains the two flat
+  `Option`s; the decoder validates each as a uuid under its own message. The
+  together-or-refuse rule is `plan_agent_forward`, ONE function all three
+  backends call. Differs from the spec in one decided detail: the pair's
+  mismatch is a `ResourceUnavailable` at the BACKEND floor and a
+  `BadRequest` at the kernel's create door (C3) — two doors, because the
+  backend can be driven directly by a test and must not build a forwarding
+  channel out of half a directive. Pinned by
+  `the_forward_pair_is_together_or_unresolved_in_both_orders` (both orders,
+  asserting the error VALUE) and
+  `agent_socket_mount_round_trips_its_forwarding_fields` /
+  `agent_socket_mount_refuses_a_non_uuid_in_either_new_field` (the wire).
+  DISCRIMINATED: turning the mismatch arm into `Ok(None)` — silently treating
+  half a directive as a local mount — reds it (run
+  `20260918-231940Z-74466-000000`, 1 failed).
+- **P4-33e — `available(Some)` iff the mesh is configured.** Shipped:
+  `AgentBroker.mesh_configured`, set at `main.rs` from `mesh_file.is_some()`.
+  Differs from the kickoff's sketch in one decided detail: NO
+  `cfg!(feature = "mesh")` conjunct. `[mesh]` presence IS mesh-on
+  (byzantion/1.3) and a mesh-less build has already refused a mesh config at
+  `refuse_mesh_config_if_unbuilt` before this line, so the conjunct is dead
+  code, and a condition that can never differ is a second place for the rule
+  to live. Pinned by `availability_answers_per_plane_and_never_crosses` (the
+  whole 2x2) and `availability_does_not_judge_which_seat`. DISCRIMINATED:
+  answering `self.upstream.is_some()` for a forwarding mount reds it (run
+  `20260918-232012Z-75443-000000`, 1 failed).
+- **P4-33f — `available(None)` iff the upstream resolves (P4-31).** Shipped:
+  byte-unchanged from phase 3, and the 2x2 proves it does not gain a mesh
+  fallback: an upstream-less seat refuses a LOCAL create even with a mesh
+  configured. Differs from the spec: nothing. Pinned by the same 2x2 plus the
+  per-tier rows below. DISCRIMINATED: covered by the run above, whose splice
+  crosses the two planes in one direction; the other direction is
+  `the_unavailable_refusal_names_the_missing_key_per_case` — see P4-33g.
+- **P4-33g — one refusal text per case, in ONE place.** Shipped:
+  `agent_unavailable_refusal(forward_target)` in the sandbox crate, which all
+  three backends use for BOTH the no-sink and the unavailable-sink arms; the
+  local text is byte-identical to phase 3's and the forwarding one names
+  `[mesh]` in the house shape ("no [mesh] config, or a mesh-less build") and
+  never the target uuid. Settles the kickoff's OPEN QUESTION 1: the reason
+  does NOT come back from the sink, because the `no sink at all` arm has no
+  sink to ask — a fact the existing AVF gate table already pinned. Differs
+  from the kickoff's sketch: that is the deviation. Pinned by
+  `the_unavailable_refusal_names_the_missing_key_per_case`, which asserts the
+  forwarding text does NOT contain `ssh_agent_socket`. DISCRIMINATED:
+  returning the local text for a forwarding mount reds it AND
+  `avf_agent_gate_table` (run `20260918-232046Z-76445-000000`, 2 failed).
+- **P4-33h — every backend hands the MOUNT's target to the sink and adds no
+  logic.** Shipped: each of the three gates reads the directive's three fields
+  and passes `forward_target` to `available`; the `open` vs `open_forward`
+  SELECTION is `PlannedAgentChannel::open_on`, one site, so no tier can pick
+  the wrong door. Differs from the spec: nothing. Pinned by recording sinks
+  that keep every `available` argument —
+  `avf_agent_gate_table` (extended: an upstream-only seat refuses a forwarding
+  mount, a mesh-only seat ADMITS one and refuses a local one, and
+  `asked() == [Some(target), None]`), firecracker's
+  `create_opens_the_forward_door_with_the_mounts_target` and its extended
+  refusal table, and native_linux's
+  `agent_create_gate_is_target_aware_on_the_container_tier` +
+  `the_control_directory_precondition_precedes_the_sink_for_both_doors`.
+  DISCRIMINATED, twice: hard-coding `available(None)` in the AVF gate reds
+  `avf_agent_gate_table` (run `20260918-232123Z-77453-000000`, 1 failed); and
+  collapsing `open_on` to always call `sink.open` reds
+  `open_on_selects_the_door_from_the_mounts_forward_half` (run
+  `20260918-232200Z-78481-000000`, 1 failed).
+- **P4-33i — a forwarding create is ADMITTED on an upstream-less,
+  mesh-configured seat.** Shipped: the consequence of P4-33e/f, and asserted
+  positively rather than inferred — the AVF and Firecracker rows both create
+  on such a seat, check the 52007 listener/mux is bound, and check the plan or
+  the sink carries the mount's own target and tag-29 capability. Differs from
+  the spec: nothing. DISCRIMINATED by the two runs under P4-33h (each turns
+  the admission into a refusal or the wrong door).
+- **P4-33j — HCS still refuses typed.** Shipped: both Windows doors match
+  `Mount::AgentSocket { .. }`, so a FORWARDING directive is refused under the
+  same text; decision 13 (Windows seats neither dial nor serve) holds without
+  a new arm. Differs from the spec: nothing. Pinned by forwarding rows added
+  to `translate_windows_mounts_refuses_the_agent_socket_directive_verbatim`
+  and `agent_socket_platform_door_refuses_on_windows_only`; the other three
+  P3-30e pins are untouched and green. DISCRIMINATED: letting a forwarding
+  mount through the TRANSLATOR door reds that pin while the registry
+  pre-gate's stays GREEN (run `20260918-232257Z-79846-000000`, 1 failed of 2)
+  — which is the informative result: the two Windows doors are independently
+  pinned, not one guard counted twice.
+- **The S4a forwarding-door stub (not a numbered item).** `open_forward`
+  returns a handle whose receiver is dropped, so a sandbox's listener refuses
+  every connection (the queue-full posture, already the listener's only
+  refusal) and one WARN names why. Chosen over "accept and answer FAILURE"
+  because writing agent-protocol bytes is the door's job and a half-door is
+  worse than none. Pinned by `the_forward_door_stub_serves_nothing`. Nothing
+  reaches it: no seeded recipe names a target, and a raw create needs a tag-29
+  capability an operator must mint by hand. S4b replaces it.
+- **P4-34a — `recipe_launch` pre-issues EXACTLY tag 28 and tag 29{[the
+  target]}.** Shipped: inside the existing `agent_brokering` block, a recipe
+  that names a target gets a SECOND `issue` of
+  `AgentForward { target_device_uuids: vec![target] }`, session-bound, labelled
+  `recipe_launch.<name>.agent_forward`, and the mount's
+  `forward_capability_id` is set from it. A recipe with the door but no target
+  issues exactly what it did before — the tag-29 mint is conditional on the
+  declared target, not on the door. `LaunchOutcome` still does not surface the
+  agent ids (the tag-28 precedent, left alone). Differs from the spec:
+  nothing. Pinned by
+  `a_forwarding_recipe_preissues_exactly_the_presence_and_one_target_forward_capability`,
+  which asserts the count moves by exactly TWO **over a measured non-agent
+  baseline launch in the same harness** (not an absolute), the grant's exact
+  value, owner, binding, label, that the two capability ids are distinct, and a
+  re-`check` in BOTH directions — `{TARGET}` passes, `{OTHER}` fails
+  `GrantExceeded`. `launch_provisions_pre_issues_and_emits` (`issued == 3` for
+  a non-forwarding recipe), `opted_in_launch_preissues_…` and
+  `missing_sandbox_backend_fails_fast_without_minting` are untouched and green.
+  DISCRIMINATED, twice: widening the pre-issue to two seats reds it at the
+  grant-value assertion (run `20260918-234715Z-12780-000000`, 1 failed); never
+  installing the id on the mount reds it at the mount lookup (run
+  `20260918-234724Z-13085-000000`, 1 failed).
+- **P4-34b — the raw create value-checks tag 29 against ITS OWN target, never
+  an empty set.** Shipped: after the tag-28 check, the same
+  `check_supplied_capability_value` against
+  `AgentForward { target_device_uuids: vec![spec_target] }` with summary
+  `"sandbox_create_agent_forward"`; the pass is discarded, as tag 28's is.
+  A self-target is NOT refused at create — the door refuses it per request
+  (P4-43), so the create gate stays a capability question. Differs from the
+  spec: nothing. Pinned by
+  `agent_forward_create_checks_the_tag_29_capability_against_its_own_target`.
+  DISCRIMINATED with the kickoff's PREDICTED splice, and the predicted red:
+  replacing `vec![spec_target]` with `vec![]` makes the K1-capability-behind-a-
+  K2-spec row return a `SandboxCreate` response instead of
+  `permission_denied` — the empty set is the lattice bottom and passes against
+  any held forward capability (run `20260918-234656Z-12166-000000`, 1 failed;
+  the captured red reads `expected Error(permission_denied), got
+  Some(SandboxCreate(...))`).
+- **P4-34c — fields 2 and 3 together or a bad request, both orders.**
+  Shipped: the mismatched pair is `BadRequest("agent socket forwarding needs
+  both a target and its capability")` at the kernel door, above the backend
+  floor C2 added. Differs from the spec: nothing. Pinned by two rows of the
+  same table (a target with no capability; a capability with no target).
+  DISCRIMINATED: turning the mismatch arm into `()` — silently admitting half
+  a directive — reds it (run `20260918-234706Z-12482-000000`, 1 failed).
+- **P4-34d — a raw caller cannot claim recipe provenance.** Shipped:
+  unchanged (`dispatch/sandbox.rs` clears `recipe_content_hash`); the
+  forwarding rows re-assert it on the admitted case so a new create path
+  cannot quietly regain it. Differs from the spec: nothing. Covered by the
+  same table's success row.
+- **Deviation on the test's SHAPE, decided:** the kickoff said to extend the
+  existing 5-case table
+  (`agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`).
+  The forwarding rows went into a SIBLING table
+  (`agent_forward_create_checks_the_tag_29_capability_against_its_own_target`)
+  instead, because that table drives its cases off a bare `index` and the row
+  that matters most — a capability minted for K1 behind a spec naming K2 —
+  needs three independent inputs (both spec fields plus which capability is
+  offered) and cannot be expressed by an index at all. The original table is
+  untouched and green.
+- **P4-35 — tag 28 then `AgentForward{[its target]}`, per request, one site.**
+  Shipped: `AgentBroker::check_request_capabilities`, called by BOTH loops;
+  the local loop's diff is that block becoming a call. Tag 29 is checked only
+  for a forwarding scope and only after tag 28 passes; the requested value is
+  `vec![target]`, never empty. The site returns the refusal ROW and the CLOSE
+  REASON together and holds the only `"capability_denied"` literal in the
+  door's sources; for a forwarding door it does not read the seat's mode.
+  Pinned by
+  `a_forward_capability_that_does_not_cover_the_doors_target_refuses_before_any_dial`
+  (three rows: minted for another seat · another KIND · another HOLDER — the
+  engine's per-call re-validation, observed; zero opens on the seam),
+  `revoking_either_capability_refuses_an_existing_connection_and_the_row_names_which`
+  (both halves; `forward_capability` set IFF tag 29 refused; the refused sign
+  never reached the mesh; the close row joins the open stream's correlation
+  id) and the scrape `the_capability_denial_has_exactly_one_producer`.
+  DISCRIMINATED with the kickoff's PREDICTED splice and its predicted red:
+  `vec![]` as the requested set admits the K1 capability behind the K2 target
+  (run `20260919-021607Z-65933-000000`); never checking tag 29 reds both (run
+  `20260919-021619Z-66442-000000`, 2 failed); naming the forward capability
+  on a presence denial (run `20260919-021625Z-66764-000000`); a second
+  literal (run `20260919-021630Z-67090-000000`).
+- **P4-36 — no grant verdict, the seat's mode ignored.** Shipped:
+  `PASS_THROUGH = Coverage { keys: &[], advisory: true }`, a `const`, at
+  `next()` AND at `IdentitiesPending::answer`; `request_row` is handed the
+  constant `EnforcePosture::Off` and `stamp` blanks `posture`, `key_covered`,
+  `advisory_denial` on every row. Pinned by
+  `a_door_at_on_with_no_grants_forwards_a_sign_and_relays_identities_unfiltered`,
+  which FIRST shows the same seat's LOCAL door refusing the same sign
+  `key_not_covered` — the contrast measured, not assumed — then the forwarded
+  sign served, the client's identities bytes == K's bytes, the three fields
+  empty; and by the scrape
+  `the_forwarding_door_never_reads_the_seats_grants_or_its_own_agent`
+  (`.posture()`, `signing_verdict`, `covered_signing_keys`, `.keys()`,
+  `round_trip`, `.upstream`, `UnixStream`, and the mesh crate's name are all
+  absent from `forward.rs`). DISCRIMINATED: `advisory: false` (run
+  `20260919-021635Z-67364-000000`); not blanking `posture` (run
+  `20260919-021641Z-67658-000000`); a `plane.posture()` read in the door (run
+  `20260919-021644Z-67885-000000`). Residual, as the kickoff asked: `filter`
+  still withholds certificates and rewrites comments under `advisory`, so a
+  version-skewed K that listed a certificate would have it stripped here —
+  local hygiene, never local coverage.
+- **P4-37 — the crossing set, in order, K's replies, the slot always.**
+  Shipped: the door's own `FrameDecoder` captures each raw frame BEFORE the
+  driver; what crosses is `[type] ++ payload`; `crossing_reply(&Step)` is the
+  predicate (identities → 12, sign → 14, a `Reply` iff `record.bind ==
+  Some(Verified)` → 6). Pinned by
+  `the_crossing_set_crosses_in_order_as_raw_messages_with_the_slot`
+  (identities → `query` → bind → bound sign: three frames byte-equal to the
+  client's, `query` answered here, ONE open carrying the slot and a canonical
+  correlation id, `request_index` = `[0, –, 1, 2]`),
+  `the_client_receives_the_key_holding_seats_answer_to_a_bind` (K REFUSES a
+  bind the local driver verified: the client gets FAILURE, the row K's
+  reason; a raw create's slot is sent with an empty hash), and the twins
+  `the_crossing_predicate_table` (15 rows) +
+  `only_the_three_crossing_types_ever_cross` (512 cases). DISCRIMINATED: a
+  locally-answered bind (run `20260919-021649Z-68165-000000`, 3 failed); no
+  slot (run `20260919-021655Z-68439-000000`, 2 failed); a second length on
+  the wire (run `20260919-021700Z-68711-000000`).
+- **P4-38 — hygiene precedes forwarding; a taint closes the stream.** Pinned
+  by
+  `hygiene_refusals_put_nothing_on_the_mesh_and_a_taint_closes_an_open_stream`:
+  a forbidden type, a malformed tbs, an `is_forwarding` bind and three
+  requests behind it leave ZERO frames and ZERO opens; on a connection with a
+  stream, the taint ends it with a FIN (`fins = 1, resets = 0`), the tainting
+  bind never crossed, and no second stream opens. DISCRIMINATED: leaving the
+  stream open (run `20260919-021912Z-74445-000000`, against the landed
+  taint rule); letting refused replies cross (run
+  `20260919-021712Z-69341-000000`, 3 failed — the table and the proptest too).
+- **P4-39 — one connection ↔ one stream, for life.** Pinned by
+  `a_lost_stream_fails_the_request_closes_the_connection_and_is_never_re_streamed`
+  (three endings: a loss · a violation the client stream saw · a reply of the
+  WRONG TYPE, which only the door can see and which it RESETS; a sign
+  PIPELINED behind the lost one is the no-second-open probe; then a NEW
+  connection is served), `a_stream_that_dies_while_idle_closes_the_local_connection`
+  (Q-A: no request row) and
+  `teardown_under_a_pending_forward_ends_the_stream_and_records_the_close`
+  (the biased stop arm drops a pending forward: FIN, `sandbox_closed`, the
+  correlation id, no request row — the local door's documented gap,
+  inherited). DISCRIMINATED: re-streaming (run
+  `20260919-021717Z-69648-000000`); a violation closed as a loss (run
+  `20260919-021727Z-70084-000000`, 2 failed); a door-seen violation not reset
+  (run `20260919-021732Z-70356-000000`); a wrong-type reply relayed (run
+  `20260919-021736Z-70605-000000`); the idle stream unwatched (run
+  `20260919-021937Z-75358-000000` — two earlier attempts at this splice did
+  not COMPILE and are `instrument_error`s, not evidence:
+  `…021746Z-71048…`, `…021918Z-74716…`).
+- **P4-40 — a refusal is final.** Pinned by
+  `a_refusal_is_final_relayed_through_the_gate_and_never_falls_back`: one
+  frame per request, the stream and the connection stand through two
+  refusals, and this seat's OWN agent — configured in the rig, and recording —
+  is never contacted; structurally by the scrape above. DISCRIMINATED: one
+  retry on a refusal (run `20260919-021748Z-71108-000000`).
+- **P4-41 — the relay gate.** Shipped: `relayed_reason(&str) -> &'static
+  str`, the exact predicate (`AGENT_REQUEST_REASONS ∪ GRANT_DENIAL_REASONS`,
+  else `unregistered_refusal_reason`), returning the LOCAL string so no remote
+  byte reaches the chain — or a log line: the gate runs before the WARN.
+  Pinned by the door test above (`budget_exhausted` verbatim; a forged
+  two-line reason ⇒ the fixed string; the client handed exactly `00 00 00 01
+  05` both times) and the twins `the_relay_gate_table` +
+  `the_relay_gate_never_records_remote_text`. DISCRIMINATED both ways: a gate
+  that relays nothing (run `20260919-021753Z-71383-000000`, 3 failed); a gate
+  that matches loosely — trimmed, case-folded (run
+  `20260919-021758Z-71675-000000`, 2 failed). Noted: the second disjunct is
+  redundant TODAY (all twelve grant reasons are also in the request array);
+  it is kept because the PRD states the predicate.
+- **P4-42 — a path failure is never `upstream_*`.** Shipped: the pendings are
+  resolved through the core's own terminals (`unavailable()`), then the row's
+  `outcome`/`reason`/`detail` are overridden by the door's mapping. Pinned by
+  `a_failed_open_is_final_and_a_path_failure_is_never_an_upstream_fault`
+  (refused-registered · refused-unregistered · unreachable · no seam landed)
+  and the lost-stream test. DISCRIMINATED: keeping the core terminal's reason
+  (run `20260919-021801Z-71922-000000`, 2 failed). Q-B is pinned by the same
+  test — a failed open that leaves the connection up reds it (run
+  `20260919-021818Z-72772-000000`) — and the explicit-presence rule by
+  stamping an index on unforwarded rows (run `20260919-021828Z-73135-000000`,
+  2 failed).
+- **P4-43 — a target equal to this seat never dials.** Pinned by
+  `a_target_equal_to_this_seat_never_dials` (ZERO opens on the seam,
+  `self_dial`, no index, no correlation id, close `mesh_closed`).
+  DISCRIMINATED: removing the check (run `20260919-021807Z-72194-000000`).
+  S4c's rig owes the supervisor-level zero-`AgentDial` assertion.
+- **P4-44a — registers before first use.** The completion ACKNOWLEDGMENT, not
+  the channel enqueue, is the boundary. Pinned by
+  `a_fresh_agent_stream_stays_unopened_until_registration_completes`.
+  DISCRIMINATED: opening a stream before the ack reds it at `no stream opens
+  while registration is merely queued` (run `20260919-015544Z-43941-000000`,
+  1 failed).
+- **P4-44b — reuses the cached live connection for a new local connection.**
+  Pinned by `the_agent_dial_leg_reuses_a_live_cached_conn_without_a_fresh_dial`
+  (unreachable peer id, so only the cache can answer; `reused = true`; no
+  `AgentOutbound`; the slot crosses on a reused connection too) and, at the
+  supervisor, `concurrent_cold_agent_candidates_share_one_registered_connection`
+  (two cold candidates coalesce onto ONE registered Arc; the loser closes
+  `agent-cache-coalesced` unused). DISCRIMINATED three ways: ignoring the cache
+  (run `20260919-015550Z-44163-000000`, red `peer unreachable`); reporting the
+  hit `reused = false` (run `20260919-015557Z-44353-000000`); a no-op
+  `AgentOutbound` arm reds the supervisor pin (run
+  `20260919-015624Z-45130-000000`, 2 failed — with P4-44d's). 1 failed each
+  otherwise.
+- **P4-44c — falls through a stale one ONLY at that stream open.** Over a real
+  loopback iroh pair: a dead cached conn is a cache miss in the SAME request,
+  the failed Arc rides `AgentOutbound.stale` as exact replacement evidence,
+  registration precedes the first stream, `reused = false`, and the leg never
+  closes the dying conn (the watcher owns that). "Only" is structural — the
+  fall-through lives in `dial`, which an `AgentClientStream` cannot reach.
+  Pinned by
+  `a_dead_cached_agent_conn_falls_through_to_a_fresh_dial_in_the_same_request`.
+  DISCRIMINATED twice: dropping the stale evidence (run
+  `20260919-015603Z-44543-000000`); reporting the fall-through as a reuse (run
+  `20260919-015610Z-44741-000000`). 1 failed each.
+- **P4-44d — a revoked peer's fresh connection is torn down at register.**
+  Pinned at both halves: the supervisor's
+  `an_agent_outbound_conn_from_a_revoked_peer_is_torn_down_at_register`
+  (`CLOSE_REVOKED` / `revoked`, the ack answers `None`, no registry entry) and
+  the leg's `a_rejected_fresh_agent_registration_never_opens_a_stream`.
+  DISCRIMINATED: the no-op `AgentOutbound` arm above reds the first; treating
+  a rejected registration as selected reds the second (run
+  `20260919-015617Z-44931-000000`, 1 failed).
+- **Test-support change, stated:** `supervisor.rs`'s `SeededConn` gained an
+  `alpn` field and a `with_alpn` constructor (`new` still means `SSH_ALPN`);
+  every ssh pin that uses it is untouched and green.
+- **P4-45 — the per-door cap (ruled Q-C), structural.** Pinned by
+  `a_saturated_door_leaves_a_second_door_able_to_open` (32 driven + 32 queued
+  signing clients on one door ⇒ exactly 32 streams at a fake enforcing the
+  64-stream peer bound; a second door still opens) and by `const _: () =
+  assert!(AGENT_DRIVEN_LIMIT < AGENT_PEER_STREAM_LIMIT as usize)` in the
+  mesh-gated adapter. DISCRIMINATED: un-capping the accept loop (run
+  `20260919-021812Z-72471-000000`); the const assertion, inverted, fails the
+  BUILD (`error[E0080]: evaluation panicked`) — a compile-time pin has no run
+  id.
+- **Committed with C5:** `crates/proxenos-daemon/proptest-regressions/agent/forward_tests.txt`
+  — three shrunk cases the splices produced (identities on a tainted
+  connection; a registered reason; a registered reason plus a vertical tab).
+  They re-run first on every run.
+- **P4-46 — the G5 baseline, taken by the PRD's method, with a bracket
+  PROPOSED.** Shipped: `crates/proxenos-daemon/src/mesh_agent/tests/g5.rs` —
+  TWO real `MeshSupervisor`s over loopback iroh in one process, the real
+  forwarding door with the real `MeshAgentForwarder` on the dialing seat R,
+  the real `KernelAgentHandler` on K, a real OpenSSH `ssh-agent` as K's
+  upstream, a separate store and audit chain per seat, and clients as duplex
+  streams pushed into the door's `AgentChannelHandle`. Four legs run in the
+  DEFAULT gate (~0.4 s each); the measurement is opt-in behind
+  `PROXENOS_LIVE_AGENT_G5_BASELINE=1` and FAILS rather than skips once opted
+  in. The table, the instrument proofs, the escape table and the proposed
+  bracket are `docs/prds/gortyn/results/M4.3-baselines.md`, with three
+  transcripts beside it.
+
+  Differs from the spec in four stated ways, each forced by what the build
+  measured:
+
+  1. **The leg order.** The kickoff's "identities → session-bind → sign"
+     cannot be one grant's worth of sign: phase 3's hygiene refuses a
+     non-userauth signature on a BOUND connection
+     (`bound_connection_non_userauth`), so a bind followed by an sshsig is
+     refused at R before anything crosses. The leg signs an sshsig BEFORE the
+     bind and a userauth after it, and K's grant names both kinds plus the
+     bind's destination host key. The leg is stronger for it — both sign kinds
+     cross.
+  2. **The seam is UNCHANGED.** S4b's handoff recommended widening
+     `AgentForwarder::open`'s `Ok` to carry `reused` / `path_open` for G5's
+     labels. Not done, and not needed: the labels are assigned by CONSTRUCTION
+     (`label_for`, pinned in the default gate), reuse is P4-44's pin from S4b,
+     and `path_report`'s `last_path` samples the peer's PRESENCE connections
+     rather than the agent stream — so it was never a per-sample path source
+     to begin with. The rig's slot instead holds a DELEGATING counter in front
+     of the production adapter, which makes "one stream for life" and "never
+     dialed" observable with no production change and no scraped log line.
+  3. **`added − path RTT` is NOT computed**, so the bracket is proposed on
+     `p95(added)` with the omission stated. The only available substitute for
+     the path term — a round trip K refuses without contacting its upstream —
+     is LARGER than `added` itself (1,563 vs 857 µs p50 on thor), because it
+     contains both doors and K's verdict; subtracting it would print a
+     negative overhead. No instrument on a one-host rig isolates loopback path
+     RTT, and on loopback that RTT is a rounding error against the ~0.9 ms of
+     non-path cost `added` reports. The path term is 4.6's (P4-56).
+  4. **The PRD's `path_report` cross-check has no subject here**, for the same
+     reason: the rig parks its keepalive at 600 s and `last_path` is a
+     presence-connection sample. A relayed path is instead excluded BY
+     CONSTRUCTION — no relay is configured — and `assert_no_relay_configured`
+     reads the config the rig actually builds rather than asserting a
+     constant.
+
+  **The instrument proof, both halves, run before any number was recorded.**
+  (i) A 20 ms delay at the UPSTREAM leaves `added` all but unchanged — the
+  control fires on every run (K's served p50 moves to ~22–23 ms, so the delay
+  landed) and `added` moves by 0.5–6% of it across six runs on two hosts.
+  (ii) A CALIBRATED delay at the forwarder seam moves `added` by what the
+  decorator ACTUALLY injected — it reports its own realized injection, so the
+  proof compares against a measurement rather than a nominal value — while K's
+  own duration stays put.
+
+  **Two tolerance recipes were wrong first, and both are recorded** because
+  the failure mode is the point. Comparing against the NOMINAL delay missed by
+  4.5 ms on a 20 ms injection (`sleep` overshoots, and more on a busy runtime
+  than on the idle one you would calibrate on). The kickoff's own recipe — the
+  no-delay run's p95−p50, here 59–224 µs — cannot bound a comparison between
+  two rig INSTANCES, which is what both proofs make.
+
+  **The bias is a BOUND, not a coefficient.** A single Linux run leaked 0.5%
+  against the Mac's 6% and the results page briefly claimed the bias was
+  host-specific. A re-run on a QUIET box refuted it (4%), and the direction was
+  then TESTED rather than assumed: four interleaved idle/load pairs on one
+  odin, one build, one session, LOAD = 8 busy-loop shells on 32 cores. Every
+  loaded reading (389–429 µs) sits below every idle one (547–1,235 µs), 4/4
+  pairs, no overlap, loaded ±5% against a 2.3× idle spread. That is wake-up
+  latency: an idle CPU parks in deeper C-states and wakes slower. What every
+  run agrees on is the bound — never above 6%, against the ~100% a run that
+  paired a dialed row with the wrong served row would show, which is the
+  twenty-fold gap proof (i) asserts.
+
+  Pinned by `g5_a_sandbox_sign_crosses_both_seats`,
+  `g5_both_seats_write_joinable_rows_for_the_same_request`,
+  `g5_a_second_connection_opens_its_own_stream_and_signs`,
+  `g5_a_self_targeted_door_never_dials` and
+  `g5_labels_separate_warm_from_stream_opens_and_dials`.
+  DISCRIMINATED: `label_for` folding a stream-opening sign into the WARM
+  population (`index > 0` → `index >= 0`) reds the label pin at
+  `label_for(0, 0)` — `left: "accepted", right: "cold"` — panoptest
+  `discriminate` run `20260919-050555Z-56229-000000`. The rule is a pure
+  function pinned in the DEFAULT gate precisely because the baseline that
+  consumes it is opt-in.
+
+  **An ordering fact the rig surfaced, worth keeping:** the capability site
+  runs BEFORE the self-target check, so a self-dial carrying a tag-29
+  capability that does not cover the target refuses `capability_denied`, not
+  `self_dial`. Both refuse without dialing, so P4-43 holds either way, but
+  isolating the rule needs a capability that genuinely names the local seat —
+  which the rig seeds for that leg alone.
+- **P4-47a — the CLI's target flag.** Shipped: `recipe register
+  --agent-forward <DEVICE_UUID>` (`cli.rs:639`), `requires =
+  "agent_brokering"`, threaded through `recipe_dispatch` → `recipe_register`
+  → `recipe.agent_forward_target` and projected as
+  `"agent_forward_target"`. Differs from the spec: nothing. Pinned by
+  `parses_recipe_register_with_an_agent_forward_target` (three legs: the
+  paired parse, absent ⇒ `None`, and unpaired ⇒ refused).
+  DISCRIMINATED: removing `requires = "agent_brokering"` parses
+  `--agent-forward <uuid>` cleanly with `agent_brokering: false`, reddening
+  the pairing leg (run `20260919-040842Z-45716-000000`).
+  **The kickoff's clap `requires` was the right mechanism** — the doubt worth
+  recording is that it is NOT obviously so: `agent_brokering` is a bool with
+  `default_value_t = false`, and clap's presence check is satisfied by a
+  default on several arg shapes. It fires here; the test is what proves it,
+  and it asserts `ErrorKind::MissingRequiredArgument` rather than `is_err()`
+  so that a typo in its own argv cannot satisfy it.
+  **A second, independent gate already existed:** S4a put the same pairing
+  rule (and the canonical-uuid check) in `HarnessRecipe::validate()`
+  (`types.rs:272-283`). The CLI one is the earlier of the two and the only
+  one that refuses before a round trip to the daemon.
+- **P4-47b — the printed descriptor.** Shipped: the projection reads the
+  PROTO, where absent is the empty string, so it goes through the house
+  `opt_string` and an unset target prints `null`. Differs from the spec: this
+  was a DEFECT found by writing the e2e assertion, not a planned change — the
+  first version printed `""` for every recipe that forwards nowhere. Pinned by
+  the `recipes_cli_e2e` leg: a brokering recipe with no target projects
+  `Null`, a registered target survives register AND a separate `recipe get`.
+  DISCRIMINATED: projecting `r.agent_forward_target` raw reds the control at
+  `left: String("") / right: Null` (run `20260919-041112Z-51120-000000`).
+  **Instrument note:** the CLI e2e shells out to a PREBUILT
+  `proxenos-test-client` beside `proxd`, so `cargo nextest run -p
+  proxenos-daemon` alone tests whatever binary was last built — this leg
+  first passed against a stale one. The workspace gate builds every bin
+  first, which is why the suite is honest there and only there.
+- **P4-47c — the app's editor surface.** Shipped: `RecipesPane.svelte` gains a
+  target input rendered only while the brokering checkbox is on, with the
+  plain-language hint `.claude/rules/app-frontend.md` asks for; Svelte 5 runes
+  only, no new binding (`RecipeView` already carried the field, so the ts-rs
+  drift check stays clean). Two behaviours the field forced, each a refusal
+  the operator would otherwise meet at SAVE time with no visible cause:
+  unchecking brokering clears the target (the domain refuses a target without
+  it), and an emptied box becomes `None`, not `Some("")`.
+  Differs from the kickoff: it said "a text input" and nothing about either
+  rule; both are additions, not deviations from a normative item.
+- **P4-47d — the round trip the editor must not break.** Shipped: unchanged
+  from S4a apart from its name —
+  `recipe_editor_preserves_a_forwarding_target_it_does_not_touch` (was
+  `…it_cannot_yet_edit`, stale the moment C6 gave it an input).
+  DISCRIMINATED: `view_to_recipe` returning `agent_forward_target: None` reds
+  it at `left: None / right: Some("6f2a1c3e-…")` — a save discarding a target
+  the operator never touched (run `20260919-041035Z-49781-000000`).
+  **Stated limit:** the red is the FIELD assertion. The test's
+  `content_hash` line guards drift in fields the view does not carry, which
+  no single-field splice can exercise; it would have fired here too, one line
+  later. It is recorded as a cheap guard, NOT as discriminated.
+- **P4-47e — clearing on purpose.** Shipped:
+  `clearing_the_forwarding_target_reaches_the_domain_as_absent` (both `""`
+  and `"   "`), asserting the domain sees `None`, that the result still
+  `validate()`s, and that the hash MOVES — a real edit, unlike P4-47d's.
+  DISCRIMINATED: the pre-fix straight clone reds it (run
+  `20260919-040949Z-48249-000000`), and more sharply than predicted: the
+  failure is not the `None` assertion but `view_to_recipe` itself returning
+  `AppError { code: "bad_request", message: "… agent_forward_target is not a
+  canonical device uuid" }`, which IS the operator-facing bug — empty the box,
+  press save, get a complaint about a malformed uuid you just deleted.
+
+**Tooling added (flagged for the operator, not part of a normative item):**
+`panoptest.toml` gains `discriminate-package` (`-p {package} --features
+{features} -E {filter}`, `expect = fail`). The plain `discriminate` suite is a
+`--workspace` run, which cannot see `proxenos-app`'s tests at all — every GUI
+module is behind `desktop` — so an app splice selects zero tests and
+instrument-errors: honest, but no proof. The precedent is
+`mutants-file-features`, registered for `proxenos-mesh`'s identical shape.
+
+*The light review (2026-09-19, one pass over what 4.3 adds — the door, the
+seam, the create gates; Opus 5 per CLAUDE.md). Three items, none folded as a
+defect, each dispositioned here:*
+
+- **`request_index` is assigned before the send** — the reviewer read
+  `Crossing`'s "present iff the message was actually SENT" and flagged the
+  contradiction. Investigated and NOT changed: a stream that dies has almost
+  always carried the message already, which
+  `a_lost_or_violating_stream_fails_the_request_and_closes_the_connection`
+  pins at `Some(1)`, and withholding the index there would lose a real join
+  candidate to guard against the rarer failed-write case the seam cannot
+  distinguish. The comment now says what the code does, with the residual
+  stated: in that rarer case a dialed row carries an index the key-holding
+  seat never counted — metadata, never authority, and decision 8 already makes
+  the join candidate-based rather than unique.
+- **The relay gate admits reasons only the DIALING seat can author** —
+  `capability_denied` (single-sited by invariant), `peer_unreachable` and
+  `stream_lost` are all registered, so a buggy or hostile key-holding seat can
+  choose a string that reads on this seat's chain as this seat's own verdict.
+  REAL, and deliberately NOT changed here: P4-41 specifies what shipped ("in
+  the seat's OWN registered set"), `the_relay_gate_table` pins it, and 4.4's
+  host door runs the same gate — narrowing it is a change to a normative rule
+  and to what `.claude/rules/mesh.md` claims, which is the operator's to make.
+  Recorded at `relayed_reason` where the next reader meets it.
+- **The per-door stream cap is not a per-SEAT cap** — P4-45 holds exactly as
+  written, but each sandbox gets its own door, so three forwarding sandboxes
+  can present 96 streams to a 64-stream per-peer bound and refuse each other
+  `peer_stream_limit`. Recorded as `docs/future/0122`, with why the obvious fix
+  is unsound (deriving the key holder's limit from the peer's sandbox count
+  lets the peer size its own quota) and a measurable revisit trigger.
+
+*One fix DID come out of it, for the gap the third item exposed rather than
+for the finding: a remote refusal at stream OPEN now WARNs at the dialing
+seat. That refusal is terminal and the sandbox sees only a FAILURE byte, so
+the only local trace was an audit row — the key-holding seat's WARN is on
+another machine. Per-request refusals stay unlogged there, being ordinary.*
+
 ## Increments and gates
 
 **Increment 1 — the forwarding tenant.** Moved verbatim from the phase-3 PRD

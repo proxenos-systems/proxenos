@@ -1,0 +1,82 @@
+# future/0122 — the agent-forwarding stream cap is per DOOR, not per seat
+
+> **Status:** Open
+> **Kind:** hardening
+> **Blocking:** Not blocking, and deliberately a two-way door. P4-45 caps each
+> forwarding door at `AGENT_DRIVEN_LIMIT = 32` concurrent driven connections,
+> one stream each, and pins it strictly below the key-holding seat's
+> `AGENT_PEER_STREAM_LIMIT = 64` with a const assertion — so ONE sandbox can
+> never exhaust its seat's allowance at the key-holding seat, which is exactly
+> what P4-45 claims. Each sandbox gets its own door, so a seat running three
+> forwarding sandboxes can present up to 96 streams to one key-holding seat and
+> the sandboxes begin refusing each other's stream opens with
+> `peer_stream_limit`. Raised 2026-09-19 by the gortyn/4.3 code review and
+> verified against the tree at `21c4cf69`.
+> **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
+> (P4-45), `crates/proxenos-sandbox/src/agent.rs` (`AGENT_DRIVEN_LIMIT`),
+> `crates/proxenos-mesh/src/agent.rs` (`AGENT_PEER_STREAM_LIMIT`).
+
+## What it is not
+
+It is not a security boundary failure. The refusal is graceful and typed, the
+key-holding seat's own bound holds exactly as specified, and no authority
+crosses. The per-peer **turn** semaphore separately holds each requester seat
+to ONE request in flight past the membership snapshot, so 96 streams are 96
+mostly-idle slots rather than 96 concurrent signatures — what contends is
+stream slots, not signing work.
+
+## Why the obvious fix is the wrong direction
+
+The tempting shape is "derive the key-holding seat's limit from the dialing
+seat's sandbox count" — say `32 + 16` per launched sandbox. It cannot be done
+safely: `AGENT_PEER_STREAM_LIMIT` is enforced AT the key-holding seat, per
+peer, and is that seat's defence against the dialing one. The key-holding seat
+has no sandboxes of its own to count, so it would have to learn the count from
+the dialing seat — declared on the wire, or inferred from distinct
+`sandbox_id`s in open frames. Both are peer-chosen, which lets a buggy or
+hostile peer size its own quota, and both collide with the tenant's own rule
+that the attestation slot is must-ignore, seat-attested and NEVER authority.
+
+The sound inversion is to lower the DIALING seat's per-door cap so the seat's
+total stays under the key holder's bound (`64 / active forwarding sandboxes`),
+which needs nothing from the wire. It is not free: P4-45's guarantee is
+currently a compile-time const assertion and this makes it runtime; a door
+already driving 32 connections cannot be retracted when another sandbox
+launches, so the bound is transiently exceeded anyway unless launches start
+refusing; and it couples the agent door to sandbox lifecycle.
+
+## What a reasonable number would even be
+
+Nothing measured supports a different one today. An agent connection is held
+by an `ssh` process for its lifetime, and ControlMaster multiplexing collapses
+repeated git operations against one host into a single connection, so a
+sandbox's realistic peak is single digits — gortyn/3.4 observed **7** brokered
+signs, and 32 is already about four times that. At realistic per-sandbox load
+the 64 bound covers roughly eight concurrent forwarding sandboxes.
+
+That makes the interesting case diagnostic rather than dimensional: reaching
+64 most likely means `ssh` processes are LEAKING inside sandboxes and holding
+agent connections open, not that genuine demand grew. The right first response
+to a report is to look for stuck clients, not to raise the cap.
+
+## Recognizing it in a report
+
+Fixed 2026-09-19 as part of raising this, because the failure was previously
+invisible on the machine the operator is sitting at: a remote open refusal now
+emits a WARN at the DIALING seat naming the sandbox, the target seat and the
+relayed reason (`the key-holding seat refused this sandbox's agent stream`).
+Before that, only the key-holding seat logged — on a different machine — and
+the dialing seat left just an `agent.request` row. Per-REQUEST refusals stay
+unlogged there deliberately: a client walking its keys produces them normally
+and they would drown the terminal case.
+
+So a report of this looks like: a sandbox's `git` or `ssh` failing to sign
+with no local explanation, and that WARN on the dialing seat carrying
+`reason = peer_stream_limit`. The audit rows carry the same reason on both
+seats, joinable on the correlation id.
+
+## Revisit trigger
+
+The first `peer_stream_limit` refusal observed on the fleet. gortyn/4.6
+collects fleet agent-forwarding data (P4-56), so the trigger has somewhere to
+fire; until one appears, a coefficient would be invented rather than measured.

@@ -629,6 +629,15 @@ pub enum RecipeCommand {
         /// Unix tier since gortyn/3.3: container, Firecracker, AVF).
         #[arg(long, default_value_t = false)]
         agent_brokering: bool,
+        /// Forward this recipe's agent socket to ANOTHER seat's keys
+        /// (gortyn/4.3): the sandbox's signing requests cross the mesh to the
+        /// named device, which runs its own verdict, instead of reaching this
+        /// seat's upstream agent. Requires `--agent-brokering`. `recipe
+        /// launch` pre-issues `AgentForward{[this uuid]}` beside the
+        /// brokering capability, and a create whose target that capability
+        /// does not cover is refused.
+        #[arg(long, value_name = "DEVICE_UUID", requires = "agent_brokering")]
+        agent_forward: Option<String>,
         /// Append an `Ssh` egress destination (repeatable; gortyn/3.4). A
         /// bare `HOST` admits the scheme default, port 22; a nonstandard port
         /// is declared explicitly as `HOST:PORT` (ADR 0037 — the label is a
@@ -867,6 +876,10 @@ pub enum PresetArg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same canonical uuid the recipe codec's round-trip test uses, so a
+    /// reader can follow one target through both layers.
+    const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
 
     #[test]
     fn parses_open_session() {
@@ -1215,6 +1228,68 @@ mod tests {
             Command::Recipe(RecipeCommand::Register { ssh, .. }) => assert!(ssh.is_empty()),
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    /// gortyn/4.3 P4-47: the forwarding target rides `recipe register`, and
+    /// it is meaningless without brokering — a socket to forward is what
+    /// `--agent-brokering` asks for. The pairing is asserted here, at the
+    /// parse, so a recipe naming a target it can never mount cannot be built.
+    #[test]
+    fn parses_recipe_register_with_an_agent_forward_target() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "register",
+            "--name",
+            "m43",
+            "--agent-brokering",
+            "--agent-forward",
+            FORWARD_TARGET,
+        ])
+        .unwrap();
+        match args.command {
+            Command::Recipe(RecipeCommand::Register {
+                agent_brokering,
+                agent_forward,
+                ..
+            }) => {
+                assert!(agent_brokering);
+                assert_eq!(agent_forward.as_deref(), Some(FORWARD_TARGET));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        // Absent is the local upstream, not an empty target.
+        let local =
+            Args::try_parse_from(["proxenos-test-client", "recipe", "register", "--name", "x"])
+                .unwrap();
+        match local.command {
+            Command::Recipe(RecipeCommand::Register { agent_forward, .. }) => {
+                assert_eq!(agent_forward, None);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        // Without brokering there is no socket to forward, so the parse
+        // refuses rather than registering a recipe that could never mount one.
+        let unpaired = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "register",
+            "--name",
+            "x",
+            "--agent-forward",
+            FORWARD_TARGET,
+        ]);
+        // The KIND matters: `is_err()` alone would also be satisfied by a
+        // typo in the arguments above, which would make this assertion pass
+        // while the pairing rule did nothing.
+        assert_eq!(
+            unpaired
+                .expect_err("--agent-forward alone must not parse")
+                .kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
     }
 
     #[test]

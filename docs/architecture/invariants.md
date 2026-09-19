@@ -1197,12 +1197,33 @@ See also `docs/architecture/sandboxing.md`,
   listener), the guest asserts nothing on it, and the daemon binds
   `Attribution::Sandbox(id)` structurally at the listener. Client-supplied auth on the
   channel is ceremony that dies at ingress, never an identity claim.
-- **Network egress is the sole off-box path; DNS is closed by construction, not by a
-  resolver (v1.0).** A `DnsAllowList` sandbox has **no ambient network**: Linux runs it in
-  an empty network namespace (only `lo`; no veth, no NAT, no nftables/iptables in the
-  backend — `backend/oci_spec.rs`), macOS a NIC-less AVF guest (only `lo`). The **sole**
-  off-box path is the in-guest `HTTPS_PROXY` relay (`127.0.0.2:3128`, brought up by the
-  entrypoint) → the per-sandbox daemon egress proxy (UDS on Linux, vsock 52001 on macOS).
+- **Network egress is the sole BYTE-STREAM off-box path; DNS is closed by construction,
+  not by a resolver (v1.0).** A `DnsAllowList` sandbox has **no ambient network**: Linux
+  runs it in an empty network namespace (only `lo`; no veth, no NAT, no nftables/iptables
+  in the backend — `backend/oci_spec.rs`), macOS a NIC-less AVF guest (only `lo`). The
+  **sole** off-box path for a byte stream is the in-guest `HTTPS_PROXY` relay
+  (`127.0.0.2:3128`, brought up by the entrypoint) → the per-sandbox daemon egress proxy
+  (UDS on Linux, vsock 52001 on macOS).
+  **The ONE exception, and it carries no byte stream (gortyn/4.3).** A sandbox whose
+  recipe declares `agent_forward_target` reaches a SECOND off-box path: the forwarding
+  agent door, whose requests cross `proxenos/agent/1` to another seat. It is not a hole in
+  the rule above and does not widen it, for four structural reasons, each pinned. It is
+  MESSAGE-TYPED, never a tunnel: only whole ssh-agent protocol messages cross — an
+  identities request, a sign request, a served session-bind — and the key-holding seat is
+  the sole authority parser; a forbidden type, a malformed to-be-signed blob or a tainted
+  connection is refused locally with ZERO frames on the wire (P4-38). It is
+  RECIPE-DECLARED and capability-gated twice: the mount exists only because the recipe
+  named a target, `recipe_launch` pre-issues exactly `AgentBrokering` + `AgentForward{[that
+  target]}`, and BOTH are re-checked per request at the door's one capability site, with
+  the required value always the exact one-element set (an empty requested set is the
+  lattice bottom and would pass against any held forward capability). Its DESTINATION is
+  not chooseable by the sandbox: the target is a device uuid fixed in the recipe and
+  checked against the capability, never a host the guest names — unlike egress, where the
+  guest picks the host within the allow-list. And it grants the sandbox NO authority it
+  did not already have locally: the same door with no target reaches this seat's own
+  agent, and the signature verdict stays the TARGET seat's alone, enforced at every
+  posture. The daemon, not the guest, holds the mesh identity throughout; the sandbox's
+  only byte-path to the daemon remains its per-sandbox listener (ADR 0007 D1).
   **Allow-listing is enforced at the proxy, by hostname** — it parses `CONNECT host:port`,
   matches `host` via `NetworkPolicy::permits` (`proxenos-capabilities/src/policy.rs`), then
   resolves daemon-side. **No daemon-side or in-guest DNS resolver, and no nftables, ship in

@@ -2766,6 +2766,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             interactive,
             tier,
             agent_brokering,
+            agent_forward,
             ssh,
         } => {
             recipe_register(
@@ -2778,6 +2779,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 *interactive,
                 *tier,
                 *agent_brokering,
+                agent_forward.as_deref(),
                 ssh,
             )
             .await
@@ -2823,6 +2825,7 @@ async fn recipe_register(
     interactive: bool,
     tier: cli::TierArg,
     agent_brokering: bool,
+    agent_forward: Option<&str>,
     ssh: &[String],
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
@@ -2931,6 +2934,9 @@ async fn recipe_register(
         r
     };
     recipe.agent_brokering = agent_brokering;
+    // gortyn/4.3: absent is this seat's own upstream, so the field carries
+    // `None` rather than an empty string — the codec's own distinction.
+    recipe.agent_forward_target = agent_forward.map(str::to_owned);
     // The builders' policies are validated already; a validated destination
     // pushed onto a validated policy stays valid, and `validate()` re-checks
     // the whole descriptor below regardless.
@@ -3460,6 +3466,11 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
         // gortyn/3.2's opt-in, surfaced at 3.4 so a registered recipe's
         // brokering posture is readable from the CLI's own output.
         "agent_brokering": r.agent_brokering,
+        // gortyn/4.3: null = this seat's upstream agent; a uuid = the seat
+        // whose keys the sandbox's signing requests cross the mesh to. The
+        // descriptor here is the PROTO, where absent is the empty string —
+        // `opt_string` restores the domain's own distinction.
+        "agent_forward_target": opt_string(&r.agent_forward_target),
         // Handle REFS only — a credential id + target env var; a recipe row
         // (and so this dump) never holds key material.
         "credential_handles": r

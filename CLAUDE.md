@@ -246,9 +246,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
-- Egress is the ONLY off-box path, **CONNECT-passthrough only** for every
-  declared protocol (the label is a declaration; host+port enforced — ADR
-  0037); the proxy terminates nothing; MITM refused at create (`future/0013`).
+- Egress is the only off-box BYTE STREAM — the one exception is the
+  recipe-declared, tag-29-gated, message-typed agent-forward door (gortyn/4.3)
+  — **CONNECT-passthrough only** for every declared protocol (the label is a
+  declaration; host+port enforced — ADR 0037); MITM refused (`future/0013`).
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
   daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
   (all four backends), held for the connection's whole life.

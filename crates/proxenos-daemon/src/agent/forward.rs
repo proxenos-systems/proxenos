@@ -44,7 +44,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use proxenos_audit::{AGENT_REQUEST_REASONS, AuditLogExt as _, GRANT_DENIAL_REASONS};
+use proxenos_audit::{AGENT_REQUEST_REASONS, AuditLogExt as _};
 use proxenos_kernel::EnforcePosture;
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
@@ -165,13 +165,32 @@ pub(crate) trait ForwardStream: Send {
 pub(crate) type ForwarderSlot = Arc<OnceLock<Arc<dyn AgentForwarder>>>;
 
 /// The relay gate (P4-41): a remote reason is recorded only if it is in this
-/// seat's OWN registered vocabularies, and then as the LOCAL string, so no
+/// seat's OWN registered vocabulary, and then as the LOCAL string, so no
 /// remote-authored byte enters the chain or a log line. Anything else is the
 /// one fixed string, which keeps version skew visible.
+///
+/// `GRANT_DENIAL_REASONS` is a strict subset of `AGENT_REQUEST_REASONS`, so it
+/// is not consulted separately — chaining it was a no-op.
+///
+/// # A raised, undecided narrowing (gortyn/4.3 review)
+///
+/// The registered set includes reasons only THIS seat can decide:
+/// `capability_denied` (single-sited by invariant, produced at the capability
+/// site), and `peer_unreachable` / `stream_lost` / `unregistered_refusal_reason`
+/// (this door's account of the PATH). A buggy or hostile key-holding seat can
+/// therefore choose a refusal string that reads, on this seat's chain, as this
+/// seat's own local verdict. The rows are metadata and never authority, and
+/// the join is candidate-based, so nothing is authorized differently — but a
+/// forged `capability_denied` would mislead a reader of the chain.
+///
+/// It is left as the PRD specifies it (P4-41: "in the seat's OWN registered
+/// set") rather than narrowed here, because narrowing it is a change to a
+/// normative rule and to what `.claude/rules/mesh.md` claims, and 4.4's host
+/// door runs the same gate. `the_relay_gate_table` pins the current behaviour
+/// deliberately.
 pub(crate) fn relayed_reason(remote: &str) -> &'static str {
     AGENT_REQUEST_REASONS
         .iter()
-        .chain(GRANT_DENIAL_REASONS)
         .copied()
         .find(|registered| *registered == remote)
         .unwrap_or("unregistered_refusal_reason")
@@ -239,7 +258,7 @@ struct Link {
     /// Set when an open is ATTEMPTED, so a refused open's rows carry what the
     /// key-holding seat's refusal row carries.
     correlation_id: Option<String>,
-    /// Forwarded requests so far; the next one's `request_index`.
+    /// Crossings ATTEMPTED so far; the next one's `request_index`.
     forwarded: u64,
 }
 
@@ -257,7 +276,22 @@ enum Crossed {
 
 struct Crossing {
     outcome: Crossed,
-    /// Present iff the message was actually SENT on the stream.
+    /// Present iff the message was handed to the STREAM — i.e. the crossing
+    /// was attempted, which is what "forwarded" means here and what the PRD's
+    /// "only a forwarded request has an index" excludes: a request refused
+    /// BEFORE forwarding (a capability denial, a self-target, an unopened
+    /// stream) has none.
+    ///
+    /// Deliberately not "iff the far end read it", which this seam cannot
+    /// know (gortyn/4.3 review). A stream that dies has almost always carried
+    /// the message already — that is the case
+    /// `a_lost_or_violating_stream_fails_the_request_and_closes_the_connection`
+    /// pins at `Some(1)` — and withholding the index there would lose a
+    /// legitimate join candidate to protect against the rarer case of a write
+    /// that failed before any byte left. Stated residual: in that rarer case
+    /// the dialed row carries an index the key-holding seat never counted. It
+    /// is audit metadata and never authority, and decision 8 already makes the
+    /// join candidate-based rather than guaranteed-unique.
     request_index: Option<u64>,
 }
 
@@ -576,7 +610,30 @@ impl AgentDoors {
                     // A refusal is final: this connection never opens again.
                     link.stream = Stream::Closed;
                     let reason = match error {
-                        ForwardOpenError::Refused(remote) => relayed_reason(&remote),
+                        ForwardOpenError::Refused(remote) => {
+                            let reason = relayed_reason(&remote);
+                            // An open refusal is TERMINAL for this connection
+                            // and the sandbox sees only a FAILURE byte, so
+                            // without this line the only trace on the seat the
+                            // operator is actually sitting at is an audit row
+                            // nobody queries — the key-holding seat's own WARN
+                            // is on another machine. Per-REQUEST refusals stay
+                            // unlogged here on purpose: those are ordinary (a
+                            // client walking its keys) and would drown this.
+                            //
+                            // `reason` is the RELAYED local string, never the
+                            // remote's bytes (P4-41), so this cannot put
+                            // peer-authored text in the log.
+                            tracing::warn!(
+                                target: "mesh",
+                                sandbox_id = %scope.sandbox.0,
+                                peer_device_uuid = %target,
+                                %reason,
+                                "the key-holding seat refused this sandbox's agent stream; \
+                                 the connection is closed and will not be re-opened"
+                            );
+                            reason
+                        }
                         ForwardOpenError::Unreachable(detail) => {
                             tracing::warn!(
                                 target: "mesh",

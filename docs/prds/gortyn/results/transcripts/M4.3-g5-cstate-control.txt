@@ -1,0 +1,24 @@
+# gortyn/4.3 G5 — controlled test of the idle-wake (C-state) hypothesis
+# host: odin-dev, Linux 7.2.5-200.fc44.x86_64, 32 cores, Aurora (Fedora 44)
+# method: 4 interleaved IDLE/LOAD pairs, one box, one build, same session.
+#   LOAD = 8 busy-loop shells on 32 cores (keeps cores out of deep idle,
+#   far from saturation, which would add runqueue delay and confound it).
+#   Interleaved so any monotone drift cannot align with the condition.
+# script: /tmp/g5-cstate.sh (reproduced in M4.3-baselines.md)
+# reading = instrument proof (i): what `added` retains of a 20 ms upstream
+#   injection, i.e. the wake-latency leak.
+
+cond load1 result
+IDLE 1.11 leaked 705 µs, 3%
+LOAD 1.74 leaked 416 µs, 2%
+IDLE 1.68 leaked 547 µs, 2%
+LOAD 2.27 leaked 398 µs, 1%
+IDLE 2.17 leaked 1221 µs, 6%
+LOAD 2.63 leaked 429 µs, 2%
+IDLE 2.63 leaked 1235 µs, 6%
+LOAD 2.58 leaked 389 µs, 1%
+
+# Result: every LOAD reading (389-429 us) is below every IDLE reading
+# (547-1235 us) — 4/4 pairs, no overlap. LOAD is also far more repeatable
+# (+-5% vs 2.3x spread). The IDLE readings rise across the session while the
+# LOAD readings stay flat, so the separation is the condition and not drift.

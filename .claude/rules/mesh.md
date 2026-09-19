@@ -111,7 +111,7 @@ only cross-cutting rules.
   order, never a verdict; `GrantObserve` is the recorded split with two
   triggers, one of which (an a2a grant-read op) fails open.
 
-### The `proxenos/agent/1` tenant (gortyn/4.1–4.2)
+### The `proxenos/agent/1` tenant (gortyn/4.1–4.3)
 - The tenant is BORN GATED: the key-holding seat's `ssh-signing` verdict is
   enforced at EVERY posture for a peer (a property of the requester TYPE,
   never a posture read); the requester is resolved per REQUEST from the
@@ -125,3 +125,25 @@ only cross-cutting rules.
   publishes no directory string, and its attestation slot is must-ignore,
   seat-attested, never authority; refusal rows are budgeted per (peer, reason)
   and the budget's numbers are MEASURED, not chosen.
+
+**The DIALING seat (gortyn/4.3).**
+- A forwarding door runs NO grant verdict and never reads its own seat's
+  posture — grants are scoped to the ENFORCING seat. It drives phase 3's pure
+  driver under one constant pass-through coverage, and its rows leave
+  `posture`, `key_covered` and `advisory_denial` EMPTY.
+- Its filter is the two engine-plane capabilities, tag 28 then
+  `AgentForward{[its target]}`, re-checked per request at the ONE capability
+  site both doors share; the required value is always the exact one-element
+  set, never empty (the lattice bottom). Protocol hygiene stays LOCAL: a
+  forbidden type, a malformed blob or a tainted connection puts zero frames on
+  the wire.
+- One local connection ↔ one stream, opened at the first CROSSING message and
+  never re-opened: a failed open, a lost stream or a wire violation answers
+  FAILURE and closes the local connection, and nothing ever falls back to this
+  seat's own agent. A refusal is final for its request; a dialer-detected wire
+  violation RESETS rather than FINs.
+- A remote reason is recorded only if it is in this seat's OWN registered
+  vocabulary, else the one fixed `unregistered_refusal_reason`; a PATH failure
+  is `peer_unreachable` / `stream_lost`, never `upstream_*`. A target equal to
+  the local seat never dials. Each door's concurrent streams are capped below
+  the key-holding seat's per-peer bound, structurally.

@@ -18,6 +18,10 @@
 use super::*;
 use proxenos_audit::{AuditQuery, SqliteAuditLog};
 
+/// G5 — gortyn/4.3's end-to-end leg and baseline — needs BOTH seats at once,
+/// so it brings its own two-supervisor rig.
+mod g5;
+
 /// G6 — the milestone's GATE — needs a real supervisor and therefore its own
 /// rig; everything else here drives the handler seam.
 mod g6;

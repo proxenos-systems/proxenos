@@ -51,6 +51,14 @@ expect = "fail"
 timeout = "30m"
 description = "observe a selected test FAILING on deliberately weakened or pre-fix code — the hand-splice half of the discriminate-proof, where zero-selected is an instrument error rather than a red"
 
+[suite.discriminate-package]
+cmd = ["cargo", "nextest", "run", "-p", "{package}", "--features", "{features}", "-E", "{filter}"]
+params = ["package", "features", "filter"]
+parser = "nextest"
+expect = "fail"
+timeout = "30m"
+description = "the `discriminate` twin for a FEATURE-GATED crate, whose tests a workspace run cannot see at all (proxenos-app keeps every GUI module behind `desktop`, proxenos-mesh everything behind `mesh`): the plain suite would select zero tests and instrument-error, which is honest but proves nothing. Same contract — expect = fail, zero-selected is an instrument error"
+
 # --- mutation sweeps --------------------------------------------------------
 
 [suite.mutants-crate]
