@@ -210,6 +210,23 @@
     };
   }
 
+  /// Turning brokering off leaves no socket to forward, and the daemon
+  /// refuses a recipe that names a target without it — so the target goes
+  /// with the checkbox rather than becoming a save-time error the operator
+  /// cannot see the cause of.
+  function onBrokeringChange() {
+    if (editing && !editing.agent_brokering) editing.agent_forward_target = null;
+  }
+
+  /// An emptied box means "this computer's own agent", which is `null`, not
+  /// the empty string: the daemon reads a present-but-empty target as a
+  /// malformed device id and refuses the save.
+  function onForwardTargetInput(event: Event) {
+    if (!editing) return;
+    const typed = (event.currentTarget as HTMLInputElement).value.trim();
+    editing.agent_forward_target = typed === "" ? null : typed;
+  }
+
   function openEditor(r: RecipeView | null) {
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
@@ -728,13 +745,36 @@
     </div>
 
     <label>
-      <input type="checkbox" bind:checked={editing.agent_brokering} />
+      <input
+        type="checkbox"
+        bind:checked={editing.agent_brokering}
+        onchange={onBrokeringChange}
+      />
       Allow SSH-agent brokering
     </label>
     <p class="hint tight">
       Makes the operator's agent available through the daemon's signing policy.
       Works on every Unix tier (container and VM) and needs a configured upstream agent.
     </p>
+
+    {#if editing.agent_brokering}
+      <label>
+        Forward signing to another device <span class="optional">(optional)</span>
+        <input
+          class="mono"
+          placeholder="leave empty to use this computer's own agent"
+          value={editing.agent_forward_target ?? ''}
+          oninput={onForwardTargetInput}
+        />
+      </label>
+      <p class="hint tight">
+        Forward SSH signing to another of your devices. With this set, the
+        sandbox's signing requests travel over your mesh to that device, which
+        holds the keys and decides each request for itself — nothing signs
+        here. Paste the device's ID from the Mesh pane; leave it empty to sign
+        with this computer's own agent.
+      </p>
+    {/if}
 
     <h4>Inference endpoint</h4>
     <p class="hint tight">

@@ -236,7 +236,18 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
             .collect::<Result<Vec<_>, AppError>>()?,
         network_policy,
         agent_brokering: v.agent_brokering,
-        agent_forward_target: v.agent_forward_target.clone(),
+        // An emptied editor box is "this seat's own agent" — `None`, not
+        // `Some("")`, which the domain would refuse as a malformed device
+        // id. The pane clears the field itself, but the view is a public
+        // DTO: any caller of the invoke command can send the empty form, so
+        // the rule belongs at this boundary too. It is the proto codec's own
+        // empty-is-absent rule, applied one layer up.
+        agent_forward_target: v
+            .agent_forward_target
+            .as_deref()
+            .map(str::trim)
+            .filter(|target| !target.is_empty())
+            .map(str::to_owned),
         credential_handles: v
             .credential_handles
             .iter()
@@ -672,11 +683,13 @@ mod tests {
         }
     }
 
-    /// gortyn/4.3: the editor must not CLEAR a forwarding target it cannot yet
-    /// edit. The content hash is the pin that matters — an omitted field would
-    /// pass an equality check on the fields the view does carry.
+    /// gortyn/4.3: an app-side save must not CLEAR a forwarding target the
+    /// operator did not touch. The content hash is the pin that matters — an
+    /// omitted field would pass an equality check on the fields the view does
+    /// carry. (Written at S4a, when the editor had no input for this; the
+    /// property outlives the input, since most saves never touch the field.)
     #[test]
-    fn recipe_editor_preserves_a_forwarding_target_it_cannot_yet_edit() {
+    fn recipe_editor_preserves_a_forwarding_target_it_does_not_touch() {
         const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
         let mut recipe = proxenos_recipes::claude_code_broker_recipe();
         recipe.agent_brokering = true;
@@ -690,5 +703,39 @@ mod tests {
             proxenos_recipes::content_hash(&recipe).unwrap(),
             "an app-side save must not move the recipe's content hash"
         );
+    }
+
+    /// gortyn/4.3 (P4-47), the other direction: an operator who CLEARS the
+    /// box means "sign on this computer", and that must reach the domain as
+    /// `None`. An emptied HTML input yields `""`, which the domain refuses as
+    /// a malformed device id, so the view boundary normalizes it — and the
+    /// hash MOVES, because this is a real edit, unlike the untouched case
+    /// above.
+    #[test]
+    fn clearing_the_forwarding_target_reaches_the_domain_as_absent() {
+        const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+        let mut recipe = proxenos_recipes::claude_code_broker_recipe();
+        recipe.agent_brokering = true;
+        recipe.agent_forward_target = Some(TARGET.into());
+        let mut view = recipe_view(&recipe).unwrap();
+
+        for cleared in ["", "   "] {
+            view.agent_forward_target = Some(cleared.to_owned());
+            let returned = view_to_recipe(&view).unwrap();
+            assert_eq!(
+                returned.agent_forward_target, None,
+                "an emptied box is this seat's own agent, not a malformed target"
+            );
+            // The domain refuses `Some("")`, so a rig that skipped the
+            // normalization would fail HERE rather than silently storing it.
+            returned
+                .validate()
+                .expect("a cleared target leaves a valid recipe");
+            assert_ne!(
+                proxenos_recipes::content_hash(&returned).unwrap(),
+                proxenos_recipes::content_hash(&recipe).unwrap(),
+                "clearing a target is a real edit and must move the hash"
+            );
+        }
     }
 }
