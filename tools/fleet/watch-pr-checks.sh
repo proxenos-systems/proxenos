@@ -18,6 +18,13 @@
 # rest. `--fail-fast` returns as soon as the first lane fails, for when the
 # right response to a red is to stop and fix rather than to collect the set.
 #
+# MERGEABILITY counts too, and it is the one that bites hardest: a PR that
+# goes CONFLICTING reports NO checks at all, because a `pull_request` workflow
+# runs against `refs/pull/N/merge` and GitHub cannot compute that ref for a
+# conflicting PR. A watcher that only looks at checks then waits forever on a
+# PR that will never report one — which is exactly what happened to #337 after
+# a sub-PR merge, while its evidence run was being waited for.
+#
 # NEW COMMENTS count as state changes too. Several things that report on a PR
 # here do it by commenting rather than by a check: the Claude review lane
 # posts its findings as a comment, and a review that says "no issues found"
@@ -54,17 +61,44 @@ started="$(date +%s)"
 # be edited and an edit is worth seeing too.
 comments_seen="$(gh pr view "$pr" --json comments \
   --jq '.comments[] | (.id|tostring) + ":" + ((.body|length)|tostring)' 2>/dev/null || true)"
+merge_seen=""
+no_checks_sweeps=0
 
 while :; do
   # `gh pr checks` exits nonzero when anything is pending or failing, which is
   # a status and not an error — capture it rather than letting `set -e` (or a
   # pipeline status) end the watch early.
+  # Mergeability first: a conflicting PR never reports a check, so "no checks"
+  # means nothing until this is known.
+  merge_now="$(gh pr view "$pr" --json mergeable,mergeStateStatus \
+    --jq '.mergeable + "/" + .mergeStateStatus' 2>/dev/null || true)"
+  if [[ -n "$merge_now" && "$merge_now" != "$merge_seen" ]]; then
+    case "$merge_now" in
+      CONFLICTING*)
+        printf '  %-22s %s  <- no checks can run until this is resolved\n' "MERGEABILITY" "$merge_now"
+        failed=1
+        ;;
+      *) printf '  %-22s %s\n' "MERGEABILITY" "$merge_now" ;;
+    esac
+    merge_seen="$merge_now"
+  fi
+  if [[ "$failed" -eq 1 && "$fail_fast" -eq 1 ]]; then
+    echo "FAILED after $(( $(date +%s) - started ))s (fail-fast)"
+    exit 1
+  fi
+
   rows="$(gh pr checks "$pr" 2>/dev/null)" || true
-  if [[ -z "$rows" ]]; then
-    echo "… no checks reported yet for #${pr}"
+  if [[ -z "$rows" ]] || grep -q 'no checks reported' <<<"${rows:-}"; then
+    no_checks_sweeps=$((no_checks_sweeps + 1))
+    # Say so once, then again only if it persists — silence here reads as
+    # "still running" when it may mean "nothing will ever run".
+    if [[ "$no_checks_sweeps" -eq 1 || $(( no_checks_sweeps % 10 )) -eq 0 ]]; then
+      echo "… no checks reported for #${pr} (${no_checks_sweeps} sweeps; merge state ${merge_now:-unknown})"
+    fi
     sleep "$interval"
     continue
   fi
+  no_checks_sweeps=0
 
   pending=0
   while IFS=$'\t' read -r name state elapsed url _rest; do
