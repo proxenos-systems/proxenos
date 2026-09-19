@@ -401,7 +401,33 @@ See also `docs/architecture/capabilities.md`,
   `agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`
   for the raw create, and
   `revoked_presence_capability_refuses_existing_sockets_before_upstream` for
-  the per-request check. The `ExecCommandProto` / `ExecutionReportProto` tags in
+  the per-request check, and
+  `gortyn/4.3` the `agent_forward = 29` variant (`AgentForward
+  { target_device_uuids }` — the mesh agent-forwarding DIALING seat's
+  engine-plane grant; `SshDial`'s EXACT uuid-set subset attenuation under its
+  OWN discriminant, because dialing a seat and using that seat's agent are
+  different operations an organization ceiling must be able to separate, and
+  because narrowing tag 28's meaning after ship would break every recipe that
+  forwarded under it; it scopes WHICH SEAT may be forwarded to and never which
+  keys — every key the target seat covers for this seat is reachable under it,
+  and the signature verdict stays the target seat's alone; the decoder
+  canonicalizes each target and refuses a non-uuid under its OWN static reason,
+  tag 27's string byte-unchanged; the empty set is the lattice bottom, which is
+  why every check's REQUIRED value is exactly `{the one target}` — an empty
+  requested set would pass against any held forward capability; never
+  template-seeded — `recipe_launch` pre-issues a single-target instance from the
+  recipe's declared target, or an owner issues one User-bound to arm the
+  config-declared host door, and the owner set stays 8; pinned by
+  `agent_forward_encodes_at_oneof_tag_29` for the tag,
+  `agent_forward_subset_is_at_most` + `agent_forward_narrows_on_target_set` for
+  the lattice, `cross_variant_pairs_are_never_comparable` for incomparability
+  with tag 27 on an IDENTICAL uuid set,
+  `agent_forward_is_never_template_seeded` for the seed,
+  `a_forwarding_recipe_preissues_exactly_the_presence_and_one_target_forward_capability`
+  for the issuance, and
+  `agent_forward_create_checks_the_tag_29_capability_against_its_own_target`
+  for the raw create, where a capability minted for K1 behind a spec naming K2
+  refuses). The `ExecCommandProto` / `ExecutionReportProto` tags in
   `proto/sandbox.proto` are likewise append-only. Message-field tags are
   append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
   v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
@@ -413,7 +439,18 @@ See also `docs/architecture/capabilities.md`,
   spec BLOB's field 11 on List and Get, never a column, empty for raw
   creates; pinned by `sandbox_summary_carries_the_recipe_hash_on_get_and_list`
   at the wire and `recipe_hash_is_projected_from_the_spec_payload` at the
-  store).
+  store; gortyn/4.3's `RecipeProto.agent_forward_target = 26` — requires
+  `agent_brokering`, a CANONICAL device uuid the recipe layer REFUSES rather
+  than rewrites, because `content_hash` is taken over the encoded descriptor
+  and a rewrite would move the hash of a recipe nobody edited; `""` = absent,
+  so every pre-4.3 descriptor BLOB decodes to the local upstream with its hash
+  byte-equal, pinned by
+  `a_descriptor_without_field_26_decodes_absent_and_hashes_unchanged` — and
+  `AgentSocketMountProto.forward_target_device_uuid = 2` /
+  `forward_capability_id = 3`, present together or the create refuses
+  (`bad_request` at the kernel door, `unavailable` at the backend floor),
+  pinned by `agent_socket_mount_round_trips_its_forwarding_fields` and
+  `the_forward_pair_is_together_or_unresolved_in_both_orders`).
 - **Async jobs add no authority and no audit kinds (v1.0/8.2).** The submit
   forms (tags 92–93) wrap the sync request messages verbatim and run the
   IDENTICAL connection-free internals — `launch_recipe_operation` /

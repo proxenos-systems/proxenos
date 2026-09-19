@@ -10286,14 +10286,20 @@ mod tests {
     #[derive(Clone)]
     struct SeededConn {
         peer: MeshId,
+        alpn: Vec<u8>,
         streams: Arc<std::sync::Mutex<Vec<Box<dyn MeshStream>>>>,
         closes: Arc<std::sync::Mutex<CloseRecord>>,
     }
 
     impl SeededConn {
         fn new(peer: MeshId, streams: Vec<Box<dyn MeshStream>>) -> Self {
+            Self::with_alpn(peer, SSH_ALPN, streams)
+        }
+
+        fn with_alpn(peer: MeshId, alpn: &[u8], streams: Vec<Box<dyn MeshStream>>) -> Self {
             Self {
                 peer,
+                alpn: alpn.to_vec(),
                 streams: Arc::new(std::sync::Mutex::new(streams)),
                 closes: Arc::new(std::sync::Mutex::new(Vec::new())),
             }
@@ -10306,7 +10312,7 @@ mod tests {
             self.peer
         }
         fn alpn(&self) -> Vec<u8> {
-            SSH_ALPN.to_vec()
+            self.alpn.clone()
         }
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
@@ -10503,6 +10509,189 @@ mod tests {
         assert_eq!(
             candidate_b.closes.lock().unwrap().as_slice(),
             &[(CLOSE_SHUTDOWN, b"ssh-cache-coalesced".to_vec())]
+        );
+    }
+
+    /// gortyn/4.3 P4-44d, the agent twin of the ssh ordering-A pin: **a
+    /// revoked peer's fresh agent connection is torn down at register.** The
+    /// dial leg's register-before-first-use send lands `Event::AgentOutbound`
+    /// in the loop, whose `register()` insert-then-check re-reads the CURRENT
+    /// set, so a key-holding seat revoked between address resolution and
+    /// registration never carries one agent frame. Splice the `AgentOutbound`
+    /// arm to acknowledge the candidate without selecting it and the close
+    /// assertion fails.
+    #[tokio::test]
+    async fn an_agent_outbound_conn_from_a_revoked_peer_is_torn_down_at_register() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        // dev-d is NOT a member: the mid-dial revocation's end state.
+        let members = [(id_self, "00000000-0000-4000-8000-00000000d5e1")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+
+        let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let (registered, registration) = oneshot::channel();
+        core.on_event(Event::AgentOutbound {
+            conn: Arc::new(conn.clone()),
+            stale: None,
+            registered,
+        });
+        assert!(
+            registration.await.unwrap().is_none(),
+            "the completion acknowledgment refuses a connection removed by the current-set check"
+        );
+        assert_eq!(
+            conn.closes(),
+            vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+            "insert-then-check tears down a revoked peer's fresh agent conn"
+        );
+        assert!(
+            !core.registry.contains_key(&id_d),
+            "the torn-down entry does not linger in the registry"
+        );
+    }
+
+    /// gortyn/4.3 P4-44b, the supervisor half: two cold agent dials can both
+    /// finish their QUIC handshakes before the loop handles either
+    /// `AgentOutbound`. The first event registers candidate A and the second
+    /// must select that SAME Arc, so every forwarding door on this seat shares
+    /// ONE supervised connection to the key-holding seat — which is what makes
+    /// the key-holding seat's per-peer stream bound a bound on this seat, and
+    /// its sweep one teardown. Candidate B is closed unused. Remove the
+    /// canonical-selection arm and this leaves two registry entries and
+    /// consumes B's seeded stream.
+    #[tokio::test]
+    async fn concurrent_cold_agent_candidates_share_one_registered_connection() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snapshot, SnapshotSource::File)
+                .installed()
+        );
+
+        let (_a_far_one, a_near_one) = tokio::io::duplex(64);
+        let (_a_far_two, a_near_two) = tokio::io::duplex(64);
+        let (_b_far, b_near) = tokio::io::duplex(64);
+        let candidate_a = SeededConn::with_alpn(
+            id_d,
+            crate::AGENT_ALPN,
+            vec![
+                Box::new(PlainMeshStream::new(a_near_one)) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(a_near_two)) as Box<dyn MeshStream>,
+            ],
+        );
+        let candidate_b = SeededConn::with_alpn(
+            id_d,
+            crate::AGENT_ALPN,
+            vec![Box::new(PlainMeshStream::new(b_near)) as Box<dyn MeshStream>],
+        );
+        let conn_a: Arc<dyn MeshConn> = Arc::new(candidate_a.clone());
+        let conn_b: Arc<dyn MeshConn> = Arc::new(candidate_b.clone());
+        let (loop_tx, mut loop_rx) = mpsc::channel(2);
+
+        let open_a = {
+            let conn = conn_a.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::agent::open_registered_stream(conn, None, &tx).await })
+        };
+        let event_a = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("candidate A reaches the registration boundary")
+            .expect("the synthetic supervisor channel stays open");
+        let open_b = {
+            let conn = conn_b.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::agent::open_registered_stream(conn, None, &tx).await })
+        };
+        let event_b = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("candidate B reaches the registration boundary")
+            .expect("the synthetic supervisor channel stays open");
+        assert!(!open_a.is_finished() && !open_b.is_finished());
+        assert_eq!(candidate_a.streams.lock().unwrap().len(), 2);
+        assert_eq!(candidate_b.streams.lock().unwrap().len(), 1);
+
+        core.on_event(event_a);
+        core.on_event(event_b);
+        let (selected_a, stream_a) = tokio::time::timeout(Duration::from_secs(5), open_a)
+            .await
+            .expect("candidate A opens after registration")
+            .unwrap()
+            .unwrap();
+        let (selected_b, stream_b) = tokio::time::timeout(Duration::from_secs(5), open_b)
+            .await
+            .expect("candidate B reuses A without serializing behind its stream")
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&selected_a, &conn_a));
+        assert!(Arc::ptr_eq(&selected_b, &conn_a));
+        drop((stream_a, stream_b));
+
+        let outbound: Vec<_> = core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Agent && c.direction == Direction::WeDialed)
+            .collect();
+        assert_eq!(outbound.len(), 1, "one canonical outbound agent entry");
+        assert!(Arc::ptr_eq(&outbound[0].conn, &conn_a));
+        assert!(
+            candidate_a.streams.lock().unwrap().is_empty(),
+            "both independent opens multiplex on candidate A"
+        );
+        assert_eq!(
+            candidate_b.streams.lock().unwrap().len(),
+            1,
+            "the losing physical candidate is never used"
+        );
+        assert_eq!(
+            candidate_b.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"agent-cache-coalesced".to_vec())]
         );
     }
 

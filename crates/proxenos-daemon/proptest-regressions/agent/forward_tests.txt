@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c06cb057a4e5469c787d5011bdf9717639e95df3f1874b8a70865f68372bf36d # shrinks to kind = 11, payload = [], tainted = true
+cc d9d9e15a99a29315e92ee081006a2a2a0ec24b491c335e658b32e7fcf2dc7579 # shrinks to remote = "forbidden_type"
+cc af17562790451d0e73515447047eb818e70ff6b3098380dd6c84948e39e03e3f # shrinks to remote = "forbidden_type\u{b}"

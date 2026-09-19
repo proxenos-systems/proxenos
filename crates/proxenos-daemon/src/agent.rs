@@ -4,6 +4,12 @@
 //! Local SSH-agent socket driver. Attribution comes from the sandbox's
 //! listener; the client never supplies a sandbox identity.
 //!
+//! gortyn/4.3: a mount that names another seat is served by the FORWARDING
+//! door ([`forward`]) instead. It shares three things with this one and no
+//! more: the capability site (`check_request_capabilities`, the ONE producer
+//! of `capability_denied`), the accept loop (`open_door`) and the row writer.
+//! Everything below describes the local door.
+//!
 //! Audit shape, and the one gap in it. A signing request produces up to two
 //! rows in order: the grant verdict (`grant.allowed` / `grant.denied`, with
 //! the ledger spend) is committed by `signing_verdict` in a detached task so
@@ -46,8 +52,8 @@ use proxenos_grants::Requester;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
-    AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentConnectionSink,
-    AgentForwardScope, AgentScope, BoxedAgentStream,
+    AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentForwardScope, AgentScope,
+    BoxedAgentStream,
 };
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
@@ -63,6 +69,12 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
+
+// gortyn/4.3: the forwarding door. Mesh-crate-free, so it and its tests build
+// on the mesh-less lane; the mesh adapter behind its seam is the gated half.
+pub(crate) mod forward;
+#[cfg(all(unix, feature = "mesh"))]
+pub(crate) mod mesh_forward;
 
 #[derive(Clone)]
 pub(crate) struct AgentBroker {
@@ -169,46 +181,14 @@ impl AgentBroker {
                 };
                 *requests += 1;
                 let started = Instant::now();
-                if self
-                    .capabilities
-                    .check(
-                        scope.capability,
-                        &CapabilityGrant::AgentBrokering,
-                        CheckContext {
-                            calling_task: None,
-                            calling_session: scope.session,
-                            calling_sandbox: Some(sandbox),
-                            operation_summary: "agent_request".into(),
-                        },
-                    )
+                if let Err(denied) = self
+                    .check_request_capabilities(scope, None, connection, &step, tainted, started)
                     .await
-                    .is_err()
                 {
-                    let request = match &step {
-                        Step::Reply { record, .. } => record.request,
-                        Step::Identities(_) => kind::REQUEST_IDENTITIES,
-                        Step::Sign(_) => kind::SIGN_REQUEST,
-                    };
                     drop(step); // Any unresolved effect poisons the connection; close below.
-                    self.record_request(
-                        sandbox,
-                        AgentRequestPayload {
-                            sandbox_id: sandbox.0.to_string(),
-                            connection_id: connection.to_owned(),
-                            message_type: request.into(),
-                            outcome: "refused".into(),
-                            reason: "capability_denied".into(),
-                            posture: self.plane.posture().as_str().into(),
-                            presence_capability: scope.capability.0.to_string(),
-                            duration_us: micros(started),
-                            tainted,
-                            ..Default::default()
-                        },
-                        started,
-                    )
-                    .await;
+                    self.record_request(sandbox, denied.row, started).await;
                     let _ = socket.write_all(&[0, 0, 0, 1, 5]).await;
-                    return "capability_denied";
+                    return denied.close_reason;
                 }
                 let mut grant_id = None;
                 let mut advisory_denial = None;
@@ -335,6 +315,96 @@ impl AgentBroker {
                 Err(_) => return "io",
             }
         }
+    }
+
+    /// THE capability site, for both doors: the presence capability (tag 28)
+    /// and then — for a forwarding door only — `AgentForward{[its target]}`
+    /// (tag 29), per REQUEST, after the pure driver has classified the frame
+    /// and before any upstream or mesh contact, whatever the seat's
+    /// enforcement mode. The engine re-validates kind, holder binding,
+    /// revocation and coverage on every call, so a capability revoked under
+    /// an open connection refuses its next request.
+    ///
+    /// The requested forward value is EXACTLY `{the target}` and never the
+    /// empty set: that is the lattice bottom, which every held forward
+    /// capability covers, so an empty request would pass a capability minted
+    /// for any other seat.
+    ///
+    /// This fn is the ONLY producer of the denial, on both payloads — the
+    /// refusal row AND the connection's close reason leave here together. The
+    /// row names WHICH check failed: `presence_capability` always, and
+    /// `forward_capability` iff tag 29 was the one that refused.
+    async fn check_request_capabilities(
+        &self,
+        scope: AgentScope,
+        forward: Option<&AgentForwardScope>,
+        connection: &str,
+        step: &Step<'_>,
+        tainted: bool,
+        started: Instant,
+    ) -> Result<(), Box<CapabilityDenied>> {
+        let context = || CheckContext {
+            calling_task: None,
+            calling_session: scope.session,
+            calling_sandbox: Some(scope.sandbox),
+            operation_summary: "agent_request".into(),
+        };
+        let mut refused_forward = None;
+        let mut denied = self
+            .capabilities
+            .check(
+                scope.capability,
+                &CapabilityGrant::AgentBrokering,
+                context(),
+            )
+            .await
+            .is_err();
+        if let (false, Some(forward)) = (denied, forward) {
+            denied = self
+                .capabilities
+                .check(
+                    forward.capability,
+                    &CapabilityGrant::AgentForward {
+                        target_device_uuids: vec![forward.target_device_uuid.clone()],
+                    },
+                    context(),
+                )
+                .await
+                .is_err();
+            refused_forward = denied.then_some(forward.capability);
+        }
+        if !denied {
+            return Ok(());
+        }
+        let request = match step {
+            Step::Reply { record, .. } => record.request,
+            Step::Identities(_) => kind::REQUEST_IDENTITIES,
+            Step::Sign(_) => kind::SIGN_REQUEST,
+        };
+        let reason = "capability_denied";
+        Err(Box::new(CapabilityDenied {
+            row: AgentRequestPayload {
+                sandbox_id: scope.sandbox.0.to_string(),
+                connection_id: connection.to_owned(),
+                message_type: request.into(),
+                outcome: "refused".into(),
+                reason: reason.into(),
+                // A forwarding door reports no enforcement mode: no local
+                // grant verdict runs there, so it does not read one.
+                posture: match forward {
+                    None => self.plane.posture().as_str().into(),
+                    Some(_) => String::new(),
+                },
+                presence_capability: scope.capability.0.to_string(),
+                forward_capability: refused_forward
+                    .map(|capability| capability.0.to_string())
+                    .unwrap_or_default(),
+                duration_us: micros(started),
+                tainted,
+                ..Default::default()
+            },
+            close_reason: reason,
+        }))
     }
 
     // Once a request is judged, its audit owns its lifetime. Sandbox teardown
@@ -464,8 +534,10 @@ fn upstream_path_for_log(path: &std::path::Path) -> String {
     rendered
 }
 
-impl AgentConnectionSink for AgentBroker {
-    fn available(&self, forward_target: Option<&str>) -> bool {
+impl AgentBroker {
+    /// The create-time gate (P4-33), target-aware and decided HERE so that no
+    /// backend carries forwarding policy.
+    pub(crate) fn available(&self, forward_target: Option<&str>) -> bool {
         match forward_target {
             // Unchanged for every local mount, on every tier: a seat with no
             // upstream refuses a local create exactly as it did in phase 3.
@@ -476,62 +548,64 @@ impl AgentConnectionSink for AgentBroker {
         }
     }
 
-    fn open(&self, scope: AgentScope) -> AgentChannelHandle {
-        let (sender, mut receiver) =
-            tokio::sync::mpsc::channel::<BoxedAgentStream>(AGENT_QUEUE_DEPTH);
-        let stop = self.shutdown.child_token();
-        let serving_stop = stop.clone();
+    /// The LOCAL door. The forwarding door is [`forward::AgentDoors`], which
+    /// is also the sink the daemon installs.
+    pub(crate) fn open(&self, scope: AgentScope) -> AgentChannelHandle {
         let broker = self.clone();
-        tokio::spawn(async move {
-            let mut tasks = tokio::task::JoinSet::new();
-            loop {
-                tokio::select! {
-                    biased;
-                    () = serving_stop.cancelled() => break,
-                    Some(done) = tasks.join_next() => {
-                        if let Err(error) = done { tracing::error!(%error, "agent connection task failed"); }
-                    }
-                    next = receiver.recv(), if tasks.len() < AGENT_DRIVEN_LIMIT => {
-                        let Some(socket) = next else { break; };
-                        let broker = broker.clone();
-                        let stop = serving_stop.clone();
-                        tasks.spawn(async move { broker.serve(scope, socket, stop).await; });
-                    }
-                }
-            }
-            serving_stop.cancel();
-            // Queued sockets have no serve task to close them. Release them
-            // before waiting for active tasks' final audit writes.
-            drop(receiver);
-            // serve() closes its stream before its final audit await.
-            while let Some(done) = tasks.join_next().await {
-                if let Err(error) = done {
-                    tracing::error!(%error, "agent connection shutdown failed");
-                }
-            }
-        });
-        AgentChannelHandle::new(sender, stop)
+        open_door(&self.shutdown, move |socket, stop| {
+            let broker = broker.clone();
+            async move { broker.serve(scope, socket, stop).await }
+        })
     }
+}
 
-    /// gortyn/4.3, S4a: the forwarding door is NOT built yet — S4b lands it.
-    /// This returns a handle whose receiver is dropped immediately, so the
-    /// sandbox's listener refuses every connection by dropping it (the
-    /// queue-full posture, already the listener's only refusal), and logs one
-    /// line naming why so the refusal cannot be mistaken for backpressure.
-    /// Nothing reaches it in practice: no seeded recipe names a forward
-    /// target, and a raw create needs a tag-29 capability an operator must
-    /// mint by hand.
-    fn open_forward(&self, scope: AgentScope, forward: AgentForwardScope) -> AgentChannelHandle {
-        tracing::warn!(
-            sandbox_id = %scope.sandbox.0,
-            target_device_uuid = %forward.target_device_uuid,
-            "SSH-agent forwarding is not served yet (gortyn/4.3 S4b); \
-             refusing every connection on this sandbox's agent socket"
-        );
-        let (sender, receiver) = tokio::sync::mpsc::channel::<BoxedAgentStream>(1);
+/// One sandbox door's accept loop, shared by the local and the forwarding
+/// door: `serve_one` drives a single accepted connection to its end. At most
+/// [`AGENT_DRIVEN_LIMIT`] connections are driven at once and
+/// [`AGENT_QUEUE_DEPTH`] more wait unserved. For a forwarding door that bound
+/// is also its cap on concurrent mesh streams (P4-45): a stream exists only
+/// for a DRIVEN connection, one each.
+fn open_door<F, Fut>(shutdown: &CancellationToken, serve_one: F) -> AgentChannelHandle
+where
+    F: Fn(BoxedAgentStream, CancellationToken) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let (sender, mut receiver) = tokio::sync::mpsc::channel::<BoxedAgentStream>(AGENT_QUEUE_DEPTH);
+    let stop = shutdown.child_token();
+    let serving_stop = stop.clone();
+    tokio::spawn(async move {
+        let mut tasks = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                biased;
+                () = serving_stop.cancelled() => break,
+                Some(done) = tasks.join_next() => {
+                    if let Err(error) = done { tracing::error!(%error, "agent connection task failed"); }
+                }
+                next = receiver.recv(), if tasks.len() < AGENT_DRIVEN_LIMIT => {
+                    let Some(socket) = next else { break; };
+                    tasks.spawn(serve_one(socket, serving_stop.clone()));
+                }
+            }
+        }
+        serving_stop.cancel();
+        // Queued sockets have no serve task to close them. Release them
+        // before waiting for active tasks' final audit writes.
         drop(receiver);
-        AgentChannelHandle::new(sender, self.shutdown.child_token())
-    }
+        // Each serve closes its stream before its final audit await.
+        while let Some(done) = tasks.join_next().await {
+            if let Err(error) = done {
+                tracing::error!(%error, "agent connection shutdown failed");
+            }
+        }
+    });
+    AgentChannelHandle::new(sender, stop)
+}
+
+/// The capability site's refusal, whole: the row and the close reason.
+struct CapabilityDenied {
+    row: AgentRequestPayload,
+    close_reason: &'static str,
 }
 
 #[derive(Debug)]

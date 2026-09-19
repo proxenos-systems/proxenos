@@ -672,20 +672,29 @@ async fn main() -> anyhow::Result<()> {
         launch.ssh_agent_socket_source.describe(),
     )
     .await;
+    // gortyn/4.3: the forwarding door's view of the mesh, late-bound like
+    // `kernel.ssh_dialer` — the doors are built here and the supervisor starts
+    // far below. Until it lands (and forever, on a seat whose mesh never
+    // comes up) a forwarded request is refused `peer_unreachable`.
+    #[cfg(unix)]
+    let agent_forwarder = agent::forward::ForwarderSlot::default();
     #[cfg(unix)]
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
-        Arc::new(agent::AgentBroker {
-            upstream: launch.ssh_agent_socket.clone(),
-            // gortyn/4.3: `[mesh]` presence IS mesh-on (byzantion/1.3), and a
-            // mesh-less build has already refused a mesh config above
-            // (`refuse_mesh_config_if_unbuilt`), so this cannot be true on a
-            // build that could not dial — no feature conjunct needed.
-            mesh_configured: mesh_file.is_some(),
-            plane: grant_plane.clone(),
-            audit: audit.clone(),
-            capabilities: capabilities.clone(),
-            shutdown: shutdown.clone(),
-            pins: ssh_pins.clone(),
+        Arc::new(agent::forward::AgentDoors {
+            broker: agent::AgentBroker {
+                upstream: launch.ssh_agent_socket.clone(),
+                // gortyn/4.3: `[mesh]` presence IS mesh-on (byzantion/1.3), and
+                // a mesh-less build has already refused a mesh config above
+                // (`refuse_mesh_config_if_unbuilt`), so this cannot be true on
+                // a build that could not dial — no feature conjunct needed.
+                mesh_configured: mesh_file.is_some(),
+                plane: grant_plane.clone(),
+                audit: audit.clone(),
+                capabilities: capabilities.clone(),
+                shutdown: shutdown.clone(),
+                pins: ssh_pins.clone(),
+            },
+            forwarder: agent_forwarder.clone(),
         });
     // Compute the daemon's listen path here (before constructing
     // the native-Linux backend) so the backend can record it for
@@ -1665,6 +1674,13 @@ async fn main() -> anyhow::Result<()> {
                 supervisor.ssh_client(),
                 ssh_flow_audit.clone(),
             )));
+        // gortyn/4.3: the forwarding door's dial seam — wired whenever mesh
+        // is on, like the ssh one and for its reason: a dialer-only seat is
+        // legal, and `serve_agent` gates only the SERVING side.
+        #[cfg(all(unix, feature = "mesh"))]
+        let _ = agent_forwarder.set(std::sync::Arc::new(
+            agent::mesh_forward::MeshAgentForwarder::new(supervisor.agent_client()),
+        ));
         // byzantion/10.5a: the voucher refresh task. Spawned on every mesh
         // seat, like the status wiring and for the same reason — the gate that
         // decides whether it does anything is the seat's relay POSTURE, not a
