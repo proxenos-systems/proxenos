@@ -140,6 +140,7 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
         allow_http: r.network_policy.allow_http,
         bandwidth_cap_bps: r.network_policy.bandwidth_cap_bps,
         agent_brokering: r.agent_brokering,
+        agent_forward_target: r.agent_forward_target.clone(),
         credential_handles: r
             .credential_handles
             .iter()
@@ -235,6 +236,7 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
             .collect::<Result<Vec<_>, AppError>>()?,
         network_policy,
         agent_brokering: v.agent_brokering,
+        agent_forward_target: v.agent_forward_target.clone(),
         credential_handles: v
             .credential_handles
             .iter()
@@ -668,5 +670,25 @@ mod tests {
                 proxenos_recipes::content_hash(&recipe).unwrap()
             );
         }
+    }
+
+    /// gortyn/4.3: the editor must not CLEAR a forwarding target it cannot yet
+    /// edit. The content hash is the pin that matters — an omitted field would
+    /// pass an equality check on the fields the view does carry.
+    #[test]
+    fn recipe_editor_preserves_a_forwarding_target_it_cannot_yet_edit() {
+        const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+        let mut recipe = proxenos_recipes::claude_code_broker_recipe();
+        recipe.agent_brokering = true;
+        recipe.agent_forward_target = Some(TARGET.into());
+        let view = recipe_view(&recipe).unwrap();
+        assert_eq!(view.agent_forward_target.as_deref(), Some(TARGET));
+        let returned = view_to_recipe(&view).unwrap();
+        assert_eq!(returned.agent_forward_target.as_deref(), Some(TARGET));
+        assert_eq!(
+            proxenos_recipes::content_hash(&returned).unwrap(),
+            proxenos_recipes::content_hash(&recipe).unwrap(),
+            "an app-side save must not move the recipe's content hash"
+        );
     }
 }

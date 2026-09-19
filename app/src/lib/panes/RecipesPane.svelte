@@ -195,6 +195,10 @@
       bandwidth_cap_bps: null,
       credential_handles: [],
       agent_brokering: false,
+      // gortyn/4.3: a new recipe forwards nowhere. The editor input for this
+      // is P4-47; the field is here so an app-side save round-trips a target
+      // set elsewhere instead of clearing it.
+      agent_forward_target: null,
       endpoint_config: {
         base_url: "proxenos://broker",
         api_flavor: "anthropic",
