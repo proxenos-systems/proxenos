@@ -10,11 +10,34 @@ Run `scripts/gate.sh` (or `/gate`): fmt, clippy, `cargo nextest run --workspace`
 `cargo test --doc --workspace`, and `cargo doc -D warnings`. Never claim green
 without `GATE: PASSED`.
 
-`scripts/gate.sh fast` is the inner-loop tier — fmt + clippy + nextest only
-(skips the doctest + `cargo doc` gates) for quick iteration during a change. A
-commit must still pass the FULL gate (`scripts/gate.sh`, no arg). The
-live/devbox/AVF tests are a separate manual tier (see "Live sandbox / VM tests"
-below); they are env-gated and not part of either `gate.sh` tier.
+The full tier ALSO runs the app's **desktop** lane (see below). `scripts/gate.sh
+fast` is the inner-loop tier — fmt + clippy + nextest only (skips the doctest,
+`cargo doc` and app gates) for quick iteration during a change. A commit must
+still pass the FULL gate (`scripts/gate.sh`, no arg). The live/devbox/AVF tests
+are a separate manual tier (see "Live sandbox / VM tests" below); they are
+env-gated and not part of either `gate.sh` tier.
+
+## The app's desktop lane (`scripts/gate.sh app`; in the full tier too)
+`proxenos-app`'s GUI modules sit behind the `desktop` feature, so
+`cargo clippy --workspace` never compiles them and `--workspace` tests never run
+them. **The defect class is not "somebody edited the app"** — it is a change to
+any type the app consumes. gortyn/4.3 added one field to
+`proxenos_recipes::HarnessRecipe` and broke the app's `view_to_recipe` struct
+literal: red on the `macos` and `linux-app-build` CI jobs with every local tier
+green, including `gate.sh win`. So the lane is in the FULL tier rather than
+behind a path-scoped pre-push hook, which that change would not have triggered.
+
+Six checks: clippy / nextest / doc for `-p proxenos-app --features desktop`, the
+ts-rs bindings drift check (`git diff --exit-code -- app/src/lib/bindings`,
+which the test step's export tests feed), then `bun run check` and
+`bun run build`. ~6 s warm, and it does not thrash the workspace cache
+(measured 2026-09-18: 0 s / 3 s / 2 s / 1 s, and the next `--workspace` clippy
+1 s). The frontend half needs `bun` plus an installed `app/node_modules` — both
+missing is a loud `SKIP` line, never a silent pass and never a failure, so a
+host without bun still gets a usable gate. Run `cd app && bun install` once.
+Proven to discriminate both ways (2026-09-18): dropping the field from
+`view_to_recipe` reds `app (clippy desktop)` + `app (test desktop)`; dropping it
+from `RecipesPane.svelte`'s new-recipe literal reds `app (frontend check)`.
 
 ## nextest + serialization (load-bearing)
 - Runner is cargo-nextest (`cargo install cargo-nextest --locked`, or

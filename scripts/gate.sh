@@ -9,6 +9,8 @@
 #   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
 #                            x86_64-pc-windows-gnu (~30 s warm; see below)
 #   scripts/gate.sh avf      the opt-in macOS AVF VM suite (see below)
+#   scripts/gate.sh app      the app's feature-gated desktop lane + the frontend
+#                            checks (~6 s warm; ALSO run by the full tier)
 #
 # `fast` is for quick iteration during a change; the FULL gate is what a commit
 # must pass. The test gate uses cargo-nextest when present (honoring the
@@ -22,8 +24,8 @@ cd "$(dirname "$0")/.."
 
 tier="${1:-full}"
 case "$tier" in
-  full|fast|avf|win) ;;
-  *) echo "usage: gate.sh [full|fast|avf|win]  (got: $tier)" >&2; exit 2 ;;
+  full|fast|avf|win|app) ;;
+  *) echo "usage: gate.sh [full|fast|avf|win|app]  (got: $tier)" >&2; exit 2 ;;
 esac
 
 failed=0
@@ -128,6 +130,46 @@ if [ "$tier" = avf ]; then
   echo "GATE: PASSED (avf)"; exit 0
 fi
 
+# The app's DESKTOP lane, which no other tier can see: `proxenos-app`'s GUI
+# modules are behind the `desktop` feature, so `cargo clippy --workspace` never
+# compiles them and `cargo nextest run --workspace` never runs their tests. The
+# defect class is not "somebody edited the app" — it is a change to any type the
+# app consumes: gortyn/4.3 added one field to `proxenos_recipes::HarnessRecipe`
+# and broke the app's `view_to_recipe` struct literal, red on the `macos` and
+# `linux-app-build` CI jobs with every local tier green. ~6 s warm, and it does
+# not thrash the workspace cache (measured 2026-09-18: clippy 0 s, nextest 3 s,
+# doc 2 s, frontend 1 s; the next `--workspace` clippy 1 s), which is why the
+# full tier runs it rather than leaving it to a pre-push hook.
+#
+# The frontend half needs `bun` and an installed `app/node_modules`. Missing
+# either is a loud SKIP, never a silent pass and never a failure: the Rust half
+# is the part that catches the compile break, and a host without bun should
+# still get a usable gate.
+app_desktop_gates() {
+  run "app (clippy desktop)" cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+  run "app (test desktop)"   cargo nextest run -p proxenos-app --features desktop
+  run "app (doc desktop)"    env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p proxenos-app --features desktop
+  # The ts-rs drift check: the export tests above rewrite app/src/lib/bindings,
+  # so a binding the author forgot to commit shows up as a dirty tree here.
+  run "app (bindings drift)" git diff --exit-code -- app/src/lib/bindings
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "SKIP  app (frontend): bun is not installed — svelte-check + tsc + the production build did not run"
+    return
+  fi
+  if [ ! -d app/node_modules ]; then
+    echo "SKIP  app (frontend): app/node_modules is absent — run 'cd app && bun install' once"
+    return
+  fi
+  run "app (frontend check)" bash -c 'cd app && bun run check'
+  run "app (frontend build)" bash -c 'cd app && bun run build'
+}
+
+if [ "$tier" = app ]; then
+  app_desktop_gates
+  if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (app)"; exit 1; fi
+  echo "GATE: PASSED (app)"; exit 0
+fi
+
 run "fmt"    cargo fmt --all -- --check
 run "clippy" cargo clippy --workspace --all-targets -- -D warnings
 if command -v cargo-nextest >/dev/null 2>&1; then
@@ -146,6 +188,7 @@ else
 fi
 if [ "$tier" = full ]; then
   run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+  app_desktop_gates
 fi
 
 # Informational only (never affects exit status): CLAUDE.md loads into the
