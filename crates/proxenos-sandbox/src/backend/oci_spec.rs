@@ -160,7 +160,8 @@ pub fn build_spec(
         matches!(
             mount,
             SbMount::AgentSocket {
-                capability_id: Some(_)
+                capability_id: Some(_),
+                ..
             }
         )
     }) {
@@ -763,6 +764,8 @@ mod tests {
             spec.mounts.push(SbMount::DaemonSocket);
             spec.mounts.push(SbMount::AgentSocket {
                 capability_id: capability,
+                forward_target_device_uuid: None,
+                forward_capability_id: None,
             });
             let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, "nonce"), &[]).unwrap();
             let env = oci.process().as_ref().unwrap().env().as_ref().unwrap();

@@ -259,6 +259,19 @@ async fn build_agent_fixture(available: bool) -> Fixture {
     )
 }
 
+/// gortyn/4.3: a seat with NO local upstream but a configured mesh — the one
+/// that must ADMIT a forwarding create and still refuse a local one.
+async fn build_mesh_agent_fixture() -> Fixture {
+    build_fixture_with(
+        build_deps().await,
+        PathBuf::from(FAKE_VMM),
+        None,
+        None,
+        Some(Arc::new(StubAgentSink::wired(false, true))),
+        probe_landlock_support(),
+    )
+}
+
 /// Assemble a [`Fixture`] from a dep set + the VMM binary and the
 /// optional byzantion/8.4 data-plane deps. Shared by the hermetic
 /// [`build_fixture`]/[`build_wired_fixture`] (fake VMM) and the
@@ -349,29 +362,61 @@ impl InferenceConnectionSink for RecordingSink {
 }
 
 /// Test double for the daemon's SSH-agent door (gortyn/3.3 P3-30b):
-/// `available()` is the configured answer; `open` records each scope and
-/// hands back a handle over a channel nobody drains (the fake VMM never
-/// dials the mux, so nothing is ever pushed).
+/// `available` answers per PLANE and records every argument it was asked
+/// with — the pin that this backend hands the MOUNT's forward target
+/// through rather than inventing one (gortyn/4.3); `open` / `open_forward`
+/// record each scope and hand back a handle over a channel nobody drains
+/// (the fake VMM never dials the mux, so nothing is ever pushed).
 struct StubAgentSink {
-    available: bool,
+    upstream: bool,
+    mesh: bool,
+    asked: std::sync::Mutex<Vec<Option<String>>>,
     opened: std::sync::Mutex<Vec<AgentScope>>,
+    forwarded: std::sync::Mutex<Vec<(AgentScope, proxenos_sandbox::agent::AgentForwardScope)>>,
 }
 
 impl StubAgentSink {
     fn new(available: bool) -> Self {
+        Self::wired(available, false)
+    }
+
+    fn wired(upstream: bool, mesh: bool) -> Self {
         Self {
-            available,
+            upstream,
+            mesh,
+            asked: std::sync::Mutex::new(Vec::new()),
             opened: std::sync::Mutex::new(Vec::new()),
+            forwarded: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    fn asked(&self) -> Vec<Option<String>> {
+        self.asked.lock().unwrap().clone()
     }
 }
 
 impl AgentConnectionSink for StubAgentSink {
-    fn available(&self) -> bool {
-        self.available
+    fn available(&self, forward_target: Option<&str>) -> bool {
+        self.asked
+            .lock()
+            .unwrap()
+            .push(forward_target.map(str::to_string));
+        match forward_target {
+            None => self.upstream,
+            Some(_) => self.mesh,
+        }
     }
     fn open(&self, scope: AgentScope) -> AgentChannelHandle {
         self.opened.lock().unwrap().push(scope);
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())
+    }
+    fn open_forward(
+        &self,
+        scope: AgentScope,
+        forward: proxenos_sandbox::agent::AgentForwardScope,
+    ) -> AgentChannelHandle {
+        self.forwarded.lock().unwrap().push((scope, forward));
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
         AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())
     }
@@ -1207,7 +1252,28 @@ async fn create_injects_data_plane_env_iff_wired_and_gated() {
 /// `Some`), beside the plain spec's tmpfs.
 fn agent_spec(cap: Option<proxenos_types::CapabilityId>) -> SandboxSpec {
     let mut spec = native_vm_spec();
-    spec.mounts.push(Mount::AgentSocket { capability_id: cap });
+    spec.mounts.push(Mount::AgentSocket {
+        capability_id: cap,
+        forward_target_device_uuid: None,
+        forward_capability_id: None,
+    });
+    spec
+}
+
+/// gortyn/4.3: a canonical device uuid, the only spelling a spec carries.
+const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+
+/// A spec whose agent mount FORWARDS to [`FORWARD_TARGET`].
+fn forwarding_agent_spec(
+    cap: Option<proxenos_types::CapabilityId>,
+    forward_cap: Option<proxenos_types::CapabilityId>,
+) -> SandboxSpec {
+    let mut spec = native_vm_spec();
+    spec.mounts.push(Mount::AgentSocket {
+        capability_id: cap,
+        forward_target_device_uuid: Some(FORWARD_TARGET.into()),
+        forward_capability_id: forward_cap,
+    });
     spec
 }
 
@@ -1345,6 +1411,59 @@ async fn create_binds_the_agent_mux_iff_the_directive() {
     );
 }
 
+/// gortyn/4.3 (P4-33), this tier's admission row for a FORWARDING mount: a
+/// mesh-configured seat with NO local upstream binds the same 52007 mux, and
+/// the backend opens the FORWARD door with the mount's own target and tag-29
+/// capability — never the local one. The selection is all this tier adds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_opens_the_forward_door_with_the_mounts_target() {
+    let fx = build_mesh_agent_fixture().await;
+    let sink = Arc::clone(fx.agent.as_ref().expect("the mesh fixture wires a sink"));
+    let presence = proxenos_types::CapabilityId(Uuid::new_v4());
+    let forward_capability = proxenos_types::CapabilityId(Uuid::new_v4());
+
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            forwarding_agent_spec(Some(presence), Some(forward_capability)),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("a mesh-configured seat admits a forwarding create");
+    let dir = fx.state_dir.join("fc").join(sandbox.id.to_string());
+    assert!(
+        dir.join("v.sock_52007").exists(),
+        "a forwarding mount binds the same agent mux"
+    );
+
+    assert_eq!(
+        sink.asked(),
+        vec![Some(FORWARD_TARGET.to_string())],
+        "the sink was asked about the MOUNT's target, not one the backend invented"
+    );
+    assert!(
+        sink.opened.lock().unwrap().is_empty(),
+        "a forwarding mount must not open the LOCAL door"
+    );
+    let forwarded = sink.forwarded.lock().unwrap().clone();
+    assert_eq!(forwarded.len(), 1, "one forwarding scope per sandbox");
+    let (scope, forward) = &forwarded[0];
+    assert_eq!(scope.sandbox, sandbox.id);
+    assert_eq!(scope.session, fx.session);
+    assert_eq!(scope.capability, presence);
+    assert_eq!(forward.target_device_uuid, FORWARD_TARGET);
+    assert_eq!(forward.capability, forward_capability);
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "done".into())
+        .await
+        .unwrap();
+}
+
 /// The P3-30e refusal rows on this tier (the AVF `avf_agent_gate_table`
 /// twin): a requested channel is refused `unavailable`, typed, BEFORE the
 /// sandbox id is allocated — no VMM spawned, no `fc/<id>` dir, no row —
@@ -1379,18 +1498,32 @@ async fn create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_ca
             None,
             "presence capability was not resolved",
         ),
+        // gortyn/4.3: an upstream-only seat refuses a FORWARDING mount under
+        // the MESH text, never "set ssh_agent_socket" (the wrong key).
+        (
+            "upstream-only seat, forwarding mount",
+            build_agent_fixture(true).await,
+            Some(cap),
+            "no [mesh] config",
+        ),
+        // ... and a mesh-configured seat with no upstream still refuses a
+        // LOCAL mount with phase 3's own text (P4-31).
+        (
+            "mesh-only seat, local mount",
+            build_mesh_agent_fixture().await,
+            Some(cap),
+            "set ssh_agent_socket",
+        ),
     ];
     for (label, fx, cap, needle) in rows {
+        let spec = if label.contains("forwarding mount") {
+            forwarding_agent_spec(cap, Some(proxenos_types::CapabilityId(Uuid::new_v4())))
+        } else {
+            agent_spec(cap)
+        };
         let err = fx
             .backend
-            .create(
-                fx.mint_pass().await,
-                agent_spec(cap),
-                fx.user,
-                None,
-                fx.session,
-                None,
-            )
+            .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
             .await
             .unwrap_err();
         assert!(
@@ -1414,6 +1547,10 @@ async fn create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_ca
             assert!(
                 sink.opened.lock().unwrap().is_empty(),
                 "{label}: no scope opened"
+            );
+            assert!(
+                sink.forwarded.lock().unwrap().is_empty(),
+                "{label}: no forwarding scope opened either"
             );
         }
     }
@@ -1595,6 +1732,8 @@ async fn create_delivers_the_client_files_after_ready_iff_dns_allow_list() {
     let mut spec = dns_spec(policy);
     spec.mounts.push(Mount::AgentSocket {
         capability_id: Some(proxenos_types::CapabilityId(Uuid::new_v4())),
+        forward_target_device_uuid: None,
+        forward_capability_id: None,
     });
     let brokered = fx
         .backend

@@ -325,6 +325,21 @@ mod tests {
         );
     }
 
+    /// gortyn/4.3: `AgentForward` is never template-seeded — `recipe_launch`
+    /// pre-issues a single-target instance from the recipe's declared
+    /// target, or an owner issues one User-bound to arm the host door, so
+    /// no role holds standing forwarding authority and the owner set stays
+    /// at 8.
+    #[test]
+    fn agent_forward_is_never_template_seeded() {
+        assert!(
+            !default_templates()
+                .iter()
+                .any(|t| matches!(t.grant, CapabilityGrant::AgentForward { .. })),
+            "AgentForward must not be seeded as a template"
+        );
+    }
+
     #[test]
     fn pool_manage_seeded_owner_only_at_0_1_0() {
         let templates = default_templates();

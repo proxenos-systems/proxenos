@@ -214,8 +214,15 @@ pub fn resolve_launch(
     // live run, invisible to the AVF one.
     mounts.push(Mount::DaemonSocket);
     if recipe.agent_brokering {
+        // gortyn/4.3: the resolver carries the recipe's declared forward
+        // TARGET and leaves both capability ids unresolved — `recipe_launch`
+        // pre-issues tag 28 and, when a target is named, tag 29{[target]},
+        // and installs the ids before create. A create still refuses an
+        // unresolved directive.
         mounts.push(Mount::AgentSocket {
             capability_id: None,
+            forward_target_device_uuid: recipe.agent_forward_target.clone(),
+            forward_capability_id: None,
         });
     }
     // The inference channel (v1.0/phase-7) is likewise platform plumbing,
@@ -390,6 +397,7 @@ mod tests {
             ],
             network_policy: policy(),
             agent_brokering: false,
+            agent_forward_target: None,
             credential_handles: vec![],
             endpoint_config: EndpointConfig {
                 base_url: "http://127.0.0.1:8080/v1".into(),
@@ -453,7 +461,9 @@ mod tests {
         r.agent_brokering = true;
         let opted_in = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         assert!(opted_in.spec.mounts.contains(&Mount::AgentSocket {
-            capability_id: None
+            capability_id: None,
+            forward_target_device_uuid: None,
+            forward_capability_id: None,
         }));
         assert_ne!(
             ordinary.spec.recipe_content_hash,
@@ -479,6 +489,39 @@ mod tests {
         assert!(
             r.validate().is_ok(),
             "existing recipes keep their environment semantics"
+        );
+    }
+
+    /// gortyn/4.3 (P4-33): the resolver carries the recipe's declared forward
+    /// TARGET onto the mount and leaves both capability ids unresolved — that
+    /// is `recipe_launch`'s job, and a create refuses an unresolved directive.
+    /// The target is also committed to the launch hash, like the opt-in.
+    #[test]
+    fn a_forward_target_reaches_the_mount_unresolved_and_enters_the_launch_hash() {
+        const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+        let mut r = recipe();
+        r.agent_brokering = true;
+        let local = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
+
+        r.agent_forward_target = Some(TARGET.into());
+        r.validate().expect("a target with brokering is valid");
+        let forwarding = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
+        assert!(
+            forwarding.spec.mounts.contains(&Mount::AgentSocket {
+                capability_id: None,
+                forward_target_device_uuid: Some(TARGET.into()),
+                forward_capability_id: None,
+            }),
+            "mounts: {:?}",
+            forwarding.spec.mounts
+        );
+        assert_ne!(
+            local.spec.recipe_content_hash, forwarding.spec.recipe_content_hash,
+            "the target is recipe content, so it moves the launch hash"
+        );
+        assert_eq!(
+            forwarding.spec.recipe_content_hash,
+            crate::content_hash(&r).unwrap()
         );
     }
 

@@ -368,6 +368,40 @@ fn ssh_dial_narrows_on_target_set() {
 }
 
 #[test]
+fn agent_forward_narrows_on_target_set() {
+    let parent = CapabilityGrant::AgentForward {
+        target_device_uuids: vec![UUID_A.into(), UUID_B.into()],
+    };
+    let child = CapabilityGrant::AgentForward {
+        target_device_uuids: vec![UUID_A.into()],
+    };
+    assert!(child.is_at_most_as_permissive_as(&parent));
+    assert!(!parent.is_at_most_as_permissive_as(&child));
+
+    // A widened sibling (extra target) is not ≤ a single-target parent.
+    let narrow_parent = CapabilityGrant::AgentForward {
+        target_device_uuids: vec![UUID_A.into()],
+    };
+    assert!(!parent.is_at_most_as_permissive_as(&narrow_parent));
+
+    // The empty child authorizes nothing — ≤ any parent. This is why a
+    // door's *required* value is always exactly `{the one target}`: an
+    // empty requested set is the bottom and passes against anything.
+    let empty = CapabilityGrant::AgentForward {
+        target_device_uuids: vec![],
+    };
+    assert!(empty.is_at_most_as_permissive_as(&narrow_parent));
+
+    // A uuid is an identity, never a pattern: `"*"` is a literal that
+    // admits no real target, so a real target is NOT ≤ it.
+    let star = CapabilityGrant::AgentForward {
+        target_device_uuids: vec!["*".into()],
+    };
+    assert!(!narrow_parent.is_at_most_as_permissive_as(&star));
+    assert!(!star.is_at_most_as_permissive_as(&narrow_parent));
+}
+
+#[test]
 fn sandbox_lifecycle_narrows_on_tiers() {
     let all = CapabilityGrant::sandbox_lifecycle_all();
     let container = CapabilityGrant::SandboxLifecycle {
@@ -489,6 +523,24 @@ fn cross_variant_pairs_are_never_comparable() {
                 target_device_uuids: vec![UUID_A.into()],
             },
             CapabilityGrant::SystemMetadata,
+        ),
+        // gortyn/4.3: the two a mistake would conflate. Dialing a seat and
+        // forwarding to its agent are different operations, so an identical
+        // uuid set under the other discriminant satisfies neither — and a
+        // bare presence grant never satisfies a forward requirement.
+        (
+            CapabilityGrant::AgentForward {
+                target_device_uuids: vec![UUID_A.into()],
+            },
+            CapabilityGrant::SshDial {
+                target_device_uuids: vec![UUID_A.into()],
+            },
+        ),
+        (
+            CapabilityGrant::AgentForward {
+                target_device_uuids: vec![UUID_A.into()],
+            },
+            CapabilityGrant::AgentBrokering,
         ),
     ];
 

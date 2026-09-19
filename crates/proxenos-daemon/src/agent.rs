@@ -46,8 +46,8 @@ use proxenos_grants::Requester;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
-    AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentConnectionSink, AgentScope,
-    BoxedAgentStream,
+    AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentConnectionSink,
+    AgentForwardScope, AgentScope, BoxedAgentStream,
 };
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
@@ -69,6 +69,11 @@ pub(crate) struct AgentBroker {
     pub capabilities: Arc<dyn CapabilityEngine>,
     pub shutdown: CancellationToken,
     pub upstream: Option<PathBuf>,
+    /// gortyn/4.3: whether this seat has a mesh at all — the create-time
+    /// answer for a FORWARDING mount, as `upstream` is for a local one.
+    /// Known at launch and never re-read: a configured mesh that is
+    /// unreachable is a per-request refusal, never a create refusal.
+    pub mesh_configured: bool,
     pub plane: Arc<GrantPlane>,
     pub audit: Arc<dyn AuditLog>,
     pub pins: Arc<proxenos_kernel::ssh::SshPinStore>,
@@ -460,8 +465,15 @@ fn upstream_path_for_log(path: &std::path::Path) -> String {
 }
 
 impl AgentConnectionSink for AgentBroker {
-    fn available(&self) -> bool {
-        self.upstream.is_some()
+    fn available(&self, forward_target: Option<&str>) -> bool {
+        match forward_target {
+            // Unchanged for every local mount, on every tier: a seat with no
+            // upstream refuses a local create exactly as it did in phase 3.
+            None => self.upstream.is_some(),
+            // A forwarding mount needs no local upstream — the keys are the
+            // TARGET seat's. What it needs is a mesh.
+            Some(_) => self.mesh_configured,
+        }
     }
 
     fn open(&self, scope: AgentScope) -> AgentChannelHandle {
@@ -499,6 +511,26 @@ impl AgentConnectionSink for AgentBroker {
             }
         });
         AgentChannelHandle::new(sender, stop)
+    }
+
+    /// gortyn/4.3, S4a: the forwarding door is NOT built yet — S4b lands it.
+    /// This returns a handle whose receiver is dropped immediately, so the
+    /// sandbox's listener refuses every connection by dropping it (the
+    /// queue-full posture, already the listener's only refusal), and logs one
+    /// line naming why so the refusal cannot be mistaken for backpressure.
+    /// Nothing reaches it in practice: no seeded recipe names a forward
+    /// target, and a raw create needs a tag-29 capability an operator must
+    /// mint by hand.
+    fn open_forward(&self, scope: AgentScope, forward: AgentForwardScope) -> AgentChannelHandle {
+        tracing::warn!(
+            sandbox_id = %scope.sandbox.0,
+            target_device_uuid = %forward.target_device_uuid,
+            "SSH-agent forwarding is not served yet (gortyn/4.3 S4b); \
+             refusing every connection on this sandbox's agent socket"
+        );
+        let (sender, receiver) = tokio::sync::mpsc::channel::<BoxedAgentStream>(1);
+        drop(receiver);
+        AgentChannelHandle::new(sender, self.shutdown.child_token())
     }
 }
 
@@ -646,3 +678,6 @@ pub(crate) fn micros(started: Instant) -> u64 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod forward_tests;

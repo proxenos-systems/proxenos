@@ -506,6 +506,12 @@ pub struct RecipeView {
     /// Explicit SSH-agent brokering opt-in; every Unix tier since gortyn/3.3.
     #[serde(default)]
     pub agent_brokering: bool,
+    /// gortyn/4.3: the key-holding seat the recipe's agent door forwards to.
+    /// Carried for ROUND-TRIP FIDELITY here so an app-side save cannot clear a
+    /// target set elsewhere; the editor surface for it is P4-47.
+    #[serde(default)]
+    #[ts(type = "string | null")]
+    pub agent_forward_target: Option<String>,
     pub credential_handles: Vec<CredentialHandleRefView>,
     pub endpoint_config: EndpointConfigView,
     /// `"session"` | `"one_shot"` (canonical `lifetime_str` set).

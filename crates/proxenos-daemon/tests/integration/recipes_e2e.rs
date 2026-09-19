@@ -44,6 +44,7 @@ fn valid_recipe_proto(name: &str, enabled: bool) -> recipes_proto::HarnessRecipe
         mount_spec: vec![],
         network_policy: Some(policy_proto),
         agent_brokering: false,
+        agent_forward_target: String::new(),
         credential_handles: vec![],
         endpoint_config: Some(recipes_proto::EndpointConfigProto {
             base_url: "https://example.com".into(),

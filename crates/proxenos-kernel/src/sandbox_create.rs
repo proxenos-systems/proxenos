@@ -446,7 +446,15 @@ pub(crate) async fn create_sandbox_in_process(
         .mounts
         .iter()
         .filter_map(|mount| match mount {
-            Mount::AgentSocket { capability_id } => Some(*capability_id),
+            Mount::AgentSocket {
+                capability_id,
+                forward_target_device_uuid,
+                forward_capability_id,
+            } => Some((
+                *capability_id,
+                forward_target_device_uuid.clone(),
+                *forward_capability_id,
+            )),
             _ => None,
         })
         .collect();
@@ -460,7 +468,7 @@ pub(crate) async fn create_sandbox_in_process(
             "SSH_AUTH_SOCK is supplied by the agent socket directive",
         )));
     }
-    if let Some(capability) = agent_mounts.first() {
+    if let Some((capability, forward_target, forward_capability)) = agent_mounts.first() {
         let Some(id) = capability else {
             return Ok(Err(CreateRefusal::BadRequest(
                 "agent socket requires a presence capability",
@@ -478,6 +486,37 @@ pub(crate) async fn create_sandbox_in_process(
         {
             Ok(_) => (),
             Err(refusal) => return Ok(Err(refusal.into())),
+        }
+        // gortyn/4.3 (P4-34): the forwarding half. Fields 2 and 3 are present
+        // together or not at all, then the tag-29 capability is value-checked
+        // against EXACTLY `{this spec's target}` — so a capability minted for
+        // K1 behind a spec naming K2 refuses here, not at the door. The
+        // requested set is never empty: the empty set is the lattice bottom
+        // and would pass against any held forward capability.
+        match (forward_target, forward_capability) {
+            (None, None) => (),
+            (Some(target), Some(forward_id)) => {
+                match check_supplied_capability_value(
+                    kernel,
+                    user_id,
+                    session_id,
+                    &forward_id.0.to_string(),
+                    &CapabilityGrant::AgentForward {
+                        target_device_uuids: vec![target.clone()],
+                    },
+                    "sandbox_create_agent_forward",
+                )
+                .await?
+                {
+                    Ok(_) => (),
+                    Err(refusal) => return Ok(Err(refusal.into())),
+                }
+            }
+            _ => {
+                return Ok(Err(CreateRefusal::BadRequest(
+                    "agent socket forwarding needs both a target and its capability",
+                )));
+            }
         }
     }
     // gortyn/2.2 P2-12 (threat-model N12): the advisory hook-path warn.
@@ -709,6 +748,8 @@ mod tests {
         };
         let agent = || Mount::AgentSocket {
             capability_id: Some(CapabilityId(Uuid::new_v4())),
+            forward_target_device_uuid: None,
+            forward_capability_id: None,
         };
         let cases: &[(Vec<Mount>, usize)] = &[
             (vec![bind("/home/u/.ssh", true), agent()], 1),
@@ -805,6 +846,8 @@ mod tests {
                 if brokered {
                     mounts.push(Mount::AgentSocket {
                         capability_id: Some(CapabilityId(Uuid::new_v4())),
+                        forward_target_device_uuid: None,
+                        forward_capability_id: None,
                     });
                 }
                 let warnings = std::sync::Arc::new(HookWarnings::default());

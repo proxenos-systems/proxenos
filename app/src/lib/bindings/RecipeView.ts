@@ -57,7 +57,13 @@ bandwidth_cap_bps: number | null,
 /**
  * Explicit SSH-agent brokering opt-in; every Unix tier since gortyn/3.3.
  */
-agent_brokering: boolean, credential_handles: Array<CredentialHandleRefView>, endpoint_config: EndpointConfigView, 
+agent_brokering: boolean, 
+/**
+ * gortyn/4.3: the key-holding seat the recipe's agent door forwards to.
+ * Carried for ROUND-TRIP FIDELITY here so an app-side save cannot clear a
+ * target set elsewhere; the editor surface for it is P4-47.
+ */
+agent_forward_target: string | null, credential_handles: Array<CredentialHandleRefView>, endpoint_config: EndpointConfigView, 
 /**
  * `"session"` | `"one_shot"` (canonical `lifetime_str` set).
  */

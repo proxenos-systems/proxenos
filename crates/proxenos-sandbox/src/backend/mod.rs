@@ -526,6 +526,8 @@ mod tests {
             crate::Mount::InferenceSocket,
             crate::Mount::AgentSocket {
                 capability_id: None,
+                forward_target_device_uuid: None,
+                forward_capability_id: None,
             },
         ])
         .expect("the platform's own channel directives do not claim recipe storage");

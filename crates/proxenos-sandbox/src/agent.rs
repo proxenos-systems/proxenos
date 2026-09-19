@@ -4,6 +4,7 @@
 //! Per-sandbox SSH-agent channel. The listener supplies attribution and
 //! lifetime; the daemon supplies protocol handling and authorization.
 
+use crate::SandboxError;
 use proxenos_types::{CapabilityId, SandboxId, SessionId};
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -85,16 +86,103 @@ impl std::fmt::Debug for AgentChannelHandle {
     }
 }
 
+/// The forwarding half of an agent mount's attribution (gortyn/4.3), kept a
+/// SIBLING of [`AgentScope`] rather than fields on it: the local tiers must
+/// behave identically, and `AgentScope` stays `Copy` and byte-unchanged so
+/// phase 3's door and its tests are untouched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentForwardScope {
+    /// The key-holding seat this door forwards to, a canonical device uuid.
+    pub target_device_uuid: String,
+    /// The tag-29 `AgentForward` capability authorizing that target,
+    /// rechecked per forwarded request.
+    pub capability: CapabilityId,
+    /// The launching recipe's content hash — the slot a sandbox door always
+    /// sends, so the key-holding seat can attribute the request.
+    pub recipe_content_hash: String,
+}
+
+/// The create-time refusal for an agent mount the daemon cannot serve. ONE
+/// place for both texts, because which one is right depends on the mount and
+/// no backend knows what `[mesh]` or `ssh_agent_socket` are; the backends
+/// select on the mount's forward target and add no logic of their own. Used
+/// when there is no sink at all as well as when a sink says unavailable.
+pub fn agent_unavailable_refusal(forward_target: Option<&str>) -> &'static str {
+    match forward_target {
+        None => "SSH-agent upstream is not configured; set ssh_agent_socket",
+        Some(_) => {
+            "SSH-agent forwarding is not configured on this seat \
+             (no [mesh] config, or a mesh-less build)"
+        }
+    }
+}
+
+/// The agent channel a create has planned: the presence capability every
+/// mount carries, plus the forwarding half iff the mount named a target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedAgentChannel {
+    /// The resolved presence capability (tag 28).
+    pub capability: CapabilityId,
+    /// `Some` = forward to that seat; `None` = the local upstream.
+    pub forward: Option<AgentForwardScope>,
+}
+
+impl PlannedAgentChannel {
+    /// `open` or `open_forward`, per the mount's forward target. ONE site for
+    /// the selection so no backend can pick the wrong door: the three tiers
+    /// differ in their listener plumbing, never in this.
+    pub fn open_on(&self, sink: &dyn AgentConnectionSink, scope: AgentScope) -> AgentChannelHandle {
+        match &self.forward {
+            None => sink.open(scope),
+            Some(forward) => sink.open_forward(scope, forward.clone()),
+        }
+    }
+}
+
+/// The forwarding half of a create's agent gate: the mount's target/id pair,
+/// refused typed unless both are present or both absent. `Ok(None)` is a
+/// LOCAL mount — phase 3's behaviour exactly. The kernel's create door
+/// refuses the mismatched pair as a `bad_request` first (gortyn/4.3 P4-34),
+/// so this arm is the backends' own floor for a spec that did not come
+/// through it.
+pub fn plan_agent_forward(
+    forward_target_device_uuid: Option<&str>,
+    forward_capability_id: Option<CapabilityId>,
+    recipe_content_hash: &str,
+) -> Result<Option<AgentForwardScope>, SandboxError> {
+    match (forward_target_device_uuid, forward_capability_id) {
+        (None, None) => Ok(None),
+        (Some(target_device_uuid), Some(capability)) => Ok(Some(AgentForwardScope {
+            target_device_uuid: target_device_uuid.to_string(),
+            capability,
+            recipe_content_hash: recipe_content_hash.to_string(),
+        })),
+        _ => Err(SandboxError::ResourceUnavailable(
+            "SSH-agent forwarding directive is not resolved".into(),
+        )),
+    }
+}
+
 /// Daemon-injected local agent service. No private key crosses this seam.
 pub trait AgentConnectionSink: Send + Sync {
-    /// Whether an upstream socket has been configured. It may become
-    /// unreachable later; that is a per-request refusal, never a fallback.
-    fn available(&self) -> bool;
+    /// Whether the daemon can serve this mount: for a LOCAL mount
+    /// (`forward_target` absent), whether an upstream socket has been
+    /// configured; for a FORWARDING one, whether the mesh is configured. It
+    /// may become unreachable later; that is a per-request refusal, never a
+    /// fallback. The refusal text belongs to
+    /// [`agent_unavailable_refusal`], not to the caller.
+    fn available(&self, forward_target: Option<&str>) -> bool;
 
     /// Open the channel after the sandbox's database row has been stored.
     /// The create path checked this presence capability for the launching
     /// session; the daemon checks it again for every request.
     fn open(&self, scope: AgentScope) -> AgentChannelHandle;
+
+    /// Open a FORWARDING channel (gortyn/4.3). `open`'s contract plus the
+    /// tag-29 capability, which the daemon rechecks per forwarded request
+    /// alongside the presence one. A backend selects between the two on the
+    /// mount's forward target; the selection carries no policy.
+    fn open_forward(&self, scope: AgentScope, forward: AgentForwardScope) -> AgentChannelHandle;
 }
 
 #[cfg(unix)]
@@ -156,6 +244,140 @@ pub(crate) async fn run_uds_agent_listener_loop(
                 );
             }
         }
+    }
+}
+
+/// gortyn/4.3 (P4-33): the two pieces of create-gate logic all three
+/// backends share, pinned where EVERY lane runs them — the Windows and
+/// no-mesh lanes included, neither of which compiles a Unix backend.
+#[cfg(test)]
+mod forwarding_tests {
+    use super::*;
+    use uuid::Uuid;
+
+    const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+
+    /// One text per case, and the local one is byte-unchanged from phase 3 —
+    /// a forwarding mount must never be told to set `ssh_agent_socket`, which
+    /// is not the key it is missing.
+    #[test]
+    fn the_unavailable_refusal_names_the_missing_key_per_case() {
+        assert_eq!(
+            agent_unavailable_refusal(None),
+            "SSH-agent upstream is not configured; set ssh_agent_socket"
+        );
+        let forwarding = agent_unavailable_refusal(Some(TARGET));
+        assert!(
+            forwarding.contains("no [mesh] config"),
+            "a forwarding refusal names the mesh: {forwarding}"
+        );
+        assert!(
+            !forwarding.contains("ssh_agent_socket"),
+            "a forwarding refusal must not name the upstream key: {forwarding}"
+        );
+        // It also never names the target, which would put a seat uuid into a
+        // refusal every local caller can read.
+        assert!(!forwarding.contains(TARGET), "{forwarding}");
+    }
+
+    /// Fields 2 and 3 are present together or the directive is unresolved —
+    /// BOTH orders, because a one-sided check passes one of them.
+    #[test]
+    fn the_forward_pair_is_together_or_unresolved_in_both_orders() {
+        let capability = proxenos_types::CapabilityId(Uuid::new_v4());
+
+        assert_eq!(
+            plan_agent_forward(None, None, "hash").expect("a local mount is fine"),
+            None,
+            "neither field ⇒ the local upstream"
+        );
+        assert_eq!(
+            plan_agent_forward(Some(TARGET), Some(capability), "hash").expect("both present"),
+            Some(AgentForwardScope {
+                target_device_uuid: TARGET.into(),
+                capability,
+                recipe_content_hash: "hash".into(),
+            })
+        );
+        for (label, target, id) in [
+            ("a target with no capability", Some(TARGET), None),
+            ("a capability with no target", None, Some(capability)),
+        ] {
+            let err = plan_agent_forward(target, id, "hash")
+                .expect_err(&format!("{label} must not resolve"));
+            assert!(
+                matches!(&err, SandboxError::ResourceUnavailable(m)
+                         if m.contains("forwarding directive is not resolved")),
+                "{label}: {err:?}"
+            );
+        }
+    }
+
+    /// The selection is the only thing a backend contributes, so it is pinned
+    /// on its own: the mount's `forward` decides which door opens.
+    #[tokio::test]
+    async fn open_on_selects_the_door_from_the_mounts_forward_half() {
+        struct Recorder {
+            local: std::sync::Mutex<Vec<AgentScope>>,
+            forward: std::sync::Mutex<Vec<AgentForwardScope>>,
+        }
+        fn handle() -> AgentChannelHandle {
+            let (tx, _rx) = tokio::sync::mpsc::channel(1);
+            AgentChannelHandle::new(tx, CancellationToken::new())
+        }
+        impl AgentConnectionSink for Recorder {
+            fn available(&self, _forward_target: Option<&str>) -> bool {
+                true
+            }
+            fn open(&self, scope: AgentScope) -> AgentChannelHandle {
+                self.local.lock().unwrap().push(scope);
+                handle()
+            }
+            fn open_forward(
+                &self,
+                _scope: AgentScope,
+                forward: AgentForwardScope,
+            ) -> AgentChannelHandle {
+                self.forward.lock().unwrap().push(forward);
+                handle()
+            }
+        }
+
+        let sink = Recorder {
+            local: std::sync::Mutex::new(Vec::new()),
+            forward: std::sync::Mutex::new(Vec::new()),
+        };
+        let capability = proxenos_types::CapabilityId(Uuid::new_v4());
+        let scope = AgentScope {
+            sandbox: SandboxId(Uuid::new_v4()),
+            session: proxenos_types::SessionId(Uuid::new_v4()),
+            capability,
+        };
+        let forward = AgentForwardScope {
+            target_device_uuid: TARGET.into(),
+            capability: proxenos_types::CapabilityId(Uuid::new_v4()),
+            recipe_content_hash: "hash".into(),
+        };
+
+        PlannedAgentChannel {
+            capability,
+            forward: None,
+        }
+        .open_on(&sink, scope);
+        assert_eq!(sink.local.lock().unwrap().len(), 1);
+        assert!(sink.forward.lock().unwrap().is_empty());
+
+        PlannedAgentChannel {
+            capability,
+            forward: Some(forward.clone()),
+        }
+        .open_on(&sink, scope);
+        assert_eq!(
+            sink.local.lock().unwrap().len(),
+            1,
+            "a forwarding channel must not open the local door"
+        );
+        assert_eq!(*sink.forward.lock().unwrap(), vec![forward]);
     }
 }
 
