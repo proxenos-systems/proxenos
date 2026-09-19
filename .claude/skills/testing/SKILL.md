@@ -174,6 +174,20 @@ suite's: cargo-mutants reads `CARGO_MUTANTS_JOBS`, and each devbox's
 predates `panoptest.toml` binds to the MAIN checkout's registry and runs cargo
 there. Check `panoptest list` names the suites you expect before trusting a run.
 
+## Evidence records (`tools/evidence`, NOT panoptest)
+A milestone's `results/M<phase>.<milestone>.jsonl` indexes its PRD's close texts
+at a PINNED rev. Grammar, registry, and the collect procedure are normative in
+`tools/evidence/README.md`; whether an item owes a record at all is
+`docs/plan-template.md` §Evidence.
+
+```
+node tools/evidence/evidence.mjs validate            # also CI docs-tracker + the pre-push lane
+node tools/evidence/evidence.mjs resolve M4.2 SR-1   # the close text a criterion points at
+```
+
+Never hand-edit `criteria[]`, and never re-serialize a record through
+`jq`/`JSON.parse` — the author-sourced fields are history and keep their bytes.
+
 ## Fuzz lane (cargo-fuzz, author-side)
 
 `crates/proxenos-ssh-agent-broker/fuzz/` is the one cargo-fuzz package

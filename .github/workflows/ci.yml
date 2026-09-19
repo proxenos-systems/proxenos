@@ -1528,13 +1528,26 @@ jobs:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in
     # tools/tracker/README.md). The sync half runs from tracker.yml on main,
     # not here — this job only keeps the source-of-truth docs parseable.
+    #
+    # The referenced evidence records ride here too (tools/evidence/README.md):
+    # each indexes its PRD's close texts at a PINNED rev, so the check reads
+    # git history — hence the full-depth checkout, on this job only. Unlike the
+    # older per-milestone validators, which compare a record to static
+    # transcripts and stay author-side, this one guards records that do not
+    # exist yet, and that only bites if it runs unprompted on every push.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # a record's rev must resolve and be an ancestor of HEAD
       - name: tracker lint
         run: node tools/tracker/tracker.mjs lint
+      - name: evidence self-test
+        run: node tools/evidence/evidence.mjs --self-test
+      - name: evidence records
+        run: node tools/evidence/evidence.mjs validate
 
   agent-hooks:
     # Self-tests for the PreToolUse hooks under .claude/hooks/. Every hook
