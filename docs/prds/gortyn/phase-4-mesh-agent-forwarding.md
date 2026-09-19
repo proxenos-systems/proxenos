@@ -934,6 +934,7 @@ Labels `gortyn/4.x`; evidence `results/M4.x.jsonl`.
 | **4.1 the wire, INERT** (mesh crate + supervisor; no daemon handler) | the `agent` module (grammar, caps, the state machine, timers, per-stream tasks, the per-peer bounds), `AGENT_ALPN` + `ConnKind::Agent`, the handler seam, the key-record event with its write-site guard, the sweep clause, the client stream (`AgentClient`, exercised by rig tests only — its registration, cache and revoked-peer evidence is P4-44, owned by 4.3); the idle-timeout MEASUREMENT. No configuration can serve — the gortyn/1.1 Chunk-C "wired and inert" precedent | P4-1…10 |
 | **4.2 the key-holding seat** (daemon) | per-request resolution + verdict, every-posture enforcement, the open-time refusals, identities, the sole-parser rule, the key record before upstream contact, retention, the bounds and the refusal-row budget, `serve_agent` with its refusals and WARNs, the audit fields and reason array, spend-at-verdict; **the heavy code-complete security review is this milestone's ship gate** | **G6 on a rig, BOTH orderings**; P4-11…31 |
 | **4.3 the dialing seat, sandboxes** | tag 29, the recipe + spec fields, `recipe_launch` pre-issuance, the forwarding door (the crossing set, the 1:1-for-life rule, reasons relay), the client surfaces; a light review of what it adds | **G5 baseline taken, bracket PROPOSED**; end-to-end rig; P4-32…47 |
+| **4.3a the evidence-record schema** (docs + tools; a point milestone on the byzantion `M10.5a` precedent — renumbers nothing) | `M4.1` / `M4.2` converted to the referenced schema `M4.3` introduced; `tools/evidence` (build · validate · resolve) and the registry; the rule for when a work item carries a record at all (`docs/plan-template.md` §Evidence); the check in CI's `docs-tracker` job and the pre-push hook | the three records green at their OWN revs; no record of its own — the gate expresses the claim |
 | **4.4 the host door, `enable`, client docs** | decision 14; the OpenSSH probes | P4-48…53 |
 | *fleet-ops window* (not a milestone) | the October ceremony: the validity refresh UNCONDITIONALLY before ~2026-10-07 (certs lapse 2026-10-14, the signing grant 2026-10-24; mac-dev is `on`, so a lapse is a silent git outage in sandboxes); the first forwarding grants and the counted record ride it iff their window covers the projected 4.6 date (the class ceiling is 90 days), else a second window precedes 4.6 — minting early is safe because the records are inert until a seat serves | — |
 | **4.5 Windows unchanged** (**requires mjolnir**) | five checks; a separate checkout (its main checkout is dirty on another branch); `cargo-nextest` is not installed there | P4-54 |
@@ -2775,6 +2776,102 @@ for the finding: a remote refusal at stream OPEN now WARNs at the dialing
 seat. That refusal is terminal and the sandbox sees only a FAILURE byte, so
 the only local trace was an audit row — the key-holding seat's WARN is on
 another machine. Per-request refusals stay unlogged there, being ordinary.*
+
+*Close texts (2026-09-19, gortyn/4.3a — the evidence-record schema. No
+evidence record: by the rule this milestone wrote, its claims are the
+validator's own verdict, which CI's `docs-tracker` job expresses on every
+push. Ids are `4.3a-C<n>`, the kickoff's, and deliberately NOT the `P4-` shape
+— nothing indexes this block.)*
+
+- **4.3a-C1 — the records converted, from their RAW text.** Shipped:
+  `tools/evidence/evidence.mjs build`, the 4.3 producer generalized
+  (`--record`, `--rev`, `--base`) and reading the PRD ONLY through
+  `git show <rev>:`. `M4.1` (rev `7c961290`) and `M4.2` (rev `96526595`) are
+  re-emitted in the referenced schema, 22,162 → 15,799 and 48,483 → 18,992
+  bytes, each rev the record's own accepted head; `M4.3` re-emitted through
+  the same path is BYTE-IDENTICAL (`cmp`), as is each converted record
+  re-emitted from itself. Differs from the kickoff, four ways. (i) `M4.1` was
+  never a copy: 0 of 10 `actual` are the close text as of its rev (they are
+  hand condensations, 24–61 % of its length) and 0 of 10 `expected` are the close-text
+  headline (they paraphrase the NORMATIVE item), so conversion rewrites all
+  ten `expected`; a token check of every identifier and number in the ten
+  `actual` found none absent from the close text or from `derivation`, so no
+  fact is lost, and the pre-conversion record is named in
+  `criteria_source.note`. `M4.2` is 22 of 22 verbatim at its rev. (ii) The 4.2
+  block has NO `*Close texts (` opener at `96526595` — its close texts had
+  replaced the normative items in place, and the opener arrived with 4.3 — so
+  the anchor is a per-record literal valid at that record's rev, held in
+  `results/evidence-registry.json`, and a block ends at the next `## `, the
+  next opener, or the next `**N.M — ` group heading (the producer's "next
+  `## `" hands 4.1 every later milestone's items at any later rev). (iii) Ids
+  are not all `P4-`: `SR-1`. (iv) The first conversion REWROTE HISTORY and
+  reported success: `JSON.parse` → `JSON.stringify` turned `M4.1`'s measured
+  `75.0` into `75` and every `\u2014` into the character, and the `jq`
+  comparison meant to prove the historical fields untouched normalizes both,
+  so it said "identical". `build` now re-emits author-sourced members from
+  raw text (tokens keep their bytes; only inter-token whitespace goes).
+  Proved with an instrument that does not share the tool's code: a Python
+  `raw_decode` tokenizer finds all eight preserved members token-identical in
+  both records, `75.0` and the 23 escapes per file included. The kickoff's
+  trap did not spring: no close text of 4.1–4.3 differs between its record's
+  rev and this head.
+- **4.3a-C2 — the validator.** Shipped: `evidence.mjs validate` — every
+  `M4.*.jsonl` must be registered, and each record is re-derived from the PRD
+  at its own rev: a missing, extra or reordered item, a changed headline, a
+  changed line, `criteria_count` ≠ the array, an `actual` key (the copied form
+  cannot creep back), a rev that is absent, unknown, ambiguous or not an
+  ancestor of HEAD, a splice-id list that disagrees; a shallow clone is exit
+  2, never a pass. Each cited line is ALSO read straight from the file at rev,
+  without the block parser, so a defect `build` and `validate` share cannot
+  pass both. `resolve <record> <id>` prints the close text a criterion points
+  at, which a reader needs now that `actual` is gone. Differs from the
+  kickoff: not `tools/gortyn-evidence/validate-m4x-evidence.mjs` and NOT a
+  panoptest suite — the operator's ruling at the plan: panoptest stays a
+  generic runner and this is process tooling, so it is its own in-repo tool on
+  the `tools/tracker` model (one zero-dep file, a README carrying the
+  normative grammar, a data registry so the next track adds a file rather
+  than a fifteenth `tools/*-mNN/`). DISCRIMINATED twice. Hermetically:
+  `--self-test` builds two records in a throwaway repo whose working tree has
+  MOVED PAST their rev, then refuses 26 mutations — each check above, a
+  non-ancestor rev on an orphan branch, and the build-side refusals
+  (unbalanced backticks, an item the pattern loses, a moved block, a stub with
+  no verdict). On real data: against the UNCONVERTED records `validate` exits
+  1 with 42 failures — 15 on `M4.1`, 27 on `M4.2`, none on `M4.3`.
+- **4.3a-C3 — the rule, written down and narrowed by the corpus.** Shipped:
+  `docs/plan-template.md` §Evidence, a sixth required block declared like
+  Disclosure (item → clause, or an explicit "none"), its checklist line, and
+  the CLAUDE.md block list. Differs from the kickoff's draft in two clauses,
+  because the draft failed the kickoff's own test. Clause 3 ("rests on a tree
+  pin") is universal read literally — every v1.0 close cites a sha — so it is
+  now "its close cites proofs CI does not re-run", and a close citing only
+  CI's verdict needs none. Clause 2 is numbers a decision is DERIVED from, not
+  numbers checked against an existing bound (foundation/phase-4's 440 ms
+  against a 3 s deadline is an assertion). And the kickoff's history was wrong
+  in one direction: byzantion's records begin at 1.1, under
+  `spikes/iroh-mesh/results/` — 8.5 is where the directory moved — while v1.0
+  DID record its clause-1 claims, as as-built prose (v1.0/phase-12's "recorded
+  run" on Mjolnir), so the rule now says it governs whether a claim is
+  recorded, not the format. Checked against the corpus: every byzantion and
+  gortyn record maps to at least one clause (`M4.2` by clause 3 alone — its
+  splices, the no-mesh lane, the Windows cross-check);
+  `spikes/ssh-session-bind-survey` maps to none, correctly — it is a corpus;
+  v1.0 owes nothing new.
+- **4.3a-C4 — where it runs: CI and the pre-push hook, not `gate.sh`.**
+  Shipped: two steps in CI's `docs-tracker` job (the self-test, then
+  `validate`) with `fetch-depth: 0` on that job alone, and a third path-scoped
+  pre-push lane, `evidence`, on the `win` contract (no `node` ⇒ a loud SKIP;
+  red ⇒ blocked). Differs from the kickoff, whose model was wrong: tracker
+  lint is NOT in `gate.sh`'s full tier, it is that CI job. `gate.sh` has no
+  `node` prerequisite and its one CI run (the nightly) is a shallow clone,
+  where no rev resolves — a check that must be able to SKIP is weaker than one
+  that cannot. The break with the m2x/m3x convention is deliberate: those
+  compare a record to static committed transcripts, so author-side suffices;
+  this one reads git history and guards records that do not exist yet, which
+  only bites if it runs unprompted on every push to the feature PR. Because
+  every check resolves at the record's own rev, editing this PRD can never
+  turn it red; editing a record, landing one, or rewriting history can — so
+  **the feature PR merges with a merge commit**: a squash or a rebase orphans
+  every rev, and this check is what would say so on `main`.
 
 ## Increments and gates
 
