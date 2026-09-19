@@ -123,10 +123,12 @@ yes` retired — plus the joint demo phase 2 deferred at its close. Built as
 gortyn/4.1–4.6 on one feature branch (`gortyn/phase-4`), closing at `0.27.0`.
 **4.3a** is a point milestone inserted after 4.3 (the byzantion `M10.5a`
 precedent — it renumbers nothing): convert the phase's evidence records to the
-referenced schema `M4.3.jsonl` introduced, add the `m4x-evidence` validator,
-and write down the rule for when a work item carries a record at all. It runs
+referenced schema `M4.3.jsonl` introduced, add their validator
+(`tools/evidence` — its own tool, run by CI's `docs-tracker` job and the
+pre-push hook, not a panoptest suite), and write down the rule for when a work
+item carries a record at all (`docs/plan-template.md` §Evidence). It runs
 before 4.4 so the validator exists while 4.4 and 4.5 are written rather than
-auditing them afterwards. Kickoff: `.claude/kickoff-gortyn-4.3a.md`.
+auditing them afterwards. DONE 2026-09-19; close texts in the PRD.
 
 *Sequencing decided 2026-09-17, on the architecture rather than on volume:
 this phase runs BEFORE the live factor channel.* Forwarding is the one case
