@@ -1664,6 +1664,12 @@ pub type AgentDialReply = Result<AgentDialed, A2aCallError>;
 /// judged as unbound.
 pub struct AgentClientStream {
     wire: AgentWire,
+    /// The gap timeout, as ONE absolute deadline for the stream's whole
+    /// life: armed at acceptance, moved only by a RECOGNIZED frame. Held
+    /// here rather than in any future so that neither a loop iteration nor a
+    /// cancelled [`Self::idle`] can re-arm it — a timeout rebuilt per read is
+    /// reset by whatever arrives, including frames this version ignores.
+    gap_deadline: tokio::time::Instant,
 }
 
 /// Why a dialer-side request did not produce a reply.
@@ -1673,14 +1679,55 @@ pub enum AgentClientError {
     /// The stream stays up; the refusal is final for this request.
     #[error("refused: {0}")]
     Refused(String),
-    /// The stream is gone — it died, the gap timeout fired, or the reply
-    /// violated the wire. TERMINAL: end the local connection; never
-    /// re-stream.
+    /// The stream is gone — it died, the gap timeout fired, or a write
+    /// failed. TERMINAL: end the local connection; never re-stream.
     #[error("stream lost: {0}")]
     Lost(String),
+    /// The key-holding seat violated the wire, and this side has already
+    /// RESET the stream. TERMINAL like [`Self::Lost`], and split from it
+    /// because the dialing door's close row must say which: a violation
+    /// closes `framing`, a loss `mesh_closed`.
+    #[error("wire violation: {0}")]
+    Violation(String),
 }
 
 impl AgentClientStream {
+    /// An ACCEPTED stream: the gap deadline is armed here, at acceptance.
+    fn accepted(wire: AgentWire) -> Self {
+        Self {
+            wire,
+            gap_deadline: tokio::time::Instant::now() + GAP_TIMEOUT,
+        }
+    }
+
+    fn heard_from_the_peer(&mut self) {
+        self.gap_deadline = tokio::time::Instant::now() + GAP_TIMEOUT;
+    }
+
+    /// One frame's body under the gap deadline. `timeout_at` polls the read
+    /// FIRST, so a recognized frame already buffered is consumed — and moves
+    /// the deadline — before a deadline that passed while nobody was reading
+    /// can fire. Cancel-safe: the partial frame lives in the wire and the
+    /// deadline in `self`, so a dropped call loses nothing.
+    async fn read_body(&mut self) -> Result<Option<agent_frame::Body>, AgentClientError> {
+        let read = tokio::time::timeout_at(
+            self.gap_deadline,
+            self.wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN),
+        )
+        .await;
+        match read {
+            // A gap timeout ends the stream — and therefore the local
+            // connection. It is not a wire violation, so no reset.
+            Err(_) => Err(AgentClientError::Lost("gap timeout".into())),
+            Ok(Err(e)) if e.is_violation() => {
+                self.wire.reset();
+                Err(AgentClientError::Violation(e.to_string()))
+            }
+            Ok(Err(e)) => Err(AgentClientError::Lost(e.to_string())),
+            Ok(Ok(frame)) => Ok(frame.body),
+        }
+    }
+
     /// Round-trip one ssh-agent message.
     ///
     /// Progress frames are consumed and RESET THE GAP TIMER — that is their
@@ -1706,54 +1753,63 @@ impl AgentClientStream {
                 .await
                 .map_err(|e| AgentClientError::Lost(e.to_string()))?;
             loop {
-                let read = tokio::time::timeout(
-                    GAP_TIMEOUT,
-                    self.wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN),
-                )
-                .await;
-                let frame = match read {
-                    Err(_) => {
-                        // A gap timeout ends the stream — and therefore the local
-                        // connection. It is not a wire violation, so no reset.
-                        return Err(AgentClientError::Lost("gap timeout".into()));
-                    }
-                    Ok(Err(e)) => {
-                        if e.is_violation() {
-                            self.wire.reset();
-                        }
-                        return Err(AgentClientError::Lost(e.to_string()));
-                    }
-                    Ok(Ok(f)) => f,
-                };
-                match frame.body {
+                match self.read_body().await? {
                     Some(agent_frame::Body::Reply(mut reply)) => {
                         if !inner_message_is_relayable(&reply.message) {
                             self.wire.reset();
-                            return Err(AgentClientError::Lost(
+                            return Err(AgentClientError::Violation(
                                 "reply message out of bounds".into(),
                             ));
                         }
+                        self.heard_from_the_peer();
                         return Ok(Zeroizing::new(std::mem::take(&mut reply.message)));
                     }
                     Some(agent_frame::Body::Refused(r)) => {
+                        self.heard_from_the_peer();
                         return Err(AgentClientError::Refused(r.reason));
                     }
-                    // Legal in both accepted-idle and request-pending; resets the
-                    // gap timer by arriving.
-                    Some(agent_frame::Body::Progress(_)) => continue,
+                    // Legal in both accepted-idle and request-pending.
+                    Some(agent_frame::Body::Progress(_)) => self.heard_from_the_peer(),
                     // A `request` arriving at the DIALER is a recognized arm in
                     // an illegal direction: a wire violation.
                     Some(agent_frame::Body::Request(_)) => {
                         self.wire.reset();
-                        return Err(AgentClientError::Lost(
+                        return Err(AgentClientError::Violation(
                             "request arrived at the dialer".into(),
                         ));
                     }
-                    // Absent or unrecognized: ignored, resets no timer. The
-                    // timeout below is re-armed from the SAME deadline budget
-                    // because the loop re-enters `timeout` — see the note on the
-                    // gap timer's reset rule.
-                    None => continue,
+                    // Absent or unrecognized: ignored, and the deadline stays
+                    // where the last recognized frame left it.
+                    None => {}
+                }
+            }
+        }
+    }
+
+    /// Watch an accepted stream while NO request is pending, and return only
+    /// when it is gone. The gap timeout runs for the stream's whole life, so
+    /// somebody has to be reading between requests — otherwise a sweep at the
+    /// key-holding seat goes unnoticed until the client's next sign, and "a
+    /// dead stream closes the local connection" is untrue while idle.
+    ///
+    /// Progress moves the deadline; an absent or unrecognized body moves
+    /// nothing; a `reply`, `refused` or `request` with nothing pending is a
+    /// wire violation, answered with a reset.
+    ///
+    /// CANCEL-SAFE, and meant to be cancelled: the caller drops this every
+    /// time it has a request to send, and [`Self::request`] resumes whatever
+    /// frame was in flight.
+    pub async fn idle(&mut self) -> AgentClientError {
+        loop {
+            match self.read_body().await {
+                Err(gone) => return gone,
+                Ok(Some(agent_frame::Body::Progress(_))) => self.heard_from_the_peer(),
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    self.wire.reset();
+                    return AgentClientError::Violation(
+                        "a request-scoped frame arrived with no request pending".into(),
+                    );
                 }
             }
         }
@@ -1811,7 +1867,7 @@ async fn handshake(
         Some(agent_decision::Body::Refused(r)) => Err(A2aCallError::Refused(r.reason)),
         Some(agent_decision::Body::Accepted(_)) => Ok(AgentDialed {
             path_open: conn.path().path_kind,
-            stream: AgentClientStream { wire },
+            stream: AgentClientStream::accepted(wire),
             reused,
         }),
     }
@@ -3587,9 +3643,8 @@ mod tests {
     async fn the_dialers_gap_timeout_is_reset_by_progress_and_fires_without_it() {
         // Half one: progress keeps a long sign alive past the gap.
         let (client, server) = tokio::io::duplex(1 << 16);
-        let mut stream = AgentClientStream {
-            wire: AgentWire::new(Box::new(PlainMeshStream::new(client))),
-        };
+        let mut stream =
+            AgentClientStream::accepted(AgentWire::new(Box::new(PlainMeshStream::new(client))));
         let server_task = tokio::spawn(async move {
             let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
             let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
@@ -3614,9 +3669,8 @@ mod tests {
 
         // Half two: silence past the gap ends the stream, terminally.
         let (client, server) = tokio::io::duplex(1 << 16);
-        let mut stream = AgentClientStream {
-            wire: AgentWire::new(Box::new(PlainMeshStream::new(client))),
-        };
+        let mut stream =
+            AgentClientStream::accepted(AgentWire::new(Box::new(PlainMeshStream::new(client))));
         let silent = tokio::spawn(async move {
             let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
             let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
@@ -3634,15 +3688,65 @@ mod tests {
         silent.abort();
     }
 
+    /// An unknown oneof arm, as a peer of a future version would send it: tag
+    /// 77, which decodes as an ABSENT body. Framed for the wire.
+    fn unknown_frame() -> Vec<u8> {
+        let body = [(77 << 3) | 2, 1, 0];
+        assert!(
+            AgentFrame::decode(&body[..]).unwrap().body.is_none(),
+            "the fixture must actually decode as an absent body"
+        );
+        framed_claim(u32::try_from(body.len()).unwrap(), &body)
+    }
+
+    /// The inherited defect (gortyn/4.2 security review, fixed in 4.3): the
+    /// gap is ONE absolute deadline reset only by a RECOGNIZED frame. A peer
+    /// that sends frames this version does not understand, faster than the
+    /// gap, must not hold a pending request open — the progress-versus-silence
+    /// pair above cannot fail on this, because it never sends such traffic.
+    #[tokio::test(start_paused = true)]
+    async fn unknown_frames_faster_than_the_gap_do_not_hold_a_request_open() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let mut stream =
+            AgentClientStream::accepted(AgentWire::new(Box::new(PlainMeshStream::new(client))));
+        let chatter = tokio::spawn(async move {
+            let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
+            let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+            // Twice per gap, for ten gaps: a per-iteration timeout is never
+            // allowed to elapse.
+            for _ in 0..20 {
+                tokio::time::sleep(GAP_TIMEOUT / 2).await;
+                if wire.stream.write_all(&unknown_frame()).await.is_err() {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await;
+        });
+        let started = tokio::time::Instant::now();
+        let err = tokio::time::timeout(GAP_TIMEOUT * 3, stream.request(b"sign".to_vec()))
+            .await
+            .expect("unknown frames must not keep the request open past its gap")
+            .expect_err("nothing recognized ever arrived");
+        assert!(
+            matches!(err, AgentClientError::Lost(ref m) if m.contains("gap timeout")),
+            "got {err:?}"
+        );
+        assert_eq!(
+            started.elapsed(),
+            GAP_TIMEOUT,
+            "the deadline is the one armed at the request, not one pushed out by ignored frames"
+        );
+        chatter.abort();
+    }
+
     /// The dialer's own side of the terminal table: a refusal is a REFUSAL
     /// (the stream stays usable), while an arm in an illegal direction is a
     /// wire violation the dialer answers by ending the stream.
     #[tokio::test]
     async fn the_dialer_separates_a_refusal_from_a_wire_violation() {
         let (client, server) = tokio::io::duplex(1 << 16);
-        let mut stream = AgentClientStream {
-            wire: AgentWire::new(Box::new(PlainMeshStream::new(client))),
-        };
+        let mut stream =
+            AgentClientStream::accepted(AgentWire::new(Box::new(PlainMeshStream::new(client))));
         let server_task = tokio::spawn(async move {
             let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(server)));
             let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
@@ -3662,10 +3766,325 @@ mod tests {
         );
         let err = stream.request(b"sign again".to_vec()).await.unwrap_err();
         assert!(
-            matches!(err, AgentClientError::Lost(_)),
+            matches!(err, AgentClientError::Violation(_)),
             "an arm in an illegal direction is a violation, not a refusal: {err:?}"
         );
         let _ = server_task.await;
+    }
+
+    /// A dialer stream over an in-memory pair: the client stream, whether it
+    /// has asked for a RESET, and the far end as raw bytes.
+    fn dialer_pair() -> (
+        AgentClientStream,
+        Arc<std::sync::atomic::AtomicBool>,
+        tokio::io::DuplexStream,
+    ) {
+        let (client, server) = tokio::io::duplex(1 << 20);
+        let wrapped = PlainMeshStream::new(client);
+        let reset = wrapped.reset_observer();
+        (
+            AgentClientStream::accepted(AgentWire::new(Box::new(wrapped))),
+            reset,
+            server,
+        )
+    }
+
+    fn reply_frame(message: Vec<u8>) -> AgentFrame {
+        AgentFrame {
+            body: Some(agent_frame::Body::Reply(AgentReply { message })),
+        }
+    }
+
+    fn progress_frame() -> AgentFrame {
+        AgentFrame {
+            body: Some(agent_frame::Body::Progress(AgentProgress {})),
+        }
+    }
+
+    /// gortyn/4.3: `Violation` is exactly the set of endings this side RESETS,
+    /// and `Lost` exactly the rest — the dialing door closes its local row
+    /// `framing` for the first and `mesh_closed` for the second, so a case
+    /// filed under the wrong variant is a wrong audit row. Both columns are
+    /// asserted per case: the variant AND whether a reset was asked for.
+    #[tokio::test]
+    async fn a_pending_requests_terminal_errors_split_violation_from_loss() {
+        enum Ending {
+            Bytes(Vec<u8>),
+            Fin,
+        }
+        let cases: Vec<(&str, Ending, bool)> = vec![
+            (
+                "a request arm at the dialer",
+                Ending::Bytes(framed(&request_frame(b"nope".to_vec()))),
+                true,
+            ),
+            (
+                "an empty reply",
+                Ending::Bytes(framed(&reply_frame(Vec::new()))),
+                true,
+            ),
+            (
+                "a reply above the broker's cap",
+                Ending::Bytes(framed(&reply_frame(vec![
+                    1u8;
+                    AGENT_MAX_INNER_MESSAGE_LEN + 1
+                ]))),
+                true,
+            ),
+            (
+                "an over-cap length claim",
+                Ending::Bytes(framed_claim(AGENT_MAX_FRAME_LEN + 1, b"x")),
+                true,
+            ),
+            (
+                "a frame that does not decode",
+                Ending::Bytes(framed_claim(3, &[(2u8 << 3) | 2, 5, 0xFF])),
+                true,
+            ),
+            // A FIN inside a partial frame is a framing fault; the far end is
+            // dropped after these bytes.
+            (
+                "a FIN inside a partial frame",
+                Ending::Bytes(vec![0, 0, 0, 9, 1]),
+                true,
+            ),
+            ("a clean FIN under a pending request", Ending::Fin, false),
+        ];
+        for (name, ending, violation) in cases {
+            let (mut stream, reset, mut far) = dialer_pair();
+            let far_end = tokio::spawn(async move {
+                let mut header = [0u8; 4];
+                far.read_exact(&mut header).await.unwrap();
+                let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+                far.read_exact(&mut body).await.unwrap();
+                if let Ending::Bytes(bytes) = ending {
+                    far.write_all(&bytes).await.unwrap();
+                }
+                // Dropping `far` is the FIN.
+            });
+            let err =
+                tokio::time::timeout(Duration::from_secs(5), stream.request(b"sign".to_vec()))
+                    .await
+                    .unwrap_or_else(|_| panic!("{name}: the request must end"))
+                    .expect_err(name);
+            far_end.await.unwrap();
+            assert_eq!(
+                matches!(err, AgentClientError::Violation(_)),
+                violation,
+                "{name}: got {err:?}"
+            );
+            assert_eq!(
+                matches!(err, AgentClientError::Lost(_)),
+                !violation,
+                "{name}: got {err:?}"
+            );
+            assert_eq!(
+                reset.load(std::sync::atomic::Ordering::SeqCst),
+                violation,
+                "{name}: a violation is RESET and a loss is not"
+            );
+        }
+
+        // A write that cannot be made is a loss too: the far end is gone
+        // before the request is sent.
+        let (mut stream, reset, far) = dialer_pair();
+        drop(far);
+        let err = stream.request(b"sign".to_vec()).await.unwrap_err();
+        assert!(matches!(err, AgentClientError::Lost(_)), "got {err:?}");
+        assert!(!reset.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// `timeout_at` polls the read before the deadline, and that ordering is
+    /// load-bearing: a stream nobody read for longer than the gap is NOT dead
+    /// if the peer's progress frames are sitting in the buffer. Checking the
+    /// clock first would kill every stream whose owner was busy for a minute.
+    #[tokio::test(start_paused = true)]
+    async fn a_buffered_progress_frame_is_consumed_before_a_passed_deadline_fires() {
+        let (mut stream, _reset, far) = dialer_pair();
+        let far_end = tokio::spawn(async move {
+            let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(far)));
+            for _ in 0..9 {
+                tokio::time::sleep(PROGRESS_INTERVAL).await;
+                wire.write_frame(&progress_frame()).await.unwrap();
+            }
+            let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+            wire.write_frame(&reply_frame(b"sig".to_vec()))
+                .await
+                .unwrap();
+        });
+        // Nobody reads for a gap and a half.
+        tokio::time::sleep(GAP_TIMEOUT + GAP_TIMEOUT / 2).await;
+        let reply = stream
+            .request(b"sign".to_vec())
+            .await
+            .expect("buffered progress proves the peer was alive the whole time");
+        assert_eq!(reply.as_slice(), b"sig");
+        far_end.await.unwrap();
+    }
+
+    /// `idle()` on an accepted stream with nothing pending: progress keeps it
+    /// alive past the gap, and silence ends it at EXACTLY the gap.
+    #[tokio::test(start_paused = true)]
+    async fn the_idle_reader_is_kept_alive_by_progress_and_ended_by_silence() {
+        let (mut stream, reset, far) = dialer_pair();
+        let far_end = tokio::spawn(async move {
+            let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(far)));
+            for _ in 0..18 {
+                tokio::time::sleep(PROGRESS_INTERVAL).await;
+                wire.write_frame(&progress_frame()).await.unwrap();
+            }
+            // Then silence, holding the stream open.
+            std::future::pending::<()>().await;
+        });
+        let started = tokio::time::Instant::now();
+        let gone = stream.idle().await;
+        assert!(
+            matches!(gone, AgentClientError::Lost(ref m) if m.contains("gap timeout")),
+            "got {gone:?}"
+        );
+        assert_eq!(
+            started.elapsed(),
+            PROGRESS_INTERVAL * 18 + GAP_TIMEOUT,
+            "the gap runs from the LAST progress frame"
+        );
+        assert!(
+            !reset.load(std::sync::atomic::Ordering::SeqCst),
+            "a gap timeout is not a wire violation"
+        );
+        far_end.abort();
+    }
+
+    /// The idle half of the unknown-frame rule: ignored frames move nothing.
+    #[tokio::test(start_paused = true)]
+    async fn unknown_frames_do_not_keep_an_idle_stream_alive() {
+        let (mut stream, _reset, mut far) = dialer_pair();
+        let chatter = tokio::spawn(async move {
+            for _ in 0..20 {
+                tokio::time::sleep(GAP_TIMEOUT / 2).await;
+                if far.write_all(&unknown_frame()).await.is_err() {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await;
+        });
+        let started = tokio::time::Instant::now();
+        let gone = tokio::time::timeout(GAP_TIMEOUT * 3, stream.idle())
+            .await
+            .expect("unknown frames must not keep an idle stream open");
+        assert!(
+            matches!(gone, AgentClientError::Lost(ref m) if m.contains("gap timeout")),
+            "got {gone:?}"
+        );
+        assert_eq!(started.elapsed(), GAP_TIMEOUT);
+        chatter.abort();
+    }
+
+    /// With nothing pending, every request-scoped arm is a wire violation
+    /// (reset); a FIN is a loss.
+    #[tokio::test]
+    async fn the_idle_reader_separates_a_violation_from_a_loss() {
+        let cases: Vec<(&str, Option<AgentFrame>)> = vec![
+            ("a reply", Some(reply_frame(b"sig".to_vec()))),
+            (
+                "a refusal",
+                Some(AgentFrame {
+                    body: Some(agent_frame::Body::Refused(AgentRefused {
+                        reason: "budget_exhausted".into(),
+                    })),
+                }),
+            ),
+            ("a request", Some(request_frame(b"nope".to_vec()))),
+            ("a FIN", None),
+        ];
+        for (name, frame) in cases {
+            let (mut stream, reset, mut far) = dialer_pair();
+            let violation = frame.is_some();
+            if let Some(frame) = frame {
+                far.write_all(&framed(&frame)).await.unwrap();
+            }
+            drop(far);
+            let gone = tokio::time::timeout(Duration::from_secs(5), stream.idle())
+                .await
+                .unwrap_or_else(|_| panic!("{name}: idle must return"));
+            assert_eq!(
+                matches!(gone, AgentClientError::Violation(_)),
+                violation,
+                "{name}: got {gone:?}"
+            );
+            assert_eq!(
+                matches!(gone, AgentClientError::Lost(_)),
+                !violation,
+                "{name}: got {gone:?}"
+            );
+            assert_eq!(
+                reset.load(std::sync::atomic::Ordering::SeqCst),
+                violation,
+                "{name}"
+            );
+        }
+    }
+
+    /// The door drops `idle()` every time its local socket becomes readable,
+    /// so a cancellation can land anywhere inside a frame. The frame in
+    /// progress lives in the wire, not in the future: cancel mid-HEADER and
+    /// mid-BODY, several times each, and the next `request()` still reads a
+    /// stream that is in step.
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_the_idle_reader_mid_frame_never_desyncs_the_stream() {
+        let (mut stream, reset, mut far) = dialer_pair();
+        let progress = framed(&progress_frame());
+        assert_eq!(progress.len(), 6, "a 4-byte header and a 2-byte body");
+        for cut in [2, 5] {
+            far.write_all(&progress[..cut]).await.unwrap();
+            for _ in 0..3 {
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(20), stream.idle())
+                        .await
+                        .is_err(),
+                    "idle cannot return on a partial frame"
+                );
+            }
+            far.write_all(&progress[cut..]).await.unwrap();
+        }
+        let far_end = tokio::spawn(async move {
+            let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(far)));
+            let got: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+            assert_eq!(got, request_frame(b"sign".to_vec()));
+            wire.write_frame(&reply_frame(b"sig".to_vec()))
+                .await
+                .unwrap();
+            wire
+        });
+        let reply = stream
+            .request(b"sign".to_vec())
+            .await
+            .expect("the torn progress frames were reassembled, not misread");
+        assert_eq!(reply.as_slice(), b"sig");
+        assert!(!reset.load(std::sync::atomic::Ordering::SeqCst));
+        drop(far_end.await.unwrap());
+    }
+
+    /// The deadline lives in the STRUCT. A deadline held by the `idle()`
+    /// future would be re-armed by every cancellation, and a door whose
+    /// client chatters would never notice a dead stream.
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_the_idle_reader_never_re_arms_the_gap() {
+        let (mut stream, _reset, _far) = dialer_pair();
+        let started = tokio::time::Instant::now();
+        let mut gone = None;
+        for _ in 0..4 {
+            // Two thirds of a gap, so no cancellation coincides with the deadline.
+            if let Ok(error) = tokio::time::timeout(GAP_TIMEOUT * 2 / 3, stream.idle()).await {
+                gone = Some(error);
+                break;
+            }
+        }
+        let gone = gone.expect("silence past the gap ends the stream across cancellations");
+        assert!(
+            matches!(gone, AgentClientError::Lost(ref m) if m.contains("gap timeout")),
+            "got {gone:?}"
+        );
+        assert_eq!(started.elapsed(), GAP_TIMEOUT);
     }
 
     // -------------------------------------------------------------------
@@ -4624,5 +5043,390 @@ mod tests {
             elapsed >= SILENCE,
             "the measurement must actually have spent the silence: {elapsed:?}"
         );
+    }
+
+    // -------------------------------------------------------------------
+    // P4-44 — the dial leg (gortyn/4.3; 4.1 deferred its evidence here)
+    // -------------------------------------------------------------------
+
+    /// Generous outer bound for dial-completing awaits (the ssh dial leg's).
+    const PATIENCE: Duration = Duration::from_secs(15);
+    type Closes = Arc<Mutex<Vec<(u32, Vec<u8>)>>>;
+
+    fn random_secret() -> iroh::SecretKey {
+        let mut seed = [0u8; 32];
+        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
+        iroh::SecretKey::from_bytes(&seed)
+    }
+
+    /// A two-member set over one dev root: the dial-side membership gate
+    /// applies symmetrically, so BOTH transports' hooks verify it.
+    fn two_member_set(a: MeshId, b: MeshId) -> AuthorizedSet {
+        use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
+        let root = MeshRoot::generate();
+        let member = |id: MeshId, device: &str| CertPayload {
+            endpoint_id: id.to_vec(),
+            device_uuid: device.to_string(),
+            user_id: "u".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            not_after_unix: u64::MAX,
+            ..Default::default()
+        };
+        let certs = vec![
+            root.mint(member(a, "00000000-0000-4000-8000-0000000000aa"))
+                .unwrap(),
+            root.mint(member(b, "00000000-0000-4000-8000-0000000000bb"))
+                .unwrap(),
+        ];
+        AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            1,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap()
+    }
+
+    /// A transport the cached-path tests never dial through. `dial()` needs
+    /// one; a mutant that fresh-dials through it wedges into
+    /// `FIRST_FRAME_TIMEOUT` and fails the test's bound.
+    async fn inert_transport() -> Arc<IrohTransport> {
+        Arc::new(
+            IrohTransport::bind_local(
+                random_secret(),
+                vec![AGENT_ALPN.to_vec()],
+                proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default()))),
+            )
+            .await
+            .unwrap(),
+        )
+    }
+
+    /// A `MeshConn` whose `open_stream` hands out pre-seeded in-memory
+    /// streams — the cached connection from the DIALER's side. Empty = a
+    /// dying conn: `open_stream` errs, the fall-through trigger.
+    struct DialerConn {
+        streams: Mutex<Vec<Box<dyn MeshStream>>>,
+        closes: Closes,
+    }
+
+    impl DialerConn {
+        fn new(streams: Vec<Box<dyn MeshStream>>) -> (Arc<Self>, Closes) {
+            let closes = Arc::new(Mutex::new(Vec::new()));
+            (
+                Arc::new(Self {
+                    streams: Mutex::new(streams),
+                    closes: closes.clone(),
+                }),
+                closes,
+            )
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for DialerConn {
+        fn peer_id(&self) -> MeshId {
+            [9u8; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            AGENT_ALPN.to_vec()
+        }
+        fn path(&self) -> proxenos_ipc::PathMetrics {
+            proxenos_ipc::PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            // Guard dropped before any await (Send-future discipline).
+            let next = self.streams.lock().unwrap().pop();
+            next.ok_or_else(|| proxenos_ipc::MeshError::Stream("seeded streams exhausted".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+        }
+        async fn closed(&self) -> proxenos_ipc::CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    fn agent_open() -> AgentOpen {
+        AgentOpen {
+            correlation_id: CORRELATION.into(),
+            principal: Some(AttestedPrincipal {
+                sandbox_id: SANDBOX.into(),
+                recipe_content_hash: HASH.into(),
+            }),
+        }
+    }
+
+    /// The far end of one accepted stream: read the open, accept it, answer
+    /// one request with `sig`. Returns the open it saw.
+    async fn accept_and_answer_one(stream: Box<dyn MeshStream>) -> AgentOpenFrame {
+        let mut wire = AgentWire::new(stream);
+        let open: AgentOpenFrame = wire.read_frame(AGENT_OPEN_MAX_LEN).await.unwrap();
+        wire.write_frame(&AgentDecision {
+            body: Some(agent_decision::Body::Accepted(AgentAccepted {})),
+        })
+        .await
+        .unwrap();
+        let _: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+        wire.write_frame(&reply_frame(b"sig".to_vec()))
+            .await
+            .unwrap();
+        // Hold the stream until the dialer is done with it.
+        let _ = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN).await;
+        open
+    }
+
+    /// P4-44a: the completion ACKNOWLEDGMENT, not the channel enqueue, is the
+    /// register-before-first-use boundary. While it is withheld the seeded
+    /// stream is untouched; a mutant that opens right after `send()` pops it
+    /// before the assertion, with no reliance on scheduler timing.
+    #[tokio::test]
+    async fn a_fresh_agent_stream_stays_unopened_until_registration_completes() {
+        let (_theirs, ours) = tokio::io::duplex(64);
+        let (conn, _closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let conn_for_open: Arc<dyn MeshConn> = conn.clone();
+        let acknowledged = conn_for_open.clone();
+        let open =
+            tokio::spawn(
+                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
+            );
+
+        let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
+            .await
+            .expect("the registration event is queued within the bound")
+            .expect("the registration channel stays open");
+        let Event::AgentOutbound { registered, .. } = event else {
+            panic!("expected AgentOutbound");
+        };
+        assert_eq!(
+            conn.streams.lock().unwrap().len(),
+            1,
+            "no stream opens while registration is merely queued"
+        );
+        assert!(
+            !open.is_finished(),
+            "the fresh-open task remains parked on registration completion"
+        );
+
+        assert!(registered.send(Some(acknowledged)).is_ok());
+        let (_registered_conn, stream) = tokio::time::timeout(PATIENCE, open)
+            .await
+            .expect("the acknowledged open completes within the bound")
+            .unwrap()
+            .expect("a retained connection opens its first stream");
+        assert!(
+            conn.streams.lock().unwrap().is_empty(),
+            "the stream opens only after the positive acknowledgment"
+        );
+        drop(stream);
+    }
+
+    /// P4-44d, the dial leg's half: a REJECTED registration — `register()`
+    /// already removed and closed the revoked peer's connection — never opens
+    /// a stream on it. The supervisor's half is
+    /// `an_agent_outbound_conn_from_a_revoked_peer_is_torn_down_at_register`.
+    #[tokio::test]
+    async fn a_rejected_fresh_agent_registration_never_opens_a_stream() {
+        let (_theirs, ours) = tokio::io::duplex(64);
+        let (conn, _closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let conn_for_open: Arc<dyn MeshConn> = conn.clone();
+        let open =
+            tokio::spawn(
+                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
+            );
+        let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
+            panic!("expected AgentOutbound");
+        };
+        assert!(registered.send(None).is_ok());
+        let outcome = tokio::time::timeout(PATIENCE, open)
+            .await
+            .expect("the rejected open completes within the bound")
+            .unwrap();
+        assert!(
+            matches!(outcome, Err(A2aCallError::Unreachable(_))),
+            "registration rejection is an unreachable peer, never a stream"
+        );
+        assert_eq!(
+            conn.streams.lock().unwrap().len(),
+            1,
+            "a rejected connection's stream is never opened"
+        );
+    }
+
+    /// P4-44b: a live cached connection is REUSED for a new local
+    /// connection's stream. The leg's peer id is unreachable, so a
+    /// cache-missing mutant wedges into `FIRST_FRAME_TIMEOUT` and fails the
+    /// bound; no registration event is sent, because the conn already is; and
+    /// `reused` says so — the observable G5 labels warm and cold by.
+    #[tokio::test]
+    async fn the_agent_dial_leg_reuses_a_live_cached_conn_without_a_fresh_dial() {
+        let (theirs, ours) = tokio::io::duplex(64 * 1024);
+        let (conn, closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
+        let served = tokio::spawn(accept_and_answer_one(Box::new(PlainMeshStream::new(
+            theirs,
+        ))));
+        let (loop_tx, mut loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        dial(
+            inert_transport().await,
+            [7u8; 32], // unreachable: only the cached path can answer in bound
+            None,
+            vec![],
+            Some(conn),
+            agent_open(),
+            loop_tx,
+            reply,
+        )
+        .await;
+        let mut dialed = tokio::time::timeout(PATIENCE, rx)
+            .await
+            .expect("the cached path answers within the bound")
+            .unwrap()
+            .unwrap_or_else(|e| panic!("the cached-conn handshake succeeds: {e}"));
+        assert!(
+            dialed.reused,
+            "a cache hit reports the stream as riding an existing connection"
+        );
+        assert_eq!(
+            dialed
+                .stream
+                .request(b"sign".to_vec())
+                .await
+                .unwrap()
+                .as_slice(),
+            b"sig",
+            "the accepted stream is the cached connection's"
+        );
+        drop(dialed);
+        let open = served.await.unwrap();
+        assert_eq!(open.correlation_id, CORRELATION);
+        assert_eq!(
+            open.principal.map(|p| p.sandbox_id).as_deref(),
+            Some(SANDBOX),
+            "the slot crosses on a reused connection too"
+        );
+        assert!(closes.lock().unwrap().is_empty());
+        assert!(
+            loop_rx.try_recv().is_err(),
+            "a cache hit sends no AgentOutbound"
+        );
+    }
+
+    /// P4-44c: a DEAD cached connection is a cache miss in the SAME request —
+    /// and only there. The leg falls through to a fresh dial, carries the
+    /// failed Arc as exact replacement evidence, registers BEFORE opening its
+    /// first stream, and reports `reused = false` because it dialed. The
+    /// fall-through lives in `dial` alone: an `AgentClientStream` has no way
+    /// to reach it, so a dead STREAM is never re-streamed.
+    #[tokio::test]
+    async fn a_dead_cached_agent_conn_falls_through_to_a_fresh_dial_in_the_same_request() {
+        let sk_dialer = random_secret();
+        let sk_target = random_secret();
+        let id_dialer = *sk_dialer.public().as_bytes();
+        let id_target = *sk_target.public().as_bytes();
+        let set = two_member_set(id_dialer, id_target);
+        let dialer_transport = Arc::new(
+            IrohTransport::bind_local(
+                sk_dialer,
+                vec![AGENT_ALPN.to_vec()],
+                proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
+            )
+            .await
+            .unwrap(),
+        );
+        let target_transport = Arc::new(
+            IrohTransport::bind_local(
+                sk_target,
+                vec![AGENT_ALPN.to_vec()],
+                proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set))),
+            )
+            .await
+            .unwrap(),
+        );
+        let hints = target_transport.bound_sockets();
+        let served = tokio::spawn(async move {
+            let conn = target_transport.accept().await.unwrap();
+            let stream = conn.accept_stream().await.unwrap();
+            accept_and_answer_one(stream).await
+        });
+
+        // The dead cached conn: no seeded streams, `open_stream` errs.
+        let (dead, dead_closes) = DialerConn::new(vec![]);
+        let dead_for_assert: Arc<dyn MeshConn> = dead.clone();
+        let (loop_tx, mut loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        let dial_task = tokio::spawn(dial(
+            // The clone keeps the endpoint driver alive past the leg's return.
+            dialer_transport.clone(),
+            id_target,
+            None,
+            hints,
+            Some(dead),
+            agent_open(),
+            loop_tx,
+            reply,
+        ));
+
+        match tokio::time::timeout(PATIENCE, loop_rx.recv())
+            .await
+            .expect("the registration request arrives within the bound")
+        {
+            Some(Event::AgentOutbound {
+                conn,
+                stale,
+                registered,
+            }) => {
+                assert_eq!(conn.peer_id(), id_target);
+                assert_eq!(conn.alpn(), AGENT_ALPN.to_vec());
+                assert!(
+                    stale
+                        .as_ref()
+                        .is_some_and(|stale| Arc::ptr_eq(stale, &dead_for_assert)),
+                    "the failed cached Arc is carried as exact replacement evidence"
+                );
+                assert!(registered.send(Some(conn)).is_ok());
+            }
+            Some(_) => panic!("expected the queued AgentOutbound, got another event"),
+            None => panic!("registration channel closed before AgentOutbound"),
+        }
+        tokio::time::timeout(PATIENCE, dial_task)
+            .await
+            .expect("the fall-through dial completes after registration")
+            .unwrap();
+        let mut dialed = rx
+            .await
+            .unwrap()
+            .unwrap_or_else(|e| panic!("the fresh dial succeeds in the SAME request: {e}"));
+        assert!(
+            dead_closes.lock().unwrap().is_empty(),
+            "the dying cached conn is never closed by the leg — the watcher owns its removal"
+        );
+        assert!(
+            !dialed.reused,
+            "a stale-cache fall-through DIALED: the stream is not a reuse"
+        );
+        assert_eq!(
+            dialed
+                .stream
+                .request(b"sign".to_vec())
+                .await
+                .unwrap()
+                .as_slice(),
+            b"sig"
+        );
+        drop(dialed);
+        served.await.unwrap();
     }
 }
