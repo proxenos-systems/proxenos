@@ -683,9 +683,18 @@ pub fn clear_leftover_door_socket(path: &Path) {
         return;
     }
     match std::fs::remove_file(path) {
-        Ok(()) => tracing::info!(
+        // WARN, and naming the OTHER half: this is the moment an
+        // `IdentityAgent` line written by `proxenos-ssh enable --identity-agent`
+        // starts pointing at nothing, and ssh does not fall back to the
+        // operator's own agent. The daemon never reads `~/.ssh`; it can still
+        // say where to look.
+        Ok(()) => tracing::warn!(
             path = %path.display(),
-            "removed a leftover agent-door socket (ssh_agent_forward_seat is unset)"
+            "removed a leftover host agent door socket (ssh_agent_forward_seat is unset). If \
+             `proxenos-ssh enable --identity-agent` was run on this seat, \
+             ~/.ssh/config.d/proxenos still points ssh at this path for `*.mesh` hosts and \
+             your own agent's keys are hidden from them: run `proxenos-ssh enable --force` \
+             (without the flag) to remove the line"
         ),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => tracing::warn!(

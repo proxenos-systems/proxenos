@@ -227,16 +227,37 @@ pub fn refuse_identity_agent_on_windows(on_windows: bool) -> Result<()> {
 /// (a launchd job and a login shell see different `TMPDIR`s).
 ///
 /// The check is an `lstat`, never a connect and never a read of the daemon's
-/// config: by P4-48 the socket exists iff the daemon RESOLVED the forward key
-/// as set — flag, env or file — so it covers all three legs and fails closed
-/// in the window that matters (key written, proxd not yet restarted), where a
-/// config read would write exactly the dangling line this refusal exists to
-/// prevent. `symlink_metadata`, so a symlink to a socket is judged as the link
-/// it is. What it CANNOT see is a socket file a crashed daemon left behind:
-/// that is documented, not detected — detecting it means connecting.
+/// config: by P4-48 the daemon opens that socket iff it RESOLVED the forward
+/// key as set — flag, env or file — so it covers all three legs and fails
+/// closed in the window that matters (key written, proxd not yet restarted),
+/// where a config read would write exactly the dangling line this refusal
+/// exists to prevent. `symlink_metadata`, so a symlink to a socket is judged
+/// as the link it is.
+///
+/// "A socket is there" is NOT "the daemon put it there", so the check holds
+/// the door to the standard the daemon BINDS it by (`host_door::verify_parent`
+/// and `chmod_and_verify`): the socket is this user's at exactly 0600, inside a
+/// real directory that is this user's with no group or other bits. Without
+/// that, wherever the daemon's socket fell back to a world-writable directory
+/// (`/tmp`, with neither XDG_RUNTIME_DIR nor TMPDIR set — the IPC listener
+/// binds there unverified) ANOTHER local uid could plant the sibling socket,
+/// and `enable` would point this user's ssh at that uid's agent: every
+/// `.mesh` sign request, and the identity list, handed to someone else. The
+/// owner check alone closes it; the parent check is what makes the refusal
+/// name the real problem.
+///
+/// What it CANNOT see is a socket file a crashed daemon left behind: that is
+/// documented, not detected — detecting it means connecting.
 #[cfg(unix)]
 pub fn identity_agent_door(socket_path: &Path) -> Result<PathBuf> {
-    use std::os::unix::fs::FileTypeExt as _;
+    identity_agent_door_for(socket_path, rustix::process::geteuid().as_raw())
+}
+
+/// [`identity_agent_door`] with the user's uid as a PARAMETER, so a test can be
+/// another uid without running as one (the daemon's `bind_door_socket` idiom).
+#[cfg(unix)]
+fn identity_agent_door_for(socket_path: &Path, uid: u32) -> Result<PathBuf> {
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _};
 
     let door = proxenos_ipc::agent_door_socket_path(socket_path).with_context(|| {
         format!(
@@ -245,16 +266,52 @@ pub fn identity_agent_door(socket_path: &Path) -> Result<PathBuf> {
             socket_path.display()
         )
     })?;
-    let is_socket = std::fs::symlink_metadata(&door)
-        .map(|meta| meta.file_type().is_socket())
-        .unwrap_or(false);
-    if !is_socket {
+    let door_meta = std::fs::symlink_metadata(&door).ok();
+    let Some(door_meta) = door_meta.filter(|meta| meta.file_type().is_socket()) else {
         bail!(
             "the host agent door's socket {} does not exist. proxd opens it only while \
              `ssh_agent_forward_seat` is set, so an `IdentityAgent` line written now would \
              point at nothing and HIDE your own agent's keys from every `.mesh` host. Set the \
              key, restart proxd, and re-run.",
             door.display()
+        );
+    };
+    // The daemon's own standard for this path, judged from the outside.
+    let runtime_dir = door.parent().context("the door path has no parent")?;
+    let dir_meta = std::fs::symlink_metadata(runtime_dir)
+        .with_context(|| format!("inspect {}", runtime_dir.display()))?;
+    let dir_mode = dir_meta.permissions().mode() & 0o7777;
+    if dir_meta.file_type().is_symlink()
+        || !dir_meta.is_dir()
+        || dir_meta.uid() != uid
+        || dir_mode & 0o077 != 0
+    {
+        bail!(
+            "the directory holding the host agent door, {}, is not a private directory of \
+             this user (it is {}, owned by uid {}, mode {dir_mode:o}). proxd refuses to open \
+             the door there, so the socket at {} is NOT proxd's — in a directory other users \
+             can write, anyone can place one. Refusing to point ssh at it. Run proxd with \
+             XDG_RUNTIME_DIR (or TMPDIR) set to a directory of yours at mode 0700.",
+            runtime_dir.display(),
+            if dir_meta.file_type().is_symlink() {
+                "a symlink"
+            } else if dir_meta.is_dir() {
+                "a directory"
+            } else {
+                "not a directory"
+            },
+            dir_meta.uid(),
+            door.display()
+        );
+    }
+    let door_mode = door_meta.permissions().mode() & 0o777;
+    if door_meta.uid() != uid || door_mode != 0o600 {
+        bail!(
+            "the socket at {} is owned by uid {} at mode {door_mode:o}; proxd's host agent \
+             door is this user's (uid {uid}) at exactly 600. Refusing to point ssh at a \
+             socket proxd did not open.",
+            door.display(),
+            door_meta.uid()
         );
     }
     Ok(door)
@@ -308,8 +365,10 @@ pub fn identity_agent_notice(door: &Path) -> String {
          own ssh-agent (only the keys the key-holding seat's grant covers are offered). A short \
          alias still uses an `IdentityAgent` you set earlier — typically under `Host *` — unless \
          its own Host block carries this line above it. Re-run `enable --force \
-         --identity-agent` if proxd's socket path ever changes; regenerate WITHOUT the flag to \
-         remove the line.\n\
+         --identity-agent` if proxd's socket path ever changes. To turn it off, regenerate \
+         WITHOUT the flag (`enable --force`) BEFORE unsetting the daemon's forward seat: \
+         once the door is gone this line points at nothing, and ssh does not fall back to \
+         your own agent.\n\
          enable: `enable` cannot verify the door is ARMED — arming is a separate capability \
          step. Arm it with: {ARM_COMMAND} <SEAT_UUID>   (the seat is the daemon's \
          `ssh_agent_forward_seat`; proxd logs this exact command when an unarmed door is asked)",
@@ -550,6 +609,10 @@ pub fn enable(
     let config_d = ssh_dir.join("config.d");
     let include_path = config_d.join("proxenos");
     let include_existing = read_optional(&include_path)?;
+    // What a forced regenerate CHANGED, said only once it has: a refused or
+    // failed `enable` must not tell the operator their `IdentityAgent` line is
+    // gone when the file on disk still carries it.
+    let mut changes: Vec<String> = Vec::new();
     let (include, write_include) = match include_existing.as_deref() {
         Some(existing) if existing == golden => (Outcome::Unchanged, false),
         Some(_) if !force => bail!(
@@ -566,25 +629,38 @@ pub fn enable(
             let after = flags.render()?.trim().to_owned();
             match embedded_flags(existing) {
                 Some(before) if before == after => {}
-                Some(before) => eprintln!(
-                    "warning: {} regenerated with DIFFERENT daemon flags: {:?} -> {:?}. The hooks \
+                Some(before) => changes.push(format!(
+                    "regenerated with DIFFERENT daemon flags: {before:?} -> {after:?}. The hooks \
                      reach the daemon these flags name; re-run with the flags this seat needs if \
-                     that was not intended.",
-                    include_path.display(),
-                    before,
-                    after
-                ),
+                     that was not intended"
+                )),
                 // Unreadable is not "none": a hand-edited line, a foreign
                 // file at that path, or an include from a format this build
                 // does not know. Treating it as "no flags" would stay SILENT
                 // while dropping a --state-dir it could not read — the C2
                 // failure, at exactly the boundary the warning exists for.
-                None => eprintln!(
-                    "warning: {} could not be read for the daemon flags it carried; it is being \
-                     replaced with {:?}. Verify the seat's --state-dir.",
-                    include_path.display(),
-                    after
-                ),
+                None => {
+                    changes.push(format!(
+                        "could not be read for the daemon flags it carried; it was replaced \
+                         with {after:?}. Verify the seat's --state-dir"
+                    ));
+                    // An include this build cannot parse may still carry a
+                    // LIVE `IdentityAgent` line — a hand-edited hook line is
+                    // enough to make it unreadable — and replacing it without
+                    // the flag drops that line. Unreadable is not "no line".
+                    if identity_agent.is_none()
+                        && let Some(line) = existing
+                            .lines()
+                            .map(str::trim)
+                            .find(|line| line.starts_with("IdentityAgent "))
+                    {
+                        changes.push(format!(
+                            "carried a live `{line}` that the regenerated file does NOT: \
+                             your own ssh-agent serves `*.mesh` hosts again. Re-run with \
+                             --identity-agent if that was not intended"
+                        ));
+                    }
+                }
             }
             // The same mechanism for the `IdentityAgent` line, in BOTH
             // directions. An include this build cannot read was already
@@ -593,7 +669,7 @@ pub fn enable(
                 && let Some(Some(flip)) = embedded_identity_agent(&golden)
                     .map(|after| identity_agent_flip(before.as_deref(), after.as_deref()))
             {
-                eprintln!("warning: {} {flip}.", include_path.display());
+                changes.push(flip);
             }
             (Outcome::Wrote, true)
         }
@@ -645,6 +721,9 @@ pub fn enable(
     }
     if let Some(repaired) = repaired {
         write_atomic(&config_path, &repaired, config_mode)?;
+    }
+    for change in changes {
+        eprintln!("warning: {} {change}.", include_path.display());
     }
 
     Ok(vec![
@@ -857,7 +936,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn identity_agent_needs_the_doors_socket_beside_the_ipc_socket() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_runtime_dir();
         let ipc = dir.path().join("proxenos-501.sock");
         let door = dir.path().join("proxenos-501-agent.sock");
 
@@ -887,7 +966,7 @@ mod tests {
         // The door itself. A leftover (bound, then dropped — std does not
         // unlink) passes too, and that is R1's documented limit: telling it
         // from a live door means connecting, which `enable` never does.
-        drop(std::os::unix::net::UnixListener::bind(&door).unwrap());
+        bind_a_door(&door);
         assert_eq!(identity_agent_door(&ipc).unwrap(), door);
 
         // No file name ⇒ no sibling: a trailing `/` would otherwise name a
@@ -898,6 +977,120 @@ mod tests {
                 .to_string();
             assert!(refused.contains("does not end in a file name"), "{refused}");
         }
+    }
+
+    /// A runtime directory as the daemon requires it: this user's, at 0700.
+    /// (`tempfile` creates at the umask's mode, 0755, which now refuses.)
+    #[cfg(unix)]
+    fn private_runtime_dir() -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    /// A socket file at `door` as proxd leaves one: bound, at exactly 0600.
+    /// The listener is dropped — std does not unlink — so this is also the
+    /// LEFTOVER shape, which an `lstat` cannot tell from a live door.
+    #[cfg(unix)]
+    fn bind_a_door(door: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        drop(std::os::unix::net::UnixListener::bind(door).unwrap());
+        std::fs::set_permissions(door, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// "A socket is there" is not "proxd put it there". The door is held to the
+    /// standard the daemon BINDS it by — this user's, exactly 0600, in a
+    /// private directory of this user's — because where the daemon's socket
+    /// fell back to a world-writable directory ANOTHER uid can plant the
+    /// sibling, and `enable` would hand this user's `.mesh` agent traffic to it.
+    #[cfg(unix)]
+    #[test]
+    fn identity_agent_refuses_a_door_proxd_did_not_open() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let me = rustix::process::geteuid().as_raw();
+
+        // The control: a private directory, this user's door at 0600.
+        let dir = private_runtime_dir();
+        let ipc = dir.path().join("proxenos-501.sock");
+        let door = dir.path().join("proxenos-501-agent.sock");
+        bind_a_door(&door);
+        assert_eq!(identity_agent_door_for(&ipc, me).unwrap(), door);
+
+        // ANOTHER user's socket — without being another user: the uid is a
+        // parameter. (In a sticky `/tmp` nobody but its owner could remove it.)
+        let foreign = identity_agent_door_for(&ipc, me.wrapping_add(1))
+            .expect_err("a door owned by another uid")
+            .to_string();
+        assert!(foreign.contains("not a private directory of"), "{foreign}");
+
+        // A WIDE directory refuses whoever owns the socket in it, and names
+        // the remedy: this is the `/tmp` fallback's shape.
+        for wide in [0o755, 0o770, 0o1777] {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(wide)).unwrap();
+            let refused = identity_agent_door_for(&ipc, me)
+                .expect_err("a wide runtime directory")
+                .to_string();
+            assert!(
+                refused.contains("anyone can place one") && refused.contains("XDG_RUNTIME_DIR"),
+                "{wide:o}: {refused}"
+            );
+        }
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // A socket at any mode but proxd's 0600 is not proxd's door: a fresh
+        // bind sits at the umask's mode until the daemon's chmod.
+        for mode in [0o755, 0o666, 0o700] {
+            std::fs::set_permissions(&door, std::fs::Permissions::from_mode(mode)).unwrap();
+            let refused = identity_agent_door_for(&ipc, me)
+                .expect_err("a door at the wrong mode")
+                .to_string();
+            assert!(refused.contains("exactly 600"), "{mode:o}: {refused}");
+        }
+
+        // The owner check on the SOCKET itself, in a directory that passes:
+        // judged as a different user, the directory refuses first (covered
+        // above) — so give that user the directory's ownership question by
+        // splitting the two: a symlinked runtime directory refuses too.
+        std::fs::set_permissions(&door, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        let via_link = identity_agent_door_for(&link.join("proxenos-501.sock"), me);
+        // `link/` resolves for the door's own lstat, but the DIRECTORY named
+        // is a symlink, which the daemon refuses to bind under.
+        assert!(
+            via_link
+                .expect_err("a symlinked runtime directory")
+                .to_string()
+                .contains("a symlink")
+        );
+    }
+
+    /// A forced regenerate's warnings are printed only once the file is
+    /// WRITTEN, and an include this build cannot parse still has its live
+    /// `IdentityAgent` line named when the regenerate drops it.
+    #[test]
+    fn a_refused_regenerate_says_nothing_and_an_unreadable_include_names_its_live_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let include = ssh.join("config.d").join("proxenos");
+        std::fs::create_dir_all(include.parent().unwrap()).unwrap();
+        // A hand-edited hook line makes the include unreadable for its flags;
+        // its live IdentityAgent line is still there.
+        let hand_edited = "Match host \"*.mesh\"\n    ProxyCommand=/opt/x dial %h\n    IdentityAgent \"/run/user/1000/proxenos-1000-agent.sock\"\n";
+        std::fs::write(&include, hand_edited).unwrap();
+        // The pure half of what the writer would say.
+        assert_eq!(embedded_flags(hand_edited), None);
+        assert_eq!(embedded_identity_agent(hand_edited), None);
+        assert!(
+            hand_edited
+                .lines()
+                .map(str::trim)
+                .any(|line| line.starts_with("IdentityAgent "))
+        );
+        // Without --force nothing is written — and so nothing may be claimed.
+        enable(&ssh, &exe(), &DaemonFlags::default(), None, false).expect_err("needs --force");
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), hand_edited);
     }
 
     /// `IdentityAgent` EXPANDS `%h`-style tokens, `${VAR}` and a leading `~`,

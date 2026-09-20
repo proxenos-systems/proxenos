@@ -163,6 +163,11 @@ fn identity_agent_refuses_without_a_door_and_says_what_it_did_with_one() {
     let runtime = home.path().join("runtime");
     std::fs::create_dir_all(&state).unwrap();
     std::fs::create_dir_all(&runtime).unwrap();
+    {
+        // 0700, as proxd requires of it: `create_dir_all` leaves the umask's mode.
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let state_arg = state.to_str().unwrap();
     let include = home.path().join(".ssh/config.d/proxenos");
 
@@ -200,11 +205,31 @@ fn identity_agent_refuses_without_a_door_and_says_what_it_did_with_one() {
     // the replacement statement and the arm command.
     let door = runtime.join("proxenos-501-agent.sock");
     let _listener = std::os::unix::net::UnixListener::bind(&door).unwrap();
+    // A socket proxd did NOT open — still at the umask's mode — refuses, and
+    // nothing is written: anyone who can write the directory can bind one.
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("exactly 600"), "{stderr}");
+    assert!(
+        !home.path().join(".ssh").exists(),
+        "refused before touching ~/.ssh"
+    );
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&door, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let (code, _, stderr) = run_with_home(
         home.path(),
         &["--state-dir", state_arg, "enable", "--identity-agent"],
     );
     assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("BEFORE unsetting the daemon's forward seat"),
+        "{stderr}"
+    );
     let text = std::fs::read_to_string(&include).unwrap();
     assert_eq!(
         text.matches(&format!("    IdentityAgent \"{}\"\n", door.display()))
@@ -258,4 +283,30 @@ fn identity_agent_refuses_without_a_door_and_says_what_it_did_with_one() {
     );
     assert_eq!(code, 0, "{stderr}");
     assert!(stderr.contains("no longer serves those hosts"), "{stderr}");
+
+    // A REFUSED regenerate claims nothing. The include is now a symlink (a
+    // dotfiles-managed config), which `enable` refuses to replace — after it
+    // has already worked out that the live line would go. Saying "the
+    // IdentityAgent line is gone" here would be false: the file still has it.
+    let real = home.path().join("dotfiles-proxenos");
+    std::fs::rename(&include, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &include).unwrap();
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--force"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("refusing to replace symbolic link"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning:"),
+        "a refused run changed nothing: {stderr}"
+    );
+    assert!(
+        std::fs::read_to_string(&real)
+            .unwrap()
+            .contains("\n    IdentityAgent \"")
+    );
 }
