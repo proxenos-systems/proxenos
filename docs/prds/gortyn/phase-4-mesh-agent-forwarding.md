@@ -2951,6 +2951,117 @@ push. Ids are `4.3a-C<n>`, the kickoff's, and deliberately NOT the `P4-` shape
   **the feature PR merges with a merge commit**: a squash or a rebase orphans
   every rev, and this check is what would say so on `main`.
 
+*Close texts (2026-09-20, gortyn/4.4 — the host door. OPENED by the
+socket-location session (S5d) with the two items it amended, P4-48 and P4-51;
+the clients-and-close session adds P4-49, P4-50, P4-52, P4-53 and the amended
+P4-41 line, and the evidence record `results/M4.4.jsonl` is collected only on
+an accepted tree. The door-location measurements (M1, M5) are clause 1 / clause
+2 observations and live in
+[`results/M4.4-door-location.md`](results/M4.4-door-location.md). Splice run ids
+are panoptest `discriminate` ids (`root` passed); every one is `kind: met` —
+the selected test FAILED under the splice — unless it says VIOLATED.)*
+
+- **P4-48 — the key declares the socket; unset means none, and a leftover is
+  unlinked.** Shipped across three sessions. *The key* (S5a, `d91f20b2`):
+  `ssh_agent_forward_seat` resolves flag/env ▸ file with its source carried
+  beside it (`ForwardSeat`), and `refuse_forward_seat_if_unsatisfiable` refuses
+  startup BEFORE the store opens — Windows first and never blaming `[mesh]`,
+  then a non-canonical uuid (refused, never rewritten), then no `[mesh]`
+  (`forward_seat_refuses_startup_when_unsatisfiable`:
+  `20260920-004659Z-19481-000000` the mesh check before the uuid,
+  `20260920-004708Z-19670-000000` canonicalize-not-refuse,
+  `20260920-004718Z-20188-000000` an empty explicit value falls through).
+  *The local seat* (S5b, `c4f0841c`): `refuse_forward_seat_if_local` runs
+  after `MeshSupervisor::start` and before the bind
+  (`20260920-061151Z-13248-000000` the refusal a no-op,
+  `20260920-061158Z-13471-000000` an unresolvable seat refusing,
+  `20260920-061203Z-13677-000000` `main.rs` binds before checking). Deviation,
+  corrected at S5d C3: the claim that "bound before checked does not compile"
+  was FALSE — the order is pinned by the scrape
+  `the_local_seat_check_precedes_the_bind_in_main`, whose third anchor matched
+  a COMMENT until `MeshSupervisor::start(` (`20260920-092522Z-15841-000000`,
+  the door block moved above the supervisor — green before the fix). *The
+  path* (S5d, `b68b9a37`), AMENDED: "the specified path" is the IPC socket's
+  sibling, `<runtime dir>/proxenos-<uid>-agent.sock`, from the ONE derivation
+  `proxenos_ipc::agent_door_socket_path` over the path the listener ACTUALLY
+  bound (`the_door_path_is_the_ipc_sockets_sibling_table` + its proptest twin:
+  `20260920-091254Z-91836-000000` the OLD shape, both red;
+  `20260920-091154Z-90530-000000` a trailing `/` escaping the directory, both
+  red). The plan's pin "never under the state dir, for any pair" is false as
+  stated and was NOT shipped: the e2e rigs pin `XDG_RUNTIME_DIR` to the state
+  dir by design, so the honest theorem is the biconditional — the door is
+  under a directory iff the IPC socket is. A path over `sun_path` refuses
+  before the store opens, naming `XDG_RUNTIME_DIR`
+  (`20260920-004712Z-19838-000000` off-by-one,
+  `20260920-004715Z-20018-000000` the wrong platform's limit; the limit is
+  BOUND at, not trusted). *The leftover*: unset ⇒ `clear_leftover_door_socket`
+  removes only a SOCKET, judged by `symlink_metadata`
+  (`20260920-004733Z-20446-000000` **VIOLATED** — a dangling link proved
+  nothing — then `20260920-004807Z-20826-000000` met with a link to a LIVE
+  socket), and since S5d it runs AFTER the IPC bind, named from the listener's
+  path (`the_door_is_named_from_the_bound_listener_in_main`:
+  `20260920-091016Z-88137-000000` the clear moved before the bind,
+  `20260920-091131Z-89893-000000` the bind re-derived from the environment —
+  each left all 357 daemon+ipc tests green before that pin existed). Residual:
+  that bind proves ownership of the directory's name, not a predecessor's
+  death, and a second same-uid daemon sharing the runtime directory with its
+  key unset unlinks a live neighbour's door (`docs/future/0020`). **M1 — the
+  warrant for the move, MEASURED:** the container-tier leg
+  `sandbox_live_e2e::host_door::live_host_door_is_unreachable_from_a_state_dir_bind`
+  was written FIRST and went RED on odin at the S5b location
+  (2026-09-20T08:40Z): from inside the sandbox, through a READ-ONLY state-dir
+  bind, `SOCK answered /host/state/ssh/agent.sock`, beside the test's own
+  decoy. GREEN with the move (08:45Z, and 09:27Z at `6aaeddb0`): the door
+  found host-side beside the IPC socket and answering a same-uid host peer;
+  from inside, the decoy alone. The red is the load-bearing observation. No
+  old-path cleanup is carried: nothing was fielded on any seat.
+- **P4-51 — the socket's hygiene.** Shipped at S5b (`c4f0841c`), AMENDED at S5d
+  (`b68b9a37`, `6aaeddb0`), one line per sub-obligation. *The parent*: the
+  runtime directory, VERIFIED (a real directory, this uid's, `mode & 0o077 ==
+  0`) and never created or chmodded; absent, symlinked, foreign,
+  non-directory or wide ⇒ the DAEMON refuses startup naming `XDG_RUNTIME_DIR`
+  and the directory is left byte-unchanged
+  (`a_wide_parent_refuses_and_is_left_byte_unchanged`, mode asserted AFTER the
+  refusal: `20260920-091342Z-92930-000000` a chmod on the way to refusing;
+  `an_absent_parent_refuses_and_is_not_created`;
+  `the_door_module_never_creates_or_chmods_a_directory`; S5b's
+  `20260920-060254Z-9022-000000` the symlink arm and
+  `20260920-060300Z-9256-000000` **VIOLATED** → `20260920-060437Z-11011-000000`
+  the owner arm stand). Deviation: S5b created the parent at 0700 and TIGHTENED
+  a wide one; both are gone — under the `/tmp` fallback a root daemon passes
+  the owner check and would have chmodded `/tmp`. *Never connectable at a
+  wider mode*: rests on that verified-private parent, not on the socket's own
+  mode (bind-then-chmod; `20260920-060332Z-10341-000000` the chmod,
+  `20260920-060326Z-10123-000000` the classification). *The path is
+  classified BEFORE the bind*, because `bind(2)` FOLLOWS a symlink
+  (`20260920-060319Z-9904-000000`). *Every accept checks the peer's uid*, and
+  an unreadable credential is not a pass (`20260920-060501Z-11906-000000`,
+  `20260920-060512Z-12132-000000`, `20260920-060523Z-12342-000000` root
+  admitted); since S5d C3 EVERY refusal is WARNed with its uid and counted
+  (`every_refused_peer_is_counted`), where S5b latched after one —
+  uncounted, and logging accept FAULTS under a name that read as refusals.
+  `peer_verdict`'s doc now says what uid equality cannot tell apart. *A stale
+  socket* is probed, and replaced with a WARN iff something answered; a probe
+  TIMEOUT is "could not determine", never "nothing answered"
+  (`a_stale_probe_timeout_is_undetermined_not_refused`). AMENDED: "under the
+  daemon lock" is gone — the `StateLock` no longer covers the path, and the
+  door follows the IPC listener's one-daemon-per-runtime-directory model.
+  *The Drop* unlinks only the inode it bound
+  (`20260920-060454Z-11694-000000`), and the unlink lexically precedes the
+  listener's close, which keeps the inode NUMBER from being recycled onto a
+  successor (`the_unlink_lexically_precedes_the_listener_drop`; S5b's comment
+  claimed a hold on the NAME that no kernel gives). *The accept loop* uses
+  `UnixAcceptSupport`, ends only on a fatal fault, at WARN
+  (`20260920-060529Z-12561-000000`; `20260920-060545Z-12780-000000` reds by
+  TIMEOUT — the splice hot-spins), and since S5d C3 lives in `tasks`, so the
+  shutdown drain covers it. S5d C3's five pins:
+  `20260920-092456Z-15088-000000` (four independent splices, 4/4 failed). A
+  property `20260920-060313Z-9688-000000` **VIOLATED** →
+  `20260920-060443Z-11255-000000` could not observe — an atomic-create WINDOW
+  — left with the create path it guarded. N12 gains the runtime directory as
+  its fourth hook (`e175178c`: `20260920-091753Z-288-000000`,
+  `20260920-091922Z-4477-000000`, `20260920-091935Z-4961-000000`).
+
 ## Increments and gates
 
 **Increment 1 — the forwarding tenant.** Moved verbatim from the phase-3 PRD
