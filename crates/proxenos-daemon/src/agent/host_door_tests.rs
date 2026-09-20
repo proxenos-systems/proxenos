@@ -861,9 +861,13 @@ mod socket {
         );
     }
 
-    /// The bind takes the local-seat check's OUTPUT, so "bound before checked"
-    /// does not compile — but nothing stops a future edit from reordering the
-    /// two statements. This scrapes `main.rs` for the order.
+    /// Nothing in the types orders the local-seat check before the bind — the
+    /// check returns `()` and the bind takes neither it nor the seat, so
+    /// swapping the two statements COMPILES. This scrape of `main.rs` is the
+    /// pin. All three anchors are CALL syntax: a bare `MeshSupervisor::start`
+    /// once matched a comment ~1,500 lines above the real call, which left
+    /// every assertion green for a door block moved above the supervisor —
+    /// where `seat_device_uuid()` is always `None` and the refusal is dead.
     #[test]
     fn the_local_seat_check_precedes_the_bind_in_main() {
         // Anchored on CALL syntax, not bare names: `main.rs` carries prose
@@ -887,10 +891,23 @@ mod socket {
             "the host door binds AFTER the ready line; a line saying the daemon is up \
              must not precede a door that can still refuse startup"
         );
+        // The accept loop lives in `tasks`: the shutdown drain then covers it,
+        // so `DoorSocket`'s identity-checked unlink runs before `store.close()`
+        // rather than racing a successor, and a panic in the loop is WARNed. A
+        // bare `tokio::spawn` compiles, serves, and loses all three.
+        let serve = at("host_door::run_door_accept_loop(");
+        let spawn = main[..serve]
+            .rfind("spawn(")
+            .expect("the door's accept loop is no longer spawned");
+        assert!(
+            main[..spawn].ends_with("tasks."),
+            "the host door's accept loop is spawned outside `tasks`: `{}`",
+            &main[spawn.saturating_sub(12)..serve]
+        );
         // And the door is wired after the mesh block, because the seat's own
         // uuid does not exist until the boot snapshot installs inside it.
         assert!(
-            at("MeshSupervisor::start") < check,
+            at("MeshSupervisor::start(") < check,
             "the local-seat check runs before the supervisor starts, where \
              `seat_device_uuid()` is still None and the check cannot mean anything"
         );
@@ -905,12 +922,103 @@ mod socket {
         assert_eq!(
             src.matches("remove_file").count(),
             2,
-            "expected exactly two `remove_file` calls in host_door.rs: the \
-             identity-checked Drop and the stale-socket clear on AddrInUse"
+            "expected exactly two `remove_file` calls in host_door.rs (one spelling \
+             of one API — an `unlinkat` would evade this count): the \
+             identity-checked Drop and the PRE-BIND stale-socket clear"
         );
         assert!(
             src.contains("fn clear_stale_socket"),
             "the stale-socket clear is the second"
+        );
+    }
+
+    /// The Drop's unlink lexically PRECEDES the listener's close. STRUCTURAL,
+    /// because no behaviour test can see the reorder: a successor binds while
+    /// the first listener is still open either way. What the order buys is
+    /// that the freed INODE NUMBER cannot be recycled onto a successor's socket
+    /// before the identity check has acted (ext4 reuses it at once: 200/200
+    /// closed-first, 0/200 held) — so `a_late_drop_never_unlinks_a_successors_
+    /// socket` pins the CHECK, and this pins what makes the check mean
+    /// something.
+    #[test]
+    fn the_unlink_lexically_precedes_the_listener_drop() {
+        let drop_impl = include_str!("host_door.rs")
+            .split_once("impl Drop for DoorSocket")
+            .expect("DoorSocket's Drop moved")
+            .1
+            .split_once("\n}\n")
+            .expect("DoorSocket's Drop is unclosed")
+            .0;
+        let unlink = drop_impl
+            .find("std::fs::remove_file(")
+            .expect("the Drop no longer unlinks");
+        let close = drop_impl
+            .find("drop(self.listener.take())")
+            .expect("the Drop no longer closes the listener explicitly");
+        assert!(
+            unlink < close,
+            "DoorSocket's Drop closes the listener BEFORE the identity-checked unlink: \
+             the inode number is then free to be recycled onto a successor's socket, \
+             which the check would match and unlink"
+        );
+    }
+
+    /// A probe TIMEOUT is not "nothing answered": a live listener whose accept
+    /// backlog is full blocks `connect(2)`. Pure, so the timeout arm has a row
+    /// without filling a real backlog.
+    #[test]
+    fn a_stale_probe_timeout_is_undetermined_not_refused() {
+        use super::super::host_door::{StaleProbe, stale_probe};
+        assert_eq!(stale_probe::<()>(Ok(true)), StaleProbe::Answered);
+        assert_eq!(stale_probe::<()>(Ok(false)), StaleProbe::Refused);
+        assert_eq!(stale_probe(Err(())), StaleProbe::Undetermined);
+    }
+
+    /// Every refused peer is COUNTED, and the count is the loop's own — not
+    /// `UnixAcceptSupport`'s, which counts absorbed accept faults. Before this
+    /// the gate latched after one refusal: uncounted, and the repeat line
+    /// carried no uid.
+    #[tokio::test]
+    async fn every_refused_peer_is_counted() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path_in_a_private_runtime_dir(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        let (handle, mut queue) = watched_handle();
+        let stop = CancellationToken::new();
+        // Alternate the two refusal shapes, then admit one: 4 refused, 1 not.
+        let calls = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let daemon = uid();
+        let reader: PeerUidReader = Arc::new(move |_: &tokio::net::UnixStream| {
+            match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 | 2 => Ok(daemon.wrapping_add(1)),
+                1 | 3 => Err(std::io::Error::other("no credentials here")),
+                _ => Ok(daemon),
+            }
+        });
+        let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, stop.clone()));
+        use tokio::io::AsyncReadExt as _;
+        for refused in 0..4 {
+            let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+            let mut byte = [0u8; 1];
+            let read =
+                tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut byte))
+                    .await;
+            assert!(
+                matches!(read, Ok(Ok(0))),
+                "refusal {refused}: EOF, got {read:?}"
+            );
+        }
+        let _admitted = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let queued = tokio::time::timeout(std::time::Duration::from_secs(5), queue.recv()).await;
+        assert!(matches!(queued, Ok(Some(_))), "the fifth peer is admitted");
+        stop.cancel();
+        let refused = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("the loop ends on shutdown")
+            .unwrap();
+        assert_eq!(
+            refused, 4,
+            "four peers refused, the admitted one not counted"
         );
     }
 

@@ -433,8 +433,14 @@ pub fn refuse_forward_seat_if_unsatisfiable(
 /// Judged LATE, and that is not an oversight. The seat's own uuid exists only
 /// after the boot snapshot installs, synchronously inside
 /// `MeshSupervisor::start`, so there is nothing to compare against beside the
-/// other startup refusals. The door's bind takes this call's OUTPUT as an
-/// argument, so "bound before checked" does not compile.
+/// other startup refusals. NOTHING in the types orders this before the door's
+/// bind — it returns `()`, and the bind takes neither it nor the seat — so
+/// swapping the two statements compiles. The order is pinned by a scrape of
+/// `main.rs`, `the_local_seat_check_precedes_the_bind_in_main`. (This doc, and
+/// commit `c4f0841c`'s body, once claimed "bound before checked does not
+/// compile". That was false. A proof token the bind would take and ignore was
+/// weighed and declined: the bind has no use for the seat, so the parameter
+/// would be a token a reviewer can delete without anything going red.)
 ///
 /// An UNRESOLVABLE seat (`None` — not enrolled, or a tie the snapshot cannot
 /// break) starts the door rather than refusing it: the read is LIVE and a

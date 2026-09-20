@@ -1856,46 +1856,46 @@ async fn main() -> anyhow::Result<()> {
     // returns. Before "ready", because a line that says the daemon is up must
     // not precede a door that is about to refuse startup.
     //
-    // `refuse_forward_seat_if_local` runs FIRST and the bind consumes its
-    // output, so "bound before checked" does not compile. The door is bound
+    // `refuse_forward_seat_if_local` runs FIRST. Nothing in the types enforces
+    // that — the bind takes neither the check's output nor the seat — so the
+    // order is pinned by `the_local_seat_check_precedes_the_bind_in_main`, a
+    // scrape of this file. The door is bound
     // even when the forwarder slot is still empty: a request then refuses
     // `peer_unreachable`, exactly as a sandbox door's would.
     #[cfg(unix)]
-    let _door_socket = match launch.ssh_agent_forward_seat.as_ref() {
-        None => None,
-        Some(seat) => {
-            config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
-            // The LISTENER's path, not a second derivation from the environment:
-            // the door is the sibling of the socket this daemon actually bound.
-            let path = agent::host_door::door_path_beside(listener.socket_path())?;
-            let socket = agent::host_door::bind_door_socket(&path, uid).await?;
-            let door =
-                std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
-            let doors = agent_doors.clone();
-            let arm = door.clone();
-            let handle = agent::open_door(&shutdown, move |stream, stop| {
-                let doors = doors.clone();
-                let arm = arm.clone();
-                async move { doors.serve_host(&arm, stream, stop).await }
-            });
-            tracing::warn!(
-                target: "agent",
-                seat = %seat.device_uuid,
-                source = seat.source.describe(),
-                path = %path.display(),
-                "the host agent door is OPEN: every process at this uid can ask the \
-                 named seat to sign, under the owner's capabilities, and its requests \
-                 are indistinguishable from the operator's own"
-            );
-            let reader = std::sync::Arc::new(agent::host_door::real_peer_uid);
-            Some(tokio::spawn(agent::host_door::run_door_accept_loop(
-                socket,
-                handle,
-                reader,
-                shutdown.clone(),
-            )))
-        }
-    };
+    if let Some(seat) = launch.ssh_agent_forward_seat.as_ref() {
+        config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
+        // The LISTENER's path, not a second derivation from the environment:
+        // the door is the sibling of the socket this daemon actually bound.
+        let path = agent::host_door::door_path_beside(listener.socket_path())?;
+        let socket = agent::host_door::bind_door_socket(&path, uid).await?;
+        let door = std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
+        let doors = agent_doors.clone();
+        let arm = door.clone();
+        let handle = agent::open_door(&shutdown, move |stream, stop| {
+            let doors = doors.clone();
+            let arm = arm.clone();
+            async move { doors.serve_host(&arm, stream, stop).await }
+        });
+        tracing::warn!(
+            target: "agent",
+            seat = %seat.device_uuid,
+            source = seat.source.describe(),
+            path = %path.display(),
+            "the host agent door is OPEN: every process at this uid can ask the \
+             named seat to sign, under the owner's capabilities, and its requests \
+             are indistinguishable from the operator's own"
+        );
+        let reader = std::sync::Arc::new(agent::host_door::real_peer_uid);
+        // IN `tasks`, like every other long-lived loop: the shutdown drain
+        // then waits for it, so `DoorSocket`'s identity-checked unlink runs
+        // BEFORE `store.close()` rather than racing a successor daemon, and
+        // a panic in the loop is WARNed instead of vanishing.
+        let stop = shutdown.clone();
+        tasks.spawn(async move {
+            agent::host_door::run_door_accept_loop(socket, handle, reader, stop).await;
+        });
+    }
 
     tracing::info!(
         state_dir = %state_dir.display(),

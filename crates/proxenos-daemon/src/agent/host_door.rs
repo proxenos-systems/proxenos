@@ -317,7 +317,9 @@ const STALE_PROBE_DEADLINE: std::time::Duration = std::time::Duration::from_secs
 /// this listener bound. A daemon that lingers past a restart would otherwise
 /// unlink its successor's socket and leave a door that answers nothing, which
 /// is indistinguishable from an unset key. The listener is still open while
-/// the check runs, so nothing can rebind between the stat and the unlink.
+/// the check runs, so its inode number cannot have been recycled onto a
+/// successor's socket — which is what makes the identity comparison mean
+/// something (see the Drop).
 #[cfg(unix)]
 pub(crate) struct DoorSocket {
     listener: Option<tokio::net::UnixListener>,
@@ -377,9 +379,17 @@ impl Drop for DoorSocket {
             // Already gone: nothing to do and nothing to say.
             Err(_) => {}
         }
-        // The listener outlives the identity check on purpose: while it is
-        // open, nothing else can bind this name, so the inode cannot change
-        // between the stat above and the unlink.
+        // The listener outlives the unlink ON PURPOSE, and the order is pinned
+        // structurally (`the_unlink_lexically_precedes_the_listener_drop`).
+        // What holding it open buys is NOT a hold on the name — an open
+        // listener places none, and the unlink acts on the PATH, so another
+        // process can still replace the name between the stat and the unlink.
+        // It keeps this socket's INODE NUMBER from being recycled: close the
+        // listener first and the freed inode is reused by the very next socket
+        // bound in the directory (measured on ext4: 200/200 closed-first,
+        // 0/200 held), so a successor's socket would carry THIS identity and
+        // the check above would unlink it. Held open, a `(dev, ino)` match can
+        // only be this daemon's own socket.
         drop(self.listener.take());
     }
 }
@@ -554,27 +564,60 @@ async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
             path.display()
         );
     }
-    let answered =
+    match stale_probe(
         tokio::time::timeout(STALE_PROBE_DEADLINE, tokio::net::UnixStream::connect(path))
             .await
-            .is_ok_and(|connect| connect.is_ok());
-    if answered {
-        tracing::warn!(
+            .map(|connect| connect.is_ok()),
+    ) {
+        StaleProbe::Answered => tracing::warn!(
             target: "agent",
             path = %path.display(),
             "something ANSWERED at the host agent door's path before this daemon bound \
              it — a second proxd, or a process impersonating the door. Replacing it; \
              any client that was talking to it is now talking to this daemon"
-        );
-    } else {
-        tracing::info!(
+        ),
+        StaleProbe::Refused => tracing::info!(
             target: "agent",
             path = %path.display(),
             "removing a stale host agent door socket that nothing was answering on"
-        );
+        ),
+        // A live listener whose accept backlog is full makes connect(2) BLOCK,
+        // so a timeout is not "nothing answered". State the fact, at WARN: the
+        // case this line exists for is a second proxd or an impersonator.
+        StaleProbe::Undetermined => tracing::warn!(
+            target: "agent",
+            path = %path.display(),
+            deadline_secs = STALE_PROBE_DEADLINE.as_secs(),
+            "could not determine whether anything was answering at the host agent \
+             door's path: the probe did not connect within its deadline. Replacing \
+             the socket; if another proxd or another process holds it, its clients \
+             are now talking to this daemon"
+        ),
     }
     std::fs::remove_file(path)
         .map_err(|error| anyhow::anyhow!("remove the stale socket {}: {error}", path.display()))
+}
+
+/// What the pre-bind probe established. Three outcomes, because a TIMEOUT is
+/// not a refusal: a listener with a full backlog blocks `connect(2)`.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum StaleProbe {
+    Answered,
+    Refused,
+    Undetermined,
+}
+
+/// Classify the probe: `Err` is the deadline elapsing, `Ok(connected)` is
+/// `connect(2)`'s own answer. Pure, so the timeout arm has a table row without
+/// a test having to fill a real backlog.
+#[cfg(unix)]
+pub(super) fn stale_probe<E>(probe: Result<bool, E>) -> StaleProbe {
+    match probe {
+        Ok(true) => StaleProbe::Answered,
+        Ok(false) => StaleProbe::Refused,
+        Err(_) => StaleProbe::Undetermined,
+    }
 }
 
 /// `chmod` 0600, then prove it: a socket, owned by this uid, at exactly that
@@ -616,6 +659,22 @@ fn chmod_and_verify(path: &Path, daemon_uid: u32) -> anyhow::Result<(u64, u64)> 
 /// under the OWNER's capabilities, and a root process is not that owner
 /// however much else it could do on this box. Pure, so the table twin runs it
 /// on every lane.
+///
+/// What uid equality CAN distinguish: another user's process from this one's.
+/// What it CANNOT: one process at this uid from another — and that includes a
+/// process inside a Linux container-tier sandbox. There the user namespace and
+/// its id mapping are unconditional, so container-root IS this uid, and a
+/// socket inode seen through a bind mount is the host's live listener: the
+/// class needs BOTH a tier that shares the host kernel AND container-root
+/// mapped to the daemon's uid, and only that tier has either. Such a peer
+/// genuinely presents this uid; comparing uids harder cannot tell it apart,
+/// and classifying the peer at accept (pid, cgroup, namespace) is the
+/// detect-and-reject shape ADR 0007 D1 rejected by name. So this gate is NOT
+/// what keeps a sandbox out. The socket's LOCATION is: it lives beside the IPC
+/// socket, in a directory a sandbox reaches only through a bind N12 warns
+/// about, never under the state dir (measured 2026-09-20: through a read-only
+/// state-dir bind the old location ADMITTED a sandbox, which then acted under
+/// the owner's pair with an honest host-side signature).
 #[cfg(unix)]
 pub(crate) fn peer_verdict(peer_uid: u32, daemon_uid: u32) -> bool {
     peer_uid == daemon_uid
@@ -636,6 +695,16 @@ pub(crate) type PeerUidReader =
 /// unreadable credential is not a pass, it is the absence of the only evidence
 /// this door has.
 ///
+/// EVERY refused peer is WARNed with its uid and counted — `Listener::
+/// accept_unix`'s shape, which this loop cites as its precedent: a refusal at
+/// this door is another uid (or an unreadable credential) reaching for the
+/// owner's forwarding authority, and "it happened once, some time ago" is not
+/// what an operator reading the log after an incident needs. Returns the
+/// number of peers refused over the loop's life; the closing line logs it
+/// beside — and distinct from — the accept faults the loop absorbed. Only the
+/// connection-cap line stays latched: that one a same-uid client can repeat
+/// at will.
+///
 /// `read_uid` is injected so a test can be a peer of the wrong uid without
 /// running as one.
 #[cfg(unix)]
@@ -644,14 +713,16 @@ pub(crate) async fn run_door_accept_loop(
     handle: proxenos_sandbox::agent::AgentChannelHandle,
     read_uid: PeerUidReader,
     stop: tokio_util::sync::CancellationToken,
-) {
+) -> u64 {
     let accepting = proxenos_ipc::UnixAcceptSupport::new();
     let daemon_uid = socket.daemon_uid;
     let Some(listener) = socket.listener.as_ref() else {
-        return;
+        return 0;
     };
-    let mut refused_uid = false;
-    let mut refused_creds = false;
+    // Refused PEERS, counted here. `accepting.rejected_count()` is a different
+    // number — accept FAULTS the loop absorbed — and reading it as
+    // "connections refused" would be wrong.
+    let mut refused_peers: u64 = 0;
     let mut full = false;
     loop {
         // Shutdown ends the loop so `socket` DROPS here rather than living to
@@ -663,10 +734,11 @@ pub(crate) async fn run_door_accept_loop(
             () = stop.cancelled() => {
                 tracing::info!(
                     target: "agent",
-                    rejected = accepting.rejected_count(),
+                    refused_peers,
+                    accept_faults = accepting.rejected_count(),
                     "the host agent door is closing"
                 );
-                return;
+                return refused_peers;
             }
             accepted = accepting.accept(listener) => accepted,
         };
@@ -679,38 +751,38 @@ pub(crate) async fn run_door_accept_loop(
                 tracing::warn!(
                     target: "agent",
                     %error,
-                    rejected = accepting.rejected_count(),
+                    refused_peers,
+                    accept_faults = accepting.rejected_count(),
                     "the host agent door's accept loop ended on a fatal fault; the door \
                      is no longer answering until proxd restarts"
                 );
-                return;
+                return refused_peers;
             }
         };
         let peer_uid = match read_uid(&stream) {
             Ok(uid) => uid,
             Err(error) => {
-                once(&mut refused_creds, || {
-                    tracing::warn!(
-                        target: "agent",
-                        %error,
-                        "could not read a peer's credentials at the host agent door; \
-                         refusing the connection (further refusals at debug)"
-                    );
-                });
+                refused_peers += 1;
+                tracing::warn!(
+                    target: "agent",
+                    %error,
+                    refused_peers,
+                    "could not read a peer's credentials at the host agent door; \
+                     refusing the connection"
+                );
                 drop(stream);
                 continue;
             }
         };
         if !peer_verdict(peer_uid, daemon_uid) {
-            once(&mut refused_uid, || {
-                tracing::warn!(
-                    target: "agent",
-                    peer_uid,
-                    daemon_uid,
-                    "refusing a host agent door connection from another uid (further \
-                     refusals at debug)"
-                );
-            });
+            refused_peers += 1;
+            tracing::warn!(
+                target: "agent",
+                peer_uid,
+                daemon_uid,
+                refused_peers,
+                "refusing a host agent door connection from another uid"
+            );
             drop(stream);
             continue;
         }

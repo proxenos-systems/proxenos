@@ -107,7 +107,7 @@ pub(crate) struct AgentBroker {
 /// session-bound capability's binding, which is the bug this shape cannot
 /// express.
 pub(crate) enum Ask<'a> {
-    /// Phase 3's LOCAL door: one capability, this seat's own agent upstream.
+    /// gortyn/phase-3's LOCAL door: one capability, this seat's own agent upstream.
     Local(AgentScope),
     /// gortyn/4.3: a sandbox's forwarding mount, both capabilities pre-issued
     /// at create from the recipe's declared grants.
