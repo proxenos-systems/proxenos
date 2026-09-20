@@ -168,17 +168,25 @@ impl HostDoor {
     ///
     /// A list error is an `Unarmed`, not a pass: the door fails CLOSED on a
     /// store it cannot read.
+    /// The seat's owner user, as the grant plane names it right now; `None` on
+    /// a seat that has never accepted a client. Read per request by
+    /// [`Self::armed_pair`], and once at a host connection's ENTRY so that a
+    /// connection which never sends a request still names the owner on its
+    /// close row.
+    pub(crate) fn owner(plane: &GrantPlane) -> Option<UserId> {
+        plane
+            .subject_user()
+            .as_deref()
+            .and_then(|subject| uuid::Uuid::parse_str(subject).ok())
+            .map(UserId)
+    }
+
     pub(crate) async fn armed_pair(
         &self,
         capabilities: &dyn CapabilityEngine,
         plane: &GrantPlane,
     ) -> Result<ArmedPair, Unarmed> {
-        let owner = plane
-            .subject_user()
-            .as_deref()
-            .and_then(|subject| uuid::Uuid::parse_str(subject).ok())
-            .map(UserId);
-        let Some(owner) = owner else {
+        let Some(owner) = Self::owner(plane) else {
             self.warn_unarmed("this seat has no owner user yet");
             return Err(Unarmed { owner: None });
         };
