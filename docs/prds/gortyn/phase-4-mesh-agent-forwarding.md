@@ -3083,8 +3083,8 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   kind-filtered BEFORE decode), picks the oldest qualifying half of each kind
   with a pure fn asking the ENGINE's own lattice for exactly `{the seat}`, and
   then both halves go through `engine.check` with no calling session; the
-  crossing loop is ONE driver generalized over its asker, and phase 3's
-  `agent/tests.rs` diff is EMPTY (P4-31). Revoking EITHER half refuses the
+  crossing loop is ONE driver generalized over its asker, and
+  gortyn/phase-3's `agent/tests.rs` diff is EMPTY (P4-31). Revoking EITHER half refuses the
   next request on an already-open connection
   (`revoking_either_half_refuses_the_next_request_on_an_open_connection`), a
   second deliberate pair keeps the door open, another user's pair, a
