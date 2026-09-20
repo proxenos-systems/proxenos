@@ -709,24 +709,30 @@ async fn main() -> anyhow::Result<()> {
     // comes up) a forwarded request is refused `peer_unreachable`.
     #[cfg(unix)]
     let agent_forwarder = agent::forward::ForwarderSlot::default();
+    // gortyn/4.4: the HOST door serves through this same value, so it is built
+    // concretely and then erased into the sink. `AgentDoors` gains no field for
+    // it — the host door is an ASKER the caller supplies per connection, not a
+    // second sink (P4-31: the three `AgentDoors` literals stay byte-unchanged).
+    #[cfg(unix)]
+    let agent_doors = agent::forward::AgentDoors {
+        broker: agent::AgentBroker {
+            upstream: launch.ssh_agent_socket.clone(),
+            // gortyn/4.3: `[mesh]` presence IS mesh-on (byzantion/1.3), and
+            // a mesh-less build has already refused a mesh config above
+            // (`refuse_mesh_config_if_unbuilt`), so this cannot be true on
+            // a build that could not dial — no feature conjunct needed.
+            mesh_configured: mesh_file.is_some(),
+            plane: grant_plane.clone(),
+            audit: audit.clone(),
+            capabilities: capabilities.clone(),
+            shutdown: shutdown.clone(),
+            pins: ssh_pins.clone(),
+        },
+        forwarder: agent_forwarder.clone(),
+    };
     #[cfg(unix)]
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
-        Arc::new(agent::forward::AgentDoors {
-            broker: agent::AgentBroker {
-                upstream: launch.ssh_agent_socket.clone(),
-                // gortyn/4.3: `[mesh]` presence IS mesh-on (byzantion/1.3), and
-                // a mesh-less build has already refused a mesh config above
-                // (`refuse_mesh_config_if_unbuilt`), so this cannot be true on
-                // a build that could not dial — no feature conjunct needed.
-                mesh_configured: mesh_file.is_some(),
-                plane: grant_plane.clone(),
-                audit: audit.clone(),
-                capabilities: capabilities.clone(),
-                shutdown: shutdown.clone(),
-                pins: ssh_pins.clone(),
-            },
-            forwarder: agent_forwarder.clone(),
-        });
+        Arc::new(agent_doors.clone());
     // Compute the daemon's listen path here (before constructing
     // the native-Linux backend) so the backend can record it for
     // the bind-mount into every sandbox at
@@ -1827,6 +1833,54 @@ async fn main() -> anyhow::Result<()> {
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
     }
+
+    // gortyn/4.4 (P4-48, P4-51): the HOST agent door. Deliberately AFTER the
+    // mesh block and BEFORE "ready".
+    //
+    // After, because "equal to the local seat" can only be judged once the
+    // boot snapshot has installed — that happens synchronously inside
+    // `MeshSupervisor::start`, so `seat_device_uuid()` is `None` until it
+    // returns. Before "ready", because a line that says the daemon is up must
+    // not precede a door that is about to refuse startup.
+    //
+    // `refuse_forward_seat_if_local` runs FIRST and the bind consumes its
+    // output, so "bound before checked" does not compile. The door is bound
+    // even when the forwarder slot is still empty: a request then refuses
+    // `peer_unreachable`, exactly as a sandbox door's would.
+    #[cfg(unix)]
+    let _door_socket = match launch.ssh_agent_forward_seat.as_ref() {
+        None => None,
+        Some(seat) => {
+            config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
+            let path = config::door_socket_path(&state_dir);
+            let socket = agent::host_door::bind_door_socket(&path, uid).await?;
+            let door =
+                std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
+            let doors = agent_doors.clone();
+            let arm = door.clone();
+            let handle = agent::open_door(&shutdown, move |stream, stop| {
+                let doors = doors.clone();
+                let arm = arm.clone();
+                async move { doors.serve_host(&arm, stream, stop).await }
+            });
+            tracing::warn!(
+                target: "agent",
+                seat = %seat.device_uuid,
+                source = seat.source.describe(),
+                path = %path.display(),
+                "the host agent door is OPEN: every process at this uid can ask the \
+                 named seat to sign, under the owner's capabilities, and its requests \
+                 are indistinguishable from the operator's own"
+            );
+            let reader = std::sync::Arc::new(agent::host_door::real_peer_uid);
+            Some(tokio::spawn(agent::host_door::run_door_accept_loop(
+                socket,
+                handle,
+                reader,
+                shutdown.clone(),
+            )))
+        }
+    };
 
     tracing::info!(
         state_dir = %state_dir.display(),

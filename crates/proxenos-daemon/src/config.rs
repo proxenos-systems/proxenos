@@ -428,6 +428,44 @@ pub fn refuse_forward_seat_if_unsatisfiable(
     Ok(())
 }
 
+/// `ssh_agent_forward_seat` must not name THIS seat (gortyn/4.4, P4-48).
+///
+/// Judged LATE, and that is not an oversight. The seat's own uuid exists only
+/// after the boot snapshot installs, synchronously inside
+/// `MeshSupervisor::start`, so there is nothing to compare against beside the
+/// other startup refusals. The door's bind takes this call's OUTPUT as an
+/// argument, so "bound before checked" does not compile.
+///
+/// An UNRESOLVABLE seat (`None` — not enrolled, or a tie the snapshot cannot
+/// break) starts the door rather than refusing it: the read is LIVE and a
+/// later install can change it, so a refusal here would be a verdict on a
+/// state that has not settled. The driver's own per-request `self_dial`
+/// refusal covers the rest of the daemon's life, and it never dials.
+///
+/// `cfg_attr(windows, allow(dead_code))` rather than `cfg(unix)`, the
+/// `AgentSocketSource` pattern: the comparison is platform-neutral logic, so
+/// it stays COMPILED and table-tested on every lane. Its only caller is the
+/// Unix late block, because on Windows the key has already refused startup
+/// much earlier — which is why the lint, and not the function, is what the
+/// Windows build silences.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn refuse_forward_seat_if_local(
+    seat: &ForwardSeat,
+    local_seat: Option<&str>,
+) -> anyhow::Result<()> {
+    if local_seat != Some(seat.device_uuid.as_str()) {
+        return Ok(());
+    }
+    let source = seat.source.describe();
+    anyhow::bail!(
+        "ssh_agent_forward_seat names THIS seat ({}) — {source}. A seat never \
+         forwards to itself: only proxd holds this seat's transport key, and the \
+         LOCAL agent door is strictly better for a local ask. Name the \
+         key-holding seat instead, or remove the key.",
+        seat.device_uuid
+    );
+}
+
 /// The door's socket path must fit the platform's `sockaddr_un.sun_path`
 /// (gortyn/4.4, P4-51), or the bind fails with a bare `InvalidInput` that names
 /// neither the length nor the remedy.
@@ -1392,6 +1430,58 @@ mod tests {
     /// EVERY lane, and — the point of the ordering — no arm blames the wrong
     /// cause: a typo fix is useless on Windows, and adding a `[mesh]` table
     /// would not save a misspelled seat.
+    /// The LATE refusal (P4-48): the seat must not be this one. Judged after
+    /// `MeshSupervisor::start`, because that is when the seat's own uuid
+    /// exists at all.
+    #[test]
+    fn forward_seat_refuses_startup_when_it_names_the_local_seat() {
+        const ME: &str = "00000000-0000-4000-8000-000000005ea7";
+        const OTHER: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+        let seat = |uuid: &str, source| ForwardSeat {
+            device_uuid: uuid.to_string(),
+            source,
+        };
+
+        // (what the local seat resolves to, the configured seat, refuses)
+        for (local, configured, refuses, why) in [
+            (Some(ME), OTHER, false, "the ordinary case: another seat"),
+            (Some(ME), ME, true, "naming this seat refuses"),
+            (
+                None,
+                ME,
+                false,
+                "an UNRESOLVABLE seat starts the door: the read is live, a later \
+                 snapshot install can change it, and the driver's own per-request \
+                 self_dial refusal covers the rest of the daemon's life",
+            ),
+            (
+                Some(OTHER),
+                ME,
+                false,
+                "a different local seat is not a match",
+            ),
+        ] {
+            let result =
+                refuse_forward_seat_if_local(&seat(configured, ForwardSeatSource::File), local);
+            assert_eq!(result.is_err(), refuses, "{why}");
+        }
+
+        // The refusal names the seat AND the surface that set it, so an
+        // operator who never typed the flag learns their ENVIRONMENT did.
+        for source in [ForwardSeatSource::Explicit, ForwardSeatSource::File] {
+            let text = format!(
+                "{}",
+                refuse_forward_seat_if_local(&seat(ME, source), Some(ME))
+                    .expect_err("naming this seat refuses")
+            );
+            assert!(text.contains(ME), "the refusal names the seat: {text}");
+            assert!(
+                text.contains(source.describe()),
+                "the refusal names the surface: {text}"
+            );
+        }
+    }
+
     #[test]
     fn forward_seat_refuses_startup_when_unsatisfiable() {
         let seat = |uuid: &str| ForwardSeat {

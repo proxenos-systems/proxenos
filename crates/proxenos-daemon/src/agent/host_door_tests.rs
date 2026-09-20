@@ -284,3 +284,444 @@ mod proptests {
         }
     }
 }
+
+/// The SOCKET (P4-51): the bind's hygiene, the uid gate, and the
+/// identity-checked unlink. Unix-only because the door is.
+#[cfg(unix)]
+mod socket {
+    use super::super::host_door::{
+        DoorSocket, PeerUidReader, bind_door_socket, fatal_door_socket, peer_verdict,
+        run_door_accept_loop,
+    };
+    use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use tempfile::TempDir;
+    use tokio_util::sync::CancellationToken;
+
+    fn uid() -> u32 {
+        rustix::process::getuid().as_raw()
+    }
+
+    /// `<state_dir>/ssh/agent.sock`, as `config::door_socket_path` derives it.
+    fn door_path(dir: &Path) -> PathBuf {
+        crate::config::door_socket_path(dir)
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    /// The happy path: the parent is created AT 0700 and the socket ends up a
+    /// socket at exactly 0600, owned by this uid.
+    #[tokio::test]
+    async fn the_parent_is_created_at_0700_and_the_socket_verified_at_0600() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        assert_eq!(mode_of(path.parent().unwrap()), 0o700, "the parent");
+        assert_eq!(mode_of(&path), 0o600, "the socket");
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_socket()
+        );
+        drop(socket);
+        assert!(!path.exists(), "the Drop unlinks its own socket");
+    }
+
+    /// A parent that already exists WIDE is warned about, tightened and
+    /// re-verified — never refused. There is no secret at rest under `ssh/`,
+    /// and refusing would leave an operator with a door that cannot open and
+    /// a one-line fix they have to find.
+    #[tokio::test]
+    async fn a_wide_parent_is_tightened_rather_than_refused() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::set_permissions(
+            path.parent().unwrap(),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        assert_eq!(mode_of(path.parent().unwrap()), 0o700, "tightened");
+        drop(socket);
+    }
+
+    /// The parent is created AT its mode, never created-then-chmodded.
+    ///
+    /// STRUCTURAL, because the difference is a WINDOW: a `create_dir_all`
+    /// followed by a `set_permissions` ends in the same 0700 directory, so no
+    /// behaviour test can tell the two apart — a splice that swapped them
+    /// stayed green against every test in this module. What is observable is
+    /// the code shape, so that is what this pins.
+    #[test]
+    fn the_parent_is_created_at_its_mode_rather_than_chmodded_into_it() {
+        let src = include_str!("host_door.rs");
+        let create = src
+            .split_once("fn create_parent_at_mode")
+            .expect("create_parent_at_mode moved")
+            .1
+            .split_once("\n}")
+            .expect("create_parent_at_mode is unclosed")
+            .0;
+        assert!(
+            create.contains("DirBuilderExt") && create.contains("builder.mode("),
+            "the parent must be created AT its mode with DirBuilderExt::mode"
+        );
+        assert!(
+            create.contains("DOOR_PARENT_MODE"),
+            "the mode must be the named constant, not a literal that can drift"
+        );
+        assert!(
+            !create.contains("set_permissions") && !create.contains("create_dir_all"),
+            "creating the parent and then chmodding it leaves a window in which the \
+             directory exists at the umask's mode — and that window is the whole \
+             boundary the socket's own mode rests on"
+        );
+    }
+
+    /// The three shapes of parent that REFUSE. A symlink is the sharp one:
+    /// following it would let any process at this uid aim the bind — and the
+    /// Drop's unlink — at a path of its choosing.
+    #[tokio::test]
+    async fn a_symlinked_or_foreign_or_non_directory_parent_refuses_the_bind() {
+        // (what the parent is, a needle the refusal must name)
+        for (shape, needle) in [("symlink", "SYMLINK"), ("file", "not a directory")] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path(dir.path());
+            let parent = path.parent().unwrap();
+            match shape {
+                "symlink" => {
+                    let real = dir.path().join("elsewhere");
+                    std::fs::create_dir_all(&real).unwrap();
+                    std::os::unix::fs::symlink(&real, parent).unwrap();
+                }
+                "file" => std::fs::write(parent, b"not a directory").unwrap(),
+                _ => unreachable!(),
+            }
+            let error = bind_door_socket(&path, uid())
+                .await
+                .map(|_| ())
+                .expect_err(&format!("{shape} must refuse"))
+                .to_string();
+            assert!(error.contains(needle), "{shape}: {error}");
+        }
+        // A parent owned by ANOTHER uid, without needing to be another uid:
+        // the daemon's uid is a PARAMETER, so the test supplies a foreign one.
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let error = bind_door_socket(&path, uid().wrapping_add(1))
+            .await
+            .map(|_| ())
+            .expect_err("a foreign-owned parent must refuse")
+            .to_string();
+        // Named precisely: `chmod_and_verify` ALSO refuses a foreign owner,
+        // with a message that contains "owned by uid" too, so a looser
+        // assertion here passed against a splice that removed the PARENT's
+        // check entirely and let the bind happen first.
+        assert!(
+            error.contains("directory") && error.contains("owned by uid"),
+            "the refusal must name the DIRECTORY's owner, before any bind: {error}"
+        );
+    }
+
+    /// The path itself pre-existing: a symlink, a regular file and a directory
+    /// all REFUSE rather than being replaced. `clear_leftover_door_socket`
+    /// leaves a symlink alone with a WARN, which is right at STARTUP with an
+    /// unset key and wrong here — this daemon is about to bind the name.
+    #[tokio::test]
+    async fn a_pre_existing_non_socket_at_the_path_refuses_the_bind() {
+        for (shape, needle) in [
+            ("symlink", "SYMLINK"),
+            ("file", "not a socket"),
+            ("directory", "not a socket"),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path(dir.path());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            match shape {
+                "symlink" => std::os::unix::fs::symlink(dir.path().join("target"), &path).unwrap(),
+                "file" => std::fs::write(&path, b"mine").unwrap(),
+                "directory" => std::fs::create_dir(&path).unwrap(),
+                _ => unreachable!(),
+            }
+            let error = bind_door_socket(&path, uid())
+                .await
+                .map(|_| ())
+                .expect_err(&format!("{shape} must refuse"))
+                .to_string();
+            assert!(error.contains(needle), "{shape}: {error}");
+            assert!(path.symlink_metadata().is_ok(), "{shape}: left in place");
+        }
+    }
+
+    /// A DEAD socket left by an earlier run is unlinked and replaced; a LIVE
+    /// one is replaced too, but only after the probe establishes that
+    /// something ANSWERED there. Both end with this daemon owning the name.
+    #[tokio::test]
+    async fn a_stale_socket_is_replaced_whether_or_not_anything_answers() {
+        for answering in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path(dir.path());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let squatter = tokio::net::UnixListener::bind(&path).unwrap();
+            let before = std::fs::symlink_metadata(&path).unwrap();
+            let task = if answering {
+                Some(tokio::spawn(async move {
+                    while squatter.accept().await.is_ok() {}
+                }))
+            } else {
+                // Bound but never accepting is still "answers a connect" on a
+                // Unix socket with a backlog, so the DEAD case drops the
+                // listener entirely and leaves only the inode behind.
+                drop(squatter);
+                None
+            };
+            let socket = bind_door_socket(&path, uid())
+                .await
+                .unwrap_or_else(|e| panic!("answering={answering}: {e}"));
+            let after = std::fs::symlink_metadata(&path).unwrap();
+            use std::os::unix::fs::MetadataExt as _;
+            assert_ne!(
+                (before.dev(), before.ino()),
+                (after.dev(), after.ino()),
+                "answering={answering}: the door bound a NEW socket"
+            );
+            assert_eq!(mode_of(&path), 0o600, "answering={answering}");
+            drop(socket);
+            if let Some(task) = task {
+                task.abort();
+            }
+        }
+    }
+
+    /// The identity check: a LATE Drop must not unlink a SUCCESSOR's socket.
+    /// A daemon lingering past a restart would otherwise leave a door that
+    /// answers nothing — indistinguishable, to a client, from an unset key.
+    #[tokio::test]
+    async fn a_late_drop_never_unlinks_a_successors_socket() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let first = bind_door_socket(&path, uid()).await.unwrap();
+        // The successor takes the name, exactly as a restarted daemon would.
+        std::fs::remove_file(&path).unwrap();
+        let second = bind_door_socket(&path, uid()).await.unwrap();
+        drop(first);
+        assert!(
+            path.symlink_metadata().is_ok(),
+            "the late Drop unlinked the successor's socket"
+        );
+        drop(second);
+        assert!(!path.exists(), "the successor's own Drop does unlink it");
+    }
+
+    /// STRICT equality, so root is refused like anyone else: the door forwards
+    /// under the OWNER's capabilities, and a root process is not that owner.
+    #[test]
+    fn the_peer_verdict_table() {
+        // (peer uid, daemon uid, admitted)
+        for (peer, daemon, want) in [
+            (501, 501, true),
+            (502, 501, false),
+            (0, 501, false),
+            (501, 0, false),
+            (0, 0, true),
+            (u32::MAX, 501, false),
+        ] {
+            assert_eq!(peer_verdict(peer, daemon), want, "{peer} vs {daemon}");
+        }
+    }
+
+    /// One channel whose receiver the test keeps, so an assertion can be
+    /// about the QUEUE rather than about a log line.
+    fn watched_handle() -> (
+        proxenos_sandbox::agent::AgentChannelHandle,
+        tokio::sync::mpsc::Receiver<proxenos_sandbox::agent::BoxedAgentStream>,
+    ) {
+        let (sender, receiver) = tokio::sync::mpsc::channel(8);
+        (
+            proxenos_sandbox::agent::AgentChannelHandle::new(sender, CancellationToken::new()),
+            receiver,
+        )
+    }
+
+    /// The uid boundary, asserted on the QUEUE and the client's EOF — never on
+    /// the WARN. The smallest splice that breaks this boundary keeps the WARN
+    /// and the counter and returns the stream instead of dropping it, so a
+    /// log assertion would stay green through it.
+    ///
+    /// Both refusal shapes run: a peer whose uid DIFFERS, and a peer whose
+    /// credentials cannot be read at all. An unreadable credential is not a
+    /// pass; it is the absence of the only evidence this door has.
+    #[tokio::test]
+    async fn a_wrong_uid_or_unreadable_peer_never_reaches_the_queue() {
+        for shape in ["wrong uid", "unreadable credentials"] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path(dir.path());
+            let socket = bind_door_socket(&path, uid()).await.unwrap();
+            let (handle, mut queue) = watched_handle();
+            let stop = CancellationToken::new();
+            let reader: PeerUidReader = match shape {
+                "wrong uid" => {
+                    let daemon = uid();
+                    Arc::new(move |_: &tokio::net::UnixStream| Ok(daemon.wrapping_add(1)))
+                }
+                "unreadable credentials" => Arc::new(|_: &tokio::net::UnixStream| {
+                    Err(std::io::Error::other("no credentials here"))
+                }),
+                _ => unreachable!(),
+            };
+            let loop_stop = stop.clone();
+            let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, loop_stop));
+
+            let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+            use tokio::io::AsyncReadExt as _;
+            let mut byte = [0u8; 1];
+            let read =
+                tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut byte))
+                    .await;
+            assert!(
+                matches!(read, Ok(Ok(0))),
+                "{shape}: the refused client reads EOF, got {read:?}"
+            );
+            assert!(
+                queue.try_recv().is_err(),
+                "{shape}: a peer the door refused reached the driver queue"
+            );
+            stop.cancel();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+        }
+    }
+
+    /// An admitted peer DOES reach the queue — the control that makes the
+    /// refusal above mean something rather than "the loop never works".
+    #[tokio::test]
+    async fn a_matching_uid_reaches_the_queue() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        let (handle, mut queue) = watched_handle();
+        let stop = CancellationToken::new();
+        let reader: PeerUidReader = Arc::new(super::super::host_door::real_peer_uid);
+        let loop_stop = stop.clone();
+        let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, loop_stop));
+        let _client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let admitted = tokio::time::timeout(std::time::Duration::from_secs(5), queue.recv()).await;
+        assert!(
+            matches!(admitted, Ok(Some(_))),
+            "a peer at the daemon's own uid must be admitted, got {:?}",
+            admitted.map(|o| o.is_some())
+        );
+        stop.cancel();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+    }
+
+    /// A fatal accept fault ENDS the loop rather than spinning on it. The
+    /// injection is a socketpair end, whose `accept(2)` the kernel refuses
+    /// `EINVAL` on both platforms.
+    #[tokio::test]
+    async fn a_fatal_accept_fault_ends_the_loop() {
+        let (socket, peer) = fatal_door_socket();
+        let (handle, _queue) = watched_handle();
+        let reader: PeerUidReader = Arc::new(|_: &tokio::net::UnixStream| Ok(0));
+        let task = tokio::spawn(run_door_accept_loop(
+            socket,
+            handle,
+            reader,
+            CancellationToken::new(),
+        ));
+        // Make the "listener" readable so tokio polls the accept at once.
+        use std::io::Write as _;
+        (&peer).write_all(b"x").unwrap();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), task).await;
+        assert!(
+            ended.is_ok(),
+            "the loop must END on a fatal accept fault, not spin or park"
+        );
+    }
+
+    /// Shutdown ends the loop AND unlinks the socket: a door whose socket
+    /// outlives its daemon is the leftover shape that makes a dangling
+    /// `IdentityAgent` line hide the operator's own keys.
+    #[tokio::test]
+    async fn shutdown_ends_the_loop_and_unlinks_the_socket() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        let (handle, _queue) = watched_handle();
+        let stop = CancellationToken::new();
+        let reader: PeerUidReader = Arc::new(super::super::host_door::real_peer_uid);
+        let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, stop.clone()));
+        assert!(path.exists());
+        stop.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("the loop ends on shutdown")
+            .unwrap();
+        assert!(!path.exists(), "shutdown unlinks the door's socket");
+    }
+
+    /// The bind takes the local-seat check's OUTPUT, so "bound before checked"
+    /// does not compile — but nothing stops a future edit from reordering the
+    /// two statements. This scrapes `main.rs` for the order.
+    #[test]
+    fn the_local_seat_check_precedes_the_bind_in_main() {
+        // Anchored on CALL syntax, not bare names: `main.rs` carries prose
+        // about this very ordering, and a substring scrape matched the
+        // comment instead of the code the first time it was written.
+        let main = include_str!("../main.rs");
+        let at = |needle: &str| {
+            main.find(needle)
+                .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
+        };
+        let check = at("config::refuse_forward_seat_if_local(");
+        let bind = at("host_door::bind_door_socket(");
+        let ready = at("        \"ready\"\n    );");
+        assert!(
+            check < bind,
+            "main.rs binds the host door's socket BEFORE checking that its seat is \
+             not this one; a seat that names itself would then own a live socket"
+        );
+        assert!(
+            bind < ready,
+            "the host door binds AFTER the ready line; a line saying the daemon is up \
+             must not precede a door that can still refuse startup"
+        );
+        // And the door is wired after the mesh block, because the seat's own
+        // uuid does not exist until the boot snapshot installs inside it.
+        assert!(
+            at("MeshSupervisor::start") < check,
+            "the local-seat check runs before the supervisor starts, where \
+             `seat_device_uuid()` is still None and the check cannot mean anything"
+        );
+    }
+
+    /// `DoorSocket` is the only thing that unlinks the door's path, and it is
+    /// identity-checked. A second unlink site would be a way to lose a
+    /// successor's socket without this file's tests noticing.
+    #[test]
+    fn the_door_module_has_exactly_one_unlink_of_its_own_path() {
+        let src = include_str!("host_door.rs");
+        assert_eq!(
+            src.matches("remove_file").count(),
+            2,
+            "expected exactly two `remove_file` calls in host_door.rs: the \
+             identity-checked Drop and the stale-socket clear on AddrInUse"
+        );
+        assert!(
+            src.contains("fn clear_stale_socket"),
+            "the stale-socket clear is the second"
+        );
+    }
+
+    /// The type exists to be dropped; naming it here keeps the import honest.
+    #[allow(dead_code)]
+    fn _door_socket_is_named(_: &DoorSocket) {}
+}

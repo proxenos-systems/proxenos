@@ -117,11 +117,6 @@ pub(crate) enum Ask<'a> {
     },
     /// gortyn/4.4: the seat's own host-side door. No sandbox, no session, no
     /// slot; the pair is the owner's, selected per request.
-    #[allow(
-        dead_code,
-        reason = "C4 is the host door's AUTHORITY; the socket that constructs this \
-                  asker is P4-51, the next commit. Its tests construct it today."
-    )]
     Host { door: &'a host_door::HostDoor },
 }
 
@@ -765,7 +760,7 @@ impl AgentBroker {
 /// [`AGENT_QUEUE_DEPTH`] more wait unserved. For a forwarding door that bound
 /// is also its cap on concurrent mesh streams (P4-45): a stream exists only
 /// for a DRIVEN connection, one each.
-fn open_door<F, Fut>(shutdown: &CancellationToken, serve_one: F) -> AgentChannelHandle
+pub(crate) fn open_door<F, Fut>(shutdown: &CancellationToken, serve_one: F) -> AgentChannelHandle
 where
     F: Fn(BoxedAgentStream, CancellationToken) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,

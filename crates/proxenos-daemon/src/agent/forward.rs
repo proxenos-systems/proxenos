@@ -361,11 +361,6 @@ impl AgentDoors {
     /// is deliberately the whole difference. A second copy of the crossing
     /// loop would fork the relay gate, the reply validation and the
     /// one-stream-for-life rule, and the two doors would report differently.
-    #[allow(
-        dead_code,
-        reason = "C4 is the host door's AUTHORITY; the Unix listener that calls this \
-                  is P4-51, the next commit. Its tests call it today."
-    )]
     pub(crate) async fn serve_host<S>(
         &self,
         door: &super::host_door::HostDoor,
