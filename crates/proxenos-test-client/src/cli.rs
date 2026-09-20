@@ -220,14 +220,14 @@ pub enum CapCommand {
     ///
     /// The daemon must already be configured with
     /// `ssh_agent_forward_seat = "<SEAT_UUID>"`; arming an unconfigured
-    /// daemon issues the pair and changes nothing else. Disarming is
-    /// `cap revoke` on EITHER half — there is no `disarm` verb, because
-    /// that is all it would do.
+    /// daemon issues the pair and changes nothing else. Disarming uses
+    /// `cap revoke`: remove every qualifying row of either grant kind.
+    /// With just one pair, revoking either half suffices.
     ///
     /// Whichever qualifying half is missing is issued; if both are already
-    /// live the command refuses and names them, because the tag-28 half
-    /// carries no seat and issuing a second one would break "revoking either
-    /// half disarms".
+    /// live the command refuses and lists every qualifying row. The tag-28
+    /// half carries no seat and is reused across seats. Manual issuance or
+    /// concurrent arms can leave duplicates; a surviving pair keeps the door on.
     ///
     /// The spelling of this subcommand is in lockstep with the daemon's
     /// unarmed-door WARN (`agent/host_door.rs`'s `ARM_COMMAND`); the pin is

@@ -257,3 +257,78 @@ async fn arming_the_host_agent_door_through_cli() -> Result<()> {
     drop(d);
     Ok(())
 }
+
+/// A manually issued second pair still arms the door after either selected
+/// pair is revoked. The CLI must show every qualifying row needed to disarm,
+/// excluding another seat's forward row and rows already revoked.
+#[tokio::test]
+async fn an_already_armed_refusal_lists_every_qualifying_half() -> Result<()> {
+    let _serial = serial_guard().await;
+    if locate_test_client_bin().is_none() {
+        eprintln!("skipping: build proxenos-test-client before this integration test");
+        return Ok(());
+    }
+    let d = LiveDaemon::spawn().await?;
+    let state_dir = d.state_dir.path();
+    let armed = cli_ok(&arm(state_dir, SEAT_A));
+    let forward = half(&armed, "agent_forward").0.to_string();
+    let presence = half(&armed, "agent_brokering").0.to_string();
+    let mut duplicates = Vec::new();
+    for original in [&forward, &presence] {
+        let (_, grant) = read_back(state_dir, original);
+        let payload = B64.encode(grant.encode_to_vec());
+        let issued = cli_ok(&run_cli(
+            state_dir,
+            &[
+                "cap",
+                "issue",
+                "--grant-base64",
+                &payload,
+                "--binding",
+                "user",
+                "--label",
+                "a deliberately duplicated half",
+            ],
+        ));
+        duplicates.push(issued["capability_id"].as_str().unwrap().to_string());
+    }
+    let armed_b = cli_ok(&arm(state_dir, SEAT_B));
+    let other_seat = half(&armed_b, "agent_forward").0;
+    let before = live_ids(state_dir);
+    assert_eq!(before.len(), 5);
+
+    let error = cli_err(&arm(state_dir, SEAT_A));
+    for id in [&forward, &presence, &duplicates[0], &duplicates[1]] {
+        assert!(
+            error.contains(&format!("cap revoke {id}")),
+            "missing a qualifying half {id}: {error}"
+        );
+    }
+    assert!(
+        !error.contains(other_seat),
+        "another seat's forward half: {error}"
+    );
+    assert!(error.contains("ALL agent_forward"), "{error}");
+    assert!(error.contains("ALL agent_brokering"), "{error}");
+    assert!(
+        !error.contains("EITHER half"),
+        "one revoke can leave authority: {error}"
+    );
+    assert_eq!(
+        live_ids(state_dir),
+        before,
+        "the refusal must issue nothing"
+    );
+
+    cli_ok(&run_cli(state_dir, &["cap", "revoke", &forward]));
+    let error = cli_err(&arm(state_dir, SEAT_A));
+    assert!(
+        !error.contains(&forward),
+        "a revoked row must disappear: {error}"
+    );
+    assert!(
+        error.contains(&duplicates[0]),
+        "the surviving half still arms: {error}"
+    );
+    Ok(())
+}

@@ -1173,8 +1173,8 @@ enum Half<'a> {
     /// A qualifying half is already live; reuse its id.
     Reuse(&'a HalfRow),
     /// A qualifying half carries an expiry. Refuse, naming it: issuing a
-    /// second would leave two halves of one kind and break "revoking either
-    /// half disarms", while reusing one would build the door on a row that
+    /// second would leave duplicate authority, while reusing one would
+    /// build the door on a row that
     /// may already be dead or die tonight.
     Expiring(&'a HalfRow),
 }
@@ -1249,7 +1249,7 @@ async fn arm_candidate_rows(conn: &mut Connection) -> anyhow::Result<Vec<HalfRow
 ///
 /// The tag-28 half carries no seat, so one live `AgentBrokering` qualifies for
 /// every seat the operator ever arms. Issuing both unconditionally would leave
-/// two tag-28 rows and break "revoking either half disarms"; refusing while
+/// duplicate tag-28 authority; refusing while
 /// EITHER half is live would force disarming seat A to arm seat B. So each
 /// half is judged on its own, whichever is missing is issued, and the refusal
 /// fires only when both are already live.
@@ -1279,12 +1279,24 @@ async fn cap_arm_agent_forward(conn: &mut Connection, seat: &str) -> anyhow::Res
         }
     }
 
-    if let (Half::Reuse(f), Half::Reuse(p)) = (&forward, &presence) {
+    if let (Half::Reuse(_), Half::Reuse(_)) = (&forward, &presence) {
+        // The daemon selects from a SET, not the two representatives above.
+        // Manual issuance or concurrent arms can leave several qualifiers.
+        let forward_rows = qualifying_halves(&rows, |payload| forward_half_covers(payload, seat));
+        let presence_rows = qualifying_halves(&rows, is_brokering_half);
+        let hints = |rows: Vec<&HalfRow>| {
+            rows.into_iter()
+                .map(revoke_hint)
+                .collect::<Vec<_>>()
+                .join("\n  ")
+        };
         return Err(anyhow!(
-            "the door is already armed for {seat}; revoking EITHER half disarms it:\n  \
-             agent_forward   {}\n  agent_brokering {}",
-            revoke_hint(f),
-            revoke_hint(p),
+            "the door is already armed for {seat}; to disarm it, revoke ALL agent_forward \
+             rows listed for this seat, OR ALL agent_brokering rows. Revoking a grant \
+             also affects other seats it covers; agent_brokering covers every seat.\n\n\
+             agent_forward:\n  {}\n\nagent_brokering:\n  {}",
+            hints(forward_rows),
+            hints(presence_rows),
         ));
     }
 
