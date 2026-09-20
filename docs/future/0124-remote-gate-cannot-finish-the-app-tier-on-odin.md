@@ -2,7 +2,7 @@
 
 > **Status:** Open
 > **Kind:** limitation
-> **Blocking:** Nothing today — the tier `remote-gate` exists to cover (fmt, clippy, nextest, doctests, doc) runs and passes, and CI builds the Linux app in frigg's containerized lane, not here. It is a READING hazard: `remote-gate` prints `GATE: FAILED (full)` on a green workspace, and its own wrapper still exits 0, so a session that checks only the exit status or only the last line draws the wrong conclusion in both directions.
+> **Blocking:** Nothing today — the tier `remote-gate` exists to cover (fmt, clippy, nextest, doctests, doc) runs and passes, and CI builds the Linux app in frigg's containerized lane, not here. The cost is that a FULL `remote-gate` on odin can never report green, so its verdict has to be read per-step rather than taken whole.
 > **First flagged:** gortyn/4.4 S5a, 2026-09-19 — the C2 (`CheckContext.calling_session: Option`) remote gate, run to cover 16 sites a Mac never compiles.
 > **Owner:** founder
 
@@ -63,19 +63,22 @@ So this is not "the box has no GUI"; it is "the box's GUI is not a build
 environment, by design", and the app tier is the one part of `gate.sh` that
 needs one.
 
-## Why this is a reading hazard, not just a gap
+## How to read the verdict
 
-Two failure modes compound:
+`remote-gate` reports honestly: it does `set +e; ssh -tt …; gate_status=$?;
+set -e; exit "$gate_status"`, and `ssh -tt` propagates the remote status
+(measured: a remote `exit 42` comes back as 42). A full run on odin therefore
+exits NON-ZERO, correctly, because the gate really did fail.
 
-- **`remote-gate`'s wrapper exits 0 even when the remote gate failed** — the
-  same shape as the already-known "no `fleet.env` ⇒ error and exit 0" trap. A
-  caller that checks `$?` sees success.
-- **The last line says `GATE: FAILED (full)`** — a caller that reads only the
-  tail sees a failure that is not theirs, and may go looking for it in a diff
-  that touches no app file.
+The trap is only that the failure is not yours: the last line reads
+`GATE: FAILED (full)` on a workspace that is entirely green, so a session
+reading the tail — or trusting the exit status without asking WHICH step failed
+— goes looking for a defect in a diff that touches no app file.
 
-Reading the per-step lines is what tells them apart, and that is not written
-down anywhere a session would find it.
+**Read the per-step lines.** A failing `app (…)` step is environmental unless
+the diff touches `app/` or `crates/proxenos-app/`. Until the app tier is either
+buildable here or out of scope, a full `remote-gate` on odin cannot return
+green, and that is the thing to know before running one.
 
 ## Options, none taken yet
 
@@ -87,9 +90,6 @@ down anywhere a session would find it.
   `gate.sh` tier that runs the workspace steps only. This matches what the box
   is FOR: the privileged sandbox tests, which is why a Mac session reaches for
   it in the first place.
-- **Make `remote-gate` propagate the remote gate's exit status**, independently
-  of the tier question. The wrapper swallowing a real failure is the more
-  dangerous half, and it is a one-line fix worth doing either way.
 - **Run the app tier where CI runs it** — frigg's ubuntu-22.04 podman lane
   (`vars.LINUX_APP_RUNNER=frigg-ci`, live since PR #179) already builds the
   Linux app in a container that HAS the dev packages. `remote-gate` could
@@ -98,3 +98,13 @@ down anywhere a session would find it.
 Until one is chosen, a session running `remote-gate` should read the per-step
 results and treat a failing `app (…)` step as environmental unless its own diff
 touches `app/` or `crates/proxenos-app/`.
+
+*Corrected 2026-09-19, same day as filing.* This note first claimed
+`remote-gate`'s wrapper "exits 0 even when the remote gate failed". That is
+FALSE — the script propagates, and the missing-`fleet.env` path exits 2, not 0.
+The original claim came from misreading a shell invocation
+(`remote-gate > log 2>&1; echo $?`, whose reported status is the `echo`'s). The
+"propagate the exit status" option has been dropped with it. Note the same
+"exits 0" belief appears in `.claude/plan-gortyn-4.4.md` and
+`.claude/kickoff-gortyn-4.4-s5a.md` about the missing-`fleet.env` case; it is
+stale there too.
