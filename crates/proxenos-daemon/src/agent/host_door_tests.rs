@@ -261,6 +261,52 @@ fn the_door_path_is_the_ipc_sockets_sibling_table() {
     }
 }
 
+/// P4-49: NO daemon code path mints a capability. The host door's authority
+/// is a pair the OWNER issues through the ordinary `IssueCapability` door, from
+/// an owner session — the engine requires an issuing session and the store's
+/// `issued_by_session` is `NOT NULL` — so issuance lives in the kernel's
+/// dispatch and nowhere in this crate. A scrape, because the property is an
+/// ABSENCE: every production source file of the daemon crate is read, and none
+/// may call the engine's three minting methods. (Test files mint freely; they
+/// are skipped by name.)
+#[test]
+fn no_daemon_code_path_mints_a_capability() {
+    fn production_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" {
+                    production_sources(&path, out);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut sources = Vec::new();
+    production_sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut sources,
+    );
+    assert!(
+        sources.iter().any(|p| p.ends_with("agent/host_door.rs")) && sources.len() > 20,
+        "the scrape found {} files — it is reading the wrong tree",
+        sources.len()
+    );
+    for source in sources {
+        let text = std::fs::read_to_string(&source).unwrap();
+        for mint in [".issue(", ".issue_from_template(", ".attenuate("] {
+            assert!(
+                !text.contains(mint),
+                "{} calls `{mint}`: the daemon mints no capability — the host door's pair \
+                 is the owner's, issued from an owner session through the kernel's door",
+                source.display()
+            );
+        }
+    }
+}
+
 mod proptests {
     use super::*;
     use proptest::prelude::*;

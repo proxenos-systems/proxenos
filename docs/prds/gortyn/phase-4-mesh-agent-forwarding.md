@@ -2969,16 +2969,48 @@ push. Ids are `4.3a-C<n>`, the kickoff's, and deliberately NOT the `P4-` shape
   **the feature PR merges with a merge commit**: a squash or a rebase orphans
   every rev, and this check is what would say so on `main`.
 
-*Close texts (2026-09-20, gortyn/4.4 — the host door. OPENED by the
-socket-location session (S5d) with the two items it amended, P4-48 and P4-51;
-the clients-and-close session adds P4-49, P4-50, P4-52, P4-53 and the amended
-P4-41 line, and the evidence record `results/M4.4.jsonl` is collected only on
-an accepted tree. The door-location measurements (M1, M5) are clause 1 / clause
-2 observations and live in
-[`results/M4.4-door-location.md`](results/M4.4-door-location.md). Splice run ids
+*Close texts (2026-09-20, gortyn/4.4 — the host door, its arm step,
+`enable --identity-agent`, the client docs. Built across four sessions into the
+feature branch: [#346](https://github.com/proxenos-systems/proxenos/pull/346)
+(S5a, the relay-gate ruling and the plumbing),
+[#347](https://github.com/proxenos-systems/proxenos/pull/347) (S5b, the
+authority, the socket, the rig leg), and ONE sub-PR for S5d (the door moves
+beside the IPC socket) and S5c (the clients and this close). Evidence
+`results/M4.4.jsonl` is collected only on an ACCEPTED tree — the sub-PR merged,
+the feature PR's lanes green on that head — and is NOT part of this commit.
+The door-location measurements (M1, M5) and the OpenSSH probes are clause 1 /
+clause 2 observations and live in
+[`results/M4.4-door-location.md`](results/M4.4-door-location.md) and
+[`results/M4.4-probes.md`](results/M4.4-probes.md). Two narrow adversarial
+lenses ran over this sub-PR's own commits and every finding is fixed or written
+up (`cec37963`, `c118b52d`) — the second found a HIGH in `enable`. Splice run ids
 are panoptest `discriminate` ids (`root` passed); every one is `kind: met` —
 the selected test FAILED under the splice — unless it says VIOLATED.)*
 
+- **P4-41 — a remote reason is recorded only if it is registered AND is not
+  one this door itself authors (as amended 2026-09-19).** Shipped at S5a
+  (`f7faf7ff`): `relayed_reason` filters on `DOOR_AUTHORED_REASONS`, the ONE
+  list, declared beside the gate — so the accepted set is the broker crate's
+  34 plus the 2 only the key-holding seat's serve loop authors = **36**, and
+  the five a remote may no longer write into this seat's chain
+  (`capability_denied`, `peer_unreachable`, `stream_lost`, `self_dial`,
+  `unregistered_refusal_reason`) record as `unregistered_refusal_reason`.
+  Deviation: the kickoff's scrape ("registered strings appearing as literals in
+  the door's sources") yields SIX — `tainted` is a CONSUMER, read and never
+  written — and would have narrowed to 35; the excluded five are therefore
+  DECLARED and proved by a scrape carrying a justification register
+  (`the_relay_gate_excludes_exactly_the_reasons_this_door_authors`,
+  `the_two_key_holding_reasons_are_authored_by_the_serving_seat`,
+  `the_relay_gate_table`, `the_relay_gate_never_records_remote_text`):
+  `20260919-231831Z-69483-000000` `self_dial` stays accepted,
+  `20260919-231858Z-69965-000000` the un-narrowed gate,
+  `20260919-231917Z-70430-000000` an unauthored sixth in the const,
+  `20260919-231936Z-70866-000000` the const drops `stream_lost` (invisible to
+  the proptest, which derives from the const — the literal table catches it),
+  `20260919-232007Z-71499-000000` a K-side reason gains a door producer.
+  Residual, unchanged by this and recorded: 21 strings are honestly authorable
+  by BOTH seats, told apart by `request_index` except at the open-time site.
+  The 4.3 block's P4-41 line stays as the as-built record of what shipped then.
 - **P4-48 — the key declares the socket; unset means none, and a leftover is
   unlinked.** Shipped across three sessions. *The key* (S5a, `d91f20b2`):
   `ssh_agent_forward_seat` resolves flag/env ▸ file with its source carried
@@ -3033,6 +3065,96 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   found host-side beside the IPC socket and answering a same-uid host peer;
   from inside, the decoy alone. The red is the load-bearing observation. No
   old-path cleanup is carried: nothing was fielded on any seat.
+- **P4-49 — the owner-armed pair.** One line per sub-obligation. *The
+  session-less check* (S5a, `12e15ab9`): `CheckContext.calling_session` is
+  `Option<SessionId>`; `check_binding` compares over the whole `Option`, so a
+  session-bound capability answers `binding_mismatch`, and only a session-less
+  denial of an EXISTING capability names its owner — every sessioned caller's
+  rows are byte-identical (`a_sessioned_check_writes_the_rows_it_always_wrote`,
+  written and greened BEFORE the change):
+  `20260919-234130Z-91182-000000` `emit_denied` always names the owner,
+  `20260919-234215Z-92144-000000` the `if let` shape that lets `None` pass,
+  `20260919-234227Z-92578-000000` a nil-uuid render,
+  `20260919-234239Z-92995-000000` the checked row drops its session,
+  `20260919-234251Z-93397-000000` a task free-pass. 45 mechanical wraps, not
+  the plan's ~47, and the "8 production sites" were 7 test sites. *The
+  selector and the one driver* (S5b, `f4433143`): per REQUEST the door lists
+  the owner's live User-bound rows (`list_live_user_bound`, index-matched,
+  kind-filtered BEFORE decode), picks the oldest qualifying half of each kind
+  with a pure fn asking the ENGINE's own lattice for exactly `{the seat}`, and
+  then both halves go through `engine.check` with no calling session; the
+  crossing loop is ONE driver generalized over its asker, and phase 3's
+  `agent/tests.rs` diff is EMPTY (P4-31). Revoking EITHER half refuses the
+  next request on an already-open connection
+  (`revoking_either_half_refuses_the_next_request_on_an_open_connection`), a
+  second deliberate pair keeps the door open, another user's pair, a
+  session-bound pair and a pair for another seat never arm it, and an unarmed
+  door fabricates no `capability.denied` row:
+  `20260920-022559Z-52294-000000` the owner bind,
+  `20260920-023633Z-54042-000000` the User-bound filter,
+  `20260920-024607Z-55508-000000` the coverage filter,
+  `20260920-024624Z-55968-000000` the lattice bottom,
+  `20260920-024639Z-56406-000000` expiry ignored,
+  `20260920-024656Z-56856-000000` expiry after the pick,
+  `20260920-024804Z-57802-000000` **VIOLATED and KEPT as a finding** —
+  coverage is closed TWICE (selector, then engine), so a single-layer splice
+  at the site reds nothing at the door; `20260920-024823Z-58271-000000` both
+  layers, `20260920-025025Z-60664-000000` the engine never judges,
+  `20260920-025048Z-61120-000000` **VIOLATED** →
+  `20260920-025309Z-62818-000000` (the scrape only counted),
+  `20260920-025132Z-62026-000000` **VIOLATED** →
+  `20260920-025335Z-63300-000000` (the proptest's ties were too rare). The
+  review's two query gaps are closed at the STORE, because the door's selector
+  repeats the question: `20260920-093439Z-31520-000000` the `bound_to_task`
+  conjunct (`d8e0d8b9`), and F-H's kind-filter-before-decode
+  (`f0332fc5`, hand-run). *No daemon code path mints*: the engine requires an
+  issuing session, and `no_daemon_code_path_mints_a_capability` scrapes every
+  production source of the daemon crate for the three minting calls
+  (`20260920-101427Z-19601-000000`). *The arm
+  step* (S5c C7, `6d12118c`): `proxenos-test-client cap arm-agent-forward
+  <seat>`, 4.4's OWN verb (amended: the PRD cited "P4-47's verb"; P4-47 defines
+  a flag). A canonical uuid at the clap `value_parser`; tag 29 issued first,
+  then tag 28; User-bound, label `ssh-agent-forward:<seat>`, no expiry; the
+  guard is PER HALF, read as decision 14's A→B→A story requires — tag 28
+  carries no seat, so it issues whichever qualifying half is MISSING, refuses
+  only when BOTH are live (naming both ids and their revoke lines), never
+  reuses a half carrying an expiry, and selects halves by CONTENT:
+  `20260920-093705Z-36718-000000` `SshDial` for tag 29,
+  `20260920-093726Z-37599-000000` `CapabilityIssue` for tag 28,
+  `20260920-093737Z-38122-000000` selected by label,
+  `20260920-093748Z-38640-000000` expiry ignored; three e2e splices (the
+  both-live refusal, the issue order, always-issue) are the builder's hand-run
+  reds. Live halves are found through ONE new accepted value of the free-form
+  `scope` string, `"user:live"` — unrevoked and User-bound, expired rows
+  INCLUDED — not a proto field, so an older daemon answers the typed
+  `bad_request` (`20260920-093759Z-39145-000000`). The lockstep with the
+  daemon's printed command is a test that reads `host_door.rs`. Amended: the
+  prose's "the shape `Requestor::Kernel { … }` renders to" is dropped — nothing
+  in the tree renders a `Requestor` into actor columns; the row shape IS the
+  record.
+- **P4-50 — host-door rows name the owner, are `dialed`, and the open frame
+  carries no slot.** Shipped at S5b (`f4433143`, `866b7ea3`): every row this
+  seat writes for the host door carries the owner user with no session, no
+  task and an EMPTY `sandbox_id` (never a nil uuid), `direction = dialed` and
+  the target's uuid; the open frame's attestation slot is ABSENT
+  (`the_owner_armed_pair_serves_and_its_rows_name_the_owner_with_no_sandbox`,
+  `the_host_doors_check_rows_name_the_owner_and_no_session`), and on the
+  two-seat rig — two real supervisors over loopback iroh, a real `ssh-agent` —
+  K's served row has an EMPTY `peer_attested_sandbox_id`
+  (`g5_a_host_door_sign_crosses_both_seats_and_attests_nothing`):
+  `20260920-024921Z-59618-000000` a slot is sent,
+  `20260920-024841Z-58715-000000` rows name nobody,
+  `20260920-024902Z-59173-000000` a nil sandbox uuid,
+  `20260920-025003Z-60194-000000` `door_closed` collapses,
+  `20260920-025111Z-61568-000000` the operation summary; on the rig
+  `20260920-062452Z-20223-000000`, `20260920-062502Z-20466-000000`,
+  `20260920-062510Z-20691-000000`, `20260920-062516Z-20902-000000`. Deviation:
+  the rig leg self-skips on a host whose `ssh-keygen` cannot write. Fixed at
+  this close (`b91ffc22`): a connection that closed WITHOUT a request wrote a
+  close row naming nobody — the owner is now read at entry and never erased
+  (`20260920-100659Z-4311-000000`). What decision 9's "absent slot ⇒
+  host-side" rests on is P4-48's M1: before the door moved, a sandbox produced
+  exactly this row.
 - **P4-51 — the socket's hygiene.** Shipped at S5b (`c4f0841c`), AMENDED at S5d
   (`b68b9a37`, `6aaeddb0`), one line per sub-obligation. *The parent*: the
   runtime directory, VERIFIED (a real directory, this uid's, `mode & 0o077 ==
@@ -3079,6 +3201,65 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   — left with the create path it guarded. N12 gains the runtime directory as
   its fourth hook (`e175178c`: `20260920-091753Z-288-000000`,
   `20260920-091922Z-4477-000000`, `20260920-091935Z-4961-000000`).
+- **P4-52 — `enable --identity-agent`.** Shipped at S5c C8 (`e263b8cb`), as
+  AMENDED by R1 and the socket-location ruling: the live line is the fifth
+  directive of the one body in BOTH `Match` blocks (10 live lines by default,
+  12 under the flag, the four existing directives byte-unchanged); it refuses,
+  before `~/.ssh` is touched, on Windows (a pure fn, both arms on every lane,
+  never naming the daemon's key) and unless the door's socket — the IPC
+  socket's sibling, from the shared derivation over `--socket` ▸
+  `<state_dir>/socket-path` — EXISTS, by `lstat`, never a connect, never a
+  config read; the value takes the flag paths' two refusals because
+  `IdentityAgent` expands `%h`-style tokens, `${VAR}` and `~` (measured); a
+  forced regenerate names the flip in both directions and a moved door; success
+  says what was replaced and that arming is separate:
+  `20260920-094716Z-54532-000000` five independent splices, 5/5 (the line in
+  `Match final` only reds on ROW 1; `exists()` for `is_socket()`; the door
+  path skipping both refusals; the live→comment arm dropped; Windows never
+  refusing), `20260920-094729Z-55154-000000` rendered unquoted, and `metadata`
+  for `symlink_metadata`. Deviations: the `--socket` refusal is gone (and was
+  never reachable — a clap conflict); `enable` cannot know the seat, so the arm
+  command carries a `<SEAT_UUID>` placeholder; the path is FROZEN at `enable`
+  time while the hooks re-read it per dial, which the include, the README and
+  the guide now say. **The second lens found a HIGH here and it is fixed**
+  (`c118b52d`): the `lstat` was owner-, mode- and parent-blind, so where the
+  daemon's socket fell back to a world-writable `/tmp` another local uid could
+  plant the sibling and `enable` would point the operator's ssh at it. The
+  door is now held to the standard the daemon BINDS it by — this user's, at
+  exactly 0600, in a private directory of this user's:
+  `20260920-100138Z-92282-000000` the directory never judged,
+  `20260920-100208Z-93469-000000` the door's mode never judged,
+  `20260920-100221Z-94232-000000` a flip warning printed before a refused
+  write. Knowingly NOT detected: a socket file a crashed proxd left behind —
+  telling it from a live door means connecting.
+- **P4-53 — the client docs, the three probes, the runbook's pre-serve step.**
+  Shipped at S5c C9 (`7cf8667b`, `e2f6b6c7`, `66554dca`, `c2fb60ff`). *The
+  probes*, on a recording relay's wire record — message kinds and the sign
+  request's key blob, never `-vvv` strings — as ONE default-gate test that
+  self-skips without host tools
+  (`openssh_probes_the_identity_agent_guidance_rests_on`), OBSERVED identically
+  on Apple OpenSSH_10.3p1 (mac-dev) and OpenSSH_10.2p1 (odin-dev): a stock
+  client reaches the agent and then sends ZERO sign requests for a key the
+  agent did not list; a dangling `IdentityAgent` — an absent path and a
+  leftover socket file alike — is never rescued by `SSH_AUTH_SOCK`; probe 3 is
+  P4-52's `ssh -G` table, all nine rows reproduced. Two things observed that
+  the plan did not expect, recorded rather than smoothed: a CERTIFICATE
+  identity's sign request carries the PLAIN key blob (the kickoff guessed the
+  certificate blob), and the relay record cannot tell probe 2's two forms
+  apart — only the file the client was pointed at can. Seven splices, each red
+  on its pin, the builder's hand-run. *The guide*
+  (`docs/user/ssh-agent-forwarding.md`) leads with the uid trust statement and
+  carries the turn-on order, the measured precedence table with the alias
+  workaround, what `ssh-add -l` shows unarmed versus armed-and-uncovered,
+  ControlMaster, the turn-OFF order (regenerate without the flag BEFORE
+  unsetting the key) and a refusal table. *The runbook* gains `### 4a. Before
+  setting serve_agent` — a new section, not a renumber — reviewing every
+  installed `ssh-signing` record naming a peer requester, including whether
+  that seat's own host door is on (`test -S` on the IPC socket's sibling), and
+  matching the `serve_agent` WARN lines one for one; P4-53 closes on that
+  TEXT. Deviation: the offline verifier the step names is a spike example
+  (`verify_grant_set`), and the test client has no tag-99 verb — the step
+  names the app's Grants pane.
 
 ## Increments and gates
 
@@ -3400,6 +3581,30 @@ upstream holds); a live `IdentityAgent` line replaces your own agent for
 the host door serves only once the owner ARMS it (an owner-issued
 User-bound capability pair, revocable like any other); this tenant is
 unsupported on Windows; `ForwardAgent yes` is replaced.
+*Added at the gortyn/4.4 close (2026-09-20), for the same `0.27.0` notes:* the
+host door's socket lives BESIDE the daemon's own socket, in its runtime
+directory (`proxenos-<uid>-agent.sock`), never under the state dir, and
+`enable --identity-agent` prints the path it wrote; **with
+`ssh_agent_forward_seat` set, proxd refuses to START unless that runtime
+directory is a private directory of its user** — set `XDG_RUNTIME_DIR` (or
+`TMPDIR`) for a daemon launched outside a login session (a system unit, sudo,
+cron), where the `/tmp` fallback is refused; a sandbox bind covering the
+daemon's runtime directory now WARNs at create, read-only included (N12's
+fourth hook) — that directory typically also holds your own ssh-agent socket
+and session bus; "a live `IdentityAgent` line replaces your own agent" is true
+for hosts named literally `*.mesh` and FALSE for a short alias when an
+`IdentityAgent` of yours (typically `Host *`) was obtained first — put the line
+in the alias block above it; switching the managed include between its comment
+and live variants needs `enable … --force`, and a forced regenerate says which
+way the line flipped — a bare `enable --force` would otherwise drop a live line
+silently; the path in that line is fixed at `enable` time, so re-run it if
+proxd's socket path changes, and regenerate WITHOUT the flag before unsetting
+the forward seat — OpenSSH does not fall back from a dangling `IdentityAgent`
+to your own agent (measured on two builds); a dialed `agent.*` row's `reason`
+no longer relays from a remote any of the five strings this seat's own door
+authors (`capability_denied`, `peer_unreachable`, `stream_lost`, `self_dial`,
+`unregistered_refusal_reason`), which record as `unregistered_refusal_reason`;
+`ListCapabilities` accepts a new `scope` value, `"user:live"`.
 
 ## The invariants delta (drafted 2026-09-17; lands with the build, final at 4.6)
 
