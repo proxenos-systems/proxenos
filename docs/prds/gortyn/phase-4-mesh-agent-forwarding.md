@@ -3097,8 +3097,8 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   with a pure fn asking the ENGINE's own lattice for exactly `{the seat}`, and
   then both halves go through `engine.check` with no calling session; the
   crossing loop is ONE driver generalized over its asker, and
-  gortyn/phase-3's `agent/tests.rs` diff is EMPTY (P4-31). Revoking EITHER half refuses the
-  next request on an already-open connection
+  gortyn/phase-3's `agent/tests.rs` diff is EMPTY (P4-31). With one qualifying
+  pair, revoking EITHER half refuses the next request on an already-open connection
   (`revoking_either_half_refuses_the_next_request_on_an_open_connection`), a
   second deliberate pair keeps the door open, another user's pair, a
   session-bound pair and a pair for another seat never arm it, and an unarmed
@@ -3130,15 +3130,21 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   then tag 28; User-bound, label `ssh-agent-forward:<seat>`, no expiry; the
   guard is PER HALF, read as decision 14's A→B→A story requires — tag 28
   carries no seat, so it issues whichever qualifying half is MISSING, refuses
-  only when BOTH are live (naming both ids and their revoke lines), never
+  when BOTH are live (naming every qualifying id and its revoke line), never
   reuses a half carrying an expiry, and selects halves by CONTENT:
   `20260920-093705Z-36718-000000` `SshDial` for tag 29,
   `20260920-093726Z-37599-000000` `CapabilityIssue` for tag 28,
   `20260920-093737Z-38122-000000` selected by label,
   `20260920-093748Z-38640-000000` expiry ignored; three e2e splices (the
   both-live refusal, the issue order, always-issue) are the builder's hand-run
-  reds. Live halves are found through ONE new accepted value of the free-form
-  `scope` string, `"user:live"` — unrevoked and User-bound, expired rows
+  reds. The independent review corrected the refusal's disarm advice: manual
+  or concurrent issuance can leave multiple qualifying rows, so it lists all
+  of them and requires removing every member of one family. Pin:
+  `an_already_armed_refusal_lists_every_qualifying_half`; a hand splice keeping
+  only one displayed row per family with `take(1)` failed on the missing id
+  (nextest `023c9765-f660-4a21-8f1c-4dfce9654328`), then was restored and the
+  real CLI rebuilt. Live halves are found through ONE new accepted value of the
+  free-form `scope` string, `"user:live"` — unrevoked and User-bound, expired rows
   INCLUDED — not a proto field, so an older daemon answers the typed
   `bad_request` (`20260920-093759Z-39145-000000`). The lockstep with the
   daemon's printed command is a test that reads `host_door.rs`. Amended: the

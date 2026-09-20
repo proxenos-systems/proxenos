@@ -221,9 +221,14 @@ See also `docs/architecture/capabilities.md`,
   `Option<SessionId>`; the ONLY caller that passes `None` is the host agent
   door's capability site (`agent.rs`), checking the OWNER's live User-bound
   pair — `agent_brokering` (28) then `AgentForward` covering exactly the
-  configured seat (29) — per REQUEST, so revoking either half refuses the next
-  request on an already-open connection. A session-bound capability checked
-  with `None` answers `binding_mismatch`; every SESSIONED caller's rows are
+  configured seat (29) — per REQUEST. Authority is the SET of qualifying
+  halves: the next request on an already-open connection refuses once either
+  family has no live member. With only one pair, revoking either half suffices;
+  a deliberate second pair keeps the door open
+  (`a_second_deliberate_pair_keeps_the_door_open`). Owner-capability revocation
+  does not sweep host-door connections: an already-admitted request may finish,
+  and an idle connection rechecks when its next request arrives. A session-bound
+  capability checked with `None` answers `binding_mismatch`; every SESSIONED caller's rows are
   byte-unchanged (`a_user_bound_capability_checked_with_a_session_is_unchanged`);
   the session-less rows carry the owner user and an empty `calling_session`
   (`a_user_bound_capability_checked_with_no_session_passes_attributed_to_its_owner`,
@@ -240,7 +245,9 @@ See also `docs/architecture/capabilities.md`,
   (`no_daemon_code_path_mints_a_capability`); the door is ARMED by the owner
   through the ordinary `IssueCapability` door
   (`proxenos-test-client cap arm-agent-forward <seat>`, per HALF, never reusing
-  a half that carries an expiry) and disarmed by the ordinary revoke. The
+  a half that carries an expiry) and disarmed by the ordinary revoke. An
+  already-armed refusal lists every qualifying half, not just the selected
+  pair (`an_already_armed_refusal_lists_every_qualifying_half`). The
   `ListCapabilities` scope string gains ONE accepted value, `"user:live"` —
   unrevoked and User-bound, expired rows INCLUDED (expiry is a clock read the
   caller can make) — not a proto field, so an older daemon answers the typed

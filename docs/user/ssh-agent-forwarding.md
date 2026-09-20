@@ -184,10 +184,11 @@ The command issues the `agent_forward` half covering that one seat, then the
 
 Each half is judged on its own. `"state": "reused"` means a live half already
 qualified and a second was not issued — the `agent_brokering` half carries no
-seat, so one of them serves every seat you arm. The command refuses only when
-**both** halves are already live, and then it names both ids and the revoke
-command for each. It also refuses to reuse a half that carries an expiry,
-rather than guess whether the expiry is still in the future.
+seat, so one of them serves every seat you arm. When **both** halves are
+already live, the command refuses and names every qualifying id with its
+revoke command. Manual issuance or concurrent arms can leave duplicate grants;
+a surviving pair still arms the door. It also refuses to reuse a half that
+carries an expiry, rather than guess whether the expiry is still in the future.
 
 If the second issue fails, the first one stands: the message names the id that
 landed, and re-running the command completes the pair.
@@ -336,17 +337,31 @@ this.
 **The order matters.** Rewrite the ssh config BEFORE you unset the key, or the
 `IdentityAgent` line points at a socket that no longer exists.
 
-1. **Disarm.** Revoke *either* half:
+1. **Disarm.** Remove every live `agent_forward` grant covering this seat,
+   or every live `agent_brokering` grant. With only one pair, revoking either
+   half suffices. List the current user-bound rows:
+
+   ```sh
+   proxenos-test-client cap list --scope user:live
+   ```
+
+   For a complete disarm across all seats, use every id whose `grant_kind` is
+   `agent_brokering`. For seat-specific forward grants, use the qualifying ids
+   from the already-armed refusal or inspect their grant content; labels alone
+   do not establish coverage. Revoke each qualifying id in the chosen family:
 
    ```sh
    proxenos-test-client cap revoke <capability_id>
    ```
 
-   The next request through the door is refused, including on a connection
-   that is already open. A revoked row never serves again: nothing re-mints
-   it, and it stays revoked across restarts. Re-arming is an explicit act —
-   and if you revoked one half, re-arming reuses the half that is still live
-   (`"state": "reused"`).
+   A surviving pair keeps the door armed. Revoking `agent_brokering` affects
+   every armed seat; a forward grant can also cover more than one seat. Once
+   either family has no live member, the next request through the door is
+   refused, including on an open connection. A request admitted before the
+   revoke may finish; owner-capability revocation does not close an idle host
+   connection by itself. A revoked row stays revoked across restarts and is
+   never re-minted automatically. Re-arming is explicit and reuses a qualifying
+   half that is still live (`"state": "reused"`).
 
 2. **Take the line out of your ssh config**, by regenerating without the flag:
 
