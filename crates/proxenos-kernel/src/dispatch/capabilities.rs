@@ -99,7 +99,27 @@ pub(crate) fn capability_to_summary(cap: &Capability) -> proto::CapabilitySummar
 }
 
 /// Handles `ListCapabilities`: an ungated read over a `session` | `task:<id>` |
-/// `user` scope, filtered to capabilities the calling user owns.
+/// `user` | `user:live` scope, filtered to capabilities the calling user owns.
+///
+/// # `user:live` (gortyn/4.4)
+///
+/// A new accepted SPELLING of the existing free-form `scope` string — not a
+/// proto field, so an older daemon answers the typed `bad_request` below
+/// rather than silently ignoring a filter it does not implement (version skew
+/// fails closed). It exists because `user` returns EVERY row the owner has
+/// ever held — 57,273 on a seat this project dogfoods, several MB against the
+/// 16 MiB frame cap — while the arm verb only needs to know which halves are
+/// still standing.
+///
+/// **It means UNREVOKED and USER-BOUND, and nothing more than that.** Two
+/// consequences, both deliberate and both the caller's to know:
+/// - a live SESSION-bound or TASK-bound row is NOT returned. This is not
+///   "every live row you hold"; it is "the rows that outlive the session
+///   asking", which is the set a door can be armed with.
+/// - an EXPIRED row IS returned. Expiry is a clock read, and the summary
+///   already carries `expires_at`; the daemon does not hide a row the caller
+///   can judge for itself. (The arm verb refuses to reuse any half carrying
+///   one, precisely because it cannot judge it.)
 pub(crate) async fn handle_list_capabilities(
     ctx: &mut DispatchCtx<'_>,
     req: proto::ListCapabilitiesRequest,
@@ -112,6 +132,12 @@ pub(crate) async fn handle_list_capabilities(
     let caps = match req.scope.as_str() {
         "session" => kernel.capabilities.list_for_session(session_id).await?,
         "user" => kernel.capabilities.list_for_user(user_id).await?,
+        "user:live" => {
+            kernel
+                .capabilities
+                .list_live_user_bound(user_id, proxenos_capabilities::GRANT_KIND_STRINGS)
+                .await?
+        }
         other if other.starts_with("task:") => {
             let raw = &other[5..];
             match Uuid::parse_str(raw) {
@@ -133,7 +159,7 @@ pub(crate) async fn handle_list_capabilities(
                 conn,
                 request_id,
                 error_codes::BAD_REQUEST,
-                "scope must be 'session' | 'task:<id>' | 'user'",
+                "scope must be 'session' | 'task:<id>' | 'user' | 'user:live'",
             )
             .await?;
             return Ok(());

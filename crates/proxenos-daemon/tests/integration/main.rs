@@ -32,6 +32,8 @@ mod common;
 
 // Hermetic suites (memory-backend `proxd`, no live container/VM).
 #[cfg(unix)]
+mod agent_forward_arm_cli_e2e;
+#[cfg(unix)]
 mod capabilities_e2e;
 #[cfg(unix)]
 mod credentials_e2e;

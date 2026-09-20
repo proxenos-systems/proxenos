@@ -213,6 +213,52 @@ pub enum CapCommand {
         #[arg(long, default_value = "client_requested")]
         reason: String,
     },
+    /// Arm this seat's HOST ssh-agent door for a key-holding seat
+    /// (gortyn/4.4): issue the User-bound capability PAIR the door looks for
+    /// on every request — the tag-29 `AgentForward{[SEAT]}` half and the
+    /// tag-28 `AgentBrokering` half.
+    ///
+    /// The daemon must already be configured with
+    /// `ssh_agent_forward_seat = "<SEAT_UUID>"`; arming an unconfigured
+    /// daemon issues the pair and changes nothing else. Disarming is
+    /// `cap revoke` on EITHER half — there is no `disarm` verb, because
+    /// that is all it would do.
+    ///
+    /// Whichever qualifying half is missing is issued; if both are already
+    /// live the command refuses and names them, because the tag-28 half
+    /// carries no seat and issuing a second one would break "revoking either
+    /// half disarms".
+    ///
+    /// The spelling of this subcommand is in lockstep with the daemon's
+    /// unarmed-door WARN (`agent/host_door.rs`'s `ARM_COMMAND`); the pin is
+    /// `the_arm_command_the_daemon_prints_is_this_subcommand`.
+    ArmAgentForward {
+        /// The KEY-HOLDING seat's device uuid, canonical lowercase
+        /// hyphenated — the same spelling `fleet view` prints and the
+        /// daemon's `ssh_agent_forward_seat` carries.
+        #[arg(value_name = "SEAT_UUID", value_parser = canonical_device_uuid)]
+        seat: String,
+    },
+}
+
+/// A canonical lowercase hyphenated device uuid, or a parse error.
+///
+/// REFUSED, never rewritten (P4-33b's rule, and `HarnessRecipe`'s
+/// `agent_forward_target` before it): the daemon compares
+/// `ssh_agent_forward_seat` to a grant's target as TEXT, and silently
+/// canonicalizing a braced or uppercase spelling here would mint a capability
+/// whose printed target is not the one the operator typed.
+///
+/// At the clap `value_parser`, so the refusal is exit 2 with usage — before
+/// the client opens a socket, and long before anything is issued.
+fn canonical_device_uuid(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(parsed) if parsed.to_string() == raw => Ok(raw.to_owned()),
+        Ok(parsed) => Err(format!(
+            "not a canonical device uuid; canonical spelling is `{parsed}`"
+        )),
+        Err(_) => Err("not a device uuid".to_string()),
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -1057,6 +1103,100 @@ mod tests {
                 assert_eq!(reason, "rotated");
             }
             other => panic!("expected Cap Revoke, got {other:?}"),
+        }
+    }
+
+    /// gortyn/4.4 C7: the arm verb takes ONE positional, and the canonical
+    /// uuid rule is enforced at the parse door.
+    ///
+    /// The refusal KINDS matter. A non-canonical spelling must be
+    /// `ValueValidation` (the `value_parser` ran and said no), not
+    /// `InvalidValue`/`UnknownArgument` — those would also be produced by a
+    /// typo in the arguments below, which would let this test pass with the
+    /// parser removed.
+    #[test]
+    fn parses_cap_arm_agent_forward() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "cap",
+            "arm-agent-forward",
+            FORWARD_TARGET,
+        ])
+        .unwrap();
+        match args.command {
+            Command::Cap(CapCommand::ArmAgentForward { seat }) => {
+                assert_eq!(seat, FORWARD_TARGET);
+            }
+            other => panic!("expected Cap ArmAgentForward, got {other:?}"),
+        }
+
+        // Uppercase and braced are the two spellings `Uuid::parse_str`
+        // accepts and `to_string` would rewrite — exactly the silent
+        // canonicalization the daemon's comparison cannot survive.
+        for raw in [
+            &FORWARD_TARGET.to_uppercase(),
+            &format!("{{{FORWARD_TARGET}}}"),
+            &FORWARD_TARGET.replace('-', ""),
+        ] {
+            let err =
+                Args::try_parse_from(["proxenos-test-client", "cap", "arm-agent-forward", raw])
+                    .expect_err("a non-canonical uuid must not parse");
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{raw} was refused by something other than the value_parser"
+            );
+        }
+
+        let not_a_uuid = Args::try_parse_from([
+            "proxenos-test-client",
+            "cap",
+            "arm-agent-forward",
+            "mac-dev",
+        ])
+        .expect_err("a seat NAME must not parse");
+        assert_eq!(not_a_uuid.kind(), clap::error::ErrorKind::ValueValidation);
+
+        let bare = Args::try_parse_from(["proxenos-test-client", "cap", "arm-agent-forward"])
+            .expect_err("the seat is required");
+        assert_eq!(bare.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    /// The LOCKSTEP the daemon's `host_door.rs` carries a TODO about: the
+    /// unarmed-door WARN prints a command, and that command has to be one
+    /// this binary answers.
+    ///
+    /// Scraped rather than shared through a constant: `proxenos-daemon` is
+    /// `[[bin]]`-only and a CLI string does not belong in `proxenos-types`
+    /// with two users. The scrape does not merely COMPARE the string — it
+    /// feeds it to clap, so a renamed variant (whose kebab-case spelling
+    /// clap derives) fails the parse rather than the comparison.
+    #[test]
+    fn the_arm_command_the_daemon_prints_is_this_subcommand() {
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../proxenos-daemon/src/agent/host_door.rs"
+        ))
+        .expect("read the daemon's host-door module");
+        let decl = "const ARM_COMMAND: &str = \"";
+        let start = src.find(decl).expect("host_door.rs declares ARM_COMMAND") + decl.len();
+        let printed = &src[start..][..src[start..].find('"').expect("a closed literal")];
+
+        let mut argv: Vec<&str> = printed.split_whitespace().collect();
+        assert_eq!(
+            argv.first().copied(),
+            Some("proxenos-test-client"),
+            "the WARN names another binary: {printed}"
+        );
+        argv.push(FORWARD_TARGET);
+        match Args::try_parse_from(argv)
+            .unwrap_or_else(|e| panic!("`{printed} <seat>` must parse: {e}"))
+            .command
+        {
+            Command::Cap(CapCommand::ArmAgentForward { seat }) => {
+                assert_eq!(seat, FORWARD_TARGET);
+            }
+            other => panic!("`{printed}` parsed to {other:?}, not the arm verb"),
         }
     }
 

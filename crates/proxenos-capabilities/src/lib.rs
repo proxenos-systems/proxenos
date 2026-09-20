@@ -44,8 +44,8 @@ pub use engine::{CapabilityEngine, CapabilityEngineImpl};
 pub use seed::default_templates;
 
 pub use codec::{
-    binding_kind_from_str, binding_kind_of, binding_kind_str, cred_op_to_proto, decode_grant,
-    encode_grant, grant_kind_str, network_policy_to_proto, proto_to_cred_op,
+    GRANT_KIND_STRINGS, binding_kind_from_str, binding_kind_of, binding_kind_str, cred_op_to_proto,
+    decode_grant, encode_grant, grant_kind_str, network_policy_to_proto, proto_to_cred_op,
     proto_to_network_policy,
 };
 pub use error::CapabilityError;

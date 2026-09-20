@@ -64,6 +64,50 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
     }
 }
 
+/// Every string [`grant_kind_str`] can return, in that function's own order.
+///
+/// **Append-only**, for the same reason the function is: these are persisted
+/// values. The lockstep is mechanical — `the_grant_kind_string_table_is_the
+/// _whole_match` scrapes `grant_kind_str`'s body and fails if a variant is
+/// added here and not there, or there and not here.
+///
+/// Added at gortyn/4.4 for the `user:live` list scope, whose one query
+/// ([`crate::store::CapabilityStore::list_live_user_bound`]) filters on the
+/// stored `grant_kind` column BEFORE it decodes anything. Passing this table
+/// means "every kind this build knows", which is not the same as "no filter":
+/// a row written by a NEWER daemon, carrying a kind this build has never heard
+/// of, is skipped rather than turning the whole listing into a decode error.
+pub const GRANT_KIND_STRINGS: &[&str] = &[
+    "system_metadata",
+    "task_manage",
+    "capability_issue",
+    "credential_use",
+    "credential_manage",
+    "sandbox_lifecycle",
+    "sandbox_exec",
+    "wasm_module_manage",
+    "wasm_module_exec",
+    "filesystem_read",
+    "filesystem_write",
+    "context_pin",
+    "http_request",
+    "mcp_tool",
+    "mcp_server_manage",
+    "a2a_task",
+    "a2a_peer_manage",
+    "checkpoint",
+    "memory_read",
+    "memory_write",
+    "memory_attest",
+    "network_policy",
+    "pool_manage",
+    "recipe_manage",
+    "mesh_inference",
+    "ssh_dial",
+    "agent_brokering",
+    "agent_forward",
+];
+
 /// Discriminant string for [`BindingKind`], persisted in
 /// `capability_templates.binding_kind` and inferred from
 /// `capabilities`'s `bound_to_*` columns at fetch time.
@@ -669,6 +713,40 @@ mod tests {
             assert!(!agent.is_at_most_as_permissive_as(&other));
             assert!(!other.is_at_most_as_permissive_as(&agent));
         }
+    }
+
+    /// [`GRANT_KIND_STRINGS`] is exactly the set of strings
+    /// [`grant_kind_str`] can return — scraped from that function's own body,
+    /// so a variant appended to one and not the other reds here rather than
+    /// silently narrowing the `user:live` list scope by one kind.
+    ///
+    /// A scrape rather than an exhaustive `match`: several variants carry
+    /// payloads with non-trivial constructors, and the thing worth pinning is
+    /// the TABLE's completeness, not another round-trip.
+    #[test]
+    fn the_grant_kind_string_table_is_the_whole_match() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/codec.rs"))
+            .expect("read this module's own source");
+        let start = src
+            .find("pub fn grant_kind_str(")
+            .expect("grant_kind_str is declared in this file");
+        let body = &src[start..];
+        let end = body
+            .find("\n}\n")
+            .expect("grant_kind_str has a closing brace");
+        let body = &body[..end];
+        let scraped: Vec<&str> = body
+            .lines()
+            .filter_map(|line| line.split_once("=> \""))
+            .map(|(_, rest)| rest.split('"').next().expect("a closed string literal"))
+            .collect();
+        assert_eq!(
+            scraped, GRANT_KIND_STRINGS,
+            "GRANT_KIND_STRINGS must list grant_kind_str's arms, in order"
+        );
+        // The scrape has to have seen something, or an empty body would make
+        // an empty table pass.
+        assert_eq!(scraped.len(), 28, "28 grant kinds at gortyn/4.4");
     }
 
     #[test]
