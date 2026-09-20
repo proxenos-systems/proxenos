@@ -359,6 +359,51 @@ async fn list_live_user_bound_filters_kinds_before_decoding_anything() {
     );
 }
 
+/// The host door's live-row lookup returns USER-bound rows only: a task-bound
+/// or a session-bound half of the right kind is excluded by the QUERY (S5b
+/// review F-G). Each conjunct is fail-closed for authority, but without it an
+/// OLDER task-bound half would shadow a live User-bound one in the door's
+/// oldest-first pick — the same "must not shadow a live newer" property that
+/// is pinned for expiry and for revocation. Pinned HERE rather than at the
+/// door, because the door's pure selector asks the same question again, so a
+/// single splice of the query reds nothing a door-level test can see; and
+/// nothing else in the tree creates a task-bound row of these kinds.
+#[tokio::test]
+async fn list_live_user_bound_excludes_task_and_session_bound_rows() {
+    let (_tmp, store) = open_store().await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+    let (user, session) = seed_user_session(store.pool()).await;
+
+    let user_bound = cap_id();
+    for (id, task, bound_session) in [
+        (cap_id(), Some(proxenos_types::TaskId(Uuid::new_v4())), None),
+        (cap_id(), None, Some(session)),
+        (user_bound, None, None),
+    ] {
+        let mut cap = make_cap(
+            id,
+            None,
+            CapabilityGrant::AgentBrokering,
+            user,
+            session,
+            "half",
+        );
+        cap.bound_to_task = task;
+        cap.bound_to_session = bound_session;
+        cap_store.insert_capability(&cap).await.unwrap();
+    }
+
+    let live = cap_store
+        .list_live_user_bound(user, &["agent_brokering"])
+        .await
+        .unwrap();
+    assert_eq!(
+        live.iter().map(|cap| cap.id).collect::<Vec<_>>(),
+        vec![user_bound],
+        "only the User-bound row: {live:?}"
+    );
+}
+
 // =============================================================================
 // Revocation cascade
 // =============================================================================

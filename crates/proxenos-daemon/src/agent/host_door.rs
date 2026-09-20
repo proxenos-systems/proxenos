@@ -102,10 +102,12 @@ pub(crate) const DOOR_CLOSED: &str = "door_closed";
 /// What an operator must run to arm this door, rendered into the unarmed
 /// WARN so the fix is in the log rather than in a document.
 ///
-/// TODO(gortyn/4.5c): `proxenos-test-client`'s arm verb lands in S5c and its
-/// clap spelling MUST stay byte-identical to this. There is no cross-crate
-/// scrape precedent in the tree and a CLI string does not belong in
-/// `proxenos-types`, so the lockstep is this comment plus S5c's handoff slot.
+/// LOCKSTEP with `proxenos-test-client`'s clap spelling, byte for byte: the
+/// verb is `CapCommand::ArmAgentForward`, and its test
+/// `the_arm_command_the_daemon_prints_is_this_subcommand` reads THIS file and
+/// asserts the const equals the rendered subcommand path — so a rename on
+/// either side reds there. (A CLI string does not belong in `proxenos-types`
+/// with one producer and one consumer.)
 const ARM_COMMAND: &str = "proxenos-test-client cap arm-agent-forward";
 
 /// The host door's authority, and the state that keeps its log honest.
