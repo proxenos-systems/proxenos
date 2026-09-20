@@ -627,6 +627,72 @@ impl G5 {
         self.opens.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// R's HOST door (gortyn/4.4), armed as the OWNER would arm it: two
+    /// User-bound capabilities through the ordinary columns, issued from the
+    /// rig's existing session. Nothing about the door is pre-issued or
+    /// pre-scoped — it finds this pair per request, like the real one.
+    async fn armed_host_door(&self) -> AgentChannelHandle {
+        use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+        let pool = self._r_store.pool().clone();
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        let issuer: String = sqlx::query_scalar("SELECT id FROM sessions LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        for (kind, grant) in [
+            ("agent_brokering", CapabilityGrant::AgentBrokering),
+            (
+                "agent_forward",
+                CapabilityGrant::AgentForward {
+                    target_device_uuids: vec![SEAT_K.to_owned()],
+                },
+            ),
+        ] {
+            // bound_to_session and bound_to_task both ABSENT: User-bound is
+            // the binding the host door's selector looks for, and the one a
+            // session-bound leftover must not satisfy.
+            sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, issued_by_session, issued_at, label) VALUES (?, ?, ?, ?, ?, ?, 'ssh-agent-forward')")
+                .bind(uuid::Uuid::new_v4().to_string())
+                .bind(kind)
+                .bind(proxenos_capabilities::encode_grant(&grant))
+                .bind(USER)
+                .bind(&issuer)
+                .bind(&now)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let door = Arc::new(crate::agent::host_door::HostDoor::new(SEAT_K.to_owned()));
+        let doors = self.doors.clone();
+        crate::agent::open_door(&self.doors.broker.shutdown, move |stream, stop| {
+            let doors = doors.clone();
+            let door = door.clone();
+            async move { doors.serve_host(&door, stream, stop).await }
+        })
+    }
+
+    /// One client on an arbitrary door — the host door's twin of `connect`.
+    fn connect_to(door: &AgentChannelHandle) -> tokio::io::DuplexStream {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        assert!(
+            door.push(Box::new(server)),
+            "the door must accept the connection"
+        );
+        client
+    }
+
+    /// R's `agent.request` ENTRIES — the actor columns, which P4-50 is about
+    /// and which a decoded payload alone cannot show.
+    async fn r_entries(&self) -> Vec<proxenos_audit::AuditEntry> {
+        self.r_audit
+            .query(AuditQuery {
+                event_kind: Some("agent.request".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+    }
+
     /// A door whose forwarding target is R ITSELF, sharing this rig's seats.
     /// Used only by the self-dial leg.
     fn self_targeted_door(&self) -> AgentChannelHandle {
@@ -980,6 +1046,118 @@ async fn g5_a_sandbox_sign_crosses_both_seats() {
             .await
             .as_slice(),
         "the userauth signature must be the key-holding seat's upstream's too"
+    );
+
+    rig.shutdown().await;
+}
+
+/// **gortyn/4.4's host door, end to end across two REAL seats (P4-49, P4-50).**
+///
+/// The same mesh, the same key-holding seat, the same real `ssh-agent` — and
+/// no sandbox anywhere. R's HOST door is armed with the owner's User-bound
+/// pair, a real signature crosses, and the two chains are then read for the
+/// property decision 9 exists to give an operator:
+///
+/// **K's served row carries an EMPTY `peer_attested_sandbox_id`.** On an
+/// honest seat an absent attestation slot MEANS a host-side request, and this
+/// is the leg that proves the host door actually sends none — the sandbox
+/// legs above assert the opposite on the same field, from the same rig, which
+/// is what makes the emptiness here a signal rather than an unset default.
+///
+/// And on R's side, the dialed row names the OWNER with no session and no
+/// sandbox, and its `sandbox_id` is EMPTY rather than a nil uuid.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn g5_a_host_door_sign_crosses_both_seats_and_attests_nothing() {
+    let Some(rig) = G5::start_or_skip().await else {
+        return;
+    };
+    let door = rig.armed_host_door().await;
+    let mut client = G5::connect_to(&door);
+
+    // A real sshsig sign, through the host door, over the real mesh.
+    let tbs = sshsig("git");
+    let signed = exchange(
+        &mut client,
+        &encode_frame(
+            kind::SIGN_REQUEST,
+            &encode_sign_request(&rig.key_blob, &tbs, 0).bytes,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        signed.kind(),
+        14,
+        "the host door must receive a SIGNATURE: {}",
+        rig.why().await
+    );
+    // R has NO upstream agent of its own, so the only place these bytes can
+    // have come from is K's.
+    assert_eq!(
+        signed.payload(),
+        sign_at_the_upstream(&rig.upstream_socket, &rig.key_blob, &tbs)
+            .await
+            .as_slice(),
+        "the bytes must be the KEY-HOLDING seat's upstream's"
+    );
+
+    // K's side: decision 9's detection property.
+    let k_rows = rig.k_rows().await;
+    let served: Vec<_> = k_rows.iter().filter(|r| r.outcome == "served").collect();
+    assert!(
+        !served.is_empty(),
+        "K served the request: {}",
+        rig.why().await
+    );
+    for row in &served {
+        assert_eq!(
+            row.peer_attested_sandbox_id, "",
+            "a HOST-side request attests no sandbox — an absent slot is what \
+             tells an operator it was host-side"
+        );
+        assert_eq!(
+            row.peer_attested_recipe_content_hash, "",
+            "and no recipe hash either"
+        );
+        assert_eq!(row.direction, "served");
+        assert_eq!(row.peer_device_uuid, SEAT_R, "K names R as the peer");
+    }
+
+    // R's side: P4-50's attribution.
+    let owner = proxenos_types::UserId(USER.parse().unwrap());
+    let entries = rig.r_entries().await;
+    assert!(!entries.is_empty(), "R wrote its dialed rows");
+    for entry in &entries {
+        assert_eq!(entry.actor_user, Some(owner), "the OWNER is the actor");
+        assert_eq!(entry.actor_session, None, "no session");
+        assert_eq!(entry.actor_sandbox, None, "no sandbox");
+        let row = AgentRequestPayload::decode(entry.payload.as_slice()).unwrap();
+        assert_eq!(row.sandbox_id, "", "EMPTY, never a nil uuid");
+        assert_eq!(row.direction, "dialed");
+        assert_eq!(row.peer_device_uuid, SEAT_K, "R names K as the peer");
+        assert_eq!(row.posture, "", "no local grant verdict ran on a forward");
+    }
+
+    // The two chains join on the correlation id, exactly as the sandbox legs
+    // do — the host door is a second asker of the same driver, not a second
+    // reporting shape.
+    let r_rows: Vec<AgentRequestPayload> = entries
+        .iter()
+        .map(|e| AgentRequestPayload::decode(e.payload.as_slice()).unwrap())
+        .collect();
+    let dialed = r_rows
+        .iter()
+        .find(|r| r.outcome == "served")
+        .expect("a served dialed row");
+    assert!(
+        !dialed.correlation_id.is_empty(),
+        "R asserted a correlation id"
+    );
+    assert!(
+        served
+            .iter()
+            .any(|k| k.correlation_id == dialed.correlation_id),
+        "K's served row joins R's dialed row on the correlation id"
     );
 
     rig.shutdown().await;
