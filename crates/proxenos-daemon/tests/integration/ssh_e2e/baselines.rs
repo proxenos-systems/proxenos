@@ -919,7 +919,7 @@ async fn g6_rtt_probe_over_the_local_pair() -> Result<()> {
     let user = std::env::var("USER").context("USER is unset")?;
 
     let live = TempDir::new()?;
-    let sshd = spawn_live_sshd(live.path()).await?;
+    let sshd = spawn_live_sshd(live.path(), "").await?;
     let mut pair = boot_pair(client, sshd.port, &sshd.host_key_pub_contents).await?;
     let config = enable_derived_ssh_config(&pair, live.path(), &sshd.client_key, &user).await?;
 

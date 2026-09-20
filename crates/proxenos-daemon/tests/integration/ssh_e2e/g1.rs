@@ -81,8 +81,8 @@ use proxenos_proto::recipes as recipes_proto;
 use proxenos_proto::sandbox as sbx;
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 #[cfg(target_os = "linux")]
-use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder};
-use proxenos_ssh_agent_broker::framing::{FrameDecoder as RelayFrameDecoder, encode_frame};
+use proxenos_ssh_agent_broker::framing::FrameDecoder;
+use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder as RelayFrameDecoder, encode_frame};
 use proxenos_ssh_agent_broker::generators::{SshsigSpec, encode_sign_request};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -262,19 +262,40 @@ fn git_host(args: &[&str], cwd: &Path) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// The recording relay: every connection proxd opens on `listener` is
-/// forwarded byte-for-byte to the real agent at `agent`; the message kinds
-/// on the client→upstream direction land in `seen` (the daemon's own
-/// in-process fake records the same thing). Decoding stops silently on a
-/// framing fault so the bytes still flow — the rig's positive controls
-/// catch a mis-framing loudly.
-async fn run_recording_relay(listener: UnixListener, agent: PathBuf, seen: Arc<Mutex<Vec<u8>>>) {
+/// What the recording relay saw on the client→upstream direction. `Accepted`
+/// fires once per connection opened on the relay's own socket — the only
+/// evidence a caller has that a client reached the operator's agent AT ALL,
+/// which is what gortyn/4.4's probe 2 asserts the absence of.
+pub(super) enum RelayEvent<'a> {
+    /// A connection was accepted on the relay socket.
+    Accepted,
+    /// One complete client→upstream frame decoded.
+    Frame(&'a Frame),
+}
+
+/// The relay's observer. A boxed `Fn` rather than a generic parameter: the
+/// two callers want different records (kinds only; kinds + the sign-request
+/// key blob) and neither wants to infect `G1Rig` with a type parameter.
+pub(super) type RelayRecorder = Arc<dyn Fn(RelayEvent<'_>) + Send + Sync>;
+
+/// The recording relay: every connection a client opens on `listener` is
+/// forwarded byte-for-byte to the real agent at `agent`, and every accept
+/// plus every decoded client→upstream frame is handed to `record` (the
+/// daemon's own in-process fake records the same kinds). Decoding stops
+/// silently on a framing fault so the bytes still flow — the rig's positive
+/// controls catch a mis-framing loudly.
+pub(super) async fn run_recording_relay(
+    listener: UnixListener,
+    agent: PathBuf,
+    record: RelayRecorder,
+) {
     loop {
         let Ok((client, _)) = listener.accept().await else {
             break;
         };
+        record(RelayEvent::Accepted);
         let agent = agent.clone();
-        let seen = seen.clone();
+        let record = record.clone();
         tokio::spawn(async move {
             let Ok(upstream) = UnixStream::connect(&agent).await else {
                 return;
@@ -294,7 +315,7 @@ async fn run_recording_relay(listener: UnixListener, agent: PathBuf, seen: Arc<M
                         match decoder.push(&buf[..n]) {
                             Ok(()) => loop {
                                 match decoder.next_frame() {
-                                    Ok(Some(frame)) => seen.lock().unwrap().push(frame.kind()),
+                                    Ok(Some(frame)) => record(RelayEvent::Frame(&frame)),
                                     Ok(None) => break,
                                     Err(_) => {
                                         decoding = false;
@@ -494,7 +515,7 @@ impl G1Rig {
 
         // The destination: a real sshd on loopback; its host key is the
         // operator-side trust the daemon will derive from.
-        let sshd = spawn_live_sshd(dir.path()).await?;
+        let sshd = spawn_live_sshd(dir.path(), "").await?;
         let host_key_blob = pub_line_blob(&sshd.host_key_pub_contents)?;
         let host_key_fingerprint = Fingerprint::of_blob(&host_key_blob);
 
@@ -546,10 +567,15 @@ impl G1Rig {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let listener = UnixListener::bind(&upstream_socket)
             .with_context(|| format!("bind {}", upstream_socket.display()))?;
+        let recording = seen.clone();
         let relay = tokio::spawn(run_recording_relay(
             listener,
             agent_socket.clone(),
-            seen.clone(),
+            Arc::new(move |event| {
+                if let RelayEvent::Frame(frame) = event {
+                    recording.lock().unwrap().push(frame.kind());
+                }
+            }),
         ));
 
         // The bare repo behind the sshd, seeded with one commit on `main`
