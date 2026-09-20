@@ -367,6 +367,15 @@ impl CapabilityEngine for FailsToInstantiate {
         self.0.list_for_user(user).await
     }
 
+    async fn list_live_user_bound(
+        &self,
+        user: proxenos_types::UserId,
+        grant_kinds: &[&str],
+    ) -> Result<Vec<proxenos_capabilities::Capability>, proxenos_capabilities::CapabilityError>
+    {
+        self.0.list_live_user_bound(user, grant_kinds).await
+    }
+
     async fn find_session_template(
         &self,
         role_id: &str,

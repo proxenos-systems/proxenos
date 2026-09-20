@@ -59,7 +59,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use super::{AgentBroker, micros, open_door, request_row};
+use super::{AgentBroker, Ask, micros, open_door, request_row};
 
 /// `direction` on every row this door writes (the `ssh.stream_closed`
 /// vocabulary); `peer_device_uuid` then names the KEY-HOLDING seat.
@@ -289,6 +289,11 @@ struct Link {
     correlation_id: Option<String>,
     /// Crossings ATTEMPTED so far; the next one's `request_index`.
     forwarded: u64,
+    /// gortyn/4.4: the HOST door's owner as this connection's last request
+    /// read it, so the close row names the principal its request rows named.
+    /// Always `None` on a sandbox door, and on a host connection whose first
+    /// request never got as far as reading one.
+    owner: Option<proxenos_types::UserId>,
 }
 
 /// How one crossing ended.
@@ -336,16 +341,41 @@ fn reply_frame(message: &[u8]) -> Option<Frame> {
 }
 
 impl AgentDoors {
+    /// gortyn/4.3's entry, byte-unchanged for its two callers: a sandbox's
+    /// forwarding mount is one ASKER of the driver below.
     pub(crate) async fn serve_forward<S>(
         &self,
         scope: AgentScope,
         forward: &AgentForwardScope,
-        mut socket: S,
+        socket: S,
         stop: CancellationToken,
     ) where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        let sandbox = scope.sandbox;
+        self.serve_ask(&Ask::Sandbox { scope, forward }, socket, stop)
+            .await;
+    }
+
+    /// gortyn/4.4's entry: the seat's own HOST door. The same driver, the
+    /// same hygiene, the same capability site — a different asker, and that
+    /// is deliberately the whole difference. A second copy of the crossing
+    /// loop would fork the relay gate, the reply validation and the
+    /// one-stream-for-life rule, and the two doors would report differently.
+    pub(crate) async fn serve_host<S>(
+        &self,
+        door: &super::host_door::HostDoor,
+        socket: S,
+        stop: CancellationToken,
+    ) where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        self.serve_ask(&Ask::Host { door }, socket, stop).await;
+    }
+
+    async fn serve_ask<S>(&self, ask: &Ask<'_>, mut socket: S, stop: CancellationToken)
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
         let connection = uuid::Uuid::new_v4().to_string();
         let started = Instant::now();
         let mut requests = 0;
@@ -353,12 +383,13 @@ impl AgentDoors {
             stream: Stream::Unopened,
             correlation_id: None,
             forwarded: 0,
+            owner: None,
         };
         let reason = tokio::select! {
             biased;
-            () = stop.cancelled() => "sandbox_closed",
+            () = stop.cancelled() => ask.closed(),
             reason = self.drive_forward(
-                scope, forward, &connection, &mut socket, &mut requests, &mut link,
+                ask, &connection, &mut socket, &mut requests, &mut link,
             ) => reason,
         };
         // Both ends go before the final audit await: teardown revokes access
@@ -366,33 +397,33 @@ impl AgentDoors {
         // rather than an idle stream held across a busy audit store.
         drop(socket);
         link.stream = Stream::Closed;
+        let (user, session, task, sandbox) = ask.row_actor(link.owner).actors();
         self.broker
             .audit
             .append_or_log(proxenos_audit::build_event(
                 AgentConnectionClosedPayload {
-                    sandbox_id: sandbox.0.to_string(),
+                    sandbox_id: ask.sandbox_id(),
                     connection_id: connection,
                     reason: reason.to_owned(),
                     requests,
                     duration_us: micros(started),
-                    peer_device_uuid: forward.target_device_uuid.clone(),
+                    peer_device_uuid: ask.target().unwrap_or_default().to_owned(),
                     direction: DIRECTION_DIALED.into(),
                     // The peer is named by uuid; this seat presented nothing.
                     presenting_endpoint_id: String::new(),
                     correlation_id: link.correlation_id.unwrap_or_default(),
                 },
-                None,
-                None,
-                None,
-                Some(sandbox),
+                user,
+                session,
+                task,
+                sandbox,
             ))
             .await;
     }
 
     async fn drive_forward<S>(
         &self,
-        scope: AgentScope,
-        forward: &AgentForwardScope,
+        ask: &Ask<'_>,
         connection: &str,
         socket: &mut S,
         requests: &mut u64,
@@ -401,7 +432,6 @@ impl AgentDoors {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        let sandbox = scope.sandbox;
         let mut decoder = FrameDecoder::new();
         let mut driver = Connection::new();
         let mut bind_attempt = None;
@@ -434,33 +464,36 @@ impl AgentDoors {
                 };
                 *requests += 1;
                 let started = Instant::now();
-                if let Err(mut denied) = self
+                let checked = match self
                     .broker
-                    .check_request_capabilities(
-                        scope,
-                        Some(forward),
-                        connection,
-                        &step,
-                        tainted,
-                        started,
-                    )
+                    .check_request_capabilities(ask, connection, &step, tainted, started)
                     .await
                 {
-                    drop(step); // Any unresolved effect poisons the connection; close below.
-                    // The site already named WHICH capability refused; the
-                    // stamp adds only what is true of every row here.
-                    stamp(&mut denied.row, forward, link);
-                    self.broker
-                        .record_request(sandbox, denied.row, started)
-                        .await;
-                    let _ = socket.write_all(&failure()).await;
-                    return denied.close_reason;
-                }
+                    Ok(checked) => checked,
+                    Err(mut denied) => {
+                        drop(step); // Any unresolved effect poisons the connection; close below.
+                        // The site already named WHICH capability refused (or
+                        // neither, on an unarmed host door); the stamp adds
+                        // only what is true of every row here.
+                        stamp(&mut denied.row, ask, link);
+                        // A refusal that read an owner names it on the CLOSE
+                        // row too, so the connection's two rows agree.
+                        if let super::RowActor::Owner(owner) = denied.actor {
+                            link.owner = owner;
+                        }
+                        self.broker
+                            .record_request(denied.actor, denied.row, started)
+                            .await;
+                        let _ = socket.write_all(&failure()).await;
+                        return denied.close_reason;
+                    }
+                };
+                link.owner = checked.owner;
 
                 // Hygiene first: a step the core answered itself never
                 // reaches `cross`, so it puts ZERO frames on the mesh.
                 let crossing = match crossing_reply(&step) {
-                    Some(expect) => Some(self.cross(scope, forward, link, message, expect).await),
+                    Some(expect) => Some(self.cross(ask, link, message, expect).await),
                     None => None,
                 };
                 let request_index = crossing.as_ref().and_then(|c| c.request_index);
@@ -484,7 +517,7 @@ impl AgentDoors {
                         if record.outcome != Outcome::Served {
                             // The right type and an unparsable body: a reply
                             // this side cannot decode is a wire violation.
-                            failed = Some(violation(link, forward, "identities answer"));
+                            failed = Some(violation(link, ask, "identities answer"));
                         }
                         (frame, record)
                     }
@@ -525,7 +558,7 @@ impl AgentDoors {
                 // The ONE `Record` mapping. The mode handed to it is a
                 // constant, not a read: no local grant verdict ran.
                 let mut row = request_row(
-                    &sandbox.0.to_string(),
+                    &ask.sandbox_id(),
                     connection,
                     record,
                     EnforcePosture::Off,
@@ -540,10 +573,15 @@ impl AgentDoors {
                     row.reason = reason.into();
                     row.detail = String::new();
                 }
-                stamp(&mut row, forward, link);
-                // Both capabilities passed the site for this request.
-                row.presence_capability = scope.capability.0.to_string();
-                row.forward_capability = forward.capability.0.to_string();
+                stamp(&mut row, ask, link);
+                // Both capabilities passed the site for this request — the
+                // ids the site actually judged, which on the host door are
+                // the pair it selected for THIS request.
+                row.presence_capability = checked.presence.0.to_string();
+                row.forward_capability = checked
+                    .forward
+                    .map(|id| id.0.to_string())
+                    .unwrap_or_default();
                 row.request_index = request_index;
                 row.tainted |= tainted;
                 row.bind_attempt = match bind_attempt {
@@ -552,7 +590,9 @@ impl AgentDoors {
                     Some(BindOutcome::Refused(_)) => "refused",
                 }
                 .into();
-                self.broker.record_request(sandbox, row, started).await;
+                self.broker
+                    .record_request(ask.row_actor(link.owner), row, started)
+                    .await;
                 if socket.write_all(&reply).await.is_err() {
                     return "io";
                 }
@@ -576,7 +616,7 @@ impl AgentDoors {
                 // the client's next sign. No request was pending, so no row.
                 Woke::Stream(gone) => {
                     link.stream = Stream::Closed;
-                    return lost(forward, gone);
+                    return lost(ask, gone);
                 }
                 Woke::Client(Ok(0)) => {
                     return if decoder.finish().is_ok() {
@@ -599,13 +639,12 @@ impl AgentDoors {
     /// the round trip, and the reply's type check. Touches no driver state.
     async fn cross(
         &self,
-        scope: AgentScope,
-        forward: &AgentForwardScope,
+        ask: &Ask<'_>,
         link: &mut Link,
         message: Zeroizing<Vec<u8>>,
         expect: u8,
     ) -> Crossing {
-        let target = forward.target_device_uuid.as_str();
+        let target = ask.target().unwrap_or_default();
         let refused = |reason, close| Crossing {
             outcome: Crossed::Failed { reason, close },
             request_index: None,
@@ -614,10 +653,14 @@ impl AgentDoors {
         // transport key, and the local door is strictly better for a local
         // ask. The seat is named by the key-holding seat's own rule — the
         // SOLE binding of this endpoint — so the two ends agree.
+        //
+        // The HOST door is refused here as well as at startup: the startup
+        // check reads a uuid a later snapshot install can change, so this is
+        // the one that holds for the daemon's whole life.
         if self.broker.plane.seat_device_uuid().as_deref() == Some(target) {
             tracing::warn!(
                 target: "mesh",
-                sandbox_id = %scope.sandbox.0,
+                sandbox_id = %ask.sandbox_id(),
                 "agent forwarding target is this seat; refusing without dialing"
             );
             return refused("self_dial", Some("mesh_closed"));
@@ -629,11 +672,7 @@ impl AgentDoors {
             };
             let correlation_id = uuid::Uuid::new_v4().to_string();
             link.correlation_id = Some(correlation_id.clone());
-            let slot = ForwardSlot {
-                sandbox_id: scope.sandbox.0.to_string(),
-                recipe_content_hash: forward.recipe_content_hash.clone(),
-            };
-            match forwarder.open(target, &correlation_id, Some(slot)).await {
+            match forwarder.open(target, &correlation_id, ask.slot()).await {
                 Ok(stream) => link.stream = Stream::Open(stream),
                 Err(error) => {
                     // A refusal is final: this connection never opens again.
@@ -655,10 +694,10 @@ impl AgentDoors {
                             // peer-authored text in the log.
                             tracing::warn!(
                                 target: "mesh",
-                                sandbox_id = %scope.sandbox.0,
+                                sandbox_id = %ask.sandbox_id(),
                                 peer_device_uuid = %target,
                                 %reason,
-                                "the key-holding seat refused this sandbox's agent stream; \
+                                "the key-holding seat refused this seat's agent stream; \
                                  the connection is closed and will not be re-opened"
                             );
                             reason
@@ -666,7 +705,7 @@ impl AgentDoors {
                         ForwardOpenError::Unreachable(detail) => {
                             tracing::warn!(
                                 target: "mesh",
-                                sandbox_id = %scope.sandbox.0,
+                                sandbox_id = %ask.sandbox_id(),
                                 peer_device_uuid = %target,
                                 %detail,
                                 "agent forwarding stream could not be opened"
@@ -688,7 +727,7 @@ impl AgentDoors {
             Ok(answer) => match reply_frame(&answer).filter(|frame| frame.kind() == expect) {
                 Some(frame) => Crossed::Reply(frame),
                 None => {
-                    let (reason, close) = violation(link, forward, "reply type");
+                    let (reason, close) = violation(link, ask, "reply type");
                     Crossed::Failed { reason, close }
                 }
             },
@@ -700,7 +739,7 @@ impl AgentDoors {
                 link.stream = Stream::Closed;
                 Crossed::Failed {
                     reason: "stream_lost",
-                    close: Some(lost(forward, gone)),
+                    close: Some(lost(ask, gone)),
                 }
             }
         };
@@ -720,26 +759,26 @@ enum Woke {
 /// A violation only this door can see: RESET the stream, never FIN it.
 fn violation(
     link: &mut Link,
-    forward: &AgentForwardScope,
+    ask: &Ask<'_>,
     what: &'static str,
 ) -> (&'static str, Option<&'static str>) {
     if let Stream::Open(stream) = &mut link.stream {
         stream.reset();
     }
     link.stream = Stream::Closed;
-    let close = lost(forward, StreamGone::Violation(what.into()));
+    let close = lost(ask, StreamGone::Violation(what.into()));
     ("stream_lost", Some(close))
 }
 
 /// The local connection's close reason for a stream that is over.
-fn lost(forward: &AgentForwardScope, gone: StreamGone) -> &'static str {
+fn lost(ask: &Ask<'_>, gone: StreamGone) -> &'static str {
     let (close, detail) = match gone {
         StreamGone::Lost(detail) => ("mesh_closed", detail),
         StreamGone::Violation(detail) => ("framing", detail),
     };
     tracing::warn!(
         target: "mesh",
-        peer_device_uuid = %forward.target_device_uuid,
+        peer_device_uuid = %ask.target().unwrap_or_default(),
         close,
         %detail,
         "agent forwarding stream ended; closing the local connection"
@@ -752,9 +791,9 @@ fn lost(forward: &AgentForwardScope, gone: StreamGone) -> &'static str {
 /// was attempted — and three fields left EMPTY, because no local grant
 /// verdict ran: there is no enforcement mode, no coverage answer and no
 /// advisory denial to report.
-fn stamp(row: &mut AgentRequestPayload, forward: &AgentForwardScope, link: &Link) {
+fn stamp(row: &mut AgentRequestPayload, ask: &Ask<'_>, link: &Link) {
     row.direction = DIRECTION_DIALED.into();
-    row.peer_device_uuid = forward.target_device_uuid.clone();
+    row.peer_device_uuid = ask.target().unwrap_or_default().to_owned();
     row.correlation_id = link.correlation_id.clone().unwrap_or_default();
     row.posture = String::new();
     row.key_covered = None;

@@ -1,0 +1,897 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! gortyn/4.4: the host door's SELECTOR, as a pure function.
+//!
+//! Kept out of `host_door.rs` so that file stays scrapeable by
+//! `door_sources()` — a test asserting on a reason string would otherwise red
+//! the door's single-producer pin for the wrong reason. Kept out of
+//! `forward_tests.rs` because that module is `cfg(all(test, unix))` and the
+//! selection is platform-neutral: the Windows lane must judge it too.
+
+use proxenos_capabilities::{Capability, CapabilityGrant};
+use proxenos_types::{CapabilityId, SessionId, UserId};
+use time::OffsetDateTime;
+
+use super::host_door::pick_pair;
+
+const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+const OTHER_SEAT: &str = "00000000-0000-4000-8000-0000000000aa";
+
+fn at(secs: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_700_000_000 + secs).unwrap()
+}
+
+/// A User-bound row: both `bound_to_*` absent, which is the shape the store's
+/// query has already narrowed to by the time `pick_pair` sees anything.
+fn user_bound(id: u128, grant: CapabilityGrant, issued: i64, expires: Option<i64>) -> Capability {
+    Capability {
+        id: CapabilityId(uuid::Uuid::from_u128(id)),
+        parent_id: None,
+        grant,
+        bound_to_task: None,
+        bound_to_session: None,
+        owner_user: UserId(uuid::Uuid::from_u128(1)),
+        issued_by_session: SessionId(uuid::Uuid::from_u128(2)),
+        issued_at: at(issued),
+        expires_at: expires.map(at),
+        revoked_at: None,
+        revoke_reason: None,
+        label: "ssh-agent-forward".into(),
+    }
+}
+
+fn forward_to(seats: &[&str]) -> CapabilityGrant {
+    CapabilityGrant::AgentForward {
+        target_device_uuids: seats.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}
+
+fn brokering(id: u128, issued: i64) -> Capability {
+    user_bound(id, CapabilityGrant::AgentBrokering, issued, None)
+}
+
+fn forward(id: u128, seats: &[&str], issued: i64) -> Capability {
+    user_bound(id, forward_to(seats), issued, None)
+}
+
+/// `now`, for every case that is not about expiry.
+fn now() -> OffsetDateTime {
+    at(10_000)
+}
+
+#[test]
+fn the_selector_table() {
+    struct Case {
+        name: &'static str,
+        rows: Vec<Capability>,
+        want: Option<(u128, u128)>,
+    }
+    let cases = vec![
+        Case {
+            name: "an owner holding nothing arms nothing",
+            rows: vec![],
+            want: None,
+        },
+        Case {
+            name: "the brokering half alone is not a pair",
+            rows: vec![brokering(10, 0)],
+            want: None,
+        },
+        Case {
+            name: "the forward half alone is not a pair",
+            rows: vec![forward(20, &[SEAT], 0)],
+            want: None,
+        },
+        Case {
+            name: "a full pair arms the door",
+            rows: vec![brokering(10, 0), forward(20, &[SEAT], 0)],
+            want: Some((10, 20)),
+        },
+        Case {
+            name: "a forward capability for ANOTHER seat never covers this one",
+            rows: vec![brokering(10, 0), forward(20, &[OTHER_SEAT], 0)],
+            want: None,
+        },
+        Case {
+            name: "a capability naming several seats, this one among them, covers",
+            rows: vec![brokering(10, 0), forward(20, &[OTHER_SEAT, SEAT], 0)],
+            want: Some((10, 20)),
+        },
+        Case {
+            // The lattice BOTTOM, held rather than required: it forwards
+            // nowhere, so it covers nothing — including this seat.
+            name: "a forward capability naming NO seat covers nothing",
+            rows: vec![brokering(10, 0), forward(20, &[], 0)],
+            want: None,
+        },
+        Case {
+            name: "the oldest live half of each kind is chosen",
+            rows: vec![
+                brokering(11, 50),
+                brokering(10, 10),
+                forward(21, &[SEAT], 60),
+                forward(20, &[SEAT], 20),
+            ],
+            want: Some((10, 20)),
+        },
+        Case {
+            name: "a tie on issued_at breaks on the id, deterministically",
+            rows: vec![
+                brokering(11, 0),
+                brokering(10, 0),
+                forward(21, &[SEAT], 0),
+                forward(20, &[SEAT], 0),
+            ],
+            want: Some((10, 20)),
+        },
+        Case {
+            // Filtering expiry AFTER the pick would let this expired oldest
+            // shadow the live newer one and refuse a door that is armed.
+            name: "an expired oldest half never shadows a live newer one",
+            rows: vec![
+                user_bound(9, CapabilityGrant::AgentBrokering, 0, Some(5)),
+                brokering(10, 100),
+                user_bound(19, forward_to(&[SEAT]), 0, Some(5)),
+                forward(20, &[SEAT], 100),
+            ],
+            want: Some((10, 20)),
+        },
+        Case {
+            name: "an expired pair arms nothing",
+            rows: vec![
+                user_bound(9, CapabilityGrant::AgentBrokering, 0, Some(5)),
+                user_bound(19, forward_to(&[SEAT]), 0, Some(5)),
+            ],
+            want: None,
+        },
+        Case {
+            // Decision 14's A→B→A story: tag 28 carries no seat, so one
+            // brokering half serves every seat the owner ever arms, and the
+            // two halves need never have been issued together.
+            name: "the halves are chosen independently, from different pairs",
+            rows: vec![
+                brokering(10, 0),
+                forward(21, &[OTHER_SEAT], 5),
+                forward(22, &[SEAT], 900),
+            ],
+            want: Some((10, 22)),
+        },
+    ];
+    for case in cases {
+        let got = pick_pair(&case.rows, SEAT, now());
+        let want = case.want.map(|(p, f)| (id_of(p), id_of(f)));
+        assert_eq!(got, want, "{}", case.name);
+    }
+}
+
+fn id_of(n: u128) -> CapabilityId {
+    CapabilityId(uuid::Uuid::from_u128(n))
+}
+
+/// Expiry is read against the instant the caller passes, not a fresh clock
+/// read inside the selector: one request judges every row by one `now`.
+#[test]
+fn expiry_is_judged_against_the_instant_the_caller_passes() {
+    let rows = vec![
+        user_bound(10, CapabilityGrant::AgentBrokering, 0, Some(100)),
+        user_bound(20, forward_to(&[SEAT]), 0, Some(100)),
+    ];
+    assert!(pick_pair(&rows, SEAT, at(99)).is_some(), "live at 99");
+    assert!(
+        pick_pair(&rows, SEAT, at(100)).is_none(),
+        "expiry is exclusive: a row expiring AT `now` is spent"
+    );
+    assert!(pick_pair(&rows, SEAT, at(101)).is_none(), "expired at 101");
+}
+
+/// A capability of an unrelated kind never stands in for either half — the
+/// store filters by kind, and the selector matches on grant CONTENT, so a row
+/// that reached it wrongly is still refused.
+#[test]
+fn an_unrelated_grant_is_never_either_half() {
+    let rows = vec![
+        user_bound(10, CapabilityGrant::SystemMetadata, 0, None),
+        user_bound(20, CapabilityGrant::CapabilityIssue, 0, None),
+    ];
+    assert_eq!(pick_pair(&rows, SEAT, now()), None);
+}
+
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// One generated row: a kind, an age, an optional expiry, and (for a
+    /// forward grant) the seats it names.
+    ///
+    /// The `issued_at` range is deliberately TINY. A wide one makes ties
+    /// vanishingly rare, and the order-independence property is exactly
+    /// about ties — a first draft using `0..20_000` stayed green against a
+    /// splice that dropped the id tie-break, which is how this range was
+    /// chosen rather than guessed.
+    fn row() -> impl Strategy<Value = (bool, Vec<bool>, i64, Option<i64>)> {
+        (
+            any::<bool>(),
+            proptest::collection::vec(any::<bool>(), 0..3),
+            0i64..3,
+            proptest::option::of(0i64..20_000),
+        )
+    }
+
+    fn build(rows: &[(bool, Vec<bool>, i64, Option<i64>)]) -> Vec<Capability> {
+        rows.iter()
+            .enumerate()
+            .map(|(n, (is_brokering, seats, issued, expires))| {
+                let grant = if *is_brokering {
+                    CapabilityGrant::AgentBrokering
+                } else {
+                    forward_to(
+                        &seats
+                            .iter()
+                            .map(|mine| if *mine { SEAT } else { OTHER_SEAT })
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                user_bound(n as u128 + 1, grant, *issued, *expires)
+            })
+            .collect()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+
+        /// Whatever the selector returns satisfies every predicate the door
+        /// relies on: the ids exist among the rows, the brokering half is a
+        /// tag 28, the forward half COVERS this seat under the engine's own
+        /// lattice, and neither is expired.
+        #[test]
+        fn a_chosen_pair_always_satisfies_every_predicate(rows in proptest::collection::vec(row(), 0..8)) {
+            use proxenos_capabilities::Attenuable as _;
+            let rows = build(&rows);
+            let Some((presence, forward)) = pick_pair(&rows, SEAT, now()) else { return Ok(()); };
+            let required = forward_to(&[SEAT]);
+            let find = |id: CapabilityId| rows.iter().find(|c| c.id == id).expect("a chosen id is one of the rows");
+            let presence = find(presence);
+            let forward = find(forward);
+            prop_assert!(matches!(presence.grant, CapabilityGrant::AgentBrokering));
+            prop_assert!(required.is_at_most_as_permissive_as(&forward.grant));
+            for cap in [presence, forward] {
+                prop_assert!(cap.expires_at.is_none_or(|e| e > now()));
+            }
+        }
+
+        /// The pick does not depend on the order the store returned the rows
+        /// in: two requests a millisecond apart name the same pair on their
+        /// audit rows.
+        #[test]
+        fn the_pick_is_independent_of_row_order(rows in proptest::collection::vec(row(), 0..8)) {
+            let rows = build(&rows);
+            let forwards: Vec<Capability> = rows.iter().rev().cloned().collect();
+            prop_assert_eq!(pick_pair(&rows, SEAT, now()), pick_pair(&forwards, SEAT, now()));
+        }
+
+        /// A pair EXISTS whenever the rows hold both halves — the selector
+        /// never refuses a door that is in fact armed.
+        #[test]
+        fn a_door_whose_rows_hold_both_halves_is_never_refused(rows in proptest::collection::vec(row(), 0..8)) {
+            use proxenos_capabilities::Attenuable as _;
+            let rows = build(&rows);
+            let required = forward_to(&[SEAT]);
+            let live = |c: &Capability| c.expires_at.is_none_or(|e| e > now());
+            let has_presence = rows.iter().any(|c| live(c) && matches!(c.grant, CapabilityGrant::AgentBrokering));
+            let has_forward = rows.iter().any(|c| live(c) && required.is_at_most_as_permissive_as(&c.grant));
+            prop_assert_eq!(pick_pair(&rows, SEAT, now()).is_some(), has_presence && has_forward);
+        }
+    }
+}
+
+/// The SOCKET (P4-51): the bind's hygiene, the uid gate, and the
+/// identity-checked unlink. Unix-only because the door is.
+#[cfg(unix)]
+mod socket {
+    use super::super::host_door::{
+        DoorSocket, PeerUidReader, bind_door_socket, fatal_door_socket, peer_verdict,
+        run_door_accept_loop,
+    };
+    use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use tempfile::TempDir;
+    use tokio_util::sync::CancellationToken;
+
+    fn uid() -> u32 {
+        rustix::process::getuid().as_raw()
+    }
+
+    /// `<state_dir>/ssh/agent.sock`, as `config::door_socket_path` derives it.
+    fn door_path(dir: &Path) -> PathBuf {
+        crate::config::door_socket_path(dir)
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    /// The happy path: the parent is created AT 0700 and the socket ends up a
+    /// socket at exactly 0600, owned by this uid.
+    #[tokio::test]
+    async fn the_parent_is_created_at_0700_and_the_socket_verified_at_0600() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        assert_eq!(mode_of(path.parent().unwrap()), 0o700, "the parent");
+        assert_eq!(mode_of(&path), 0o600, "the socket");
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_socket()
+        );
+        drop(socket);
+        assert!(!path.exists(), "the Drop unlinks its own socket");
+    }
+
+    /// A parent that already exists WIDE is warned about, tightened and
+    /// re-verified — never refused. There is no secret at rest under `ssh/`,
+    /// and refusing would leave an operator with a door that cannot open and
+    /// a one-line fix they have to find.
+    #[tokio::test]
+    async fn a_wide_parent_is_tightened_rather_than_refused() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::set_permissions(
+            path.parent().unwrap(),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        assert_eq!(mode_of(path.parent().unwrap()), 0o700, "tightened");
+        drop(socket);
+    }
+
+    /// The parent is created AT its mode, never created-then-chmodded.
+    ///
+    /// STRUCTURAL, because the difference is a WINDOW: a `create_dir_all`
+    /// followed by a `set_permissions` ends in the same 0700 directory, so no
+    /// behaviour test can tell the two apart — a splice that swapped them
+    /// stayed green against every test in this module. What is observable is
+    /// the code shape, so that is what this pins.
+    #[test]
+    fn the_parent_is_created_at_its_mode_rather_than_chmodded_into_it() {
+        let src = include_str!("host_door.rs");
+        let create = src
+            .split_once("fn create_parent_at_mode")
+            .expect("create_parent_at_mode moved")
+            .1
+            .split_once("\n}")
+            .expect("create_parent_at_mode is unclosed")
+            .0;
+        assert!(
+            create.contains("DirBuilderExt") && create.contains("builder.mode("),
+            "the parent must be created AT its mode with DirBuilderExt::mode"
+        );
+        assert!(
+            create.contains("DOOR_PARENT_MODE"),
+            "the mode must be the named constant, not a literal that can drift"
+        );
+        assert!(
+            !create.contains("set_permissions") && !create.contains("create_dir_all"),
+            "creating the parent and then chmodding it leaves a window in which the \
+             directory exists at the umask's mode — and that window is the whole \
+             boundary the socket's own mode rests on"
+        );
+    }
+
+    /// The three shapes of parent that REFUSE. A symlink is the sharp one:
+    /// following it would let any process at this uid aim the bind — and the
+    /// Drop's unlink — at a path of its choosing.
+    #[tokio::test]
+    async fn a_symlinked_or_foreign_or_non_directory_parent_refuses_the_bind() {
+        // (what the parent is, a needle the refusal must name)
+        for (shape, needle) in [("symlink", "SYMLINK"), ("file", "not a directory")] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path(dir.path());
+            let parent = path.parent().unwrap();
+            match shape {
+                "symlink" => {
+                    let real = dir.path().join("elsewhere");
+                    std::fs::create_dir_all(&real).unwrap();
+                    std::os::unix::fs::symlink(&real, parent).unwrap();
+                }
+                "file" => std::fs::write(parent, b"not a directory").unwrap(),
+                _ => unreachable!(),
+            }
+            let error = bind_door_socket(&path, uid())
+                .await
+                .map(|_| ())
+                .expect_err(&format!("{shape} must refuse"))
+                .to_string();
+            assert!(error.contains(needle), "{shape}: {error}");
+        }
+        // A parent owned by ANOTHER uid, without needing to be another uid:
+        // the daemon's uid is a PARAMETER, so the test supplies a foreign one.
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let error = bind_door_socket(&path, uid().wrapping_add(1))
+            .await
+            .map(|_| ())
+            .expect_err("a foreign-owned parent must refuse")
+            .to_string();
+        // Named precisely: `chmod_and_verify` ALSO refuses a foreign owner,
+        // with a message that contains "owned by uid" too, so a looser
+        // assertion here passed against a splice that removed the PARENT's
+        // check entirely and let the bind happen first.
+        assert!(
+            error.contains("directory") && error.contains("owned by uid"),
+            "the refusal must name the DIRECTORY's owner, before any bind: {error}"
+        );
+    }
+
+    /// The path itself pre-existing: a symlink, a regular file and a directory
+    /// all REFUSE rather than being replaced. `clear_leftover_door_socket`
+    /// leaves a symlink alone with a WARN, which is right at STARTUP with an
+    /// unset key and wrong here — this daemon is about to bind the name.
+    #[tokio::test]
+    async fn a_pre_existing_non_socket_at_the_path_refuses_the_bind() {
+        for (shape, needle) in [
+            ("symlink", "SYMLINK"),
+            ("file", "not a socket"),
+            ("directory", "not a socket"),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path(dir.path());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            match shape {
+                "symlink" => std::os::unix::fs::symlink(dir.path().join("target"), &path).unwrap(),
+                "file" => std::fs::write(&path, b"mine").unwrap(),
+                "directory" => std::fs::create_dir(&path).unwrap(),
+                _ => unreachable!(),
+            }
+            let error = bind_door_socket(&path, uid())
+                .await
+                .map(|_| ())
+                .expect_err(&format!("{shape} must refuse"))
+                .to_string();
+            assert!(error.contains(needle), "{shape}: {error}");
+            assert!(path.symlink_metadata().is_ok(), "{shape}: left in place");
+        }
+    }
+
+    /// A DEAD socket left by an earlier run is unlinked and replaced; a LIVE
+    /// one is replaced too, but only after the probe establishes that
+    /// something ANSWERED there. Both end with this daemon owning the name.
+    #[tokio::test]
+    async fn a_stale_socket_is_replaced_whether_or_not_anything_answers() {
+        for answering in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path(dir.path());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let squatter = tokio::net::UnixListener::bind(&path).unwrap();
+            let before = std::fs::symlink_metadata(&path).unwrap();
+            let task = if answering {
+                Some(tokio::spawn(async move {
+                    while squatter.accept().await.is_ok() {}
+                }))
+            } else {
+                // Bound but never accepting is still "answers a connect" on a
+                // Unix socket with a backlog, so the DEAD case drops the
+                // listener entirely and leaves only the inode behind.
+                drop(squatter);
+                None
+            };
+            let socket = bind_door_socket(&path, uid())
+                .await
+                .unwrap_or_else(|e| panic!("answering={answering}: {e}"));
+            let after = std::fs::symlink_metadata(&path).unwrap();
+            use std::os::unix::fs::MetadataExt as _;
+            assert_ne!(
+                (before.dev(), before.ino()),
+                (after.dev(), after.ino()),
+                "answering={answering}: the door bound a NEW socket"
+            );
+            assert_eq!(mode_of(&path), 0o600, "answering={answering}");
+            drop(socket);
+            if let Some(task) = task {
+                task.abort();
+            }
+        }
+    }
+
+    /// The identity check: a LATE Drop must not unlink a SUCCESSOR's socket.
+    /// A daemon lingering past a restart would otherwise leave a door that
+    /// answers nothing — indistinguishable, to a client, from an unset key.
+    #[tokio::test]
+    async fn a_late_drop_never_unlinks_a_successors_socket() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let first = bind_door_socket(&path, uid()).await.unwrap();
+        // The successor takes the name, exactly as a restarted daemon would.
+        std::fs::remove_file(&path).unwrap();
+        let second = bind_door_socket(&path, uid()).await.unwrap();
+        drop(first);
+        assert!(
+            path.symlink_metadata().is_ok(),
+            "the late Drop unlinked the successor's socket"
+        );
+        drop(second);
+        assert!(!path.exists(), "the successor's own Drop does unlink it");
+    }
+
+    /// STRICT equality, so root is refused like anyone else: the door forwards
+    /// under the OWNER's capabilities, and a root process is not that owner.
+    #[test]
+    fn the_peer_verdict_table() {
+        // (peer uid, daemon uid, admitted)
+        for (peer, daemon, want) in [
+            (501, 501, true),
+            (502, 501, false),
+            (0, 501, false),
+            (501, 0, false),
+            (0, 0, true),
+            (u32::MAX, 501, false),
+        ] {
+            assert_eq!(peer_verdict(peer, daemon), want, "{peer} vs {daemon}");
+        }
+    }
+
+    /// One channel whose receiver the test keeps, so an assertion can be
+    /// about the QUEUE rather than about a log line.
+    fn watched_handle() -> (
+        proxenos_sandbox::agent::AgentChannelHandle,
+        tokio::sync::mpsc::Receiver<proxenos_sandbox::agent::BoxedAgentStream>,
+    ) {
+        let (sender, receiver) = tokio::sync::mpsc::channel(8);
+        (
+            proxenos_sandbox::agent::AgentChannelHandle::new(sender, CancellationToken::new()),
+            receiver,
+        )
+    }
+
+    /// The uid boundary, asserted on the QUEUE and the client's EOF — never on
+    /// the WARN. The smallest splice that breaks this boundary keeps the WARN
+    /// and the counter and returns the stream instead of dropping it, so a
+    /// log assertion would stay green through it.
+    ///
+    /// Both refusal shapes run: a peer whose uid DIFFERS, and a peer whose
+    /// credentials cannot be read at all. An unreadable credential is not a
+    /// pass; it is the absence of the only evidence this door has.
+    #[tokio::test]
+    async fn a_wrong_uid_or_unreadable_peer_never_reaches_the_queue() {
+        for shape in ["wrong uid", "unreadable credentials"] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path(dir.path());
+            let socket = bind_door_socket(&path, uid()).await.unwrap();
+            let (handle, mut queue) = watched_handle();
+            let stop = CancellationToken::new();
+            let reader: PeerUidReader = match shape {
+                "wrong uid" => {
+                    let daemon = uid();
+                    Arc::new(move |_: &tokio::net::UnixStream| Ok(daemon.wrapping_add(1)))
+                }
+                "unreadable credentials" => Arc::new(|_: &tokio::net::UnixStream| {
+                    Err(std::io::Error::other("no credentials here"))
+                }),
+                _ => unreachable!(),
+            };
+            let loop_stop = stop.clone();
+            let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, loop_stop));
+
+            let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+            use tokio::io::AsyncReadExt as _;
+            let mut byte = [0u8; 1];
+            let read =
+                tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut byte))
+                    .await;
+            assert!(
+                matches!(read, Ok(Ok(0))),
+                "{shape}: the refused client reads EOF, got {read:?}"
+            );
+            assert!(
+                queue.try_recv().is_err(),
+                "{shape}: a peer the door refused reached the driver queue"
+            );
+            stop.cancel();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+        }
+    }
+
+    /// An admitted peer DOES reach the queue — the control that makes the
+    /// refusal above mean something rather than "the loop never works".
+    #[tokio::test]
+    async fn a_matching_uid_reaches_the_queue() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        let (handle, mut queue) = watched_handle();
+        let stop = CancellationToken::new();
+        let reader: PeerUidReader = Arc::new(super::super::host_door::real_peer_uid);
+        let loop_stop = stop.clone();
+        let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, loop_stop));
+        let _client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let admitted = tokio::time::timeout(std::time::Duration::from_secs(5), queue.recv()).await;
+        assert!(
+            matches!(admitted, Ok(Some(_))),
+            "a peer at the daemon's own uid must be admitted, got {:?}",
+            admitted.map(|o| o.is_some())
+        );
+        stop.cancel();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+    }
+
+    /// A fatal accept fault ENDS the loop rather than spinning on it. The
+    /// injection is a socketpair end, whose `accept(2)` the kernel refuses
+    /// `EINVAL` on both platforms.
+    #[tokio::test]
+    async fn a_fatal_accept_fault_ends_the_loop() {
+        let (socket, peer) = fatal_door_socket();
+        let (handle, _queue) = watched_handle();
+        let reader: PeerUidReader = Arc::new(|_: &tokio::net::UnixStream| Ok(0));
+        let task = tokio::spawn(run_door_accept_loop(
+            socket,
+            handle,
+            reader,
+            CancellationToken::new(),
+        ));
+        // Make the "listener" readable so tokio polls the accept at once.
+        use std::io::Write as _;
+        (&peer).write_all(b"x").unwrap();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), task).await;
+        assert!(
+            ended.is_ok(),
+            "the loop must END on a fatal accept fault, not spin or park"
+        );
+    }
+
+    /// Shutdown ends the loop AND unlinks the socket: a door whose socket
+    /// outlives its daemon is the leftover shape that makes a dangling
+    /// `IdentityAgent` line hide the operator's own keys.
+    #[tokio::test]
+    async fn shutdown_ends_the_loop_and_unlinks_the_socket() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        let (handle, _queue) = watched_handle();
+        let stop = CancellationToken::new();
+        let reader: PeerUidReader = Arc::new(super::super::host_door::real_peer_uid);
+        let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, stop.clone()));
+        assert!(path.exists());
+        stop.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("the loop ends on shutdown")
+            .unwrap();
+        assert!(!path.exists(), "shutdown unlinks the door's socket");
+    }
+
+    /// The bind takes the local-seat check's OUTPUT, so "bound before checked"
+    /// does not compile — but nothing stops a future edit from reordering the
+    /// two statements. This scrapes `main.rs` for the order.
+    #[test]
+    fn the_local_seat_check_precedes_the_bind_in_main() {
+        // Anchored on CALL syntax, not bare names: `main.rs` carries prose
+        // about this very ordering, and a substring scrape matched the
+        // comment instead of the code the first time it was written.
+        let main = include_str!("../main.rs");
+        let at = |needle: &str| {
+            main.find(needle)
+                .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
+        };
+        let check = at("config::refuse_forward_seat_if_local(");
+        let bind = at("host_door::bind_door_socket(");
+        let ready = at("        \"ready\"\n    );");
+        assert!(
+            check < bind,
+            "main.rs binds the host door's socket BEFORE checking that its seat is \
+             not this one; a seat that names itself would then own a live socket"
+        );
+        assert!(
+            bind < ready,
+            "the host door binds AFTER the ready line; a line saying the daemon is up \
+             must not precede a door that can still refuse startup"
+        );
+        // And the door is wired after the mesh block, because the seat's own
+        // uuid does not exist until the boot snapshot installs inside it.
+        assert!(
+            at("MeshSupervisor::start") < check,
+            "the local-seat check runs before the supervisor starts, where \
+             `seat_device_uuid()` is still None and the check cannot mean anything"
+        );
+    }
+
+    /// `DoorSocket` is the only thing that unlinks the door's path, and it is
+    /// identity-checked. A second unlink site would be a way to lose a
+    /// successor's socket without this file's tests noticing.
+    #[test]
+    fn the_door_module_has_exactly_one_unlink_of_its_own_path() {
+        let src = include_str!("host_door.rs");
+        assert_eq!(
+            src.matches("remove_file").count(),
+            2,
+            "expected exactly two `remove_file` calls in host_door.rs: the \
+             identity-checked Drop and the stale-socket clear on AddrInUse"
+        );
+        assert!(
+            src.contains("fn clear_stale_socket"),
+            "the stale-socket clear is the second"
+        );
+    }
+
+    /// The type exists to be dropped; naming it here keeps the import honest.
+    #[allow(dead_code)]
+    fn _door_socket_is_named(_: &DoorSocket) {}
+}
+
+// ---- the `agent.connection_closed` vocabulary -----------------------------------
+
+/// The close-reason vocabulary, DECLARED once on the code side.
+///
+/// `proxenos-audit` deliberately registers NO array for these — the PRD gives
+/// it exactly one, for the `agent.request` vocabulary — so unlike a refusal
+/// reason, a close reason has never had a guard. It was appended twice
+/// (`mesh_closed` at gortyn/4.2, `door_closed` at 4.4) by adding a string to a
+/// match arm and a phrase to a proto comment, with nothing anywhere able to
+/// notice.
+///
+/// This is that guard, and it is deliberately the CHEAP half: it does not
+/// register the set, it makes the set's two existing records agree. An append
+/// now has to touch this const AND the proto comment AND move a counted
+/// number, which is three reviewable edits in two files instead of one
+/// literal.
+const AGENT_CLOSED_REASONS: &[&str] = &[
+    "eof",
+    "framing",
+    "io",
+    "sandbox_closed",
+    "capability_denied",
+    "mesh_closed",
+    "door_closed",
+];
+
+/// The proto's own reason comment is the WIRE-side record of the vocabulary;
+/// [`AGENT_CLOSED_REASONS`] is the code-side one. They must say the same
+/// thing, in the same order, and the count is stated as a literal so that
+/// growing the set is a visible arithmetic change rather than a longer list.
+///
+/// Read from DISK rather than `include_str!`ed, the cross-tree mould
+/// `the_two_key_holding_reasons_are_authored_by_the_serving_seat` already
+/// uses: the proto is not in this crate, and a stale copy compiled in would
+/// defeat the point.
+#[test]
+fn the_closed_reason_vocabulary_is_declared_in_lockstep_with_the_proto() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proto/audit_events.proto"
+    );
+    let proto = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("read {path} for the close-reason lockstep: {e}"));
+    let message = proto
+        .split_once("message AgentConnectionClosedPayload {")
+        .expect("AgentConnectionClosedPayload moved")
+        .1;
+    let (comment, _) = message
+        .split_once("string reason = 3;")
+        .expect("the reason field moved");
+    // The comment lines immediately above the field, joined: the vocabulary is
+    // written across three wrapped `//` lines with parenthetical asides.
+    let vocabulary: String = comment
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("//"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        vocabulary.contains("Append-only."),
+        "the proto's reason comment no longer states the append-only discipline; \
+         that sentence is what tells a reader the set cannot be edited in place"
+    );
+    // Each `|`-separated alternative starts with its reason; the rest of the
+    // alternative is prose explaining when it is written.
+    let declared_in_proto: Vec<&str> = vocabulary
+        .split('|')
+        .filter_map(|alternative| {
+            alternative
+                .split_whitespace()
+                .next()
+                .filter(|token| token.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+        })
+        .collect();
+    assert_eq!(
+        declared_in_proto, AGENT_CLOSED_REASONS,
+        "the proto's `agent.connection_closed` reason comment and \
+         AGENT_CLOSED_REASONS disagree. Appending a reason is append-only and \
+         needs BOTH records moved together — and a ruling, not a number bump."
+    );
+    assert_eq!(
+        AGENT_CLOSED_REASONS.len(),
+        7,
+        "the close-reason vocabulary is SEVEN (gortyn/4.4 added `door_closed`, \
+         the host door's listener being shut). An append moves this literal, \
+         which is the point: it cannot be a silent widening."
+    );
+}
+
+/// Every reason a door can put on a close row is in the declared set, and
+/// there are exactly THREE writers of the payload in the tree.
+///
+/// The writer count is the half that catches an append arriving as a NEW
+/// producer rather than as a new string: a fourth construction site would be
+/// a door writing close rows that none of the vocabulary's records knows
+/// about.
+///
+/// What this does NOT catch, stated so nobody over-trusts it: a reason
+/// returned from a match arm deep inside an existing writer's helper, spelled
+/// as a bare literal. Those reach the row through `&'static str` returns that
+/// no scrape can follow. The lockstep test above is the backstop — such a
+/// string would still have to appear in both records to be legitimate, and a
+/// reviewer reading a diff that adds one to neither has the question handed
+/// to them.
+#[test]
+fn every_declared_close_reason_is_reachable_and_the_writers_are_counted() {
+    // The three WRITERS, plus the module that declares the two reasons an
+    // asker chooses between. `door_closed` and `sandbox_closed` reach a row
+    // through `Ask::closed()` rather than as literals in a writer, so for
+    // those two this scrape sees the DECLARATION and the by-value assertion
+    // at the end of this test is the real pin.
+    let sources = [
+        ("agent.rs", include_str!("../agent.rs")),
+        ("forward.rs", include_str!("forward.rs")),
+        ("mesh_agent.rs", include_str!("../mesh_agent.rs")),
+        ("host_door.rs", include_str!("host_door.rs")),
+    ];
+    let writers: usize = sources
+        .iter()
+        .map(|(_, src)| src.matches("AgentConnectionClosedPayload {").count())
+        .sum();
+    assert_eq!(
+        writers, 3,
+        "exactly three sites construct an `agent.connection_closed` payload: the \
+         local door, the forwarding door (both askers), and the key-holding \
+         seat. A fourth is a new producer of this vocabulary and needs its \
+         reasons classified first"
+    );
+
+    // Every declared reason is spelled SOMEWHERE in those writers' sources —
+    // a reason in the records that nothing can ever write is as much a drift
+    // as a reason written that the records do not know.
+    for reason in AGENT_CLOSED_REASONS {
+        let literal = format!("\"{reason}\"");
+        assert!(
+            sources.iter().any(|(_, src)| src.contains(&literal)),
+            "`{reason}` is declared in the close-reason vocabulary but no writer \
+             names it — either it is dead and should be retired deliberately, or \
+             its producer moved out of the scraped sources"
+        );
+    }
+
+    // The two the ASKER chooses between are the structured half, so pin them
+    // by value rather than by scrape.
+    let scope = proxenos_sandbox::agent::AgentScope {
+        sandbox: proxenos_types::SandboxId(uuid::Uuid::from_u128(1)),
+        session: proxenos_types::SessionId(uuid::Uuid::from_u128(2)),
+        capability: CapabilityId(uuid::Uuid::from_u128(3)),
+    };
+    let forward = proxenos_sandbox::agent::AgentForwardScope {
+        target_device_uuid: SEAT.to_owned(),
+        capability: CapabilityId(uuid::Uuid::from_u128(4)),
+        recipe_content_hash: String::new(),
+    };
+    let door = super::host_door::HostDoor::new(SEAT.to_owned());
+    for ask in [
+        super::Ask::Local(scope),
+        super::Ask::Sandbox {
+            scope,
+            forward: &forward,
+        },
+        super::Ask::Host { door: &door },
+    ] {
+        assert!(
+            AGENT_CLOSED_REASONS.contains(&ask.closed()),
+            "an asker's close reason `{}` is not in the declared vocabulary",
+            ask.closed()
+        );
+    }
+}

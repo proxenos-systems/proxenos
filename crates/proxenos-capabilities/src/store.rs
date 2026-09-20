@@ -138,6 +138,43 @@ impl CapabilityStore {
             .collect()
     }
 
+    /// The user's LIVE, USER-bound capabilities of the given grant kinds
+    /// (gortyn/4.4): not revoked, bound to neither a session nor a task.
+    /// Expiry is NOT filtered here — it is a clock read, and the one caller
+    /// evaluates it against the same instant it judges the rest of the row by.
+    ///
+    /// The predicate is `idx_capabilities_active`'s own
+    /// (`owner_user, revoked_at WHERE revoked_at IS NULL`), so SQLite serves
+    /// it from that partial index rather than walking every row the user has
+    /// ever held — measured on a live store holding 57,273 rows for one owner,
+    /// 13 of them live.
+    ///
+    /// **The kind filter is applied to the stored discriminant column BEFORE
+    /// the payload is decoded**, and that is the load-bearing part: the
+    /// row-to-capability `collect` short-circuits, so ONE
+    /// row this build cannot decode — a grant variant appended by a newer
+    /// daemon, say — would otherwise turn every lookup into an `Err` for the
+    /// life of that row. Filtering first means only a row of a kind the caller
+    /// asked for can do that.
+    pub async fn list_live_user_bound(
+        &self,
+        user: UserId,
+        grant_kinds: &[&str],
+    ) -> Result<Vec<Capability>, CapabilityError> {
+        let rows: Vec<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(&format!(
+            "SELECT {CAP_COLUMNS} FROM capabilities \
+             WHERE owner_user = ? AND revoked_at IS NULL \
+             AND bound_to_session IS NULL AND bound_to_task IS NULL"
+        ))
+        .bind(user.0.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .filter(|row| grant_kinds.contains(&row.grant_kind.as_str()))
+            .map(CapabilityRow::into_capability)
+            .collect()
+    }
+
     /// Mark a single capability revoked. Does not cascade — use
     /// [`Self::mark_descendants_revoked`] for that.
     pub async fn mark_revoked(
