@@ -36,6 +36,9 @@ arm, `proxenos/ssh/1` admission, and the ssh-agent signing path.
   only the phone can sign one.
 - **A change of posture takes effect at daemon restart.** `[grants]` is
   launch-defaults only, like the rest of `config.toml`.
+- **Setting `[mesh] serve_agent = true` turns every installed `ssh-signing`
+  record naming a PEER requester into live authority — review them FIRST.**
+  §4a. It applies at every posture: a peer's verdict is enforced at `off` too.
 
 ## 1. Preconditions
 
@@ -156,6 +159,122 @@ filtered from the identities answer and refused by the pre-check with NO
 `grant.denied` row, and the client sees only `Permission denied (publickey)`.
 The control is what turns that silence into a withheld-count row you can
 read.
+
+### 4a. Before setting `serve_agent`
+
+**Setting `[mesh] serve_agent = true` turns every installed `ssh-signing`
+record that names a PEER requester into live authority, in one restart.** Those
+records were approved on the phone while this dimension was inert, and the
+phone's rendering cannot yet show a requester subtitle. Review them before the
+restart, not after.
+
+**This step applies at every posture, `off` included.** A peer's `ssh-signing`
+verdict is enforced whatever `enforce` says — it is a property of the requester
+type, not a posture read — so `enforce = "off"` does not hold this back and
+`audit` does not make it advisory.
+
+Three reads before the restart, and one after. The first two say what is
+installed; the third says what the named seats can do with it.
+
+**1. What is installed, on the screen.** The app's Grants pane (tag 99) renders
+the installed set, every record's semantics included. There is no CLI for it:
+`proxenos-test-client` has no `grants` verb as of gortyn/4.4.
+
+**2. What is installed, from the artifact.** In a checkout of the code repo,
+verify the file offline and read the records back (§5 of the ceremony runbook,
+pointed at the INSTALLED artifact):
+
+```sh
+cd spikes/iroh-mesh
+cargo run --example verify_grant_set -- \
+  <state_dir>/mesh/grant-set.bin <root-pub.sec1> <this seat's device uuid> \
+  > ~/grant-evidence/verify-installed.json
+```
+
+The records you are reviewing are this seat's `ssh-signing` records with a
+non-empty `binding.requester_device_uuids` — the same three conditions the
+daemon applies before it warns (class, `seat_device_uuid`, `subject_user`):
+
+```sh
+# SEAT: this seat's device uuid (§1). SUBJECT: the subject user the records
+# were composed for. They are the two values the daemon itself compares.
+jq --arg seat "$SEAT" --arg subject "$SUBJECT" '
+    [.records[]
+     | select(.class == "ssh-signing")
+     | select(.seat_device_uuid == $seat and .subject_user == $subject)
+     | select(.binding.requester_device_uuids | length > 0)
+     | {grant_id,
+        requesters: .binding.requester_device_uuids,
+        keys: .binding.key_fingerprints,
+        kinds: .binding.kinds,
+        human_in_loop, not_before_unix, expires_at_unix}]' \
+  ~/grant-evidence/verify-installed.json
+```
+
+A record whose window has already CLOSED is not warned about below; a
+SCHEDULED one, whose window opens later, is — it can become live without
+another install or another restart.
+
+**Cross-check the file against what the daemon actually has**: the installed
+set lives in the daemon's memory for the life of the process (§6), so a file
+copied in since the last install is not yet authority, and a file replaced by
+hand is not either. Compare `seq` in the JSON with the newest
+`grant.set_installed` row:
+
+```sh
+proxenos-test-client query-audit --kind grant.set_installed --limit 200 | tail
+```
+
+(`query-audit` prints oldest rows first; take the tail.) If the two disagree,
+resolve that before touching `serve_agent` — the read-back below describes the
+daemon's set, not the file's.
+
+**3. For each named requester seat, whether its own host agent door is on.** A
+requester row authorizes the SEAT, not a person on it: anything that can reach
+that seat's host agent door asks with the seat's authority, and this seat
+cannot tell those requests apart. On each named seat:
+
+```sh
+test -S "$(sed 's/\.sock$/-agent.sock/' <state_dir>/socket-path)" \
+  && echo "host agent door OPEN on this seat"
+```
+
+That path is the daemon's IPC socket's SIBLING in its runtime directory —
+`<dir>/proxenos-<uid>.sock` gives `<dir>/proxenos-<uid>-agent.sock` — and it
+is not under the state directory. (`<state_dir>/socket-path` is what proxd
+writes its listen path into; the command substitution drops its trailing
+newline.) A socket there means that seat's proxd is running with
+`ssh_agent_forward_seat` set, and every process at that seat's uid can ask this
+seat to sign, indistinguishably from its operator.
+
+This is a point-in-time reading, and nothing here reports it back: a seat's
+door can be opened later, by anyone at that seat's uid, without this seat
+learning of it. What you are deciding is whether the seat, not the person, is
+one you authorize.
+
+**4. Restart, and read the WARN lines back.** One line per installed
+`ssh-signing` record naming a peer requester, at WARN, on the `grants` target:
+
+```
+serve_agent: this ssh-signing record names a PEER requester — within its
+validity window, any principal on that seat can ask for these keys
+```
+
+Each carries `grant_id`, `requesters`, `keys`, `kinds`, `users`/`any_user`,
+the destination fields, `human_in_loop`, the window, and `valid_now`. **They
+must match the list you reviewed, one for one.** Three other shapes are not
+that list and mean the review has not happened yet:
+
+- `serve_agent is set but NO grant set is installed` — the set has not landed
+  (or the first poll tick has not run). Review once it does.
+- `serve_agent is set but this seat resolves no device_uuid` / `has no subject
+  user` — the seat authorizes nothing yet.
+- An INFO, `serve_agent: no installed ssh-signing record names a peer
+  requester, so no peer can be served yet` — nothing peer-facing is live.
+
+A later install repeats the WARN only for the authority that install ADDED or
+CHANGED, so a sequence-only refresh is quiet by design; the full inventory is
+the startup read.
 
 ## 5. Rollback — four tiers
 

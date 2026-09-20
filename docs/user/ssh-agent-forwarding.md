@@ -1,0 +1,371 @@
+# SSH-agent forwarding over the mesh (the host agent door)
+
+This guide is for the seat you sit at. It replaces `ForwardAgent yes`: instead
+of copying your agent's socket onto a remote host and trusting everything that
+runs there, this seat opens its OWN agent socket — the **host agent door** —
+and every request that arrives at it is carried over the mesh to a seat that
+holds the keys, which decides what it will sign. Nothing about your keys moves;
+this seat never had them.
+
+Three seats, named the way the rest of this page names them:
+
+| | Role |
+|---|---|
+| **R** | This seat — the one you run `ssh` from. It holds no keys. It runs the host agent door. |
+| **K** | The **key-holding** seat: it holds the private keys, serves `proxenos/agent/1` (`[mesh] serve_agent = true`), and its signed grant decides what R may use. |
+| **T** | The **target** you are logging in to: a `<device-uuid>.mesh` host, reached through the fleet-SSH bridge. |
+
+K's answer is the control. R's door adds no authority of its own: it forwards,
+and K's `ssh-signing` grant record — which names R as a requester, and names
+the keys — decides. That verdict is enforced at every grant posture K runs in.
+
+## Read this first: who can use the door
+
+The door's only admission check is the **uid**. It is a Unix socket beside the
+daemon's own IPC socket, in the daemon's runtime directory, and it admits any
+peer running as the user proxd runs as.
+
+So, while the door is open:
+
+- **Every process at this uid that can reach the daemon's runtime directory
+  can ask K to sign**, and its requests are indistinguishable from the ones
+  you make by hand. An un-sandboxed harness you started is in that set.
+- **A process at this uid can turn the door ON** without you: it can write the
+  launch default, restart the daemon, and arm the pair through the owner's IPC
+  authority it already shares. "I hand-edited the config file" is a control
+  against the app and against IPC callers — not against a process running as
+  you.
+- **A sandbox is NOT in that set**, unless you bind the daemon's runtime
+  directory into it yourself. proxd WARNs at sandbox create when a bind covers
+  the daemon's state or runtime directory, read-only binds included.
+- The controls that stand OUTSIDE this uid are **K's requester row** — the
+  grant record that names R and the keys — and an **organization ceiling**.
+  Those are the ones that still hold if this machine is not what you think
+  it is.
+- **K's approver cannot see whether R's door is on.** Approving a grant that
+  names R as a requester authorizes everything at R's uid, for the life of
+  that record's window.
+
+The daemon says the same thing at startup, once, at WARN:
+
+```
+the host agent door is OPEN: every process at this uid can ask the named seat
+to sign, under the owner's capabilities, and its requests are
+indistinguishable from the operator's own
+```
+
+Default off. Turn it on when the trade above is one you mean to make.
+
+## Where the door's socket is
+
+It is the daemon IPC socket's **sibling** in the daemon's runtime directory —
+`<dir>/proxenos-<uid>.sock` gives `<dir>/proxenos-<uid>-agent.sock`. Not under
+the state directory: the state directory is a directory you are allowed to
+share with a sandbox, and the runtime directory is not.
+
+- Linux: `/run/user/<uid>/proxenos-<uid>-agent.sock`
+- macOS: under the per-user temporary directory,
+  `/var/folders/…/T/proxenos-<uid>-agent.sock`
+
+Three ways to learn the exact path on a seat:
+
+1. The startup WARN above carries it as `path=…`.
+2. From the daemon's own discovery file:
+
+   ```sh
+   sed 's/\.sock$/-agent.sock/' "$STATE_DIR/socket-path"
+   ```
+
+3. `proxenos-ssh enable --identity-agent` prints the path it wrote.
+
+Why there, measured on a Linux seat: with the door under the state directory,
+a probe inside a container-tier sandbox holding a READ-ONLY bind of that
+directory reached the door and was admitted; with the door in the runtime
+directory, the same probe finds no door through that bind. The observation is
+in
+[`docs/prds/gortyn/results/M4.4-door-location.md`](../prds/gortyn/results/M4.4-door-location.md).
+
+## Turning it on
+
+In this order. Step 5 refuses unless step 2 has already happened.
+
+### 1. On K — the seat with the keys
+
+K serves the tenant (`[mesh] serve_agent = true`, with a resolvable
+`ssh_agent_socket`), and an installed `ssh-signing` grant record names **R's
+device uuid** as a requester and names the keys R may use. Composing,
+approving and installing that record is the grant ceremony; reviewing it before
+serving is
+[`docs/prds/gortyn/phase-1-grant-arming-runbook.md`](../prds/gortyn/phase-1-grant-arming-runbook.md)
+§4a. Nothing you do on R can widen it.
+
+### 2. On R — name the seat, and restart
+
+`ssh_agent_forward_seat` names K. It is a **top-level** key in
+`<state_dir>/config.toml`:
+
+```toml
+ssh_agent_forward_seat = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b"
+
+[mesh]
+# … the rest of your mesh table
+```
+
+**Put it above every `[…]` table.** A top-level key written after a table
+header belongs to that table in TOML, and the daemon refuses to start on an
+unknown key inside `[mesh]`.
+
+The flag `--ssh-agent-forward-seat` and the environment variable
+`PROXENOS_SSH_AGENT_FORWARD_SEAT` set the same thing and win over the file.
+The uuid must be canonical — lowercase, hyphenated, 36 characters, exactly as
+`proxenos-test-client fleet view` spells it. It is refused rather than
+rewritten.
+
+Restart proxd. It refuses to start, naming the key and where the value came
+from, when:
+
+- the platform is Windows (the door is Unix-only);
+- the value is not a canonical device uuid;
+- there is no `[mesh]` table;
+- the value names **this** seat;
+- the runtime directory is not a real directory, owned by this user, at mode
+  0700 — which is what you get with neither `XDG_RUNTIME_DIR` nor `TMPDIR` set
+  (a systemd system unit, `sudo`, `cron`), because the path then falls back to
+  `/tmp`. The refusal names the remedy.
+
+A successful start logs the OPEN warning above. The door exists now, and
+refuses every request until the next step.
+
+### 3. On R — arm the door
+
+The key declares the socket; **the pair supplies the authority.** Arming issues
+two ordinary owner capabilities, which is also why disarming is an ordinary
+revoke:
+
+```sh
+proxenos-test-client cap arm-agent-forward <SEAT_UUID>
+```
+
+`<SEAT_UUID>` is K's device uuid — the same value you put in the config.
+The command issues the `agent_forward` half covering that one seat, then the
+`agent_brokering` half, both User-bound, both with the label
+`ssh-agent-forward:<seat>`, neither with an expiry. It prints JSON:
+
+```json
+{
+  "seat": "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b",
+  "label": "ssh-agent-forward:6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b",
+  "agent_forward": { "capability_id": "…", "state": "issued" },
+  "agent_brokering": { "capability_id": "…", "state": "issued" }
+}
+```
+
+Each half is judged on its own. `"state": "reused"` means a live half already
+qualified and a second was not issued — the `agent_brokering` half carries no
+seat, so one of them serves every seat you arm. The command refuses only when
+**both** halves are already live, and then it names both ids and the revoke
+command for each. It also refuses to reuse a half that carries an expiry,
+rather than guess whether the expiry is still in the future.
+
+If the second issue fails, the first one stands: the message names the id that
+landed, and re-running the command completes the pair.
+
+### 4. Check the door before you point ssh at it
+
+```sh
+SSH_AUTH_SOCK=<door path> ssh-add -l
+```
+
+MEASURED 2026-09-19 with Apple OpenSSH_10.3p1 (LibreSSL 3.3.6): the two
+answers you care about are told apart by the client's own words.
+
+| What `ssh-add -l` prints | What it means |
+|---|---|
+| `error fetching identities: agent refused operation` (exit 1) | The door is not armed. Go back to step 3. |
+| `The agent has no identities.` | The door is armed, and K's grant covers no key for this seat. The grant is the thing to change. |
+| One or more key lines | Armed, and those are the keys K will offer you. |
+
+### 5. On R — point ssh at the door
+
+```sh
+proxenos-ssh enable --identity-agent
+```
+
+This adds one line, `IdentityAgent "<door>"`, to `~/.ssh/config.d/proxenos`, so
+that for hosts named `*.mesh` ssh asks the door instead of your own agent. If
+you already have that include, add `--force`; a forced regenerate says out loud
+which way the `IdentityAgent` line flipped, in both directions.
+
+`enable` refuses, before it touches `~/.ssh`, when:
+
+- this is Windows;
+- it cannot read `<state_dir>/socket-path` (proxd is not running with that
+  state dir);
+- the door's socket does not exist at the derived path.
+
+That last check is a single `lstat` — `enable` never connects. Two things it
+therefore cannot see: a socket file left behind by a proxd that **crashed**,
+and whether the door is **armed**. It prints the arm command on success for
+that reason.
+
+The path is **frozen** into the file at `enable` time, unlike the two hook
+lines, which re-read the daemon's socket path on every dial. If proxd's socket
+path ever changes — a different `XDG_RUNTIME_DIR`, a different state dir — re-run
+`proxenos-ssh enable --force --identity-agent`.
+
+## Which hosts the line actually wins
+
+ssh keeps the **first** value it obtains for a keyword, and it evaluates
+`Match final` blocks only on a second pass. So the honest statement is: *a live
+line replaces your agent for hosts named `*.mesh`, and it loses to any
+`IdentityAgent` ssh obtained earlier.* A short alias — `Host odin` with
+`HostName <uuid>.mesh` — is not a `*.mesh` name on the first pass, which is
+where a `Host *` of yours is read.
+
+MEASURED 2026-09-19 with `ssh -G` on Apple OpenSSH_10.3p1 (LibreSSL 3.3.6),
+and pinned as a regression by
+`openssh_identity_agent_precedence_direct_name_versus_short_alias`
+(`crates/proxenos-ssh/src/enable.rs`), which re-runs these nine rows against
+the ssh on the machine running the test suite:
+
+| # | You ask ssh for | Your `~/.ssh/config` | ssh uses |
+|---|---|---|---|
+| 1 | `<uuid>.mesh` | the Include above your `Host * IdentityAgent` | **the door** |
+| 2 | a short alias | the alias, then your `Host * IdentityAgent` | your agent |
+| 3 | a short alias | the alias block carries the door's line, above your `Host *` | **the door** |
+| 4 | a short alias | the alias block carries the door's line, below your `Host *` | your agent |
+| 5 | `<uuid>.mesh` | your `Host * IdentityAgent` above the Include | your agent |
+| 6 | `<uuid>.mesh` | the door's line only in the `Match final` block | your agent |
+| 7 | a host that is not `*.mesh` | the Include and your `Host * IdentityAgent` | your agent |
+| 8 | a short alias | the Include, and no `IdentityAgent` of your own anywhere | **the door** |
+| 9 | a host that is not `*.mesh` | the Include, and no `IdentityAgent` of your own | no `IdentityAgent` at all |
+
+Rows 1, 3, 6, 7, 8 and 9 are about what `enable` writes — the include's body
+goes into BOTH blocks (row 6 is the variant that would lose), and `enable`
+hoists the `Include` line above your first `Host`/`Match` block (which is what
+wins row 1 and prevents row 5). Rows 2, 4 and 5 are OpenSSH's own rule.
+
+**The alias workaround (row 3).** If you reach K's targets through a short
+alias and you have a `Host *  IdentityAgent` of your own, put the door's line
+in the alias's own block, above that `Host *`:
+
+```
+Host tunnel
+    HostName 6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh
+    IdentityAgent "/run/user/1000/proxenos-1000-agent.sock"
+
+Host *
+    IdentityAgent /my/own/agent.sock
+```
+
+That block is yours: `enable` never writes to `~/.ssh/config` beyond the
+`Include` line, so it will not maintain the path for you. If proxd's socket
+path changes, this copy is one more place to fix.
+
+## What you get through the door
+
+`ssh-add -l` through the door lists **only the keys K's grant covers** for this
+seat. Two things are deliberately missing from that list:
+
+- keys K holds that R's requester row does not name;
+- keys covered only by a **prompt-marked** record — a record that asks a human
+  to approve each use. Cross-seat prompting does not exist yet, so such a key
+  is withheld from the list rather than offered and then refused.
+
+And a listed key still has to be one **T** accepts. If T's `authorized_keys`
+names a key K will not offer, you get `Permission denied (publickey)` with
+nothing wrong at either end of the mesh.
+
+<!-- PROBE-1: replace this paragraph's expectation with the MEASURED sentence
+     from results/M4.4-probes.md — whether a stock OpenSSH client asks the
+     agent to sign with a key the agent did not list. -->
+The design expects a stock client not to ask the agent to sign with a key the
+agent did not list, so an unlisted key should simply not be offered to T.
+Either way, K's verdict is the control: an unlisted key is one K refuses to
+sign with.
+
+## ControlMaster and revocation
+
+A multiplexed session does **no new user authentication**. So revoking the
+door's authority stops the *next* request — including on a connection that is
+already open — but it does not close a session that is already up, and it does
+not close a `ControlMaster` that later sessions are riding.
+
+Close the master yourself:
+
+```sh
+ssh -O exit <host>
+```
+
+The include's commented `ControlMaster` recommendation is unchanged by any of
+this.
+
+## Turning it off
+
+**The order matters.** Rewrite the ssh config BEFORE you unset the key, or the
+`IdentityAgent` line points at a socket that no longer exists.
+
+1. **Disarm.** Revoke *either* half:
+
+   ```sh
+   proxenos-test-client cap revoke <capability_id>
+   ```
+
+   The next request through the door is refused, including on a connection
+   that is already open. A revoked row never serves again: nothing re-mints
+   it, and it stays revoked across restarts. Re-arming is an explicit act —
+   and if you revoked one half, re-arming reuses the half that is still live
+   (`"state": "reused"`).
+
+2. **Take the line out of your ssh config**, by regenerating without the flag:
+
+   ```sh
+   proxenos-ssh enable --force
+   ```
+
+3. **Then** unset `ssh_agent_forward_seat` and restart proxd. Stopping proxd
+   unlinks the socket, and a leftover one is removed at the next startup with
+   the key unset.
+
+<!-- PROBE-2: replace this paragraph's expectation with the MEASURED sentence
+     from results/M4.4-probes.md — what a stock OpenSSH client does with an
+     `IdentityAgent` that names an absent path, and one that names a leftover
+     socket file. -->
+A line left pointing at a door that is gone is the hazard this order avoids.
+The design expects OpenSSH not to fall back from a dangling `IdentityAgent` to
+`SSH_AUTH_SOCK`, which would mean your own keys are simply unavailable for
+every `.mesh` host until you fix the file. If `.mesh` logins start failing
+after you unset the key, this is the first thing to check.
+
+## When something is refused
+
+| What you see | What it is | What to do |
+|---|---|---|
+| `ssh-add -l`: `error fetching identities: agent refused operation` | The door is open but not armed. | `proxenos-test-client cap arm-agent-forward <SEAT_UUID>` |
+| `ssh-add -l`: `The agent has no identities.` | Armed; K's grant covers no key for this seat. | Review K's `ssh-signing` record — the keys, and R's requester row. |
+| proxd will not start, naming `ssh_agent_forward_seat` | Windows, a non-canonical uuid, no `[mesh]` table, the seat is this seat, or the runtime directory is not a private directory this user owns. | The refusal names which one, where the value came from, and the remedy. |
+| proxd will not start, naming an unknown key in `[mesh]` | The TOML trap: `ssh_agent_forward_seat` was written after a table header. | Move it above every `[…]` table. |
+| `enable`: `the host agent door's socket … does not exist` | The key is unset, or proxd has not been restarted since it was set. | Set the key, restart proxd, re-run. |
+| `enable`: cannot read `<state_dir>/socket-path` | proxd is not running with that state dir. | Start proxd, or pass the seat's `--state-dir`. |
+| `enable` on Windows: `--identity-agent is not supported on Windows` | There is no door on Windows. | Re-run `enable` without the flag. |
+| ssh to a `.mesh` host: `Permission denied (publickey)` | T does not accept any key K offered, or the key you expected is withheld. | Compare `ssh-add -l` through the door with T's `authorized_keys`. |
+| Your own keys stop working for `.mesh` hosts | A live `IdentityAgent` line is in effect — this is what it does. | `proxenos-ssh enable --force` to remove the line, or use a non-`.mesh` name. |
+| proxd logs `the host agent door is configured but NOT ARMED` | The first refusal of a streak; it names the arm command. | Arm it, or unset the key if you did not mean to open the door. |
+
+A denial at K's end is K's to explain: R's door runs no grant verdict of its
+own and never reads its own seat's posture.
+
+## Windows
+
+There is no host agent door on Windows. `ssh_agent_forward_seat` refuses
+daemon startup, and `proxenos-ssh enable --identity-agent` refuses without
+touching `~/.ssh`. Nothing else about `enable`, the fleet-SSH bridge, or a
+Windows seat's own keys changes.
+
+## See also
+
+- [`crates/proxenos-ssh/README.md`](../../crates/proxenos-ssh/README.md) — what
+  `enable` writes, and what the include costs.
+- [`docs/prds/gortyn/phase-1-grant-arming-runbook.md`](../prds/gortyn/phase-1-grant-arming-runbook.md)
+  — K's side: reviewing the requester rows before serving, and the rollback
+  tiers.
