@@ -146,6 +146,27 @@ async fn main() -> anyhow::Result<()> {
         cfg!(target_os = "windows"),
     )?;
 
+    // gortyn/4.4 P4-48: the same doctrine one key later, for the DIALING half.
+    // `ssh_agent_forward_seat` names the seat this daemon's host-side agent door
+    // forwards to; it refuses here — before the store opens — on a platform
+    // without the door, on a non-canonical uuid, or without a [mesh] table.
+    // Whether the seat is THIS seat cannot be judged yet: the local uuid exists
+    // only after the boot snapshot installs inside `MeshSupervisor::start`, so
+    // that check is the door's, not startup's.
+    config::refuse_forward_seat_if_unsatisfiable(
+        launch.ssh_agent_forward_seat.as_ref(),
+        mesh_file.is_some(),
+        cfg!(target_os = "windows"),
+    )?;
+    if launch.ssh_agent_forward_seat.is_some() {
+        // A path over `sun_path` would otherwise surface at bind time as a bare
+        // `InvalidInput` naming neither the length nor the remedy.
+        config::refuse_door_path_if_too_long(
+            &config::door_socket_path(&state_dir),
+            config::SUN_PATH_LEN,
+        )?;
+    }
+
     // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
     // honour — arming without enrollment, an unparseable posture, a zero
     // staleness ceiling — fails startup before any state is touched. The
@@ -158,6 +179,16 @@ async fn main() -> anyhow::Result<()> {
     let store = Store::open(&state_dir)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
+
+    // gortyn/4.4 P4-48: an unset seat means no door, so a socket an earlier run
+    // left behind is removed — AFTER `Store::open` has taken the `StateLock`, so
+    // the path is unambiguously this daemon's. A leftover is exactly the shape
+    // that makes a still-installed `IdentityAgent` line hide the operator's own
+    // keys instead of failing loudly. Never fails startup.
+    #[cfg(unix)]
+    if launch.ssh_agent_forward_seat.is_none() {
+        config::clear_leftover_door_socket(&state_dir);
+    }
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
     // pin file -> sanitized hostname -> `local`). Written to

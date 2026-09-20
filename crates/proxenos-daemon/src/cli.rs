@@ -95,6 +95,13 @@ pub struct Args {
     /// into a sandbox.
     #[arg(long, env = "PROXENOS_SSH_AGENT_SOCKET")]
     pub ssh_agent_socket: Option<PathBuf>,
+
+    /// The mesh seat this daemon's HOST-side ssh-agent door forwards to
+    /// (gortyn/4.4, P4-48) — a canonical device uuid. Falls back to
+    /// config.toml. Unset means no door at all, and a leftover socket from an
+    /// earlier run is removed at startup.
+    #[arg(long, env = "PROXENOS_SSH_AGENT_FORWARD_SEAT")]
+    pub ssh_agent_forward_seat: Option<String>,
 }
 
 #[cfg(test)]
