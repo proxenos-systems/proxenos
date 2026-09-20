@@ -13,6 +13,7 @@ use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, VerifierPolicy};
 use proxenos_store::Store;
 use std::sync::RwLock;
 use tempfile::TempDir;
+use time::OffsetDateTime;
 
 const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
@@ -372,6 +373,45 @@ async fn insert_capability(
     proxenos_types::CapabilityId(id)
 }
 
+/// gortyn/4.4: a USER-bound capability — both `bound_to_*` NULL, which is
+/// what the host door's selector looks for. `issued_at` is explicit so the
+/// "oldest wins" and "a stranger's pair is OLDER" cases can order rows.
+async fn insert_user_capability(
+    pool: &sqlx::SqlitePool,
+    owner: &str,
+    issuer_session: &str,
+    grant: &CapabilityGrant,
+    kind: &str,
+    issued_at: OffsetDateTime,
+) -> proxenos_types::CapabilityId {
+    use time::format_description::well_known::Rfc3339;
+    let id = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, issued_by_session, issued_at, label) VALUES (?, ?, ?, ?, ?, ?, 'ssh-agent-forward')")
+        .bind(id.to_string()).bind(kind).bind(proxenos_capabilities::encode_grant(grant))
+        .bind(owner).bind(issuer_session).bind(issued_at.format(&Rfc3339).unwrap())
+        .execute(pool).await.unwrap();
+    proxenos_types::CapabilityId(id)
+}
+
+/// A second human on this seat, with their own session to issue from.
+async fn insert_stranger(pool: &sqlx::SqlitePool) -> (String, String) {
+    use time::format_description::well_known::Rfc3339;
+    let stamp = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let user = uuid::Uuid::new_v4().to_string();
+    let auth = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO users (id, handle, display_name, created_at, updated_at) VALUES (?, 'stranger', 'Stranger', ?, ?)")
+        .bind(&user).bind(&stamp).bind(&stamp).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) VALUES (?, ?, 'local_os', '{\"uid\":\"1\"}', ?)")
+        .bind(&auth).bind(&user).bind(&stamp).execute(pool).await.unwrap();
+    let session = uuid::Uuid::new_v4().to_string();
+    let later = (OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .format(&Rfc3339)
+        .unwrap();
+    sqlx::query("INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, client_host, opened_at, expires_at) VALUES (?, ?, ?, 'forward-test', '0', 'localhost', ?, ?)")
+        .bind(&session).bind(&user).bind(&auth).bind(&stamp).bind(&later).execute(pool).await.unwrap();
+    (user, session)
+}
+
 async fn insert_session(pool: &sqlx::SqlitePool, auth: &str) -> String {
     use time::{OffsetDateTime, format_description::well_known::Rfc3339};
     let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
@@ -533,6 +573,67 @@ impl DoorRig {
             doors.serve_forward(scope, &forward, socket, child).await;
         });
         (client, stop, task)
+    }
+
+    /// gortyn/4.4: arm this seat's HOST door for `seat`, as the owner would —
+    /// two User-bound halves through the ordinary issue path's columns.
+    /// Returns `(tag 28, tag 29)`.
+    async fn arm_host_door(
+        &self,
+        seat: &str,
+    ) -> (proxenos_types::CapabilityId, proxenos_types::CapabilityId) {
+        let issuer = self.session.clone();
+        let presence = insert_user_capability(
+            &self.pool,
+            USER,
+            &issuer,
+            &CapabilityGrant::AgentBrokering,
+            "agent_brokering",
+            OffsetDateTime::now_utc(),
+        )
+        .await;
+        let forward = insert_user_capability(
+            &self.pool,
+            USER,
+            &issuer,
+            &CapabilityGrant::AgentForward {
+                target_device_uuids: vec![seat.to_owned()],
+            },
+            "agent_forward",
+            OffsetDateTime::now_utc(),
+        )
+        .await;
+        (presence, forward)
+    }
+
+    /// One client on the HOST door, over a socket pair. The door's own
+    /// listener is P4-51; what this drives is the asker.
+    fn connect_host(
+        &self,
+        door: Arc<super::host_door::HostDoor>,
+    ) -> (UnixStream, CancellationToken, tokio::task::JoinHandle<()>) {
+        let (client, socket) = UnixStream::pair().unwrap();
+        let stop = CancellationToken::new();
+        let child = stop.clone();
+        let doors = self.doors.clone();
+        let task = tokio::spawn(async move {
+            doors.serve_host(&door, socket, child).await;
+        });
+        (client, stop, task)
+    }
+
+    /// Whole entries of one kind — the ACTOR columns, which is what P4-50 is
+    /// about and what a decoded payload alone cannot show.
+    async fn entries(&self, kind: &str) -> Vec<proxenos_audit::AuditEntry> {
+        self.doors
+            .broker
+            .audit
+            .query(AuditQuery {
+                event_kind: Some(kind.into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
     }
 
     async fn revoke(&self, capability: proxenos_types::CapabilityId) {
@@ -802,13 +903,20 @@ fn the_capability_denial_has_exactly_one_producer() {
     assert!(sources[0].contains("async fn check_request_capabilities"));
 }
 
-/// The door's three sources with `DOOR_AUTHORED_REASONS`' own declaration cut
+/// The door's four sources with `DOOR_AUTHORED_REASONS`' own declaration cut
 /// out, so a scrape for a reason LITERAL sees only the sites that author one.
 ///
 /// The const necessarily spells all five, and it is a classification, not a
 /// producer: counting it would red `the_capability_denial_has_exactly_one_producer`
 /// and would make the partition below compare a list against itself.
-fn door_sources() -> [String; 3] {
+///
+/// gortyn/4.4 appended `host_door.rs`. The host door is a second ASKER of the
+/// same driver, so it shares this door's reason vocabulary and its
+/// single-sited denial; leaving it out would have let a producer there narrow
+/// the relay gate's justification with nothing going red. `agent.rs` stays
+/// FIRST — `the_capability_denial_has_exactly_one_producer` asserts the site
+/// lives in `sources[0]`.
+fn door_sources() -> [String; 4] {
     let forward = include_str!("forward.rs");
     let anchor = concat!("const DOOR_AUTHORED", "_REASONS: &[&str] = &[");
     let (before, rest) = forward
@@ -822,7 +930,62 @@ fn door_sources() -> [String; 3] {
         include_str!("../agent.rs").to_string(),
         format!("{before}{after}"),
         include_str!("mesh_forward.rs").to_string(),
+        include_str!("host_door.rs").to_string(),
     ]
+}
+
+/// Every file the door's code actually lives in is scraped. A module added
+/// beside these and left out of [`door_sources`] would be invisible to BOTH
+/// authorship pins at once — the failure mode gortyn/4.4 walked into and the
+/// reason this test exists rather than a comment.
+///
+/// The per-module witness is read from DISK, not from an `include_str!`: a
+/// counting check passes while a source is duplicated and a real one dropped,
+/// which is exactly the splice that proved a first version of this test did
+/// not discriminate.
+#[test]
+fn the_scrape_covers_every_source_the_door_is_made_of() {
+    let declared = include_str!("../agent.rs");
+    let modules: std::collections::BTreeSet<&str> = declared
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pub(crate) mod "))
+        .filter_map(|rest| rest.strip_suffix(';'))
+        .collect();
+    assert_eq!(
+        modules,
+        ["forward", "host_door", "mesh_forward"]
+            .into_iter()
+            .collect(),
+        "a module was added beside the door's; add its file to `door_sources` \
+         (or say here why it authors no reason)"
+    );
+    let sources = door_sources();
+    assert_eq!(sources.len(), modules.len() + 1, "+1 for agent.rs");
+
+    // Each module's own doc headline is its witness: distinctive, on disk,
+    // and unspliceable from inside this test.
+    let mut witnesses: Vec<String> = Vec::new();
+    for module in &modules {
+        let path = format!("{}/src/agent/{module}.rs", env!("CARGO_MANIFEST_DIR"));
+        let disk = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {path} for the scrape-coverage check: {e}"));
+        let headline = disk
+            .lines()
+            .find(|line| line.starts_with("//! ") && line.len() > 20)
+            .unwrap_or_else(|| panic!("{module}.rs has no module-doc headline to witness it by"))
+            .to_owned();
+        assert!(
+            sources.iter().any(|s| s.contains(&headline)),
+            "`door_sources` does not include {module}.rs — its authorship is unscraped"
+        );
+        witnesses.push(headline);
+    }
+    let distinct: std::collections::BTreeSet<&String> = witnesses.iter().collect();
+    assert_eq!(
+        distinct.len(),
+        witnesses.len(),
+        "two modules share a doc headline, so one could stand in for the other"
+    );
 }
 
 /// R0 (gortyn/4.4): the excluded set is DECLARED once, beside the gate, and
@@ -1538,6 +1701,299 @@ async fn a_saturated_door_leaves_a_second_door_able_to_open() {
     );
     assert_eq!(rig.seen(|s| s.live), AGENT_DRIVEN_LIMIT + 1);
     drop((greedy, second, held));
+}
+
+// ---- gortyn/4.4: the HOST door (P4-49, P4-50) ------------------------------------
+
+/// The host door's rig: an armed pair and a door pointed at `FORWARD_TARGET`.
+async fn host_rig() -> (
+    DoorRig,
+    Arc<super::host_door::HostDoor>,
+    proxenos_types::CapabilityId,
+    proxenos_types::CapabilityId,
+) {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    let (presence, forward) = rig.arm_host_door(FORWARD_TARGET).await;
+    let door = Arc::new(super::host_door::HostDoor::new(FORWARD_TARGET.to_owned()));
+    (rig, door, presence, forward)
+}
+
+/// P4-49 + P4-50, the happy path: the owner's User-bound pair arms the door,
+/// the request crosses, and every row this seat writes names the OWNER with
+/// no session and no sandbox — the attribution decision 14 specifies and the
+/// one the whole milestone turns on.
+#[tokio::test]
+async fn the_owner_armed_pair_serves_and_its_rows_name_the_owner_with_no_sandbox() {
+    let (rig, door, presence, forward) = host_rig().await;
+    let (mut client, _stop, task) = rig.connect_host(door);
+    assert_ne!(
+        exchange(&mut client, &IDENTITIES).await,
+        FAILURE_BYTES,
+        "an armed host door serves"
+    );
+    drop(client);
+    ends(task).await;
+
+    let owner = proxenos_types::UserId(USER.parse().unwrap());
+    let requests = rig.entries("agent.request").await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].actor_user, Some(owner), "P4-50: the owner");
+    assert_eq!(requests[0].actor_session, None, "no session");
+    assert_eq!(requests[0].actor_sandbox, None, "no sandbox");
+
+    let rows = rig.rows().await;
+    assert_eq!(rows[0].sandbox_id, "", "EMPTY, never a nil uuid");
+    assert_eq!(rows[0].direction, "dialed", "P4-50");
+    assert_eq!(rows[0].peer_device_uuid, FORWARD_TARGET);
+    assert_eq!(rows[0].presence_capability, presence.0.to_string());
+    assert_eq!(rows[0].forward_capability, forward.0.to_string());
+    assert_eq!(rows[0].posture, "", "no local grant verdict ran");
+
+    // Decision 9's detection property: an ABSENT slot means host-side.
+    assert_eq!(rig.seen(|s| s.opens.len()), 1);
+    assert_eq!(rig.seen(|s| s.opens[0].slot.clone()), None, "no slot");
+
+    let closes = rig.entries("agent.connection_closed").await;
+    assert_eq!(closes[0].actor_user, Some(owner), "the close row agrees");
+    assert_eq!(closes[0].actor_sandbox, None);
+    assert_eq!(rig.closes().await[0].sandbox_id, "");
+}
+
+/// The escape this milestone exists to close: the engine passes a User-bound
+/// capability for ANY caller (`check_binding` falls through), so ownership is
+/// enforced in exactly one place — the store query's `owner_user` bind. The
+/// stranger's pair is deliberately OLDER, so a selector that ignored
+/// ownership would prefer it.
+#[tokio::test]
+async fn another_users_pair_never_arms_the_host_door() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    let (stranger, stranger_session) = insert_stranger(&rig.pool).await;
+    let older = OffsetDateTime::now_utc() - time::Duration::hours(1);
+    for (grant, kind) in [
+        (CapabilityGrant::AgentBrokering, "agent_brokering"),
+        (
+            CapabilityGrant::AgentForward {
+                target_device_uuids: vec![FORWARD_TARGET.to_owned()],
+            },
+            "agent_forward",
+        ),
+    ] {
+        insert_user_capability(&rig.pool, &stranger, &stranger_session, &grant, kind, older).await;
+    }
+    let door = Arc::new(super::host_door::HostDoor::new(FORWARD_TARGET.to_owned()));
+    let (mut client, _stop, task) = rig.connect_host(door);
+    assert_eq!(exchange(&mut client, &IDENTITIES).await, FAILURE_BYTES);
+    ends(task).await;
+    assert!(rig.seen(|s| s.opens.is_empty()), "no mesh contact");
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].reason, "capability_denied");
+    assert_eq!(rows[0].presence_capability, "", "nothing was judged");
+    assert_eq!(rows[0].forward_capability, "");
+}
+
+/// A session-bound pair of the right kinds — a `recipe_launch` leftover, say
+/// — never arms the door, and it is refused BEFORE the engine: the query
+/// excludes it, so no `capability.denied` row is written at all. The engine's
+/// `binding_mismatch` is the backstop, not the gate.
+#[tokio::test]
+async fn a_session_bound_pair_never_arms_the_host_door_and_the_engine_judges_nothing() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    insert_capability(
+        &rig.pool,
+        &rig.session,
+        &CapabilityGrant::AgentBrokering,
+        "agent_brokering",
+    )
+    .await;
+    insert_capability(
+        &rig.pool,
+        &rig.session,
+        &CapabilityGrant::AgentForward {
+            target_device_uuids: vec![FORWARD_TARGET.to_owned()],
+        },
+        "agent_forward",
+    )
+    .await;
+    let before = rig.entries("capability.denied").await.len();
+    let door = Arc::new(super::host_door::HostDoor::new(FORWARD_TARGET.to_owned()));
+    let (mut client, _stop, task) = rig.connect_host(door);
+    assert_eq!(exchange(&mut client, &IDENTITIES).await, FAILURE_BYTES);
+    ends(task).await;
+    assert_eq!(
+        rig.entries("capability.denied").await.len(),
+        before,
+        "an unarmed door fabricates no engine verdict"
+    );
+    assert_eq!(rig.rows().await[0].reason, "capability_denied");
+}
+
+/// A pair covering a DIFFERENT seat does not arm a door pointed here — the
+/// coverage question is the engine's own lattice against exactly `{the
+/// configured seat}`, never the empty set.
+#[tokio::test]
+async fn a_pair_for_another_seat_never_arms_this_door() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    rig.arm_host_door(OTHER_TARGET).await;
+    let door = Arc::new(super::host_door::HostDoor::new(FORWARD_TARGET.to_owned()));
+    let (mut client, _stop, task) = rig.connect_host(door);
+    assert_eq!(exchange(&mut client, &IDENTITIES).await, FAILURE_BYTES);
+    ends(task).await;
+    assert!(rig.seen(|s| s.opens.is_empty()));
+    assert_eq!(rig.rows().await[0].reason, "capability_denied");
+}
+
+/// P4-49: revoking EITHER half refuses the next request on an ALREADY-OPEN
+/// connection. Nothing is cached per connection, so there is no "armed" flag
+/// to go stale — and the two `capability.checked` rows per served request are
+/// the visible form of that.
+#[tokio::test]
+async fn revoking_either_half_refuses_the_next_request_on_an_open_connection() {
+    for half in ["presence", "forward"] {
+        let (rig, door, presence, forward) = host_rig().await;
+        let (mut client, _stop, task) = rig.connect_host(door);
+        assert_ne!(
+            exchange(&mut client, &IDENTITIES).await,
+            FAILURE_BYTES,
+            "{half}: armed"
+        );
+        assert_eq!(
+            rig.entries("capability.checked").await.len(),
+            2,
+            "{half}: both halves are judged, per request"
+        );
+        rig.revoke(if half == "presence" {
+            presence
+        } else {
+            forward
+        })
+        .await;
+        assert_eq!(
+            exchange(&mut client, &IDENTITIES).await,
+            FAILURE_BYTES,
+            "{half}: the NEXT request on the SAME connection refuses"
+        );
+        ends(task).await;
+        let rows = rig.rows().await;
+        assert_eq!(rows.len(), 2, "{half}");
+        assert_eq!(rows[1].reason, "capability_denied", "{half}");
+    }
+}
+
+/// A deliberately issued SECOND pair keeps the door open after the first is
+/// revoked — decision 14's "the door's authority is the SET of live
+/// qualifying halves", which is also what makes A→B→A work.
+#[tokio::test]
+async fn a_second_deliberate_pair_keeps_the_door_open() {
+    let (rig, door, presence, forward) = host_rig().await;
+    rig.arm_host_door(FORWARD_TARGET).await;
+    rig.revoke(presence).await;
+    rig.revoke(forward).await;
+    let (mut client, _stop, task) = rig.connect_host(door);
+    assert_ne!(
+        exchange(&mut client, &IDENTITIES).await,
+        FAILURE_BYTES,
+        "the second pair still arms the door"
+    );
+    drop(client);
+    ends(task).await;
+}
+
+/// The check rows carry an EMPTY `calling_session` and the host door's own
+/// `operation_summary`; the entry's actor columns are the owner with no
+/// session. This is the one check site in the tree with no session.
+#[tokio::test]
+async fn the_host_doors_check_rows_name_the_owner_and_no_session() {
+    let (rig, door, _, _) = host_rig().await;
+    let (mut client, _stop, task) = rig.connect_host(door);
+    let _ = exchange(&mut client, &IDENTITIES).await;
+    drop(client);
+    ends(task).await;
+    let checked = rig.entries("capability.checked").await;
+    assert_eq!(checked.len(), 2);
+    let owner = proxenos_types::UserId(USER.parse().unwrap());
+    for entry in &checked {
+        let payload =
+            proxenos_proto::audit::CapabilityCheckedPayload::decode(entry.payload.as_slice())
+                .unwrap();
+        assert_eq!(payload.calling_session, "", "no session on the wire");
+        assert_eq!(payload.calling_sandbox, "");
+        assert_eq!(payload.operation_summary, "ssh_agent_forward_door");
+        assert_eq!(entry.actor_user, Some(owner));
+        assert_eq!(entry.actor_session, None);
+    }
+}
+
+/// The listener being shut under an open connection closes it `door_closed`
+/// — the host-side twin of `sandbox_closed`, reserved in the proto since
+/// gortyn/4.2 and first produced here.
+#[tokio::test]
+async fn shutting_the_host_door_closes_its_connections_door_closed() {
+    let (rig, door, _, _) = host_rig().await;
+    let (mut client, stop, task) = rig.connect_host(door);
+    assert_ne!(exchange(&mut client, &IDENTITIES).await, FAILURE_BYTES);
+    stop.cancel();
+    ends(task).await;
+    let closes = rig.closes().await;
+    assert_eq!(closes.len(), 1);
+    assert_eq!(closes[0].reason, "door_closed");
+    assert_eq!(
+        closes[0].sandbox_id, "",
+        "a host connection names no sandbox"
+    );
+}
+
+/// A sandbox door's close reason is UNCHANGED by the generalization — the
+/// two askers' close vocabularies must not have merged.
+#[tokio::test]
+async fn a_sandbox_doors_close_reason_is_still_sandbox_closed() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    let (mut client, stop, task) = rig.connect();
+    assert_ne!(exchange(&mut client, &IDENTITIES).await, FAILURE_BYTES);
+    stop.cancel();
+    ends(task).await;
+    assert_eq!(rig.closes().await[0].reason, "sandbox_closed");
+}
+
+/// A seat with no owner user yet refuses, names nobody, and creates nothing:
+/// resolving the daemon's own uid through the create path would claim the
+/// single-user slot and permanently refuse the real operator.
+#[tokio::test]
+async fn a_seat_with_no_owner_refuses_and_creates_no_user() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    // A plane whose subject never resolved — the boot state of a seat that
+    // has not yet accepted a client.
+    let mut doors = rig.doors.clone();
+    doors.broker.plane = Arc::new(GrantPlane::new(
+        Arc::new(proxenos_kernel::SqliteGrantLedger::new(rig.pool.clone())),
+        Arc::new(RwLock::new(AuthorizedSet::default())),
+        [1u8; 32],
+        None,
+        proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+        EnforcePosture::Off,
+    ));
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&rig.pool)
+        .await
+        .unwrap();
+    let door = Arc::new(super::host_door::HostDoor::new(FORWARD_TARGET.to_owned()));
+    let (client, socket) = UnixStream::pair().unwrap();
+    let stop = CancellationToken::new();
+    let child = stop.clone();
+    let task = tokio::spawn(async move {
+        doors.serve_host(&door, socket, child).await;
+    });
+    let mut client = client;
+    assert_eq!(exchange(&mut client, &IDENTITIES).await, FAILURE_BYTES);
+    ends(task).await;
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&rig.pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after, "nothing was created to fill the owner slot");
+    let requests = rig.entries("agent.request").await;
+    assert_eq!(requests[0].actor_user, None, "the row names nobody");
+    assert_eq!(rig.rows().await[0].reason, "capability_denied");
 }
 
 // ---- the crossing predicate: table + proptest twins ---------------------------------

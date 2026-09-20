@@ -104,6 +104,22 @@ pub trait CapabilityEngine: Send + Sync {
     /// All capabilities owned by `user` (any binding).
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Capability>, CapabilityError>;
 
+    /// The user's LIVE, USER-bound capabilities of the given grant kinds —
+    /// not revoked, bound to neither a session nor a task. Expiry is the
+    /// caller's to judge.
+    ///
+    /// Added at gortyn/4.4 for the host-side agent door, which has no session
+    /// to list by and must find the owner's armed pair per request. Read-only,
+    /// an additive extension of the closed trait (the `find_session_template`
+    /// precedent). It does NOT authorize anything: it finds CANDIDATES, and
+    /// [`Self::check`] stays the judge — a row that is revoked between this
+    /// call and that one fails the check, which is the authoritative read.
+    async fn list_live_user_bound(
+        &self,
+        user: UserId,
+        grant_kinds: &[&str],
+    ) -> Result<Vec<Capability>, CapabilityError>;
+
     /// Find a role's session-bound template carrying the given
     /// `grant_kind` discriminant (the [`crate::grant_kind_str`] string),
     /// or `None` if the role has no such template.
@@ -443,6 +459,14 @@ impl CapabilityEngine for CapabilityEngineImpl {
 
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Capability>, CapabilityError> {
         self.store.list_by_user(user).await
+    }
+
+    async fn list_live_user_bound(
+        &self,
+        user: UserId,
+        grant_kinds: &[&str],
+    ) -> Result<Vec<Capability>, CapabilityError> {
+        self.store.list_live_user_bound(user, grant_kinds).await
     }
 
     async fn find_session_template(
