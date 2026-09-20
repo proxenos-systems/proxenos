@@ -2381,7 +2381,11 @@ Capabilities above; this section covers the app + the distribution build.)
   is unlinked; set ⇒ startup refuses on Windows, on a non-canonical uuid,
   without `[mesh]`, when it names THIS seat, and when the daemon's runtime
   directory is not a private real directory of its uid (the door binds beside
-  the IPC socket); it is NOT on the app's write surface, and any same-uid
+  the IPC socket). The directory check verifies the runtime directory itself,
+  not its ancestor chain: the contract assumes ancestors remain protected
+  against replacement by other users, with sticky-bit protection where an
+  ancestor permits group/other writes (`docs/future/0127`). It is NOT on the
+  app's write surface, and any same-uid
   process that can edit this file is inside the door's trust domain by
   construction. App UI preferences stay
   client-side in the app's localStorage (the state-dir override can't live in a

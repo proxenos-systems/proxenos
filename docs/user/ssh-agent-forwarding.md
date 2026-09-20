@@ -133,6 +133,17 @@ from, when:
   (a systemd system unit, `sudo`, `cron`), because the path then falls back to
   `/tmp`. The refusal names the remedy.
 
+When setting `XDG_RUNTIME_DIR`, choose an existing private directory whose
+ancestors other users cannot replace. The daemon and `enable` check the runtime
+directory itself, not the ancestor chain. `IdentityAgent` freezes the socket
+path at enable time; keeping that path trustworthy afterwards requires the
+directory and everything above it to remain protected from other users'
+writes and renames. A shared writable ancestor needs sticky-bit protection,
+as `/tmp` has. A private child of a shared directory without that protection
+is insufficient: another user could rename the child and put their own agent
+at the frozen path. The deferred startup check is recorded in
+[`future/0127`](../future/0127-runtime-directory-ancestor-check-is-a-misconfiguration-fail-fast.md).
+
 A successful start logs the OPEN warning above. The door exists now, and
 refuses every request until the next step.
 

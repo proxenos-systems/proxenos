@@ -163,7 +163,9 @@ only cross-cutting rules.
   dir: its only gate is uid equality, which a container-tier sandbox passes,
   so its reach must never exceed the IPC listener's. The parent is verified,
   never created or chmodded; a runtime directory that is not private refuses
-  STARTUP, early. `enable --identity-agent` holds the socket to the same
+  STARTUP, early. Only that directory is verified; its ancestors must stay
+  protected from replacement by other users (sticky protection where writable).
+  `enable --identity-agent` holds the socket to the same
   standard before pointing ssh at it (an `lstat`, never a connect).
 - A seat equal to the local seat refuses after the boot snapshot installs and
   before the bind (a scrape pins the order); the door's close reason is
