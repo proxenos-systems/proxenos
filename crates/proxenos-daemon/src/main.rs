@@ -170,10 +170,17 @@ async fn main() -> anyhow::Result<()> {
     if launch.ssh_agent_forward_seat.is_some() {
         // A path over `sun_path` would otherwise surface at bind time as a bare
         // `InvalidInput` naming neither the length nor the remedy.
-        config::refuse_door_path_if_too_long(
-            &agent::host_door::door_path_beside(&socket_path)?,
-            config::SUN_PATH_LEN,
-        )?;
+        let door = agent::host_door::door_path_beside(&socket_path)?;
+        config::refuse_door_path_if_too_long(&door, config::SUN_PATH_LEN)?;
+        // Fail FAST on a runtime directory the door will refuse to bind in.
+        // The bind's own check is ~1,700 lines away, after
+        // `reconcile_at_startup` has orphaned every live sandbox — and with
+        // neither XDG_RUNTIME_DIR nor TMPDIR set (a systemd SYSTEM unit, sudo,
+        // cron) the `/tmp` fallback refuses every time, so under a restart
+        // loop that would be orphan-and-die forever.
+        if let Some(runtime_dir) = door.parent() {
+            agent::host_door::verify_parent(runtime_dir, uid)?;
+        }
     }
 
     // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
@@ -1383,9 +1390,24 @@ async fn main() -> anyhow::Result<()> {
     // host agent door beside it). Taken from the listener's ACTUAL path, never
     // re-derived from the environment. Advisory: unset (Windows — a named pipe
     // has no directory) only silences that one hook.
+    //
+    // BOTH spellings, because the overlap rule is lexical: the daemon's string
+    // on macOS is `/var/folders/…/T` and `/var` is a symlink, so an operator's
+    // bind of `/private/var/folders/…/T` would otherwise reach the door with
+    // no WARN. One `canonicalize` at startup, never a probe per create. An
+    // exported-but-empty XDG_RUNTIME_DIR makes the parent the EMPTY path,
+    // which lexically overlaps everything — not a hook, so not set.
     #[cfg(unix)]
-    if let Some(runtime_dir) = listener.socket_path().parent() {
-        let _ = kernel.runtime_dir.set(runtime_dir.to_path_buf());
+    if let Some(runtime_dir) = listener.socket_path().parent()
+        && runtime_dir.is_absolute()
+    {
+        let mut spellings = vec![runtime_dir.to_path_buf()];
+        if let Ok(canonical) = std::fs::canonicalize(runtime_dir)
+            && canonical != runtime_dir
+        {
+            spellings.push(canonical);
+        }
+        let _ = kernel.runtime_dir.set(spellings);
     }
 
     // gortyn/4.4 P4-48: an unset seat means no door, so a socket an earlier run
@@ -1395,8 +1417,13 @@ async fn main() -> anyhow::Result<()> {
     // that makes a still-installed `IdentityAgent` line hide the operator's own
     // keys instead of failing loudly. Never fails startup.
     #[cfg(unix)]
+    //
+    // Only in a directory the door could have been BOUND in: what the set-key
+    // path refuses to bind in, the unset-key path does not unlink in either.
     if launch.ssh_agent_forward_seat.is_none()
         && let Some(door) = proxenos_ipc::agent_door_socket_path(listener.socket_path())
+        && let Some(runtime_dir) = door.parent()
+        && agent::host_door::verify_parent(runtime_dir, uid).is_ok()
     {
         config::clear_leftover_door_socket(&door);
     }

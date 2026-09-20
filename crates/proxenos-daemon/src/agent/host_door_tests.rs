@@ -486,6 +486,25 @@ mod socket {
         }
     }
 
+    /// An exported-but-EMPTY `XDG_RUNTIME_DIR` is `Some("")`, not unset: the
+    /// daemon's socket path is then relative and its parent is the EMPTY path.
+    /// The refusal names that, rather than "cannot inspect : No such file".
+    #[tokio::test]
+    async fn an_empty_or_relative_runtime_dir_refuses_by_name() {
+        for ipc in ["proxenos-501.sock", "relative/proxenos-501.sock"] {
+            let path = proxenos_ipc::agent_door_socket_path(Path::new(ipc)).unwrap();
+            let error = bind_door_socket(&path, uid())
+                .await
+                .map(|_| ())
+                .expect_err(ipc)
+                .to_string();
+            assert!(
+                error.contains("not an absolute path") && error.contains("XDG_RUNTIME_DIR"),
+                "{ipc}: {error}"
+            );
+        }
+    }
+
     /// An ABSENT parent refuses and is not created: the runtime directory
     /// exists before the daemon or the door does not open.
     #[tokio::test]
@@ -845,8 +864,14 @@ mod socket {
             "N12's runtime-dir hook is taken from the listener's actual path"
         );
         assert!(
-            main.contains("kernel.runtime_dir.set(runtime_dir.to_path_buf())"),
+            main.contains("let mut spellings = vec![runtime_dir.to_path_buf()];")
+                && main.contains("kernel.runtime_dir.set(spellings)"),
             "main.rs no longer hands the runtime directory to the N12 warn"
+        );
+        assert!(
+            main.contains("std::fs::canonicalize(runtime_dir)"),
+            "the N12 hook lost its canonical spelling: on macOS the daemon's string is \
+             `/var/folders/…` and a bind of `/private/var/folders/…` would not warn"
         );
         // The early `sun_path` refusal legitimately runs long before the bind,
         // so it is the ONE place the hoisted path is used — and it must exist.
@@ -858,6 +883,22 @@ mod socket {
         assert!(
             at("door_path_beside(&socket_path)") < at("Store::open("),
             "a door path over sun_path must refuse before any state is touched"
+        );
+        // The runtime directory is judged EARLY too. At the bind alone the
+        // refusal lands after `reconcile_at_startup` has orphaned every live
+        // sandbox — an orphan-and-die loop under a restart policy.
+        let early = at("agent::host_door::verify_parent(runtime_dir, uid)?;");
+        assert!(
+            early < at("Store::open(") && early < at(".reconcile_at_startup()"),
+            "a runtime directory the door refuses must fail startup before any state \
+             is touched and before any sandbox is orphaned"
+        );
+        // And the unset-key leftover clear unlinks only where the door could
+        // have been bound.
+        assert!(
+            at("agent::host_door::verify_parent(runtime_dir, uid).is_ok()")
+                < at("config::clear_leftover_door_socket("),
+            "the leftover clear no longer checks the directory it unlinks in"
         );
     }
 

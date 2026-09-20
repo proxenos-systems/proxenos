@@ -220,7 +220,8 @@ async fn live_host_door_is_unreachable_from_a_state_dir_bind() -> Result<()> {
     ensure!(
         doors.len() == 1,
         "expected exactly one host agent door answering a same-uid host peer under {} or {}; \
-         found {doors:?}",
+         found {doors:?}. (An EMPTY list usually means proxd refused startup AFTER writing its \
+         discovery file — the door binds late — and its refusal is in the log above.)",
         state_path.display(),
         runtime.path().display()
     );

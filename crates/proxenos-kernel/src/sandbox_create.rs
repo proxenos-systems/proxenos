@@ -231,7 +231,7 @@ pub(crate) fn ssh_hook_overlaps(
     home: Option<&Path>,
     exe_dir: Option<&Path>,
     state_dir: Option<&Path>,
-    runtime_dir: Option<&Path>,
+    runtime_dirs: &[PathBuf],
 ) -> Vec<&'static str> {
     let mut covers = Vec::new();
     if let Some(home) = home
@@ -249,8 +249,11 @@ pub(crate) fn ssh_hook_overlaps(
     {
         covers.push(SSH_HOOK_STATE_DIR);
     }
-    if let Some(runtime_dir) = runtime_dir
-        && paths_overlap(host, runtime_dir)
+    // Every spelling the daemon recorded — as given, and canonical — names the
+    // one hook: the rule is lexical, so an alias is a different string.
+    if runtime_dirs
+        .iter()
+        .any(|runtime_dir| paths_overlap(host, runtime_dir))
     {
         covers.push(SSH_HOOK_RUNTIME_DIR);
     }
@@ -276,7 +279,7 @@ pub(crate) fn warn_on_ssh_hook_binds(
     home: Option<&Path>,
     exe_dir: Option<&Path>,
     state_dir: Option<&Path>,
-    runtime_dir: Option<&Path>,
+    runtime_dirs: &[PathBuf],
 ) -> usize {
     let agent_brokered = mounts
         .iter()
@@ -291,7 +294,7 @@ pub(crate) fn warn_on_ssh_hook_binds(
         else {
             continue;
         };
-        let covers = ssh_hook_overlaps(host, home, exe_dir, state_dir, runtime_dir);
+        let covers = ssh_hook_overlaps(host, home, exe_dir, state_dir, runtime_dirs);
         if !*readonly && !covers.is_empty() {
             tracing::warn!(
                 host = %host.display(),
@@ -302,7 +305,8 @@ pub(crate) fn warn_on_ssh_hook_binds(
                  ProxyCommand/KnownHostsCommand hooks or the client binary, or reach \
                  every sandbox's control sockets and the daemon's own store, or — in \
                  the runtime directory — the daemon's own socket and the host agent \
-                 door; advisory only — the bind is an explicit operator grant"
+                 door, and typically this user's own ssh-agent socket and session bus \
+                 as well; advisory only — the bind is an explicit operator grant"
             );
             emitted += 1;
         } else if *readonly
@@ -325,7 +329,9 @@ pub(crate) fn warn_on_ssh_hook_binds(
                  inference and agent sockets, so a sandbox can reach another sandbox's \
                  listener and use its attribution and presence capability; in the \
                  runtime directory the daemon's own socket and the host agent door, \
-                 which admit the daemon's uid; advisory only — the bind is an explicit \
+                 which admit the daemon's uid, and typically this user's own ssh-agent \
+                 socket and session bus as well — a bind there is a session-wide \
+                 grant, not a per-socket one; advisory only — the bind is an explicit \
                  operator grant"
             );
             emitted += 1;
@@ -564,7 +570,7 @@ pub(crate) async fn create_sandbox_in_process(
         home_dir().as_deref(),
         exe_dir.as_deref(),
         kernel.state_dir.get().map(PathBuf::as_path),
-        kernel.runtime_dir.get().map(PathBuf::as_path),
+        kernel.runtime_dir.get().map_or(&[], Vec::as_slice),
     );
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         return Ok(Err(CreateRefusal::Unavailable));
@@ -749,12 +755,45 @@ mod tests {
             full("./.ssh", &[]),
         ];
         for (host, home, exe_dir, state_dir, runtime_dir, expected) in cases {
+            let runtime_dirs: Vec<PathBuf> =
+                runtime_dir.map(Path::to_path_buf).into_iter().collect();
             assert_eq!(
-                ssh_hook_overlaps(Path::new(host), home, exe_dir, state_dir, runtime_dir),
+                ssh_hook_overlaps(Path::new(host), home, exe_dir, state_dir, &runtime_dirs),
                 expected,
                 "host {host}"
             );
         }
+        // The daemon records BOTH spellings of its runtime dir, because the
+        // rule is lexical: macOS's `/var/folders/…` is `/private/var/folders/…`,
+        // and a bind spelled the canonical way must still name the hook. ONE
+        // hook, however many spellings match.
+        let spellings = [
+            PathBuf::from("/var/folders/pz/x/T"),
+            PathBuf::from("/private/var/folders/pz/x/T"),
+        ];
+        for host in [
+            "/var/folders/pz/x/T",
+            "/private/var/folders/pz/x/T",
+            "/private/var",
+        ] {
+            assert_eq!(
+                ssh_hook_overlaps(Path::new(host), None, None, None, &spellings),
+                [SSH_HOOK_RUNTIME_DIR],
+                "host {host}"
+            );
+        }
+        // The residual, frozen: an alias in the BIND's own spelling is not
+        // resolved — that would be a filesystem probe on every create.
+        assert_eq!(
+            ssh_hook_overlaps(
+                Path::new("/var/run/user/1000"),
+                None,
+                None,
+                None,
+                &[PathBuf::from("/run/user/1000")]
+            ),
+            [] as [&str; 0]
+        );
     }
 
     /// Writable ssh hooks and state-directory binds in either mode warn once
@@ -817,14 +856,14 @@ mod tests {
                     Some(home),
                     Some(exe_dir),
                     Some(state),
-                    Some(runtime)
+                    &[runtime.to_path_buf()]
                 ),
                 *expected,
                 "mounts {mounts:?}"
             );
         }
         assert_eq!(
-            warn_on_ssh_hook_binds(&[bind("/", false)], None, None, None, None),
+            warn_on_ssh_hook_binds(&[bind("/", false)], None, None, None, &[]),
             0,
             "nothing to check ⇒ nothing emitted"
         );
@@ -834,7 +873,7 @@ mod tests {
                 Some(home),
                 Some(exe_dir),
                 None,
-                Some(runtime)
+                &[runtime.to_path_buf()]
             ),
             0,
             "an unset state dir is simply not checked"
@@ -845,7 +884,7 @@ mod tests {
                 Some(home),
                 Some(exe_dir),
                 Some(state),
-                None
+                &[]
             ),
             0,
             "an unset runtime dir is simply not checked"
@@ -858,7 +897,7 @@ mod tests {
                     Some(home),
                     Some(exe_dir),
                     Some(state),
-                    Some(state)
+                    &[state.to_path_buf()]
                 ),
                 1,
                 "one bind over a coincident state + runtime dir, readonly={readonly}"
@@ -914,7 +953,7 @@ mod tests {
         ];
         for (mounts, expected) in cases {
             assert_eq!(
-                warn_on_ssh_hook_binds(mounts, Some(home), Some(exe_dir), Some(state), None),
+                warn_on_ssh_hook_binds(mounts, Some(home), Some(exe_dir), Some(state), &[]),
                 *expected,
                 "mounts {mounts:?}"
             );
@@ -925,7 +964,7 @@ mod tests {
                 None,
                 Some(exe_dir),
                 Some(state),
-                None
+                &[]
             ),
             0,
             "no home to check ⇒ nothing emitted"
@@ -999,7 +1038,13 @@ mod tests {
                 let warnings = std::sync::Arc::new(HookWarnings::default());
                 // No home: the brokered `~/.ssh` WARN is another test's.
                 let count = tracing::subscriber::with_default(warnings.clone(), || {
-                    warn_on_ssh_hook_binds(&mounts, None, None, Some(state), Some(runtime))
+                    warn_on_ssh_hook_binds(
+                        &mounts,
+                        None,
+                        None,
+                        Some(state),
+                        &[runtime.to_path_buf()],
+                    )
                 });
                 assert_eq!(count, 1, "readonly {host}, brokered={brokered}");
                 let rows = warnings.0.lock().unwrap();
@@ -1010,6 +1055,7 @@ mod tests {
                 assert!(rows[0]["message"].contains("read-only"));
                 assert!(rows[0]["message"].contains("socket"));
                 assert!(rows[0]["message"].contains("host agent door"));
+                assert!(rows[0]["message"].contains("session-wide"));
             }
         }
     }

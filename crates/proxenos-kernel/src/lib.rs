@@ -209,7 +209,15 @@ pub struct Kernel {
     /// sandbox the owner-authority listeners themselves. Unset in kernel-level
     /// tests and on Windows (a named pipe has no directory), where that hook
     /// is simply not checked — never a refusal.
-    pub runtime_dir: std::sync::OnceLock<std::path::PathBuf>,
+    ///
+    /// A LIST, because the overlap rule is lexical: the daemon's own spelling
+    /// and, when it differs, the canonical one (`/var/folders/…` is
+    /// `/private/var/folders/…` on macOS; `/var/run` is `/run` on Linux). That
+    /// closes the alias in the DAEMON's string only. A bind that reaches the
+    /// directory through an alias of its OWN (`/var/run/user/<uid>`) is still
+    /// not detected — resolving it would be a filesystem probe per create,
+    /// which this advisory deliberately is not.
+    pub runtime_dir: std::sync::OnceLock<Vec<std::path::PathBuf>>,
 }
 
 impl Kernel {

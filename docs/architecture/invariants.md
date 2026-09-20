@@ -304,7 +304,19 @@ See also `docs/architecture/capabilities.md`,
   kernel through `Kernel::state_dir` / `Kernel::runtime_dir` (the `ssh_pins`
   `OnceLock` idiom — unset in kernel tests, and the runtime dir on Windows,
   ⇒ that hook is not checked); the runtime dir is set from the listener's
-  ACTUAL socket path, never re-derived from the environment. A runtime dir
+  ACTUAL socket path, never re-derived from the environment, in BOTH
+  spellings — as given and, when it differs, canonical — because the rule is
+  lexical and the daemon's own string is an alias on a stock Mac
+  (`/var/folders/…` is `/private/var/folders/…`). One `canonicalize` at
+  startup, never a probe per create. NOT closed, and named here so nobody
+  reads the hook as complete: a bind that reaches the directory through an
+  alias of its OWN — `/var/run/user/<uid>` for `/run/user/<uid>`, universal
+  on usrmerge Linux — is not detected, exactly as for the state dir, and it
+  is likelier here because that alias is standard. An empty or relative
+  `XDG_RUNTIME_DIR` sets no hook (the empty path lexically overlaps
+  everything). What a runtime-dir bind hands over is more than the door: the
+  directory typically also holds the operator's own `ssh-agent` socket and
+  the session bus, so the WARN calls it a session-wide grant. A runtime dir
   that IS the state dir (the e2e rigs' shape) names both hooks and still
   warns once — the count is per bind. The create core
   (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)

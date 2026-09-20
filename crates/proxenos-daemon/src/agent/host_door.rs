@@ -476,14 +476,29 @@ pub(crate) async fn bind_door_socket(path: &Path, daemon_uid: u32) -> anyhow::Re
 /// A real directory, owned by this uid, with no group or other bits — VERIFIED,
 /// never repaired. Every refusal names the remedy, because the directory is
 /// chosen by the daemon's environment and not by anything in its config.
+///
+/// Pure over the filesystem, so `main` ALSO runs it early, beside the
+/// `sun_path` refusal and before any state is touched: at the bind it would
+/// fire only after `reconcile_at_startup` had orphaned every live sandbox, and
+/// under a restart loop that is an orphan-and-die cycle whose message talks
+/// about a door. The bind's call stays the authoritative one.
 #[cfg(unix)]
-fn verify_parent(parent: &Path, daemon_uid: u32) -> anyhow::Result<()> {
+pub(crate) fn verify_parent(parent: &Path, daemon_uid: u32) -> anyhow::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
     const REMEDY: &str = "The host agent door is bound beside the daemon's own socket, in \
          the runtime directory: set XDG_RUNTIME_DIR (or, where it is unset, TMPDIR) to a \
          real directory owned by this user at mode 0700.";
 
+    // An exported-but-EMPTY `XDG_RUNTIME_DIR` is `Some("")`, not unset, so the
+    // daemon's socket path is relative and its parent is the empty path.
+    if !parent.is_absolute() {
+        anyhow::bail!(
+            "the daemon's runtime directory is {:?}, which is not an absolute path — \
+             XDG_RUNTIME_DIR (or TMPDIR) is set but empty or relative. {REMEDY}",
+            parent.display().to_string()
+        );
+    }
     let meta = std::fs::symlink_metadata(parent).map_err(|error| {
         anyhow::anyhow!(
             "cannot inspect the daemon's runtime directory {}: {error}. {REMEDY}",
@@ -492,9 +507,12 @@ fn verify_parent(parent: &Path, daemon_uid: u32) -> anyhow::Result<()> {
     })?;
     if meta.file_type().is_symlink() {
         anyhow::bail!(
-            "the daemon's runtime directory {} is a SYMLINK. Following it would let \
-             any process at this uid aim the host agent door's bind — and its unlink \
-             — at a path of its choosing. {REMEDY}",
+            "the daemon's runtime directory {} is a SYMLINK, and a symlink is refused \
+             without being resolved: a link this uid could re-aim would aim the host \
+             agent door's bind — and its unlink — at a path of someone's choosing. On \
+             macOS `/tmp` and `/var` are system symlinks, so point TMPDIR at the \
+             per-user directory (`getconf DARWIN_USER_TEMP_DIR`), not at `/tmp`. \
+             {REMEDY}",
             parent.display()
         );
     }
