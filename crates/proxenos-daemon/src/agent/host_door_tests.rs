@@ -835,6 +835,19 @@ mod socket {
                  listener's actual path, never from a second read of the environment"
             );
         }
+        // N12's fourth hook is the directory of that same bound socket. Unset,
+        // the hook is silently never checked — and the runtime directory is
+        // the one directory whose bind reaches this door.
+        assert_eq!(
+            main.matches("if let Some(runtime_dir) = listener.socket_path().parent()")
+                .count(),
+            1,
+            "N12's runtime-dir hook is taken from the listener's actual path"
+        );
+        assert!(
+            main.contains("kernel.runtime_dir.set(runtime_dir.to_path_buf())"),
+            "main.rs no longer hands the runtime directory to the N12 warn"
+        );
         // The early `sun_path` refusal legitimately runs long before the bind,
         // so it is the ONE place the hoisted path is used — and it must exist.
         assert_eq!(

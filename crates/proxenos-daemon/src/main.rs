@@ -1378,6 +1378,16 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let listener = Listener::bind_pipe(pipe_name).context("bind IPC named-pipe listener")?;
 
+    // gortyn/4.4: the runtime directory, the N12 hook-path warn's fourth hook —
+    // where this daemon's owner-authority listeners live (this socket, and the
+    // host agent door beside it). Taken from the listener's ACTUAL path, never
+    // re-derived from the environment. Advisory: unset (Windows — a named pipe
+    // has no directory) only silences that one hook.
+    #[cfg(unix)]
+    if let Some(runtime_dir) = listener.socket_path().parent() {
+        let _ = kernel.runtime_dir.set(runtime_dir.to_path_buf());
+    }
+
     // gortyn/4.4 P4-48: an unset seat means no door, so a socket an earlier run
     // left behind is removed. AFTER the IPC bind, and named from the listener's
     // ACTUAL path: a daemon that fails before owning the runtime directory's

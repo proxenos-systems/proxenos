@@ -272,8 +272,9 @@ See also `docs/architecture/capabilities.md`,
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
 - **A writable bind over an ssh hook path, or any bind over the daemon's
-  state directory, WARNS, never refuses (threat-model N12, gortyn/2.2 P2-12; the third hook
-  gortyn/3.2 S9).** `proxenos-ssh enable` writes two executable hooks
+  state directory or its runtime directory, WARNS, never refuses
+  (threat-model N12, gortyn/2.2 P2-12; the third hook gortyn/3.2 S9; the
+  fourth gortyn/4.4).** `proxenos-ssh enable` writes two executable hooks
   (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
   operator on every later `ssh`, in a product that ships writable host binds;
   a sandbox holding a writable `Bind` over that directory — or over the
@@ -284,14 +285,31 @@ See also `docs/architecture/capabilities.md`,
   including every other sandbox's `agent.sock` (attributed by listener —
   the `agent.*` bullet under §Sandboxing): a read-only mount prevents file
   writes, not `connect(2)`. A writable bind also exposes the daemon's files
-  to modification. The
+  to modification. The fourth hook is the daemon's RUNTIME directory — the
+  directory its IPC socket is actually bound in — where its owner-authority
+  listeners live: the IPC socket (which ADR 0007 D1 says a sandbox never
+  gets) and, beside it, the HOST AGENT DOOR (`proxenos-<uid>-agent.sock`,
+  the ONE derivation `proxenos_ipc::agent_door_socket_path`). The door's only
+  gate is uid equality, and on the Linux container tier container-root IS the
+  daemon's uid, so a bind over this directory in EITHER mode hands a sandbox
+  the owner's forwarding authority under an honest host-side signature. That
+  is exactly why the door lives here and never under the state dir (an
+  owner-authority listener's reach is never wider than the IPC listener's —
+  the operator's 2026-09-20 ruling; the admission was MEASURED through a
+  read-only state-dir bind before the move): this one hook names every
+  directory whose bind reaches it, and the state-dir text above stays true
+  as written. The
   hooks are named in the log as `ssh_config_dir`, `client_binary_dir`,
-  `state_dir`; the state dir reaches the kernel through
-  `Kernel::state_dir` (the `ssh_pins` `OnceLock` idiom — unset in kernel
-  tests ⇒ that hook is not checked). The create core
+  `state_dir`, `runtime_dir`; the state dir and the runtime dir reach the
+  kernel through `Kernel::state_dir` / `Kernel::runtime_dir` (the `ssh_pins`
+  `OnceLock` idiom — unset in kernel tests, and the runtime dir on Windows,
+  ⇒ that hook is not checked); the runtime dir is set from the listener's
+  ACTUAL socket path, never re-derived from the environment. A runtime dir
+  that IS the state dir (the e2e rigs' shape) names both hooks and still
+  warns once — the count is per bind. The create core
   (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
-  emits ONE `WARN` per writable ssh-hook bind or state-directory bind in
-  either mode, AFTER the capability gates (an unauthorized caller leaves no
+  emits ONE `WARN` per writable ssh-hook bind or state- or
+  runtime-directory bind in either mode, AFTER the capability gates (an unauthorized caller leaves no
   log line). Advisory by decision: the bind is an explicit operator grant;
   `allow_writable_binds` authorizes filesystem writes and remains unchanged.
   The PRD's mitigation is visibility. The overlap rule is
@@ -308,7 +326,7 @@ See also `docs/architecture/capabilities.md`,
   for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
   as the daemon's own `current_exe()` parent (the bundle places
   `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
-  detected. Read-only binds outside the state directory, tmpfs and platform
+  detected. Read-only binds outside the state and runtime directories, tmpfs and platform
   socket directives are skipped by this warning; the separate brokered
   `.ssh` warning still applies. Pinned by `ssh_hook_overlaps_table`,
   `warn_on_ssh_hook_binds_counts_writable_hooks_and_all_state_binds` and

@@ -200,6 +200,16 @@ pub struct Kernel {
     /// sandbox every other's `agent.sock` (attributed by listener). Unset in kernel-level
     /// tests, where that hook is simply not checked — never a refusal.
     pub state_dir: std::sync::OnceLock<std::path::PathBuf>,
+    /// The daemon's runtime directory (gortyn/4.4): the directory its IPC
+    /// socket — and the host agent door beside it — is ACTUALLY bound in. Set
+    /// ONCE by the daemon from the listener's own socket path, never
+    /// re-derived from the environment (the `state_dir` idiom). Its only
+    /// consumer is the advisory N12 warn at sandbox create, whose fourth hook
+    /// is this directory: any bind over it, read-only included, hands a
+    /// sandbox the owner-authority listeners themselves. Unset in kernel-level
+    /// tests and on Windows (a named pipe has no directory), where that hook
+    /// is simply not checked — never a refusal.
+    pub runtime_dir: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 impl Kernel {
@@ -250,6 +260,7 @@ impl Kernel {
             ssh_dialer: std::sync::OnceLock::new(),
             ssh_pins: std::sync::OnceLock::new(),
             state_dir: std::sync::OnceLock::new(),
+            runtime_dir: std::sync::OnceLock::new(),
         }
     }
 }
