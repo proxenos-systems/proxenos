@@ -1417,7 +1417,7 @@ mod tests {
                 &CapabilityGrant::CredentialManage,
                 CheckContext {
                     calling_task: None,
-                    calling_session: session_id,
+                    calling_session: Some(session_id),
                     calling_sandbox: None,
                     operation_summary: "test.enroll".into(),
                 },
@@ -1467,7 +1467,7 @@ mod tests {
                 },
                 CheckContext {
                     calling_task: None,
-                    calling_session: session_id,
+                    calling_session: Some(session_id),
                     calling_sandbox: None,
                     operation_summary: "test.issue_handle".into(),
                 },
@@ -1629,7 +1629,7 @@ mod tests {
                 &CapabilityGrant::CredentialManage,
                 CheckContext {
                     calling_task: None,
-                    calling_session: session_id,
+                    calling_session: Some(session_id),
                     calling_sandbox: None,
                     operation_summary: "test.enroll".into(),
                 },
@@ -1680,7 +1680,7 @@ mod tests {
                     &grant,
                     CheckContext {
                         calling_task: None,
-                        calling_session: session_id,
+                        calling_session: Some(session_id),
                         calling_sandbox: None,
                         operation_summary: "test.issue_handle".into(),
                     },
@@ -1834,7 +1834,7 @@ mod tests {
                 &grant,
                 CheckContext {
                     calling_task: None,
-                    calling_session: session_id,
+                    calling_session: Some(session_id),
                     calling_sandbox: None,
                     operation_summary: "test.attach".into(),
                 },

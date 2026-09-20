@@ -239,7 +239,7 @@ async fn issue_sandbox_lifecycle(
             &CapabilityGrant::sandbox_lifecycle_all(),
             CheckContext {
                 calling_task: None,
-                calling_session: session.id,
+                calling_session: Some(session.id),
                 calling_sandbox: None,
                 operation_summary: "test.create".into(),
             },

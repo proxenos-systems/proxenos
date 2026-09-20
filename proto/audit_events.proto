@@ -64,7 +64,7 @@ message CapabilityCheckedPayload {
   string capability_id = 1;
   string required_grant_kind = 2;
   string calling_task = 3;      // empty when caller acts directly via session
-  string calling_session = 4;
+  string calling_session = 4;   // empty when the caller has no session (gortyn/4.4's host door)
   string calling_sandbox = 5;   // empty until Phase 4 populates
   string operation_summary = 6;
 }
@@ -75,7 +75,7 @@ message CapabilityDeniedPayload {
   string required_grant_kind = 2;
   string reason = 3;            // "not_found" | "revoked" | "expired" | "binding_mismatch" | "grant_exceeded"
   string calling_task = 4;
-  string calling_session = 5;
+  string calling_session = 5;   // empty when the caller has no session (gortyn/4.4's host door)
   string calling_sandbox = 6;
 }
 

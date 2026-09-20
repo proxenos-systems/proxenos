@@ -533,7 +533,7 @@ async fn enroll_anthropic_key(h: &Harness) -> CredentialId {
             &grant,
             CheckContext {
                 calling_task: None,
-                calling_session: h.session,
+                calling_session: Some(h.session),
                 calling_sandbox: None,
                 operation_summary: "enroll".to_string(),
             },
@@ -1213,7 +1213,7 @@ async fn opted_in_launch_preissues_the_presence_capability_and_records_recipe_pr
             &CapabilityGrant::AgentBrokering,
             CheckContext {
                 calling_task: None,
-                calling_session: h.session,
+                calling_session: Some(h.session),
                 calling_sandbox: None, // This registry captures creates without a database sandbox row.
                 operation_summary: "test".into(),
             },
@@ -1328,7 +1328,7 @@ async fn a_forwarding_recipe_preissues_exactly_the_presence_and_one_target_forwa
 
     let context = || CheckContext {
         calling_task: None,
-        calling_session: h.session,
+        calling_session: Some(h.session),
         calling_sandbox: None,
         operation_summary: "test".into(),
     };

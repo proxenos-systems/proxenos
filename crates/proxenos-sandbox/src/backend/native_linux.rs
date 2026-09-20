@@ -2112,7 +2112,7 @@ mod tests {
                 &grant,
                 CheckContext {
                     calling_task: None,
-                    calling_session: session.id,
+                    calling_session: Some(session.id),
                     calling_sandbox: None,
                     operation_summary: "test.destroy".into(),
                 },
@@ -2891,7 +2891,7 @@ mod tests {
                 &CapabilityGrant::sandbox_lifecycle_all(),
                 CheckContext {
                     calling_task: None,
-                    calling_session: session,
+                    calling_session: Some(session),
                     calling_sandbox: None,
                     operation_summary: "test.destroy-retry".into(),
                 },

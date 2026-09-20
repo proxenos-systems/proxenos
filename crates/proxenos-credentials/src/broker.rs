@@ -1023,7 +1023,7 @@ impl BrokerImpl {
         };
         let ctx = CheckContext {
             calling_task,
-            calling_session: handle.granted_by_session,
+            calling_session: Some(handle.granted_by_session),
             calling_sandbox,
             operation_summary: format!("use_handle: {}", operation_str(operation)),
         };

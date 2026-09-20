@@ -100,7 +100,7 @@ pub(crate) async fn require_session_grant(
     };
     let ctx = CheckContext {
         calling_task: None,
-        calling_session: session_id,
+        calling_session: Some(session_id),
         calling_sandbox: None,
         operation_summary: operation_summary.to_string(),
     };

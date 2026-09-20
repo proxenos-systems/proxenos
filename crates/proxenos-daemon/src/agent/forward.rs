@@ -164,35 +164,64 @@ pub(crate) trait ForwardStream: Send {
 /// Where the mesh adapter lands once the supervisor is up.
 pub(crate) type ForwarderSlot = Arc<OnceLock<Arc<dyn AgentForwarder>>>;
 
-/// The relay gate (P4-41): a remote reason is recorded only if it is in this
-/// seat's OWN registered vocabulary, and then as the LOCAL string, so no
+/// The registered reasons THIS door authors itself, which a remote therefore
+/// may never write into this seat's chain (gortyn/4.4, the amended P4-41).
+///
+/// Four are this door's own account of the PATH and of its own verdict —
+/// `capability_denied` is single-sited at the capability site both doors
+/// share (`agent.rs`), and `self_dial`, `peer_unreachable` and `stream_lost`
+/// are decided here. The fifth is the gate's own fallback, which a remote
+/// asserting it would be indistinguishable from version skew.
+///
+/// This is the ONE list. `the_relay_gate_excludes_exactly_the_reasons_this_door_authors`
+/// proves it equals what the door's sources actually author, so a sixth
+/// producer cannot be added without classifying it.
+pub(crate) const DOOR_AUTHORED_REASONS: &[&str] = &[
+    "capability_denied",
+    "peer_unreachable",
+    "self_dial",
+    "stream_lost",
+    "unregistered_refusal_reason",
+];
+
+/// The relay gate (P4-41 as amended at gortyn/4.4): a remote reason is
+/// recorded only if it is in this seat's OWN registered vocabulary AND is not
+/// one this door itself authors, and then as the LOCAL string, so no
 /// remote-authored byte enters the chain or a log line. Anything else is the
 /// one fixed string, which keeps version skew visible.
 ///
 /// `GRANT_DENIAL_REASONS` is a strict subset of `AGENT_REQUEST_REASONS`, so it
 /// is not consulted separately — chaining it was a no-op.
 ///
-/// # A raised, undecided narrowing (gortyn/4.3 review)
+/// # Why the door's own five are refused (RULED 2026-09-19)
 ///
-/// The registered set includes reasons only THIS seat can decide:
-/// `capability_denied` (single-sited by invariant, produced at the capability
-/// site), and `peer_unreachable` / `stream_lost` / `unregistered_refusal_reason`
-/// (this door's account of the PATH). A buggy or hostile key-holding seat can
-/// therefore choose a refusal string that reads, on this seat's chain, as this
-/// seat's own local verdict. The rows are metadata and never authority, and
-/// the join is candidate-based, so nothing is authorized differently — but a
-/// forged `capability_denied` would mislead a reader of the chain.
+/// A buggy or hostile key-holding seat could otherwise choose a refusal string
+/// that reads, on this seat's chain, as this seat's own local verdict or its
+/// own account of the path. The rows are metadata and never authority, and the
+/// join is candidate-based, so nothing was ever authorized differently — but
+/// 4.4 raises the stakes: host-door rows carry the OWNER USER as actor, so a
+/// forged `capability_denied` would read as a verdict about a human's own
+/// capability. Refusing them completes decision 8's own sentence ("a failure of
+/// the PATH is recorded as such … never as a fault of the key-holding seat's
+/// upstream agent") in the mirror direction.
 ///
-/// It is left as the PRD specifies it (P4-41: "in the seat's OWN registered
-/// set") rather than narrowed here, because narrowing it is a change to a
-/// normative rule and to what `.claude/rules/mesh.md` claims, and 4.4's host
-/// door runs the same gate. `the_relay_gate_table` pins the current behaviour
-/// deliberately.
+/// The accepted set is therefore the broker crate's own 34 refusal reasons plus
+/// the 2 only the KEY-HOLDING seat's serve loop authors (`peer_stream_limit`,
+/// `sign_capacity`) — **36**. It is stated by construction, not hand-picked:
+/// [`DOOR_AUTHORED_REASONS`] is scraped against the door's sources, and
+/// `the_two_key_holding_reasons_are_authored_by_the_serving_seat` pins the two.
+///
+/// `self_dial` is refused with the rest although K can essentially never author
+/// it honestly (`AuthorizedSet::sole_device_uuid_of` is injective on v3, so the
+/// peer would have to BE this endpoint, and then this seat's own refusal fires
+/// first and nothing is dialed). Keeping it would have made the accept set a
+/// hand-carved exception to a partition that is otherwise computed.
 pub(crate) fn relayed_reason(remote: &str) -> &'static str {
     AGENT_REQUEST_REASONS
         .iter()
         .copied()
         .find(|registered| *registered == remote)
+        .filter(|registered| !DOOR_AUTHORED_REASONS.contains(registered))
         .unwrap_or("unregistered_refusal_reason")
 }
 

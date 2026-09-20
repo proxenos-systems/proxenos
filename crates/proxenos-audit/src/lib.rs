@@ -638,9 +638,14 @@ pub const GRANT_ENFORCEMENT_POINTS: &[&str] = &["inference_egress", "ssh_admissi
 /// never emits; and this phase's six, produced by the mesh tenant and by the
 /// dialing door's own mapping. Registering them HERE is what the dialing
 /// seat's relay gate reads: a remote reason is recorded verbatim iff it is in
-/// this array or in [`GRANT_DENIAL_REASONS`], and otherwise becomes the one
-/// fixed string `unregistered_refusal_reason` — so version skew stays visible
-/// and no remote-authored text enters the local chain.
+/// this array AND is not one the dialing door itself authors, and otherwise
+/// becomes the one fixed string `unregistered_refusal_reason` — so version
+/// skew stays visible, no remote-authored text enters the local chain, and no
+/// remote can write that seat's own verdict or its own account of the path
+/// (gortyn/4.4's amendment to P4-41; the excluded five are declared beside the
+/// gate as `DOOR_AUTHORED_REASONS`, leaving 36 accepted).
+/// [`GRANT_DENIAL_REASONS`] is a strict subset of this array, so the gate does
+/// not consult it separately.
 ///
 /// Two strings a reader will look for and not find, both deliberate:
 /// `malformed` as an OPEN-frame refusal and `peer_stream_limit` are refused by
