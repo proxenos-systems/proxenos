@@ -290,6 +290,75 @@ async fn list_by_session_excludes_other_sessions() {
     assert_eq!(only_a[0].label, "a");
 }
 
+/// gortyn/4.4 (the S5b review's F-H): the kind filter runs on the stored
+/// COLUMN, before any payload is decoded.
+///
+/// That ordering is the whole robustness claim of
+/// `list_live_user_bound`: `Iterator::collect` into a `Result` short-circuits,
+/// so ONE row this build cannot decode — a grant variant appended by a newer
+/// daemon, replicated or rolled back into this store — would otherwise turn
+/// every lookup into an `Err` for the life of that row, and the host door
+/// fails closed on an `Err`. One undecodable row of an unknown kind would
+/// disarm the door.
+///
+/// The second half of this test is what makes the first half mean anything:
+/// asking for the poison row's OWN kind must be an `Err`, or the row was
+/// never undecodable and the filter proved nothing.
+#[tokio::test]
+async fn list_live_user_bound_filters_kinds_before_decoding_anything() {
+    let (_tmp, store) = open_store().await;
+    let cap_store = CapabilityStore::new(store.pool().clone());
+    let (user, session) = seed_user_session(store.pool()).await;
+
+    for (id, grant) in [
+        (cap_id(), CapabilityGrant::AgentBrokering),
+        (
+            cap_id(),
+            CapabilityGrant::AgentForward {
+                target_device_uuids: vec!["6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b".to_string()],
+            },
+        ),
+    ] {
+        let mut cap = make_cap(id, None, grant, user, session, "armed");
+        cap.bound_to_session = None; // User-bound: the door's only shape
+        cap_store.insert_capability(&cap).await.unwrap();
+    }
+
+    // The poison row: a kind this build has never heard of, and a payload
+    // that is not a `CapabilityGrantProto` at all. Inserted by hand because
+    // `insert_capability` derives the kind FROM the grant and so cannot
+    // produce one.
+    sqlx::query(
+        "INSERT INTO capabilities (\
+            id, parent_id, grant_kind, grant_payload, owner_user, \
+            bound_to_task, bound_to_session, issued_by_session, \
+            issued_at, expires_at, revoked_at, revoke_reason, label) \
+         VALUES (?, NULL, 'teleport_manage', ?, ?, NULL, NULL, ?, ?, NULL, NULL, NULL, 'poison')",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(vec![0xffu8, 0xff, 0xff, 0xff])
+    .bind(user.0.to_string())
+    .bind(session.0.to_string())
+    .bind(now().format(&Rfc3339).unwrap())
+    .execute(store.pool())
+    .await
+    .unwrap();
+
+    let armed = cap_store
+        .list_live_user_bound(user, &["agent_brokering", "agent_forward"])
+        .await
+        .expect("an undecodable row of ANOTHER kind must not break this lookup");
+    assert_eq!(armed.len(), 2, "both halves come back: {armed:?}");
+
+    assert!(
+        cap_store
+            .list_live_user_bound(user, &["teleport_manage"])
+            .await
+            .is_err(),
+        "the poison row must really be undecodable, or the filter above proved nothing"
+    );
+}
+
 // =============================================================================
 // Revocation cascade
 // =============================================================================
