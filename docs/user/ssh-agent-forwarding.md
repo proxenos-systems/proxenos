@@ -201,9 +201,15 @@ which way the `IdentityAgent` line flipped, in both directions.
 - this is Windows;
 - it cannot read `<state_dir>/socket-path` (proxd is not running with that
   state dir);
-- the door's socket does not exist at the derived path.
+- the door's socket does not exist at the derived path;
+- the socket is there but is not proxd's: it is not yours at mode `0600`, or
+  the directory holding it is not a real directory of yours with no group or
+  other access. proxd refuses to open the door anywhere else, so a socket in a
+  directory other users can write (`/tmp`, when neither `XDG_RUNTIME_DIR` nor
+  `TMPDIR` is set) is one anybody could have put there — and pointing ssh at
+  it would hand them your `.mesh` agent traffic.
 
-That last check is a single `lstat` — `enable` never connects. Two things it
+Those checks are `lstat`s — `enable` never connects. Two things it
 therefore cannot see: a socket file left behind by a proxd that **crashed**,
 and whether the door is **armed**. It prints the arm command on success for
 that reason.
@@ -276,13 +282,16 @@ And a listed key still has to be one **T** accepts. If T's `authorized_keys`
 names a key K will not offer, you get `Permission denied (publickey)` with
 nothing wrong at either end of the mesh.
 
-<!-- PROBE-1: replace this paragraph's expectation with the MEASURED sentence
-     from results/M4.4-probes.md — whether a stock OpenSSH client asks the
-     agent to sign with a key the agent did not list. -->
-The design expects a stock client not to ask the agent to sign with a key the
-agent did not list, so an unlisted key should simply not be offered to T.
-Either way, K's verdict is the control: an unlisted key is one K refuses to
-sign with.
+MEASURED (2026-09-20, Apple OpenSSH_10.3p1 on mac-dev and OpenSSH_10.2p1 on
+odin-dev, on a recording relay —
+[`M4.4-probes.md`](../prds/gortyn/results/M4.4-probes.md), probe 1): a stock
+client does **not** ask the agent to sign with a key the agent did not list.
+It reaches the agent, offers the key T would accept, and then fails with no
+sign request on the wire at all — for a plain key and for a certificate
+identity alike. (A certificate changes nothing the door sees: the sign request
+carries the plain key, never the certificate.) That is an observation about
+two OpenSSH builds, not a control. K's verdict is the control: an unlisted key
+is one K refuses to sign with, whatever a client asks.
 
 ## ControlMaster and revocation
 
@@ -327,15 +336,15 @@ this.
    unlinks the socket, and a leftover one is removed at the next startup with
    the key unset.
 
-<!-- PROBE-2: replace this paragraph's expectation with the MEASURED sentence
-     from results/M4.4-probes.md — what a stock OpenSSH client does with an
-     `IdentityAgent` that names an absent path, and one that names a leftover
-     socket file. -->
 A line left pointing at a door that is gone is the hazard this order avoids.
-The design expects OpenSSH not to fall back from a dangling `IdentityAgent` to
-`SSH_AUTH_SOCK`, which would mean your own keys are simply unavailable for
-every `.mesh` host until you fix the file. If `.mesh` logins start failing
-after you unset the key, this is the first thing to check.
+MEASURED (same two builds, probe 2): OpenSSH does **not** fall back from a
+dangling `IdentityAgent` to `SSH_AUTH_SOCK`. With the line naming an absent
+path, and with it naming a socket file nobody listens on, the login failed and
+your own agent was never contacted at all — its keys are simply unavailable
+for every `.mesh` host until you fix the file. When proxd removes a leftover
+door socket at startup it now says so at WARN and names
+`~/.ssh/config.d/proxenos`. If `.mesh` logins start failing after you unset
+the key, this is the first thing to check.
 
 ## When something is refused
 
@@ -346,6 +355,7 @@ after you unset the key, this is the first thing to check.
 | proxd will not start, naming `ssh_agent_forward_seat` | Windows, a non-canonical uuid, no `[mesh]` table, the seat is this seat, or the runtime directory is not a private directory this user owns. | The refusal names which one, where the value came from, and the remedy. |
 | proxd will not start, naming an unknown key in `[mesh]` | The TOML trap: `ssh_agent_forward_seat` was written after a table header. | Move it above every `[…]` table. |
 | `enable`: `the host agent door's socket … does not exist` | The key is unset, or proxd has not been restarted since it was set. | Set the key, restart proxd, re-run. |
+| `enable`: `… is not a private directory of this user` / `… exactly 600` | The socket beside proxd's is not one proxd opened — typically proxd is running with neither `XDG_RUNTIME_DIR` nor `TMPDIR` set, so its socket is in `/tmp`. | Run proxd with `XDG_RUNTIME_DIR` (or `TMPDIR`) set to a directory of yours at mode `0700`. |
 | `enable`: cannot read `<state_dir>/socket-path` | proxd is not running with that state dir. | Start proxd, or pass the seat's `--state-dir`. |
 | `enable` on Windows: `--identity-agent is not supported on Windows` | There is no door on Windows. | Re-run `enable` without the flag. |
 | ssh to a `.mesh` host: `Permission denied (publickey)` | T does not accept any key K offered, or the key you expected is withheld. | Compare `ssh-add -l` through the door with T's `authorized_keys`. |
