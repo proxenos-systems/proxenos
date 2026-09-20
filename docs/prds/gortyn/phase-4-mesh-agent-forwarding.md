@@ -425,19 +425,24 @@ seat** is the seat whose sandbox or host-side shell asks.
    unattributed request. *Amended 2026-09-20 (gortyn/4.4; the operator's
    socket-location ruling 1).* "Host-side" means a process that can reach the
    dialing daemon's runtime directory — the IPC listener's own reach. A
-   sandbox is OUTSIDE that set by construction, whatever directories an
-   operator binds into it, because the host door lives beside the IPC socket
-   and refuses startup when a configured door would live lexically at or under
-   the state dir (decision 14); before the move a
+   sandbox is outside that trust domain by design, but an explicit bind that
+   exposes the runtime directory also exposes the door: N12 WARNS at create,
+   read-only included, and permits the bind. In that case an absent slot can
+   come from a sandbox and does not establish an unsandboxed caller
+   (`docs/future/0125` records the deferred namespace check). What the move
+   removed is access through the routinely shared STATE directory: the daemon
+   refuses startup when a configured door would live lexically at or under
+   state (decision 14; N12's alias residual remains). Before the move a
    container-tier sandbox with a state-dir bind was admitted at the daemon's
-   uid and its request carried this honest-host-side absent slot. It is
+   uid and its request carried the same absent slot. It is
    recorded on the key-holding seat's rows as `peer_attested_*` — an UNVERIFIED
    claim by whoever holds that connection, meaningful only scoped by the row's
    own `peer_device_uuid`, never joined
    across seats (rows are fleet-readable, so one seat can read and re-assert
    another's ids), never an authorization input. The honest limit, from ADR
-   0029: it holds against a compromised sandbox under an honest seat; under a
-   compromised seat it is misattribution. Populated rather than merely
+   0029: it holds against a compromised sandbox under an honest seat, with the
+   absent-slot runtime-bind exception above; under a compromised seat it is
+   misattribution. Populated rather than merely
    reserved because a dead reserved field's semantics rot.
 10. **Attribute to the SEAT (v1); not born at `ssh-signing-v2`.** Re-asked,
     not inherited. ADR 0031 (Draft) names its own decision 2 — the typed
@@ -3400,10 +3405,10 @@ streams to the per-peer bounds, and ask repeatedly for a covered key whose
 upstream prompts — bounded to one pending proxd sign request per requester
 seat at a time (an upstream's own prompt may outlive the request that raised
 it — decision 12's stated residual) and, if counted, in total (decision 12).
-*A hostile sandbox on an honest dialing seat* WITHOUT tag 29 reaches
-nothing — tag 29 and the local protocol hygiene stop it before a byte
-reaches the mesh. One that legitimately HOLDS tag 29 has every power of a
-compromised dialing seat except lying about attribution: every key K covers
+*A hostile sandbox on an honest dialing seat*, using its own sandbox door,
+WITHOUT tag 29 reaches nothing — tag 29 and the local protocol hygiene stop
+it before a byte reaches the mesh. One that legitimately HOLDS tag 29 has
+every power of a compromised dialing seat except lying about attribution: every key K covers
 for its seat, the seat-shared budget and stream allowance (bounded per door,
 P4-45), and a covert WRITE channel — the `user` and SSHSIG
 `namespace` it chooses (renderable scalars, ≤ 128 bytes each) land in K's
@@ -3416,9 +3421,12 @@ named requester* reaches one small open frame and a refusal, and its refusal
 rows are budgeted (decision 8). *A key-holding seat at `off` or `audit`*
 serves nobody it would not serve at `on` (decision 4). *The host door*
 extends the dialing seat's uid trust domain to that seat's forwarded grants,
-config included (decision 14) — host-side only: it lives beside the IPC
-socket, so a sandbox reaches it no more than it reaches the IPC listener
-(amended 2026-09-20).
+config included (decision 14): it lives beside the IPC socket, so a sandbox
+reaches it no more than it reaches the IPC listener. An explicit runtime bind
+is the operator-granted exception to sandbox exclusion; N12 warns but permits
+it. Such a caller uses the owner's pair and sends an absent attestation slot,
+so that slot alone cannot prove an unsandboxed caller (decision 9;
+`docs/future/0125`; amended 2026-09-20).
 
 *The relay and any on-path party.* They read the pair, the time and — from
 the dialer's QUIC Initial, which is protected only by a public salt — the
@@ -3520,7 +3528,7 @@ label (threat model). Absorbing the spent-count read (decision 11).
 | User private keys | The key-holding seat's upstream agent | Agent-held (hardware or vault, per the agent) | That agent only — unchanged from phase 3 |
 | Key comments (operator metadata) | The key-holding seat only | Rewritten to fingerprints before any identities answer leaves the seat | Never another seat's wire, rows or logs |
 | A signature in transit | Both proxds' RAM; the QUIC stream | Plaintext inside TLS 1.3 between the two endpoints; zeroized buffers | The two daemons; never the relay |
-| The host-door socket | Beside the IPC socket in the daemon's runtime directory on the dialing seat (`proxenos-<uid>-agent.sock`; amended 2026-09-20, was `<state_dir>/ssh/agent.sock`) | A 0600 Unix socket in a verified-private runtime directory, peer-uid checked at accept | Any process at the daemon user's uid that can reach the daemon's runtime directory — never a sandbox through a state-dir bind |
+| The host-door socket | Beside the IPC socket in the daemon's runtime directory on the dialing seat (`proxenos-<uid>-agent.sock`; amended 2026-09-20, was `<state_dir>/ssh/agent.sock`) | A 0600 Unix socket in a verified-private runtime directory, peer-uid checked at accept | Any process at the daemon user's uid that can reach the daemon's runtime directory, including a sandbox given a bind exposing it (N12 warns; future/0125). A configured door refuses runtime-at-or-under-state placement; the lexical alias residual remains. |
 
 Security-review implementation correction: application-owned mesh read/write
 buffers, decoded request/reply payloads and the daemon seam's message carriers

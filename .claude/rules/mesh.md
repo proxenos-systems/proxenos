@@ -160,13 +160,16 @@ only cross-cutting rules.
   session and an EMPTY `sandbox_id`, and its open frame carries no slot.
 - The door is the IPC socket's SIBLING in the runtime directory (ONE
   derivation, `proxenos_ipc::agent_door_socket_path`); configuring the door
-  refuses a runtime directory lexically at or under the state dir, early: its only gate is uid equality, which a container-tier sandbox passes,
+  refuses a runtime directory lexically at or under the state dir, early:
+  its only gate is uid equality, which a container-tier sandbox passes,
   so its reach must never exceed the IPC listener's. The parent is verified,
   never created or chmodded; a runtime directory that is not private refuses
   STARTUP, early. Only that directory is verified; its ancestors must stay
   protected from replacement by other users (sticky protection where writable).
   `enable --identity-agent` holds the socket to the same
-  standard before pointing ssh at it (an `lstat`, never a connect).
+  standard before pointing ssh at it (an `lstat`, never a connect). An explicit
+  bind exposing runtime still reaches the door after N12 warns; its absent
+  attestation slot does not prove an unsandboxed caller (`docs/future/0125`).
 - A seat equal to the local seat refuses after the boot snapshot installs and
   before the bind (a scrape pins the order); the door's close reason is
   `door_closed`; the relay gate is the dialing seat's (the 36).

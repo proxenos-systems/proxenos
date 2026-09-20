@@ -59,9 +59,14 @@ Default off. Turn it on when the trade above is one you mean to make.
 ## Where the door's socket is
 
 It is the daemon IPC socket's **sibling** in the daemon's runtime directory —
-`<dir>/proxenos-<uid>.sock` gives `<dir>/proxenos-<uid>-agent.sock`. Not under
-the state directory: the state directory is a directory you are allowed to
-share with a sandbox, and the runtime directory is not.
+`<dir>/proxenos-<uid>.sock` gives `<dir>/proxenos-<uid>-agent.sock`. Configuring
+the door refuses startup if the runtime directory is lexically at or under
+the state directory, which sandboxes routinely receive. An explicit bind
+exposing the runtime directory is still permitted after N12 warns, read-only
+included. It gives that sandbox access to the owner listeners, and its host-door
+requests carry the same absent attestation slot as your own. The key-holding
+seat cannot use that slot to distinguish it from your shell; see
+[`future/0125`](../future/0125-kernel-assisted-peer-namespace-check-on-the-owner-authority-listeners.md).
 
 - Linux: `/run/user/<uid>/proxenos-<uid>-agent.sock`
 - macOS: under the per-user temporary directory,

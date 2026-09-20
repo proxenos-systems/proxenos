@@ -1480,16 +1480,20 @@ See also `docs/architecture/sandboxing.md`,
   fails the build, never defaults). Attribution is the listener's `AgentScope`, fixed
   at create — no protocol byte and no peer credential names a sandbox (the
   attribution-by-listener posture in `sandboxing.md`). **The HOST agent door
-  (gortyn/4.4) is the one door with no sandbox to attribute to**: its rows name
+  (gortyn/4.4) is the one door with no sandbox attribution**: its rows name
   the seat's OWNER user with no session, no task and an EMPTY `sandbox_id`
   (never a nil uuid), and its open frame carries no attestation slot — which
-  is what lets the key-holding seat read an absent slot as "host-side". That
-  reading is honest only because the door is unreachable from a sandbox: its
-  only gate is uid equality, container-root IS the daemon's uid on the Linux
-  container tier, and so the door lives beside the IPC socket in the runtime
-  directory: configuring the door refuses startup when that directory is
-  lexically at or under state (the N12 bullet; MEASURED through a
-  read-only state-dir bind before the move,
+  lets the key-holding seat read an absent slot as "host-side or unattributed".
+  Here "host-side" names the dialing daemon's runtime-directory reach, not proof
+  of an unsandboxed caller: an operator can expose that directory through a
+  bind, including read-only, and N12 WARNS at create without refusing it. A
+  sandbox using that bind sends the same absent slot (`docs/future/0125` is
+  the deferred namespace check). Its only gate is uid equality, container-root
+  IS the daemon's uid on the Linux container tier, and so the door lives beside
+  the IPC socket in the runtime directory. Configuring the door refuses startup
+  when that directory is lexically at or under state, removing the routinely
+  shared state directory from the exposure (N12's alias residual remains;
+  admission was MEASURED through a read-only state-dir bind before the move,
   `docs/prds/gortyn/results/M4.4-door-location.md`). The owner is read at the
   connection's entry, so even a connect-and-close with no request names it on
   the close row (`a_host_connection_that_asks_nothing_still_names_the_owner_on_its_close_row`). A refused ACCEPT (the sandbox's
