@@ -2139,7 +2139,7 @@ mod tests {
                 &grant,
                 CheckContext {
                     calling_task: None,
-                    calling_session: session.id,
+                    calling_session: Some(session.id),
                     calling_sandbox: None,
                     operation_summary: "test.destroy".into(),
                 },

@@ -439,7 +439,7 @@ pub async fn recipe_launch(
                 &use_grant,
                 CheckContext {
                     calling_task: None,
-                    calling_session: session_id,
+                    calling_session: Some(session_id),
                     calling_sandbox: None,
                     operation_summary: format!("recipe_launch.{}.issue_handle", recipe.name),
                 },
@@ -514,7 +514,7 @@ pub async fn recipe_launch(
                 },
                 CheckContext {
                     calling_task: None,
-                    calling_session: session_id,
+                    calling_session: Some(session_id),
                     calling_sandbox: None,
                     operation_summary: "recipe_launch_setup".to_string(),
                 },

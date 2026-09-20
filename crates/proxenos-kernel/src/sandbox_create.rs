@@ -137,7 +137,7 @@ pub(crate) async fn check_supplied_capability_value(
     }
     let ctx = CheckContext {
         calling_task: None,
-        calling_session: session_id,
+        calling_session: Some(session_id),
         calling_sandbox: None,
         operation_summary: operation_summary.to_string(),
     };

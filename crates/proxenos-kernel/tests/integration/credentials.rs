@@ -437,7 +437,7 @@ async fn seed_b_credential_and_handle(
             &CapabilityGrant::CredentialManage,
             CheckContext {
                 calling_task: None,
-                calling_session: b_session,
+                calling_session: Some(b_session),
                 calling_sandbox: None,
                 operation_summary: "b-enroll".into(),
             },
@@ -485,7 +485,7 @@ async fn seed_b_credential_and_handle(
             &use_grant,
             CheckContext {
                 calling_task: None,
-                calling_session: b_session,
+                calling_session: Some(b_session),
                 calling_sandbox: None,
                 operation_summary: "b-issue-handle".into(),
             },

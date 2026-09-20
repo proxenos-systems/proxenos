@@ -345,7 +345,7 @@ impl AgentBroker {
     ) -> Result<(), Box<CapabilityDenied>> {
         let context = || CheckContext {
             calling_task: None,
-            calling_session: scope.session,
+            calling_session: Some(scope.session),
             calling_sandbox: Some(scope.sandbox),
             operation_summary: "agent_request".into(),
         };

@@ -175,7 +175,7 @@ async fn manage_pass(h: &Harness) -> CapabilityCheckPass {
         .unwrap();
     let ctx = proxenos_capabilities::CheckContext {
         calling_task: None,
-        calling_session: h.session,
+        calling_session: Some(h.session),
         calling_sandbox: None,
         operation_summary: "broker handle test".to_string(),
     };
@@ -210,7 +210,7 @@ async fn use_pass(
         .unwrap();
     let ctx = proxenos_capabilities::CheckContext {
         calling_task: None,
-        calling_session: h.session,
+        calling_session: Some(h.session),
         calling_sandbox: None,
         operation_summary: "broker handle test".to_string(),
     };

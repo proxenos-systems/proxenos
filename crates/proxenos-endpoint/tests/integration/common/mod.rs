@@ -266,7 +266,7 @@ impl Harness {
                 &proxenos_capabilities::CapabilityGrant::CredentialManage,
                 proxenos_capabilities::CheckContext {
                     calling_task: None,
-                    calling_session: self.actor,
+                    calling_session: Some(self.actor),
                     calling_sandbox: None,
                     operation_summary: "serve-core credential seed".to_string(),
                 },

@@ -153,7 +153,7 @@ impl Fixture {
                 &CapabilityGrant::sandbox_lifecycle_all(),
                 CheckContext {
                     calling_task: None,
-                    calling_session: self.session,
+                    calling_session: Some(self.session),
                     calling_sandbox: None,
                     operation_summary: "test.registry".into(),
                 },
