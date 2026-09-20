@@ -158,11 +158,20 @@ async fn main() -> anyhow::Result<()> {
         mesh_file.is_some(),
         cfg!(target_os = "windows"),
     )?;
+    // The daemon's listen path, computed ONCE, here: the host agent door is its
+    // sibling, so the door's early refusal below and the listener's bind much
+    // later must name the same path. On Windows the daemon listens on a named
+    // pipe — no uid, no on-disk socket path.
+    #[cfg(unix)]
+    let uid = rustix::process::getuid().as_raw();
+    #[cfg(unix)]
+    let socket_path = default_socket_path(uid);
+    #[cfg(unix)]
     if launch.ssh_agent_forward_seat.is_some() {
         // A path over `sun_path` would otherwise surface at bind time as a bare
         // `InvalidInput` naming neither the length nor the remedy.
         config::refuse_door_path_if_too_long(
-            &config::door_socket_path(&state_dir),
+            &agent::host_door::door_path_beside(&socket_path)?,
             config::SUN_PATH_LEN,
         )?;
     }
@@ -179,16 +188,6 @@ async fn main() -> anyhow::Result<()> {
     let store = Store::open(&state_dir)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
-
-    // gortyn/4.4 P4-48: an unset seat means no door, so a socket an earlier run
-    // left behind is removed — AFTER `Store::open` has taken the `StateLock`, so
-    // the path is unambiguously this daemon's. A leftover is exactly the shape
-    // that makes a still-installed `IdentityAgent` line hide the operator's own
-    // keys instead of failing loudly. Never fails startup.
-    #[cfg(unix)]
-    if launch.ssh_agent_forward_seat.is_none() {
-        config::clear_leftover_door_socket(&state_dir);
-    }
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
     // pin file -> sanitized hostname -> `local`). Written to
@@ -733,15 +732,6 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(unix)]
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
         Arc::new(agent_doors.clone());
-    // Compute the daemon's listen path here (before constructing
-    // the native-Linux backend) so the backend can record it for
-    // the bind-mount into every sandbox at
-    // `/run/proxenos/daemon.sock` (4.4c-1). On Windows the daemon
-    // listens on a named pipe — no uid, no on-disk socket path.
-    #[cfg(unix)]
-    let uid = rustix::process::getuid().as_raw();
-    #[cfg(unix)]
-    let socket_path = default_socket_path(uid);
     #[cfg(windows)]
     let pipe_name = default_pipe_name();
 
@@ -1388,6 +1378,19 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let listener = Listener::bind_pipe(pipe_name).context("bind IPC named-pipe listener")?;
 
+    // gortyn/4.4 P4-48: an unset seat means no door, so a socket an earlier run
+    // left behind is removed. AFTER the IPC bind, and named from the listener's
+    // ACTUAL path: a daemon that fails before owning the runtime directory's
+    // name never unlinks a neighbour's door. A leftover is exactly the shape
+    // that makes a still-installed `IdentityAgent` line hide the operator's own
+    // keys instead of failing loudly. Never fails startup.
+    #[cfg(unix)]
+    if launch.ssh_agent_forward_seat.is_none()
+        && let Some(door) = proxenos_ipc::agent_door_socket_path(listener.socket_path())
+    {
+        config::clear_leftover_door_socket(&door);
+    }
+
     // Phase 4 / milestone 4.5b: a daemon-startup vsock listener is
     // the correct pattern on Linux (where vsock is a generic kernel
     // socket type and a host process can pre-bind CID=2:port=52000
@@ -1852,7 +1855,9 @@ async fn main() -> anyhow::Result<()> {
         None => None,
         Some(seat) => {
             config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
-            let path = config::door_socket_path(&state_dir);
+            // The LISTENER's path, not a second derivation from the environment:
+            // the door is the sibling of the socket this daemon actually bound.
+            let path = agent::host_door::door_path_beside(listener.socket_path())?;
             let socket = agent::host_door::bind_door_socket(&path, uid).await?;
             let door =
                 std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));

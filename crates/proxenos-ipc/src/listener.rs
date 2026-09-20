@@ -752,6 +752,45 @@ pub fn default_socket_path(uid: u32) -> PathBuf {
     dir.join(format!("proxenos-{uid}.sock"))
 }
 
+/// The host agent door's socket (gortyn/4.4): the IPC socket's SIBLING —
+/// `<dir>/proxenos-<uid>.sock` ⇒ `<dir>/proxenos-<uid>-agent.sock`.
+///
+/// The ONE derivation, called by `proxd` (which binds it) and by
+/// `proxenos-ssh enable --identity-agent` (which points OpenSSH at it). It is
+/// derived from the IPC socket's PATH alone, never from `uid` + the environment
+/// a second time: a client only ever knows the path it read from
+/// `<state_dir>/socket-path` or was handed with `--socket`, and the daemon's
+/// environment is not the client's.
+///
+/// An owner-authority listener lives beside the IPC socket so that its
+/// reachability is never wider than the IPC listener's: the door's only gate is
+/// uid equality, and on the Linux container tier a sandbox sharing a directory
+/// with the daemon presents the daemon's uid. The rule this function IS — same
+/// parent, a different name — is what makes "under any directory `d` iff the
+/// IPC socket is" true by construction.
+///
+/// `None` for a path that does not END in a file name — `/`, a trailing `..`,
+/// and also a trailing `/` or `/.`: there `Path` resolves the "file name" to
+/// the DIRECTORY's own name, and a sibling named from it would land BESIDE the
+/// directory instead of inside it (`/run/user/1000/` ⇒
+/// `/run/user/1000-agent.sock`). A client's `--socket` is an arbitrary string,
+/// so this is refused here rather than trusted there. Each caller phrases its
+/// own refusal. Not `cfg(unix)`: it is pure path arithmetic, so its twins run
+/// on every lane.
+pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
+    let file_name = socket_path.file_name()?;
+    if !socket_path
+        .as_os_str()
+        .as_encoded_bytes()
+        .ends_with(file_name.as_encoded_bytes())
+    {
+        return None;
+    }
+    let mut name = socket_path.file_stem()?.to_os_string();
+    name.push("-agent.sock");
+    Some(socket_path.with_file_name(name))
+}
+
 /// Default named-pipe address for the daemon's host listener on Windows:
 /// `\\.\pipe\proxenos`.
 ///

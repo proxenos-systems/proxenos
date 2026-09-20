@@ -422,9 +422,17 @@ seat** is the seat whose sandbox or host-side shell asks.
    the dialing seat's `sandbox_id` and the sandbox's `recipe_content_hash`
    (persisted at birth since P3-14 for exactly this duty), canonical-form
    checked, a malformed slot refusing the open; absent = a host-side or
-   unattributed request. It is recorded on the key-holding seat's rows as
-   `peer_attested_*` — an UNVERIFIED claim by whoever holds that connection,
-   meaningful only scoped by the row's own `peer_device_uuid`, never joined
+   unattributed request. *Amended 2026-09-20 (gortyn/4.4; the operator's
+   socket-location ruling 1).* "Host-side" means a process that can reach the
+   dialing daemon's runtime directory — the IPC listener's own reach. A
+   sandbox is OUTSIDE that set by construction, whatever directories an
+   operator binds into it, because the host door lives beside the IPC socket
+   and never under the state dir (decision 14); before the move a
+   container-tier sandbox with a state-dir bind was admitted at the daemon's
+   uid and its request carried this honest-host-side absent slot. It is
+   recorded on the key-holding seat's rows as `peer_attested_*` — an UNVERIFIED
+   claim by whoever holds that connection, meaningful only scoped by the row's
+   own `peer_device_uuid`, never joined
    across seats (rows are fleet-readable, so one seat can read and re-assert
    another's ids), never an authorization input. The honest limit, from ADR
    0029: it holds against a compromised sandbox under an honest seat; under a
@@ -524,10 +532,26 @@ seat** is the seat whose sandbox or host-side shell asks.
     does the real `ForwardAgent` replacement (a shell on a keyless seat
     signing for any destination through a key-holding seat). Shape: a
     launch-default key in `<state_dir>/config.toml` names the key-holding
-    uuid; proxd then serves `<state_dir>/ssh/agent.sock` as a forwarding door
-    through the same driver. Unset ⇒ the socket does not exist, and a socket
-    left by an earlier run is unlinked at startup. Attribution is the
-    daemon's owner user, host-side; the attestation slot is absent.
+    uuid; proxd then serves the IPC socket's SIBLING — `<runtime dir>/
+    proxenos-<uid>-agent.sock`, one derivation (`proxenos_ipc::
+    agent_door_socket_path`) over the path the IPC listener actually bound —
+    as a forwarding door through the same driver.
+    *Amended 2026-09-20 (gortyn/4.4; the operator's socket-location rulings 1,
+    2 and 4).* It read `<state_dir>/ssh/agent.sock`. The door's only gate is
+    uid equality, and on the Linux container tier container-root IS the
+    daemon's uid while a socket inode seen through a bind is the host's live
+    listener — so a sandbox sharing the state dir (which N12 permits under an
+    advisory WARN, read-only included) was ADMITTED and acted under the
+    owner's pair with the honest host-side signature of decision 9. Measured
+    2026-09-20 on odin through a READ-ONLY bind: the container-tier leg went
+    RED at this location, and that red is the load-bearing observation (the
+    4.4 block's M1 line). The
+    rule: an owner-authority listener lives in the runtime directory, never
+    the state dir, so its reach is never wider than the IPC listener's, on
+    every tier and on macOS too (uniform — no `cfg`, one relation to hold).
+    Unset ⇒ the socket does not exist, and a socket left by an earlier run is
+    unlinked at startup. Attribution is the daemon's owner user, host-side; the
+    attestation slot is absent.
     *Principle 16:* the door checks tag 28 + tag 29{[that uuid]} per request,
     like any forwarding door — against capabilities **the OWNER issues**, not
     the daemon. *Ruled 2026-09-17 in the Codex round (question Q04), replacing
@@ -569,13 +593,32 @@ seat** is the seat whose sandbox or host-side shell asks.
     the seat's owner user must exist to arm, so the fresh-seat trap never
     arises. A ceiling that excludes tag 29 stops host-side forwarding too,
     provided ceilings are enforced at CHECK.
-    *Socket hygiene:* the 0700 parent exists before the bind, the socket is
-    never connectable before its mode is set, every accept checks the peer's
-    uid (the IPC listener's precedent), a stale socket is unlinked under the
-    daemon lock with a WARN when something was answering there, and startup
-    WARNs the configured seat and socket path. *Trust statement:* the host
+    *Socket hygiene:* the parent is the runtime directory — VERIFIED (a real
+    directory, this uid's, no group or other bits), never created and never
+    chmodded, and anything else REFUSES startup naming `XDG_RUNTIME_DIR` and
+    leaves it byte-unchanged (the `/tmp` fallback is refused: a root daemon
+    would otherwise chmod `/tmp`); that verified private parent is what keeps
+    the socket unreachable before its mode is set; every accept checks the
+    peer's uid (the IPC listener's precedent); a stale socket is classified,
+    probed and unlinked with a WARN when something was answering there; and
+    startup WARNs the configured seat and socket path. *Amended 2026-09-20
+    (same ruling).* It read "the 0700 parent exists before the bind … a stale
+    socket is unlinked under the daemon lock". The `StateLock` no longer
+    covers the path: the door follows the IPC listener under the documented
+    one-daemon-per-runtime-directory model, and the leftover unlink (unset
+    key) runs AFTER the IPC bind, which proves this daemon owns the
+    directory's name — not that a previous holder is dead
+    (`docs/future/0020`, amended in the same commit to name the door: a
+    second daemon sharing the runtime directory with its key unset unlinks a
+    live neighbour's door). *Trust statement:* the host
     door extends the dialing seat's uid trust domain to that seat's forwarded
-    grants — any same-uid process, un-sandboxed harnesses included, can ask,
+    grants, and its domain is never wider than the IPC listener's — the
+    processes at this uid that can reach the daemon's runtime directory; a
+    sandbox is not one. (Amended 2026-09-20, same ruling: the set this
+    statement already described by its powers is now the admitted set by
+    construction. It is strictly narrower in one case — the IPC listener will
+    bind in a world-accessible `/tmp` fallback and the door refuses to.) Any
+    same-uid process, un-sandboxed harnesses included, can ask,
     its requests are indistinguishable from the operator's own, and it can
     turn the door ON by editing the launch default, restarting the daemon and
     arming the pair through the owner's IPC authority it shares. "Hand-edited,
@@ -857,7 +900,7 @@ migration (recipes are a descriptor BLOB; `grant_kind` is unconstrained TEXT).
 | Key | Where | Behaviour |
 |---|---|---|
 | `serve_agent` | `[mesh]`, file-only | absent = OFF; `true` injects the handler and offers the ALPN; no resolvable `ssh_agent_socket` ⇒ startup refusal; Windows ⇒ startup refusal; when set, startup WARNs one line per installed `ssh-signing` record naming a peer requester — the rows going LIVE — and again on any install that adds or changes one while serving (warn, never refuse; no set installed ⇒ WARN that the list is unknown) |
-| `ssh_agent_forward_seat` | `<state_dir>/config.toml` top level; `--ssh-agent-forward-seat` ▸ `PROXENOS_SSH_AGENT_FORWARD_SEAT` ▸ file; NOT on the app's write surface | unset ⇒ no host door socket exists (a leftover is unlinked); a canonical device uuid ⇒ the door at `<state_dir>/ssh/agent.sock`; requires `[mesh]` (else startup refusal); equal to the local seat ⇒ startup refusal; Windows ⇒ startup refusal; startup WARNs the seat and the socket path |
+| `ssh_agent_forward_seat` | `<state_dir>/config.toml` top level; `--ssh-agent-forward-seat` ▸ `PROXENOS_SSH_AGENT_FORWARD_SEAT` ▸ file; NOT on the app's write surface | unset ⇒ no host door socket exists (a leftover is unlinked); a canonical device uuid ⇒ the door beside the IPC socket, `<runtime dir>/proxenos-<uid>-agent.sock` (amended 2026-09-20: was `<state_dir>/ssh/agent.sock`); a runtime directory that is not a private real directory of this uid, or a path over `sun_path` ⇒ the DAEMON refuses startup (not merely the door) naming `XDG_RUNTIME_DIR` — e.g. launched with neither `XDG_RUNTIME_DIR` nor `TMPDIR`, the `/tmp` fallback; requires `[mesh]` (else startup refusal); equal to the local seat ⇒ startup refusal; Windows ⇒ startup refusal; startup WARNs the seat and the socket path |
 | `proxenos-ssh enable --identity-agent` | client flag | writes the live `IdentityAgent` line; refuses unless the forward key is set in the resolved config; without the flag the line stays a comment; refused on Windows |
 
 Configuration never widens what a signed artifact authorizes to a SEAT. It
@@ -1989,11 +2032,19 @@ with what this contributes and what it does not.
   `proxenos-test-client` for the phase (P4-47's verb).
 - **P4-50** Host-door rows attribute to the daemon's owner user, carry
   `direction = dialed`, and the open frame carries no slot.
-- **P4-51** Socket hygiene: the 0700 parent exists before the bind; the
-  socket is never connectable at a wider mode; every accept checks the peer's
-  uid; a stale socket is unlinked under the daemon lock with a WARN when
+- **P4-51** Socket hygiene: the parent — the runtime directory — is verified
+  private (a real directory, this uid's, mode `& 0o077 == 0`) before the bind,
+  NEVER created or chmodded, and anything else refuses startup leaving it
+  unchanged; the socket is never connectable at a wider mode; every accept
+  checks the peer's uid; a stale socket is unlinked with a WARN when
   something answered there; the accept loop uses `UnixAcceptSupport` and
   recovers descriptor exhaustion without cancelling held clients.
+  *Amended 2026-09-20 (gortyn/4.4; the socket-location ruling).* It read "the
+  0700 parent exists before the bind" and "unlinked under the daemon lock".
+  The door moved beside the IPC socket (decision 14), so the parent is no
+  longer the daemon's own and the `StateLock` no longer covers the path; the
+  stale handling keeps its shape and rests on the IPC listener's
+  one-daemon-per-runtime-directory model, residual `docs/future/0020`.
 - **P4-52** `enable`: the live `IdentityAgent` line appears only under
   `--identity-agent`, which refuses unless the forward key is set; the
   default output keeps a (rewritten) comment; the flag refuses on Windows;
@@ -3047,7 +3098,9 @@ named requester* reaches one small open frame and a refusal, and its refusal
 rows are budgeted (decision 8). *A key-holding seat at `off` or `audit`*
 serves nobody it would not serve at `on` (decision 4). *The host door*
 extends the dialing seat's uid trust domain to that seat's forwarded grants,
-config included (decision 14).
+config included (decision 14) — host-side only: it lives beside the IPC
+socket, so a sandbox reaches it no more than it reaches the IPC listener
+(amended 2026-09-20).
 
 *The relay and any on-path party.* They read the pair, the time and — from
 the dialer's QUIC Initial, which is protected only by a public salt — the
@@ -3149,7 +3202,7 @@ label (threat model). Absorbing the spent-count read (decision 11).
 | User private keys | The key-holding seat's upstream agent | Agent-held (hardware or vault, per the agent) | That agent only — unchanged from phase 3 |
 | Key comments (operator metadata) | The key-holding seat only | Rewritten to fingerprints before any identities answer leaves the seat | Never another seat's wire, rows or logs |
 | A signature in transit | Both proxds' RAM; the QUIC stream | Plaintext inside TLS 1.3 between the two endpoints; zeroized buffers | The two daemons; never the relay |
-| The host-door socket | `<state_dir>/ssh/agent.sock` on the dialing seat | A 0600 Unix socket in a 0700 directory, peer-uid checked at accept | Any process at the daemon user's uid |
+| The host-door socket | Beside the IPC socket in the daemon's runtime directory on the dialing seat (`proxenos-<uid>-agent.sock`; amended 2026-09-20, was `<state_dir>/ssh/agent.sock`) | A 0600 Unix socket in a verified-private runtime directory, peer-uid checked at accept | Any process at the daemon user's uid that can reach the daemon's runtime directory — never a sandbox through a state-dir bind |
 
 Security-review implementation correction: application-owned mesh read/write
 buffers, decoded request/reply payloads and the daemon seam's message carriers

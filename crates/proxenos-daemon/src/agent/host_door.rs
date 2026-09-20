@@ -2,7 +2,15 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The HOST-side forwarding door (gortyn/4.4): the seat's own
-//! `<state_dir>/ssh/agent.sock`, whose keys are another seat's. This module is
+//! agent socket — the IPC socket's sibling in the runtime directory
+//! (`proxenos_ipc::agent_door_socket_path`) — whose keys are another seat's.
+//!
+//! It lives BESIDE the IPC socket, never under the state dir, because its only
+//! admission gate is uid equality: an owner-authority listener must not be
+//! reachable more widely than the IPC listener is, and the state dir is a
+//! directory N12 lets an operator share with a sandbox (see [`peer_verdict`]).
+//!
+//! This module is
 //! the door's AUTHORITY — who may ask, and under which two capabilities. The
 //! bytes are [`super::forward`]'s, unchanged: the host door is a second ASKER
 //! of the one driver, never a second driver.
@@ -42,9 +50,13 @@
 //! "Never connectable at a wider mode" rests on the VERIFIED 0700 PARENT, not
 //! on the socket's own mode. Between `bind(2)` and the `chmod` the socket does
 //! exist at the umask's mode — but no other uid can RESOLVE the path to reach
-//! it, because `<state_dir>/ssh` is proved to be a real directory owned by
+//! it, because the runtime directory is proved to be a real directory owned by
 //! this uid with `mode & 0o077 == 0` before the bind is attempted. That is
-//! what makes bind-then-chmod safe here.
+//! what makes bind-then-chmod safe here, and it is why a wide parent REFUSES
+//! rather than being tightened: the parent is the runtime directory
+//! (`XDG_RUNTIME_DIR`, the per-user `TMPDIR`, or the `/tmp` fallback), which
+//! is not this daemon's to create or chmod — a root daemon under the `/tmp`
+//! fallback would pass the owner check and chmod `/tmp` itself.
 //!
 //! Two alternatives were rejected with reasons. **Temp-name + rename** (the
 //! guest entrypoint's shape) has the SAME window under its temp name, which
@@ -292,10 +304,6 @@ fn oldest<'a>(mut candidates: impl Iterator<Item = &'a Capability>) -> Option<Ca
 #[cfg(unix)]
 const DOOR_SOCKET_MODE: u32 = 0o600;
 
-/// The parent directory's mode. Created AT this mode, never chmodded into it.
-#[cfg(unix)]
-const DOOR_PARENT_MODE: u32 = 0o700;
-
 /// How long the stale-socket probe waits for an answer before concluding that
 /// nothing is listening. The broker's `UPSTREAM_PROBE_DEADLINE` mould: a live
 /// local socket answers `connect(2)` in microseconds, and a path whose peer
@@ -376,21 +384,32 @@ impl Drop for DoorSocket {
     }
 }
 
-/// Bind the host door's socket at `<state_dir>/ssh/agent.sock`.
+/// The door's path: the sibling of the IPC socket at `socket_path`. The ONE
+/// derivation is `proxenos_ipc`'s; this only phrases the daemon's refusal for a
+/// socket path with no file name, which no real runtime directory produces.
+#[cfg(unix)]
+pub(crate) fn door_path_beside(socket_path: &Path) -> anyhow::Result<PathBuf> {
+    proxenos_ipc::agent_door_socket_path(socket_path).ok_or_else(|| {
+        anyhow::anyhow!(
+            "the daemon's socket path {} has no file name, so the host agent door \
+             has no sibling to bind beside it",
+            socket_path.display()
+        )
+    })
+}
+
+/// Bind the host door's socket at `path` — the IPC socket's sibling.
 ///
 /// Order, and every step's authority:
 ///
-/// 1. The parent is created AT 0700 with `DirBuilder` — atomically, so there
-///    is no create-then-chmod window. `AlreadyExists` is the ordinary case
-///    (`SshPinStore` writes host pins into the same directory).
-/// 2. The parent is then VERIFIED by `symlink_metadata`: a real directory,
-///    owned by this uid, with no group or other bits. A SYMLINK or a WRONG
-///    OWNER refuses — following a link would let any process at this uid aim
-///    the bind, and the unlink, somewhere else. A merely WIDE mode is WARNed,
-///    tightened and re-verified rather than refused: there is no secret at
-///    rest under `ssh/`, `Store::open` and the pin store both tighten
-///    silently, and the WARN is what says the host pins beside it may have
-///    been readable.
+/// 1. The parent is NEVER created and NEVER chmodded: it is the runtime
+///    directory, which exists before this daemon and is not its own.
+/// 2. The parent is VERIFIED by `symlink_metadata`: a real directory, owned by
+///    this uid, with no group or other bits. Anything else REFUSES and names
+///    `XDG_RUNTIME_DIR` — a symlink would let any process at this uid aim the
+///    bind, and the unlink, somewhere else; a foreign owner or a wide mode
+///    (the `/tmp` fallback is both) is not a boundary the door can stand on,
+///    and it is left byte-unchanged.
 /// 3. The path is classified BEFORE the bind, whenever anything is already
 ///    there — and that ordering is load-bearing, not tidiness. `bind(2)`
 ///    FOLLOWS a symlink: a dangling link at this path does NOT raise
@@ -412,7 +431,6 @@ pub(crate) async fn bind_door_socket(path: &Path, daemon_uid: u32) -> anyhow::Re
     let parent = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("the host agent door's socket path has no parent"))?;
-    create_parent_at_mode(parent)?;
     verify_parent(parent, daemon_uid)?;
     clear_stale_socket(path).await?;
 
@@ -443,90 +461,59 @@ pub(crate) async fn bind_door_socket(path: &Path, daemon_uid: u32) -> anyhow::Re
     })
 }
 
-/// Create the parent AT 0700. `recursive` applies the mode only to the
-/// directories this call creates, which is why step 2 verifies rather than
-/// trusts.
-#[cfg(unix)]
-fn create_parent_at_mode(parent: &Path) -> anyhow::Result<()> {
-    use anyhow::Context as _;
-    use std::os::unix::fs::DirBuilderExt as _;
-
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    builder.mode(DOOR_PARENT_MODE);
-    match builder.create(parent) {
-        Ok(()) => Ok(()),
-        // Something is already at this path and is not a directory we could
-        // reuse. Say nothing here: `verify_parent` runs next and names WHAT
-        // it is, which is the actionable half. Failing loudly here would
-        // replace "it is a symlink" with "mkdir failed".
-        Err(_) if std::fs::symlink_metadata(parent).is_ok() => Ok(()),
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "create the host agent door's directory {}",
-                parent.display()
-            )
-        }),
-    }
-}
-
-/// A real directory, owned by this uid, with no group or other bits.
+/// A real directory, owned by this uid, with no group or other bits — VERIFIED,
+/// never repaired. Every refusal names the remedy, because the directory is
+/// chosen by the daemon's environment and not by anything in its config.
 #[cfg(unix)]
 fn verify_parent(parent: &Path, daemon_uid: u32) -> anyhow::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
+    const REMEDY: &str = "The host agent door is bound beside the daemon's own socket, in \
+         the runtime directory: set XDG_RUNTIME_DIR (or, where it is unset, TMPDIR) to a \
+         real directory owned by this user at mode 0700.";
+
     let meta = std::fs::symlink_metadata(parent).map_err(|error| {
         anyhow::anyhow!(
-            "cannot inspect the host agent door's directory {}: {error}",
+            "cannot inspect the daemon's runtime directory {}: {error}. {REMEDY}",
             parent.display()
         )
     })?;
     if meta.file_type().is_symlink() {
         anyhow::bail!(
-            "the host agent door's directory {} is a SYMLINK. Following it would let \
-             any process at this uid aim the door's bind — and its unlink — at a path \
-             of its choosing. Replace it with a real directory.",
+            "the daemon's runtime directory {} is a SYMLINK. Following it would let \
+             any process at this uid aim the host agent door's bind — and its unlink \
+             — at a path of its choosing. {REMEDY}",
             parent.display()
         );
     }
     if !meta.is_dir() {
         anyhow::bail!(
-            "the host agent door's path {} exists but is not a directory. Remove it \
-             by hand; the door will not overwrite it.",
+            "the daemon's runtime directory {} exists but is not a directory. {REMEDY}",
             parent.display()
         );
     }
     if meta.uid() != daemon_uid {
         anyhow::bail!(
-            "the host agent door's directory {} is owned by uid {}, not this daemon's \
-             uid {daemon_uid}. Every peer that reaches this door is trusted as this \
-             uid, so a directory another user controls is not a boundary the door can \
-             stand on.",
+            "the daemon's runtime directory {} is owned by uid {}, not this daemon's \
+             uid {daemon_uid}. Every peer that reaches the host agent door is trusted \
+             as this uid, so a directory another user controls is not a boundary the \
+             door can stand on. {REMEDY}",
             parent.display(),
             meta.uid()
         );
     }
-    if meta.permissions().mode() & 0o077 != 0 {
-        tracing::warn!(
-            target: "agent",
-            path = %parent.display(),
-            mode = format!("{:o}", meta.permissions().mode() & 0o7777),
-            "the host agent door's directory was readable or writable beyond its \
-             owner; tightening it to 0700. Anything already in it — the ssh host \
-             pins — may have been read or altered; review them"
+    let mode = meta.permissions().mode() & 0o7777;
+    if mode & 0o077 != 0 {
+        // REFUSED, never tightened: the directory is not this daemon's. Under
+        // the `/tmp` fallback a root daemon passes the owner check above, and
+        // a tighten arm here would chmod `/tmp` to 0700.
+        anyhow::bail!(
+            "the daemon's runtime directory {} is at mode {mode:o}: group- or \
+             world-accessible. Between bind(2) and the chmod the host agent door's \
+             socket exists at the umask's mode, and only a private parent keeps \
+             another uid from reaching it. It is left unchanged. {REMEDY}",
+            parent.display()
         );
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(DOOR_PARENT_MODE))
-            .map_err(|error| {
-                anyhow::anyhow!("could not tighten {} to 0700: {error}", parent.display())
-            })?;
-        let again = std::fs::symlink_metadata(parent)?;
-        if again.permissions().mode() & 0o077 != 0 {
-            anyhow::bail!(
-                "the host agent door's directory {} is still group- or world-accessible \
-                 after tightening it",
-                parent.display()
-            );
-        }
     }
     Ok(())
 }
