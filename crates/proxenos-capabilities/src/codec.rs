@@ -725,8 +725,11 @@ mod tests {
     /// the TABLE's completeness, not another round-trip.
     #[test]
     fn the_grant_kind_string_table_is_the_whole_match() {
+        // Read from DISK, so a Windows checkout hands this CRLF: normalise, or
+        // the `"\n}\n"` that closes the function below is never found.
         let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/codec.rs"))
-            .expect("read this module's own source");
+            .expect("read this module's own source")
+            .replace("\r\n", "\n");
         let start = src
             .find("pub fn grant_kind_str(")
             .expect("grant_kind_str is declared in this file");

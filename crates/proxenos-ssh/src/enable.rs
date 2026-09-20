@@ -881,7 +881,15 @@ mod tests {
             .collect();
         assert_eq!(live.len(), 10, "{live:?}");
         assert!(text.ends_with('\n'));
+    }
 
+    /// The same golden text under `--identity-agent`. Unix-only, like the flag:
+    /// a door path is a Unix socket path, which is not even ABSOLUTE on Windows,
+    /// so the render refuses it there — correctly.
+    #[cfg(unix)]
+    #[test]
+    fn the_golden_include_under_identity_agent_gains_one_live_line_per_block() {
+        let text = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
         // Under `--identity-agent` the SAME text gains exactly one live
         // directive per block — a fifth, LAST, so the four above it are
         // byte-unchanged — and the comment says what is now true.
@@ -1096,7 +1104,10 @@ mod tests {
     /// `IdentityAgent` EXPANDS `%h`-style tokens, `${VAR}` and a leading `~`,
     /// and an unquoted space splits the line (all measured, OpenSSH 10.3). The
     /// pin is on the RENDER: the value's own predicates are pinned elsewhere,
-    /// and what could go wrong here is a door path that skips them.
+    /// and what could go wrong here is a door path that skips them. Unix-only:
+    /// the accepted rows are Unix socket paths, which Windows does not call
+    /// absolute.
+    #[cfg(unix)]
     #[test]
     fn an_identity_agent_path_openssh_would_expand_or_split_is_refused() {
         let render =
@@ -1144,6 +1155,9 @@ mod tests {
 
     /// A forced regenerate NAMES an `IdentityAgent` flip, in both directions
     /// and when the door moved — and says nothing when nothing changed.
+    /// Unix-only, because it RENDERS a door path; the flip's own arms are pure
+    /// and have an every-lane twin below.
+    #[cfg(unix)]
     #[test]
     fn a_forced_regenerate_names_an_identity_agent_flip_in_both_directions() {
         let door = Path::new("/run/user/1000/proxenos-1000-agent.sock");
@@ -1204,6 +1218,31 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&include).unwrap(), live);
         enable(&ssh, &exe(), &DaemonFlags::default(), None, true).unwrap();
         assert_eq!(std::fs::read_to_string(&include).unwrap(), comment);
+    }
+
+    /// The flip's arms, with no path rendered — so they run on the Windows lane
+    /// too, where a live line could only ever be one somebody carried over.
+    #[test]
+    fn the_identity_agent_flip_names_each_direction_and_never_cries_wolf() {
+        let door = "/run/user/1000/proxenos-1000-agent.sock";
+        assert!(identity_agent_flip(None, Some(door)).is_some_and(|f| f.contains(door)));
+        assert!(identity_agent_flip(Some(door), None).is_some_and(|f| f.contains("WITHOUT")));
+        assert!(
+            identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"))
+                .is_some_and(|f| f.contains("DIFFERENT"))
+        );
+        assert_eq!(identity_agent_flip(None, None), None);
+        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
+        // Only a LIVE line counts, and unreadable is never "no line".
+        let live = format!("    ProxyCommand \"/x\" dial \"%h\"\n    IdentityAgent \"{door}\"\n");
+        assert_eq!(embedded_identity_agent(&live), Some(Some(door.to_owned())));
+        assert_eq!(
+            embedded_identity_agent(
+                "    ProxyCommand \"/x\" dial \"%h\"\n    # IdentityAgent: not set.\n"
+            ),
+            Some(None)
+        );
+        assert_eq!(embedded_identity_agent("nothing like a hook line"), None);
     }
 
     /// The arm command `enable` prints is the daemon's, byte for byte: the
