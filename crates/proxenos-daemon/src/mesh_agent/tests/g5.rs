@@ -1063,6 +1063,11 @@ async fn g5_a_sandbox_sign_crosses_both_seats() {
 /// is the leg that proves the host door actually sends none — the sandbox
 /// legs above assert the opposite on the same field, from the same rig, which
 /// is what makes the emptiness here a signal rather than an unset default.
+/// ("Host-side" means a process that can reach the daemon's runtime directory.
+/// The meaning holds only because a SANDBOX cannot reach the host door: it
+/// lives beside the IPC socket, never under the state dir — before it moved, a
+/// container-tier sandbox with a state-dir bind produced exactly this row. This
+/// leg never touches a path; `sandbox_live_e2e::host_door` is that pin.)
 ///
 /// And on R's side, the dialed row names the OWNER with no session and no
 /// sandbox, and its `sandbox_id` is EMPTY rather than a nil uuid.
