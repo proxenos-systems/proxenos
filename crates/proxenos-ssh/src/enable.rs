@@ -719,11 +719,13 @@ pub fn enable(
     if write_include {
         write_atomic(&include_path, &golden, None)?;
     }
-    if let Some(repaired) = repaired {
-        write_atomic(&config_path, &repaired, config_mode)?;
-    }
+    // These changes belong to the include's completed rename. A later config
+    // repair can fail while the include already affects the operator's ssh.
     for change in changes {
         eprintln!("warning: {} {change}.", include_path.display());
+    }
+    if let Some(repaired) = repaired {
+        write_atomic(&config_path, &repaired, config_mode)?;
     }
 
     Ok(vec![

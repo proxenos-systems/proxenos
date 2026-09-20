@@ -151,6 +151,44 @@ fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
     );
 }
 
+/// The include's rename can succeed before the config repair fails. The
+/// operator must still hear about the agent change that already landed.
+#[test]
+fn a_failed_config_repair_reports_the_identity_agent_change_that_landed() {
+    let home = tempfile::tempdir().unwrap();
+    let (code, _, stderr) = run_with_home(home.path(), &["enable"]);
+    assert_eq!(code, 0, "initial enable: {stderr}");
+
+    let ssh = home.path().join(".ssh");
+    let include = ssh.join("config.d/proxenos");
+    // Only READ this Unix-looking value, even on Windows: no door is bound or
+    // rendered. This is a managed include carried over from another seat.
+    let old = std::fs::read_to_string(&include).unwrap().replace(
+        "    UpdateHostKeys no\n",
+        "    UpdateHostKeys no\n    IdentityAgent \"/old/agent.sock\"\n",
+    );
+    assert_eq!(old.matches("    IdentityAgent ").count(), 2);
+    std::fs::write(&include, &old).unwrap();
+    let config = ssh.join("config");
+    let scoped = "Host *.mesh\n    Include config.d/proxenos\n";
+    std::fs::write(&config, scoped).unwrap();
+    // A directory cannot be removed as the stale temporary FILE. Both final
+    // files pass preflight; only the second write meets this obstacle.
+    std::fs::create_dir(ssh.join(".config.proxenos-tmp")).unwrap();
+
+    let (code, _, stderr) = run_with_home(home.path(), &["enable", "--force"]);
+    assert_eq!(code, 1, "the config repair must fail: {stderr}");
+    assert!(stderr.contains(".config.proxenos-tmp"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), scoped);
+    let after = std::fs::read_to_string(&include).unwrap();
+    assert_ne!(after, old, "the include was already replaced");
+    assert!(!after.contains("    IdentityAgent "));
+    assert!(
+        stderr.contains("WITHOUT --identity-agent") && stderr.contains("/old/agent.sock"),
+        "a later config failure must not hide the include's completed change: {stderr}"
+    );
+}
+
 /// `enable --identity-agent` end to end, through the binary: every refusal
 /// comes BEFORE `~/.ssh` is touched, and success says the two things an
 /// operator must be told — what was replaced, and that arming is separate.
