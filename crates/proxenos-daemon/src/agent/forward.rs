@@ -697,7 +697,7 @@ impl AgentDoors {
                                 sandbox_id = %ask.sandbox_id(),
                                 peer_device_uuid = %target,
                                 %reason,
-                                "the key-holding seat refused this seat.s agent stream; \
+                                "the key-holding seat refused this seat's agent stream; \
                                  the connection is closed and will not be re-opened"
                             );
                             reason

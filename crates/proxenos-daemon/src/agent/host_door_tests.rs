@@ -725,3 +725,173 @@ mod socket {
     #[allow(dead_code)]
     fn _door_socket_is_named(_: &DoorSocket) {}
 }
+
+// ---- the `agent.connection_closed` vocabulary -----------------------------------
+
+/// The close-reason vocabulary, DECLARED once on the code side.
+///
+/// `proxenos-audit` deliberately registers NO array for these — the PRD gives
+/// it exactly one, for the `agent.request` vocabulary — so unlike a refusal
+/// reason, a close reason has never had a guard. It was appended twice
+/// (`mesh_closed` at gortyn/4.2, `door_closed` at 4.4) by adding a string to a
+/// match arm and a phrase to a proto comment, with nothing anywhere able to
+/// notice.
+///
+/// This is that guard, and it is deliberately the CHEAP half: it does not
+/// register the set, it makes the set's two existing records agree. An append
+/// now has to touch this const AND the proto comment AND move a counted
+/// number, which is three reviewable edits in two files instead of one
+/// literal.
+const AGENT_CLOSED_REASONS: &[&str] = &[
+    "eof",
+    "framing",
+    "io",
+    "sandbox_closed",
+    "capability_denied",
+    "mesh_closed",
+    "door_closed",
+];
+
+/// The proto's own reason comment is the WIRE-side record of the vocabulary;
+/// [`AGENT_CLOSED_REASONS`] is the code-side one. They must say the same
+/// thing, in the same order, and the count is stated as a literal so that
+/// growing the set is a visible arithmetic change rather than a longer list.
+///
+/// Read from DISK rather than `include_str!`ed, the cross-tree mould
+/// `the_two_key_holding_reasons_are_authored_by_the_serving_seat` already
+/// uses: the proto is not in this crate, and a stale copy compiled in would
+/// defeat the point.
+#[test]
+fn the_closed_reason_vocabulary_is_declared_in_lockstep_with_the_proto() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proto/audit_events.proto"
+    );
+    let proto = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("read {path} for the close-reason lockstep: {e}"));
+    let message = proto
+        .split_once("message AgentConnectionClosedPayload {")
+        .expect("AgentConnectionClosedPayload moved")
+        .1;
+    let (comment, _) = message
+        .split_once("string reason = 3;")
+        .expect("the reason field moved");
+    // The comment lines immediately above the field, joined: the vocabulary is
+    // written across three wrapped `//` lines with parenthetical asides.
+    let vocabulary: String = comment
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("//"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        vocabulary.contains("Append-only."),
+        "the proto's reason comment no longer states the append-only discipline; \
+         that sentence is what tells a reader the set cannot be edited in place"
+    );
+    // Each `|`-separated alternative starts with its reason; the rest of the
+    // alternative is prose explaining when it is written.
+    let declared_in_proto: Vec<&str> = vocabulary
+        .split('|')
+        .filter_map(|alternative| {
+            alternative
+                .split_whitespace()
+                .next()
+                .filter(|token| token.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+        })
+        .collect();
+    assert_eq!(
+        declared_in_proto, AGENT_CLOSED_REASONS,
+        "the proto's `agent.connection_closed` reason comment and \
+         AGENT_CLOSED_REASONS disagree. Appending a reason is append-only and \
+         needs BOTH records moved together — and a ruling, not a number bump."
+    );
+    assert_eq!(
+        AGENT_CLOSED_REASONS.len(),
+        7,
+        "the close-reason vocabulary is SEVEN (gortyn/4.4 added `door_closed`, \
+         the host door's listener being shut). An append moves this literal, \
+         which is the point: it cannot be a silent widening."
+    );
+}
+
+/// Every reason a door can put on a close row is in the declared set, and
+/// there are exactly THREE writers of the payload in the tree.
+///
+/// The writer count is the half that catches an append arriving as a NEW
+/// producer rather than as a new string: a fourth construction site would be
+/// a door writing close rows that none of the vocabulary's records knows
+/// about.
+///
+/// What this does NOT catch, stated so nobody over-trusts it: a reason
+/// returned from a match arm deep inside an existing writer's helper, spelled
+/// as a bare literal. Those reach the row through `&'static str` returns that
+/// no scrape can follow. The lockstep test above is the backstop — such a
+/// string would still have to appear in both records to be legitimate, and a
+/// reviewer reading a diff that adds one to neither has the question handed
+/// to them.
+#[test]
+fn every_declared_close_reason_is_reachable_and_the_writers_are_counted() {
+    // The three WRITERS, plus the module that declares the two reasons an
+    // asker chooses between. `door_closed` and `sandbox_closed` reach a row
+    // through `Ask::closed()` rather than as literals in a writer, so for
+    // those two this scrape sees the DECLARATION and the by-value assertion
+    // at the end of this test is the real pin.
+    let sources = [
+        ("agent.rs", include_str!("../agent.rs")),
+        ("forward.rs", include_str!("forward.rs")),
+        ("mesh_agent.rs", include_str!("../mesh_agent.rs")),
+        ("host_door.rs", include_str!("host_door.rs")),
+    ];
+    let writers: usize = sources
+        .iter()
+        .map(|(_, src)| src.matches("AgentConnectionClosedPayload {").count())
+        .sum();
+    assert_eq!(
+        writers, 3,
+        "exactly three sites construct an `agent.connection_closed` payload: the \
+         local door, the forwarding door (both askers), and the key-holding \
+         seat. A fourth is a new producer of this vocabulary and needs its \
+         reasons classified first"
+    );
+
+    // Every declared reason is spelled SOMEWHERE in those writers' sources —
+    // a reason in the records that nothing can ever write is as much a drift
+    // as a reason written that the records do not know.
+    for reason in AGENT_CLOSED_REASONS {
+        let literal = format!("\"{reason}\"");
+        assert!(
+            sources.iter().any(|(_, src)| src.contains(&literal)),
+            "`{reason}` is declared in the close-reason vocabulary but no writer \
+             names it — either it is dead and should be retired deliberately, or \
+             its producer moved out of the scraped sources"
+        );
+    }
+
+    // The two the ASKER chooses between are the structured half, so pin them
+    // by value rather than by scrape.
+    let scope = proxenos_sandbox::agent::AgentScope {
+        sandbox: proxenos_types::SandboxId(uuid::Uuid::from_u128(1)),
+        session: proxenos_types::SessionId(uuid::Uuid::from_u128(2)),
+        capability: CapabilityId(uuid::Uuid::from_u128(3)),
+    };
+    let forward = proxenos_sandbox::agent::AgentForwardScope {
+        target_device_uuid: SEAT.to_owned(),
+        capability: CapabilityId(uuid::Uuid::from_u128(4)),
+        recipe_content_hash: String::new(),
+    };
+    let door = super::host_door::HostDoor::new(SEAT.to_owned());
+    for ask in [
+        super::Ask::Local(scope),
+        super::Ask::Sandbox {
+            scope,
+            forward: &forward,
+        },
+        super::Ask::Host { door: &door },
+    ] {
+        assert!(
+            AGENT_CLOSED_REASONS.contains(&ask.closed()),
+            "an asker's close reason `{}` is not in the declared vocabulary",
+            ask.closed()
+        );
+    }
+}

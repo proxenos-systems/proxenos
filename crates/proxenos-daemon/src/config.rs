@@ -1426,10 +1426,6 @@ mod tests {
         );
     }
 
-    /// **gortyn/4.4 P4-48.** All three refusals and both platform arms on
-    /// EVERY lane, and — the point of the ordering — no arm blames the wrong
-    /// cause: a typo fix is useless on Windows, and adding a `[mesh]` table
-    /// would not save a misspelled seat.
     /// The LATE refusal (P4-48): the seat must not be this one. Judged after
     /// `MeshSupervisor::start`, because that is when the seat's own uuid
     /// exists at all.
@@ -1482,6 +1478,10 @@ mod tests {
         }
     }
 
+    /// **gortyn/4.4 P4-48.** All three refusals and both platform arms on
+    /// EVERY lane, and — the point of the ordering — no arm blames the wrong
+    /// cause: a typo fix is useless on Windows, and adding a `[mesh]` table
+    /// would not save a misspelled seat.
     #[test]
     fn forward_seat_refuses_startup_when_unsatisfiable() {
         let seat = |uuid: &str| ForwardSeat {
