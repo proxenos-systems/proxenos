@@ -628,10 +628,17 @@ seat** is the seat whose sandbox or host-side shell asks.
     authority controls that stand outside it are the key-holding seat's
     requester row and an organization ceiling. `proxenos-ssh enable` rewrites its
     reserved comment and writes a LIVE `IdentityAgent` line only under an
-    explicit opt-in flag that refuses unless the forward key is set — a
+    explicit opt-in flag that refuses unless the door's socket exists — a
     dangling `IdentityAgent` would hide the operator's normal agent keys for
-    every `.mesh` host, and a live one REPLACES the operator's agent for those
-    hosts (only K's covered keys are offered) — and never on Windows. Default
+    every `.mesh` host, and a live one REPLACES the operator's agent for hosts
+    named `*.mesh` (only K's covered keys are offered) — and never on Windows.
+    *Amended 2026-09-19/20 (R1 as ruled; MEASURED on OpenSSH 10.3p1).* It read
+    "refuses unless the forward key is set" (P4-52's amendment says why that
+    failed open) and "REPLACES the operator's agent for those hosts"
+    unqualified. ssh keeps the FIRST value it obtains: the line wins a direct
+    `<uuid>.mesh` name when the Include sits above the operator's `Host *`, and
+    LOSES a short alias to an `IdentityAgent` the operator set earlier unless
+    the alias's own block carries the line above it (P4-52's `ssh -G` table). Default
     off; narrow grants. Rejected: a per-connection socket created by
     `proxenos-ssh dial` (serves only `.mesh` destinations and depends on when
     OpenSSH opens the agent), a long-running client helper with a new IPC
@@ -901,7 +908,7 @@ migration (recipes are a descriptor BLOB; `grant_kind` is unconstrained TEXT).
 |---|---|---|
 | `serve_agent` | `[mesh]`, file-only | absent = OFF; `true` injects the handler and offers the ALPN; no resolvable `ssh_agent_socket` ⇒ startup refusal; Windows ⇒ startup refusal; when set, startup WARNs one line per installed `ssh-signing` record naming a peer requester — the rows going LIVE — and again on any install that adds or changes one while serving (warn, never refuse; no set installed ⇒ WARN that the list is unknown) |
 | `ssh_agent_forward_seat` | `<state_dir>/config.toml` top level; `--ssh-agent-forward-seat` ▸ `PROXENOS_SSH_AGENT_FORWARD_SEAT` ▸ file; NOT on the app's write surface | unset ⇒ no host door socket exists (a leftover is unlinked); a canonical device uuid ⇒ the door beside the IPC socket, `<runtime dir>/proxenos-<uid>-agent.sock` (amended 2026-09-20: was `<state_dir>/ssh/agent.sock`); a runtime directory that is not a private real directory of this uid, or a path over `sun_path` ⇒ the DAEMON refuses startup (not merely the door) naming `XDG_RUNTIME_DIR` — e.g. launched with neither `XDG_RUNTIME_DIR` nor `TMPDIR`, the `/tmp` fallback; requires `[mesh]` (else startup refusal); equal to the local seat ⇒ startup refusal; Windows ⇒ startup refusal; startup WARNs the seat and the socket path |
-| `proxenos-ssh enable --identity-agent` | client flag | writes the live `IdentityAgent` line; refuses unless the forward key is set in the resolved config; without the flag the line stays a comment; refused on Windows |
+| `proxenos-ssh enable --identity-agent` | client flag | writes the live `IdentityAgent` line (the IPC socket's sibling, for hosts named `*.mesh`); refuses unless the host door's socket exists — an `lstat`, never a connect, never a config read (amended 2026-09-19/20, R1: was "unless the forward key is set in the resolved config", which fails open before a restart); switching variants needs `--force` and a forced regenerate names the flip; without the flag the line stays a comment; refused on Windows |
 
 Configuration never widens what a signed artifact authorizes to a SEAT. It
 does decide which local principals may exercise that seat's authority, and
@@ -2046,9 +2053,20 @@ with what this contributes and what it does not.
   stale handling keeps its shape and rests on the IPC listener's
   one-daemon-per-runtime-directory model, residual `docs/future/0020`.
 - **P4-52** `enable`: the live `IdentityAgent` line appears only under
-  `--identity-agent`, which refuses unless the forward key is set; the
+  `--identity-agent`, which refuses unless the host door's SOCKET exists; the
   default output keeps a (rewritten) comment; the flag refuses on Windows;
   the pinned stanza test and its live-line count are updated deliberately.
+  *Amended 2026-09-19 (gortyn/4.4 planning, the operator's ruling R1) and
+  2026-09-20 (the socket-location ruling).* It read "refuses unless the forward
+  key is set". Reading the key out of `config.toml` fails OPEN in the window
+  that matters — key written, proxd not yet restarted — which writes exactly
+  the dangling line this refusal exists to prevent, and it would need a second
+  parser of the daemon's file. By P4-48 the door's socket exists iff the daemon
+  RESOLVED the key as set, so an `lstat` of it (never a connect) covers the
+  flag, env and file legs uniformly and fails closed. The path is the IPC
+  socket's sibling, from the shared derivation over the socket path `enable`
+  already resolves (`--socket` ▸ `<state_dir>/socket-path`), so `--socket`
+  yields it directly and no `--socket` refusal exists.
 - **P4-53** The client docs ship (ControlMaster, `SSH_AUTH_SOCK` / the
   operator's own `Host *`, the three-seat demo, "a live line REPLACES your
   agent for `.mesh` hosts") and record three OpenSSH probes: a stock client

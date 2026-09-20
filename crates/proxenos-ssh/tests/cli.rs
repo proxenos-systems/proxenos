@@ -150,3 +150,112 @@ fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
         "{stderr}"
     );
 }
+
+/// `enable --identity-agent` end to end, through the binary: every refusal
+/// comes BEFORE `~/.ssh` is touched, and success says the two things an
+/// operator must be told — what was replaced, and that arming is separate.
+#[cfg(unix)]
+#[test]
+fn identity_agent_refuses_without_a_door_and_says_what_it_did_with_one() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state");
+    // A PRIVATE runtime dir of its own, as on a real seat — never the state dir.
+    let runtime = home.path().join("runtime");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&runtime).unwrap();
+    let state_arg = state.to_str().unwrap();
+    let include = home.path().join(".ssh/config.d/proxenos");
+
+    // proxd not running: no discovery file.
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("is proxd running with this state dir?"),
+        "{stderr}"
+    );
+    assert!(
+        !home.path().join(".ssh").exists(),
+        "refused before touching ~/.ssh"
+    );
+
+    // proxd running WITHOUT the forward seat: a socket path, no door beside it.
+    // The discovery file ends in a newline, as the daemon writes it.
+    let ipc = runtime.join("proxenos-501.sock");
+    std::fs::write(state.join("socket-path"), format!("{}\n", ipc.display())).unwrap();
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("does not exist"), "{stderr}");
+    assert!(
+        !home.path().join(".ssh").exists(),
+        "refused before touching ~/.ssh"
+    );
+
+    // The door exists: the line is written, in both blocks, and stderr carries
+    // the replacement statement and the arm command.
+    let door = runtime.join("proxenos-501-agent.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&door).unwrap();
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let text = std::fs::read_to_string(&include).unwrap();
+    assert_eq!(
+        text.matches(&format!("    IdentityAgent \"{}\"\n", door.display()))
+            .count(),
+        2,
+        "{text}"
+    );
+    assert!(stderr.contains("instead of your own ssh-agent"), "{stderr}");
+    assert!(
+        stderr.contains("proxenos-test-client cap arm-agent-forward <SEAT_UUID>"),
+        "{stderr}"
+    );
+
+    // `--socket` yields the door directly — no `--state-dir` needed, and the
+    // same include (the hooks differ by the flag they carry, so --force).
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &[
+            "--socket",
+            ipc.to_str().unwrap(),
+            "enable",
+            "--identity-agent",
+            "--force",
+        ],
+    );
+    assert_eq!(code, 0, "{stderr}");
+
+    // The documented bare `enable --force` upgrade step would drop the live
+    // line: it must SAY so.
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--force"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("WITHOUT --identity-agent"), "{stderr}");
+    assert!(
+        !std::fs::read_to_string(&include)
+            .unwrap()
+            .contains("\n    IdentityAgent \"")
+    );
+    // ...and turning it back on names that direction too.
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &[
+            "--state-dir",
+            state_arg,
+            "enable",
+            "--force",
+            "--identity-agent",
+        ],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("no longer serves those hosts"), "{stderr}");
+}
