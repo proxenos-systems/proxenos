@@ -325,12 +325,29 @@ fn identity_agent_door_for(socket_path: &Path, uid: u32) -> Result<PathBuf> {
 fn embedded_identity_agent(include: &str) -> Option<Option<String>> {
     embedded_flags(include)?;
     let live = include.lines().find_map(|line| {
-        line.trim_start()
-            .strip_prefix("IdentityAgent \"")?
-            .strip_suffix('"')
-            .map(str::to_owned)
+        let value = identity_agent_value(line)?;
+        // Unquote our own generated spelling for stable reruns. Preserve any
+        // other value as written: this is a change warning, not an evaluator
+        // of OpenSSH's tokens, environment expansions or inline comments.
+        Some(
+            value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(value)
+                .to_owned(),
+        )
     });
     Some(live)
+}
+
+/// Recognize the live directive in OpenSSH's keyword syntax, including an
+/// operator's case or whitespace edit. Both regeneration warning paths use
+/// this predicate; a comment mentioning IdentityAgent is never a live line.
+fn identity_agent_value(line: &str) -> Option<&str> {
+    let (keyword, value) = keyword_and_value(line)?;
+    keyword
+        .eq_ignore_ascii_case("IdentityAgent")
+        .then_some(value)
 }
 
 /// What a forced regenerate does to the `IdentityAgent` line, as the warning
@@ -652,7 +669,7 @@ pub fn enable(
                         && let Some(line) = existing
                             .lines()
                             .map(str::trim)
-                            .find(|line| line.starts_with("IdentityAgent "))
+                            .find(|line| identity_agent_value(line).is_some())
                     {
                         changes.push(format!(
                             "carried a live `{line}` that the regenerated file does NOT: \

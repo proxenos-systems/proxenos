@@ -189,6 +189,45 @@ fn a_failed_config_repair_reports_the_identity_agent_change_that_landed() {
     );
 }
 
+/// OpenSSH accepts each spelling. Regeneration must report a removed live
+/// line even when the operator edited its formatting or the transport hook.
+#[test]
+fn force_reports_live_identity_agent_lines_in_openssh_syntax() {
+    let home = tempfile::tempdir().unwrap();
+    let (code, _, stderr) = run_with_home(home.path(), &["enable"]);
+    assert_eq!(code, 0, "{stderr}");
+    let include = home.path().join(".ssh/config.d/proxenos");
+    let golden = std::fs::read_to_string(&include).unwrap();
+    // As in the partial-write pin, these old values are only read as TEXT.
+    // No Unix path is rendered and no ssh executable is needed on Windows.
+    for line in [
+        "identityagent \"/old/agent.sock\"",
+        "IdentityAgent\t\"/old/agent.sock\"",
+        "IdentityAgent=/old/agent.sock",
+        "IdentityAgent /old/agent.sock",
+        "IdentityAgent \"/old/agent.sock\"  # operator's comment",
+    ] {
+        for unreadable_hook in [false, true] {
+            let existing = if unreadable_hook {
+                format!("Match host *.mesh\n    ProxyCommand custom-transport %h\n    {line}\n")
+            } else {
+                golden.replace(
+                    "    UpdateHostKeys no\n",
+                    &format!("    UpdateHostKeys no\n    {line}\n"),
+                )
+            };
+            std::fs::write(&include, existing).unwrap();
+            let (code, _, stderr) = run_with_home(home.path(), &["enable", "--force"]);
+            assert_eq!(code, 0, "{line:?}, unreadable={unreadable_hook}: {stderr}");
+            assert_eq!(std::fs::read_to_string(&include).unwrap(), golden);
+            assert!(
+                stderr.contains("/old/agent.sock") && stderr.contains("--identity-agent"),
+                "the removed live line must be named: {line:?}, unreadable={unreadable_hook}: {stderr}"
+            );
+        }
+    }
+}
+
 /// `enable --identity-agent` end to end, through the binary: every refusal
 /// comes BEFORE `~/.ssh` is touched, and success says the two things an
 /// operator must be told — what was replaced, and that arming is separate.
