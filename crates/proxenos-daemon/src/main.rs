@@ -180,6 +180,7 @@ async fn main() -> anyhow::Result<()> {
         // loop that would be orphan-and-die forever.
         if let Some(runtime_dir) = door.parent() {
             agent::host_door::verify_parent(runtime_dir, uid)?;
+            config::refuse_runtime_dir_if_in_state_dir(runtime_dir, &state_dir)?;
         }
     }
 

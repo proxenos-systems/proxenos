@@ -427,7 +427,8 @@ seat** is the seat whose sandbox or host-side shell asks.
    dialing daemon's runtime directory — the IPC listener's own reach. A
    sandbox is OUTSIDE that set by construction, whatever directories an
    operator binds into it, because the host door lives beside the IPC socket
-   and never under the state dir (decision 14); before the move a
+   and refuses startup when a configured door would live lexically at or under
+   the state dir (decision 14); before the move a
    container-tier sandbox with a state-dir bind was admitted at the daemon's
    uid and its request carried this honest-host-side absent slot. It is
    recorded on the key-holding seat's rows as `peer_attested_*` — an UNVERIFIED
@@ -3038,9 +3039,16 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   `20260920-091254Z-91836-000000` the OLD shape, both red;
   `20260920-091154Z-90530-000000` a trailing `/` escaping the directory, both
   red). The plan's pin "never under the state dir, for any pair" is false as
-  stated and was NOT shipped: the e2e rigs pin `XDG_RUNTIME_DIR` to the state
-  dir by design, so the honest theorem is the biconditional — the door is
-  under a directory iff the IPC socket is. A path over `sun_path` refuses
+  stated as a derivation theorem: the honest theorem is the biconditional —
+  the door is under a directory iff the IPC socket is. The independent review's
+  Q2 adds the separate startup guard: while the door is configured, a runtime
+  directory lexically at or under state refuses before the store opens. Rigs
+  that put IPC in state leave the door unset. Pin:
+  `a_configured_door_refuses_runtime_at_or_under_state_table`; a hand splice
+  making the guard always return `Ok` failed on the equality row (nextest
+  `813fdcf1-8a3e-42d9-a111-d1f3933e3865`), then was restored. Relative paths and
+  dot components are normalized without resolving symlinks, retaining N12's
+  alias residual. A path over `sun_path` refuses
   before the store opens, naming `XDG_RUNTIME_DIR`
   (`20260920-004712Z-19838-000000` off-by-one,
   `20260920-004715Z-20018-000000` the wrong platform's limit; the limit is
@@ -3586,7 +3594,8 @@ host door's socket lives BESIDE the daemon's own socket, in its runtime
 directory (`proxenos-<uid>-agent.sock`), never under the state dir, and
 `enable --identity-agent` prints the path it wrote; **with
 `ssh_agent_forward_seat` set, proxd refuses to START unless that runtime
-directory is a private directory of its user** — set `XDG_RUNTIME_DIR` (or
+directory is a private directory of its user and lexically outside the state
+directory** — set `XDG_RUNTIME_DIR` (or
 `TMPDIR`) for a daemon launched outside a login session (a system unit, sudo,
 cron), where the `/tmp` fallback is refused; a sandbox bind covering the
 daemon's runtime directory now WARNs at create, read-only included (N12's

@@ -159,8 +159,8 @@ only cross-cutting rules.
   the tree; no daemon code path mints. Its rows name the owner with no
   session and an EMPTY `sandbox_id`, and its open frame carries no slot.
 - The door is the IPC socket's SIBLING in the runtime directory (ONE
-  derivation, `proxenos_ipc::agent_door_socket_path`), never under the state
-  dir: its only gate is uid equality, which a container-tier sandbox passes,
+  derivation, `proxenos_ipc::agent_door_socket_path`); configuring the door
+  refuses a runtime directory lexically at or under the state dir, early: its only gate is uid equality, which a container-tier sandbox passes,
   so its reach must never exceed the IPC listener's. The parent is verified,
   never created or chmodded; a runtime directory that is not private refuses
   STARTUP, early. Only that directory is verified; its ancestors must stay

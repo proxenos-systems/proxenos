@@ -324,7 +324,8 @@ See also `docs/architecture/capabilities.md`,
   gate is uid equality, and on the Linux container tier container-root IS the
   daemon's uid, so a bind over this directory in EITHER mode hands a sandbox
   the owner's forwarding authority under an honest host-side signature. That
-  is exactly why the door lives here and never under the state dir (an
+  is exactly why configuring the door refuses a runtime directory lexically
+  at or under the state dir, before the store opens (an
   owner-authority listener's reach is never wider than the IPC listener's —
   the operator's 2026-09-20 ruling; the admission was MEASURED through a
   read-only state-dir bind before the move): this one hook names every
@@ -348,7 +349,8 @@ See also `docs/architecture/capabilities.md`,
   everything). What a runtime-dir bind hands over is more than the door: the
   directory typically also holds the operator's own `ssh-agent` socket and
   the session bus, so the WARN calls it a session-wide grant. A runtime dir
-  that IS the state dir (the e2e rigs' shape) names both hooks and still
+  that IS the state dir (the e2e rigs' shape, with the host door unset)
+  names both hooks and still
   warns once — the count is per bind. The create core
   (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
   emits ONE `WARN` per writable ssh-hook bind or state- or
@@ -1485,7 +1487,8 @@ See also `docs/architecture/sandboxing.md`,
   reading is honest only because the door is unreachable from a sandbox: its
   only gate is uid equality, container-root IS the daemon's uid on the Linux
   container tier, and so the door lives beside the IPC socket in the runtime
-  directory and never under the state dir (the N12 bullet; MEASURED through a
+  directory: configuring the door refuses startup when that directory is
+  lexically at or under state (the N12 bullet; MEASURED through a
   read-only state-dir bind before the move,
   `docs/prds/gortyn/results/M4.4-door-location.md`). The owner is read at the
   connection's entry, so even a connect-and-close with no request names it on
@@ -2381,7 +2384,13 @@ Capabilities above; this section covers the app + the distribution build.)
   is unlinked; set ⇒ startup refuses on Windows, on a non-canonical uuid,
   without `[mesh]`, when it names THIS seat, and when the daemon's runtime
   directory is not a private real directory of its uid (the door binds beside
-  the IPC socket). The directory check verifies the runtime directory itself,
+  the IPC socket), or when that runtime directory is lexically at or under
+  `--state-dir`. Both directory refusals precede the store opening and sandbox
+  reconciliation; relative paths and dot components are normalized without
+  resolving symlinks, retaining N12's alias residual.
+  `a_configured_door_refuses_runtime_at_or_under_state_table` pins the one-way
+  containment check, including the `/state2` versus `/state` boundary.
+  The directory check verifies the runtime directory itself,
   not its ancestor chain: the contract assumes ancestors remain protected
   against replacement by other users, with sticky-bit protection where an
   ancestor permits group/other writes (`docs/future/0127`). It is NOT on the

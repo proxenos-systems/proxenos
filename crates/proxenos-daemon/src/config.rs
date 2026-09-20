@@ -498,6 +498,47 @@ pub fn refuse_door_path_if_too_long(path: &Path, sun_path_len: usize) -> anyhow:
     );
 }
 
+/// A configured host door must stay outside the bind-mountable state directory.
+/// The reverse is allowed: a state directory below the runtime directory cannot
+/// expose its parent's sockets through a state-directory bind.
+///
+/// This is a lexical, component-wise check, like N12: make relative spellings
+/// absolute and fold dot components, without resolving symlinks. An alias that
+/// reaches the same directory remains the residual named in N12's invariant.
+/// It verifies placement, not the protected-ancestor precondition.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn refuse_runtime_dir_if_in_state_dir(
+    runtime_dir: &Path,
+    state_dir: &Path,
+) -> anyhow::Result<()> {
+    fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
+        let absolute = std::path::absolute(path)
+            .with_context(|| format!("resolve lexical absolute path for {}", path.display()))?;
+        let mut normalized = PathBuf::new();
+        for component in absolute.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    normalized.pop();
+                }
+                _ => normalized.push(component.as_os_str()),
+            }
+        }
+        Ok(normalized)
+    }
+
+    if !lexical_absolute(runtime_dir)?.starts_with(lexical_absolute(state_dir)?) {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "the host agent door's runtime directory {} is at or under --state-dir {}. \
+         A state-directory bind would expose the owner-authority door: point \
+         XDG_RUNTIME_DIR at a directory outside --state-dir.",
+        runtime_dir.display(),
+        state_dir.display()
+    );
+}
+
 /// A mesh-less build refuses operator mesh intent LOUDLY, never silently:
 /// `[mesh]` table presence is enablement, so a build that cannot honor it
 /// must fail startup. Compiled only when the `mesh` feature is off — since
@@ -1606,6 +1647,45 @@ mod tests {
                 .expect_err("refused")
         );
         assert!(text.len() < 700, "the refusal echoed {} bytes", text.len());
+    }
+
+    /// Only runtime-at-or-under-state refuses. In particular, a string prefix
+    /// is insufficient, and putting state below runtime does not expose the door.
+    /// Native absolute paths keep this pure table meaningful on Windows too.
+    #[test]
+    fn a_configured_door_refuses_runtime_at_or_under_state_table() {
+        let root = std::env::current_dir().unwrap().join("door-placement-test");
+        for (case, state, runtime, refuses) in [
+            ("equal", "state", "state", true),
+            ("under", "state", "state/runtime", true),
+            ("above", "runtime/state", "runtime", false),
+            ("disjoint", "state", "runtime", false),
+            ("component boundary", "state", "state2", false),
+            ("runtime dot-dot", "state", "other/../state", true),
+            ("state dot-dot", "other/../state", "state/runtime", true),
+        ] {
+            let state = root.join(state);
+            let runtime = root.join(runtime);
+            let verdict = refuse_runtime_dir_if_in_state_dir(&runtime, &state);
+            assert_eq!(verdict.is_err(), refuses, "{case}: {verdict:?}");
+            if let Err(error) = verdict {
+                let message = error.to_string();
+                for required in [
+                    state.display().to_string(),
+                    runtime.display().to_string(),
+                    "XDG_RUNTIME_DIR".into(),
+                    "outside --state-dir".into(),
+                ] {
+                    assert!(message.contains(&required), "{case}: {message}");
+                }
+            }
+        }
+        let relative_state = Path::new("door-placement-test/state");
+        assert!(
+            refuse_runtime_dir_if_in_state_dir(&root.join("state/runtime"), relative_state)
+                .is_err(),
+            "a relative --state-dir must not bypass the check"
+        );
     }
 
     /// The `sun_path` refusal names the length AND the remedy, rather than

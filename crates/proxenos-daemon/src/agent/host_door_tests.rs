@@ -200,16 +200,12 @@ fn an_unrelated_grant_is_never_either_half() {
 /// The door is the IPC socket's SIBLING: same parent, a different name, and so
 /// under any directory exactly when the IPC socket is.
 ///
-/// That biconditional is the honest form of "the door is never under the state
-/// dir". The unconditional form is false, and deliberately so: the e2e rigs pin
-/// `XDG_RUNTIME_DIR` to the state dir for socket isolation, and an operator can
-/// do the same with one variable — what the move guarantees is that the door is
-/// never reachable MORE widely than the IPC listener, not where an operator may
-/// put their runtime directory. On a real seat the two directories differ, so
-/// neither socket is under the state dir.
+/// The derivation alone establishes that biconditional. Startup separately
+/// refuses runtime-at-or-under-state while a host door is configured; rigs that
+/// isolate IPC in the state directory leave the door unset. That placement
+/// refusal is lexical, so aliases remain outside its claim, just as for N12.
 ///
-/// Lives here rather than in `proxenos-ipc` because that crate has no proptest
-/// twin to sit beside; every lane builds this one.
+/// Lives here beside its proptest twin; this module runs on Unix lanes.
 #[test]
 fn the_door_path_is_the_ipc_sockets_sibling_table() {
     use std::path::Path;
@@ -938,6 +934,11 @@ mod socket {
             early < at("Store::open(") && early < at(".reconcile_at_startup()"),
             "a runtime directory the door refuses must fail startup before any state \
              is touched and before any sandbox is orphaned"
+        );
+        let placement = at("config::refuse_runtime_dir_if_in_state_dir(runtime_dir, &state_dir)?;");
+        assert!(
+            early < placement && placement < at("Store::open("),
+            "the state/runtime placement refusal must follow verify_parent before state opens"
         );
         // And the unset-key leftover clear unlinks only where the door could
         // have been bound.

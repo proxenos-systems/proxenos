@@ -131,7 +131,13 @@ from, when:
 - the runtime directory is not a real directory, owned by this user, at mode
   0700 — which is what you get with neither `XDG_RUNTIME_DIR` nor `TMPDIR` set
   (a systemd system unit, `sudo`, `cron`), because the path then falls back to
-  `/tmp`. The refusal names the remedy.
+  `/tmp`. The refusal names the remedy;
+- the runtime directory is at or under `--state-dir`. Point `XDG_RUNTIME_DIR`
+  at a private directory outside `--state-dir`. This check compares path
+  components, including relative paths and `..`, without resolving symlinks;
+  avoid aliases that put the runtime directory inside state. A state directory
+  below the runtime directory is allowed: its bind cannot expose the sockets
+  above it.
 
 When setting `XDG_RUNTIME_DIR`, choose an existing private directory whose
 ancestors other users cannot replace. The daemon and `enable` check the runtime
@@ -364,6 +370,7 @@ the key, this is the first thing to check.
 | `ssh-add -l`: `error fetching identities: agent refused operation` | The door is open but not armed. | `proxenos-test-client cap arm-agent-forward <SEAT_UUID>` |
 | `ssh-add -l`: `The agent has no identities.` | Armed; K's grant covers no key for this seat. | Review K's `ssh-signing` record — the keys, and R's requester row. |
 | proxd will not start, naming `ssh_agent_forward_seat` | Windows, a non-canonical uuid, no `[mesh]` table, the seat is this seat, or the runtime directory is not a private directory this user owns. | The refusal names which one, where the value came from, and the remedy. |
+| proxd will not start, naming a runtime directory at or under `--state-dir` | The configured door would be exposed by a state-directory bind. | Set `XDG_RUNTIME_DIR` to a private directory outside `--state-dir`. |
 | proxd will not start, naming an unknown key in `[mesh]` | The TOML trap: `ssh_agent_forward_seat` was written after a table header. | Move it above every `[…]` table. |
 | `enable`: `the host agent door's socket … does not exist` | The key is unset, or proxd has not been restarted since it was set. | Set the key, restart proxd, re-run. |
 | `enable`: `… is not a private directory of this user` / `… exactly 600` | The socket beside proxd's is not one proxd opened — typically proxd is running with neither `XDG_RUNTIME_DIR` nor `TMPDIR` set, so its socket is in `/tmp`. | Run proxd with `XDG_RUNTIME_DIR` (or `TMPDIR`) set to a directory of yours at mode `0700`. |

@@ -4,8 +4,9 @@
 > **Kind:** hardening
 > **Blocking:** Not blocking. The class it would close is closed today by
 > LOCATION (gortyn/4.4): the host agent door lives beside the IPC socket, in
-> the daemon's runtime directory, never under the state dir, and N12 warns on
-> any bind that covers that directory. This is the defence-in-depth layer
+> the daemon's runtime directory. While the door is configured, startup refuses
+> a runtime directory lexically at or under the state dir; aliases retain N12's
+> documented residual. N12 warns on any bind that covers that directory. This is the defence-in-depth layer
 > behind an operator who binds the runtime directory anyway.
 > **First flagged:** gortyn/4.4 S5d, 2026-09-20 — the socket-location decision's
 > option (f), costed and deferred with triggers.
