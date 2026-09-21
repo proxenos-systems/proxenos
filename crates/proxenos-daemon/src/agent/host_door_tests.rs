@@ -197,9 +197,155 @@ fn an_unrelated_grant_is_never_either_half() {
     assert_eq!(pick_pair(&rows, SEAT, now()), None);
 }
 
+/// The door is the IPC socket's SIBLING: same parent, a different name, and so
+/// under any directory exactly when the IPC socket is.
+///
+/// The derivation alone establishes that biconditional. Startup separately
+/// refuses runtime-at-or-under-state while a host door is configured; rigs that
+/// isolate IPC in the state directory leave the door unset. That placement
+/// refusal is lexical, so aliases remain outside its claim, just as for N12.
+///
+/// Lives here beside its proptest twin; this module runs on Unix lanes.
+#[test]
+fn the_door_path_is_the_ipc_sockets_sibling_table() {
+    use std::path::Path;
+    // (the IPC socket, the door)
+    for (ipc, door) in [
+        (
+            "/run/user/1000/proxenos-1000.sock",
+            "/run/user/1000/proxenos-1000-agent.sock",
+        ),
+        (
+            "/var/folders/pz/x/T/proxenos-501.sock",
+            "/var/folders/pz/x/T/proxenos-501-agent.sock",
+        ),
+        ("/tmp/proxenos-0.sock", "/tmp/proxenos-0-agent.sock"),
+        // `--socket` hands a client any path at all: the stem is kept whatever
+        // the extension is, and a name with no extension still gets a sibling.
+        ("/s p'ace/custom.socket", "/s p'ace/custom-agent.sock"),
+        ("relative/daemon", "relative/daemon-agent.sock"),
+        // The rigs' shape: the runtime dir IS the state dir.
+        ("/state/proxenos-501.sock", "/state/proxenos-501-agent.sock"),
+    ] {
+        let derived = proxenos_ipc::agent_door_socket_path(Path::new(ipc)).expect(ipc);
+        assert_eq!(derived, Path::new(door), "{ipc}");
+        assert_eq!(
+            derived.parent(),
+            Path::new(ipc).parent(),
+            "{ipc}: same parent"
+        );
+        assert_ne!(
+            derived,
+            Path::new(ipc),
+            "{ipc}: never the IPC socket itself"
+        );
+    }
+    // The old location, by name: a state dir that is not the runtime dir never
+    // contains the door.
+    let door = proxenos_ipc::agent_door_socket_path(Path::new("/run/user/1000/proxenos-1000.sock"))
+        .unwrap();
+    assert!(!door.starts_with("/home/u/.local/state/proxenos"));
+    // No file name ⇒ no sibling. A trailing `/` or `/.` HAS one by `Path`'s
+    // rules — the directory's own — and would name a sibling of the DIRECTORY
+    // (`/tmp-agent.sock`), outside the directory the IPC socket is in.
+    for nameless in ["/", "/run/user/1000/..", "/tmp/", "/run/user/1000/."] {
+        assert_eq!(
+            proxenos_ipc::agent_door_socket_path(Path::new(nameless)),
+            None,
+            "{nameless}"
+        );
+    }
+}
+
+/// P4-49: NO daemon code path mints a capability. The host door's authority
+/// is a pair the OWNER issues through the ordinary `IssueCapability` door, from
+/// an owner session — the engine requires an issuing session and the store's
+/// `issued_by_session` is `NOT NULL` — so issuance lives in the kernel's
+/// dispatch and nowhere in this crate. A scrape, because the property is an
+/// ABSENCE: every production source file of the daemon crate is read, and none
+/// may call the engine's three minting methods. (Test files mint freely; they
+/// are skipped by name.)
+#[test]
+fn no_daemon_code_path_mints_a_capability() {
+    fn production_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" {
+                    production_sources(&path, out);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut sources = Vec::new();
+    production_sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut sources,
+    );
+    assert!(
+        sources.iter().any(|p| p.ends_with("agent/host_door.rs")) && sources.len() > 20,
+        "the scrape found {} files — it is reading the wrong tree",
+        sources.len()
+    );
+    for source in sources {
+        let text = std::fs::read_to_string(&source).unwrap();
+        for mint in [".issue(", ".issue_from_template(", ".attenuate("] {
+            assert!(
+                !text.contains(mint),
+                "{} calls `{mint}`: the daemon mints no capability — the host door's pair \
+                 is the owner's, issued from an owner session through the kernel's door",
+                source.display()
+            );
+        }
+    }
+}
+
 mod proptests {
     use super::*;
     use proptest::prelude::*;
+
+    proptest! {
+        /// The twin of `the_door_path_is_the_ipc_sockets_sibling_table`: for any
+        /// IPC socket path built of normal components (optionally written
+        /// with a trailing `/` or `/.`, which must yield NO door) and any
+        /// directory, the door is under the directory iff the IPC socket is —
+        /// so no state dir / runtime dir pair can put the door somewhere the
+        /// IPC listener is not.
+        #[test]
+        fn the_door_is_under_a_directory_iff_the_ipc_socket_is(
+            socket_dir in proptest::collection::vec("[a-z]{1,6}", 0..5),
+            other_dir in proptest::collection::vec("[a-z]{1,6}", 0..5),
+            stem in "[a-z0-9-]{1,12}",
+            extension in proptest::option::of("[a-z]{1,5}"),
+            trailing in proptest::sample::select(vec!["", "/", "/."]),
+        ) {
+            let dir_of = |parts: &[String]| {
+                parts.iter().fold(std::path::PathBuf::from("/"), |dir, part| dir.join(part))
+            };
+            let name = match &extension {
+                Some(extension) => format!("{stem}.{extension}"),
+                None => stem.clone(),
+            };
+            let ipc = dir_of(&socket_dir).join(name);
+            if !trailing.is_empty() {
+                let mut written = ipc.clone().into_os_string();
+                written.push(trailing);
+                prop_assert_eq!(
+                    proxenos_ipc::agent_door_socket_path(std::path::Path::new(&written)),
+                    None
+                );
+            }
+            let door = proxenos_ipc::agent_door_socket_path(&ipc).expect("has a file name");
+            prop_assert_eq!(door.parent(), ipc.parent());
+            prop_assert_ne!(&door, &ipc);
+            for dir in [dir_of(&other_dir), dir_of(&socket_dir)] {
+                prop_assert_eq!(door.starts_with(&dir), ipc.starts_with(&dir));
+            }
+        }
+    }
 
     /// One generated row: a kind, an age, an optional expiry, and (for a
     /// forward grant) the seats it names.
@@ -303,9 +449,27 @@ mod socket {
         rustix::process::getuid().as_raw()
     }
 
-    /// `<state_dir>/ssh/agent.sock`, as `config::door_socket_path` derives it.
+    /// The door's path under a runtime directory inside `dir`: the ONE
+    /// derivation, over the IPC socket path a daemon at this uid would bind
+    /// there. Creates nothing — the parent's shape is each test's subject.
     fn door_path(dir: &Path) -> PathBuf {
-        crate::config::door_socket_path(dir)
+        proxenos_ipc::agent_door_socket_path(
+            &dir.join("runtime").join(format!("proxenos-{}.sock", uid())),
+        )
+        .expect("has a file name")
+    }
+
+    /// A door path whose parent is what a real runtime directory is: present
+    /// before the daemon, owned by this uid, at 0700. (`tempfile` creates at
+    /// the umask's mode — 0755 — which the door REFUSES.)
+    fn door_path_in_a_private_runtime_dir(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let path = door_path(dir);
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path.parent().unwrap())
+            .unwrap();
+        path
     }
 
     fn mode_of(path: &Path) -> u32 {
@@ -316,12 +480,13 @@ mod socket {
             & 0o7777
     }
 
-    /// The happy path: the parent is created AT 0700 and the socket ends up a
-    /// socket at exactly 0600, owned by this uid.
+    /// The happy path: the socket ends up a socket at exactly 0600, owned by
+    /// this uid, and the parent — the runtime directory, not this daemon's — is
+    /// exactly as it was found.
     #[tokio::test]
-    async fn the_parent_is_created_at_0700_and_the_socket_verified_at_0600() {
+    async fn the_socket_is_verified_at_0600_and_the_parent_is_left_as_found() {
         let dir = TempDir::new().unwrap();
-        let path = door_path(dir.path());
+        let path = door_path_in_a_private_runtime_dir(dir.path());
         let socket = bind_door_socket(&path, uid()).await.unwrap();
         assert_eq!(mode_of(path.parent().unwrap()), 0o700, "the parent");
         assert_eq!(mode_of(&path), 0o600, "the socket");
@@ -335,55 +500,91 @@ mod socket {
         assert!(!path.exists(), "the Drop unlinks its own socket");
     }
 
-    /// A parent that already exists WIDE is warned about, tightened and
-    /// re-verified — never refused. There is no secret at rest under `ssh/`,
-    /// and refusing would leave an operator with a door that cannot open and
-    /// a one-line fix they have to find.
+    /// A WIDE parent refuses, names the remedy, and is left byte-unchanged.
+    ///
+    /// Refused rather than tightened because the parent is the runtime
+    /// directory, not the daemon's: under the `/tmp` fallback a root daemon
+    /// passes the owner check, and a tighten arm would chmod `/tmp` to 0700.
+    /// The mode is asserted AFTER the refusal — a refusal that still repaired
+    /// the directory on its way out would pass a message-only assertion.
     #[tokio::test]
-    async fn a_wide_parent_is_tightened_rather_than_refused() {
-        let dir = TempDir::new().unwrap();
-        let path = door_path(dir.path());
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::set_permissions(
-            path.parent().unwrap(),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-        let socket = bind_door_socket(&path, uid()).await.unwrap();
-        assert_eq!(mode_of(path.parent().unwrap()), 0o700, "tightened");
-        drop(socket);
+    async fn a_wide_parent_refuses_and_is_left_byte_unchanged() {
+        for wide in [0o755u32, 0o750, 0o701, 0o1777] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path_in_a_private_runtime_dir(dir.path());
+            let parent = path.parent().unwrap();
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(wide)).unwrap();
+            let error = bind_door_socket(&path, uid())
+                .await
+                .map(|_| ())
+                .expect_err(&format!("a parent at {wide:o} must refuse"))
+                .to_string();
+            assert!(
+                error.contains("XDG_RUNTIME_DIR") && error.contains(&format!("{wide:o}")),
+                "{wide:o}: the refusal names the mode and the remedy: {error}"
+            );
+            assert_eq!(mode_of(parent), wide, "{wide:o}: left byte-unchanged");
+            assert!(path.symlink_metadata().is_err(), "{wide:o}: nothing bound");
+        }
     }
 
-    /// The parent is created AT its mode, never created-then-chmodded.
-    ///
-    /// STRUCTURAL, because the difference is a WINDOW: a `create_dir_all`
-    /// followed by a `set_permissions` ends in the same 0700 directory, so no
-    /// behaviour test can tell the two apart — a splice that swapped them
-    /// stayed green against every test in this module. What is observable is
-    /// the code shape, so that is what this pins.
+    /// An exported-but-EMPTY `XDG_RUNTIME_DIR` is `Some("")`, not unset: the
+    /// daemon's socket path is then relative and its parent is the EMPTY path.
+    /// The refusal names that, rather than "cannot inspect : No such file".
+    #[tokio::test]
+    async fn an_empty_or_relative_runtime_dir_refuses_by_name() {
+        for ipc in ["proxenos-501.sock", "relative/proxenos-501.sock"] {
+            let path = proxenos_ipc::agent_door_socket_path(Path::new(ipc)).unwrap();
+            let error = bind_door_socket(&path, uid())
+                .await
+                .map(|_| ())
+                .expect_err(ipc)
+                .to_string();
+            assert!(
+                error.contains("not an absolute path") && error.contains("XDG_RUNTIME_DIR"),
+                "{ipc}: {error}"
+            );
+        }
+    }
+
+    /// An ABSENT parent refuses and is not created: the runtime directory
+    /// exists before the daemon or the door does not open.
+    #[tokio::test]
+    async fn an_absent_parent_refuses_and_is_not_created() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path(dir.path());
+        let error = bind_door_socket(&path, uid())
+            .await
+            .map(|_| ())
+            .expect_err("an absent parent must refuse")
+            .to_string();
+        assert!(
+            error.contains("XDG_RUNTIME_DIR"),
+            "names the remedy: {error}"
+        );
+        assert!(
+            !path.parent().unwrap().exists(),
+            "must not create the parent"
+        );
+    }
+
+    /// The door never WRITES to its parent. STRUCTURAL, because the hazard is
+    /// an arm that only fires on a host no test runs on: a root daemon under
+    /// the `/tmp` fallback, where a create-or-tighten step would chmod `/tmp`.
     #[test]
-    fn the_parent_is_created_at_its_mode_rather_than_chmodded_into_it() {
+    fn the_door_module_never_creates_or_chmods_a_directory() {
         let src = include_str!("host_door.rs");
-        let create = src
-            .split_once("fn create_parent_at_mode")
-            .expect("create_parent_at_mode moved")
-            .1
-            .split_once("\n}")
-            .expect("create_parent_at_mode is unclosed")
-            .0;
-        assert!(
-            create.contains("DirBuilderExt") && create.contains("builder.mode("),
-            "the parent must be created AT its mode with DirBuilderExt::mode"
-        );
-        assert!(
-            create.contains("DOOR_PARENT_MODE"),
-            "the mode must be the named constant, not a literal that can drift"
-        );
-        assert!(
-            !create.contains("set_permissions") && !create.contains("create_dir_all"),
-            "creating the parent and then chmodding it leaves a window in which the \
-             directory exists at the umask's mode — and that window is the whole \
-             boundary the socket's own mode rests on"
+        for forbidden in ["DirBuilder", "create_dir", "DOOR_PARENT_MODE"] {
+            assert!(
+                !src.contains(forbidden),
+                "host_door.rs names `{forbidden}`: the door's parent is the runtime \
+                 directory, which is verified and never created"
+            );
+        }
+        assert_eq!(
+            src.matches("set_permissions(").count(),
+            1,
+            "exactly one chmod in the door module — the socket's own, to 0600"
         );
     }
 
@@ -416,7 +617,7 @@ mod socket {
         // A parent owned by ANOTHER uid, without needing to be another uid:
         // the daemon's uid is a PARAMETER, so the test supplies a foreign one.
         let dir = TempDir::new().unwrap();
-        let path = door_path(dir.path());
+        let path = door_path_in_a_private_runtime_dir(dir.path());
         let error = bind_door_socket(&path, uid().wrapping_add(1))
             .await
             .map(|_| ())
@@ -444,8 +645,7 @@ mod socket {
             ("directory", "not a socket"),
         ] {
             let dir = TempDir::new().unwrap();
-            let path = door_path(dir.path());
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let path = door_path_in_a_private_runtime_dir(dir.path());
             match shape {
                 "symlink" => std::os::unix::fs::symlink(dir.path().join("target"), &path).unwrap(),
                 "file" => std::fs::write(&path, b"mine").unwrap(),
@@ -469,8 +669,7 @@ mod socket {
     async fn a_stale_socket_is_replaced_whether_or_not_anything_answers() {
         for answering in [false, true] {
             let dir = TempDir::new().unwrap();
-            let path = door_path(dir.path());
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let path = door_path_in_a_private_runtime_dir(dir.path());
             let squatter = tokio::net::UnixListener::bind(&path).unwrap();
             let before = std::fs::symlink_metadata(&path).unwrap();
             let task = if answering {
@@ -508,7 +707,7 @@ mod socket {
     #[tokio::test]
     async fn a_late_drop_never_unlinks_a_successors_socket() {
         let dir = TempDir::new().unwrap();
-        let path = door_path(dir.path());
+        let path = door_path_in_a_private_runtime_dir(dir.path());
         let first = bind_door_socket(&path, uid()).await.unwrap();
         // The successor takes the name, exactly as a restarted daemon would.
         std::fs::remove_file(&path).unwrap();
@@ -564,7 +763,7 @@ mod socket {
     async fn a_wrong_uid_or_unreadable_peer_never_reaches_the_queue() {
         for shape in ["wrong uid", "unreadable credentials"] {
             let dir = TempDir::new().unwrap();
-            let path = door_path(dir.path());
+            let path = door_path_in_a_private_runtime_dir(dir.path());
             let socket = bind_door_socket(&path, uid()).await.unwrap();
             let (handle, mut queue) = watched_handle();
             let stop = CancellationToken::new();
@@ -605,7 +804,7 @@ mod socket {
     #[tokio::test]
     async fn a_matching_uid_reaches_the_queue() {
         let dir = TempDir::new().unwrap();
-        let path = door_path(dir.path());
+        let path = door_path_in_a_private_runtime_dir(dir.path());
         let socket = bind_door_socket(&path, uid()).await.unwrap();
         let (handle, mut queue) = watched_handle();
         let stop = CancellationToken::new();
@@ -653,7 +852,7 @@ mod socket {
     #[tokio::test]
     async fn shutdown_ends_the_loop_and_unlinks_the_socket() {
         let dir = TempDir::new().unwrap();
-        let path = door_path(dir.path());
+        let path = door_path_in_a_private_runtime_dir(dir.path());
         let socket = bind_door_socket(&path, uid()).await.unwrap();
         let (handle, _queue) = watched_handle();
         let stop = CancellationToken::new();
@@ -668,9 +867,98 @@ mod socket {
         assert!(!path.exists(), "shutdown unlinks the door's socket");
     }
 
-    /// The bind takes the local-seat check's OUTPUT, so "bound before checked"
-    /// does not compile — but nothing stops a future edit from reordering the
-    /// two statements. This scrapes `main.rs` for the order.
+    /// The door's two `main.rs` couplings, structurally. Neither is observable
+    /// from a behaviour test — the difference is WHEN and FROM WHAT — and a
+    /// splice of either left the whole daemon suite green. The first is the
+    /// difference between a daemon that unlinks its own leftover and one that
+    /// unlinks a live neighbour's door on its way to failing startup; the
+    /// second keeps the door beside the socket this daemon ACTUALLY bound.
+    #[test]
+    fn the_door_is_named_from_the_bound_listener_in_main() {
+        let main = include_str!("../main.rs");
+        let at = |needle: &str| {
+            main.find(needle)
+                .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
+        };
+        assert!(
+            at("Listener::bind(socket_path") < at("config::clear_leftover_door_socket("),
+            "main.rs unlinks a leftover door BEFORE owning the runtime directory's \
+             name; a daemon that then fails startup has unlinked a live neighbour's"
+        );
+        for call in [
+            "proxenos_ipc::agent_door_socket_path(listener.socket_path())",
+            "door_path_beside(listener.socket_path())",
+        ] {
+            assert_eq!(
+                main.matches(call).count(),
+                1,
+                "`{call}`: the leftover clear and the bind both name the door from the \
+                 listener's actual path, never from a second read of the environment"
+            );
+        }
+        // N12's fourth hook is the directory of that same bound socket. Unset,
+        // the hook is silently never checked — and the runtime directory is
+        // the one directory whose bind reaches this door.
+        assert_eq!(
+            main.matches("if let Some(runtime_dir) = listener.socket_path().parent()")
+                .count(),
+            1,
+            "N12's runtime-dir hook is taken from the listener's actual path"
+        );
+        assert!(
+            main.contains("let mut spellings = vec![runtime_dir.to_path_buf()];")
+                && main.contains("kernel.runtime_dir.set(spellings)"),
+            "main.rs no longer hands the runtime directory to the N12 warn"
+        );
+        assert!(
+            main.contains("std::fs::canonicalize(runtime_dir)"),
+            "the N12 hook lost its canonical spelling: on macOS the daemon's string is \
+             `/var/folders/…` and a bind of `/private/var/folders/…` would not warn"
+        );
+        // The early `sun_path` refusal legitimately runs long before the bind,
+        // so it is the ONE place the hoisted path is used — and it must exist.
+        assert_eq!(
+            main.matches("door_path_beside(&socket_path)").count(),
+            1,
+            "the early sun_path refusal is gone, or a second site re-derives the door"
+        );
+        // Deriving the path is not the refusal. Pin the length check that
+        // CONSUMES it, and its place before any state is touched.
+        let sun_path = at("config::refuse_door_path_if_too_long(&door, config::SUN_PATH_LEN)?;");
+        assert!(
+            at("door_path_beside(&socket_path)") < sun_path && sun_path < at("Store::open("),
+            "a door path over sun_path must refuse before any state is touched"
+        );
+        // The runtime directory is judged EARLY too. At the bind alone the
+        // refusal lands after `reconcile_at_startup` has orphaned every live
+        // sandbox — an orphan-and-die loop under a restart policy.
+        let early = at("agent::host_door::verify_parent(runtime_dir, uid)?;");
+        assert!(
+            early < at("Store::open(") && early < at(".reconcile_at_startup()"),
+            "a runtime directory the door refuses must fail startup before any state \
+             is touched and before any sandbox is orphaned"
+        );
+        let placement = at("config::refuse_runtime_dir_if_in_state_dir(runtime_dir, &state_dir)?;");
+        assert!(
+            early < placement && placement < at("Store::open("),
+            "the state/runtime placement refusal must follow verify_parent before state opens"
+        );
+        // And the unset-key leftover clear unlinks only where the door could
+        // have been bound.
+        assert!(
+            at("agent::host_door::verify_parent(runtime_dir, uid).is_ok()")
+                < at("config::clear_leftover_door_socket("),
+            "the leftover clear no longer checks the directory it unlinks in"
+        );
+    }
+
+    /// Nothing in the types orders the local-seat check before the bind — the
+    /// check returns `()` and the bind takes neither it nor the seat, so
+    /// swapping the two statements COMPILES. This scrape of `main.rs` is the
+    /// pin. All three anchors are CALL syntax: a bare `MeshSupervisor::start`
+    /// once matched a comment ~1,500 lines above the real call, which left
+    /// every assertion green for a door block moved above the supervisor —
+    /// where `seat_device_uuid()` is always `None` and the refusal is dead.
     #[test]
     fn the_local_seat_check_precedes_the_bind_in_main() {
         // Anchored on CALL syntax, not bare names: `main.rs` carries prose
@@ -694,10 +982,23 @@ mod socket {
             "the host door binds AFTER the ready line; a line saying the daemon is up \
              must not precede a door that can still refuse startup"
         );
+        // The accept loop lives in `tasks`: the shutdown drain then covers it,
+        // so `DoorSocket`'s identity-checked unlink runs before `store.close()`
+        // rather than racing a successor, and a panic in the loop is WARNed. A
+        // bare `tokio::spawn` compiles, serves, and loses all three.
+        let serve = at("host_door::run_door_accept_loop(");
+        let spawn = main[..serve]
+            .rfind("spawn(")
+            .expect("the door's accept loop is no longer spawned");
+        assert!(
+            main[..spawn].ends_with("tasks."),
+            "the host door's accept loop is spawned outside `tasks`: `{}`",
+            &main[spawn.saturating_sub(12)..serve]
+        );
         // And the door is wired after the mesh block, because the seat's own
         // uuid does not exist until the boot snapshot installs inside it.
         assert!(
-            at("MeshSupervisor::start") < check,
+            at("MeshSupervisor::start(") < check,
             "the local-seat check runs before the supervisor starts, where \
              `seat_device_uuid()` is still None and the check cannot mean anything"
         );
@@ -712,12 +1013,103 @@ mod socket {
         assert_eq!(
             src.matches("remove_file").count(),
             2,
-            "expected exactly two `remove_file` calls in host_door.rs: the \
-             identity-checked Drop and the stale-socket clear on AddrInUse"
+            "expected exactly two `remove_file` calls in host_door.rs (one spelling \
+             of one API — an `unlinkat` would evade this count): the \
+             identity-checked Drop and the PRE-BIND stale-socket clear"
         );
         assert!(
             src.contains("fn clear_stale_socket"),
             "the stale-socket clear is the second"
+        );
+    }
+
+    /// The Drop's unlink lexically PRECEDES the listener's close. STRUCTURAL,
+    /// because no behaviour test can see the reorder: a successor binds while
+    /// the first listener is still open either way. What the order buys is
+    /// that the freed INODE NUMBER cannot be recycled onto a successor's socket
+    /// before the identity check has acted (ext4 reuses it at once: 200/200
+    /// closed-first, 0/200 held) — so `a_late_drop_never_unlinks_a_successors_
+    /// socket` pins the CHECK, and this pins what makes the check mean
+    /// something.
+    #[test]
+    fn the_unlink_lexically_precedes_the_listener_drop() {
+        let drop_impl = include_str!("host_door.rs")
+            .split_once("impl Drop for DoorSocket")
+            .expect("DoorSocket's Drop moved")
+            .1
+            .split_once("\n}\n")
+            .expect("DoorSocket's Drop is unclosed")
+            .0;
+        let unlink = drop_impl
+            .find("std::fs::remove_file(")
+            .expect("the Drop no longer unlinks");
+        let close = drop_impl
+            .find("drop(self.listener.take())")
+            .expect("the Drop no longer closes the listener explicitly");
+        assert!(
+            unlink < close,
+            "DoorSocket's Drop closes the listener BEFORE the identity-checked unlink: \
+             the inode number is then free to be recycled onto a successor's socket, \
+             which the check would match and unlink"
+        );
+    }
+
+    /// A probe TIMEOUT is not "nothing answered": a live listener whose accept
+    /// backlog is full blocks `connect(2)`. Pure, so the timeout arm has a row
+    /// without filling a real backlog.
+    #[test]
+    fn a_stale_probe_timeout_is_undetermined_not_refused() {
+        use super::super::host_door::{StaleProbe, stale_probe};
+        assert_eq!(stale_probe::<()>(Ok(true)), StaleProbe::Answered);
+        assert_eq!(stale_probe::<()>(Ok(false)), StaleProbe::Refused);
+        assert_eq!(stale_probe(Err(())), StaleProbe::Undetermined);
+    }
+
+    /// Every refused peer is COUNTED, and the count is the loop's own — not
+    /// `UnixAcceptSupport`'s, which counts absorbed accept faults. Before this
+    /// the gate latched after one refusal: uncounted, and the repeat line
+    /// carried no uid.
+    #[tokio::test]
+    async fn every_refused_peer_is_counted() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path_in_a_private_runtime_dir(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        let (handle, mut queue) = watched_handle();
+        let stop = CancellationToken::new();
+        // Alternate the two refusal shapes, then admit one: 4 refused, 1 not.
+        let calls = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let daemon = uid();
+        let reader: PeerUidReader = Arc::new(move |_: &tokio::net::UnixStream| {
+            match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 | 2 => Ok(daemon.wrapping_add(1)),
+                1 | 3 => Err(std::io::Error::other("no credentials here")),
+                _ => Ok(daemon),
+            }
+        });
+        let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, stop.clone()));
+        use tokio::io::AsyncReadExt as _;
+        for refused in 0..4 {
+            let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+            let mut byte = [0u8; 1];
+            let read =
+                tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut byte))
+                    .await;
+            assert!(
+                matches!(read, Ok(Ok(0))),
+                "refusal {refused}: EOF, got {read:?}"
+            );
+        }
+        let _admitted = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let queued = tokio::time::timeout(std::time::Duration::from_secs(5), queue.recv()).await;
+        assert!(matches!(queued, Ok(Some(_))), "the fifth peer is admitted");
+        stop.cancel();
+        let refused = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("the loop ends on shutdown")
+            .unwrap();
+        assert_eq!(
+            refused, 4,
+            "four peers refused, the admitted one not counted"
         );
     }
 

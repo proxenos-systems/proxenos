@@ -81,6 +81,8 @@ mod g1;
 #[cfg(feature = "mesh")]
 mod g1_macos;
 #[cfg(feature = "mesh")]
+mod probes;
+#[cfg(feature = "mesh")]
 mod rig;
 
 /// gortyn/2.2 C7: two REAL `proxd` (a serving target and a dialing seat)
@@ -289,7 +291,7 @@ mod two_proxd {
         // it and serving its real .pub; the include the REAL `enable`
         // writes (rig.rs, lifted in 2.3 C8) ----
         let live = TempDir::new()?;
-        let live_sshd = spawn_live_sshd(live.path()).await?;
+        let live_sshd = spawn_live_sshd(live.path(), "").await?;
         let (sshd_port, sftp_server) = (live_sshd.port, live_sshd.sftp_server.clone());
         let host_key_pub_contents = live_sshd.host_key_pub_contents.clone();
         let mut pair = boot_pair(client, sshd_port, &host_key_pub_contents).await?;

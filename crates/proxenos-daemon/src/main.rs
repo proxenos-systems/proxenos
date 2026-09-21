@@ -158,13 +158,30 @@ async fn main() -> anyhow::Result<()> {
         mesh_file.is_some(),
         cfg!(target_os = "windows"),
     )?;
+    // The daemon's listen path, computed ONCE, here: the host agent door is its
+    // sibling, so the door's early refusal below and the listener's bind much
+    // later must name the same path. On Windows the daemon listens on a named
+    // pipe — no uid, no on-disk socket path.
+    #[cfg(unix)]
+    let uid = rustix::process::getuid().as_raw();
+    #[cfg(unix)]
+    let socket_path = default_socket_path(uid);
+    #[cfg(unix)]
     if launch.ssh_agent_forward_seat.is_some() {
         // A path over `sun_path` would otherwise surface at bind time as a bare
         // `InvalidInput` naming neither the length nor the remedy.
-        config::refuse_door_path_if_too_long(
-            &config::door_socket_path(&state_dir),
-            config::SUN_PATH_LEN,
-        )?;
+        let door = agent::host_door::door_path_beside(&socket_path)?;
+        config::refuse_door_path_if_too_long(&door, config::SUN_PATH_LEN)?;
+        // Fail FAST on a runtime directory the door will refuse to bind in.
+        // The bind's own check is ~1,700 lines away, after
+        // `reconcile_at_startup` has orphaned every live sandbox — and with
+        // neither XDG_RUNTIME_DIR nor TMPDIR set (a systemd SYSTEM unit, sudo,
+        // cron) the `/tmp` fallback refuses every time, so under a restart
+        // loop that would be orphan-and-die forever.
+        if let Some(runtime_dir) = door.parent() {
+            agent::host_door::verify_parent(runtime_dir, uid)?;
+            config::refuse_runtime_dir_if_in_state_dir(runtime_dir, &state_dir)?;
+        }
     }
 
     // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
@@ -179,16 +196,6 @@ async fn main() -> anyhow::Result<()> {
     let store = Store::open(&state_dir)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
-
-    // gortyn/4.4 P4-48: an unset seat means no door, so a socket an earlier run
-    // left behind is removed — AFTER `Store::open` has taken the `StateLock`, so
-    // the path is unambiguously this daemon's. A leftover is exactly the shape
-    // that makes a still-installed `IdentityAgent` line hide the operator's own
-    // keys instead of failing loudly. Never fails startup.
-    #[cfg(unix)]
-    if launch.ssh_agent_forward_seat.is_none() {
-        config::clear_leftover_door_socket(&state_dir);
-    }
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
     // pin file -> sanitized hostname -> `local`). Written to
@@ -733,15 +740,6 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(unix)]
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
         Arc::new(agent_doors.clone());
-    // Compute the daemon's listen path here (before constructing
-    // the native-Linux backend) so the backend can record it for
-    // the bind-mount into every sandbox at
-    // `/run/proxenos/daemon.sock` (4.4c-1). On Windows the daemon
-    // listens on a named pipe — no uid, no on-disk socket path.
-    #[cfg(unix)]
-    let uid = rustix::process::getuid().as_raw();
-    #[cfg(unix)]
-    let socket_path = default_socket_path(uid);
     #[cfg(windows)]
     let pipe_name = default_pipe_name();
 
@@ -1388,6 +1386,49 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let listener = Listener::bind_pipe(pipe_name).context("bind IPC named-pipe listener")?;
 
+    // gortyn/4.4: the runtime directory, the N12 hook-path warn's fourth hook —
+    // where this daemon's owner-authority listeners live (this socket, and the
+    // host agent door beside it). Taken from the listener's ACTUAL path, never
+    // re-derived from the environment. Advisory: unset (Windows — a named pipe
+    // has no directory) only silences that one hook.
+    //
+    // BOTH spellings, because the overlap rule is lexical: the daemon's string
+    // on macOS is `/var/folders/…/T` and `/var` is a symlink, so an operator's
+    // bind of `/private/var/folders/…/T` would otherwise reach the door with
+    // no WARN. One `canonicalize` at startup, never a probe per create. An
+    // exported-but-empty XDG_RUNTIME_DIR makes the parent the EMPTY path,
+    // which lexically overlaps everything — not a hook, so not set.
+    #[cfg(unix)]
+    if let Some(runtime_dir) = listener.socket_path().parent()
+        && runtime_dir.is_absolute()
+    {
+        let mut spellings = vec![runtime_dir.to_path_buf()];
+        if let Ok(canonical) = std::fs::canonicalize(runtime_dir)
+            && canonical != runtime_dir
+        {
+            spellings.push(canonical);
+        }
+        let _ = kernel.runtime_dir.set(spellings);
+    }
+
+    // gortyn/4.4 P4-48: an unset seat means no door, so a socket an earlier run
+    // left behind is removed. AFTER the IPC bind, and named from the listener's
+    // ACTUAL path: a daemon that fails before owning the runtime directory's
+    // name never unlinks a neighbour's door. A leftover is exactly the shape
+    // that makes a still-installed `IdentityAgent` line hide the operator's own
+    // keys instead of failing loudly. Never fails startup.
+    #[cfg(unix)]
+    //
+    // Only in a directory the door could have been BOUND in: what the set-key
+    // path refuses to bind in, the unset-key path does not unlink in either.
+    if launch.ssh_agent_forward_seat.is_none()
+        && let Some(door) = proxenos_ipc::agent_door_socket_path(listener.socket_path())
+        && let Some(runtime_dir) = door.parent()
+        && agent::host_door::verify_parent(runtime_dir, uid).is_ok()
+    {
+        config::clear_leftover_door_socket(&door);
+    }
+
     // Phase 4 / milestone 4.5b: a daemon-startup vsock listener is
     // the correct pattern on Linux (where vsock is a generic kernel
     // socket type and a host process can pre-bind CID=2:port=52000
@@ -1843,44 +1884,46 @@ async fn main() -> anyhow::Result<()> {
     // returns. Before "ready", because a line that says the daemon is up must
     // not precede a door that is about to refuse startup.
     //
-    // `refuse_forward_seat_if_local` runs FIRST and the bind consumes its
-    // output, so "bound before checked" does not compile. The door is bound
+    // `refuse_forward_seat_if_local` runs FIRST. Nothing in the types enforces
+    // that — the bind takes neither the check's output nor the seat — so the
+    // order is pinned by `the_local_seat_check_precedes_the_bind_in_main`, a
+    // scrape of this file. The door is bound
     // even when the forwarder slot is still empty: a request then refuses
     // `peer_unreachable`, exactly as a sandbox door's would.
     #[cfg(unix)]
-    let _door_socket = match launch.ssh_agent_forward_seat.as_ref() {
-        None => None,
-        Some(seat) => {
-            config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
-            let path = config::door_socket_path(&state_dir);
-            let socket = agent::host_door::bind_door_socket(&path, uid).await?;
-            let door =
-                std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
-            let doors = agent_doors.clone();
-            let arm = door.clone();
-            let handle = agent::open_door(&shutdown, move |stream, stop| {
-                let doors = doors.clone();
-                let arm = arm.clone();
-                async move { doors.serve_host(&arm, stream, stop).await }
-            });
-            tracing::warn!(
-                target: "agent",
-                seat = %seat.device_uuid,
-                source = seat.source.describe(),
-                path = %path.display(),
-                "the host agent door is OPEN: every process at this uid can ask the \
-                 named seat to sign, under the owner's capabilities, and its requests \
-                 are indistinguishable from the operator's own"
-            );
-            let reader = std::sync::Arc::new(agent::host_door::real_peer_uid);
-            Some(tokio::spawn(agent::host_door::run_door_accept_loop(
-                socket,
-                handle,
-                reader,
-                shutdown.clone(),
-            )))
-        }
-    };
+    if let Some(seat) = launch.ssh_agent_forward_seat.as_ref() {
+        config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
+        // The LISTENER's path, not a second derivation from the environment:
+        // the door is the sibling of the socket this daemon actually bound.
+        let path = agent::host_door::door_path_beside(listener.socket_path())?;
+        let socket = agent::host_door::bind_door_socket(&path, uid).await?;
+        let door = std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
+        let doors = agent_doors.clone();
+        let arm = door.clone();
+        let handle = agent::open_door(&shutdown, move |stream, stop| {
+            let doors = doors.clone();
+            let arm = arm.clone();
+            async move { doors.serve_host(&arm, stream, stop).await }
+        });
+        tracing::warn!(
+            target: "agent",
+            seat = %seat.device_uuid,
+            source = seat.source.describe(),
+            path = %path.display(),
+            "the host agent door is OPEN: every process at this uid can ask the \
+             named seat to sign, under the owner's capabilities, and its requests \
+             are indistinguishable from the operator's own"
+        );
+        let reader = std::sync::Arc::new(agent::host_door::real_peer_uid);
+        // IN `tasks`, like every other long-lived loop: the shutdown drain
+        // then waits for it, so `DoorSocket`'s identity-checked unlink runs
+        // BEFORE `store.close()` rather than racing a successor daemon, and
+        // a panic in the loop is WARNed instead of vanishing.
+        let stop = shutdown.clone();
+        tasks.spawn(async move {
+            agent::host_door::run_door_accept_loop(socket, handle, reader, stop).await;
+        });
+    }
 
     tracing::info!(
         state_dir = %state_dir.display(),

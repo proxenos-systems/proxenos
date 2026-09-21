@@ -61,3 +61,27 @@ every daemon-spawn site (`DBUS_SESSION_BUS_ADDRESS` is left untouched so the
 rootless systemd-user bus stays reachable for container creates). The
 **production** liveness-probe fix above is still the open item — the test
 isolation just stops the suite from tripping over it.
+
+## The host agent door inherits this (gortyn/4.4, 2026-09-20)
+
+Since the socket-location ruling the host agent door is the IPC socket's
+sibling (`proxenos_ipc::agent_door_socket_path`), so it lives under the same
+one-daemon-per-runtime-directory model — and inherits its gap. Two shapes:
+
+- **The door's own stale handling is NOT this defect**: it classifies, probes
+  and WARNs when something answered before it unlinks
+  (`host_door::clear_stale_socket`). But no lock covers the path any more —
+  before the move the door sat under the state dir and the `StateLock`
+  covered it.
+- **New with the move:** a second proxd for the same uid with a DIFFERENT
+  state dir, the same runtime directory and NO `ssh_agent_forward_seat`
+  steals the first daemon's IPC socket (the defect above) and then, because
+  its key is unset, runs `clear_leftover_door_socket` on the sibling path —
+  unlinking the first daemon's LIVE door. Before the move the two doors were
+  state-dir-scoped and could not collide. The first daemon's door then answers
+  nothing for new clients, which reads as an unset key; its `DoorSocket::Drop`
+  identity check leaves a successor's socket alone.
+
+The liveness probe above fixes both at the root: a second daemon that refuses
+to steal the IPC socket never reaches the leftover clear. Severity unchanged —
+the trigger is still an operator starting a second daemon by hand.

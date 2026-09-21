@@ -433,8 +433,14 @@ pub fn refuse_forward_seat_if_unsatisfiable(
 /// Judged LATE, and that is not an oversight. The seat's own uuid exists only
 /// after the boot snapshot installs, synchronously inside
 /// `MeshSupervisor::start`, so there is nothing to compare against beside the
-/// other startup refusals. The door's bind takes this call's OUTPUT as an
-/// argument, so "bound before checked" does not compile.
+/// other startup refusals. NOTHING in the types orders this before the door's
+/// bind — it returns `()`, and the bind takes neither it nor the seat — so
+/// swapping the two statements compiles. The order is pinned by a scrape of
+/// `main.rs`, `the_local_seat_check_precedes_the_bind_in_main`. (This doc, and
+/// commit `c4f0841c`'s body, once claimed "bound before checked does not
+/// compile". That was false. A proof token the bind would take and ignore was
+/// weighed and declined: the bind has no use for the seat, so the parameter
+/// would be a token a reviewer can delete without anything going red.)
 ///
 /// An UNRESOLVABLE seat (`None` — not enrolled, or a tie the snapshot cannot
 /// break) starts the door rather than refusing it: the read is LIVE and a
@@ -473,14 +479,63 @@ pub fn refuse_forward_seat_if_local(
 /// `sun_path_len` is a PARAMETER rather than a read of [`SUN_PATH_LEN`] so the
 /// table test runs both platforms' limits on every lane — the
 /// `refuse_serve_agent_if_unsatisfiable` pivot, applied to a number.
+///
+/// `cfg_attr(windows, allow(dead_code))`, not `cfg(unix)`: its one caller needs
+/// the daemon's socket path, which Windows has none of — but the refusal is
+/// pure, and its table must keep running both limits on every lane.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn refuse_door_path_if_too_long(path: &Path, sun_path_len: usize) -> anyhow::Result<()> {
     let len = path.as_os_str().len();
     if len < sun_path_len {
         return Ok(());
     }
     anyhow::bail!(
-        "the host agent door's socket path is {len} bytes, and this platform binds          only paths shorter than {sun_path_len}: {}. Choose a shorter --state-dir;          the path is fixed under it and cannot be configured separately.",
+        "the host agent door's socket path is {len} bytes, and this platform binds \
+         only paths shorter than {sun_path_len}: {}. The door is bound beside the \
+         daemon's own socket, in the runtime directory: point XDG_RUNTIME_DIR (or, \
+         where it is unset, TMPDIR) at a shorter private directory.",
         path.display()
+    );
+}
+
+/// A configured host door must stay outside the bind-mountable state directory.
+/// The reverse is allowed: a state directory below the runtime directory cannot
+/// expose its parent's sockets through a state-directory bind.
+///
+/// This is a lexical, component-wise check, like N12: make relative spellings
+/// absolute and fold dot components, without resolving symlinks. An alias that
+/// reaches the same directory remains the residual named in N12's invariant.
+/// It verifies placement, not the protected-ancestor precondition.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn refuse_runtime_dir_if_in_state_dir(
+    runtime_dir: &Path,
+    state_dir: &Path,
+) -> anyhow::Result<()> {
+    fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
+        let absolute = std::path::absolute(path)
+            .with_context(|| format!("resolve lexical absolute path for {}", path.display()))?;
+        let mut normalized = PathBuf::new();
+        for component in absolute.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    normalized.pop();
+                }
+                _ => normalized.push(component.as_os_str()),
+            }
+        }
+        Ok(normalized)
+    }
+
+    if !lexical_absolute(runtime_dir)?.starts_with(lexical_absolute(state_dir)?) {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "the host agent door's runtime directory {} is at or under --state-dir {}. \
+         A state-directory bind would expose the owner-authority door: point \
+         XDG_RUNTIME_DIR at a directory outside --state-dir.",
+        runtime_dir.display(),
+        state_dir.display()
     );
 }
 
@@ -579,15 +634,6 @@ pub struct ForwardSeat {
     pub source: ForwardSeatSource,
 }
 
-/// The host-side agent door's socket (gortyn/4.4, P4-51). One fixed path under
-/// the state dir: nothing configures a socket LOCATION, only whether the door
-/// exists and which seat it forwards to.
-pub fn door_socket_path(state_dir: &Path) -> PathBuf {
-    state_dir
-        .join(proxenos_kernel::ssh::SSH_STATE_SUBDIR)
-        .join("agent.sock")
-}
-
 /// The longest `sockaddr_un.sun_path` this platform accepts, NUL included —
 /// a bind refuses AT this length, so the usable maximum is one less.
 ///
@@ -595,6 +641,7 @@ pub fn door_socket_path(state_dir: &Path) -> PathBuf {
 /// `std` refuse at the identical length, so mio reserves no extra byte) and
 /// PINNED by `the_sun_path_limit_is_what_the_platform_actually_enforces`,
 /// which BINDS at the boundary rather than trusting this number.
+#[cfg_attr(windows, allow(dead_code))]
 pub const SUN_PATH_LEN: usize = if cfg!(target_os = "linux") { 108 } else { 104 };
 
 /// The launch defaults after layering flag ▸ env ▸ file ▸ default.
@@ -635,22 +682,28 @@ pub struct ResolvedLaunchDefaults {
 /// Unset seat ⇒ remove any door socket an earlier run left behind
 /// (gortyn/4.4, P4-48).
 ///
-/// Called AFTER `Store::open` has taken the `StateLock`, so the path is
-/// unambiguously this daemon's. It NEVER fails startup and never creates the
-/// `ssh/` directory: the whole point is that an unset key means no door, and a
-/// stale socket is the shape that makes a dangling `IdentityAgent` line hide
-/// the operator's own keys (the 4.4 review's probe-2 hazard).
+/// `door_path` is the sibling of the IPC socket this daemon has ALREADY bound
+/// (`proxenos_ipc::agent_door_socket_path` over the listener's actual path),
+/// and the call comes after that bind on purpose: a daemon that fails before
+/// owning the runtime directory's name never touches a neighbour's door. What
+/// the bind proves is that this daemon now owns the name — NOT that a previous
+/// holder is dead (`Listener::bind` replaces a stale socket without a liveness
+/// check, `docs/future/0020`); the door follows the IPC listener under the
+/// same one-daemon-per-runtime-directory model, and no lock covers the path.
+///
+/// It NEVER fails startup: the whole point is that an unset key means no door,
+/// and a stale socket is the shape that makes a dangling `IdentityAgent` line
+/// hide the operator's own keys (the 4.4 review's probe-2 hazard).
 ///
 /// A regular file or a directory at the path is left ALONE with a WARN —
 /// something other than this daemon put it there, and silently deleting an
 /// operator's file is not this function's authority. Classification is by
 /// `symlink_metadata`, so a symlink is judged as the symlink it is.
 #[cfg(unix)]
-pub fn clear_leftover_door_socket(state_dir: &Path) {
+pub fn clear_leftover_door_socket(path: &Path) {
     use std::os::unix::fs::FileTypeExt as _;
 
-    let path = door_socket_path(state_dir);
-    let meta = match std::fs::symlink_metadata(&path) {
+    let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         // The ordinary case, and `clear_cached_voucher`'s shape: nothing to do.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
@@ -670,10 +723,19 @@ pub fn clear_leftover_door_socket(state_dir: &Path) {
         );
         return;
     }
-    match std::fs::remove_file(&path) {
-        Ok(()) => tracing::info!(
+    match std::fs::remove_file(path) {
+        // WARN, and naming the OTHER half: this is the moment an
+        // `IdentityAgent` line written by `proxenos-ssh enable --identity-agent`
+        // starts pointing at nothing, and ssh does not fall back to the
+        // operator's own agent. The daemon never reads `~/.ssh`; it can still
+        // say where to look.
+        Ok(()) => tracing::warn!(
             path = %path.display(),
-            "removed a leftover agent-door socket (ssh_agent_forward_seat is unset)"
+            "removed a leftover host agent door socket (ssh_agent_forward_seat is unset). If \
+             `proxenos-ssh enable --identity-agent` was run on this seat, \
+             ~/.ssh/config.d/proxenos still points ssh at this path for `*.mesh` hosts and \
+             your own agent's keys are hidden from them: run `proxenos-ssh enable --force` \
+             (without the flag) to remove the line"
         ),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => tracing::warn!(
@@ -1587,6 +1649,45 @@ mod tests {
         assert!(text.len() < 700, "the refusal echoed {} bytes", text.len());
     }
 
+    /// Only runtime-at-or-under-state refuses. In particular, a string prefix
+    /// is insufficient, and putting state below runtime does not expose the door.
+    /// Native absolute paths keep this pure table meaningful on Windows too.
+    #[test]
+    fn a_configured_door_refuses_runtime_at_or_under_state_table() {
+        let root = std::env::current_dir().unwrap().join("door-placement-test");
+        for (case, state, runtime, refuses) in [
+            ("equal", "state", "state", true),
+            ("under", "state", "state/runtime", true),
+            ("above", "runtime/state", "runtime", false),
+            ("disjoint", "state", "runtime", false),
+            ("component boundary", "state", "state2", false),
+            ("runtime dot-dot", "state", "other/../state", true),
+            ("state dot-dot", "other/../state", "state/runtime", true),
+        ] {
+            let state = root.join(state);
+            let runtime = root.join(runtime);
+            let verdict = refuse_runtime_dir_if_in_state_dir(&runtime, &state);
+            assert_eq!(verdict.is_err(), refuses, "{case}: {verdict:?}");
+            if let Err(error) = verdict {
+                let message = error.to_string();
+                for required in [
+                    state.display().to_string(),
+                    runtime.display().to_string(),
+                    "XDG_RUNTIME_DIR".into(),
+                    "outside --state-dir".into(),
+                ] {
+                    assert!(message.contains(&required), "{case}: {message}");
+                }
+            }
+        }
+        let relative_state = Path::new("door-placement-test/state");
+        assert!(
+            refuse_runtime_dir_if_in_state_dir(&root.join("state/runtime"), relative_state)
+                .is_err(),
+            "a relative --state-dir must not bypass the check"
+        );
+    }
+
     /// The `sun_path` refusal names the length AND the remedy, rather than
     /// letting the bind fail with a bare `InvalidInput` that names neither.
     #[test]
@@ -1606,7 +1707,12 @@ mod tests {
                 );
                 assert!(text.contains(&len.to_string()), "names the length: {text}");
                 assert!(text.contains(&limit.to_string()), "names the limit: {text}");
-                assert!(text.contains("--state-dir"), "names the remedy: {text}");
+                assert!(text.contains("XDG_RUNTIME_DIR"), "names the remedy: {text}");
+                // The path is no longer under the state dir, so a shorter one fixes nothing.
+                assert!(
+                    !text.contains("--state-dir"),
+                    "names a stale remedy: {text}"
+                );
             }
         }
     }
@@ -1651,45 +1757,53 @@ mod tests {
         refuse_door_path_if_too_long(&over, SUN_PATH_LEN).expect_err("one byte too far");
     }
 
-    /// The unlink is idempotent, never creates `ssh/`, and refuses to delete
-    /// anything that is not a socket.
+    /// The unlink is idempotent, never creates the path's parent, and refuses to
+    /// delete anything that is not a socket.
     #[cfg(unix)]
     #[test]
     fn a_leftover_door_socket_is_removed_and_nothing_else_is() {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path();
-        let path = door_socket_path(state);
+        // The derivation itself, over an IPC socket path in a directory that
+        // does not exist yet: the parent is the runtime dir, which is not this
+        // daemon's to create.
+        let path =
+            proxenos_ipc::agent_door_socket_path(&state.join("runtime").join("proxenos-501.sock"))
+                .expect("has a file name");
 
-        // Absent is the ordinary case: success, and no `ssh/` is created.
-        clear_leftover_door_socket(state);
-        assert!(!path.parent().unwrap().exists(), "must not create ssh/");
+        // Absent is the ordinary case: success, and no parent is created.
+        clear_leftover_door_socket(&path);
+        assert!(
+            !path.parent().unwrap().exists(),
+            "must not create the parent"
+        );
 
         // A leftover SOCKET is removed.
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         drop(listener);
         assert!(path.exists());
-        clear_leftover_door_socket(state);
+        clear_leftover_door_socket(&path);
         assert!(!path.exists(), "a leftover socket must be removed");
 
         // Twice is a no-op, not an error.
-        clear_leftover_door_socket(state);
+        clear_leftover_door_socket(&path);
 
         // A regular FILE is left alone — something else put it there.
         std::fs::write(&path, b"not a socket").unwrap();
-        clear_leftover_door_socket(state);
+        clear_leftover_door_socket(&path);
         assert!(path.exists(), "a regular file must be left alone");
         std::fs::remove_file(&path).unwrap();
 
         // A DIRECTORY is left alone too.
         std::fs::create_dir(&path).unwrap();
-        clear_leftover_door_socket(state);
+        clear_leftover_door_socket(&path);
         assert!(path.is_dir(), "a directory must be left alone");
         std::fs::remove_dir(&path).unwrap();
 
         // A dangling SYMLINK is classified as the symlink it is, not followed.
         std::os::unix::fs::symlink(state.join("nowhere"), &path).unwrap();
-        clear_leftover_door_socket(state);
+        clear_leftover_door_socket(&path);
         assert!(
             std::fs::symlink_metadata(&path).is_ok(),
             "a symlink is not a socket and must be left alone"
@@ -1705,7 +1819,7 @@ mod tests {
         let elsewhere = state.join("elsewhere.sock");
         let live = std::os::unix::net::UnixListener::bind(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-        clear_leftover_door_socket(state);
+        clear_leftover_door_socket(&path);
         assert!(
             std::fs::symlink_metadata(&path).is_ok(),
             "a symlink to a live socket is still a symlink, not a socket"

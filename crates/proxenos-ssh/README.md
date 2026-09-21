@@ -8,7 +8,7 @@ per hook:
 |---|---|---|
 | `dial <host>` | `ProxyCommand … dial "%h"` | Opens a session on the local `proxd`, mints a per-dial `SshDial` capability for that one seat, asks the daemon to dial the fleet-SSH bridge (IPC tag 102), then relays ssh's **own** transport bytes over stdin/stdout until the target closes. `proxd` never terminates SSH. |
 | `known-hosts <host>` | `KnownHostsCommand … known-hosts "%h"` | Prints the seat's pinned host keys (tag 103) as invocation-local wildcard `known_hosts` lines. The daemon query is still bound to this one UUID. `%h` rather than `%H` is a FUNCTIONAL choice: `%h` is always the resolved `<uuid>.mesh`, while `%H` is the lookup key — a `HostKeyAlias` or `[host]:port` — the client cannot map to a uuid, so `StrictHostKeyChecking yes` failed. The `*` pattern is safe because OpenSSH feeds the command's stdout only into the in-memory key list for the host currently being verified — nothing is written to any `known_hosts` file. |
-| `enable [--force]` | — | Writes `~/.ssh/config.d/proxenos` — two blocks with one body, a first-pass ``Match host "*.mesh,!*$*,!*`*,!*\"*"`` and the same pattern as `Match final host`, each naming this executable in both hooks plus `StrictHostKeyChecking yes` / `UpdateHostKeys no` — and makes sure `~/.ssh/config` reaches it with a global `Include`, moving a buried one above the first `Host`/`Match` block, every other byte preserved. The first-pass block wins the transport for a direct `<uuid>.mesh` target; the final pass lets the block see `HostName` from aliases declared after the Include. Never connects. |
+| `enable [--force] [--identity-agent]` | — | Writes `~/.ssh/config.d/proxenos` — two blocks with one body, a first-pass ``Match host "*.mesh,!*$*,!*`*,!*\"*"`` and the same pattern as `Match final host`, each naming this executable in both hooks plus `StrictHostKeyChecking yes` / `UpdateHostKeys no` — and makes sure `~/.ssh/config` reaches it with a global `Include`, moving a buried one above the first `Host`/`Match` block, every other byte preserved. The first-pass block wins the transport for a direct `<uuid>.mesh` target; the final pass lets the block see `HostName` from aliases declared after the Include. `--identity-agent` adds the live `IdentityAgent` line (below). Never connects: filesystem work on `~/.ssh`, plus — under `--identity-agent` — a read of the daemon's discovery file and an `lstat` each of the door's socket and its directory. |
 
 **Requirements:** OpenSSH ≥ 8.5 on the client (`KnownHostsCommand` landed in
 8.5, `Match final` in 8.0). An older ssh treats an unknown keyword as a
@@ -53,6 +53,57 @@ it pins on first connect and refuses a mismatch BEFORE any bytes cross, and
 `known-hosts` answers from that pin — so ssh's own trust-on-first-use
 prompt has nothing to add, and `UpdateHostKeys` would copy mesh keys into
 the operator's real `known_hosts`.
+
+## `--identity-agent`: the host agent door (gortyn/4.4)
+
+`enable --identity-agent` appends a fifth directive, `IdentityAgent "<door>"`,
+to the ONE body both blocks share, so for hosts named `*.mesh` ssh asks this
+seat's **host agent door** instead of your own agent. The door forwards each
+request over the mesh to the key-holding seat named by the daemon's
+`ssh_agent_forward_seat`, under that seat's grant verdict — it is the
+`ForwardAgent yes` replacement. The full guide, with the trust statement, the
+turn-on and turn-off order and the measured precedence table, is
+[`docs/user/ssh-agent-forwarding.md`](../../docs/user/ssh-agent-forwarding.md).
+What `enable` itself does and does not do:
+
+- **The door is the daemon socket's sibling**, `<dir>/<stem>-agent.sock`, from
+  the one derivation the daemon binds by (`proxenos_ipc::agent_door_socket_path`)
+  over the socket path `enable` already resolves — `--socket`, else what the
+  daemon WROTE into `<state_dir>/socket-path`. It is never re-derived from this
+  process's environment: a launchd-started daemon and a login shell see
+  different `TMPDIR`s.
+- **It refuses unless that socket exists AND is proxd's** — two `lstat`s, held
+  to the standard the daemon binds the door by: a socket (a regular file, a
+  directory and a symlink all refuse), owned by you at exactly `0600`, inside a
+  real directory that is yours with no group or other bits — before `~/.ssh`
+  is touched. "A socket is there" is not "proxd put it there": where the
+  daemon's socket fell back to a world-writable directory (`/tmp`, with
+  neither `XDG_RUNTIME_DIR` nor `TMPDIR` set) another local user could place
+  that socket, and ssh would hand them your `.mesh` agent traffic. proxd opens
+  the door only while the forward seat is set, so this covers the flag, env and
+  file legs alike and fails closed when the key is written but proxd has not
+  restarted. A dangling line is the hazard: ssh does NOT fall back to your own
+  agent, so your keys vanish for every `.mesh` host. What an `lstat` cannot see
+  is a socket file a CRASHED proxd left behind — telling that from a live door
+  means connecting.
+- **It cannot tell whether the door is ARMED.** Arming is a separate capability
+  step (`proxenos-test-client cap arm-agent-forward <SEAT_UUID>`); `enable`
+  prints the command. An unarmed door answers `agent refused operation`.
+- **The path is FROZEN at `enable` time**, unlike the two hooks, which re-read
+  the daemon's socket path on every dial. If proxd's socket path changes (a
+  different `XDG_RUNTIME_DIR`), re-run `enable --force --identity-agent`.
+- **Switching variants needs `--force`**, and a forced regenerate NAMES the
+  flip in both directions: a bare `enable --force` — the documented upgrade
+  step — would otherwise drop a live line in silence.
+- **It loses to an `IdentityAgent` ssh obtained earlier** (first value wins): a
+  direct `<uuid>.mesh` name gets the door; a short alias under a `Host *`
+  `IdentityAgent` of yours keeps your agent unless the alias's own block
+  carries the line above that `Host *`. Pinned against real OpenSSH by
+  `openssh_identity_agent_precedence_direct_name_versus_short_alias`.
+- The value takes the same refusals as the flag paths — absolute, no leading
+  `~`, none of `% $ " \` or a newline — because `IdentityAgent` expands
+  `%h`-style tokens, `${VAR}` and `~` (measured).
+- **Windows refuses**: the door is Unix-only.
 
 ## Exit codes and stderr
 

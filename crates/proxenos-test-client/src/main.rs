@@ -911,6 +911,7 @@ async fn cap_dispatch(conn: &mut Connection, cmd: &cli::CapCommand) -> anyhow::R
             capability_id,
             reason,
         } => cap_revoke(conn, capability_id, reason).await,
+        cli::CapCommand::ArmAgentForward { seat } => cap_arm_agent_forward(conn, seat).await,
     }
 }
 
@@ -919,6 +920,16 @@ fn decode_b64(s: &str) -> anyhow::Result<Vec<u8>> {
 }
 
 async fn cap_list(conn: &mut Connection, scope: &str) -> anyhow::Result<Value> {
+    let caps = list_capabilities(conn, scope).await?;
+    Ok(Value::Array(caps.iter().map(summary_to_json).collect()))
+}
+
+/// The tag-21 read itself, so the arm verb can work on the summaries rather
+/// than re-parsing the JSON [`cap_list`] prints.
+async fn list_capabilities(
+    conn: &mut Connection,
+    scope: &str,
+) -> anyhow::Result<Vec<proto::CapabilitySummary>> {
     let frame = proto::ClientFrame {
         request_id: 5,
         body: Some(proto::client_frame::Body::ListCapabilities(
@@ -932,13 +943,24 @@ async fn cap_list(conn: &mut Connection, scope: &str) -> anyhow::Result<Value> {
         frame,
         "ListCapabilities",
         proto::server_frame::Body::ListCapabilities,
-        r => Ok(Value::Array(
-            r.capabilities.iter().map(summary_to_json).collect(),
-        ))
+        r => Ok(r.capabilities)
     )
 }
 
 async fn cap_get(conn: &mut Connection, capability_id: &str) -> anyhow::Result<Value> {
+    let (summary, payload) = get_capability(conn, capability_id).await?;
+    Ok(json!({
+        "summary": summary.as_ref().map(summary_to_json).unwrap_or(Value::Null),
+        "grant_payload_base64": B64.encode(&payload),
+    }))
+}
+
+/// The tag-22 read itself. `CapabilitySummary` carries no payload, so this is
+/// the ONLY way to see what a capability actually grants.
+async fn get_capability(
+    conn: &mut Connection,
+    capability_id: &str,
+) -> anyhow::Result<(Option<proto::CapabilitySummary>, Vec<u8>)> {
     let frame = proto::ClientFrame {
         request_id: 5,
         body: Some(proto::client_frame::Body::GetCapability(
@@ -952,10 +974,7 @@ async fn cap_get(conn: &mut Connection, capability_id: &str) -> anyhow::Result<V
         frame,
         "GetCapability",
         proto::server_frame::Body::GetCapability,
-        r => Ok(json!({
-            "summary": r.summary.as_ref().map(summary_to_json).unwrap_or(Value::Null),
-            "grant_payload_base64": B64.encode(&r.grant_payload),
-        }))
+        r => Ok((r.summary, r.grant_payload))
     )
 }
 
@@ -966,6 +985,18 @@ async fn cap_issue(
     expires_at: &str,
     label: &str,
 ) -> anyhow::Result<Value> {
+    let capability_id = issue_capability(conn, grant_payload, binding, expires_at, label).await?;
+    Ok(json!({ "capability_id": capability_id }))
+}
+
+/// The tag-23 write itself, returning the new row's id.
+async fn issue_capability(
+    conn: &mut Connection,
+    grant_payload: Vec<u8>,
+    binding: &str,
+    expires_at: &str,
+    label: &str,
+) -> anyhow::Result<String> {
     let frame = proto::ClientFrame {
         request_id: 5,
         body: Some(proto::client_frame::Body::IssueCapability(
@@ -982,9 +1013,7 @@ async fn cap_issue(
         frame,
         "IssueCapability",
         proto::server_frame::Body::IssueCapability,
-        r => Ok(json!({
-            "capability_id": r.capability_id,
-        }))
+        r => Ok(r.capability_id)
     )
 }
 
@@ -1042,6 +1071,273 @@ async fn cap_revoke(
             "cascade_count": r.cascade_count,
         }))
     )
+}
+
+// =============================================================================
+// The host ssh-agent door's arm verb (gortyn/4.4)
+// =============================================================================
+
+/// The two `grant_kind` discriminants worth fetching a payload for.
+///
+/// This is a FETCH filter, not the decision: `CapabilitySummary` carries no
+/// payload, so every candidate still goes through `cap get`, and what decides
+/// whether a half qualifies is the DECODED grant below. The daemon derives
+/// `grant_kind` from the payload it stored, so no row can be in one set and
+/// not the other — narrowing here only avoids a `cap get` per unrelated row.
+const ARM_KINDS: [&str; 2] = ["agent_forward", "agent_brokering"];
+
+/// The label both halves carry.
+///
+/// DESCRIPTIVE ONLY. Nothing selects on it — not this client, and not the
+/// daemon's `pick_pair`, which reads the grant. It exists so `cap list` shows
+/// an operator what they armed and what `cap revoke` will disarm. The tag-28
+/// half carries the seat of whichever door armed it FIRST while covering every
+/// seat, which is exactly why it cannot be trusted as a selector.
+fn arm_label(seat: &str) -> String {
+    format!("ssh-agent-forward:{seat}")
+}
+
+/// The tag-29 half: `AgentForward` over the exact one-element target set.
+///
+/// One element, never the empty set: an empty `target_device_uuids` is the
+/// lattice BOTTOM, which `is_at_most_as_permissive_as` finds vacuously covered
+/// by anything — the daemon's selector says so in as many words.
+fn agent_forward_grant(seat: &str) -> Vec<u8> {
+    cap_proto::CapabilityGrantProto {
+        variant: Some(cap_proto::capability_grant_proto::Variant::AgentForward(
+            cap_proto::AgentForwardGrant {
+                target_device_uuids: vec![seat.to_string()],
+            },
+        )),
+    }
+    .encode_to_vec()
+}
+
+/// The tag-28 half: `AgentBrokering`, a unit grant carrying no seat.
+fn agent_brokering_grant() -> Vec<u8> {
+    cap_proto::CapabilityGrantProto {
+        variant: Some(cap_proto::capability_grant_proto::Variant::AgentBrokering(
+            cap_proto::UnitGrant {},
+        )),
+    }
+    .encode_to_vec()
+}
+
+/// Does this stored payload authorize forwarding to `seat`?
+///
+/// CONTAINMENT, not equality, because that is the question the door asks:
+/// `AgentForward{[seat]}.is_at_most_as_permissive_as(held)`. A half minted for
+/// three seats covers this one, and re-arming under it would leave a second
+/// tag-29 row the operator did not ask for.
+///
+/// An undecodable payload is not a qualifying half — it is somebody else's row
+/// and reusing it is the one mistake that cannot be undone by a revoke.
+fn forward_half_covers(payload: &[u8], seat: &str) -> bool {
+    match cap_proto::CapabilityGrantProto::decode(payload).map(|g| g.variant) {
+        Ok(Some(cap_proto::capability_grant_proto::Variant::AgentForward(g))) => {
+            g.target_device_uuids.iter().any(|u| u == seat)
+        }
+        _ => false,
+    }
+}
+
+/// Is this stored payload the presence half?
+fn is_brokering_half(payload: &[u8]) -> bool {
+    matches!(
+        cap_proto::CapabilityGrantProto::decode(payload).map(|g| g.variant),
+        Ok(Some(
+            cap_proto::capability_grant_proto::Variant::AgentBrokering(_)
+        ))
+    )
+}
+
+/// One live User-bound row, with the payload `cap get` returned for it.
+#[derive(Debug, Clone)]
+struct HalfRow {
+    id: String,
+    /// Reported in refusals so an operator can see what they are being told
+    /// to revoke. Never read as a selector — see [`arm_label`].
+    label: String,
+    /// RFC 3339, or `""` for none. Compared only against empty: this client
+    /// has no clock and no time crate, and an expiry it cannot evaluate is
+    /// the one thing it must not quietly build a door on.
+    expires_at: String,
+    payload: Vec<u8>,
+}
+
+/// What one half of the pair is, for this seat, right now.
+#[derive(Debug)]
+enum Half<'a> {
+    /// Nothing qualifies; issue it.
+    Missing,
+    /// A qualifying half is already live; reuse its id.
+    Reuse(&'a HalfRow),
+    /// A qualifying half carries an expiry. Refuse, naming it: issuing a
+    /// second would leave duplicate authority, while reusing one would
+    /// build the door on a row that
+    /// may already be dead or die tonight.
+    Expiring(&'a HalfRow),
+}
+
+/// Every row whose CONTENT qualifies, lowest id first.
+///
+/// The order is by id for determinism alone. The DOOR picks the oldest by
+/// `(issued_at, id)`; this client is not choosing which half serves a request,
+/// only whether a qualifying one exists — and it has no way to compare two
+/// RFC 3339 strings as instants (variable-width fractional seconds make the
+/// column's lexical order differ from its time order).
+fn qualifying_halves(rows: &[HalfRow], covers: impl Fn(&[u8]) -> bool) -> Vec<&HalfRow> {
+    let mut hits: Vec<&HalfRow> = rows.iter().filter(|r| covers(&r.payload)).collect();
+    hits.sort_by(|a, b| a.id.cmp(&b.id));
+    hits
+}
+
+/// [`Half`] for one side of the pair. An expiring qualifier wins over a
+/// perpetual one: the refusal must name every row that would confuse a reader
+/// of `cap list`, and an operator who revokes it gets a clean arm on re-run.
+fn judge_half<'a>(rows: &'a [HalfRow], covers: impl Fn(&[u8]) -> bool) -> Half<'a> {
+    let hits = qualifying_halves(rows, covers);
+    if let Some(dated) = hits.iter().find(|r| !r.expires_at.is_empty()) {
+        return Half::Expiring(dated);
+    }
+    match hits.first() {
+        Some(row) => Half::Reuse(row),
+        None => Half::Missing,
+    }
+}
+
+/// The copyable disarm line for a row.
+fn revoke_hint(row: &HalfRow) -> String {
+    format!(
+        "proxenos-test-client cap revoke {}   (label {:?})",
+        row.id, row.label
+    )
+}
+
+/// The live User-bound rows of the two arm kinds, with their payloads.
+///
+/// `user:live` — not `user` — is what keeps this a handful of rows rather than
+/// every capability the owner has ever held, and it is also the ONE
+/// revocation filter on this path: nothing below re-checks `revoked`, so a
+/// revoked half must not come back here.
+async fn arm_candidate_rows(conn: &mut Connection) -> anyhow::Result<Vec<HalfRow>> {
+    let summaries = list_capabilities(conn, "user:live")
+        .await
+        .context("list the owner's live user-bound capabilities")?;
+    let mut rows = Vec::new();
+    for summary in summaries
+        .iter()
+        .filter(|s| ARM_KINDS.contains(&s.grant_kind.as_str()))
+    {
+        let (_, payload) = get_capability(conn, &summary.id)
+            .await
+            .with_context(|| format!("read capability {}", summary.id))?;
+        rows.push(HalfRow {
+            id: summary.id.clone(),
+            label: summary.label.clone(),
+            expires_at: summary.expires_at.clone(),
+            payload,
+        });
+    }
+    Ok(rows)
+}
+
+/// Arm the host ssh-agent door for `seat` — the operator step the daemon's
+/// unarmed-door WARN prints verbatim.
+///
+/// # The guard is PER HALF
+///
+/// The tag-28 half carries no seat, so one live `AgentBrokering` qualifies for
+/// every seat the operator ever arms. Issuing both unconditionally would leave
+/// duplicate tag-28 authority; refusing while
+/// EITHER half is live would force disarming seat A to arm seat B. So each
+/// half is judged on its own, whichever is missing is issued, and the refusal
+/// fires only when both are already live.
+///
+/// # Tag 29 first
+///
+/// The forward half is the one whose CONTENT can be refused (an unknown grant
+/// variant on an older daemon). Issuing it first means a refusal leaves
+/// nothing behind. If the second issue fails, the first is NOT rolled back:
+/// the error names the half that landed, and a re-run reuses it and completes
+/// the pair — a compensating revoke would be a second write on a path that
+/// just proved it cannot write.
+async fn cap_arm_agent_forward(conn: &mut Connection, seat: &str) -> anyhow::Result<Value> {
+    let rows = arm_candidate_rows(conn).await?;
+    let forward = judge_half(&rows, |payload| forward_half_covers(payload, seat));
+    let presence = judge_half(&rows, is_brokering_half);
+
+    for (kind, half) in [("agent_forward", &forward), ("agent_brokering", &presence)] {
+        if let Half::Expiring(row) = half {
+            return Err(anyhow!(
+                "the live {kind} half {} expires at {} and this client cannot judge an \
+                 expiry. Revoke it and re-arm:\n  {}",
+                row.id,
+                row.expires_at,
+                revoke_hint(row)
+            ));
+        }
+    }
+
+    if let (Half::Reuse(_), Half::Reuse(_)) = (&forward, &presence) {
+        // The daemon selects from a SET, not the two representatives above.
+        // Manual issuance or concurrent arms can leave several qualifiers.
+        let forward_rows = qualifying_halves(&rows, |payload| forward_half_covers(payload, seat));
+        let presence_rows = qualifying_halves(&rows, is_brokering_half);
+        let hints = |rows: Vec<&HalfRow>| {
+            rows.into_iter()
+                .map(revoke_hint)
+                .collect::<Vec<_>>()
+                .join("\n  ")
+        };
+        return Err(anyhow!(
+            "the door is already armed for {seat}; to disarm it, revoke ALL agent_forward \
+             rows listed for this seat, OR ALL agent_brokering rows. Revoking a grant \
+             also affects other seats it covers; agent_brokering covers every seat.\n\n\
+             agent_forward:\n  {}\n\nagent_brokering:\n  {}",
+            hints(forward_rows),
+            hints(presence_rows),
+        ));
+    }
+
+    let label = arm_label(seat);
+    let (forward_id, forward_state) = match &forward {
+        Half::Reuse(row) => (row.id.clone(), "reused"),
+        _ => (
+            issue_capability(conn, agent_forward_grant(seat), "user", "", &label)
+                .await
+                .context("issue the tag-29 agent_forward half")?,
+            "issued",
+        ),
+    };
+    let (presence_id, presence_state) = match &presence {
+        Half::Reuse(row) => (row.id.clone(), "reused"),
+        _ => (
+            issue_capability(conn, agent_brokering_grant(), "user", "", &label)
+                .await
+                .with_context(|| {
+                    format!(
+                        "issue the tag-28 agent_brokering half. The agent_forward half \
+                         {forward_id} is {forward_state} and stands; re-run this command to \
+                         complete the pair"
+                    )
+                })?,
+            "issued",
+        ),
+    };
+
+    Ok(json!({
+        "seat": seat,
+        "label": label,
+        "agent_forward": {
+            "capability_id": forward_id,
+            "state": forward_state,
+        },
+        "agent_brokering": {
+            "capability_id": presence_id,
+            "state": presence_state,
+        },
+    }))
 }
 
 fn summary_to_json(s: &proto::CapabilitySummary) -> Value {
@@ -3835,6 +4131,255 @@ fn filter_stage_str(i: i32) -> &'static str {
         P::FilterStagePeerUnreachable => "peer_unreachable",
         P::FilterStageCapabilityGate => "capability_gate",
         P::FilterStageUnspecified => "unspecified",
+    }
+}
+
+#[cfg(test)]
+mod arm_agent_forward_tests {
+    //! gortyn/4.4 C7: the two halves the arm verb writes, and the rule that
+    //! decides whether an existing row is one of them.
+    //!
+    //! These are the PURE half of `cap arm-agent-forward` — the payload
+    //! bytes and the selection — so they run on every lane, including the
+    //! Windows one where the door itself does not exist.
+
+    use super::*;
+
+    /// The same canonical uuid the recipe codec's round-trip test and the
+    /// clap parse test use, so a reader can follow one seat through every
+    /// layer.
+    const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    const OTHER_SEAT: &str = "1b2c3d4e-5f6a-4b8c-9d0e-1f2a3b4c5d6e";
+
+    fn row(id: &str, label: &str, expires_at: &str, payload: Vec<u8>) -> HalfRow {
+        HalfRow {
+            id: id.to_string(),
+            label: label.to_string(),
+            expires_at: expires_at.to_string(),
+            payload,
+        }
+    }
+
+    /// An `SshDial` grant over the same uuid set — the tag-27 near twin of
+    /// the forward half. Identical inner shape, different tag, and it would
+    /// issue perfectly cleanly.
+    fn ssh_dial_grant(seat: &str) -> Vec<u8> {
+        cap_proto::CapabilityGrantProto {
+            variant: Some(cap_proto::capability_grant_proto::Variant::SshDial(
+                cap_proto::SshDialGrant {
+                    target_device_uuids: vec![seat.to_string()],
+                },
+            )),
+        }
+        .encode_to_vec()
+    }
+
+    /// The forward half is the tag-29 SINGLETON.
+    ///
+    /// The leading bytes are asserted, not just the decode: `SshDialGrant`
+    /// and `AgentForwardGrant` have the same inner shape, so a grant built
+    /// on the wrong `Variant` decodes fine as ITSELF and only the field tag
+    /// tells them apart — 29<<3|2 = 234 = `0xea 0x01`, against tag 27's
+    /// `0xda 0x01`.
+    #[test]
+    fn the_forward_half_is_the_tag_29_singleton() {
+        let bytes = agent_forward_grant(SEAT);
+        assert_eq!(
+            &bytes[..2],
+            &[0xea, 0x01],
+            "the forward half must be field 29, not a neighbouring grant"
+        );
+        match cap_proto::CapabilityGrantProto::decode(&bytes[..])
+            .expect("the half this client just built decodes")
+            .variant
+        {
+            Some(cap_proto::capability_grant_proto::Variant::AgentForward(g)) => {
+                // EXACTLY one element: the empty set is the lattice bottom,
+                // which every AgentForward capability vacuously covers.
+                assert_eq!(g.target_device_uuids, vec![SEAT.to_string()]);
+            }
+            other => panic!("expected AgentForward, got {other:?}"),
+        }
+        assert!(forward_half_covers(&bytes, SEAT));
+        assert!(!forward_half_covers(&bytes, OTHER_SEAT));
+        assert!(
+            !forward_half_covers(&ssh_dial_grant(SEAT), SEAT),
+            "a dial grant over the same seat is not a forwarding half"
+        );
+        assert!(
+            !forward_half_covers(b"not a grant at all", SEAT),
+            "an undecodable payload is nobody's half"
+        );
+    }
+
+    /// The presence half is the tag-28 UNIT — three bytes, no seat.
+    #[test]
+    fn the_presence_half_is_the_tag_28_unit() {
+        let bytes = agent_brokering_grant();
+        assert_eq!(
+            bytes,
+            vec![0xe2, 0x01, 0x00],
+            "field 28, length-delimited, empty — the same bytes the codec's \
+             own tag-28 pin asserts"
+        );
+        assert!(is_brokering_half(&bytes));
+        assert!(!is_brokering_half(&agent_forward_grant(SEAT)));
+        assert!(!is_brokering_half(&ssh_dial_grant(SEAT)));
+        assert!(
+            !forward_half_covers(&bytes, SEAT),
+            "the presence half names no seat, so it covers none"
+        );
+    }
+
+    /// Halves are selected by CONTENT, never by the label.
+    ///
+    /// The fixture is adversarial in both directions: the row carrying the
+    /// label this verb writes grants a DIFFERENT seat, and the row that
+    /// actually covers the seat was labelled by hand. A selector reading
+    /// `label == format!("ssh-agent-forward:{seat}")` would pick exactly the
+    /// wrong one of the two and arm a door onto somebody else's keys.
+    #[test]
+    fn halves_are_selected_by_content_not_label() {
+        let rows = [
+            row(
+                "00000000-0000-0000-0000-0000000000a1",
+                &arm_label(SEAT),
+                "",
+                agent_forward_grant(OTHER_SEAT),
+            ),
+            row(
+                "00000000-0000-0000-0000-0000000000a2",
+                "an operator's own words",
+                "",
+                agent_forward_grant(SEAT),
+            ),
+            row(
+                "00000000-0000-0000-0000-0000000000a3",
+                &arm_label(OTHER_SEAT),
+                "",
+                agent_brokering_grant(),
+            ),
+        ];
+
+        let hits = qualifying_halves(&rows, |p| forward_half_covers(p, SEAT));
+        assert_eq!(
+            hits.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["00000000-0000-0000-0000-0000000000a2"],
+            "the misleading label must neither add nor remove a candidate"
+        );
+
+        // The presence half carries ANOTHER seat's label and still qualifies:
+        // tag 28 names no seat, which is the whole reason the guard is per
+        // half.
+        let hits = qualifying_halves(&rows, is_brokering_half);
+        assert_eq!(
+            hits.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["00000000-0000-0000-0000-0000000000a3"]
+        );
+
+        // Several qualifying rows come back lowest-id first, deterministically.
+        let many = [
+            row(
+                "00000000-0000-0000-0000-0000000000b2",
+                "",
+                "",
+                agent_brokering_grant(),
+            ),
+            row(
+                "00000000-0000-0000-0000-0000000000b1",
+                "",
+                "",
+                agent_brokering_grant(),
+            ),
+        ];
+        assert_eq!(
+            qualifying_halves(&many, is_brokering_half)
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "00000000-0000-0000-0000-0000000000b1",
+                "00000000-0000-0000-0000-0000000000b2"
+            ]
+        );
+    }
+
+    /// The three verdicts, and the expiry rule.
+    ///
+    /// A qualifying half carrying an expiry is neither reused nor ignored:
+    /// this client has no clock, so it refuses and names the row. An
+    /// expiry-blind selector would reuse it and build the door on a row that
+    /// may already be dead.
+    #[test]
+    fn a_qualifying_half_carrying_an_expiry_is_refused_not_reused() {
+        let none: [HalfRow; 0] = [];
+        assert!(matches!(
+            judge_half(&none, is_brokering_half),
+            Half::Missing
+        ));
+
+        let perpetual = [row(
+            "00000000-0000-0000-0000-0000000000c1",
+            "",
+            "",
+            agent_brokering_grant(),
+        )];
+        match judge_half(&perpetual, is_brokering_half) {
+            Half::Reuse(r) => assert_eq!(r.id, "00000000-0000-0000-0000-0000000000c1"),
+            other => panic!("expected Reuse, got {other:?}"),
+        }
+
+        let dated = [row(
+            "00000000-0000-0000-0000-0000000000c2",
+            "",
+            "2026-12-01T00:00:00Z",
+            agent_brokering_grant(),
+        )];
+        match judge_half(&dated, is_brokering_half) {
+            Half::Expiring(r) => assert_eq!(r.expires_at, "2026-12-01T00:00:00Z"),
+            other => panic!("expected Expiring, got {other:?}"),
+        }
+
+        // An expiring qualifier is named even when a perpetual one exists:
+        // the refusal's job is to leave `cap list` unambiguous.
+        let mixed = [
+            row(
+                "00000000-0000-0000-0000-0000000000c3",
+                "",
+                "",
+                agent_brokering_grant(),
+            ),
+            row(
+                "00000000-0000-0000-0000-0000000000c4",
+                "",
+                "2026-12-01T00:00:00Z",
+                agent_brokering_grant(),
+            ),
+        ];
+        assert!(matches!(
+            judge_half(&mixed, is_brokering_half),
+            Half::Expiring(_)
+        ));
+
+        // An expiry on an UNRELATED row changes nothing.
+        let unrelated = [
+            row(
+                "00000000-0000-0000-0000-0000000000c5",
+                "",
+                "",
+                agent_brokering_grant(),
+            ),
+            row(
+                "00000000-0000-0000-0000-0000000000c6",
+                "",
+                "2026-12-01T00:00:00Z",
+                agent_forward_grant(OTHER_SEAT),
+            ),
+        ];
+        assert!(matches!(
+            judge_half(&unrelated, is_brokering_half),
+            Half::Reuse(_)
+        ));
     }
 }
 

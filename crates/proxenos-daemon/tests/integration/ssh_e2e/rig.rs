@@ -706,7 +706,10 @@ pub(super) fn free_port() -> Result<u16> {
 /// A real, unprivileged OpenSSH `sshd` on loopback (the 2.2 C8 live rig,
 /// lifted in 2.3 C8): throwaway host + client keys under `dir`,
 /// `authorized_keys` = the client key, no PAM / passwords, an `sftp`
-/// subsystem when the binary resolves. Killed on drop.
+/// subsystem when the binary resolves. `extra_config` is appended to the
+/// generated `sshd_config` verbatim (gortyn/4.4's certificate leg needs a
+/// `TrustedUserCAKeys` line, and sshd reads its config once at start).
+/// Killed on drop.
 pub(super) struct LiveSshd {
     pub(super) port: u16,
     /// The served `ssh_host_ed25519_key.pub` contents (the pin material).
@@ -717,7 +720,7 @@ pub(super) struct LiveSshd {
     _child: tokio::process::Child,
 }
 
-pub(super) async fn spawn_live_sshd(dir: &Path) -> Result<LiveSshd> {
+pub(super) async fn spawn_live_sshd(dir: &Path, extra_config: &str) -> Result<LiveSshd> {
     let sshd = sshd_path().context("sshd not found (checked by the skip reason)")?;
     let host_key = dir.join("hostkey");
     let client_key = dir.join("clientkey");
@@ -736,6 +739,7 @@ pub(super) async fn spawn_live_sshd(dir: &Path) -> Result<LiveSshd> {
     if let Some(sftp) = &sftp_server {
         sshd_config.push_str(&format!("Subsystem sftp {}\n", sftp.display()));
     }
+    sshd_config.push_str(extra_config);
     let sshd_config_path = dir.join("sshd_config");
     std::fs::write(&sshd_config_path, &sshd_config)?;
     let log_path = dir.join("sshd.log");

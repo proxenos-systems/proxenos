@@ -30,6 +30,13 @@ proxenos-types.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 uuid.workspace = true
 
+# `geteuid`, for `enable --identity-agent`: the host agent door must be THIS
+# user's socket, or another local uid could plant one where the daemon's
+# runtime directory is world-writable. Already in this crate's graph through
+# proxenos-ipc; direct because the check is this crate's own.
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 # `test-util` on top of the runtime features: paused-clock tests only

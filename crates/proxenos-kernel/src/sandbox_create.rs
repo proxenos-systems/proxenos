@@ -157,6 +157,10 @@ pub(crate) const SSH_HOOK_CLIENT_BINARY_DIR: &str = "client_binary_dir";
 /// under it holds every sandbox's control, inference and agent sockets,
 /// beside the audit database and the pin store.
 pub(crate) const SSH_HOOK_STATE_DIR: &str = "state_dir";
+/// See [`SSH_HOOK_CONFIG_DIR`]. The daemon's runtime directory (gortyn/4.4):
+/// where its OWNER-authority listeners are bound — the IPC socket and, beside
+/// it, the host agent door. Not an ssh hook either; the same advisory net.
+pub(crate) const SSH_HOOK_RUNTIME_DIR: &str = "runtime_dir";
 
 /// Lexical, component-wise overlap: after collapsing `.` and `..`, either
 /// path is a prefix of the other. No symlink resolution or filesystem
@@ -201,7 +205,8 @@ fn paths_overlap(a: &Path, b: &Path) -> bool {
 /// `KnownHostsCommand`) under `~/.ssh`, invoked as the operator on every
 /// later `ssh`; a sandbox holding a writable bind over that directory — or
 /// over the directory the client binary lives in — could rewrite them.
-/// Three paths are checked: `<home>/.ssh`, `exe_dir`, and `state_dir`.
+/// Four paths are checked: `<home>/.ssh`, `exe_dir`, `state_dir` and
+/// `runtime_dir`.
 /// `exe_dir` is the daemon's own binary directory, an APPROXIMATION of
 /// "where the client lives": the bundle places `proxenos-ssh` beside
 /// `proxd`, so a client installed anywhere else is not detected.
@@ -209,7 +214,15 @@ fn paths_overlap(a: &Path, b: &Path) -> bool {
 /// read-only included, hands the sandbox every other sandbox's control directory
 /// under `sandbox-sockets/` — and so their `agent.sock`, which attributes
 /// by listener — beside the audit database and the pin store. Read-only
-/// mounts prevent file writes, not socket connections. A bind
+/// mounts prevent file writes, not socket connections.
+/// `runtime_dir` is the directory the daemon's IPC socket is ACTUALLY bound in
+/// (gortyn/4.4; taken from the listener's path, never re-derived from the
+/// environment): any bind over it, read-only included, hands the sandbox the
+/// owner-authority listeners themselves — the IPC socket ADR 0007 D1 says a
+/// sandbox never gets, and the host agent door beside it, whose only gate is
+/// uid equality and which a container-tier sandbox passes (container-root IS
+/// the daemon's uid). The door lives here precisely so that this one hook
+/// names every directory whose bind reaches it. A bind
 /// reached through a symlink is not detected (lexical rule above). `None`
 /// for a path the daemon cannot resolve means that hook is simply not
 /// checked.
@@ -218,6 +231,7 @@ pub(crate) fn ssh_hook_overlaps(
     home: Option<&Path>,
     exe_dir: Option<&Path>,
     state_dir: Option<&Path>,
+    runtime_dirs: &[PathBuf],
 ) -> Vec<&'static str> {
     let mut covers = Vec::new();
     if let Some(home) = home
@@ -235,12 +249,21 @@ pub(crate) fn ssh_hook_overlaps(
     {
         covers.push(SSH_HOOK_STATE_DIR);
     }
+    // Every spelling the daemon recorded — as given, and canonical — names the
+    // one hook: the rule is lexical, so an alias is a different string.
+    if runtime_dirs
+        .iter()
+        .any(|runtime_dir| paths_overlap(host, runtime_dir))
+    {
+        covers.push(SSH_HOOK_RUNTIME_DIR);
+    }
     covers
 }
 
 /// Emit ONE `WARN` per writable host bind that covers an ssh hook path, or
-/// per host bind in either mode that covers the daemon's state directory
-/// (threat-model N12; read-only mounts still expose its live sockets), and
+/// per host bind in either mode that covers the daemon's state directory or
+/// its runtime directory (threat-model N12; read-only mounts still expose
+/// their live sockets — ONE warn per bind even when it covers both), and
 /// — in an agent-brokered sandbox — ONE more per
 /// bind, read-only included, that covers `~/.ssh` (gortyn/3.2, ADR 0037
 /// D5: a mounted ssh config carrying `IdentityAgent` shadows the brokered
@@ -256,6 +279,7 @@ pub(crate) fn warn_on_ssh_hook_binds(
     home: Option<&Path>,
     exe_dir: Option<&Path>,
     state_dir: Option<&Path>,
+    runtime_dirs: &[PathBuf],
 ) -> usize {
     let agent_brokered = mounts
         .iter()
@@ -270,29 +294,45 @@ pub(crate) fn warn_on_ssh_hook_binds(
         else {
             continue;
         };
-        let covers = ssh_hook_overlaps(host, home, exe_dir, state_dir);
+        let covers = ssh_hook_overlaps(host, home, exe_dir, state_dir, runtime_dirs);
         if !*readonly && !covers.is_empty() {
             tracing::warn!(
                 host = %host.display(),
                 guest = %guest.display(),
                 covers = ?covers,
-                "writable bind covers an ssh hook path or the daemon's state directory \
-                 (threat-model N12): a sandbox holding it can rewrite the \
+                "writable bind covers an ssh hook path or the daemon's state or runtime \
+                 directory (threat-model N12): a sandbox holding it can rewrite the \
                  ProxyCommand/KnownHostsCommand hooks or the client binary, or reach \
-                 every sandbox's control sockets and the daemon's own store; advisory \
-                 only — the bind is an explicit operator grant"
+                 every sandbox's control sockets and the daemon's own store, or — in \
+                 the runtime directory — the daemon's own socket and the host agent \
+                 door, and typically this user's own ssh-agent socket and session bus \
+                 as well; advisory only — the bind is an explicit operator grant"
             );
             emitted += 1;
-        } else if *readonly && covers.contains(&SSH_HOOK_STATE_DIR) {
+        } else if *readonly
+            && (covers.contains(&SSH_HOOK_STATE_DIR) || covers.contains(&SSH_HOOK_RUNTIME_DIR))
+        {
+            // Only the socket-bearing directories: a read-only bind over an
+            // ssh hook rewrites nothing and is not what this line is about.
+            let socket_dirs: Vec<&str> = covers
+                .iter()
+                .copied()
+                .filter(|hook| [SSH_HOOK_STATE_DIR, SSH_HOOK_RUNTIME_DIR].contains(hook))
+                .collect();
             tracing::warn!(
                 host = %host.display(),
                 guest = %guest.display(),
-                covers = SSH_HOOK_STATE_DIR,
-                "read-only bind covers the daemon's state directory (threat-model N12): \
-                 read-only mounts still permit connections to its control, inference and \
-                 agent sockets; a sandbox can reach another sandbox's listener and use \
-                 its attribution and presence capability; advisory only — the bind is \
-                 an explicit operator grant"
+                covers = ?socket_dirs,
+                "read-only bind covers the daemon's state or runtime directory \
+                 (threat-model N12): read-only mounts still permit connections to the \
+                 sockets there — under the state directory every sandbox's control, \
+                 inference and agent sockets, so a sandbox can reach another sandbox's \
+                 listener and use its attribution and presence capability; in the \
+                 runtime directory the daemon's own socket and the host agent door, \
+                 which admit the daemon's uid, and typically this user's own ssh-agent \
+                 socket and session bus as well — a bind there is a session-wide \
+                 grant, not a per-socket one; advisory only — the bind is an explicit \
+                 operator grant"
             );
             emitted += 1;
         }
@@ -530,6 +570,7 @@ pub(crate) async fn create_sandbox_in_process(
         home_dir().as_deref(),
         exe_dir.as_deref(),
         kernel.state_dir.get().map(PathBuf::as_path),
+        kernel.runtime_dir.get().map_or(&[], Vec::as_slice),
     );
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         return Ok(Err(CreateRefusal::Unavailable));
@@ -578,14 +619,18 @@ mod tests {
     /// unresolvable path (`None`) is simply not checked. gortyn/3.2 S9: the
     /// daemon's state dir is the third hook — the dir itself, a sandbox's
     /// control dir under `sandbox-sockets/`, and a parent all cover it; a
-    /// sibling sharing a prefix does not; unset ⇒ not checked.
+    /// sibling sharing a prefix does not; unset ⇒ not checked. gortyn/4.4:
+    /// the runtime dir is the fourth, by the same rule — and a runtime dir that
+    /// IS the state dir (the e2e rigs' shape) names both.
     #[test]
     fn ssh_hook_overlaps_table() {
         let home = Path::new("/home/u");
         let exe_dir = Path::new("/opt/px/bin");
         let state = Path::new("/var/lib/px");
+        let runtime = Path::new("/run/user/1000");
         type Row = (
             &'static str,
+            Option<&'static Path>,
             Option<&'static Path>,
             Option<&'static Path>,
             Option<&'static Path>,
@@ -593,7 +638,14 @@ mod tests {
         );
         // Every hook resolvable — the production shape.
         let full = |host: &'static str, expected: &'static [&'static str]| -> Row {
-            (host, Some(home), Some(exe_dir), Some(state), expected)
+            (
+                host,
+                Some(home),
+                Some(exe_dir),
+                Some(state),
+                Some(runtime),
+                expected,
+            )
         };
         let cases: Vec<Row> = vec![
             full("/home/u/.ssh", &[SSH_HOOK_CONFIG_DIR]),
@@ -605,6 +657,7 @@ mod tests {
                     SSH_HOOK_CONFIG_DIR,
                     SSH_HOOK_CLIENT_BINARY_DIR,
                     SSH_HOOK_STATE_DIR,
+                    SSH_HOOK_RUNTIME_DIR,
                 ],
             ),
             full("/home/u/.sshx", &[]),
@@ -624,6 +677,7 @@ mod tests {
                     SSH_HOOK_CONFIG_DIR,
                     SSH_HOOK_CLIENT_BINARY_DIR,
                     SSH_HOOK_STATE_DIR,
+                    SSH_HOOK_RUNTIME_DIR,
                 ],
             ),
             full("/opt/px/bin", &[SSH_HOOK_CLIENT_BINARY_DIR]),
@@ -637,10 +691,60 @@ mod tests {
             full("/var/lib", &[SSH_HOOK_STATE_DIR]),
             full("/var/lib/pxx", &[]),
             full("/var/lib/px/../pxx", &[]),
-            ("/var/lib/px", Some(home), Some(exe_dir), None, &[]),
-            ("/home/u/.ssh", None, Some(exe_dir), Some(state), &[]),
-            ("/opt/px/bin", Some(home), None, Some(state), &[]),
-            ("/", None, None, None, &[]),
+            // The runtime-dir hook (gortyn/4.4): the dir itself, the door or the
+            // IPC socket inside it, and a parent all cover it; a sibling
+            // sharing a prefix does not.
+            full("/run/user/1000", &[SSH_HOOK_RUNTIME_DIR]),
+            full(
+                "/run/user/1000/proxenos-1000-agent.sock",
+                &[SSH_HOOK_RUNTIME_DIR],
+            ),
+            full("/run/user/1000/proxenos-1000.sock", &[SSH_HOOK_RUNTIME_DIR]),
+            full("/run/user", &[SSH_HOOK_RUNTIME_DIR]),
+            full("/run/user/10000", &[]),
+            full("/run/user/1000/../1001", &[]),
+            // Coincident directories name BOTH hooks — one bind, two facts.
+            (
+                "/var/lib/px",
+                Some(home),
+                Some(exe_dir),
+                Some(state),
+                Some(state),
+                &[SSH_HOOK_STATE_DIR, SSH_HOOK_RUNTIME_DIR],
+            ),
+            (
+                "/var/lib/px",
+                Some(home),
+                Some(exe_dir),
+                None,
+                Some(runtime),
+                &[],
+            ),
+            (
+                "/run/user/1000",
+                Some(home),
+                Some(exe_dir),
+                Some(state),
+                None,
+                &[],
+            ),
+            (
+                "/home/u/.ssh",
+                None,
+                Some(exe_dir),
+                Some(state),
+                Some(runtime),
+                &[],
+            ),
+            (
+                "/opt/px/bin",
+                Some(home),
+                None,
+                Some(state),
+                Some(runtime),
+                &[],
+            ),
+            ("/", None, None, None, None, &[]),
             // A relative bind never overlaps an absolute hook — and the
             // leading `./` is the ONLY way a `CurDir` component survives
             // (`Path::components` drops interior `.`), so that arm of the
@@ -650,13 +754,46 @@ mod tests {
             full(".ssh", &[]),
             full("./.ssh", &[]),
         ];
-        for (host, home, exe_dir, state_dir, expected) in cases {
+        for (host, home, exe_dir, state_dir, runtime_dir, expected) in cases {
+            let runtime_dirs: Vec<PathBuf> =
+                runtime_dir.map(Path::to_path_buf).into_iter().collect();
             assert_eq!(
-                ssh_hook_overlaps(Path::new(host), home, exe_dir, state_dir),
+                ssh_hook_overlaps(Path::new(host), home, exe_dir, state_dir, &runtime_dirs),
                 expected,
                 "host {host}"
             );
         }
+        // The daemon records BOTH spellings of its runtime dir, because the
+        // rule is lexical: macOS's `/var/folders/…` is `/private/var/folders/…`,
+        // and a bind spelled the canonical way must still name the hook. ONE
+        // hook, however many spellings match.
+        let spellings = [
+            PathBuf::from("/var/folders/pz/x/T"),
+            PathBuf::from("/private/var/folders/pz/x/T"),
+        ];
+        for host in [
+            "/var/folders/pz/x/T",
+            "/private/var/folders/pz/x/T",
+            "/private/var",
+        ] {
+            assert_eq!(
+                ssh_hook_overlaps(Path::new(host), None, None, None, &spellings),
+                [SSH_HOOK_RUNTIME_DIR],
+                "host {host}"
+            );
+        }
+        // The residual, frozen: an alias in the BIND's own spelling is not
+        // resolved — that would be a filesystem probe on every create.
+        assert_eq!(
+            ssh_hook_overlaps(
+                Path::new("/var/run/user/1000"),
+                None,
+                None,
+                None,
+                &[PathBuf::from("/run/user/1000")]
+            ),
+            [] as [&str; 0]
+        );
     }
 
     /// Writable ssh hooks and state-directory binds in either mode warn once
@@ -667,6 +804,7 @@ mod tests {
         let home = Path::new("/home/u");
         let exe_dir = Path::new("/opt/px/bin");
         let state = Path::new("/var/lib/px");
+        let runtime = Path::new("/run/user/1000");
         let bind = |host: &str, readonly: bool| Mount::Bind {
             host: PathBuf::from(host),
             guest: PathBuf::from("/mnt"),
@@ -693,6 +831,12 @@ mod tests {
             (vec![bind("/", true)], 1),
             (vec![bind("/var/lib/px/sandbox-sockets", false)], 1),
             (vec![bind("/var/lib/pxx", false)], 0),
+            // The runtime dir (gortyn/4.4), read-only INCLUDED: connect(2) to
+            // the IPC socket and the host agent door needs no write bit.
+            (vec![bind("/run/user/1000", true)], 1),
+            (vec![bind("/run/user/1000", false)], 1),
+            (vec![bind("/run/user", true)], 1),
+            (vec![bind("/run/user/10000", true)], 0),
             (
                 vec![
                     bind("/home/u/.ssh", false),
@@ -707,13 +851,19 @@ mod tests {
         ];
         for (mounts, expected) in cases {
             assert_eq!(
-                warn_on_ssh_hook_binds(mounts, Some(home), Some(exe_dir), Some(state)),
+                warn_on_ssh_hook_binds(
+                    mounts,
+                    Some(home),
+                    Some(exe_dir),
+                    Some(state),
+                    &[runtime.to_path_buf()]
+                ),
                 *expected,
                 "mounts {mounts:?}"
             );
         }
         assert_eq!(
-            warn_on_ssh_hook_binds(&[bind("/", false)], None, None, None),
+            warn_on_ssh_hook_binds(&[bind("/", false)], None, None, None, &[]),
             0,
             "nothing to check ⇒ nothing emitted"
         );
@@ -722,11 +872,37 @@ mod tests {
                 &[bind("/var/lib/px", false)],
                 Some(home),
                 Some(exe_dir),
-                None
+                None,
+                &[runtime.to_path_buf()]
             ),
             0,
             "an unset state dir is simply not checked"
         );
+        assert_eq!(
+            warn_on_ssh_hook_binds(
+                &[bind("/run/user/1000", true)],
+                Some(home),
+                Some(exe_dir),
+                Some(state),
+                &[]
+            ),
+            0,
+            "an unset runtime dir is simply not checked"
+        );
+        // Per BIND, not per hook: the rigs' coincident directories warn once.
+        for readonly in [true, false] {
+            assert_eq!(
+                warn_on_ssh_hook_binds(
+                    &[bind("/var/lib/px", readonly)],
+                    Some(home),
+                    Some(exe_dir),
+                    Some(state),
+                    &[state.to_path_buf()]
+                ),
+                1,
+                "one bind over a coincident state + runtime dir, readonly={readonly}"
+            );
+        }
     }
 
     /// gortyn/3.2 (ADR 0037 D5): in an agent-brokered sandbox a bind
@@ -777,7 +953,7 @@ mod tests {
         ];
         for (mounts, expected) in cases {
             assert_eq!(
-                warn_on_ssh_hook_binds(mounts, Some(home), Some(exe_dir), Some(state)),
+                warn_on_ssh_hook_binds(mounts, Some(home), Some(exe_dir), Some(state), &[]),
                 *expected,
                 "mounts {mounts:?}"
             );
@@ -787,7 +963,8 @@ mod tests {
                 &[bind("/home/u/.ssh", true), agent()],
                 None,
                 Some(exe_dir),
-                Some(state)
+                Some(state),
+                &[]
             ),
             0,
             "no home to check ⇒ nothing emitted"
@@ -832,11 +1009,19 @@ mod tests {
     #[test]
     fn read_only_state_binds_emit_a_socket_warning_without_agent_brokering() {
         let state = Path::new("/var/lib/px");
+        let runtime = Path::new("/run/user/1000");
         for brokered in [false, true] {
-            for host in [
-                "/var/lib/px",
-                "/var/lib/px/sandbox-sockets/peer",
-                "/var/lib",
+            // (the bind, what the WARN's `covers` field must name)
+            for (host, covers) in [
+                ("/var/lib/px", r#"["state_dir"]"#),
+                ("/var/lib/px/sandbox-sockets/peer", r#"["state_dir"]"#),
+                ("/var/lib", r#"["state_dir"]"#),
+                // gortyn/4.4: the runtime dir, where the host agent door is.
+                ("/run/user/1000", r#"["runtime_dir"]"#),
+                ("/run/user", r#"["runtime_dir"]"#),
+                // Both at once — and NOT the ssh hook `/` also covers: a
+                // read-only bind over `~/.ssh` rewrites nothing.
+                ("/", r#"["state_dir", "runtime_dir"]"#),
             ] {
                 let mut mounts = vec![Mount::Bind {
                     host: host.into(),
@@ -851,16 +1036,26 @@ mod tests {
                     });
                 }
                 let warnings = std::sync::Arc::new(HookWarnings::default());
+                // No home: the brokered `~/.ssh` WARN is another test's.
                 let count = tracing::subscriber::with_default(warnings.clone(), || {
-                    warn_on_ssh_hook_binds(&mounts, Some(Path::new("/home/u")), None, Some(state))
+                    warn_on_ssh_hook_binds(
+                        &mounts,
+                        None,
+                        None,
+                        Some(state),
+                        &[runtime.to_path_buf()],
+                    )
                 });
                 assert_eq!(count, 1, "readonly {host}, brokered={brokered}");
                 let rows = warnings.0.lock().unwrap();
                 assert_eq!(rows.len(), 1, "the WARN itself must be emitted");
                 assert_eq!(rows[0]["host"], host);
                 assert_eq!(rows[0]["guest"], "/mounted-state");
+                assert_eq!(rows[0]["covers"], covers, "{host}");
                 assert!(rows[0]["message"].contains("read-only"));
                 assert!(rows[0]["message"].contains("socket"));
+                assert!(rows[0]["message"].contains("host agent door"));
+                assert!(rows[0]["message"].contains("session-wide"));
             }
         }
     }

@@ -2,7 +2,15 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The HOST-side forwarding door (gortyn/4.4): the seat's own
-//! `<state_dir>/ssh/agent.sock`, whose keys are another seat's. This module is
+//! agent socket — the IPC socket's sibling in the runtime directory
+//! (`proxenos_ipc::agent_door_socket_path`) — whose keys are another seat's.
+//!
+//! It lives BESIDE the IPC socket, never under the state dir, because its only
+//! admission gate is uid equality: an owner-authority listener must not be
+//! reachable more widely than the IPC listener is, and the state dir is a
+//! directory N12 lets an operator share with a sandbox (see [`peer_verdict`]).
+//!
+//! This module is
 //! the door's AUTHORITY — who may ask, and under which two capabilities. The
 //! bytes are [`super::forward`]'s, unchanged: the host door is a second ASKER
 //! of the one driver, never a second driver.
@@ -42,9 +50,13 @@
 //! "Never connectable at a wider mode" rests on the VERIFIED 0700 PARENT, not
 //! on the socket's own mode. Between `bind(2)` and the `chmod` the socket does
 //! exist at the umask's mode — but no other uid can RESOLVE the path to reach
-//! it, because `<state_dir>/ssh` is proved to be a real directory owned by
+//! it, because the runtime directory is proved to be a real directory owned by
 //! this uid with `mode & 0o077 == 0` before the bind is attempted. That is
-//! what makes bind-then-chmod safe here.
+//! what makes bind-then-chmod safe here, and it is why a wide parent REFUSES
+//! rather than being tightened: the parent is the runtime directory
+//! (`XDG_RUNTIME_DIR`, the per-user `TMPDIR`, or the `/tmp` fallback), which
+//! is not this daemon's to create or chmod — a root daemon under the `/tmp`
+//! fallback would pass the owner check and chmod `/tmp` itself.
 //!
 //! Two alternatives were rejected with reasons. **Temp-name + rename** (the
 //! guest entrypoint's shape) has the SAME window under its temp name, which
@@ -90,10 +102,12 @@ pub(crate) const DOOR_CLOSED: &str = "door_closed";
 /// What an operator must run to arm this door, rendered into the unarmed
 /// WARN so the fix is in the log rather than in a document.
 ///
-/// TODO(gortyn/4.5c): `proxenos-test-client`'s arm verb lands in S5c and its
-/// clap spelling MUST stay byte-identical to this. There is no cross-crate
-/// scrape precedent in the tree and a CLI string does not belong in
-/// `proxenos-types`, so the lockstep is this comment plus S5c's handoff slot.
+/// LOCKSTEP with `proxenos-test-client`'s clap spelling, byte for byte: the
+/// verb is `CapCommand::ArmAgentForward`, and its test
+/// `the_arm_command_the_daemon_prints_is_this_subcommand` reads THIS file and
+/// asserts the const equals the rendered subcommand path — so a rename on
+/// either side reds there. (A CLI string does not belong in `proxenos-types`
+/// with one producer and one consumer.)
 const ARM_COMMAND: &str = "proxenos-test-client cap arm-agent-forward";
 
 /// The host door's authority, and the state that keeps its log honest.
@@ -154,17 +168,25 @@ impl HostDoor {
     ///
     /// A list error is an `Unarmed`, not a pass: the door fails CLOSED on a
     /// store it cannot read.
+    /// The seat's owner user, as the grant plane names it right now; `None` on
+    /// a seat that has never accepted a client. Read per request by
+    /// [`Self::armed_pair`], and once at a host connection's ENTRY so that a
+    /// connection which never sends a request still names the owner on its
+    /// close row.
+    pub(crate) fn owner(plane: &GrantPlane) -> Option<UserId> {
+        plane
+            .subject_user()
+            .as_deref()
+            .and_then(|subject| uuid::Uuid::parse_str(subject).ok())
+            .map(UserId)
+    }
+
     pub(crate) async fn armed_pair(
         &self,
         capabilities: &dyn CapabilityEngine,
         plane: &GrantPlane,
     ) -> Result<ArmedPair, Unarmed> {
-        let owner = plane
-            .subject_user()
-            .as_deref()
-            .and_then(|subject| uuid::Uuid::parse_str(subject).ok())
-            .map(UserId);
-        let Some(owner) = owner else {
+        let Some(owner) = Self::owner(plane) else {
             self.warn_unarmed("this seat has no owner user yet");
             return Err(Unarmed { owner: None });
         };
@@ -292,10 +314,6 @@ fn oldest<'a>(mut candidates: impl Iterator<Item = &'a Capability>) -> Option<Ca
 #[cfg(unix)]
 const DOOR_SOCKET_MODE: u32 = 0o600;
 
-/// The parent directory's mode. Created AT this mode, never chmodded into it.
-#[cfg(unix)]
-const DOOR_PARENT_MODE: u32 = 0o700;
-
 /// How long the stale-socket probe waits for an answer before concluding that
 /// nothing is listening. The broker's `UPSTREAM_PROBE_DEADLINE` mould: a live
 /// local socket answers `connect(2)` in microseconds, and a path whose peer
@@ -309,7 +327,9 @@ const STALE_PROBE_DEADLINE: std::time::Duration = std::time::Duration::from_secs
 /// this listener bound. A daemon that lingers past a restart would otherwise
 /// unlink its successor's socket and leave a door that answers nothing, which
 /// is indistinguishable from an unset key. The listener is still open while
-/// the check runs, so nothing can rebind between the stat and the unlink.
+/// the check runs, so its inode number cannot have been recycled onto a
+/// successor's socket — which is what makes the identity comparison mean
+/// something (see the Drop).
 #[cfg(unix)]
 pub(crate) struct DoorSocket {
     listener: Option<tokio::net::UnixListener>,
@@ -369,28 +389,47 @@ impl Drop for DoorSocket {
             // Already gone: nothing to do and nothing to say.
             Err(_) => {}
         }
-        // The listener outlives the identity check on purpose: while it is
-        // open, nothing else can bind this name, so the inode cannot change
-        // between the stat above and the unlink.
+        // The listener outlives the unlink ON PURPOSE, and the order is pinned
+        // structurally (`the_unlink_lexically_precedes_the_listener_drop`).
+        // What holding it open buys is NOT a hold on the name — an open
+        // listener places none, and the unlink acts on the PATH, so another
+        // process can still replace the name between the stat and the unlink.
+        // It keeps this socket's INODE NUMBER from being recycled: close the
+        // listener first and the freed inode is reused by the very next socket
+        // bound in the directory (measured on ext4: 200/200 closed-first,
+        // 0/200 held), so a successor's socket would carry THIS identity and
+        // the check above would unlink it. Held open, a `(dev, ino)` match can
+        // only be this daemon's own socket.
         drop(self.listener.take());
     }
 }
 
-/// Bind the host door's socket at `<state_dir>/ssh/agent.sock`.
+/// The door's path: the sibling of the IPC socket at `socket_path`. The ONE
+/// derivation is `proxenos_ipc`'s; this only phrases the daemon's refusal for a
+/// socket path with no file name, which no real runtime directory produces.
+#[cfg(unix)]
+pub(crate) fn door_path_beside(socket_path: &Path) -> anyhow::Result<PathBuf> {
+    proxenos_ipc::agent_door_socket_path(socket_path).ok_or_else(|| {
+        anyhow::anyhow!(
+            "the daemon's socket path {} has no file name, so the host agent door \
+             has no sibling to bind beside it",
+            socket_path.display()
+        )
+    })
+}
+
+/// Bind the host door's socket at `path` — the IPC socket's sibling.
 ///
 /// Order, and every step's authority:
 ///
-/// 1. The parent is created AT 0700 with `DirBuilder` — atomically, so there
-///    is no create-then-chmod window. `AlreadyExists` is the ordinary case
-///    (`SshPinStore` writes host pins into the same directory).
-/// 2. The parent is then VERIFIED by `symlink_metadata`: a real directory,
-///    owned by this uid, with no group or other bits. A SYMLINK or a WRONG
-///    OWNER refuses — following a link would let any process at this uid aim
-///    the bind, and the unlink, somewhere else. A merely WIDE mode is WARNed,
-///    tightened and re-verified rather than refused: there is no secret at
-///    rest under `ssh/`, `Store::open` and the pin store both tighten
-///    silently, and the WARN is what says the host pins beside it may have
-///    been readable.
+/// 1. The parent is NEVER created and NEVER chmodded: it is the runtime
+///    directory, which exists before this daemon and is not its own.
+/// 2. The parent is VERIFIED by `symlink_metadata`: a real directory, owned by
+///    this uid, with no group or other bits. Anything else REFUSES and names
+///    `XDG_RUNTIME_DIR` — a symlink would let any process at this uid aim the
+///    bind, and the unlink, somewhere else; a foreign owner or a wide mode
+///    (the `/tmp` fallback is both) is not a boundary the door can stand on,
+///    and it is left byte-unchanged.
 /// 3. The path is classified BEFORE the bind, whenever anything is already
 ///    there — and that ordering is load-bearing, not tidiness. `bind(2)`
 ///    FOLLOWS a symlink: a dangling link at this path does NOT raise
@@ -412,7 +451,6 @@ pub(crate) async fn bind_door_socket(path: &Path, daemon_uid: u32) -> anyhow::Re
     let parent = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("the host agent door's socket path has no parent"))?;
-    create_parent_at_mode(parent)?;
     verify_parent(parent, daemon_uid)?;
     clear_stale_socket(path).await?;
 
@@ -443,90 +481,77 @@ pub(crate) async fn bind_door_socket(path: &Path, daemon_uid: u32) -> anyhow::Re
     })
 }
 
-/// Create the parent AT 0700. `recursive` applies the mode only to the
-/// directories this call creates, which is why step 2 verifies rather than
-/// trusts.
+/// A real directory, owned by this uid, with no group or other bits — VERIFIED,
+/// never repaired. Every refusal names the remedy, because the directory is
+/// chosen by the daemon's environment and not by anything in its config.
+///
+/// Pure over the filesystem, so `main` ALSO runs it early, beside the
+/// `sun_path` refusal and before any state is touched: at the bind it would
+/// fire only after `reconcile_at_startup` had orphaned every live sandbox, and
+/// under a restart loop that is an orphan-and-die cycle whose message talks
+/// about a door. The bind's call stays the authoritative one.
 #[cfg(unix)]
-fn create_parent_at_mode(parent: &Path) -> anyhow::Result<()> {
-    use anyhow::Context as _;
-    use std::os::unix::fs::DirBuilderExt as _;
-
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    builder.mode(DOOR_PARENT_MODE);
-    match builder.create(parent) {
-        Ok(()) => Ok(()),
-        // Something is already at this path and is not a directory we could
-        // reuse. Say nothing here: `verify_parent` runs next and names WHAT
-        // it is, which is the actionable half. Failing loudly here would
-        // replace "it is a symlink" with "mkdir failed".
-        Err(_) if std::fs::symlink_metadata(parent).is_ok() => Ok(()),
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "create the host agent door's directory {}",
-                parent.display()
-            )
-        }),
-    }
-}
-
-/// A real directory, owned by this uid, with no group or other bits.
-#[cfg(unix)]
-fn verify_parent(parent: &Path, daemon_uid: u32) -> anyhow::Result<()> {
+pub(crate) fn verify_parent(parent: &Path, daemon_uid: u32) -> anyhow::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
+    const REMEDY: &str = "The host agent door is bound beside the daemon's own socket, in \
+         the runtime directory: set XDG_RUNTIME_DIR (or, where it is unset, TMPDIR) to a \
+         real directory owned by this user at mode 0700.";
+
+    // An exported-but-EMPTY `XDG_RUNTIME_DIR` is `Some("")`, not unset, so the
+    // daemon's socket path is relative and its parent is the empty path.
+    if !parent.is_absolute() {
+        anyhow::bail!(
+            "the daemon's runtime directory is {:?}, which is not an absolute path — \
+             XDG_RUNTIME_DIR (or TMPDIR) is set but empty or relative. {REMEDY}",
+            parent.display().to_string()
+        );
+    }
     let meta = std::fs::symlink_metadata(parent).map_err(|error| {
         anyhow::anyhow!(
-            "cannot inspect the host agent door's directory {}: {error}",
+            "cannot inspect the daemon's runtime directory {}: {error}. {REMEDY}",
             parent.display()
         )
     })?;
     if meta.file_type().is_symlink() {
         anyhow::bail!(
-            "the host agent door's directory {} is a SYMLINK. Following it would let \
-             any process at this uid aim the door's bind — and its unlink — at a path \
-             of its choosing. Replace it with a real directory.",
+            "the daemon's runtime directory {} is a SYMLINK, and a symlink is refused \
+             without being resolved: a link this uid could re-aim would aim the host \
+             agent door's bind — and its unlink — at a path of someone's choosing. On \
+             macOS `/tmp` and `/var` are system symlinks, so point TMPDIR at the \
+             per-user directory (`getconf DARWIN_USER_TEMP_DIR`), not at `/tmp`. \
+             {REMEDY}",
             parent.display()
         );
     }
     if !meta.is_dir() {
         anyhow::bail!(
-            "the host agent door's path {} exists but is not a directory. Remove it \
-             by hand; the door will not overwrite it.",
+            "the daemon's runtime directory {} exists but is not a directory. {REMEDY}",
             parent.display()
         );
     }
     if meta.uid() != daemon_uid {
         anyhow::bail!(
-            "the host agent door's directory {} is owned by uid {}, not this daemon's \
-             uid {daemon_uid}. Every peer that reaches this door is trusted as this \
-             uid, so a directory another user controls is not a boundary the door can \
-             stand on.",
+            "the daemon's runtime directory {} is owned by uid {}, not this daemon's \
+             uid {daemon_uid}. Every peer that reaches the host agent door is trusted \
+             as this uid, so a directory another user controls is not a boundary the \
+             door can stand on. {REMEDY}",
             parent.display(),
             meta.uid()
         );
     }
-    if meta.permissions().mode() & 0o077 != 0 {
-        tracing::warn!(
-            target: "agent",
-            path = %parent.display(),
-            mode = format!("{:o}", meta.permissions().mode() & 0o7777),
-            "the host agent door's directory was readable or writable beyond its \
-             owner; tightening it to 0700. Anything already in it — the ssh host \
-             pins — may have been read or altered; review them"
+    let mode = meta.permissions().mode() & 0o7777;
+    if mode & 0o077 != 0 {
+        // REFUSED, never tightened: the directory is not this daemon's. Under
+        // the `/tmp` fallback a root daemon passes the owner check above, and
+        // a tighten arm here would chmod `/tmp` to 0700.
+        anyhow::bail!(
+            "the daemon's runtime directory {} is at mode {mode:o}: group- or \
+             world-accessible. Between bind(2) and the chmod the host agent door's \
+             socket exists at the umask's mode, and only a private parent keeps \
+             another uid from reaching it. It is left unchanged. {REMEDY}",
+            parent.display()
         );
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(DOOR_PARENT_MODE))
-            .map_err(|error| {
-                anyhow::anyhow!("could not tighten {} to 0700: {error}", parent.display())
-            })?;
-        let again = std::fs::symlink_metadata(parent)?;
-        if again.permissions().mode() & 0o077 != 0 {
-            anyhow::bail!(
-                "the host agent door's directory {} is still group- or world-accessible \
-                 after tightening it",
-                parent.display()
-            );
-        }
     }
     Ok(())
 }
@@ -535,8 +560,13 @@ fn verify_parent(parent: &Path, daemon_uid: u32) -> anyhow::Result<()> {
 /// Deliberately NOT
 /// `config::clear_leftover_door_socket`: that one runs at startup with an
 /// UNSET key and leaves a symlink alone with a WARN, which is right there and
-/// wrong here — a symlink at a path this daemon is about to BIND must refuse,
-/// because unlinking it would follow the operator's link, not this path.
+/// wrong here — a symlink at a path this daemon is about to BIND must refuse.
+///
+/// Not because the unlink would follow it. `unlink(2)` removes the LINK, never
+/// its target (MEASURED 2026-09-20), so replacing a link here would be safe.
+/// It refuses because `bind(2)` does follow one: a link at this name means
+/// something has already aimed the door somewhere, and the door deletes an
+/// operator's link no more than it deletes their file (the arm below).
 #[cfg(unix)]
 async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
     use std::os::unix::fs::FileTypeExt as _;
@@ -555,8 +585,9 @@ async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
     };
     if meta.file_type().is_symlink() {
         anyhow::bail!(
-            "the host agent door's path {} is a SYMLINK. It is refused rather than \
-             replaced: unlinking it would act on the link's target, not on this path.",
+            "the host agent door's path {} is a SYMLINK. `bind(2)` follows one, so \
+             the door would open at a path of someone else's choosing. Refused \
+             rather than replaced: the door does not delete an operator's link.",
             path.display()
         );
     }
@@ -567,27 +598,60 @@ async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
             path.display()
         );
     }
-    let answered =
+    match stale_probe(
         tokio::time::timeout(STALE_PROBE_DEADLINE, tokio::net::UnixStream::connect(path))
             .await
-            .is_ok_and(|connect| connect.is_ok());
-    if answered {
-        tracing::warn!(
+            .map(|connect| connect.is_ok()),
+    ) {
+        StaleProbe::Answered => tracing::warn!(
             target: "agent",
             path = %path.display(),
             "something ANSWERED at the host agent door's path before this daemon bound \
              it — a second proxd, or a process impersonating the door. Replacing it; \
              any client that was talking to it is now talking to this daemon"
-        );
-    } else {
-        tracing::info!(
+        ),
+        StaleProbe::Refused => tracing::info!(
             target: "agent",
             path = %path.display(),
             "removing a stale host agent door socket that nothing was answering on"
-        );
+        ),
+        // A live listener whose accept backlog is full makes connect(2) BLOCK,
+        // so a timeout is not "nothing answered". State the fact, at WARN: the
+        // case this line exists for is a second proxd or an impersonator.
+        StaleProbe::Undetermined => tracing::warn!(
+            target: "agent",
+            path = %path.display(),
+            deadline_secs = STALE_PROBE_DEADLINE.as_secs(),
+            "could not determine whether anything was answering at the host agent \
+             door's path: the probe did not connect within its deadline. Replacing \
+             the socket; if another proxd or another process holds it, its clients \
+             are now talking to this daemon"
+        ),
     }
     std::fs::remove_file(path)
         .map_err(|error| anyhow::anyhow!("remove the stale socket {}: {error}", path.display()))
+}
+
+/// What the pre-bind probe established. Three outcomes, because a TIMEOUT is
+/// not a refusal: a listener with a full backlog blocks `connect(2)`.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum StaleProbe {
+    Answered,
+    Refused,
+    Undetermined,
+}
+
+/// Classify the probe: `Err` is the deadline elapsing, `Ok(connected)` is
+/// `connect(2)`'s own answer. Pure, so the timeout arm has a table row without
+/// a test having to fill a real backlog.
+#[cfg(unix)]
+pub(super) fn stale_probe<E>(probe: Result<bool, E>) -> StaleProbe {
+    match probe {
+        Ok(true) => StaleProbe::Answered,
+        Ok(false) => StaleProbe::Refused,
+        Err(_) => StaleProbe::Undetermined,
+    }
 }
 
 /// `chmod` 0600, then prove it: a socket, owned by this uid, at exactly that
@@ -629,6 +693,22 @@ fn chmod_and_verify(path: &Path, daemon_uid: u32) -> anyhow::Result<(u64, u64)> 
 /// under the OWNER's capabilities, and a root process is not that owner
 /// however much else it could do on this box. Pure, so the table twin runs it
 /// on every lane.
+///
+/// What uid equality CAN distinguish: another user's process from this one's.
+/// What it CANNOT: one process at this uid from another — and that includes a
+/// process inside a Linux container-tier sandbox. There the user namespace and
+/// its id mapping are unconditional, so container-root IS this uid, and a
+/// socket inode seen through a bind mount is the host's live listener: the
+/// class needs BOTH a tier that shares the host kernel AND container-root
+/// mapped to the daemon's uid, and only that tier has either. Such a peer
+/// genuinely presents this uid; comparing uids harder cannot tell it apart,
+/// and classifying the peer at accept (pid, cgroup, namespace) is the
+/// detect-and-reject shape ADR 0007 D1 rejected by name. So this gate is NOT
+/// what keeps a sandbox out. The socket's LOCATION is: it lives beside the IPC
+/// socket, in a directory a sandbox reaches only through a bind N12 warns
+/// about, never under the state dir (measured 2026-09-20: through a read-only
+/// state-dir bind the old location ADMITTED a sandbox, which then acted under
+/// the owner's pair with an honest host-side signature).
 #[cfg(unix)]
 pub(crate) fn peer_verdict(peer_uid: u32, daemon_uid: u32) -> bool {
     peer_uid == daemon_uid
@@ -649,6 +729,16 @@ pub(crate) type PeerUidReader =
 /// unreadable credential is not a pass, it is the absence of the only evidence
 /// this door has.
 ///
+/// EVERY refused peer is WARNed with its uid and counted — `Listener::
+/// accept_unix`'s shape, which this loop cites as its precedent: a refusal at
+/// this door is another uid (or an unreadable credential) reaching for the
+/// owner's forwarding authority, and "it happened once, some time ago" is not
+/// what an operator reading the log after an incident needs. Returns the
+/// number of peers refused over the loop's life; the closing line logs it
+/// beside — and distinct from — the accept faults the loop absorbed. Only the
+/// connection-cap line stays latched: that one a same-uid client can repeat
+/// at will.
+///
 /// `read_uid` is injected so a test can be a peer of the wrong uid without
 /// running as one.
 #[cfg(unix)]
@@ -657,14 +747,16 @@ pub(crate) async fn run_door_accept_loop(
     handle: proxenos_sandbox::agent::AgentChannelHandle,
     read_uid: PeerUidReader,
     stop: tokio_util::sync::CancellationToken,
-) {
+) -> u64 {
     let accepting = proxenos_ipc::UnixAcceptSupport::new();
     let daemon_uid = socket.daemon_uid;
     let Some(listener) = socket.listener.as_ref() else {
-        return;
+        return 0;
     };
-    let mut refused_uid = false;
-    let mut refused_creds = false;
+    // Refused PEERS, counted here. `accepting.rejected_count()` is a different
+    // number — accept FAULTS the loop absorbed — and reading it as
+    // "connections refused" would be wrong.
+    let mut refused_peers: u64 = 0;
     let mut full = false;
     loop {
         // Shutdown ends the loop so `socket` DROPS here rather than living to
@@ -676,10 +768,11 @@ pub(crate) async fn run_door_accept_loop(
             () = stop.cancelled() => {
                 tracing::info!(
                     target: "agent",
-                    rejected = accepting.rejected_count(),
+                    refused_peers,
+                    accept_faults = accepting.rejected_count(),
                     "the host agent door is closing"
                 );
-                return;
+                return refused_peers;
             }
             accepted = accepting.accept(listener) => accepted,
         };
@@ -692,38 +785,38 @@ pub(crate) async fn run_door_accept_loop(
                 tracing::warn!(
                     target: "agent",
                     %error,
-                    rejected = accepting.rejected_count(),
+                    refused_peers,
+                    accept_faults = accepting.rejected_count(),
                     "the host agent door's accept loop ended on a fatal fault; the door \
                      is no longer answering until proxd restarts"
                 );
-                return;
+                return refused_peers;
             }
         };
         let peer_uid = match read_uid(&stream) {
             Ok(uid) => uid,
             Err(error) => {
-                once(&mut refused_creds, || {
-                    tracing::warn!(
-                        target: "agent",
-                        %error,
-                        "could not read a peer's credentials at the host agent door; \
-                         refusing the connection (further refusals at debug)"
-                    );
-                });
+                refused_peers += 1;
+                tracing::warn!(
+                    target: "agent",
+                    %error,
+                    refused_peers,
+                    "could not read a peer's credentials at the host agent door; \
+                     refusing the connection"
+                );
                 drop(stream);
                 continue;
             }
         };
         if !peer_verdict(peer_uid, daemon_uid) {
-            once(&mut refused_uid, || {
-                tracing::warn!(
-                    target: "agent",
-                    peer_uid,
-                    daemon_uid,
-                    "refusing a host agent door connection from another uid (further \
-                     refusals at debug)"
-                );
-            });
+            refused_peers += 1;
+            tracing::warn!(
+                target: "agent",
+                peer_uid,
+                daemon_uid,
+                refused_peers,
+                "refusing a host agent door connection from another uid"
+            );
             drop(stream);
             continue;
         }

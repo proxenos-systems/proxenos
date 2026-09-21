@@ -62,7 +62,10 @@ fn render_chain(e: &anyhow::Error) -> String {
 
 async fn run(args: cli::Args) -> anyhow::Result<i32> {
     match &args.command {
-        cli::Command::Enable { force } => Ok(run_enable(&args, *force)),
+        cli::Command::Enable {
+            force,
+            identity_agent,
+        } => Ok(run_enable(&args, *force, *identity_agent)),
         cli::Command::Dial { host } => {
             let uuid = host_token::parse_host_token(host)?;
             let (endpoint, connect) = connector(&args)?;
@@ -92,22 +95,39 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
     }
 }
 
-/// `enable` never connects: it is pure filesystem work on `~/.ssh`. The
-/// daemon globals it was invoked with are written into the hooks, so the
-/// hooks discover the daemon `enable` was pointed at (a selfhost seat).
-fn run_enable(args: &cli::Args, force: bool) -> i32 {
+/// `enable` never connects: it is filesystem work on `~/.ssh` — plus, under
+/// `--identity-agent`, a read of the daemon's discovery file and ONE `lstat`
+/// of the host agent door's socket. The daemon globals it was invoked with
+/// are written into the hooks, so the hooks discover the daemon `enable` was
+/// pointed at (a selfhost seat).
+fn run_enable(args: &cli::Args, force: bool, identity_agent: bool) -> i32 {
     let flags = enable::DaemonFlags {
         state_dir: args.state_dir.clone(),
         socket: args.socket.clone(),
         pipe: args.pipe.clone(),
     };
+    // Every `--identity-agent` refusal comes BEFORE `enable` touches `~/.ssh`.
+    let door = if identity_agent {
+        match identity_agent_door(args) {
+            Ok(door) => Some(door),
+            Err(e) => {
+                eprintln!("proxenos-ssh: enable: {}", render_chain(&e));
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
     let written = enable::ssh_dir()
         .and_then(|dir| enable::client_exe().map(|exe| (dir, exe)))
-        .and_then(|(dir, exe)| enable::enable(&dir, &exe, &flags, force));
+        .and_then(|(dir, exe)| enable::enable(&dir, &exe, &flags, door.as_deref(), force));
     match written {
         Ok(written) => {
             for w in written {
                 println!("{w}");
+            }
+            if let Some(door) = &door {
+                eprintln!("{}", enable::identity_agent_notice(door));
             }
             dial::EXIT_OK
         }
@@ -128,11 +148,9 @@ fn run_enable(args: &cli::Args, force: bool) -> i32 {
 // wherever it sat — instantaneous on a real filesystem; a hung mount is out
 // of scope.
 #[cfg(unix)]
-fn connector(
-    args: &cli::Args,
-) -> anyhow::Result<(String, impl AsyncFnOnce() -> anyhow::Result<Connection>)> {
-    let socket_path = match &args.socket {
-        Some(p) => p.clone(),
+fn resolve_socket_path(args: &cli::Args) -> anyhow::Result<std::path::PathBuf> {
+    match &args.socket {
+        Some(p) => Ok(p.clone()),
         None => {
             let state_dir = match &args.state_dir {
                 Some(p) => p.clone(),
@@ -145,9 +163,32 @@ fn connector(
                     discovery.display()
                 )
             })?;
-            std::path::PathBuf::from(raw.trim())
+            Ok(std::path::PathBuf::from(raw.trim()))
         }
-    };
+    }
+}
+
+/// The door `enable --identity-agent` writes, or why it refuses. The Windows
+/// refusal is a pure fn table-tested on every lane; the rest needs a socket
+/// path, which only Unix has.
+fn identity_agent_door(args: &cli::Args) -> anyhow::Result<std::path::PathBuf> {
+    enable::refuse_identity_agent_on_windows(cfg!(target_os = "windows"))?;
+    #[cfg(unix)]
+    {
+        enable::identity_agent_door(&resolve_socket_path(args)?)
+    }
+    #[cfg(windows)]
+    {
+        let _ = args;
+        unreachable!("refused above")
+    }
+}
+
+#[cfg(unix)]
+fn connector(
+    args: &cli::Args,
+) -> anyhow::Result<(String, impl AsyncFnOnce() -> anyhow::Result<Connection>)> {
+    let socket_path = resolve_socket_path(args)?;
     let endpoint = socket_path.display().to_string();
     let connect = async move || {
         Connection::connect(&socket_path)

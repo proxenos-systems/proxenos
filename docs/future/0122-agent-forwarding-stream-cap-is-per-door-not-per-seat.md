@@ -80,3 +80,23 @@ seats, joinable on the correlation id.
 The first `peer_stream_limit` refusal observed on the fleet. gortyn/4.6
 collects fleet agent-forwarding data (P4-56), so the trigger has somewhere to
 fire; until one appears, a coefficient would be invented rather than measured.
+
+## The host agent door is one more door (gortyn/4.4, 2026-09-20)
+
+Everything above counts a seat's SANDBOX doors. gortyn/4.4 adds the HOST agent
+door (`agent/host_door.rs`): a config-declared socket beside the daemon's IPC
+socket, served through the same `open_door` handle, so it carries the same
+`AGENT_DRIVEN_LIMIT = 32` per-door cap and the same const assertion keeps that
+one door below the key-holding seat's `AGENT_PEER_STREAM_LIMIT = 64`. It is
+ANOTHER door beside the seat's sandbox doors, not a share of one: a seat
+running its host door and two forwarding sandboxes can present up to 96 streams
+to one key-holding seat, exactly as three sandboxes can, and the host door's
+requests then contend for the same per-peer slots — a `peer_stream_limit`
+refusal on the host door would look to the operator like their own shell's
+`ssh` failing while a sandbox is busy.
+
+Nothing about the analysis above changes: the key-holding seat's bound holds,
+no authority crosses, and the sound inversion is still a lower per-door cap on
+the DIALING seat. No coefficient is invented here for the host door either,
+and the revisit trigger is untouched — a first `peer_stream_limit` row on the
+fleet, from any door.

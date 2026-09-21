@@ -1792,6 +1792,33 @@ async fn another_users_pair_never_arms_the_host_door() {
     assert_eq!(rows[0].forward_capability, "");
 }
 
+/// S5b review F-I: a host connection that closes WITHOUT a request still names
+/// the owner on its close row. All four actor columns `None` is the shape
+/// decision 8 reserves for the key-holding seat's authority record, and any
+/// process at this uid can connect and close as often as it likes.
+#[tokio::test]
+async fn a_host_connection_that_asks_nothing_still_names_the_owner_on_its_close_row() {
+    let (rig, door, _presence, _forward) = host_rig().await;
+    let (client, _stop, task) = rig.connect_host(door);
+    drop(client);
+    ends(task).await;
+
+    assert!(
+        rig.entries("agent.request").await.is_empty(),
+        "nothing asked"
+    );
+    let closes = rig.entries("agent.connection_closed").await;
+    assert_eq!(closes.len(), 1);
+    assert_eq!(
+        closes[0].actor_user,
+        Some(proxenos_types::UserId(USER.parse().unwrap())),
+        "a close row naming nobody"
+    );
+    assert_eq!(closes[0].actor_session, None);
+    assert_eq!(closes[0].actor_sandbox, None);
+    assert_eq!(rig.closes().await[0].requests, 0);
+}
+
 /// A session-bound pair of the right kinds — a `recipe_launch` leftover, say
 /// — never arms the door, and it is refused BEFORE the engine: the query
 /// excludes it, so no `capability.denied` row is written at all. The engine's

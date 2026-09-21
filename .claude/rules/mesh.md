@@ -150,3 +150,26 @@ only cross-cutting rules.
   `stream_lost`, never `upstream_*`. A target equal to the local seat never
   dials. Each door's concurrent streams are capped below
   the key-holding seat's per-peer bound, structurally.
+
+**The HOST agent door (gortyn/4.4).**
+- `ssh_agent_forward_seat` DECLARES a socket and grants nothing: the door's
+  authority is the OWNER's live User-bound pair (tag 28 + `AgentForward`
+  covering exactly that seat), selected per REQUEST and checked at the ONE
+  capability site with no calling session — the only session-less check in
+  the tree; no daemon code path mints. Its rows name the owner with no
+  session and an EMPTY `sandbox_id`, and its open frame carries no slot.
+- The door is the IPC socket's SIBLING in the runtime directory (ONE
+  derivation, `proxenos_ipc::agent_door_socket_path`); configuring the door
+  refuses a runtime directory lexically at or under the state dir, early:
+  its only gate is uid equality, which a container-tier sandbox passes,
+  so its reach must never exceed the IPC listener's. The parent is verified,
+  never created or chmodded; a runtime directory that is not private refuses
+  STARTUP, early. Only that directory is verified; its ancestors must stay
+  protected from replacement by other users (sticky protection where writable).
+  `enable --identity-agent` holds the socket to the same
+  standard before pointing ssh at it (an `lstat`, never a connect). An explicit
+  bind exposing runtime still reaches the door after N12 warns; its absent
+  attestation slot does not prove an unsandboxed caller (`docs/future/0125`).
+- A seat equal to the local seat refuses after the boot snapshot installs and
+  before the bind (a scrape pins the order); the door's close reason is
+  `door_closed`; the relay gate is the dialing seat's (the 36).

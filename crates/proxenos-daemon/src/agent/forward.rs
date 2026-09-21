@@ -289,10 +289,14 @@ struct Link {
     correlation_id: Option<String>,
     /// Crossings ATTEMPTED so far; the next one's `request_index`.
     forwarded: u64,
-    /// gortyn/4.4: the HOST door's owner as this connection's last request
-    /// read it, so the close row names the principal its request rows named.
-    /// Always `None` on a sandbox door, and on a host connection whose first
-    /// request never got as far as reading one.
+    /// gortyn/4.4: the HOST door's owner, so the close row names the principal
+    /// its request rows named. SEEDED at the connection's entry and then
+    /// refreshed by each request's own read, never erased by one: a
+    /// connect-and-close with no request would otherwise write a close row
+    /// whose four actor columns are all `None` — the shape decision 8 reserves
+    /// for the key-holding seat's authority record — and any same-uid process
+    /// could append those without bound, anonymously. Always `None` on a
+    /// sandbox door, and on a seat that has no owner user yet.
     owner: Option<proxenos_types::UserId>,
 }
 
@@ -383,7 +387,10 @@ impl AgentDoors {
             stream: Stream::Unopened,
             correlation_id: None,
             forwarded: 0,
-            owner: None,
+            owner: match ask {
+                Ask::Host { .. } => super::host_door::HostDoor::owner(&self.broker.plane),
+                _ => None,
+            },
         };
         let reason = tokio::select! {
             biased;
@@ -479,7 +486,7 @@ impl AgentDoors {
                         // A refusal that read an owner names it on the CLOSE
                         // row too, so the connection's two rows agree.
                         if let super::RowActor::Owner(owner) = denied.actor {
-                            link.owner = owner;
+                            link.owner = owner.or(link.owner);
                         }
                         self.broker
                             .record_request(denied.actor, denied.row, started)
@@ -488,7 +495,7 @@ impl AgentDoors {
                         return denied.close_reason;
                     }
                 };
-                link.owner = checked.owner;
+                link.owner = checked.owner.or(link.owner);
 
                 // Hygiene first: a step the core answered itself never
                 // reaches `cross`, so it puts ZERO frames on the mesh.

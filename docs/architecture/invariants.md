@@ -216,6 +216,54 @@ See also `docs/architecture/capabilities.md`,
   struct literal is attempted). Reviewers must reject any PR that adds a public
   constructor or a `From` impl — the structural defense is the only guarantee the
   type provides.
+- **ONE check site runs with no calling session, and no code path mints
+  without one (gortyn/4.4).** `CheckContext.calling_session` is
+  `Option<SessionId>`; the ONLY caller that passes `None` is the host agent
+  door's capability site (`agent.rs`), checking the OWNER's live User-bound
+  pair — `agent_brokering` (28) then `AgentForward` covering exactly the
+  configured seat (29) — per REQUEST. Authority is the SET of qualifying
+  halves: the next request on an already-open connection refuses once either
+  family has no live member. With only one pair, revoking either half suffices;
+  a deliberate second pair keeps the door open
+  (`a_second_deliberate_pair_keeps_the_door_open`). Owner-capability revocation
+  does not sweep host-door connections: each serves its requests serially and
+  re-checks EVERY one, so a revoke stops the next request and an idle
+  connection re-checks when its next arrives — but the request already
+  admitted has no timed cutoff, so it may complete arbitrarily late. The one
+  deadline on the path does not bound it: `proxenos-mesh`'s `GAP_TIMEOUT`
+  (60 s) is the DIALER's gap timer, reset by any recognized frame including a
+  `Progress`, so it detects a silent PEER — never client inactivity and never
+  total signing duration. The bound is
+  STRUCTURAL, not temporal: at most one admitted request per driven
+  connection, and `proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT` (32) of those.
+  An ordinary revoke is therefore not an emergency stop; stopping proxd
+  cancels these connections. A session-bound
+  capability checked with `None` answers `binding_mismatch`; every SESSIONED caller's rows are
+  byte-unchanged (`a_user_bound_capability_checked_with_a_session_is_unchanged`);
+  the session-less rows carry the owner user and an empty `calling_session`
+  (`a_user_bound_capability_checked_with_no_session_passes_attributed_to_its_owner`,
+  `the_host_doors_check_rows_name_the_owner_and_no_session`). The pair is
+  selected by the store's index-matched `list_live_user_bound` — unrevoked,
+  User-bound, kind-filtered BEFORE decode so one undecodable row of another
+  kind cannot brick the door
+  (`list_live_user_bound_filters_kinds_before_decoding_anything`,
+  `list_live_user_bound_excludes_task_and_session_bound_rows`) — and ownership
+  is enforced in exactly ONE place, that query's `owner_user` bind; the engine
+  stays the judge of coverage. **Issuance needs an issuing session everywhere**:
+  the engine requires one and `issued_by_session` is `NOT NULL`, so the daemon
+  crate calls none of `issue` / `issue_from_template` / `attenuate`
+  (`no_daemon_code_path_mints_a_capability`); the door is ARMED by the owner
+  through the ordinary `IssueCapability` door
+  (`proxenos-test-client cap arm-agent-forward <seat>`, per HALF, never reusing
+  a half that carries an expiry) and disarmed by the ordinary revoke. An
+  already-armed refusal lists every qualifying half, not just the selected
+  pair (`an_already_armed_refusal_lists_every_qualifying_half`). The
+  `ListCapabilities` scope string gains ONE accepted value, `"user:live"` —
+  unrevoked and User-bound, expired rows INCLUDED (expiry is a clock read the
+  caller can make) — not a proto field, so an older daemon answers the typed
+  `bad_request` instead of silently ignoring it; `GRANT_KIND_STRINGS` is
+  append-only in lockstep with `grant_kind_str`
+  (`the_grant_kind_string_table_is_the_whole_match`).
 - **The `Attenuable` partial order is canonical.** Reflexivity and transitivity
   are proptest-verified per grant kind; cross-variant pairs are never comparable.
   Any change to the match arms requires updated property tests AND the
@@ -272,8 +320,9 @@ See also `docs/architecture/capabilities.md`,
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
 - **A writable bind over an ssh hook path, or any bind over the daemon's
-  state directory, WARNS, never refuses (threat-model N12, gortyn/2.2 P2-12; the third hook
-  gortyn/3.2 S9).** `proxenos-ssh enable` writes two executable hooks
+  state directory or its runtime directory, WARNS, never refuses
+  (threat-model N12, gortyn/2.2 P2-12; the third hook gortyn/3.2 S9; the
+  fourth gortyn/4.4).** `proxenos-ssh enable` writes two executable hooks
   (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
   operator on every later `ssh`, in a product that ships writable host binds;
   a sandbox holding a writable `Bind` over that directory — or over the
@@ -284,14 +333,45 @@ See also `docs/architecture/capabilities.md`,
   including every other sandbox's `agent.sock` (attributed by listener —
   the `agent.*` bullet under §Sandboxing): a read-only mount prevents file
   writes, not `connect(2)`. A writable bind also exposes the daemon's files
-  to modification. The
+  to modification. The fourth hook is the daemon's RUNTIME directory — the
+  directory its IPC socket is actually bound in — where its owner-authority
+  listeners live: the IPC socket (which ADR 0007 D1 says a sandbox never
+  gets) and, beside it, the HOST AGENT DOOR (`proxenos-<uid>-agent.sock`,
+  the ONE derivation `proxenos_ipc::agent_door_socket_path`). The door's only
+  gate is uid equality, and on the Linux container tier container-root IS the
+  daemon's uid, so a bind over this directory in EITHER mode hands a sandbox
+  the owner's forwarding authority under an honest host-side signature. That
+  is exactly why configuring the door refuses a runtime directory lexically
+  at or under the state dir, before the store opens (an
+  owner-authority listener's reach is never wider than the IPC listener's —
+  the operator's 2026-09-20 ruling; the admission was MEASURED through a
+  read-only state-dir bind before the move): this one hook names every
+  directory whose bind reaches it, and the state-dir text above stays true
+  as written. The
   hooks are named in the log as `ssh_config_dir`, `client_binary_dir`,
-  `state_dir`; the state dir reaches the kernel through
-  `Kernel::state_dir` (the `ssh_pins` `OnceLock` idiom — unset in kernel
-  tests ⇒ that hook is not checked). The create core
+  `state_dir`, `runtime_dir`; the state dir and the runtime dir reach the
+  kernel through `Kernel::state_dir` / `Kernel::runtime_dir` (the `ssh_pins`
+  `OnceLock` idiom — unset in kernel tests, and the runtime dir on Windows,
+  ⇒ that hook is not checked); the runtime dir is set from the listener's
+  ACTUAL socket path, never re-derived from the environment, in BOTH
+  spellings — as given and, when it differs, canonical — because the rule is
+  lexical and the daemon's own string is an alias on a stock Mac
+  (`/var/folders/…` is `/private/var/folders/…`). One `canonicalize` at
+  startup, never a probe per create. NOT closed, and named here so nobody
+  reads the hook as complete: a bind that reaches the directory through an
+  alias of its OWN — `/var/run/user/<uid>` for `/run/user/<uid>`, universal
+  on usrmerge Linux — is not detected, exactly as for the state dir, and it
+  is likelier here because that alias is standard. An empty or relative
+  `XDG_RUNTIME_DIR` sets no hook (the empty path lexically overlaps
+  everything). What a runtime-dir bind hands over is more than the door: the
+  directory typically also holds the operator's own `ssh-agent` socket and
+  the session bus, so the WARN calls it a session-wide grant. A runtime dir
+  that IS the state dir (the e2e rigs' shape, with the host door unset)
+  names both hooks and still
+  warns once — the count is per bind. The create core
   (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
-  emits ONE `WARN` per writable ssh-hook bind or state-directory bind in
-  either mode, AFTER the capability gates (an unauthorized caller leaves no
+  emits ONE `WARN` per writable ssh-hook bind or state- or
+  runtime-directory bind in either mode, AFTER the capability gates (an unauthorized caller leaves no
   log line). Advisory by decision: the bind is an explicit operator grant;
   `allow_writable_binds` authorizes filesystem writes and remains unchanged.
   The PRD's mitigation is visibility. The overlap rule is
@@ -308,7 +388,7 @@ See also `docs/architecture/capabilities.md`,
   for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
   as the daemon's own `current_exe()` parent (the bundle places
   `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
-  detected. Read-only binds outside the state directory, tmpfs and platform
+  detected. Read-only binds outside the state and runtime directories, tmpfs and platform
   socket directives are skipped by this warning; the separate brokered
   `.ssh` warning still applies. Pinned by `ssh_hook_overlaps_table`,
   `warn_on_ssh_hook_binds_counts_writable_hooks_and_all_state_binds` and
@@ -1299,6 +1379,14 @@ See also `docs/architecture/sandboxing.md`,
   door); pinned by `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello`,
   `inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers` and
   `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients`. The
+  HOST agent door's loop (gortyn/4.4, `host_door::run_door_accept_loop`) adopts the
+  same support and the same rule — a transient fault or exhaustion never ends it, a
+  fatal one ends it at WARN (`a_fatal_accept_fault_ends_the_loop`) — and lives in the
+  daemon's `tasks` set, so the shutdown drain covers it and its identity-checked
+  unlink runs before the store closes (`shutdown_ends_the_loop_and_unlinks_the_socket`,
+  `the_local_seat_check_precedes_the_bind_in_main`). Its uid gate is NOT an accept
+  fault: every refused peer is WARNed with its uid and counted separately
+  (`every_refused_peer_is_counted`). The
   Firecracker per-VM mux loops (control, egress, inference, drop, 9p share) and the
   shared Linux egress UDS loop adopt the same support (`future/0089` — before it the mux
   loops ENDED on any accept error at `debug!`, below the daemon's `info` default, and
@@ -1366,8 +1454,16 @@ See also `docs/architecture/sandboxing.md`,
   `agent.request` (every judged request — served, refused, denied — with the parsed
   context, the grant reference, `posture`, timing; never protocol bodies) and
   `agent.connection_closed` (`reason` ∈ `eof | framing | io | sandbox_closed |
-  capability_denied | mesh_closed` — the last appended at gortyn/4.2 for the
-  carrying stream or connection ending — the request count, the duration);
+  capability_denied | mesh_closed | door_closed` — `mesh_closed` appended at
+  gortyn/4.2 for the carrying stream or connection ending, `door_closed` at
+  gortyn/4.4 for the HOST door's shutdown, which has no sandbox to have
+  closed — the request count, the duration). The code-side list
+  (`AGENT_CLOSED_REASONS`) is held in lockstep with the proto's own reason
+  comment by `the_closed_reason_vocabulary_is_declared_in_lockstep_with_the_proto`,
+  and every declared reason has a counted writer
+  (`every_declared_close_reason_is_reachable_and_the_writers_are_counted`);
+  THIS sentence and the key-holding seat's test-local list are bound by
+  neither (`docs/future/0126`);
   renaming or removing either a kind or a reason is forbidden, new reasons may
   be appended. **gortyn/4.2 appended FIELDS to both payloads and reasons to
   `agent.request`, and no KIND: the total stays 60.** The request row gained
@@ -1400,7 +1496,24 @@ See also `docs/architecture/sandboxing.md`,
   reconstructed from the driver's step by an exhaustive match (a new `Step` variant
   fails the build, never defaults). Attribution is the listener's `AgentScope`, fixed
   at create — no protocol byte and no peer credential names a sandbox (the
-  attribution-by-listener posture in `sandboxing.md`). A refused ACCEPT (the sandbox's
+  attribution-by-listener posture in `sandboxing.md`). **The HOST agent door
+  (gortyn/4.4) is the one door with no sandbox attribution**: its rows name
+  the seat's OWNER user with no session, no task and an EMPTY `sandbox_id`
+  (never a nil uuid), and its open frame carries no attestation slot — which
+  lets the key-holding seat read an absent slot as "host-side or unattributed".
+  Here "host-side" names the dialing daemon's runtime-directory reach, not proof
+  of an unsandboxed caller: an operator can expose that directory through a
+  bind, including read-only, and N12 WARNS at create without refusing it. A
+  sandbox using that bind sends the same absent slot (`docs/future/0125` is
+  the deferred namespace check). Its only gate is uid equality, container-root
+  IS the daemon's uid on the Linux container tier, and so the door lives beside
+  the IPC socket in the runtime directory. Configuring the door refuses startup
+  when that directory is lexically at or under state, removing the routinely
+  shared state directory from the exposure (N12's alias residual remains;
+  admission was MEASURED through a read-only state-dir bind before the move,
+  `docs/prds/gortyn/results/M4.4-door-location.md`). The owner is read at the
+  connection's entry, so even a connect-and-close with no request names it on
+  the close row (`a_host_connection_that_asks_nothing_still_names_the_owner_on_its_close_row`). A refused ACCEPT (the sandbox's
   own queue full, or the door closed) drops the stream and logs — WARN once per
   listener, then debug — with no audit row (no connection id exists yet) and no idle
   read deadline by decision (gortyn/3.2 S9: OpenSSH's agent has none, and a client that
@@ -2277,10 +2390,34 @@ Capabilities above; this section covers the app + the distribution build.)
   `--state-dir`). Precedence is **flag ▸ env ▸ file ▸ default** (clap
   `ArgMatches::value_source`: a `CommandLine`/`EnvVariable` source wins; a
   `DefaultValue` or unset `Option` lets the file supply it) — so the dev loop
-  (flags + `PROXENOS_*` env) is byte-for-byte unchanged. Contents = the
-  env-backed launch defaults ONLY (`http_listen`, `pool_probe_interval_secs`,
-  `route_policy`, `log_level`, `backend`); an absent file is ordinary, a
-  malformed / unknown-key file fails startup. App UI preferences stay
+  (flags + `PROXENOS_*` env) is byte-for-byte unchanged. Contents = launch
+  defaults ONLY. Top level: `http_listen`, `ssh_agent_socket` (gortyn/3.4),
+  `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
+  `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
+  file ▸ env, no flag); and two file-only tables, `[mesh]` (presence IS
+  enablement) and `[grants]` (presence is not). (This list read `http_listen …
+  backend` until gortyn/4.4 and had been stale since byzantion/8.1; it is
+  the as-built `FileConfig`.) An absent file is ordinary, a malformed /
+  unknown-key file fails startup — so a top-level key written AFTER a table
+  header lands inside that table and refuses.
+  `ssh_agent_forward_seat` names the key-holding seat the HOST agent door
+  forwards to and GRANTS NOTHING: unset ⇒ no door socket exists and a leftover
+  is unlinked; set ⇒ startup refuses on Windows, on a non-canonical uuid,
+  without `[mesh]`, when it names THIS seat, and when the daemon's runtime
+  directory is not a private real directory of its uid (the door binds beside
+  the IPC socket), or when that runtime directory is lexically at or under
+  `--state-dir`. Both directory refusals precede the store opening and sandbox
+  reconciliation; relative paths and dot components are normalized without
+  resolving symlinks, retaining N12's alias residual.
+  `a_configured_door_refuses_runtime_at_or_under_state_table` pins the one-way
+  containment check, including the `/state2` versus `/state` boundary.
+  The directory check verifies the runtime directory itself,
+  not its ancestor chain: the contract assumes ancestors remain protected
+  against replacement by other users, with sticky-bit protection where an
+  ancestor permits group/other writes (`docs/future/0127`). It is NOT on the
+  app's write surface, and any same-uid
+  process that can edit this file is inside the door's trust domain by
+  construction. App UI preferences stay
   client-side in the app's localStorage (the state-dir override can't live in a
   state-dir file — chicken-and-egg). The app's config-file write surface is
   KEY-SCOPED and enumerated: `http_listen` (v1.0/8.6) and
