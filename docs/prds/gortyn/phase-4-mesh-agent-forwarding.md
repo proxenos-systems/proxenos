@@ -573,7 +573,10 @@ seat** is the seat whose sandbox or host-side shell asks.
     4.4 block's M1 line). The
     rule: an owner-authority listener lives in the runtime directory, never
     the state dir, so its reach is never wider than the IPC listener's, on
-    every tier and on macOS too (uniform — no `cfg`, one relation to hold).
+    every tier and on macOS too (uniform — no `cfg`, one relation to hold;
+    *2026-09-21:* OBSERVED on macOS by the forced `dirhelper` pass, M5's
+    ruling in `results/M4.4-door-location.md` and the dated paragraph after
+    the 4.4 close texts).
     Unset ⇒ the socket does not exist, and a socket left by an earlier run is
     unlinked at startup. Attribution is the daemon's owner user, host-side; the
     attestation slot is absent.
@@ -3298,6 +3301,33 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   TEXT. Deviation: the offline verifier the step names is a spike example
   (`verify_grant_set`), and the test client has no tag-99 verb — the step
   names the app's Grants pane.
+
+*Amended 2026-09-21 (gortyn/4.4's residuals — M5 decided, M4 closed).* The
+4.4 block's clause 2 above rests on the FIRST read only, and its record
+(`M4.4.jsonl`, collected at `d8ebeba6`) says a second read is OWED after
+03:35 PDT 09-24. That read is superseded, by the operator's ruling of this
+date, by one FORCED age pass of `dirhelper` — pre-registered in a commit
+pushed before the pass, the outcome rows unchanged — because the wait could
+not have spoken: read from the binary and then observed, this build's
+`dirhelper` (`libcoreservices-129`, macOS 27.0 `26A428`) runs its age pass
+only on a start with no message queued and never idle-exits, so a resident
+instance swallows the 03:35 trigger, and four boundaries had passed with the
+control untouched. **Observed 15:51:17 PDT 2026-09-21 on mac-dev:** the pass
+ran (its own `started with no mach messages queued, cleaning directories`
+and `Cleaning T/ older than 3 days` lines, `runs` 1 → 2), reaped the
+regular-file control and 452 eligible regular files, and left every eligible
+socket standing — a HELD probe listener, an unheld leftover, the live IPC
+socket `proxenos-501.sock` and Discord's `discord-ipc-0`, each with every
+stamp unchanged. **M5's ruling: clean ⇒ UNIFORM, OBSERVED, for a held and an
+unheld socket.** This is the door location's only macOS observation; decision
+14's "uniform" is observed on macOS as of this date, no longer a reading of
+one build's code. The split outcome did not occur, so M4 (the VM tiers)
+closes unmeasured on its structural prior — a guest reaches the daemon only
+over vsock / HvSocket — as `results/M4.4-door-location.md` §M4 records. No
+`docs/future/` item: none of the rows that earn one was hit. The record, the
+three attempts (SIP refused `kickstart -k`; SIGTERM did not end the process;
+SIGKILL then `kickstart` did), the census counts and what the pass showed the
+readings had wrong: `results/M4.4-door-location.md` §M5 "Forced pass".
 
 *Close texts (2026-09-21, gortyn/4.5 — Windows unchanged, on mjolnir. No
 feature code: one sub-PR, [#353](https://github.com/proxenos-systems/proxenos/pull/353)
