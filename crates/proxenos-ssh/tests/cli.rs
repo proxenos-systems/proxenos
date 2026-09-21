@@ -115,17 +115,38 @@ fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
     assert!(stderr.is_empty(), "initial enable: {stderr}");
 
     // A forced rewrite that keeps the SAME flags is silent. A byte-identical
-    // include short-circuits before the comparison, so the include is made
-    // to differ (a moved binary is the real case: a bundle update) while
-    // its flags stay; the warning names a flag change and must not cry wolf
-    // (the `before == after` guard; a mutant that drops it survived the sweep).
+    // include short-circuits before the comparison, so the include is made to
+    // differ the way it really differs in the field — a MOVED BINARY, from a
+    // bundle update — while its flags stay. The file still reproduces from
+    // its own contents (the old exe is read back out of it), so the precise
+    // comparison runs and must not cry wolf (the `before == after` guard; a
+    // mutant that drops it survived the sweep).
     let include = dir.path().join(".ssh/config.d/proxenos");
+    let generated = std::fs::read_to_string(&include).unwrap();
+    let open = generated.find("ProxyCommand \"").unwrap() + "ProxyCommand \"".len();
+    let exe_path = &generated[open..open + generated[open..].find('"').unwrap()];
+    let moved = generated.replace(exe_path, "/opt/proxenos/bin/proxenos-ssh");
+    assert_ne!(
+        moved, generated,
+        "the fixture must actually move the binary"
+    );
+    std::fs::write(&include, &moved).unwrap();
+    let (code, _, stderr) = run_with_home(dir.path(), &["--state-dir", state, "enable", "--force"]);
+    assert_eq!(code, 0, "forced enable, same flags: {stderr}");
+    assert!(stderr.is_empty(), "forced enable, same flags: {stderr}");
+
+    // But content this tool did NOT write is never replaced in silence —
+    // whatever the operator put there, and whether or not this build can
+    // recognize it.
     let mut hand_edited = std::fs::read_to_string(&include).unwrap();
     hand_edited.push_str("# a local note the operator added\n");
     std::fs::write(&include, hand_edited).unwrap();
     let (code, _, stderr) = run_with_home(dir.path(), &["--state-dir", state, "enable", "--force"]);
-    assert_eq!(code, 0, "forced enable, same flags: {stderr}");
-    assert!(stderr.is_empty(), "forced enable, same flags: {stderr}");
+    assert_eq!(code, 0, "forced enable over a hand edit: {stderr}");
+    assert!(
+        stderr.contains("replaced content this tool did not write"),
+        "a hand-edited include must never be replaced in silence: {stderr}"
+    );
 
     let (code, _, stderr) = run_with_home(dir.path(), &["enable", "--force"]);
     assert_eq!(code, 0, "forced enable: {stderr}");
@@ -146,8 +167,9 @@ fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
     let (code, _, stderr) = run_with_home(dir.path(), &["enable", "--force"]);
     assert_eq!(code, 0, "forced enable over a foreign include: {stderr}");
     assert!(
-        stderr.contains("could not be read for the daemon flags"),
-        "{stderr}"
+        stderr.contains("replaced content this tool did not write")
+            && stderr.contains("daemon flags"),
+        "a foreign include is replaced under a notice that says what was written: {stderr}"
     );
 }
 
@@ -183,8 +205,17 @@ fn a_failed_config_repair_reports_the_identity_agent_change_that_landed() {
     let after = std::fs::read_to_string(&include).unwrap();
     assert_ne!(after, old, "the include was already replaced");
     assert!(!after.contains("    IdentityAgent "));
+    // The include was hand-edited, so the notice is the neutral one — but it
+    // still NAMES the value that is gone, and, the property under test, it is
+    // printed BEFORE the config-repair error rather than being lost with it.
+    let named = stderr
+        .find("/old/agent.sock")
+        .unwrap_or_else(|| panic!("the removed value must be named: {stderr}"));
+    let failed = stderr
+        .find(".config.proxenos-tmp")
+        .expect("the config repair must report its failure");
     assert!(
-        stderr.contains("WITHOUT --identity-agent") && stderr.contains("/old/agent.sock"),
+        named < failed,
         "a later config failure must not hide the include's completed change: {stderr}"
     );
 }
