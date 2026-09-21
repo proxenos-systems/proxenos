@@ -226,8 +226,15 @@ See also `docs/architecture/capabilities.md`,
   family has no live member. With only one pair, revoking either half suffices;
   a deliberate second pair keeps the door open
   (`a_second_deliberate_pair_keeps_the_door_open`). Owner-capability revocation
-  does not sweep host-door connections: an already-admitted request may finish,
-  and an idle connection rechecks when its next request arrives. A session-bound
+  does not sweep host-door connections: each serves its requests serially and
+  re-checks EVERY one, so a revoke stops the next request and an idle
+  connection re-checks when its next arrives — but the request already
+  admitted has no timed cutoff, because SSH-agent brokering carries no idle
+  deadline by decision, so it may complete arbitrarily late. The bound is
+  STRUCTURAL, not temporal: at most one admitted request per driven
+  connection, and `proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT` (32) of those.
+  An ordinary revoke is therefore not an emergency stop; stopping proxd
+  cancels these connections. A session-bound
   capability checked with `None` answers `binding_mismatch`; every SESSIONED caller's rows are
   byte-unchanged (`a_user_bound_capability_checked_with_a_session_is_unchanged`);
   the session-less rows carry the owner user and an empty `calling_session`
