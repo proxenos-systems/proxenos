@@ -1,0 +1,406 @@
+# gortyn/4.5 — Windows unchanged, on mjolnir (P4-54). Transcript of the recorded run.
+#
+# Seat: mjolnir (Windows, x86_64-pc-windows-msvc), device 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2,
+#   operator logged in at the console (session 1); driven from mac-dev over SSH (tools/fleet/win-pwsh).
+# Tree: gortyn/phase-4 at 253583704014377198f0bcd55ee6668024b1a53d (H), accepted by CI run 35653891731
+#   (pull_request on PR #337; Windows job 106512678974: 2104 tests passed, 14 skipped).
+# Built on the box in a detached worktree (C:\Users\dustin\workspace\proxenos-4.5), release,
+#   `cargo build --release -p proxenos-daemon -p proxenos-ssh -p proxenos-test-client`,
+#   PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE = main run 35585571040's windows-guest-image
+#   (sha256 0650ef0a43a665a66884aeca474cd82e48c400c1d828ee6c85b54d281fb72ce5; guest sources identical on both trees).
+#   proxd.exe 58e98dbcc556bf3eac6aa0770ff3aa554a8d48e3dfbaecec56e5dc85dd98accd
+#   proxenos-ssh.exe 23e3c205224232387f969279a90062c697602077e31719fe1726030880814535
+#   proxenos-test-client.exe abfd60d6404a51664f8472f3e57693fb83c81c477011cc6f2cae97c75916264d
+# rustc -vV (on the box):
+#   rustc 1.98.0 (88d9e12ae 2026-08-18)
+#   binary: rustc
+#   commit-hash: 88d9e12ae178fab0fb5cc050a94da85685d449ea
+#   commit-date: 2026-08-18
+#   host: x86_64-pc-windows-msvc
+#   release: 1.98.0
+#   LLVM version: 22.1.8
+# cargo-nextest is not installed on mjolnir and was not installed; no test was run on the box —
+#   the hermetic pins are the Windows lane's (job 106512678974).
+# State: a COPY of the seat's C:\Users\dustin\m74\state at C:\Users\dustin\m45\state, WITHOUT its
+#   state.db (see "control: the August store" below); the seat itself was never started.
+# Redaction: the Windows account SID's machine sub-authorities are replaced by <machine>.
+# Output is the scripts' own (PowerShell, ASCII-filtered); refusal texts are the raw UTF-8 stderr files.
+
+
+## pre-fix observation (4ef842d2, a dry run before #353; NOT part of the record) — the c2 refusal as shipped carried indentation runs (the em-dash shows as `?"` through the console; fixed by #353 before collection):
+Error: ssh_agent_forward_seat is not supported on Windows: the host agent door              and its forwarding client are Unix-only, so this seat never opens one.              Remove it ?" configured (config.toml).
+Error: ssh_agent_forward_seat is not supported on Windows: the host agent door              and its forwarding client are Unix-only, so this seat never opens one.              Remove it ?" configured (--ssh-agent-forward-seat / PROXENOS_SSH_AGENT_FORWARD_SEAT).
+
+## control: the August store (main b21ce132's proxd + test-client against a COPY of m74\state WITH its state.db, last written 2026-08-10)
+===== ctl-copy
+robocopy_exit=1
+state.db sha256 src=86dd9f80144c0166 dst=86dd9f80144c0166
+rc=0
+===== start-ctl
+config sha256=b57840ad545b36c4d66f6c5cef30fddf6531a9ac3fd293daa891df32483e2cbb
+--- runner
+$env:PROXENOS_POOL_PROBE_INTERVAL = '5'
+Remove-Item Env:SSH_AUTH_SOCK -ErrorAction SilentlyContinue
+cmd /c ""C:\Users\dustin\workspace\proxenos-main-ctl\target\release\proxd.exe" --state-dir "C:\Users\dustin\m45\ctl-state" --log-level info,mesh=debug > "C:\Users\dustin\m45\proxd-ctl.log" 2>&1"
+task started at 2026-09-21T21:01:06.8854156Z
+ready=False   <- this script's readiness probe missed an ANSI-coloured line (fixed before the recorded run); the daemon WAS ready:
+2026-09-21T21:01:07.762428Z  INFO proxd: ready state_dir=C:\Users\dustin\m45\ctl-state socket=\\.\pipe\proxenos version="0.26.0"
+proxd pid=39192 session=1 path=C:\Users\dustin\workspace\proxenos-main-ctl\target\release\proxd.exe
+--- log lines of interest
+2026-09-21T21:01:07.710852Z  WARN proxd: Windows HCS backend disabled: embedded guest image is empty (no bzImage + rootdisk.vhdx in OUT_DIR). Sandbox create() calls will return 'unavailable' until a build supplies a non-empty proxenos-windows-guest.tar.zst via PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE - see assets/windows-guest/buil
+2026-09-21T21:01:07.724308Z  INFO mesh: snapshot_installed epoch=23 members=9 source=file
+2026-09-21T21:01:07.761929Z  INFO mesh: mesh_started policy=Production epoch=23 members=9 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10
+2026-09-21T21:01:07.767721Z  INFO grants: grant_set_installed seq=5 issued_at=1790015360 records=10 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="605462cd-ae0f-474f-8e31-a2f4e9b9c8c2" source=file
+rc=5   <- the same probe miss, not a daemon failure
+===== ctl-ipc
+## control leg - main (b21ce132) test-client against main's proxd on the August store
+$ proxenos-test-client.exe fleet status
+exit=1
+--- stderr
+Error: daemon error: code=internal message=internal error
+--- daemon log: auto-create lines
+2026-09-21T21:03:08.200389Z ERROR proxenos_kernel::dispatch: auto-create refused; should be unreachable under peer-cred verification peer=S-1-5-21-<machine>-1000
+rc=0
+===== stop-ctl
+stopping proxd pid=39192
+proxd running after stop = False
+pipe present after stop = False
+task registered after stop = False
+rc=0
+
+## the recorded copy (m74\state minus state.db*)
+## the copy: m74\state minus state.db* (a fresh store; see the R39 finding)
+robocopy_exit=1 (0-7 = success)
+files_compared=18 mismatches=0 state.db_present=False
+mesh files:
+  capability.key owner=MJOLNIR\Dustin
+  grant-set.bin owner=BUILTIN\Administrators
+  root-pub.sec1 owner=BUILTIN\Administrators
+  snapshot.bin owner=BUILTIN\Administrators
+  transport.key owner=MJOLNIR\Dustin
+  voucher.b64 owner=BUILTIN\Administrators
+  snapshot.bin sha256=48044048c08278527b4796252e2643b9844757b36cf306fa15f97e1caca9b05e
+  grant-set.bin sha256=8dae2411f39f713e59f81c9625b42b8f13be5e21f30839b7c14e745602da2197
+config.orig sha256=b57840ad545b36c4d66f6c5cef30fddf6531a9ac3fd293daa891df32483e2cbb
+
+## P4-54c — startup refusals (daemon stopped; run directly over SSH, 30 s guard)
+config.orig sha256=b57840ad545b36c4d66f6c5cef30fddf6531a9ac3fd293daa891df32483e2cbb
+
+## config for c1 (diff vs orig: one added line under [mesh])
+  L5: [mesh]
+  L11: serve_agent = true
+  L13: [[mesh.coordinators]]
+## leg c1-serve-agent
+$ proxd.exe --state-dir C:\Users\dustin\m45\state --log-level info
+exit=1
+--- stderr (verbatim)
+Error: [mesh] serve_agent = true is not supported on Windows: the agent door and the upstream agent client are Unix-only, so this seat never offers proxenos/agent/1. Remove the key.
+pipe_present_after=False
+
+## config for c2-file (diff vs orig: one added top-level first line)
+  L1: ssh_agent_forward_seat = "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+  L6: [mesh]
+  L13: [[mesh.coordinators]]
+## leg c2-forward-seat-file
+$ proxd.exe --state-dir C:\Users\dustin\m45\state --log-level info
+exit=1
+--- stderr (verbatim)
+Error: ssh_agent_forward_seat is not supported on Windows: the host agent door and its forwarding client are Unix-only, so this seat never opens one. Remove it — configured (config.toml).
+pipe_present_after=False
+
+## leg c2-forward-seat-flag
+$ proxd.exe --state-dir C:\Users\dustin\m45\state --log-level info --ssh-agent-forward-seat c41d6486-5f89-4b3e-9e51-357baef8e1da
+exit=1
+--- stderr (verbatim)
+Error: ssh_agent_forward_seat is not supported on Windows: the host agent door and its forwarding client are Unix-only, so this seat never opens one. Remove it — configured (--ssh-agent-forward-seat / PROXENOS_SSH_AGENT_FORWARD_SEAT).
+pipe_present_after=False
+
+config restored sha256=b57840ad545b36c4d66f6c5cef30fddf6531a9ac3fd293daa891df32483e2cbb
+state.db created by any leg = False
+
+## P4-54e — proxenos-ssh enable
+## leg e1-enable
+$ HOME=C:\Users\dustin\m45\home-a proxenos-ssh.exe enable
+exit=0
+--- stderr (verbatim)
+--- stdout (verbatim)
+wrote C:\Users\dustin\m45\home-a\.ssh\config.d\proxenos
+wrote C:\Users\dustin\m45\home-a\.ssh\config
+
+## e1 observation: C:\Users\dustin\m45\home-a\.ssh\config.d\proxenos
+exists=True
+live IdentityAgent lines (^\s*IdentityAgent\s) = 0
+any 'IdentityAgent' text (instrument control) = 1
+--- file (verbatim)
+# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
+# Regenerate with `proxenos-ssh enable --force`; keep your own aliases in
+# ~/.ssh/config, never in this file. The daemon flags `enable` was run
+# with (--state-dir / --socket / --pipe) are written into both hooks, so
+# regenerate with the SAME flags.
+#
+# Requires OpenSSH >= 8.5 on this client (KnownHostsCommand landed in 8.5,
+# `Match final` in 8.0). An older ssh treats an unknown keyword as a FATAL
+# error for the WHOLE config -- every host, not only `.mesh` -- so do not
+# run `proxenos-ssh enable` on such a box (`ssh -V` tells).
+#
+# Every host ending in `.mesh` is dialed through the local proxd, over the
+# encrypted fleet mesh, to a seat the local grant set admits. proxd
+# resolves ONLY device uuids: name a seat `<device-uuid>.mesh`, or alias
+# it (template at the bottom). `*.mesh` is a glob -- any hostname ending
+# in `.mesh`, a real DNS name included, takes this route. OpenSSH runs
+# ProxyCommand through `$SHELL -c` (KnownHostsCommand is exec'd directly,
+# no shell), so the negative patterns exclude the characters that stay
+# active inside ProxyCommand's double-quoted "%h" below.
+#
+# Two blocks, one body. ssh keeps the FIRST value it obtains for a keyword
+# and evaluates `Match final` blocks only on a second pass, so the first
+# block wins the transport for a direct `<uuid>.mesh` target even when a
+# later `Host *` sets ProxyCommand, and the `final` block reaches an alias
+# whose HostName resolves to `.mesh` only after the first pass. Measured
+# limits (OpenSSH 10.3): a `Host *` ProxyCommand still wins pass one for a
+# SHORT alias -- nothing beats `Host *` on a pass-1 name, and the final
+# block cannot take it back -- and a globally included `Match final` makes
+# ssh run a second config pass for EVERY host, so a `Match exec` body of
+# yours runs twice per ssh.
+#
+# Host keys: proxd is the authority. It pins a seat's key on first connect
+# and refuses a mismatch BEFORE any bytes cross; `known-hosts` answers from
+# that pin. ssh's own trust-on-first-use prompt (`ask`) has nothing to add,
+# and UpdateHostKeys would copy mesh keys into your real known_hosts.
+Match host "*.mesh,!*$*,!*`*,!*\"*"
+    ProxyCommand "C:\Users\dustin\workspace\proxenos-4.5\target\release\proxenos-ssh.exe" dial "%h"
+    KnownHostsCommand "C:\Users\dustin\workspace\proxenos-4.5\target\release\proxenos-ssh.exe" known-hosts "%h"
+    StrictHostKeyChecking yes
+    UpdateHostKeys no
+Match final host "*.mesh,!*$*,!*`*,!*\"*"
+    ProxyCommand "C:\Users\dustin\workspace\proxenos-4.5\target\release\proxenos-ssh.exe" dial "%h"
+    KnownHostsCommand "C:\Users\dustin\workspace\proxenos-4.5\target\release\proxenos-ssh.exe" known-hosts "%h"
+    StrictHostKeyChecking yes
+    UpdateHostKeys no
+    # IdentityAgent: not set. `proxenos-ssh enable --identity-agent` writes a
+    # live line here pointing ssh at this seat's host agent door, which
+    # forwards signing to a key-holding seat under its grant. The door's
+    # socket exists only while proxd runs with `ssh_agent_forward_seat` set,
+    # and it serves only once ARMED; a live line REPLACES your own agent for
+    # hosts named `*.mesh`. Until then ssh's own agent applies.
+    #
+    # Recommended: multiplex, so one mesh dial serves later sessions to
+    # the same seat. Multiplexed sessions never spawn the ProxyCommand, so
+    # a refused dial shows only on the MASTER's terminal.
+    #ControlMaster auto
+    #ControlPath ~/.ssh/proxenos-%C
+    #ControlPersist 10m
+
+# Alias template (goes in ~/.ssh/config, not here):
+#Host odin
+#    HostName 00000000-0000-4000-8000-000000000000.mesh
+#    User operator
+--- .ssh\config (verbatim)
+Include config.d/proxenos
+
+## leg e2-identity-agent
+$ HOME=C:\Users\dustin\m45\home-b proxenos-ssh.exe enable --identity-agent
+exit=1
+--- stderr (verbatim)
+proxenos-ssh: enable: --identity-agent is not supported on Windows: the host agent door is Unix-only, so this seat never opens one and there would be nothing for OpenSSH to talk to. Re-run `enable` without the flag.
+--- stdout (verbatim)
+
+## e2 observation
+home-b\.ssh exists after refusal = False
+home-b entries = 0
+
+## P4-54b — binary probe (mjolnir's proxd.exe at H)
+## leg b - binary probe: C:\Users\dustin\workspace\proxenos-4.5\target\release\proxd.exe
+sha256=58e98dbcc556bf3eac6aa0770ff3aa554a8d48e3dfbaecec56e5dc85dd98accd bytes=149722624
+count[agent tenant request audit task failed]=0
+count[agent tenant refusal audit task failed]=0
+count[serve_agent = true is not supported on Windows]=1
+count[proxenos/agent/1]=6
+
+## P4-54b positive control — the Mac's release proxd at the same head (aarch64-apple-darwin)
+## leg b control - /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-4.5/target/release/proxd
+sha256=be0bda9e2b1d634c9f6cfa0559c5923168d0d0d33800e66775888a132c4faf78 bytes=190750944
+count[agent tenant request audit task failed]=1
+count[agent tenant refusal audit task failed]=1
+count[serve_agent = true is not supported on Windows]=0
+count[proxenos/agent/1]=1
+
+## P4-54a — presence
+## mac-dev view (before) 2026-09-21T21:07:09Z
+$ ~/.proxenos/selfhost/bin/test-client --state-dir ~/.proxenos/selfhost/state fleet status
+exit=0
+{"installed_epoch":23,"mjolnir":{"advertises_inference":true,"device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","endpoint_id":"dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10","gone_reason":"keepalive_timeout","last_transition_at":"2026-09-21T21:03:52.397231Z","path_kind":"relay","presence":"gone","relay_url":"https://fsn1.relay.proxenos.systems/","rtt_ms":null}}
+
+## seat start (scheduled task proxenos-m45-seat, LogonType Interactive)
+config sha256=b57840ad545b36c4d66f6c5cef30fddf6531a9ac3fd293daa891df32483e2cbb
+--- runner
+$env:PROXENOS_POOL_PROBE_INTERVAL = '5'
+$env:NO_COLOR = '1'
+Remove-Item Env:SSH_AUTH_SOCK -ErrorAction SilentlyContinue
+cmd /c ""C:\Users\dustin\workspace\proxenos-4.5\target\release\proxd.exe" --state-dir "C:\Users\dustin\m45\state" --log-level info,mesh=debug > "C:\Users\dustin\m45\proxd-m45.log" 2>&1"
+task started at 2026-09-21T21:07:16.8523048Z
+ready=True
+proxd pid=35580 session=1 path=C:\Users\dustin\workspace\proxenos-4.5\target\release\proxd.exe
+--- log lines of interest
+2026-09-21T21:07:18.270940Z  INFO proxd: Windows guest image unpacked hash=0650ef0a43a665a66884aeca474cd82e48c400c1d828ee6c85b54d281fb72ce5
+2026-09-21T21:07:18.286906Z  INFO mesh: snapshot_installed epoch=23 members=9 source=file
+2026-09-21T21:07:18.329881Z  INFO mesh: mesh_started policy=Production epoch=23 members=9 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10
+2026-09-21T21:07:18.330043Z  INFO proxd: ready state_dir=C:\Users\dustin\m45\state socket=\\.\pipe\proxenos version="0.26.0"
+2026-09-21T21:07:18.334451Z  INFO grants: grant_set_installed seq=5 issued_at=1790015360 records=10 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="605462cd-ae0f-474f-8e31-a2f4e9b9c8c2" source=file
+
+## leg a1 - on-box: the newest mesh.snapshot_installed row
+$ proxenos-test-client.exe query-audit --kind mesh.snapshot_installed --limit 10000
+exit=0
+rows=1
+--- newest row (verbatim JSON)
+{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.snapshot_installed","id":"01a0c5cb-6c8f-72c3-9363-6e3ba8315d8b","payload":{"authority_key_hex":"04e5190c47de9c6a13f7e419edcce852f5ef4be525090448af0f4c605e5a689e876f32cc81d5b249b8a3d44a37dde65afe8a49c1d357829a23858b22ade1050dae","epoch":23,"members":9,"source":"file"},"sequence":2,"timestamp":"2026-09-21T21:07:18.2870523Z"}
+
+## leg a2 - on-box: fleet status
+$ proxenos-test-client.exe fleet status
+exit=0
+enabled=True device_uuid=605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 installed_epoch=23 members=9
+--- peers
+  23ce9d5d-e370-4b66-94c0-76ee83475710 presence=gone path_kind=
+  47a22b92-ecae-4dfc-8e0b-028ea98c47c9 presence=gone path_kind=
+  6060a0f4-f377-446e-bf5f-0258acbb48f4 presence=gone path_kind=
+  7498fc38-675a-44c5-855a-3bfe6c8f5291 presence=gone path_kind=
+  9b412944-0cff-47cc-a1d8-9da529b81d41 presence=gone path_kind=
+  c41d6486-5f89-4b3e-9e51-357baef8e1da presence=gone path_kind=
+  cf1ebff8-bbb2-4092-9e15-757a3ee240bf presence=gone path_kind=
+  e1f22cd0-d1a9-400d-96c3-15a3c756f2bf presence=gone path_kind=
+
+## mac-dev view (after) 2026-09-21T21:07:33Z (poll 2)
+$ ~/.proxenos/selfhost/bin/test-client --state-dir ~/.proxenos/selfhost/state fleet status
+exit=0
+{"installed_epoch":23,"mjolnir":{"advertises_inference":true,"device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","endpoint_id":"dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10","gone_reason":null,"last_transition_at":"2026-09-21T21:07:28.213281Z","path_kind":"direct","presence":"up","relay_url":null,"rtt_ms":4}}
+
+## leg a2b - on-box: fleet status, re-read once peers have dialed
+$ proxenos-test-client.exe fleet status
+exit=0
+enabled=True device_uuid=605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 installed_epoch=23 members=9
+--- peers
+  23ce9d5d-e370-4b66-94c0-76ee83475710 presence=gone path_kind=
+  47a22b92-ecae-4dfc-8e0b-028ea98c47c9 presence=up path_kind=direct
+  6060a0f4-f377-446e-bf5f-0258acbb48f4 presence=up path_kind=direct
+  7498fc38-675a-44c5-855a-3bfe6c8f5291 presence=gone path_kind=
+  9b412944-0cff-47cc-a1d8-9da529b81d41 presence=up path_kind=direct
+  c41d6486-5f89-4b3e-9e51-357baef8e1da presence=up path_kind=direct
+  cf1ebff8-bbb2-4092-9e15-757a3ee240bf presence=gone path_kind=
+  e1f22cd0-d1a9-400d-96c3-15a3c756f2bf presence=gone path_kind=
+
+## daemon log excerpt (C:\Users\dustin\m45\proxd-m45.log; NO_COLOR)
+2026-09-21T21:07:18.270940Z  INFO proxd: Windows guest image unpacked hash=0650ef0a43a665a66884aeca474cd82e48c400c1d828ee6c85b54d281fb72ce5
+2026-09-21T21:07:18.276014Z  INFO proxd: audit chain verified entries_checked=1 fast_start=false
+2026-09-21T21:07:18.286906Z  INFO mesh: snapshot_installed epoch=23 members=9 source=file
+2026-09-21T21:07:18.329881Z  INFO mesh: mesh_started policy=Production epoch=23 members=9 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10
+2026-09-21T21:07:18.330043Z  INFO proxd: ready state_dir=C:\Users\dustin\m45\state socket=\\.\pipe\proxenos version="0.26.0"
+2026-09-21T21:07:18.334451Z  INFO grants: grant_set_installed seq=5 issued_at=1790015360 records=10 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="605462cd-ae0f-474f-8e31-a2f4e9b9c8c2" source=file
+2026-09-21T21:07:33.645227Z  INFO mesh: presence_changed peer=ac34b590f9a2742ab3a7f91690fe7bc88b490b6977c87b37e2aabe4431f96611 from=gone to=up reason=connected rtt_ms="-"
+2026-09-21T21:07:33.645301Z  INFO mesh: presence_changed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 from=gone to=up reason=connected rtt_ms="-"
+2026-09-21T21:07:33.651689Z  INFO mesh: presence_changed peer=74f0eaf5be7a7d32e514e41f30497ab56b3539f5117c6c483fce67a38f8729b7 from=gone to=up reason=connected rtt_ms="-"
+2026-09-21T21:07:33.668065Z  INFO mesh: presence_changed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 from=gone to=up reason=connected rtt_ms="-"
+2026-09-21T21:07:48.179175Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+2026-09-21T21:08:04.260421Z  WARN endpoint{id=dbff293cd8}: proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+
+## P4-54d — HCS typed agent directive (the seat running)
+## leg d-container (typed agent directive, tier container)
+$ proxenos-test-client.exe recipe register --name p45-agent-container --tier container --agent-brokering
+exit=0
+--- stdout (recipe JSON, trimmed to id/name/agent_brokering/kind_requested)
+  "agent_brokering": true,
+  "id": "7d8136ca-66f8-456a-97a2-8a8f515fb577",
+  "kind_requested": "native",
+  "name": "p45-agent-container",
+--- stderr
+recipe_id=7d8136ca-66f8-456a-97a2-8a8f515fb577
+$ proxenos-test-client.exe recipe launch 7d8136ca-66f8-456a-97a2-8a8f515fb577 --workspace C:\Users\dustin\m45\hcs-ws --harness C:\Users\dustin\m45\hcs-harness
+exit=1
+--- stdout
+--- stderr
+Error: daemon error: code=bad_request message=feature not supported: SSH-agent brokering is not available on the Windows backend
+
+## control d-container-ctl (same recipe WITHOUT --agent-brokering)
+$ proxenos-test-client.exe recipe register --name p45-ctl-container --tier container
+exit=0
+--- stdout (recipe JSON, trimmed to id/name/agent_brokering/kind_requested)
+  "agent_brokering": false,
+  "id": "b2b067e7-de4d-49e9-a067-d71b690dcb0b",
+  "kind_requested": "native",
+  "name": "p45-ctl-container",
+--- stderr
+recipe_id=b2b067e7-de4d-49e9-a067-d71b690dcb0b
+$ proxenos-test-client.exe recipe launch b2b067e7-de4d-49e9-a067-d71b690dcb0b --workspace C:\Users\dustin\m45\hcs-ws --harness C:\Users\dustin\m45\hcs-harness
+exit=1
+--- stdout
+--- stderr
+Error: daemon error: code=internal message=internal error
+
+## leg d-separate-kernel (typed agent directive, tier separate-kernel)
+$ proxenos-test-client.exe recipe register --name p45-agent-separate-kernel --tier separate-kernel --agent-brokering
+exit=0
+--- stdout (recipe JSON, trimmed to id/name/agent_brokering/kind_requested)
+  "agent_brokering": true,
+  "id": "8ce68404-dd4a-42f0-bb76-73bdb1f4bc02",
+  "kind_requested": "native_vm",
+  "name": "p45-agent-separate-kernel",
+--- stderr
+recipe_id=8ce68404-dd4a-42f0-bb76-73bdb1f4bc02
+$ proxenos-test-client.exe recipe launch 8ce68404-dd4a-42f0-bb76-73bdb1f4bc02 --workspace C:\Users\dustin\m45\hcs-ws --harness C:\Users\dustin\m45\hcs-harness
+exit=1
+--- stdout
+--- stderr
+Error: daemon error: code=bad_request message=host path supplied for a mount role realized as guest tmpfs scratch; that role takes no host path on this tier (ADR 0026 decision 6, amended at byzantion/9.5)
+
+## control d-separate-kernel-ctl (same recipe WITHOUT --agent-brokering)
+$ proxenos-test-client.exe recipe register --name p45-ctl-separate-kernel --tier separate-kernel
+exit=0
+--- stdout (recipe JSON, trimmed to id/name/agent_brokering/kind_requested)
+  "agent_brokering": false,
+  "id": "e8f51b97-cc14-4d4b-9176-cd02bb908cc3",
+  "kind_requested": "native_vm",
+  "name": "p45-ctl-separate-kernel",
+--- stderr
+recipe_id=e8f51b97-cc14-4d4b-9176-cd02bb908cc3
+$ proxenos-test-client.exe recipe launch e8f51b97-cc14-4d4b-9176-cd02bb908cc3 --workspace C:\Users\dustin\m45\hcs-ws --harness C:\Users\dustin\m45\hcs-harness
+exit=1
+--- stdout
+--- stderr
+Error: daemon error: code=bad_request message=host path supplied for a mount role realized as guest tmpfs scratch; that role takes no host path on this tier (ADR 0026 decision 6, amended at byzantion/9.5)
+
+## sandboxes after the legs (any created by a control is destroyed at teardown)
+$ proxenos-test-client.exe sandbox list
+exit=0
+--- stdout
+[]
+--- stderr
+
+## leg d-separate-kernel, re-run WITHOUT --harness (the VM tier realizes harness as guest tmpfs)
+$ proxenos-test-client.exe recipe launch 8ce68404-dd4a-42f0-bb76-73bdb1f4bc02 --workspace C:\Users\dustin\m45\hcs-ws
+exit=1
+--- stderr
+Error: daemon error: code=bad_request message=feature not supported: SSH-agent brokering is not available on the Windows backend
+
+## control d-separate-kernel-ctl, same
+$ proxenos-test-client.exe recipe launch e8f51b97-cc14-4d4b-9176-cd02bb908cc3 --workspace C:\Users\dustin\m45\hcs-ws
+exit=1
+--- stderr
+Error: daemon error: code=internal message=internal error
+
+$ proxenos-test-client.exe sandbox list
+exit=0
+--- stderr
+[]
+--- daemon log: ERROR/WARN lines since the HCS legs began (relay noise excluded)
+2026-09-21T21:07:48.179175Z  WARN proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+2026-09-21T21:08:04.260421Z  WARN endpoint{id=dbff293cd8}: proxenos_kernel::dispatch::sandbox: internal sandbox error error=backend error: helper create: helper create_uvm
+
+## teardown
+stopping proxd pid=35580
+proxd running after stop = False
+pipe present after stop = False
+task registered after stop = False
+
+## mac-dev view (after teardown) 2026-09-21T21:09:10Z (poll 4)
+$ ~/.proxenos/selfhost/bin/test-client --state-dir ~/.proxenos/selfhost/state fleet status
+exit=0
+{"installed_epoch":23,"mjolnir":{"advertises_inference":true,"device_uuid":"605462cd-ae0f-474f-8e31-a2f4e9b9c8c2","endpoint_id":"dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10","gone_reason":"transport_error(\"timed out\")","last_transition_at":"2026-09-21T21:09:01.218457Z","path_kind":"relay","presence":"gone","relay_url":"https://fsn1.relay.proxenos.systems/","rtt_ms":null}}
