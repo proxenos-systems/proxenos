@@ -399,6 +399,7 @@ the key, this is the first thing to check.
 | `enable` on Windows: `--identity-agent is not supported on Windows` | There is no door on Windows. | Re-run `enable` without the flag. |
 | ssh to a `.mesh` host: `Permission denied (publickey)` | T does not accept any key K offered, or the key you expected is withheld. | Compare `ssh-add -l` through the door with T's `authorized_keys`. |
 | Your own keys stop working for `.mesh` hosts | A live `IdentityAgent` line is in effect — this is what it does. | `proxenos-ssh enable --force` to remove the line, or use a non-`.mesh` name. |
+| No keys at all are offered to `.mesh` hosts, and `ssh -G <host>.mesh` shows an `identityagent` path with nothing at it | The door moved: the line is frozen at `enable` time, and proxd's runtime directory changed between starts (a login session one boot, a system unit the next). ssh does NOT fall back to your own agent (measured). | Compare that path with proxd's current door, then `proxenos-ssh enable --force --identity-agent`. `docs/future/0129` tracks making this say so by itself. |
 | proxd logs `the host agent door is configured but NOT ARMED` | The first refusal of a streak; it names the arm command. | Arm it, or unset the key if you did not mean to open the door. |
 
 A denial at K's end is K's to explain: R's door runs no grant verdict of its
