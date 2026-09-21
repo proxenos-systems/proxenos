@@ -3304,7 +3304,7 @@ feature code: one sub-PR, [#353](https://github.com/proxenos-systems/proxenos/pu
 (merged at `470d8f66`), restored the line-joins a dry run showed missing from
 the `ssh_agent_forward_seat` refusals BEFORE anything was collected. The live
 legs ran on mjolnir against `25358370`, which CI run 35653891731 accepted: its
-Windows job 106512678974 ran all 2104 tests, and the eight hermetic Windows
+Windows job 106512678974 ran all 2104 tests, and the seven hermetic Windows
 pins below PASSED there. Verbatim output:
 [`results/transcripts/M4.5-mjolnir.txt`](results/transcripts/M4.5-mjolnir.txt).
 Evidence `results/M4.5.jsonl` is collected only after this block's own head is
@@ -3376,7 +3376,7 @@ its `state.db`: the same mesh identity and config with a fresh store
   the flag get past that gate and fail in the HCS helper (`helper create:
   helper create_uvm`; no SYSTEM helper runs on the box). No sandbox was
   created. The refusal therefore fires before any HCS call, the pre-gate
-  P4-33j and phase 3 put first in `create`. Lane pins, both PASSED on
+  P4-33j and gortyn/phase-3 put first in `create`. Lane pins, both PASSED on
   Windows: `agent_socket_platform_door_refuses_on_windows_only` and
   `translate_windows_mounts_refuses_the_agent_socket_directive_verbatim`
   (splice: P4-33j's). No new splice.
