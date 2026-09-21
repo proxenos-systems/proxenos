@@ -409,7 +409,9 @@ pub fn refuse_forward_seat_if_unsatisfiable(
     let source = seat.source.describe();
     if on_windows {
         anyhow::bail!(
-            "ssh_agent_forward_seat is not supported on Windows: the host agent door              and its forwarding client are Unix-only, so this seat never opens one.              Remove it — {source}."
+            "ssh_agent_forward_seat is not supported on Windows: the host agent door \
+             and its forwarding client are Unix-only, so this seat never opens one. \
+             Remove it — {source}."
         );
     }
     if !proxenos_mesh_cert::is_canonical_device_uuid(&seat.device_uuid) {
@@ -417,12 +419,17 @@ pub fn refuse_forward_seat_if_unsatisfiable(
         // startup line, and a canonical uuid is 36.
         let shown: String = seat.device_uuid.chars().take(48).collect();
         anyhow::bail!(
-            "ssh_agent_forward_seat is not a canonical device uuid: {shown:?} — {source}.              It must be the lowercase hyphenated 36-character form, exactly as the              membership snapshot spells it; it is refused rather than rewritten so the              door can never forward to a seat you did not name."
+            "ssh_agent_forward_seat is not a canonical device uuid: {shown:?} — {source}. \
+             It must be the lowercase hyphenated 36-character form, exactly as the \
+             membership snapshot spells it; it is refused rather than rewritten so the \
+             door can never forward to a seat you did not name."
         );
     }
     if !mesh_present {
         anyhow::bail!(
-            "ssh_agent_forward_seat requires a [mesh] table: the host agent door              forwards over the mesh, and a seat with no mesh has nowhere to dial.              Add the [mesh] table to config.toml, or remove the seat — {source}."
+            "ssh_agent_forward_seat requires a [mesh] table: the host agent door \
+             forwards over the mesh, and a seat with no mesh has nowhere to dial. \
+             Add the [mesh] table to config.toml, or remove the seat — {source}."
         );
     }
     Ok(())
@@ -719,7 +726,8 @@ pub fn clear_leftover_door_socket(path: &Path) {
     if !meta.file_type().is_socket() {
         tracing::warn!(
             path = %path.display(),
-            "the agent-door path exists but is not a socket — leaving it alone;              remove it by hand if the door should be able to bind there"
+            "the agent-door path exists but is not a socket — leaving it alone; \
+             remove it by hand if the door should be able to bind there"
         );
         return;
     }
@@ -1647,6 +1655,32 @@ mod tests {
                 .expect_err("refused")
         );
         assert!(text.len() < 700, "the refusal echoed {} bytes", text.len());
+    }
+
+    /// Each refusal is one sentence an operator reads at startup. The literals
+    /// span source lines, and a join that loses its `\` leaves a run of
+    /// indentation mid-sentence — found live on mjolnir at gortyn/4.5.
+    #[test]
+    fn forward_seat_refusals_carry_no_indentation_runs() {
+        let seat = |uuid: &str, source| ForwardSeat {
+            device_uuid: uuid.to_string(),
+            source,
+        };
+        let good = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+        for source in [ForwardSeatSource::Explicit, ForwardSeatSource::File] {
+            for (arm, s, mesh_present, on_windows) in [
+                ("windows", seat(good, source), true, true),
+                ("non-canonical", seat("odin-dev", source), true, false),
+                ("no mesh", seat(good, source), false, false),
+            ] {
+                let text = format!(
+                    "{}",
+                    refuse_forward_seat_if_unsatisfiable(Some(&s), mesh_present, on_windows)
+                        .expect_err("refused")
+                );
+                assert!(!text.contains("  "), "{arm}: {text:?}");
+            }
+        }
     }
 
     /// Only runtime-at-or-under-state refuses. In particular, a string prefix

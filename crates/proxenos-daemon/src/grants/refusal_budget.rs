@@ -66,7 +66,8 @@
     not(all(unix, feature = "mesh")),
     allow(
         dead_code,
-        reason = "the agent tenant is Unix-only (PRD decision 13) and needs the                   mesh feature; the logic and its table tests belong on every lane"
+        reason = "the agent tenant is Unix-only (PRD decision 13) and needs the \
+                  mesh feature; the logic and its table tests belong on every lane"
     )
 )]
 

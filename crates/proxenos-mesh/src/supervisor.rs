@@ -10107,12 +10107,15 @@ mod tests {
         assert_eq!(
             ssh_conn.closes(),
             vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
-            "the coverage-lost ssh conn is torn down, and its reason bytes are              distinguishable from membership revocation's b\"revoked\""
+            "the coverage-lost ssh conn is torn down, and its reason bytes are \
+             distinguishable from membership revocation's b\"revoked\""
         );
         // THE discriminating assertion.
         assert!(
             coord_conn.closes().is_empty(),
-            "a NON-ssh connection must survive the grant sweep — an unscoped              clause would apply ssh admission policy to every kind and close              nearly every connection on the mesh"
+            "a NON-ssh connection must survive the grant sweep — an unscoped \
+             clause would apply ssh admission policy to every kind and close \
+             nearly every connection on the mesh"
         );
         assert!(
             core.registry
@@ -11215,7 +11218,8 @@ mod tests {
         });
         assert!(
             ssh_conn.closes().is_empty(),
-            "nothing closed yet — the wake, not admission or registration, is              what is under test"
+            "nothing closed yet — the wake, not admission or registration, is \
+             what is under test"
         );
 
         core.ssh_handler = Some(Arc::new(StubSsh {
@@ -11227,11 +11231,13 @@ mod tests {
         assert_eq!(
             ssh_conn.closes(),
             vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
-            "the wake sweeps immediately — a signed revocation never waits              out a poll tick"
+            "the wake sweeps immediately — a signed revocation never waits \
+             out a poll tick"
         );
         assert!(
             coord_conn.closes().is_empty(),
-            "the wake runs THE sweep, scoping included — a non-ssh conn              survives it exactly as it survives the tick's"
+            "the wake runs THE sweep, scoping included — a non-ssh conn \
+             survives it exactly as it survives the tick's"
         );
     }
 
