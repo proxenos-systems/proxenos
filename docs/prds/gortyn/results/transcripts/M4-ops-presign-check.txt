@@ -1,0 +1,11 @@
+# P3 pre-sign independent check (manifest vs fresh references) — 2026-09-21T18:14:25Z
+key counted manifest=SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc odin-dev-agent-fresh MATCH
+key control manifest=SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w odin-dev-agent-fresh MATCH
+key demo manifest=SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU odin-dev-agent-fresh MATCH
+key agent-fwd-mac-dev-from-odin-dev manifest=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY thor-agent-fresh MATCH
+key ssh-signing-mac-dev-github-2 manifest=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY thor-agent-fresh MATCH
+dest github manifest == api.github.com/meta-fresh (3) MATCH
+dest agent-fwd-odin-dev-from-mac-dev-counted == frigg on-box (P1, == pin store) MATCH
+dest agent-fwd-odin-dev-from-mac-dev-control == frigg on-box (P1, == pin store) MATCH
+dest agent-fwd-odin-dev-from-mac-dev-demo == frigg on-box (P1, == pin store) MATCH
+dest agent-fwd-mac-dev-from-odin-dev == frigg on-box (P1, == pin store) MATCH

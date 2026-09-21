@@ -1,0 +1,17 @@
+# artifact hashes — gortyn/4 fleet-ops window, 2026-09-21
+325d1597a71c4dc0bbd921658d60720fa34983c3410599da237023c811705184  ~/grant-evidence/4-ops/request-23.json
+48044048c08278527b4796252e2643b9844757b36cf306fa15f97e1caca9b05e  ~/grant-evidence/4-ops/snapshot-23.bin
+8dae2411f39f713e59f81c9625b42b8f13be5e21f30839b7c14e745602da2197  ~/grant-evidence/4-ops/grant-set-5.bin
+9fae206674787fb83058b9fe422d41341d62a36b0133fbc855f4e17f0a6f3e00  ~/grant-evidence/4-ops/grants-seq5.json
+# phone screenshots (originals 1206x2622; the committed PNGs are 50% downscales)
+756eb2bb10913fcc55221a50f5b2f9fa372ada303000759d02c0b2291368e3a8  ~/grant-evidence/4-ops/phone-approval-01.png
+b9e7b7e7c1ea474c6faafad7b3a8c4ce450db206142af27990296b440a6214fe  ~/grant-evidence/4-ops/phone-approval-02.png
+5ee40b6ea9a860acd7f68fad59cdc0b3949435eefa9c8f36ea9bc7a39a0098a4  ~/grant-evidence/4-ops/phone-approval-03.png
+029ff741b8c100e3841ceb7ad6ab44e81764a086039e8f5de4dc86c9a1ad5935  ~/grant-evidence/4-ops/phone-approval-04.png
+c8faaf04cd2e64a2fe371a396e0abf233106aefa8c055c01ed4b1624f73e8dd5  ~/grant-evidence/4-ops/phone-approval-05.png
+3de25dedf85dae02eb9d4841ff221a389999c4d345ef48130891e143cd841290  ~/grant-evidence/4-ops/phone-approval-06.png
+6146e8bf6b3a77a26a2cc341d01b3dc46e54895d97e748e5e114fa343df86d06  ~/grant-evidence/4-ops/phone-approval-07.png
+a447af4b820eea422abd465d53f2faf2cb0df2693cb951555cce8d2bb30247e5  ~/grant-evidence/4-ops/phone-approval-08.png
+53f27f2d8b2f09e06fa4544c6b6dd15559b5bc1f53cb5c99ff76d0b38cc4600f  ~/grant-evidence/4-ops/phone-approval-09.png
+feb7c6e7d00f12e5e47562e28b663453ed48fd16bb533a741b90c2ab101dce60  ~/grant-evidence/4-ops/phone-approval-10.png
+a2b5a29b9181a51207e3e2ea6a401be1d595c5343b681876656cbd2dc0ad9954  ~/grant-evidence/4-ops/phone-approval-11.png

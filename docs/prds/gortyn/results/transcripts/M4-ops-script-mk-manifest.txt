@@ -1,0 +1,34 @@
+#!/bin/bash
+# gortyn/4 fleet-ops: build grants-seq5.json from the seq-4 manifest (bindings byte-identical, NEW ids,
+# fresh 90 d windows — narrow-only forbids an in-place later expiry) + the four forwarding records.
+# usage: mk-manifest.sh [not_before_unix]   (default: now)
+set -euo pipefail
+EV=~/grant-evidence/4-ops; SRC=~/grant-evidence/3.4/grants-seq4.json
+NB=${1:-$(date +%s)}; EXP=$((NB + 90*24*3600))
+MAC_DEV=47a22b92-ecae-4dfc-8e0b-028ea98c47c9; ODIN_DEV=c41d6486-5f89-4b3e-9e51-357baef8e1da
+SUBJ_MAC=656beaca-4a21-4808-9da1-ead65b06bdec; SUBJ_ODIN=6cf85aeb-3efc-4d99-abde-856d3fdbe4de
+K_COUNTED='SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc'
+K_CONTROL='SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w'
+K_DEMO='SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU'
+K_THOR='SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY'
+FRIGG='["SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk","SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA","SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"]'
+jq --argjson nb "$NB" --argjson exp "$EXP" --argjson frigg "$FRIGG" \
+   --arg mac "$MAC_DEV" --arg odin "$ODIN_DEV" --arg smac "$SUBJ_MAC" --arg sodin "$SUBJ_ODIN" \
+   --arg kc "$K_COUNTED" --arg ku "$K_CONTROL" --arg kd "$K_DEMO" --arg kt "$K_THOR" '
+  def renew: {"ssh-odin-dev-from-mac-dev":"ssh-odin-dev-from-mac-dev-2","ssh-frigg-from-mac-dev":"ssh-frigg-from-mac-dev-2",
+              "offload-hosted-fallback-mac-dev-2":"offload-hosted-fallback-mac-dev-3","ssh-fulla-from-mac-dev-odin-dev":"ssh-fulla-from-mac-dev-odin-dev-2",
+              "ssh-frigg-from-odin-dev":"ssh-frigg-from-odin-dev-2","ssh-signing-mac-dev-github":"ssh-signing-mac-dev-github-2"};
+  def fwd($id; $seat; $subj; $req; $key; $n):
+    {grant_id:$id, subject_user:$subj, seat_device_uuid:$seat, class:"ssh-signing",
+     binding:{allow_self_requester:false, requester_device_uuids:[$req], key_fingerprints:[$key], kinds:["userauth"],
+              any_user:false, users:["core"], any_destination:false, dest_hostkey_fingerprints:($frigg|sort),
+              allow_unbound_destination:false, sshsig_namespaces:[]},
+     not_before_unix:$nb, expires_at_unix:$exp, human_in_loop:false}
+    + (if $n == null then {} else {use_count:$n} end);
+  {records: (
+    [.records[] | .grant_id = renew[.grant_id] | .not_before_unix = $nb | .expires_at_unix = $exp]
+    + [ fwd("agent-fwd-odin-dev-from-mac-dev-counted"; $odin; $sodin; $mac; $kc; 20),
+        fwd("agent-fwd-odin-dev-from-mac-dev-control"; $odin; $sodin; $mac; $ku; null),
+        fwd("agent-fwd-odin-dev-from-mac-dev-demo";    $odin; $sodin; $mac; $kd; 50),
+        fwd("agent-fwd-mac-dev-from-odin-dev";         $mac;  $smac;  $odin; $kt; 100) ])}' "$SRC" > "$EV/grants-seq5.json"
+echo "wrote $EV/grants-seq5.json  not_before=$NB ($(date -u -r $NB +%FT%TZ))  expires=$EXP ($(date -u -r $EXP +%FT%TZ))"

@@ -1,0 +1,12 @@
+# P6 fsn1 (agora) boot-file refresh — snapshot ONLY, no grant set by design — 2026-09-21T18:36:15Z
+48044048c08278527b4796252e2643b9844757b36cf306fa15f97e1caca9b05e  /root/snapshot-23.bin
+48044048c08278527b4796252e2643b9844757b36cf306fa15f97e1caca9b05e  /etc/proxenos-agora/snapshot.bin
+-rw------- 1 proxenos proxenos 2689 Sep 21 18:36 /etc/proxenos-agora/snapshot.bin
+active
+NRestarts=0
+ActiveEnterTimestamp=Mon 2026-08-10 22:15:19 UTC
+Sep 21 18:33:19 proxenos-relay-1 proxenos-agora[761118]: 2026-09-21T18:33:19.167591Z  INFO agora: snapshot_installed source=publish epoch=23 members=9
+Sep 21 18:36:21 proxenos-relay-1 systemd[1]: Reloading proxenos-agora.service - Proxenos agora — base coordinator: relay + membership distribution (byzantion/2.2)...
+Sep 21 18:36:21 proxenos-relay-1 systemd[1]: Reloaded proxenos-agora.service - Proxenos agora — base coordinator: relay + membership distribution (byzantion/2.2).
+Sep 21 18:36:21 proxenos-relay-1 proxenos-agora[761118]: 2026-09-21T18:36:21.501387Z  INFO proxenos_agora::run_loop: SIGHUP: boot snapshot already current epoch=23
+Sep 21 18:36:21 proxenos-relay-1 proxenos-agora[761118]: 2026-09-21T18:36:21.501462Z  INFO proxenos_agora::run_loop: SIGHUP: epoch floors cleared forgotten=1

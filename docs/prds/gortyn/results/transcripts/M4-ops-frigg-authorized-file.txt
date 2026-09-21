@@ -1,0 +1,46 @@
+# P2b frigg authorized file — 2026-09-21T18:19:26Z
+## session A (held open)
+Master running (pid=48083)
+## pre-state
+total 4
+drwx------. 2 core core unconfined_u:object_r:ssh_home_t:s0  22 Jun 27 00:00 .
+drwx------. 3 core core unconfined_u:object_r:ssh_home_t:s0  54 Sep  1 19:33 ..
+-rw-------. 1 core core unconfined_u:object_r:ssh_home_t:s0 101 Jun 27 00:00 ignition
+e48b68668b7bcea29a64c6ec367a5a5142cfb1cb72f0bd9e2b29cc974a78b5b1  /var/home/core/.ssh/authorized_keys
+1678da49a35be3a11518dee94953715fb493700592022c4f05773e2437f3e0ca  /var/home/core/.ssh/authorized_keys.d/ignition
+## write
+total 8
+drwx------. 2 core core unconfined_u:object_r:ssh_home_t:s0  52 Sep 21 18:19 .
+drwx------. 3 core core unconfined_u:object_r:ssh_home_t:s0  54 Sep  1 19:33 ..
+-rw-------. 1 core core unconfined_u:object_r:ssh_home_t:s0 101 Jun 27 00:00 ignition
+-rw-------. 1 core core unconfined_u:object_r:ssh_home_t:s0 581 Sep 21 18:19 proxenos-agent-forward
+-- fps in new file:
+256 SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc agent-fwd-counted-2026-09 (ED25519)
+256 SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w agent-fwd-control-2026-09 (ED25519)
+256 SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU agent-fwd-demo-2026-09 (ED25519)
+256 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY agent-door-scratch-thor-2026-09 (ED25519)
+-- untouched files:
+e48b68668b7bcea29a64c6ec367a5a5142cfb1cb72f0bd9e2b29cc974a78b5b1  /var/home/core/.ssh/authorized_keys
+1678da49a35be3a11518dee94953715fb493700592022c4f05773e2437f3e0ca  /var/home/core/.ssh/authorized_keys.d/ignition
+## session B — thor's ordinary access, fresh connection
+B ok: frigg 2026-09-21T18:19:29Z
+## odin-dev -> frigg, one login per new key, through odin-dev's stock agent
+[agent-fwd-counted-2026-09] debug1: Server accepts key: /home/dustin/.ssh/agent-fwd-counted-2026-09.pub ED25519 SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc explicit agent
+[agent-fwd-counted-2026-09] Authenticated to 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (via proxy) using "publickey".
+[agent-fwd-counted-2026-09] debug1: Sending command: echo admitted-as $(whoami)
+[agent-fwd-counted-2026-09] admitted-as core
+[agent-fwd-control-2026-09] debug1: Server accepts key: /home/dustin/.ssh/agent-fwd-control-2026-09.pub ED25519 SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w explicit agent
+[agent-fwd-control-2026-09] Authenticated to 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (via proxy) using "publickey".
+[agent-fwd-control-2026-09] debug1: Sending command: echo admitted-as $(whoami)
+[agent-fwd-control-2026-09] admitted-as core
+[agent-fwd-demo-2026-09] debug1: Server accepts key: /home/dustin/.ssh/agent-fwd-demo-2026-09.pub ED25519 SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU explicit agent
+[agent-fwd-demo-2026-09] Authenticated to 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (via proxy) using "publickey".
+[agent-fwd-demo-2026-09] debug1: Sending command: echo admitted-as $(whoami)
+[agent-fwd-demo-2026-09] admitted-as core
+## thor scratch key (D4) -> frigg, via Bitwarden
+[agent-door-scratch-thor-2026-09] debug1: Server accepts key: /Users/dustin/grant-evidence/3.4/f1-k-thor.pub ED25519 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY explicit agent
+[agent-door-scratch-thor-2026-09] Authenticated to 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (via proxy) using "publickey".
+[agent-door-scratch-thor-2026-09] debug1: Sending command: echo admitted-as $(whoami)
+[agent-door-scratch-thor-2026-09] admitted-as core
+## close session A
+Exit request sent.

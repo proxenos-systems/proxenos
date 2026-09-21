@@ -1,0 +1,5 @@
+# gortyn/4 agent-forwarding scratch keys (fleet-ops 2026-09-21) — remove when gortyn/4.6 closes
+restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBOTwz354o/8LTpUN/i97ewnwWCsNhTWz7t/NKeSirg2 agent-fwd-counted-2026-09
+restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF41WjSQT/Wk5K1H3baPaxuaa9ErCwNQWUK2AWmUQJV+ agent-fwd-control-2026-09
+restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAVQbkzOZYerUtYeq9D2uMeZheO2K48FhIGMzE19NErL agent-fwd-demo-2026-09
+restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII21moGM/v2DJtrsGtXfoyKiOnBMN8go9ZBRfgPTQQED agent-door-scratch-thor-2026-09

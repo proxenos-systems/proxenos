@@ -1,0 +1,21 @@
+# audit bookmarks BEFORE the epoch-23 / seq-5 ceremony — 2026-09-21T18:04:09Z
+mac-dev   grant.set_installed      {"n":77,"last":149262,"ts":"2026-09-18T19:19:38.764514Z"}
+mac-dev   mesh.snapshot_installed  {"n":101,"last":149261,"ts":"2026-09-18T19:19:38.716007Z"}
+mac-dev   grant.set_rejected       {"n":0,"last":null,"ts":null}
+mac-dev   grant.set_aging          {"n":71,"last":149263,"ts":"2026-09-18T19:19:38.765589Z"}
+mac-dev   grant.posture_resolved   {"n":80,"last":149260,"ts":"2026-09-18T19:19:38.699672Z"}
+odin-dev  grant.set_installed      {"n":33,"last":23326,"ts":"2026-09-19T02:48:36.580420549Z"}
+odin-dev  mesh.snapshot_installed  {"n":58,"last":23325,"ts":"2026-09-19T02:48:36.558444422Z"}
+odin-dev  grant.set_rejected       {"n":0,"last":null,"ts":null}
+odin-dev  grant.set_aging          {"n":30,"last":23327,"ts":"2026-09-19T02:48:36.580587652Z"}
+odin-dev  grant.posture_resolved   {"n":30,"last":23324,"ts":"2026-09-19T02:48:36.544136305Z"}
+frigg     grant.set_installed      {"n":12,"last":2896,"ts":"2026-09-17T04:38:15.413617023Z"}
+frigg     mesh.snapshot_installed  {"n":218,"last":2895,"ts":"2026-09-17T04:38:15.310113374Z"}
+frigg     grant.set_rejected       {"n":0,"last":null,"ts":null}
+frigg     grant.set_aging          {"n":6,"last":2897,"ts":"2026-09-17T04:38:15.414822837Z"}
+frigg     grant.posture_resolved   {"n":9,"last":2893,"ts":"2026-09-17T04:38:15.253061393Z"}
+fulla     grant.set_installed      {"n":8,"last":945,"ts":"2026-09-15T03:27:31.874262Z"}
+fulla     mesh.snapshot_installed  {"n":8,"last":944,"ts":"2026-09-15T03:27:31.799767Z"}
+fulla     grant.set_rejected       {"n":0,"last":null,"ts":null}
+fulla     grant.set_aging          {"n":7,"last":946,"ts":"2026-09-15T03:27:31.882235Z"}
+fulla     grant.posture_resolved   {"n":6,"last":943,"ts":"2026-09-15T03:27:31.781852Z"}

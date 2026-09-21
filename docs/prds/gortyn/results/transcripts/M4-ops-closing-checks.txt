@@ -1,0 +1,18 @@
+# P6 closing checks + P7 archive — 2026-09-21T18:39:45Z
+## serve_agent / forward-seat keys per seat (expect 0 — records stay inert)
+mac-dev: 0
+odin-dev: 0
+frigg-mesh: 0
+fulla-mesh: 0
+## posture unchanged
+mac-dev: enforce = "on"
+## mac-dev daemon pid (95719 at P0 ⇒ no restart; M5 stamps intact)
+95719
+## archive
+48044048c08278527b4796252e2643b9844757b36cf306fa15f97e1caca9b05e  /Users/dustin/m24-artifacts/snapshot-23.bin
+8dae2411f39f713e59f81c9625b42b8f13be5e21f30839b7c14e745602da2197  /Users/dustin/m24-artifacts/grant-set-5.bin
+## timeline
+t0 compose      2026-09-21T18:14:53Z
+issued_at       2026-09-21T18:29:20Z
+t_end mac-dev   2026-09-21T18:33:17.413303Z (grant.set_installed seq 183040)
+fleet converged 2026-09-21T18:36:21Z (fsn1 reload)

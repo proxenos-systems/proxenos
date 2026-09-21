@@ -23,7 +23,12 @@ standing `verify_snapshot`/`dump_members` pair.
   epoch's snapshot AND the next seq's grant set in one Face-ID window, and
   exports both artifacts. Membership-only ceremonies stay expressible
   forever (`--grants-none` → `{"op":"none"}`: no set signed, the plane
-  structurally untouched, `last_signed_seq` does not move).
+  structurally untouched, `last_signed_seq` does not move). *As built
+  (2026-09-21, the gortyn/4 fleet-ops window):* every re-minted cert's
+  `not_after` is signing time + **30 days**, a constant in the signer with
+  no UI and no composer flag (`future/0130`) — so EVERY ceremony is a
+  validity refresh, no ceremony can ask for a longer one, and the approval
+  screen shows no date for it (`future/0131`).
 - **The signer owns the sequence.** The phone signs at its OWN
   `lastSignedSeq + 1`; the composer's `installed_seq` (and, post-restore,
   the operator's typed reconciliation value) only FLOOR it —
@@ -45,7 +50,12 @@ standing `verify_snapshot`/`dump_members` pair.
 - **Install is inert by default.** Every seat ships `enforce = "off"`;
   installing a set changes no request handling anywhere until a seat is
   taken through the arming runbook. That is what makes this ceremony safe
-  to run before any enforcement decision.
+  to run before any enforcement decision. *Amended 2026-09-21:* that holds
+  for a seat at `off`. **On an ARMED seat the install changes verdicts at
+  once** — mac-dev has been `on` since 2026-09-15 — and a mis-composed
+  `ssh-signing` record fails SILENTLY there (the key is withheld from the
+  identities answer; nothing is denied). An armed seat takes §6's positive
+  control before the window closes.
 - **Abort at any point before the phone signs is clean** (delete the
   request file; nothing distributed). After the phone signs, the set
   either installs or it doesn't — an uninstalled signed set is inert, and
@@ -70,8 +80,15 @@ standing `verify_snapshot`/`dump_members` pair.
       authoritative `user.created` row and its `username`). A grant's
       `subject_user` is the seat's local human UserId — a wrong uuid
       authorizes nobody, visibly, in audit mode.
-- [ ] Per-seat `[grants]` posture confirmed `off` (or absent) everywhere —
-      this ceremony installs; the arming runbook arms.
+- [ ] Per-seat `[grants]` posture READ and recorded — this ceremony
+      installs; the arming runbook arms. *Amended 2026-09-21:* "`off`
+      everywhere" was the first ceremony's precondition, not a standing
+      one; name the armed seats, because §6 owes each a positive control.
+- [ ] The composer tools build on the tree you are standing on.
+      `spikes/iroh-mesh` is in no CI lane: at the 2026-09-21 window it did
+      not compile on the open feature branch and was built from `main`
+      (`results/M4-fleet-ops.md` finding 4). Record the tree and the
+      binaries' hashes.
 - [ ] Bitwarden vault UNLOCKED before any SSH; evidence dir staged
       (`mkdir -p ~/grant-evidence`).
 - [ ] **The clock for the named metric:** the compose host is also a
@@ -154,6 +171,15 @@ omit + NEW id, so a CHANGED row on the phone is never a well-behaved
 composer's widening. EXPECT in the JSON: `version: 5`, the full `grants`
 block, `installed_epoch` = the fleet's. AirDrop to the phone.
 
+**A renewal is a widening.** A later `expires_at_unix` on a carried id is
+`WindowWiden`, so extending a standing record is omit + NEW id (the fleet's
+convention: a `-2`, `-3` suffix), bindings byte-identical. The composer then
+reports `0 carried id(s)` and `N installed id(s) not carried forward`, a
+counted record starts a FRESH budget, and the phone shows N revocations and
+N additions with nothing pairing them (`future/0131`) — hand the approver an
+old → new table whose only deltas are the id and the window, and diff the
+renewed bindings against the PREVIOUS set's signed bindings at §5.
+
 ## 4. Phone: approve + sign
 
 EXPECT at import, in screen order — Membership (every continuing member
@@ -221,10 +247,19 @@ interval, default 5 s):
      t_end**;
    - the app's Grants pane (tag 99 — the read surface): the installed
      set renders at `$SEQ` with every record's semantics.
+
+   `query-audit` prints ONE JSON array, not JSON lines; bookmark each
+   kind's last `sequence` BEFORE the ceremony and read back with `--since`.
 4. A refused candidate surfaces as `grant.set_rejected` with the reason
    (`rollback_refused` on a stale seq; a verify failure names itself) —
    an absent row plus an absent install row means the file never landed
    at `set_path`; fix the path, the poller takes it on the next tick.
+5. **On every ARMED seat, the positive control** (the arming runbook §4's,
+   re-run because the set changed under it): one served SIGN with each
+   renewed signing record's key through a brokered sandbox —
+   `grant.allowed{grant_id: <the NEW id>, advisory: false}` adjacent to
+   `agent.request{outcome: served, key_covered: true}`. A failure is tier 3
+   (§8): compose `$SEQ + 1` now.
 
 fsn1 (agora): ordinary epoch boot-file refresh only —
 `scp snapshot-$NEW_EPOCH.bin` + `install -o proxenos -g proxenos -m 0600

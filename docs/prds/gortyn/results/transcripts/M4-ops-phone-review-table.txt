@@ -1,0 +1,27 @@
+# Phone review table — epoch 22→23, grant seq 4→5 (check the phone AGAINST this, not the reverse)
+
+Expect on the approve button: **REVOKED 6 · ADDED 10 · CHANGED 0**. Every ADDED card carries a LONG-LIVED badge (90 d > half the class ceiling) — expected.
+All windows: not_before = compose time, expires = +90 d (~2026-12-20). All `human_in_loop: false`.
+
+## REVOKED (6) → re-ADDED under a new id; the ONLY deltas are the id and the window
+| REVOKED id | ADDED id | class · seat | what must read identically |
+|---|---|---|---|
+| ssh-odin-dev-from-mac-dev | ssh-odin-dev-from-mac-dev-2 | ssh-admission · odin-dev | dialer mac-dev · service ssh |
+| ssh-frigg-from-mac-dev | ssh-frigg-from-mac-dev-2 | ssh-admission · frigg | dialer mac-dev · service ssh |
+| ssh-frigg-from-odin-dev | ssh-frigg-from-odin-dev-2 | ssh-admission · frigg | dialer odin-dev · service ssh |
+| ssh-fulla-from-mac-dev-odin-dev | ssh-fulla-from-mac-dev-odin-dev-2 | ssh-admission · fulla | dialers mac-dev + odin-dev · service ssh |
+| offload-hosted-fallback-mac-dev-2 | offload-hosted-fallback-mac-dev-3 | inference-egress · mac-dev | anthropic · api.anthropic.com · claude-haiku-4-5 · any request class · use_count 500 (a FRESH 500) |
+| ssh-signing-mac-dev-github | ssh-signing-mac-dev-github-2 | ssh-signing · mac-dev | requester: the seat itself · key SHA256:d0AFOTw1… · userauth · user git · GitHub's 3 host keys (+DiY3wvv… / p2QAMXNI… / uNiVztks…) · uncounted |
+
+## ADDED — forwarding (4). Each: userauth · user `core` · destination = frigg's 3 host keys (YfTPjsN2… / c8SwJ6pd… / mSuKTEAn…) · NOT self-requester
+| ADDED id | seat (enforces) | requester row MUST name | key fp | use_count |
+|---|---|---|---|---|
+| agent-fwd-odin-dev-from-mac-dev-counted | odin-dev | **mac-dev** | SHA256:o8lbKvpr… | **20** |
+| agent-fwd-odin-dev-from-mac-dev-control | odin-dev | **mac-dev** | SHA256:8hQEGLRn… | none (uncounted) |
+| agent-fwd-odin-dev-from-mac-dev-demo | odin-dev | **mac-dev** | SHA256:yJtSN3eJ… | **50** |
+| agent-fwd-mac-dev-from-odin-dev | mac-dev | **odin-dev** | SHA256:d0AFOTw1… | **100** |
+
+## ABORT (do not Face-ID) if
+a loss-path / restore-reconciliation prompt at import · baseline not epoch 22 / 9 members · any REVOKED id not in the six above ·
+ANY CHANGED row · a forwarding card with no `requester` row or the wrong seat · a NEW-user badge · a revoke-everything toggle ·
+membership section shows anything but 9 unchanged · relays anything but fsn1.

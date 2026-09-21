@@ -1,0 +1,293 @@
+{
+ "leg": "M4-ops",
+ "what": "gortyn/4 fleet-ops window \u2014 epoch 22\u219223, grant seq 4\u21925; NOT a milestone record; gortyn/4.6 lifts `leg_block` into M4.6.jsonl",
+ "started": "2026-09-21T18:02:34Z",
+ "ended": "2026-09-21T18:56:00Z",
+ "tools": {
+  "head": "b21ce1329fa0d28f29dfb31a9fcb824ff317cab5",
+  "branch": "main",
+  "tree_clean": true,
+  "why_not_the_feature_branch": "spikes/iroh-mesh does not build at gortyn/phase-4 6c61149e (m11.rs: Join<RecvStream,SendStream>: MeshStream)",
+  "spike_binaries": "M4-ops-tools.txt"
+ },
+ "seats": {
+  "mac-dev": {
+   "host": "thor",
+   "proxd_current": "a2215e4",
+   "posture": "on"
+  },
+  "odin-dev": {
+   "host": "odin",
+   "proxd_current": "a2215e4",
+   "posture": "off"
+  },
+  "frigg": {
+   "host": "frigg",
+   "proxd_current": "ddd6922",
+   "posture": "off"
+  },
+  "fulla": {
+   "host": "fulla",
+   "proxd_current": "ddd6922",
+   "posture": "off"
+  }
+ },
+ "leg_block": {
+  "evidence_prefix": "M4-ops",
+  "epoch_before": 22,
+  "epoch_after": 23,
+  "seq_before": 4,
+  "seq_after": 5,
+  "members": 9,
+  "members_carried_identical": 9,
+  "members_new": 0,
+  "members_dropped": 0,
+  "cert_not_after_before": [
+   "2026-10-14T17:40:17Z"
+  ],
+  "cert_not_after": [
+   "2026-10-21T18:29:20Z"
+  ],
+  "issued_at_unix": 1790015360,
+  "records_verified": 10,
+  "revoked": [
+   "offload-hosted-fallback-mac-dev-2",
+   "ssh-frigg-from-mac-dev",
+   "ssh-frigg-from-odin-dev",
+   "ssh-fulla-from-mac-dev-odin-dev",
+   "ssh-odin-dev-from-mac-dev",
+   "ssh-signing-mac-dev-github"
+  ],
+  "records": [
+   {
+    "grant_id": "agent-fwd-mac-dev-from-odin-dev",
+    "class": "ssh-signing",
+    "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+    "use_count": 100,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": [
+     "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+    ],
+    "key_fingerprints": [
+     "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+    ]
+   },
+   {
+    "grant_id": "agent-fwd-odin-dev-from-mac-dev-control",
+    "class": "ssh-signing",
+    "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+    "use_count": null,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": [
+     "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    ],
+    "key_fingerprints": [
+     "SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w"
+    ]
+   },
+   {
+    "grant_id": "agent-fwd-odin-dev-from-mac-dev-counted",
+    "class": "ssh-signing",
+    "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+    "use_count": 20,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": [
+     "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    ],
+    "key_fingerprints": [
+     "SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc"
+    ]
+   },
+   {
+    "grant_id": "agent-fwd-odin-dev-from-mac-dev-demo",
+    "class": "ssh-signing",
+    "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+    "use_count": 50,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": [
+     "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    ],
+    "key_fingerprints": [
+     "SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU"
+    ]
+   },
+   {
+    "grant_id": "offload-hosted-fallback-mac-dev-3",
+    "class": "inference-egress",
+    "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+    "use_count": 500,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": null,
+    "key_fingerprints": null
+   },
+   {
+    "grant_id": "ssh-frigg-from-mac-dev-2",
+    "class": "ssh-admission",
+    "seat_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+    "use_count": null,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": null,
+    "key_fingerprints": null
+   },
+   {
+    "grant_id": "ssh-frigg-from-odin-dev-2",
+    "class": "ssh-admission",
+    "seat_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+    "use_count": null,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": null,
+    "key_fingerprints": null
+   },
+   {
+    "grant_id": "ssh-fulla-from-mac-dev-odin-dev-2",
+    "class": "ssh-admission",
+    "seat_device_uuid": "9b412944-0cff-47cc-a1d8-9da529b81d41",
+    "use_count": null,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": null,
+    "key_fingerprints": null
+   },
+   {
+    "grant_id": "ssh-odin-dev-from-mac-dev-2",
+    "class": "ssh-admission",
+    "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+    "use_count": null,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": null,
+    "key_fingerprints": null
+   },
+   {
+    "grant_id": "ssh-signing-mac-dev-github-2",
+    "class": "ssh-signing",
+    "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+    "use_count": null,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465,
+    "requester_device_uuids": [],
+    "key_fingerprints": [
+     "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+    ]
+   }
+  ],
+  "counted_record": "agent-fwd-odin-dev-from-mac-dev-counted",
+  "counted_n": 20,
+  "control_record": "agent-fwd-odin-dev-from-mac-dev-control",
+  "demo_record": "agent-fwd-odin-dev-from-mac-dev-demo",
+  "second_tier_record": "agent-fwd-mac-dev-from-odin-dev",
+  "windows_end": "2026-12-20T18:14:25Z",
+  "t0": "2026-09-21T18:14:53Z",
+  "t_end": "2026-09-21T18:33:17.413303Z",
+  "set_installed_seq": {
+   "mac-dev": 183040,
+   "odin-dev": 24104,
+   "frigg": 3167,
+   "fulla": 1218
+  },
+  "set_rejected": {
+   "mac-dev": 0,
+   "odin-dev": 0,
+   "frigg": 0,
+   "fulla": 0
+  },
+  "serve_agent_set_on": [],
+  "daemon_restarts": 0,
+  "positive_control": {
+   "seat": "mac-dev",
+   "grant_allowed_seq": 184634,
+   "served_sign_seq": 184635,
+   "grant_id": "ssh-signing-mac-dev-github-2",
+   "advisory": false
+  },
+  "artifacts": {
+   "request-23.json": "325d1597a71c4dc0bbd921658d60720fa34983c3410599da237023c811705184",
+   "snapshot-23.bin": "48044048c08278527b4796252e2643b9844757b36cf306fa15f97e1caca9b05e",
+   "grant-set-5.bin": "8dae2411f39f713e59f81c9625b42b8f13be5e21f30839b7c14e745602da2197"
+  },
+  "grants_pane": {
+   "sequence": 5,
+   "records": 10,
+   "all_in_window": true,
+   "read_at": "2026-09-21T18:55:21Z",
+   "files": [
+    "M4-ops-grants-pane-seq5-summary.png",
+    "M4-ops-grants-pane-seq5-detail.png"
+   ]
+  },
+  "phone_backup": "taken by the operator at epoch 23 / seq 5, after convergence (~18:56Z)"
+ },
+ "notes": [
+  "hand-written sidecar, in M3.4-f1-sidecar.json's shape; no validator reads it",
+  "executed at home on the LAN; PROXENOS vault unlocked throughout, no vault switch",
+  "the phone-approval PNGs are 50% downscales; the originals' sha256 are in M4-ops-artifact-hashes.txt",
+  "the frigg authorized-keys write was run by the operator (M4-ops-script-frigg-write.txt)",
+  "PNG files are operator/visual evidence; nothing derives from them"
+ ],
+ "claims": {
+  "M4-ops-artifact-hashes.txt": "9842e1e66da21cbd9ed5917c3feecad2f1e973fe40ebabd522adbdc172c80874",
+  "M4-ops-bookmarks.txt": "f8db67bbed64110e1d0b33f618ae4d7270c247f86c498d96e58d0b86113d65bc",
+  "M4-ops-closing-checks.txt": "540000f29719d54d25172df01bd82c454ce7f72dffe4aa76cffad86eac2cd84f",
+  "M4-ops-compose-23.txt": "882aafebe5598efb380c6ab00d92cc9f184ada069eadb4e78c928dc8e7dc958d",
+  "M4-ops-dump-epoch23.json": "2ef87d178a1651e2281a0e04de0b68a0a86f306fc6ca2337680336b36de21bc7",
+  "M4-ops-fingerprints.txt": "2e010a3a5839fa13edd552ffb38234f039773680ba8471fab99d5a3c97b2c930",
+  "M4-ops-frigg-authkeys-before.txt": "efb4a0a9a5dc3769a0b03d812d716982f170831bacf2189aba60cfdf6e79d22c",
+  "M4-ops-frigg-authorized-file-content.txt": "703e1fd4f50a1a7fb607ecf8c1e74b944226f74498f5c9e6092adda41d2b3122",
+  "M4-ops-frigg-authorized-file.txt": "1330db9d17c62b8659507f585016cce43d0b3d2fac9143c3530d96c9b91a9c62",
+  "M4-ops-fsn1-reload.txt": "904655dffd8c8c0efecce2fe678968ff8d93d91cae56f402b10fee548e6ce909",
+  "M4-ops-grants-pane-seq5-detail.png": "9aa3eb44f689eb5e99cfe7f474235d2149c206a0562c47bed0e9f95561572a8e",
+  "M4-ops-grants-pane-seq5-summary.png": "f40ab997eadf4a2d075d0528562002e3e374cd1914841e44769fee92cde8d7c2",
+  "M4-ops-grants-seq5.json": "9fae206674787fb83058b9fe422d41341d62a36b0133fbc855f4e17f0a6f3e00",
+  "M4-ops-install-frigg.txt": "248a2dabf2e2fcd623a074a7ee53ebb604f8743421e29254b19024be245071a8",
+  "M4-ops-install-fulla.txt": "5e67308a0593008c940611ec985e2d66acf1243f2dc27c1462f59b0998be988a",
+  "M4-ops-install-mac-dev.txt": "2dcde876aa945e80e62bf2b126c03fd986a919622f1caac875da744d4d5a6cf0",
+  "M4-ops-install-odin-dev.txt": "6915518002cab1173ccc7d1189bf9f9f41df4a7f8d7b6d5e4dcae2ff0766d2be",
+  "M4-ops-live-inputs.txt": "f3e401d399db28d63f44f30df2cf0015e601ec223a3afc1467d40d87e22963db",
+  "M4-ops-members-join-23.json": "367415d607882ab8a06d6fa156a2eff3b4d0802227f678ca77a365531200fd61",
+  "M4-ops-odin-dev-keys.txt": "29b833cea7b6a5b39a2f25ab57ce75e5490fcce5f167cfec15db0b35bbec14ac",
+  "M4-ops-offline-verify.txt": "25eb288adbccf66ca7c90967c7e31d8ec27c88bb8ed418deda5af6e3da9812f5",
+  "M4-ops-phone-approval-01.png": "eb11c19c9792d758170352e49ec8e9dc037489e4c78d2b223823af0709d5770f",
+  "M4-ops-phone-approval-02.png": "1a7ca0609a8e0e4a52e7ca54bae1cdf100b26d522b3745b44f4b65a390330bde",
+  "M4-ops-phone-approval-03.png": "5d68bfc4315147a07ad67c19c7d7cf15d9515cade7778b1d69725c0c1ee6edfd",
+  "M4-ops-phone-approval-04.png": "69df5c16c142a70c57af5a44276750991779929d135e00955171157a41b2f868",
+  "M4-ops-phone-approval-05.png": "3570bd57e6dabbd6f4c0a7b9daad77554000359862f99d49dce74836521e2e94",
+  "M4-ops-phone-approval-06.png": "23624d53f6d3a799517fffe792ed0406d0979dae45aa9fe63f80964a97bf52ef",
+  "M4-ops-phone-approval-07.png": "ec75fd9f11e591a2ee751a3d88ab3b609079b9cdd0480cfe6f3ea6bc01f8d40b",
+  "M4-ops-phone-approval-08.png": "16b88154cb7e1e6009737532d35a7d1784900a7677641d71d601800ff45755cf",
+  "M4-ops-phone-approval-09.png": "1a530920ac6d17cec1e99d4a699c4d120ad3fea3d964c58d0cb12cc7238f32cf",
+  "M4-ops-phone-approval-10.png": "30ce5c075d5b6cc35ceecc0b623969b4b3e839e14286277dd78c4eb95dffb98f",
+  "M4-ops-phone-approval-11.png": "36d2ae4dcbed14c63b89c8f36376287db461d2de9129154cbd67e34ad70293b8",
+  "M4-ops-phone-approval-ocr.txt": "b883d3138718722b3fb1664768429c378565e9a1dbd7ceb48de58e78de88aef5",
+  "M4-ops-phone-approval-review.txt": "2811c4c25487f8dbe09e305761d7da82232c50aade3decb279b8b6e25e9b72f9",
+  "M4-ops-phone-review-table.txt": "347bd93d6348e4163c3e29914b764b98a22e5f7a1987623d4dd227ff4350d18e",
+  "M4-ops-positive-control.txt": "ccd4418240fdbbc3b04efc6739b837ae73f6d7f395c9252abd1139a7a5d4f0e9",
+  "M4-ops-preflight-reach.txt": "8a1a74f06f836c571554202b9105d9bf346a0b4a2847f5f179faf2eab86aaadb",
+  "M4-ops-preflight-seats.txt": "ee80e6c494f6408982b7697b00f3c6a7ed2eb5acef9a387897998963aa4357ed",
+  "M4-ops-presign-check.txt": "d060f135cae7c76d8f86fc7d1996128828ebc78d3500e143c964e6948bfaf015",
+  "M4-ops-script-frigg-write.txt": "0b0e7069f92a1aa386816e24d83b13b150baf52e99a6a530b8d8c10c3e7813a0",
+  "M4-ops-script-mk-manifest.txt": "657560671de66eda64dea9b662920ed4411faba2aa0e37f3c3474046c606ec96",
+  "M4-ops-script-ops-fpcheck.txt": "03e2ec077f32fe83588e87e73b4625786d0664f04a124639cbb568e643904b91",
+  "M4-ops-set-installed-frigg.jsonl": "7923b76814e9a342e145cd62b854dfd9cb942de2a8faa80ae0ec5e628e30d424",
+  "M4-ops-set-installed-fulla.jsonl": "7fc0211c67142333f0cf49e1fe5b8da3b41abc2fd2a64026f8ba55cf97fba151",
+  "M4-ops-set-installed-mac-dev.jsonl": "def807771b2ab4a11df87820fd298bc73204b6fa5d66dafb0d6003d06f3a9865",
+  "M4-ops-set-installed-odin-dev.jsonl": "a70ce4bd73f9c93e74f03f9a9ffb7c4a9bf1f9bc627c8cd6368604192f6587f0",
+  "M4-ops-snapshot-installed-frigg.jsonl": "cbe012978e9588ef4d9f325ab9920065febec5c4f11b591bfd1bdf23fa8372ec",
+  "M4-ops-snapshot-installed-fulla.jsonl": "60ff98dde30120ab346c5f275f13a68089d89b93ed5cba5e0a28663072541cea",
+  "M4-ops-snapshot-installed-mac-dev.jsonl": "3c64d4e168e35aa9ea5eb19aa53de2ce8981ed90dd30a1668878bcededb18fda",
+  "M4-ops-snapshot-installed-odin-dev.jsonl": "52a68dad54902d67a92a799dac71b89fc4e5e0f9598fefc5a00d5d7e03baa7f4",
+  "M4-ops-stopped-seats.txt": "1c26af88a715a3196bdf51127a82d881a0477ec83059d2ec1f67576f1dbba1ee",
+  "M4-ops-subjects.txt": "25ad4ac6fa5a0a45cd06c8b5f73b6584a383bf61953378ec9226ab7e08277b87",
+  "M4-ops-tag98-after-mac-dev.json": "cf25dcf65f30ed6ce573a324f466465ffe4a1d84f5b544007a3073497823a97d",
+  "M4-ops-tag98-before-mac-dev.json": "01afd87bcd641ed262d6a2a40390c6ac5b0ae60544074c78dfd2fae1b3249092",
+  "M4-ops-tools.txt": "43191d310985823c289cb594939e797f11e1d094a9ba01864edee4e297d17d3a",
+  "M4-ops-verify-set-5.json": "6032d3d3de386e8a2ce0a6da7c5869f0d8a3877e34d420b7ce3e77947342fa1b",
+  "M4-ops-verify-snapshot-23.txt": "f7699f8e757012aaaf4783370a3b24ce63060a0ba51ece1fc3578784e8040da0"
+ }
+}

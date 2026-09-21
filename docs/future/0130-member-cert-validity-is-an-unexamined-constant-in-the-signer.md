@@ -1,0 +1,84 @@
+# future/0130 — member-cert validity is an unexamined constant in the signer
+
+> **Status:** Open
+> **Kind:** design-input
+> **Blocking:** Not blocking. Every ceremony re-mints every member cert with
+> `not_after` = signing time + `CeremonyEngine.defaultValiditySeconds`
+> (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift`), which is 30 days.
+> The value has two references in the app, no UI, no composer flag and no
+> recorded rationale, and no verifier enforces a ceiling on it — envelopes cap
+> at 7 days and grants at their class ceiling, a member cert at nothing. With
+> renewal a manual, attended, AirDrop-proximity ceremony, 30 days makes the
+> cert the fleet's binding cadence and its lapse a synchronized cliff: all
+> nine certs are minted in one Face-ID window, so a missed ceremony plus any
+> daemon restart partitions the whole fleet — including the mesh path to the
+> loopback-only seats — and at `on` it is a silent git outage in sandboxes.
+> Surfaced at the gortyn/4 fleet-ops window (2026-09-21,
+> `docs/prds/gortyn/results/M4-fleet-ops.md` finding 1), whose early run moved
+> the cert deadline by seven days while every grant it minted runs ninety.
+> **Trigger:** the live-factor-channel ADR (use-driven refresh), which decides
+> the number; or, before it, use-driven refresh slipping past mid-October
+> 2026, or an expected absence from the phone + composer of more than about
+> two weeks — either flips the constant to 90 days as a stopgap.
+> **Related:** [future/0100](0100-ceremony-grant-auto-extension.md) (the
+> grant-side twin), [future/0116](0116-aging-band-warning-names-only-the-set-age.md),
+> [future/0120](0120-membership-is-time-blind-between-snapshot-installs.md),
+> [future/0131](0131-the-approval-surface-after-the-first-renewal-shaped-ceremony.md).
+
+## Ruled 2026-09-21: it stays 30 days for now
+
+Decided with the operator at the window. The reasoning, so it can be re-opened
+if a deciding fact changes:
+
+- **The number is decided once, with the refresh interval known.** Validity
+  should be about two to three times the interval between refresh
+  opportunities. Today that opportunity is an attended ceremony; with
+  approval-driven refresh it is "whenever the phone approves anything", and
+  the right validity is then short — an unused fleet decays, a used one
+  persists. Changing the signer's constant to a stopgap now and again within
+  weeks is churn in the most sensitive file in the tree.
+- **The cadence does not bind meanwhile.** Ceremonies since July have been
+  3–15 days apart, driven by development; gortyn/4.6 needs an omission
+  ceremony and a detach ceremony (P4-56), and the live-factor phase is
+  phone-heavy. Each re-mints every cert for another 30 days.
+- **Changing it is cheap when wanted.** `assert-bounded-egress.sh`'s
+  byte-unchanged list is a merge-base tripwire proving a change that CLAIMS
+  not to touch the signing paths did not — not a freeze; a deliberate
+  one-line edit is legitimate, its diff goes in the commit body, and nothing
+  on the wire or in the committed vectors moves. The cost is that there is no
+  iOS CI lane: build, deploy to the device, and confirm the baseline line
+  still reads the current epoch and member count.
+
+## What the stopgap number would be, and why
+
+| validity | aging WARN (fires when a cert expires within half the 90-day staleness ceiling) | validity-only ceremonies a year | against the bounds the system already declares |
+|---|---|---|---|
+| 30 d | ALWAYS on — `future/0116`; the instrument is useless | 12 or more | tighter than the 90-day set-staleness bound it sits beside |
+| 60 d | from day 15 | about 6 | — |
+| **90 d** | **from day 45 — the half-life** | about 4 | equals the set-staleness ceiling AND the smallest grant class ceiling: one fleet-wide horizon |
+| 180 d | too late to matter | unchanged — 90-day grants force the cadence | exceeds the staleness bound; buys nothing |
+
+What a longer cert costs in security is small: revocation is by epoch and
+swept every tick, and expiry is judged once, at snapshot install
+(`future/0120`), so it bounds only a revoked seat that never hears the newer
+snapshot — a case the 90-day staleness ceiling already accepts.
+
+## What the ADR inherits
+
+- **A seat-side ceiling on member-cert validity**, enforced at `verify_cert`
+  like the envelope's and the grant classes'. Verifier policy is
+  strictness-only, so adding one is allowed; it must exist before validity
+  becomes a variable the signer chooses per ceremony.
+- **Refresh only below half-life.** A refresh is a new epoch — a snapshot
+  publish and a sweep wake on every seat — so one per approval is churn; one
+  per half-life is the sliding window.
+- **The refresh is a line on the approval**, never silent: "also renews N
+  seats to DATE". Today's approval says "a re-mint refreshing validity
+  windows" and shows no date at all (`future/0131`).
+- **Most of the mechanism exists**: a validity-only re-mint is
+  `compose-request --grants-none`, and the coordinator already distributes
+  snapshots install-iff-greater. What is missing is the request reaching the
+  phone without AirDrop.
+- **The cliff stays synchronized** — every ceremony re-mints all certs — so
+  the warning has to work (`future/0116`) and the days-to-lapse belongs in
+  front of the operator, not in a DEBUG row.

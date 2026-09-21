@@ -1,0 +1,29 @@
+# P2a keys on odin-dev (K) — 2026-09-21T18:05:24Z
+generated agent-fwd-counted-2026-09
+generated agent-fwd-demo-2026-09
+Enter passphrase for agent-door-scratch-odin-2026-09: added agent-fwd-counted-2026-09
+added agent-fwd-demo-2026-09
+-- agent now holds:
+256 SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc agent-fwd-counted-2026-09 (ED25519)
+256 SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU agent-fwd-demo-2026-09 (ED25519)
+-- pubs:
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFarOWx9iDrfmqE/0QvsVi5Wxaeda62ZocJ/C2vKIa0n agent-door-scratch-odin-2026-09
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBOTwz354o/8LTpUN/i97ewnwWCsNhTWz7t/NKeSirg2 agent-fwd-counted-2026-09
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAVQbkzOZYerUtYeq9D2uMeZheO2K48FhIGMzE19NErL agent-fwd-demo-2026-09
+
+# P2a' control key — K2 (agent-door-scratch-odin-2026-09) is passphrase-protected: ssh-add prompted and did not load; K2 left untouched; plan fallback taken — 2026-09-21T18:05:33Z
+generated agent-fwd-control-2026-09
+added agent-fwd-control-2026-09
+-- agent now holds:
+256 SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc agent-fwd-counted-2026-09 (ED25519)
+256 SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU agent-fwd-demo-2026-09 (ED25519)
+256 SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w agent-fwd-control-2026-09 (ED25519)
+-- pub:
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF41WjSQT/Wk5K1H3baPaxuaa9ErCwNQWUK2AWmUQJV+ agent-fwd-control-2026-09
+-- perms:
+-rw-------. 1 dustin dustin 419 Sep 21 11:05 agent-fwd-control-2026-09
+-rw-r--r--. 1 dustin dustin 107 Sep 21 11:05 agent-fwd-control-2026-09.pub
+-rw-------. 1 dustin dustin 419 Sep 21 11:05 agent-fwd-counted-2026-09
+-rw-r--r--. 1 dustin dustin 107 Sep 21 11:05 agent-fwd-counted-2026-09.pub
+-rw-------. 1 dustin dustin 419 Sep 21 11:05 agent-fwd-demo-2026-09
+-rw-r--r--. 1 dustin dustin 104 Sep 21 11:05 agent-fwd-demo-2026-09.pub

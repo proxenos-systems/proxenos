@@ -1,0 +1,43 @@
+# future/0131 — the approval surface after the first renewal-shaped ceremony
+
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** low
+> **Blocking:** Not blocking. Three things the Proxenos Root approval screen
+> did at the gortyn/4 fleet-ops window (2026-09-21; 6 revoked, 10 added; the
+> eleven screenshots are `docs/prds/gortyn/results/transcripts/M4-ops-phone-approval-*.png`),
+> each bearing on what the approver can actually check. (1) **A character
+> that is not in the value, inside a fingerprint.** iOS soft-wraps a long
+> `SHA256:` fingerprint and draws a hyphenation dash at the break —
+> `SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFm–` / `AuY9M/KFk` — in the one
+> field a human compares character by character. A `SHA256:` fingerprint's
+> base64 cannot contain `-`, so it is detectable, but only by someone who
+> knows that. (2) **The membership section shows no date.** It says "a
+> re-mint refreshing validity windows" and "9 unchanged"; the `not_after` the
+> signature commits every member to is never rendered
+> ([future/0130](0130-member-cert-validity-is-an-unexamined-constant-in-the-signer.md)).
+> (3) **A renewal reads as unrelated revocations and additions.** Narrow-only
+> makes a window extension omit + new id, correctly, but the screen lists six
+> removals and, further down among unrelated additions, six adds; pairing
+> them and showing "only the id and the window changed" is what makes the
+> diff reviewable rather than an inventory — and it is the approval-surface
+> half of [future/0100](0100-ceremony-grant-auto-extension.md). The run
+> compensated off-device: a composer-side old→new table, on-device OCR of the
+> screenshots compared mechanically against the manifest, and the offline
+> verify of the signed bytes.
+> **Trigger:** the next change to `GrantDiff.swift` / `MembershipDiff.swift`,
+> or the live-factor-channel work, which makes the phone's screen the ONLY
+> review surface (no composer-side table beside it).
+
+Remedies, smallest first: render fingerprints in fixed-width chunks with
+explicit breaks (no layout-inserted characters; group in fours or eights so
+the eye can index); add the new `not_after` to the membership summary line;
+pair a revoked and an added record whose class, seat, subject and binding are
+equal and render the pair as RENEWED with field-level old → new rows, the way
+CHANGED already does; collapse unchanged-shape cards behind a count. Sixteen
+cards in one scroll took eleven screenshots to record.
+
+`GrantDiff.swift` is on `assert-bounded-egress.sh`'s byte-unchanged list
+because "a quiet edit here changes what a human believes they are signing" —
+that is the reason to make this edit deliberately and reviewed, not a reason
+to leave it.

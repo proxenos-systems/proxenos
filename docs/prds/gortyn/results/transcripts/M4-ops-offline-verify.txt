@@ -1,0 +1,54 @@
+# P5 offline verify — 2026-09-21T18:30:32Z — BEFORE any install; root = the fleet's INSTALLED root-pub.sec1, not the exported copy
+## root: installed vs exported
+IDENTICAL 9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c
+9ed016bec53df028
+## artifact hashes
+325d1597a71c4dc0bbd921658d60720fa34983c3410599da237023c811705184  request-23.json
+48044048c08278527b4796252e2643b9844757b36cf306fa15f97e1caca9b05e  snapshot-23.bin
+8dae2411f39f713e59f81c9625b42b8f13be5e21f30839b7c14e745602da2197  grant-set-5.bin
+## verify_snapshot (production)
+{
+  "admitted": [
+    {
+      "confirmation_words": "bulldog-oranges-vermont-oregon",
+      "device_uuid": "23ce9d5d-e370-4b66-94c0-76ee83475710"
+    },
+    {
+      "confirmation_words": "jersey-stairway-georgia-oregon",
+      "device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    },
+    {
+      "confirmation_words": "sweet-delaware-hot-earth",
+      "device_uuid": "605462cd-ae0f-474f-8e31-a2f4e9b9c8c2"
+    },
+    {
+      "confirmation_words": "venus-white-robin-seven",
+      "device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4"
+    },
+    {
+      "confirmation_words": "bulldog-network-seven-robert",
+## verify_grant_set
+exit=0
+{"verified":true,"seq":5,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790015360,"refresh_interval_secs":null}
+## dump_members
+{"epoch":23,"member_count":9,"revoked":0}
+# P5 semantic checks — 2026-09-21T18:30:45Z
+## snapshot verdict
+{"verified":true,"epoch":23,"admitted":9,"rejected":0}
+## members join 22 x 23 on endpoint_id
+{
+  "carried_identical": 9,
+  "new": 0,
+  "dropped": 0
+}
+## cert not_after (epoch 23)
+usage: date [-jnRu] [-I[date|hours|minutes|seconds|ns]] [-f input_fmt]
+            [ -z output_zone ] [-r filename|seconds] [-v[+|-]val[y|m|w|d|H|M|S]]
+            [[[[mm]dd]HH]MM[[cc]yy][.SS] | new_date] [+output_fmt]
+## issued_at
+2026-09-21T18:29:20Z
+## signed records == manifest (every field; canonical sort)
+IDENTICAL (10 records)
+## six renewed bindings == seq-4 SIGNED bindings (M3.4-f1-verify-set-4.json)
+IDENTICAL (6 bindings)
+## note: neither offline tool prints cert not_after; expected issued_at + 30 d = 2026-10-21T18:29:20Z; read from tag 98 after install

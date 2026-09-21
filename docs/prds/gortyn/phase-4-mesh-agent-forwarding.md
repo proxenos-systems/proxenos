@@ -1019,7 +1019,7 @@ Labels `gortyn/4.x`; evidence `results/M4.x.jsonl`.
 | **4.3 the dialing seat, sandboxes** | tag 29, the recipe + spec fields, `recipe_launch` pre-issuance, the forwarding door (the crossing set, the 1:1-for-life rule, reasons relay), the client surfaces; a light review of what it adds | **G5 baseline taken, bracket PROPOSED**; end-to-end rig; P4-32…47 |
 | **4.3a the evidence-record schema** (docs + tools; a point milestone on the byzantion `M10.5a` precedent — renumbers nothing) | `M4.1` / `M4.2` converted to the referenced schema `M4.3` introduced; `tools/evidence` (build · validate · resolve) and the registry; the rule for when a work item carries a record at all (`docs/plan-template.md` §Evidence); the check in CI's `docs-tracker` job and the pre-push hook | the three records green at their OWN revs; no record of its own — the gate expresses the claim |
 | **4.4 the host door, `enable`, client docs** | decision 14; the OpenSSH probes | P4-48…53 |
-| *fleet-ops window* (not a milestone) | the October ceremony: the validity refresh UNCONDITIONALLY before ~2026-10-07 (certs lapse 2026-10-14, the signing grant 2026-10-24; mac-dev is `on`, so a lapse is a silent git outage in sandboxes); the first forwarding grants and the counted record ride it iff their window covers the projected 4.6 date (the class ceiling is 90 days), else a second window precedes 4.6 — minting early is safe because the records are inert until a seat serves | — |
+| *fleet-ops window* (not a milestone) | the October ceremony: the validity refresh UNCONDITIONALLY before ~2026-10-07 (certs lapse 2026-10-14, the signing grant 2026-10-24; mac-dev is `on`, so a lapse is a silent git outage in sandboxes); the first forwarding grants and the counted record ride it iff their window covers the projected 4.6 date (the class ceiling is 90 days), else a second window precedes 4.6 — minting early is safe because the records are inert until a seat serves. ***As run, 2026-09-21*** *(the early window, ruled 2026-09-19): epoch 22 → 23, grant seq 4 → 5; every record — the six standing ones renewed under new ids, plus the counted record (N = 20), its control, the demo's own and a second tier's — runs to 2026-12-20; the certs run only to 2026-10-21, because cert validity is a 30-day constant in the signer (`future/0130`), so the CERT half of this row recurs and 4.6's own G6 ceremonies carry it. Record: `results/M4-fleet-ops.md`.* | — |
 | **4.5 Windows unchanged** (**requires mjolnir**) | five checks; a separate checkout (its main checkout is dirty on another branch); `cargo-nextest` is not installed there | P4-54 |
 | **4.6 evaluate + close** | G5 ratified or retained; G6 on the real fleet, both orderings; the counted budget exercised; the joint demo recorded; the Checkpoint with a SCHEDULED N; the invariants delta lands; `0.27.0` | **G5–G6** rulings; P4-55…60 |
 
@@ -3762,7 +3762,7 @@ array, the refusal-row budget, the G6 rig, the code security review,
 the client surfaces, the G5 baseline, `M4.3.jsonl`. 4.4: the host door and its
 arm step, `enable --identity-agent`, the client docs with the three OpenSSH
 probes, the arming-runbook pre-serve step, `M4.4.jsonl`. Fleet-ops: the
-ceremony record.
+ceremony record (`results/M4-fleet-ops.md`, `transcripts/M4-ops-*`).
 4.5: `M4.5.jsonl`. 4.6: `M4.6.jsonl` + `M4.6-real-fleet.md`, the joint demo
 script and recording (the gortyn capstone, shared with phases 2 and 3), the
 invariants delta, the close text, `0.27.0`.

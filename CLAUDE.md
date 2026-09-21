@@ -29,10 +29,10 @@ Maintainer notes (stripped from agent context; visible on Read):
 ## Status (snapshot — `git log --oneline` is authoritative)
 
 **Open: gortyn phase 4** (Γ — mesh agent forwarding; `docs/prds/gortyn/`),
-PLANNED. Fleet at epoch 22 / grant seq 4 / 9 members, proxd seats
+PLANNED. Fleet at epoch 23 / grant seq 5 / 9 members, proxd seats
 loopback-only behind the mesh (the Windows seats still answer on :22);
 enforcement `on` at mac-dev — STANDING — off elsewhere, so the re-mint before
-the certs lapse 2026-10-14 (signing grant 2026-10-24) is load-bearing: under
+the certs lapse 2026-10-21 (every grant 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
 
 Registered audit kinds total **60**; workspace version **0.26.0** (the
