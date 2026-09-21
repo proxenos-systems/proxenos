@@ -21,6 +21,11 @@ the root workspace, so:
   never touch it — **iroh stays out of the root dependency graph** until the spike graduates;
 - the CI `license` sweep DOES walk `spikes/` (since the gortyn/2.4 close): every
   `.rs` here carries the SPDX + PBC header like any authored source;
+- the gate DOES `cargo check` the lib + the four ceremony tools (`mesh-root`,
+  `verify_snapshot`, `verify_grant_set`, `dump_members`) from this manifest
+  (`scripts/gate.sh` and CI's `linux` job, since gortyn/4.6-prep) — they
+  path-depend on workspace crates and broke unseen from gortyn/4.1 until a
+  ceremony needed them. No other target here is built by any gate;
 - it has its own `Cargo.lock`.
 
 Build/run it explicitly with `--manifest-path spikes/iroh-mesh/Cargo.toml` (or `cd` in first).

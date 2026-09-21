@@ -8,6 +8,12 @@
 #
 #   cd spikes/iroh-mesh && cargo build
 #
+# ONE exception since gortyn/4.6-prep: `scripts/gate.sh` and CI's `linux` job
+# run `cargo check` on the lib + the four ceremony tools (`mesh-root`,
+# `verify_snapshot`, `verify_grant_set`, `dump_members`) FROM this manifest —
+# still not a workspace member, still its own lock. Every other target here
+# stays unbuilt by any gate.
+#
 # Quarantine pattern mirrors crates/proxenos-sandbox/tests/fixtures/seccomp-probe.
 #
 # byzantion/1.1 note: iroh's `unstable-custom-transports` feature is enabled

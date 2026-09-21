@@ -4,8 +4,9 @@
 # is shown ONLY for a failing gate, so a green run is a handful of lines.
 #
 # Tiers:
-#   scripts/gate.sh          full (default): fmt, clippy, nextest, doctests, doc
-#   scripts/gate.sh fast     inner-loop:     fmt, clippy, nextest   (skips doctests + doc)
+#   scripts/gate.sh          full (default): fmt, clippy, spike check, nextest, doctests, doc
+#   scripts/gate.sh fast     inner-loop:     fmt, clippy, spike check, nextest
+#                            (skips doctests + doc)
 #   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
 #                            x86_64-pc-windows-gnu (~30 s warm; see below)
 #   scripts/gate.sh avf      the opt-in macOS AVF VM suite (see below)
@@ -200,6 +201,14 @@ fi
 
 run "fmt"    cargo fmt --all -- --check
 run "clippy" cargo clippy --workspace --all-targets -- -D warnings
+# The ceremony tools live in `spikes/iroh-mesh`, its own workspace, so nothing
+# above compiles them — and they path-depend on proxenos-ipc/-mesh. gortyn/4.1
+# changed `MeshStream` and the tools stayed broken for four milestones, found
+# mid-ceremony. `check`, not clippy: the spike is not held to `-D warnings`.
+# Scoped to the lib + the four load-bearing targets, so a dead experiment bin
+# cannot red the gate. Measured 13.5 s cold, ~1.4 s warm (its own target/).
+run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.toml \
+  --lib --bin mesh-root --example verify_snapshot --example verify_grant_set --example dump_members
 if command -v cargo-nextest >/dev/null 2>&1; then
   # macOS only: pre-warm the freshly-built test binaries at bounded concurrency
   # so the kernel's first-exec security assessment doesn't thrash syspolicyd
