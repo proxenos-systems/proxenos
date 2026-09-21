@@ -199,13 +199,14 @@ landed, and re-running the command completes the pair.
 SSH_AUTH_SOCK=<door path> ssh-add -l
 ```
 
-MEASURED 2026-09-19 with Apple OpenSSH_10.3p1 (LibreSSL 3.3.6): the two
-answers you care about are told apart by the client's own words.
+MEASURED with Apple OpenSSH_10.3p1 (LibreSSL 3.3.6), and rechecked with
+isolated reply fixtures on 2026-09-20: the client's words distinguish a failure
+reply from an empty identities reply. They do not identify a unique cause.
 
-| What `ssh-add -l` prints | What it means |
+| What `ssh-add -l` prints | What the reply establishes |
 |---|---|
-| `error fetching identities: agent refused operation` (exit 1) | The door is not armed. Go back to step 3. |
-| `The agent has no identities.` | The door is armed, and K's grant covers no key for this seat. The grant is the thing to change. |
+| `error fetching identities: agent refused operation` (exit 1) | The identities request failed. An unarmed door is one cause; forwarding, policy, or upstream failures can also produce this reply. Check R's refusal reason and, when contacted, K's audit before re-arming or changing grants. |
+| `The agent has no identities.` | A successful identities reply listed zero keys. K's upstream may be empty or locked, or coverage and prompt rules may withhold its keys. Check K's agent and the recorded coverage before changing a grant. |
 | One or more key lines | Armed, and those are the keys K will offer you. |
 
 ### 5. On R — point ssh at the door
@@ -387,14 +388,14 @@ the key, this is the first thing to check.
 
 | What you see | What it is | What to do |
 |---|---|---|
-| `ssh-add -l`: `error fetching identities: agent refused operation` | The door is open but not armed. | `proxenos-test-client cap arm-agent-forward <SEAT_UUID>` |
-| `ssh-add -l`: `The agent has no identities.` | Armed; K's grant covers no key for this seat. | Review K's `ssh-signing` record — the keys, and R's requester row. |
+| `ssh-add -l`: `error fetching identities: agent refused operation` | The identities request failed; the message does not say why. | Check R's refusal reason and K's audit if reached. Arm the pair if R reports it unarmed; otherwise address the reported forwarding, policy, or upstream failure. |
+| `ssh-add -l`: `The agent has no identities.` | A successful reply listed zero keys. | Check whether K's upstream has usable keys, then its `ssh-signing` coverage for R and any prompt-only withholding. |
 | proxd will not start, naming `ssh_agent_forward_seat` | Windows, a non-canonical uuid, no `[mesh]` table, the seat is this seat, or the runtime directory is not a private directory this user owns. | The refusal names which one, where the value came from, and the remedy. |
 | proxd will not start, naming a runtime directory at or under `--state-dir` | The configured door would be exposed by a state-directory bind. | Set `XDG_RUNTIME_DIR` to a private directory outside `--state-dir`. |
 | proxd will not start, naming an unknown key in `[mesh]` | The TOML trap: `ssh_agent_forward_seat` was written after a table header. | Move it above every `[…]` table. |
-| `enable`: `the host agent door's socket … does not exist` | The key is unset, or proxd has not been restarted since it was set. | Set the key, restart proxd, re-run. |
-| `enable`: `… is not a private directory of this user` / `… exactly 600` | The socket beside proxd's is not one proxd opened — typically proxd is running with neither `XDG_RUNTIME_DIR` nor `TMPDIR` set, so its socket is in `/tmp`. | Run proxd with `XDG_RUNTIME_DIR` (or `TMPDIR`) set to a directory of yours at mode `0700`. |
-| `enable`: cannot read `<state_dir>/socket-path` | proxd is not running with that state dir. | Start proxd, or pass the seat's `--state-dir`. |
+| `enable`: `the host agent door's socket … does not exist` | No socket was found by the path check; a missing, inaccessible, or non-socket entry can produce this message. | Check the daemon's startup result and published IPC path, then inspect the derived door path. |
+| `enable`: `… is not a private directory of this user` / `… exactly 600` | The path currently fails the owner, type, or permission checks; this does not establish who created it. | Check the daemon's startup result. Use a private `0700` runtime directory outside state with protected ancestors, and the daemon's own `0600` door socket. |
+| `enable`: cannot read `<state_dir>/socket-path` | The selected state directory has no readable IPC path record. | Check the selected `--state-dir`, its file permissions, and whether proxd started successfully. |
 | `enable` on Windows: `--identity-agent is not supported on Windows` | There is no door on Windows. | Re-run `enable` without the flag. |
 | ssh to a `.mesh` host: `Permission denied (publickey)` | T does not accept any key K offered, or the key you expected is withheld. | Compare `ssh-add -l` through the door with T's `authorized_keys`. |
 | Your own keys stop working for `.mesh` hosts | A live `IdentityAgent` line is in effect — this is what it does. | `proxenos-ssh enable --force` to remove the line, or use a non-`.mesh` name. |
