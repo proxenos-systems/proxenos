@@ -6,7 +6,7 @@ design, trust reasoning, and rollout ledgers live in the deep-dives:
 pool), [`self-hosted-ci-runner-macos.md`](self-hosted-ci-runner-macos.md)
 (the Mac), and
 [`self-hosted-ci-runner-windows.md`](self-hosted-ci-runner-windows.md)
-(the Windows lane, and the retired Windows box). This page only answers: which lane runs where, which lever moves
+(the Windows lane: saga now, baldur before it). This page only answers: which lane runs where, which lever moves
 it, and what to check when something queues.
 
 ## Lanes and levers
@@ -16,7 +16,7 @@ it, and what to check when something queues.
 | `linux` | guest pool on frigg (hlin/syn) | `vars.LINUX_RUNNER` | `ubuntu-latest` |
 | `linux-app-build` | guest pool (ubuntu-22.04 container) | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
 | `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-14` |
-| `windows` | hosted `windows-latest` — the FULL hermetic gate on either arm (#321); **no self-hosted Windows runner is registered** (baldur retired 2026-09-16) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) — **UNSET** | `windows-latest` |
+| `windows` | saga (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
 | `preflight`, `app`, `license`, `ee`, `docs-tracker`, `agent-hooks` | hosted always | — | — |
 | `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware) | — | — |
 | the same five jobs (`branch-bundles.yml`, `workflow_dispatch` only) | HOSTED permanently (same producer trust tier; opt-in, UNATTESTED by design — the deliberate contrast with the attested producer row above) | — | — |
@@ -42,15 +42,20 @@ untrusted code.
 | frigg (bare metal) | `[self-hosted, Linux, X64, frigg-ci]` | legacy label, cutover complete to the guests | `self-hosted-ci-runner.md` |
 | hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux`, `linux-app-build`, nightly refresh | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
 | fulla (Mac mini, arm64) | `[self-hosted, proxenos-ci, macos, arm64, avf]` (`avf` claimed on the recorded 2026-08-21 verdict) | `macos` gate lane | `self-hosted-ci-runner-macos.md` |
+| saga (Windows 11 Home tablet, x64; registered 2026-09-21, runner id 27) | `[self-hosted, proxenos-ci, windows, x64]` (`hcs` remains unclaimed) | `windows` gate lane (the §5.1 hermetic tests) | `self-hosted-ci-runner-windows.md` |
 
-No Windows box: baldur (runner id 26) served the `windows` lane
-2026-08-23 → 2026-09-16 and was retired for hardware reclamation once the
-hosted arm reached parity; its registration is deleted. The lane's
-self-hosted steps stay in `ci.yml`, `if:`-guarded and dormant. **Re-adding
-Windows hardware** is a speed decision, not a coverage one — hosted runs the
-same five commands — and follows "Adding a box" below from a clean install;
-the operator's spare Windows machine (saga) is the named candidate if hosted
-wall time becomes the bottleneck.
+saga is a stopgap: baldur (runner id 26) served the lane 2026-08-23 →
+2026-09-16, was retired for hardware reclamation, and returns once more
+DDR5 turns up — its `.26` address is held. Because hosted runs the same five
+commands, a Windows box is a SPEED decision, not a coverage one. Windows
+**Home** is sufficient: the gate makes no HCS call, and `VirtualMachinePlatform`
+satisfies the `vmcompute`/`computecore` assertions (proved on saga, 30/30).
+Two console settings decide its speed, and the homelab-iac provisioner
+header records both: Smart App Control OFF, and a Defender exclusion on the
+runner's `target\`. Together they took saga from ~21 to ~10¾ min.
+Two runners carrying the same labels form a pool, so baldur's return needs no
+routing change — only its one-shot registration, during which the provisioner
+requires `WINDOWS_RUNNER` to be unset.
 
 Labels are CAPABILITIES, never hostnames (a hostname appears only in ops
 docs). `.github/actionlint.yaml` mirrors the label set for local linting.
@@ -66,9 +71,7 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   redesigned. A dispatch that sits QUEUED means no online runner carries the
   label set — the runner is offline or mislabeled; cancel and look there
   (GitHub queues forever rather than failing an unsatisfiable runs-on).
-  **`runner-selftest-windows.yml` currently has no runner to land on** —
-  a dispatch will queue until a Windows box is registered again.
-- **Windows:** hosted only. Mjolnir is a separate Windows artifact-consumer
+- **Windows:** saga. Mjolnir is a separate Windows artifact-consumer
   seat, never a runner; its missing install/update/rollback/promote support
   remains an independent follow-up. Live HCS remains manual on Mjolnir and
   `hcs` remains unclaimed.

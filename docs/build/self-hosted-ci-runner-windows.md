@@ -1,24 +1,26 @@
-# Windows CI lane (hosted; self-hosted runner baldur retired)
+# Windows CI lane (self-hosted runner saga; baldur retired, returning)
 
-> **Current state (2026-09-16).** The `windows` lane runs the FULL hermetic
-> gate on hosted `windows-latest` — full-workspace clippy with
-> `proxenos-prover`, nextest, doctests, rustdoc and the §5.1 report — the
-> same commands the self-hosted arm ran (#321). `vars.WINDOWS_RUNNER` is
-> UNSET and **no self-hosted Windows runner is registered**: baldur (runner
-> id 26) was retired for hardware reclamation — service disabled through
-> Windows service APIs, registration deleted through the GitHub API (M6.5
-> below). The self-hosted steps stay in `ci.yml`, `if:`-guarded and dormant,
-> along with `scripts/runner-bootstrap-assert-windows.ps1` and
-> `runner-selftest-windows.yml` (which now has no runner to land on).
+> **Current state (2026-09-21).** The `windows` lane routes to **saga**
+> (runner id 27) via `vars.WINDOWS_RUNNER`, flipped 2026-09-21T07:54:14Z
+> after its selftest passed 30/30 (M6.6 below). saga is a stopgap: baldur
+> (runner id 26) was retired 2026-09-16 for hardware reclamation (M6.5) and
+> returns once more DDR5 turns up; its `.26` address is held.
 >
-> §5.1 stays satisfied: hermetic `cfg(windows)` tests execute on every PR.
-> What retiring the box cost is wall time, not coverage — 2m26s warm on
-> baldur against 37.6 min cold hosted. Re-adding Windows hardware is
-> therefore a speed call; the operator's spare machine (saga) is the named
-> candidate, provisioned from a clean install per "Adding a box" in
-> [`ci-runners.md`](ci-runners.md). Everything below the next paragraph is
-> the M6 design and ledger as it stood, kept because its security findings
-> (the rejected SYSTEM task, the one-shot registration) bind any successor.
+> Both arms run the FULL hermetic gate — full-workspace clippy with
+> `proxenos-prover`, nextest, doctests, rustdoc and the §5.1 report — so
+> unsetting the variable is a neutral failover to hosted, never a coverage
+> downgrade (#321). A Windows box is therefore a SPEED decision: 2m26s warm
+> on baldur against ~39 min cold hosted.
+>
+> **Windows Home is sufficient**, and saga proves it. The gate makes no HCS
+> call, and enabling `VirtualMachinePlatform` satisfies the `vmcompute`
+> and `computecore` assertions; Hyper-V Administrators exists on Home with no
+> members, so the provisioner's `Get-LocalGroupMember -ErrorAction Stop` passes
+> rather than throwing. Full Hyper-V and `vmms` are Pro-only and not needed.
+>
+> Everything below the next paragraph is the M6 design and ledger; its
+> security findings (the rejected SYSTEM task, the one-shot registration)
+> bind every Windows runner, saga included.
 
 The Windows sibling of [`self-hosted-ci-runner.md`](self-hosted-ci-runner.md)
 (frigg) and [`self-hosted-ci-runner-macos.md`](self-hosted-ci-runner-macos.md)
@@ -274,11 +276,19 @@ distinguished the two.
   unclaimed and live HCS remains manual. Any returning Windows hardware
   re-enters under the reviewed-main/manual or disposable-worker tier; no
   guard or privilege boundary is relaxed to bring it back.
+- **Defender does not scan the runner's `target\`** (a folder exclusion,
+  operator-applied on the box, 2026-09-21). Build outputs there go unscanned;
+  sources, the cargo registry, the toolchain and `%TEMP%` stay covered. That
+  is accepted while PRs come only from the operator and the autofix App,
+  since saga is retired before go-public anyway. A PROCESS exclusion is
+  ruled out: `C:\tools\rustup` is runner-writable, so PR code could replace
+  an excluded binary. The measurements live in the homelab-iac provisioner
+  header, beside the day-0 steps.
 
 ## M6 rollout ledger
 
 Each row is independently revertible. M6.0, M6.1, M6.2, and M6.4 are the
-serial **runner** rollout; M6.5 is its retirement. M6.3 exercises the separately hosted-produced bundle
+serial **runner** rollout; M6.5 is baldur's retirement and M6.6 saga's arrival. M6.3 exercises the separately hosted-produced bundle
 on Mjolnir, an interactive Windows artifact-consumer seat that has never been a
 GitHub Actions runner; it is useful release-path acceptance but is not a baldur
 routing prerequisite. The automated scope delivered here remains the hermetic
@@ -293,6 +303,7 @@ privileged verdict.
 | M6.3 | **INDEPENDENT FOLLOW-UP — Windows artifact consumer not implemented** | `tools/selfhost/selfhost` gains reviewed Windows install/update/rollback/promote support; then Mjolnir, as a non-runner consumer host, completes update → health → rollback to LKG → health → reinstall/promote against a real published bundle and the negative controls refuse | revert the consumer PR; baldur routing is independent |
 | M6.4 | **FLIP** `vars.WINDOWS_RUNNER` — after M6.2 is green; **FLIPPED 2026-08-23**, `["self-hosted","proxenos-ci","windows","x64"]`. **VERIFIED 2026-08-23**: the routed job is green end to end in **2 minutes warm** — bootstrap assertions, full-workspace clippy INCLUDING `proxenos-prover` (so §5.1.2 needs no documented blocker: z3 5.1.0 links on this box), `1688 tests run: 1688 passed, 12 skipped`, doctests, rustdoc, and all three report lines. Well inside the 30-minute bound | **kill criterion (written before the flip)**: the routed job runs clippy AND the full test gate, so the bound is absolute, not vs the 3m24s clippy-only hosted baseline — routed warm wall ≤ 30 min; no systematic queueing beyond ~15 min; wedged/offline ⇒ immediate unset (the required-check lane queues forever on a dead runner) | unset the var — instant, independent of the other levers |
 | M6.5 | **RETIRE baldur; hosted reaches parity** — **DONE 2026-09-16**. (a) #321 gave the hosted arm the full gate: the pinned z3 zip (URL, SHA-256 `6ff368ea…` and the `bin/libz3.lib` + `bin/libz3.dll` + `include/` layout verified against upstream before any run), a hosted cargo-nextest install, and the self-hosted guards dropped from clippy/nextest/doctests/rustdoc/report. Proved on BOTH arms from one branch: a temporary `runs-on: windows-latest` pin gave run `35062377592` (hosted, **37.6 min cold** — clippy 7.2, nextest 22.2, rustdoc 2.8, cache save 3.9; 1974 tests passed, `windows_seam 3/3`, live-gated 12/12, `proxenos-prover::lattice_differential` executed), and restoring the lever gave a **2m26s** self-hosted run on the identical tree. A cache-hit rerun cut clippy to 2.6 min after a 55 s restore; its nextest leg was cancelled by a same-ref push before finishing. (b) The hosted run exposed `reconcile_deadline_retains_even_unattempted_survivors` as FLAKY 2/2; fixed in #321 and proved to discriminate — a first mutant failed at an earlier assertion in 0.091 s and was discarded; a surgical one (helper receives but never records) failed via the added wait at 30.074 s, 1973 passed / 1 failed. (c) `gh variable delete WINDOWS_RUNNER` with the runner idle; `Set-Service -StartupType Disabled` then `Stop-Service` over SSH (`-EncodedCommand`; inline quoting ate the `$n` variable on the first attempt, which changed nothing and was verified unchanged) → Stopped/Disabled, 0 Runner processes; runner id 26 reported offline, then `DELETE /repos/.../actions/runners/26`; zero Windows-labelled runners remain. The box left for hardware reclamation; no replacement | `runners` lists no Windows entry; the next PR's `windows` job runs on `windows-latest` and passes the full gate | re-add hardware from a clean install per `ci-runners.md` "Adding a box" (saga is the named candidate); never restore baldur's exposed tree |
+| M6.6 | **saga — replacement runner, cut over** — **DONE 2026-09-21**. (a) Hardware: Windows 11 **Home** build 26200.9457 (the 26200 pin holds; the UBR is not checked), i7-1255U (15 W, 10C/12T), 15.8 GB, Wi-Fi only (a tablet — no Ethernet exists), `192.168.1.27`, BitLocker device encryption DISABLED (it had auto-started on the clean install, protection off). (b) The homelab-iac provisioner was un-bound first: baldur's name was hard-coded in ten places, now one `RUNNER_NAME` pin (homelab-iac PR #6). (c) Bring-up trap: the OpenSSH `DefaultShell` value was stored as the LITERAL string `$env:SystemRoot\...`; sshd checks the shell exists BEFORE authenticating, so it rejected the user outright (`User proxenos not allowed because shell ... does not exist`) and both password and key auth failed as "invalid user". Found in sshd's `OpenSSH/Operational` event log, not by guessing credentials. (d) Staging ~34.5 min (compiling cargo-nextest alone 13m22s; the per-file `Get-Acl` verification of `C:\tools` — 23k entries, 22.7k of them the cargo registry — is disk-bound and looks idle, not hung). Before the one-shot `--register`, Hyper-V Administrators was confirmed to EXIST on Home with 0 members, since `Get-LocalGroupMember -SID S-1-5-32-578 -ErrorAction Stop` would otherwise have thrown after `config.cmd`, past the point of no return. Registration exit 0 in 8 min: runner id 27, service `actions.runner.proxenos-systems-proxenos.saga` as NETWORK SERVICE. (e) `runner-selftest-windows.yml` run `35574997095`: **30/30 assertions, 0 FAIL**, 83 s — including `vmcompute`, `computecore`, the NETWORK SERVICE identity, not elevated, and Hyper-V Administrators excluded from the token. (f) `WINDOWS_RUNNER` flipped 2026-09-21T07:54:14Z. First routed runs, all green on saga: **COLD 24m38s** (run `35575297838`, the first build ever on the box, ~13 min faster than hosted cold); **16m15s** (#350's run `35575335849`, after a different branch had built — test-binary compile 3m52s, 1976 tests 128 s, rustdoc 3m44s); a **same-tree rerun at 18m20s**, which was SLOWER and so did not measure a clean warm state: a `gortyn/4.4-residuals-decisions` job ran on saga 08:36:57–08:53:51Z in between and dirtied `target/` (recompile 4m55s), and test EXECUTION on identical code slowed 128 s → 153 s, the signature of thermal throttling after an hour of continuous load. **Steady state under real multi-branch use is ~16–18 min**: inside the kill criterion, above the ~10 min bar. The shared single `target/` is the cost driver — alternating branches each dirty it for the other; baldur had the same property but its desktop CPU made a branch switch cost seconds rather than minutes. The nextest step also carried ~5 min that neither compile nor execution explained. It was the first launch of each freshly linked test binary: Smart App Control in evaluation ran a cloud check per new executable, and Defender scanned everything under `target\`. Two day-0 settings, recorded in the homelab-iac provisioner header, removed it on 2026-09-21: Smart App Control OFF, and a Defender folder exclusion on `target\`. A branch-switch run now takes **~10¾ min** (20m48s before, on the same tree) | the routed job runs the full gate; **kill criterion (agreed before the flip): warm ≤ 30 min, no systematic queueing beyond ~15 min, wedged/offline ⇒ immediate unset**; success bar ~10 min warm | unset the var — instant, independent of the other levers |
 
 Follow-ons, not M6: a reviewed narrow HCS elevation design + unforgeable
 recorded verdict, then the recurring live-HCS CI job (§5.1.4's "second job
