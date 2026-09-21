@@ -36,6 +36,13 @@ expect = "pass"
 timeout = "1m"
 description = "the AVF gate surfaces every successful skip/limitation diagnostic from mocked nextest output, without building or booting a VM"
 
+[suite.app-gate-table]
+cmd = ["scripts/app-gate-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "1m"
+description = "the gate's app tier routes its cargo steps through the ci-app shim — plain exec with no trigger, the container (labelled, RUSTDOCFLAGS forwarded) with either trigger — and still fails on a red step or bindings drift, with mocked cargo and podman"
+
 [suite.workspace-tests]
 cmd = ["cargo", "nextest", "run", "--workspace"]
 parser = "nextest"

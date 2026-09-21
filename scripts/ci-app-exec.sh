@@ -15,6 +15,13 @@
 # `podman system prune` (no -a) collects it. Hash-suffixed TAGS would never
 # become dangling and would accumulate ~2 GB per edit.
 #
+# scripts/gate.sh's app tier runs its cargo steps through this shim too, so
+# the second trigger, PROXENOS_CI_APP_CONTAINER=1, is for a gate host that
+# cannot build the desktop tier natively: odin is an atomic Fedora image with
+# the GTK/webkit RUNTIME but no -devel half (docs/future/0124). The box opts
+# in from its toolchain env (tools/fleet/README.md) and gets this lane's own
+# image, so a green app step there predicts a green linux-app-build.
+#
 # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
 
 set -euo pipefail
@@ -23,7 +30,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # RUNNER_ENVIRONMENT is a documented Actions default env var
 # ('github-hosted' | 'self-hosted'); unset (local dev) behaves as hosted.
-if [[ "${RUNNER_ENVIRONMENT:-github-hosted}" != "self-hosted" ]]; then
+# KEEP IN LOCKSTEP with the label predicate in scripts/gate.sh's app tier
+# (scripts/app-gate-table.sh pins both).
+if [[ "${RUNNER_ENVIRONMENT:-github-hosted}" != "self-hosted" \
+      && "${PROXENOS_CI_APP_CONTAINER:-0}" != "1" ]]; then
     exec "$@"
 fi
 
