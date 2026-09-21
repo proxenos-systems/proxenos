@@ -922,8 +922,11 @@ mod socket {
             1,
             "the early sun_path refusal is gone, or a second site re-derives the door"
         );
+        // Deriving the path is not the refusal. Pin the length check that
+        // CONSUMES it, and its place before any state is touched.
+        let sun_path = at("config::refuse_door_path_if_too_long(&door, config::SUN_PATH_LEN)?;");
         assert!(
-            at("door_path_beside(&socket_path)") < at("Store::open("),
+            at("door_path_beside(&socket_path)") < sun_path && sun_path < at("Store::open("),
             "a door path over sun_path must refuse before any state is touched"
         );
         // The runtime directory is judged EARLY too. At the bind alone the
