@@ -7,7 +7,9 @@
 # Pins the routing: with no trigger the shim is a plain exec, with either
 # trigger (the gate's PROXENOS_CI_APP_CONTAINER, Actions' self-hosted) every
 # cargo step runs in the container AND says so, a failing step still fails the
-# gate, and bindings drift is caught. Registered in panoptest.toml.
+# gate, and bindings drift is caught — by `git diff` in a checkout, and by a
+# snapshot compare in a tree with no .git (remote-gate's synced copy), where a
+# changed OR a new binding fails. Registered in panoptest.toml.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 src="$PWD"
@@ -143,6 +145,12 @@ row host-drift             none       git changed 0 1 "$git_red"
 row knob-container         knob       git same    0 0 "$git_ok"
 row self-hosted-container  selfhosted git same    0 0 "$git_ok"
 row knob-failing-nextest   knob       git same    1 1 "$git_ok"
+synced_ok='PASS  app (bindings drift vs synced tree)'
+synced_red='FAIL  app (bindings drift vs synced tree)'
+row synced-unchanged       knob       nogit same    0 0 "$synced_ok"
+row synced-changed         knob       nogit changed 0 1 "$synced_red"
+row synced-new-binding     knob       nogit new     0 1 "$synced_red"
+row synced-host            none       nogit changed 0 1 "$synced_red"
 
 if [ "$fails" -ne 0 ]; then
   echo "app-gate-table: $fails row(s) FAILED"
