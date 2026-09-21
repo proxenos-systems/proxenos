@@ -1,0 +1,10 @@
+# P0 reachability (stopped seats + relay) — 2026-09-21T18:04:27Z
+## mjolnir
+Mjolnir
+## fsn1
+proxenos-relay-1
+active
+b7bbc51e7d9f34a1e7c2f059c22a2d57f44f64198253ed8736dee6bd1d602c00  /etc/proxenos-agora/snapshot.bin
+## thor stopped seat files
+b7bbc51e7d9f34a1e7c2f059c22a2d57f44f64198253ed8736dee6bd1d602c00  /Users/dustin/m24-fleet/mac/state/mesh/snapshot.bin
+3365d790fc7d94ebbeac3849336c1bad503f34c7e02b492fe7ff1f3744a035f2  /Users/dustin/m24-fleet/mac/state/mesh/grant-set.bin

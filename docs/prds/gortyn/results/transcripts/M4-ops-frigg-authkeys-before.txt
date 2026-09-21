@@ -1,0 +1,30 @@
+# P1 frigg authorized-keys layout (READ-ONLY) — 2026-09-21T18:04:45Z
+permitrootlogin prohibit-password
+pubkeyauthentication yes
+passwordauthentication no
+authorizedkeyscommand none
+authorizedkeyscommanduser none
+authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys.d/*
+pubkeyauthoptions none
+-- ~/.ssh tree
+/var/home/core/.ssh:
+total 8
+drwx------.  3 core core unconfined_u:object_r:ssh_home_t:s0        54 Sep  1 19:33 .
+drwx------. 13 core core unconfined_u:object_r:user_home_dir_t:s0 4096 Sep  1 19:53 ..
+-rw-------.  1 core core unconfined_u:object_r:ssh_home_t:s0       116 Sep  1 19:33 authorized_keys
+drwx------.  2 core core unconfined_u:object_r:ssh_home_t:s0        22 Jun 27 00:00 authorized_keys.d
+
+/var/home/core/.ssh/authorized_keys.d:
+total 4
+drwx------. 2 core core unconfined_u:object_r:ssh_home_t:s0  22 Jun 27 00:00 .
+drwx------. 3 core core unconfined_u:object_r:ssh_home_t:s0  54 Sep  1 19:33 ..
+-rw-------. 1 core core unconfined_u:object_r:ssh_home_t:s0 101 Jun 27 00:00 ignition
+-- per-file key fingerprints
+[/var/home/core/.ssh/authorized_keys] e48b68668b7bcea2 lines=1
+256 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg odin-dev fleet dialer (gortyn/2.4) (ED25519)
+[/var/home/core/.ssh/authorized_keys.d/ignition] 1678da49a35be3a1 lines=1
+256 SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk proxenos-mesh-infra (ED25519)
+-- selinux
+Enforcing
+-- ssh-key-dir?
+package ssh-key-dir is not installed

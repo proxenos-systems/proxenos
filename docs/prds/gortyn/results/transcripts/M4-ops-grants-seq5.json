@@ -1,0 +1,264 @@
+{
+  "records": [
+    {
+      "grant_id": "ssh-odin-dev-from-mac-dev-2",
+      "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+      "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "class": "ssh-admission",
+      "binding": {
+        "dialer_device_uuids": [
+          "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+        ],
+        "target_services": [
+          "ssh"
+        ]
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "human_in_loop": false
+    },
+    {
+      "grant_id": "ssh-frigg-from-mac-dev-2",
+      "subject_user": "423fc371-d92a-4403-907d-e4a02d2050b1",
+      "seat_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+      "class": "ssh-admission",
+      "binding": {
+        "dialer_device_uuids": [
+          "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+        ],
+        "target_services": [
+          "ssh"
+        ]
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "human_in_loop": false
+    },
+    {
+      "grant_id": "offload-hosted-fallback-mac-dev-3",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "class": "inference-egress",
+      "binding": {
+        "provider_scopes": [
+          {
+            "provider": "anthropic",
+            "any_endpoint_host": false,
+            "endpoint_host": "api.anthropic.com",
+            "any_model": false,
+            "models": [
+              "claude-haiku-4-5"
+            ]
+          }
+        ],
+        "any_request_class": true,
+        "request_classes": []
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "use_count": 500,
+      "human_in_loop": false
+    },
+    {
+      "grant_id": "ssh-fulla-from-mac-dev-odin-dev-2",
+      "subject_user": "4c637342-4c06-443f-a73c-6dae1b89ad93",
+      "seat_device_uuid": "9b412944-0cff-47cc-a1d8-9da529b81d41",
+      "class": "ssh-admission",
+      "binding": {
+        "dialer_device_uuids": [
+          "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+          "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+        ],
+        "target_services": [
+          "ssh"
+        ]
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "human_in_loop": false
+    },
+    {
+      "grant_id": "ssh-frigg-from-odin-dev-2",
+      "subject_user": "423fc371-d92a-4403-907d-e4a02d2050b1",
+      "seat_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+      "class": "ssh-admission",
+      "binding": {
+        "dialer_device_uuids": [
+          "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+        ],
+        "target_services": [
+          "ssh"
+        ]
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "human_in_loop": false
+    },
+    {
+      "grant_id": "ssh-signing-mac-dev-github-2",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "class": "ssh-signing",
+      "binding": {
+        "allow_self_requester": true,
+        "requester_device_uuids": [],
+        "key_fingerprints": [
+          "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "any_user": false,
+        "users": [
+          "git"
+        ],
+        "any_destination": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+          "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+          "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+        ],
+        "allow_unbound_destination": false,
+        "sshsig_namespaces": []
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "human_in_loop": false
+    },
+    {
+      "grant_id": "agent-fwd-odin-dev-from-mac-dev-counted",
+      "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+      "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "class": "ssh-signing",
+      "binding": {
+        "allow_self_requester": false,
+        "requester_device_uuids": [
+          "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+        ],
+        "key_fingerprints": [
+          "SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "any_user": false,
+        "users": [
+          "core"
+        ],
+        "any_destination": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+          "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+          "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+        ],
+        "allow_unbound_destination": false,
+        "sshsig_namespaces": []
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "human_in_loop": false,
+      "use_count": 20
+    },
+    {
+      "grant_id": "agent-fwd-odin-dev-from-mac-dev-control",
+      "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+      "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "class": "ssh-signing",
+      "binding": {
+        "allow_self_requester": false,
+        "requester_device_uuids": [
+          "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+        ],
+        "key_fingerprints": [
+          "SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "any_user": false,
+        "users": [
+          "core"
+        ],
+        "any_destination": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+          "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+          "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+        ],
+        "allow_unbound_destination": false,
+        "sshsig_namespaces": []
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "human_in_loop": false
+    },
+    {
+      "grant_id": "agent-fwd-odin-dev-from-mac-dev-demo",
+      "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+      "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "class": "ssh-signing",
+      "binding": {
+        "allow_self_requester": false,
+        "requester_device_uuids": [
+          "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+        ],
+        "key_fingerprints": [
+          "SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "any_user": false,
+        "users": [
+          "core"
+        ],
+        "any_destination": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+          "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+          "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+        ],
+        "allow_unbound_destination": false,
+        "sshsig_namespaces": []
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "human_in_loop": false,
+      "use_count": 50
+    },
+    {
+      "grant_id": "agent-fwd-mac-dev-from-odin-dev",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "class": "ssh-signing",
+      "binding": {
+        "allow_self_requester": false,
+        "requester_device_uuids": [
+          "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+        ],
+        "key_fingerprints": [
+          "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "any_user": false,
+        "users": [
+          "core"
+        ],
+        "any_destination": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+          "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+          "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+        ],
+        "allow_unbound_destination": false,
+        "sshsig_namespaces": []
+      },
+      "not_before_unix": 1790014465,
+      "expires_at_unix": 1797790465,
+      "human_in_loop": false,
+      "use_count": 100
+    }
+  ]
+}

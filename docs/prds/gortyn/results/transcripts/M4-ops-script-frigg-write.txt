@@ -1,0 +1,22 @@
+#!/bin/bash
+# gortyn/4 fleet-ops P2b — OPERATOR-RUN. Adds ONE NEW file on frigg: ~core/.ssh/authorized_keys.d/proxenos-agent-forward
+# (4 restrict,pty scratch keys). Never touches authorized_keys or authorized_keys.d/ignition. Refuses to overwrite.
+# Session A (a master connection) stays open until the checks pass; session B is a fresh, non-multiplexed login.
+set -u
+EV=~/grant-evidence/4-ops; SOCK=/tmp/frigg-A-$$.sock; FR=6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh
+{
+echo "# P2b frigg authorized file — $(date -u +%FT%TZ)"
+echo "## session A (held open)"; ssh -o BatchMode=yes -M -S $SOCK -fN frigg-mesh && ssh -S $SOCK -O check frigg-mesh 2>&1 || { echo "cannot open session A — stop"; exit 1; }
+echo "## pre-state"; ssh -S $SOCK frigg-mesh 'ls -laZ ~/.ssh/authorized_keys.d/; sha256sum ~/.ssh/authorized_keys ~/.ssh/authorized_keys.d/ignition'
+echo "## write"
+ssh -S $SOCK frigg-mesh 'set -e; d=~/.ssh/authorized_keys.d; f=$d/proxenos-agent-forward; [ -e "$f" ] && { echo "EXISTS — refusing to overwrite"; exit 3; }; umask 077; cat > "$d/.proxenos-agent-forward.tmp"; mv "$d/.proxenos-agent-forward.tmp" "$f"; restorecon -v "$f" || true; ls -laZ "$d"; echo "-- fps in new file:"; ssh-keygen -lf "$f"; echo "-- untouched files:"; sha256sum ~/.ssh/authorized_keys ~/.ssh/authorized_keys.d/ignition' < $EV/frigg-proxenos-agent-forward.keys || { echo "WRITE FAILED — session A still open at $SOCK"; exit 1; }
+echo "## session B — thor's ordinary access, fresh connection"
+ssh -o BatchMode=yes -o ControlPath=none frigg-mesh 'echo "B ok: $(hostname) $(date -u +%FT%TZ)"' || echo "SESSION B FAILED — do NOT close A ($SOCK)"
+echo "## odin-dev -> frigg, one login per new key, through odin-dev's stock agent"
+for n in agent-fwd-counted-2026-09 agent-fwd-control-2026-09 agent-fwd-demo-2026-09; do
+  ssh -o BatchMode=yes odin-dev "ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=/run/user/1000/ssh-agent.socket -i ~/.ssh/$n.pub core@$FR 'echo admitted-as \$(whoami)' 2>&1 | grep -E 'Server accepts key|Authenticated to|admitted-as|Permission denied'" | sed "s/^/[$n] /"
+done
+echo "## thor scratch key (D4) -> frigg, via Bitwarden"
+ssh -v -o BatchMode=yes -o ControlPath=none -o IdentitiesOnly=yes -o IdentityFile=~/grant-evidence/3.4/f1-k-thor.pub frigg-mesh 'echo admitted-as $(whoami)' 2>&1 | grep -E 'Server accepts key|Authenticated to|admitted-as|Permission denied' | sed 's/^/[agent-door-scratch-thor-2026-09] /'
+echo "## close session A"; ssh -S $SOCK -O exit frigg-mesh 2>&1
+} 2>&1 | tee $EV/p2b-frigg.txt

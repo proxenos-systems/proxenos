@@ -1,0 +1,7 @@
+# tools — 2026-09-21T18:04:09Z
+built from main @ b21ce1329fa0d28f29dfb31a9fcb824ff317cab5 (clean tree); gortyn/phase-4 @ 6c61149e does NOT build spikes/iroh-mesh (m11.rs: Join<RecvStream,SendStream>: MeshStream unsatisfied) — finding
+bd306042c9f3328ec896eed184692a18b72c99a53daabaaf4b86a7ddb68c4d78  /Users/dustin/workspace/proxenos/spikes/iroh-mesh/target/debug/mesh-root
+6ad3fa90c23265a5ca1427c7957ca5cb8c20333319510dec9457232b93cc22dd  /Users/dustin/workspace/proxenos/spikes/iroh-mesh/target/debug/examples/verify_snapshot
+c819b9ef880bac1a5df62985eb120b4c3c942dde72e8cc13fc1d505c76cd9710  /Users/dustin/workspace/proxenos/spikes/iroh-mesh/target/debug/examples/verify_grant_set
+a92deeb241978ed84afc316780c2be92efbbfaa1e54d271806d95c52de8b9819  /Users/dustin/workspace/proxenos/spikes/iroh-mesh/target/debug/examples/dump_members
+d643d11a0bb081dc560968d8cb47b0208ae716ffcc16ef470a9f3c599159f0ef  /Users/dustin/.proxenos/selfhost/bin/test-client

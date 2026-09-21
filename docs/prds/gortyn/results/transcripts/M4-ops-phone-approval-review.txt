@@ -1,0 +1,23 @@
+# phone approval review — 2026-09-21T18:28:08Z — 11 screenshots (phone-approval-01..11.png), Vision OCR (phone-approval-ocr.txt) + the session's visual read
+# fingerprints under homoglyph folding (O/o/0, l/I/1, v/V — the OCR's only errors); the AUTHORITATIVE check is P5's offline verify of the signed bytes
+  MATCH ssh-signing-mac-dev-github-2                 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY
+  MATCH ssh-signing-mac-dev-github-2                 SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+  MATCH ssh-signing-mac-dev-github-2                 SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM
+  MATCH ssh-signing-mac-dev-github-2                 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s
+  MATCH agent-fwd-odin-dev-from-mac-dev-counted      SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc
+  MATCH agent-fwd-odin-dev-from-mac-dev-counted      SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk
+  MATCH agent-fwd-odin-dev-from-mac-dev-counted      SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA
+  MATCH agent-fwd-odin-dev-from-mac-dev-counted      SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY
+  MATCH agent-fwd-odin-dev-from-mac-dev-control      SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w
+  MATCH agent-fwd-odin-dev-from-mac-dev-control      SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk
+  MATCH agent-fwd-odin-dev-from-mac-dev-control      SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA
+  MATCH agent-fwd-odin-dev-from-mac-dev-control      SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY
+  MATCH agent-fwd-odin-dev-from-mac-dev-demo         SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU
+  MATCH agent-fwd-odin-dev-from-mac-dev-demo         SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk
+  MATCH agent-fwd-odin-dev-from-mac-dev-demo         SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA
+  MATCH agent-fwd-odin-dev-from-mac-dev-demo         SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY
+  MATCH agent-fwd-mac-dev-from-odin-dev              SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY
+  MATCH agent-fwd-mac-dev-from-odin-dev              SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk
+  MATCH agent-fwd-mac-dev-from-odin-dev              SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA
+  MATCH agent-fwd-mac-dev-from-odin-dev              SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY
+# fold-misses: 0
