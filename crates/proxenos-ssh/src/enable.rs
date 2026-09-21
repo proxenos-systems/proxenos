@@ -358,13 +358,17 @@ impl LiveIdentityAgent {
 }
 
 /// The value of a line in EXACTLY the spelling [`render_include`] writes, or
-/// `None`. `render_include` already refuses a path carrying `"`, `$`, backtick,
-/// `%` or `\`, so a value with one is not a line this tool wrote; `'` is
-/// excluded too, because ssh strips single quotes and a literal read would
-/// not.
+/// `None`. [`quoted_arg`] already refuses a path carrying `"`, `$`, backtick,
+/// `%` or a Unix `\`, so a value with one is not a line this tool wrote.
+///
+/// An apostrophe is NOT excluded: ssh strips single quotes only where they
+/// quote, and inside the double quotes this tool writes it is literal
+/// (MEASURED — `IdentityAgent "/runtime/o'brien/x.sock"` resolves with the
+/// apostrophe intact). `render_include` accepts such a path, so refusing to
+/// vouch for it made this reader disagree with its own writer.
 fn vouched_identity_agent(line: &str) -> Option<String> {
     let value = line.strip_prefix("IdentityAgent \"")?.strip_suffix('"')?;
-    (!value.contains(['"', '\\', '\''])).then(|| value.to_owned())
+    (!value.contains(['"', '\\'])).then(|| value.to_owned())
 }
 
 /// `None` when the text is not an include this tool wrote — never conflated
@@ -821,9 +825,18 @@ pub fn enable(
             // The same mechanism for the `IdentityAgent` line, in BOTH
             // directions. An include this build cannot read was already
             // warned about above.
+            // `after` is the destination this call VALIDATED and `golden`
+            // already embedded — never a re-parse of our own output. Reading
+            // it back made "a value the reader does not model" indistinguishable
+            // from "no line", and a door path this renderer accepts but that
+            // reader would not vouch for then announced the line as GONE while
+            // writing it.
+            let after = identity_agent
+                .map(|door| absolute_flag_path("--identity-agent", door))
+                .transpose()
+                .expect("render_include validated this path above");
             if let Some(before) = embedded_identity_agent(existing)
-                && let Some(after) = embedded_identity_agent(&golden)
-                && let Some(flip) = identity_agent_flip(&before, after.vouched())
+                && let Some(flip) = identity_agent_flip(&before, after.as_deref())
             {
                 changes.push(flip);
             }
@@ -1412,6 +1425,24 @@ mod tests {
             Some(LiveIdentityAgent::Absent)
         );
         assert_eq!(embedded_identity_agent("nothing like a hook line"), None);
+
+        // The reader must agree with its own WRITER: every path
+        // `render_include` accepts round-trips to a value it vouches for. An
+        // apostrophe is the case that did not — `quoted_arg` never refused
+        // one, and inside these double quotes it is literal (MEASURED).
+        #[cfg(unix)]
+        {
+            let quirky = Path::new("/runtime/o'brien/proxenos-501-agent.sock");
+            let rendered = render_include(&exe(), &DaemonFlags::default(), Some(quirky))
+                .expect("the renderer accepts an apostrophe");
+            assert_eq!(
+                embedded_identity_agent(&rendered),
+                Some(LiveIdentityAgent::Vouched(
+                    quirky.to_str().unwrap().to_owned()
+                )),
+                "a path the renderer accepts must round-trip to a vouched value"
+            );
+        }
 
         // Two IDENTICAL lines are this tool's own shape: it writes one per
         // managed block, and `render_include` emits two blocks.

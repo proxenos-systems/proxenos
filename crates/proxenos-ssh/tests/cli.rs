@@ -387,3 +387,97 @@ fn identity_agent_refuses_without_a_door_and_says_what_it_did_with_one() {
             .contains("\n    IdentityAgent \"")
     );
 }
+
+/// A door path this RENDERER accepts must be one the reader vouches for, and
+/// the change warning must take the destination this call validated — never a
+/// re-parse of our own output. Reading it back made "a value the reader does
+/// not model" indistinguishable from "no line", so moving to such a door
+/// announced the line as GONE while writing it.
+///
+/// An apostrophe is the case: `quoted_arg` does not refuse it, and inside the
+/// double quotes this tool writes it is literal (MEASURED —
+/// `IdentityAgent "/r/o'brien/x.sock"` resolves through `ssh -G` with the
+/// apostrophe intact).
+#[cfg(unix)]
+#[test]
+fn a_door_path_the_renderer_accepts_is_never_announced_as_a_removal() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let state_arg = state.to_str().unwrap().to_owned();
+    let include = home.path().join(".ssh/config.d/proxenos");
+
+    // Two private runtime directories; the second's NAME carries an apostrophe,
+    // so the door derived beside its socket does too.
+    let mut doors = Vec::new();
+    for name in ["runtime", "run'time"] {
+        let runtime = home.path().join(name);
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ipc = runtime.join("proxenos-501.sock");
+        std::fs::write(state.join("socket-path"), format!("{}\n", ipc.display())).unwrap();
+        let door = runtime.join("proxenos-501-agent.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&door).unwrap();
+        std::fs::set_permissions(&door, std::fs::Permissions::from_mode(0o600)).unwrap();
+        doors.push((door, listener));
+    }
+    // `socket-path` now names the apostrophe runtime; point it back for the
+    // first write, then forward again for the move.
+    let ordinary = doors[0].0.clone();
+    let apostrophe = doors[1].0.clone();
+    assert!(
+        apostrophe.to_str().unwrap().contains('\''),
+        "the fixture must actually carry an apostrophe: {}",
+        apostrophe.display()
+    );
+
+    let point_at = |door: &std::path::Path| {
+        let ipc = door.parent().unwrap().join("proxenos-501.sock");
+        std::fs::write(state.join("socket-path"), format!("{}\n", ipc.display())).unwrap();
+    };
+
+    point_at(&ordinary);
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", &state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+
+    point_at(&apostrophe);
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &[
+            "--state-dir",
+            &state_arg,
+            "enable",
+            "--force",
+            "--identity-agent",
+        ],
+    );
+    assert_eq!(code, 0, "{stderr}");
+
+    // The live line IS written, with the apostrophe intact...
+    let written = std::fs::read_to_string(&include).unwrap();
+    assert!(
+        written.contains(&format!("IdentityAgent \"{}\"", apostrophe.display())),
+        "the apostrophe door must be written: {written}"
+    );
+    // ...so the warning names a MOVE, and never a removal.
+    assert!(
+        stderr.contains("DIFFERENT host agent door"),
+        "a moved door must be announced as a move: {stderr}"
+    );
+    // The removal arm's own words — not the success notice's, which
+    // legitimately explains what happens once a door IS gone.
+    assert!(
+        !stderr.contains("regenerated WITHOUT --identity-agent")
+            && !stderr.contains("the IdentityAgent line ("),
+        "the line was written; announcing it as gone is false: {stderr}"
+    );
+    assert!(
+        !stderr.contains("this tool did not write"),
+        "this tool DID write it: {stderr}"
+    );
+}
