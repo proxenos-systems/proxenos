@@ -3299,6 +3299,100 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   (`verify_grant_set`), and the test client has no tag-99 verb — the step
   names the app's Grants pane.
 
+*Close texts (2026-09-21, gortyn/4.5 — Windows unchanged, on mjolnir. No
+feature code: one sub-PR, [#353](https://github.com/proxenos-systems/proxenos/pull/353)
+(merged at `470d8f66`), restored the line-joins a dry run showed missing from
+the `ssh_agent_forward_seat` refusals BEFORE anything was collected. The live
+legs ran on mjolnir against `25358370`, which CI run 35653891731 accepted: its
+Windows job 106512678974 ran all 2104 tests, and the seven hermetic Windows
+pins below PASSED there. Verbatim output:
+[`results/transcripts/M4.5-mjolnir.txt`](results/transcripts/M4.5-mjolnir.txt).
+Evidence `results/M4.5.jsonl` is collected only after this block's own head is
+accepted. `cargo-nextest` is not installed on mjolnir and nothing was installed
+there. No test ran on the box, so the lane is the hermetic half and the box is
+the live half. Each live leg carries a control that decides whether the leg
+can go red. **Finding, not a phase-4 regression:** the seat's August
+`state.db` answers every IPC call `internal` (`auto-create refused`) under
+`main`'s build as well, because R39 re-keyed Windows pipe peers from `"0"` to
+their SID. The live legs therefore ran on a copy of the seat's state without
+its `state.db`: the same mesh identity and config with a fresh store
+([future/0132](../../future/0132-a-pre-r39-windows-store-refuses-its-own-owner-after-upgrade.md)).)*
+
+- **P4-54a — the daemon starts and mesh presence works.** OBSERVED at `25358370`, with
+  the seat's own config, mesh identity, epoch-23 snapshot and seq-5 grant
+  set. The daemon ran as a scheduled task with an interactive token and
+  logged `proxd: ready` 1.5 s after start. On the box, the newest
+  `mesh.snapshot_installed` row read `epoch 23, members 9` and `fleet status`
+  read `installed_epoch 23`. mac-dev's `fleet status` row for mjolnir went
+  `gone` → `up`, `direct`, 4 ms (21:07:28Z), and mjolnir's own view listed
+  mac-dev, odin-dev, frigg and one more member `up`/`direct`. The control is
+  the transition itself: `gone` before the start, and `gone` again
+  (`transport_error("timed out")`, 21:09:01Z) after teardown, so the `up` is
+  this daemon's. The Windows lane has no presence pin; this leg is the claim.
+- **P4-54b — the tenant is not offered.** OBSERVED as the build: mjolnir's
+  `proxd.exe` contains neither of the two string literals that exist only in
+  the Unix agent handler (`mesh_agent.rs`), while the Mac's release `proxd`
+  at the same head contains each once. The positive control shows the
+  instrument finds the handler when it is compiled in. The Windows binary does
+  contain the `serve_agent` Windows-refusal text, which shows the probe reads
+  the file. The ALPN bytes themselves appear in both binaries because the
+  mesh wire compiles everywhere, which is why the probe keys on the handler.
+  The supervisor offers `AGENT_ALPN` only with a handler installed, and
+  `agent_alpn_binds_fail_closed_on_a_configured_handler` PASSED on the Windows
+  lane. Its discriminating splice is P4-1's. Chosen over a live dial from
+  mac-dev: a default-config Windows seat answers such a dial exactly as a Unix
+  seat without `serve_agent` does, so the dial cannot tell the platforms
+  apart, and it would have meant re-arming mac-dev's standing `on` seat. No
+  new splice; no code changed.
+- **P4-54c — `serve_agent` and `ssh_agent_forward_seat` each refuse
+  startup.** OBSERVED at `25358370`, daemon stopped, the copy's config with one
+  key added per leg and restored byte-identical after each (sha256
+  `b57840ad…`).
+  - `serve_agent = true` under `[mesh]` exits 1: `[mesh] serve_agent = true is
+    not supported on Windows: … never offers proxenos/agent/1. Remove the
+    key.`
+  - `ssh_agent_forward_seat` exits 1 both as a top-level file key and as the
+    flag, naming its source each time.
+  - No leg bound the pipe or created a store, so the refusal lands before
+    `Store::open`, as P4-28 and P4-48 specify.
+  - Control: the same config without the key starts (P4-54a).
+  - Lane pins, both PASSED on Windows:
+    `serve_agent_refuses_startup_without_an_upstream_and_on_windows` (splice:
+    P4-28's) and `forward_seat_refuses_startup_when_unsatisfiable` (splices:
+    P4-48's).
+  - Deviation, fixed before collection: at `4ef842d2` the forward-seat text
+    carried two 14-space runs mid-sentence. The same collapse had hit four
+    commits' literals. #353 restored the joins and added
+    `forward_seat_refusals_carry_no_indentation_runs` (3 arms × 2 sources),
+    red on each arm's own splice: `20260921-195236Z-20594-000000` (windows),
+    `20260921-195329Z-27502-000000` (non-canonical),
+    `20260921-195355Z-31215-000000` (no mesh).
+- **P4-54d — the HCS agent directive still refuses typed.** OBSERVED at
+  `25358370` with the guest image embedded, so the registry exists. A recipe
+  registered `--agent-brokering` fails `recipe launch` with exit 1:
+  `code=bad_request message=feature not supported: SSH-agent brokering is not
+  available on the Windows backend`. This held at both tiers (container, and
+  separate-kernel without a harness path). Control: the same recipes without
+  the flag get past that gate and fail in the HCS helper (`helper create:
+  helper create_uvm`; no SYSTEM helper runs on the box). No sandbox was
+  created. The refusal therefore fires before any HCS call, the pre-gate
+  P4-33j and gortyn/phase-3 put first in `create`. Lane pins, both PASSED on
+  Windows: `agent_socket_platform_door_refuses_on_windows_only` and
+  `translate_windows_mounts_refuses_the_agent_socket_directive_verbatim`
+  (splice: P4-33j's). No new splice.
+- **P4-54e — `enable` writes no `IdentityAgent` line and refuses the flag.**
+  OBSERVED at `25358370`.
+  - With `HOME` set to an empty directory, `proxenos-ssh enable` exits 0. The
+    include it writes has 0 lines matching `^\s*IdentityAgent\s`. The
+    instrument control is that `IdentityAgent` does appear once, in the
+    comment, so the search reads the file.
+  - `enable --identity-agent` with a second empty `HOME` exits 1:
+    `--identity-agent is not supported on Windows: the host agent door is
+    Unix-only, … Re-run enable without the flag.` The directory is left EMPTY
+    (no `.ssh`), so the refusal fires before anything is written.
+  - Lane pin: `identity_agent_refuses_on_windows_and_without_a_door` PASSED
+    on Windows (splices: P4-52's). No new splice.
+
 ## Increments and gates
 
 **Increment 1 — the forwarding tenant.** Moved verbatim from the phase-3 PRD
