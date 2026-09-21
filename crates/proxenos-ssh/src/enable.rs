@@ -317,27 +317,85 @@ fn identity_agent_door_for(socket_path: &Path, uid: u32) -> Result<PathBuf> {
     Ok(door)
 }
 
-/// The live `IdentityAgent` value an include carries: `Some(Some(path))` for a
-/// live line, `Some(None)` for an include of this tool's with none, and `None`
-/// when the text is not one this tool wrote — never conflated, for
-/// [`embedded_flags`]' reason. Only LIVE lines count: the default variant's
-/// comment mentions the keyword too.
-fn embedded_identity_agent(include: &str) -> Option<Option<String>> {
+/// Every live `IdentityAgent` directive an include carries, and whether this
+/// reader can VOUCH for what it means.
+///
+/// The reader is a change WARNING, not an ssh_config evaluator, and the gap
+/// between them is where its defects came from. MEASURED on OpenSSH_10.3p1:
+/// ssh strips single quotes (`'/a/s'` -> `/a/s`), unescapes `\ ` to a space,
+/// keeps an escaped `\"` literally, and REJECTS the whole file for an
+/// unterminated quote. Reimplementing that tokenizer is the wrong direction,
+/// so this vouches only for a line in the spelling it writes itself —
+/// exactly one, `IdentityAgent "<value>"`, with no quoting it does not
+/// model — and reports anything else WITHOUT claiming what ssh will do.
+///
+/// Collecting every directive rather than the first is what keeps a
+/// hand-added block from CONCEALING a replacement: a second line naming the
+/// new door can no longer stand in for the one being replaced.
+///
+/// Residual, stated rather than papered over: this does not evaluate
+/// `Host`/`Match` scope, so a single vouched line is vouched for its VALUE,
+/// on the strength of this file being one this tool wrote.
+#[derive(Debug, PartialEq, Eq)]
+enum LiveIdentityAgent {
+    /// No live directive anywhere in the include.
+    Absent,
+    /// Exactly one, in this tool's own spelling: comparable byte for byte.
+    Vouched(String),
+    /// More than one, a spelling this tool did not write, or quoting it does
+    /// not model. The lines verbatim, for a notice that asserts nothing.
+    Unvouched(Vec<String>),
+}
+
+impl LiveIdentityAgent {
+    /// The value, only where this reader vouches for it.
+    fn vouched(&self) -> Option<&str> {
+        match self {
+            Self::Vouched(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// The value of a line in EXACTLY the spelling [`render_include`] writes, or
+/// `None`. `render_include` already refuses a path carrying `"`, `$`, backtick,
+/// `%` or `\`, so a value with one is not a line this tool wrote; `'` is
+/// excluded too, because ssh strips single quotes and a literal read would
+/// not.
+fn vouched_identity_agent(line: &str) -> Option<String> {
+    let value = line.strip_prefix("IdentityAgent \"")?.strip_suffix('"')?;
+    (!value.contains(['"', '\\', '\''])).then(|| value.to_owned())
+}
+
+/// `None` when the text is not an include this tool wrote — never conflated
+/// with "no line", for [`embedded_flags`]' reason. Only LIVE lines count: the
+/// default variant's comment mentions the keyword too.
+fn embedded_identity_agent(include: &str) -> Option<LiveIdentityAgent> {
     embedded_flags(include)?;
-    let live = include.lines().find_map(|line| {
-        let value = identity_agent_value(line)?;
-        // Unquote our own generated spelling for stable reruns. Preserve any
-        // other value as written: this is a change warning, not an evaluator
-        // of OpenSSH's tokens, environment expansions or inline comments.
-        Some(
-            value
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .unwrap_or(value)
-                .to_owned(),
-        )
-    });
-    Some(live)
+    let lines: Vec<&str> = include
+        .lines()
+        .map(str::trim)
+        .filter(|line| identity_agent_value(line).is_some())
+        .collect();
+    if lines.is_empty() {
+        return Some(LiveIdentityAgent::Absent);
+    }
+    // `render_include` writes the line once per managed block, so several
+    // IDENTICAL vouched lines are still this tool's own shape. A line with a
+    // DIFFERENT value is the concealment case — one naming the new door must
+    // never stand in for the one being replaced — and is never vouched for.
+    Some(
+        match lines
+            .iter()
+            .map(|line| vouched_identity_agent(line))
+            .collect::<Option<Vec<_>>>()
+        {
+            Some(values) if values.windows(2).all(|pair| pair[0] == pair[1]) => {
+                LiveIdentityAgent::Vouched(values.into_iter().next().expect("lines is not empty"))
+            }
+            _ => LiveIdentityAgent::Unvouched(lines.iter().map(|l| (*l).to_owned()).collect()),
+        },
+    )
 }
 
 /// Recognize the live directive in OpenSSH's keyword syntax, including an
@@ -369,8 +427,44 @@ fn identity_agent_value(line: &str) -> Option<&str> {
 /// would otherwise do in silence. A moved door is the third: the hooks re-read
 /// the daemon's socket path on every dial, but this value is frozen at
 /// `enable` time.
-fn identity_agent_flip(before: Option<&str>, after: Option<&str>) -> Option<String> {
-    match (before, after) {
+fn identity_agent_flip(before: &LiveIdentityAgent, after: Option<&str>) -> Option<String> {
+    // Lines this tool did not write: say WHAT is being replaced and stop.
+    // Their scope and their quoting are both outside what this reader models,
+    // so any sentence about which agent serves `*.mesh` would be a claim it
+    // cannot support.
+    if let LiveIdentityAgent::Unvouched(lines) = before {
+        let mut distinct: Vec<&String> = Vec::new();
+        for line in lines {
+            if !distinct.contains(&line) {
+                distinct.push(line);
+            }
+        }
+        let noun = if distinct.len() == 1 {
+            "an IdentityAgent directive"
+        } else {
+            "IdentityAgent directives"
+        };
+        let replaced = distinct
+            .iter()
+            .map(|line| format!("`{line}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        // The re-run advice is about THIS tool's own flag, which it does know;
+        // what serves a given host is the part it cannot claim.
+        return Some(match after {
+            Some(door) => format!(
+                "carried {noun} this tool did not write ({replaced}), replaced by \
+                 IdentityAgent {door:?}. What ssh actually uses for a given host is \
+                 `ssh -G <host>.mesh`"
+            ),
+            None => format!(
+                "carried {noun} this tool did not write ({replaced}), and the regenerated \
+                 file has none. Re-run with --identity-agent if that was not intended; \
+                 what ssh actually uses for a given host is `ssh -G <host>.mesh`"
+            ),
+        });
+    }
+    match (before.vouched(), after) {
         (None, Some(door)) => Some(format!(
             "now points OpenSSH at the Proxenos host agent door for hosts named `*.mesh` \
              (IdentityAgent {door:?}): your own ssh-agent no longer serves those hosts"
@@ -378,12 +472,10 @@ fn identity_agent_flip(before: Option<&str>, after: Option<&str>) -> Option<Stri
         (Some(was), None) => Some(format!(
             "regenerated WITHOUT --identity-agent: the IdentityAgent line ({was:?}) is gone \
              and your own ssh-agent serves `*.mesh` hosts again. Re-run with \
-             --identity-agent if that was not intended; `ssh -G <host>.mesh` shows what \
-             is in effect"
+             --identity-agent if that was not intended"
         )),
         (Some(was), Some(door)) if was != door => Some(format!(
-            "regenerated with a DIFFERENT host agent door: {was:?} -> {door:?}. \
-             `ssh -G <host>.mesh` shows what is in effect"
+            "regenerated with a DIFFERENT host agent door: {was:?} -> {door:?}"
         )),
         _ => None,
     }
@@ -567,15 +659,27 @@ fn keyword_and_value(line: &str) -> Option<(&str, &str)> {
     if line.is_empty() || line.starts_with('#') {
         return None;
     }
-    let (keyword, rest) = line.split_once(|c: char| c.is_whitespace() || c == '=')?;
-    // Consume the separator RUN, then cut a trailing comment — and nothing
-    // else. MEASURED on OpenSSH_10.3p1: a trailing `=` belongs to the value
-    // (`IdentityAgent /a/sock=` resolves to `/a/sock=`), `#` opens a comment
-    // only when whitespace precedes it AND it is outside quotes (`/a/sock#b`
-    // keeps the hash, `/a/sock #b` does not, `"/a/so#ck"` keeps it). Trimming
-    // both ends would eat that `=`, and a moved door whose old value carried
-    // one would then compare EQUAL to the new one and go unannounced.
-    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '=');
+    let split_at = line.find(|c: char| c.is_whitespace() || c == '=')?;
+    let (keyword, rest) = line.split_at(split_at);
+    // The separator is whitespace*, AT MOST ONE `=`, whitespace* — and a
+    // second `=` belongs to the value. MEASURED on OpenSSH_10.3p1:
+    // `IdentityAgent ==/v` and `IdentityAgent==/v` both resolve to `=/v`,
+    // while `IdentityAgent   =   /v` resolves to `/v`. Consuming the RUN ate
+    // that leading `=`, and a moved door whose old value carried one then
+    // compared EQUAL to the new one and went unannounced — the same shape as
+    // the trailing `=` below.
+    let rest = match rest.strip_prefix('=') {
+        // `split_at` landed on the `=`: our one separator is spent.
+        Some(after) => after.trim_start(),
+        None => {
+            let rest = rest.trim_start();
+            rest.strip_prefix('=').unwrap_or(rest).trim_start()
+        }
+    };
+    // Then cut a trailing comment, and nothing else. MEASURED: a trailing `=`
+    // belongs to the value (`/a/sock=` stays), and `#` opens a comment only
+    // when whitespace precedes it AND it is outside quotes (`/a/sock#b` keeps
+    // the hash, `/a/sock #b` does not, `"/a/so#ck"` keeps it).
     let mut quoted = false;
     let mut previous = ' ';
     let mut end = rest.len();
@@ -705,9 +809,11 @@ pub fn enable(
                             .find(|line| identity_agent_value(line).is_some())
                     {
                         changes.push(format!(
-                            "carried a live `{line}` that the regenerated file does NOT: \
-                             your own ssh-agent serves `*.mesh` hosts again. Re-run with \
-                             --identity-agent if that was not intended"
+                            "carried a live `{line}` that the regenerated file does NOT. \
+                             This include could not be read, so its scope is unknown and \
+                             so is what now serves a given host — `ssh -G <host>.mesh` \
+                             answers that. Re-run with --identity-agent if the line was \
+                             not meant to go"
                         ));
                     }
                 }
@@ -716,8 +822,8 @@ pub fn enable(
             // directions. An include this build cannot read was already
             // warned about above.
             if let Some(before) = embedded_identity_agent(existing)
-                && let Some(Some(flip)) = embedded_identity_agent(&golden)
-                    .map(|after| identity_agent_flip(before.as_deref(), after.as_deref()))
+                && let Some(after) = embedded_identity_agent(&golden)
+                && let Some(flip) = identity_agent_flip(&before, after.vouched())
             {
                 changes.push(flip);
             }
@@ -1218,28 +1324,35 @@ mod tests {
         // Only a LIVE line counts: both variants' comments name the keyword.
         assert_eq!(
             embedded_identity_agent(&live),
-            Some(Some(door.to_str().unwrap().to_owned()))
+            Some(LiveIdentityAgent::Vouched(
+                door.to_str().unwrap().to_owned()
+            )),
+            "this tool's own line is one it vouches for"
         );
-        assert_eq!(embedded_identity_agent(&comment), Some(None));
+        assert_eq!(
+            embedded_identity_agent(&comment),
+            Some(LiveIdentityAgent::Absent)
+        );
         // Unreadable is `None`, never "no line".
         assert_eq!(embedded_identity_agent("nothing like a hook line"), None);
 
         let door = door.to_str().unwrap();
-        let on = identity_agent_flip(None, Some(door)).expect("comment -> live");
+        let vouched = |value: &str| LiveIdentityAgent::Vouched(value.to_owned());
+        let on = identity_agent_flip(&LiveIdentityAgent::Absent, Some(door)).expect("-> live");
         assert!(on.contains("no longer serves") && on.contains(door), "{on}");
-        let off = identity_agent_flip(Some(door), None).expect("live -> comment");
+        let off = identity_agent_flip(&vouched(door), None).expect("live -> comment");
         assert!(
             off.contains("WITHOUT --identity-agent") && off.contains(door),
             "{off}"
         );
-        let moved = identity_agent_flip(Some(door), Some("/tmp/x-agent.sock")).expect("moved");
+        let moved = identity_agent_flip(&vouched(door), Some("/tmp/x-agent.sock")).expect("moved");
         assert!(
             moved.contains("DIFFERENT") && moved.contains("/tmp/x-agent.sock"),
             "{moved}"
         );
         // No cry-wolf.
-        assert_eq!(identity_agent_flip(None, None), None);
-        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
+        assert_eq!(identity_agent_flip(&LiveIdentityAgent::Absent, None), None);
+        assert_eq!(identity_agent_flip(&vouched(door), Some(door)), None);
 
         // And the writer: switching variants is a content change to a managed
         // file, so it needs `--force` — in BOTH directions.
@@ -1277,24 +1390,89 @@ mod tests {
     #[test]
     fn the_identity_agent_flip_names_each_direction_and_never_cries_wolf() {
         let door = "/run/user/1000/proxenos-1000-agent.sock";
-        assert!(identity_agent_flip(None, Some(door)).is_some_and(|f| f.contains(door)));
-        assert!(identity_agent_flip(Some(door), None).is_some_and(|f| f.contains("WITHOUT")));
+        let absent = LiveIdentityAgent::Absent;
+        let vouched = |value: &str| LiveIdentityAgent::Vouched(value.to_owned());
+        assert!(identity_agent_flip(&absent, Some(door)).is_some_and(|f| f.contains(door)));
+        assert!(identity_agent_flip(&vouched(door), None).is_some_and(|f| f.contains("WITHOUT")));
         assert!(
-            identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"))
+            identity_agent_flip(&vouched(door), Some("/tmp/x-agent.sock"))
                 .is_some_and(|f| f.contains("DIFFERENT"))
         );
-        assert_eq!(identity_agent_flip(None, None), None);
-        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
+        assert_eq!(identity_agent_flip(&absent, None), None);
+        assert_eq!(identity_agent_flip(&vouched(door), Some(door)), None);
         // Only a LIVE line counts, and unreadable is never "no line".
-        let live = format!("    ProxyCommand \"/x\" dial \"%h\"\n    IdentityAgent \"{door}\"\n");
-        assert_eq!(embedded_identity_agent(&live), Some(Some(door.to_owned())));
+        let hook = "    ProxyCommand \"/x\" dial \"%h\"\n";
+        let live = format!("{hook}    IdentityAgent \"{door}\"\n");
         assert_eq!(
-            embedded_identity_agent(
-                "    ProxyCommand \"/x\" dial \"%h\"\n    # IdentityAgent: not set.\n"
-            ),
-            Some(None)
+            embedded_identity_agent(&live),
+            Some(LiveIdentityAgent::Vouched(door.to_owned()))
+        );
+        assert_eq!(
+            embedded_identity_agent(&format!("{hook}    # IdentityAgent: not set.\n")),
+            Some(LiveIdentityAgent::Absent)
         );
         assert_eq!(embedded_identity_agent("nothing like a hook line"), None);
+
+        // Two IDENTICAL lines are this tool's own shape: it writes one per
+        // managed block, and `render_include` emits two blocks.
+        assert_eq!(
+            embedded_identity_agent(&format!(
+                "{hook}    IdentityAgent \"{door}\"\n{hook}    IdentityAgent \"{door}\"\n"
+            )),
+            Some(LiveIdentityAgent::Vouched(door.to_owned()))
+        );
+
+        // What this reader will NOT vouch for. Each is a form OpenSSH reads
+        // differently from a literal read (MEASURED, OpenSSH_10.3p1), or a
+        // second directive that could otherwise CONCEAL the one being
+        // replaced by matching the new door itself.
+        for (case, body) in [
+            (
+                "a second directive",
+                format!("{hook}    IdentityAgent \"{door}\"\n    IdentityAgent \"/other.sock\"\n"),
+            ),
+            (
+                "single quotes",
+                format!("{hook}    IdentityAgent '/a/s.sock'\n"),
+            ),
+            (
+                "an escaped space",
+                format!("{hook}    IdentityAgent /a/s\\ p.sock\n"),
+            ),
+            (
+                "an unterminated quote",
+                format!("{hook}    IdentityAgent \"/a/s.sock\n"),
+            ),
+            (
+                "a leading `=` in the value",
+                format!("{hook}    IdentityAgent ==/a/s.sock\n"),
+            ),
+            (
+                "a spelling this tool never writes",
+                format!("{hook}    identityagent /a/s.sock\n"),
+            ),
+        ] {
+            let read = embedded_identity_agent(&body).expect(case);
+            assert!(
+                matches!(read, LiveIdentityAgent::Unvouched(_)),
+                "{case}: must not be vouched for — {read:?}"
+            );
+            let notice = identity_agent_flip(&read, Some(door)).expect(case);
+            assert!(
+                notice.contains("this tool did not write") && notice.contains("ssh -G"),
+                "{case}: the notice must claim nothing — {notice}"
+            );
+            for forbidden in [
+                "no longer serves",
+                "serves `*.mesh` hosts again",
+                "DIFFERENT",
+            ] {
+                assert!(
+                    !notice.contains(forbidden),
+                    "{case}: asserts effective policy it cannot support — {notice}"
+                );
+            }
+        }
     }
 
     /// The arm command `enable` prints is the daemon's, byte for byte: the
@@ -1956,7 +2134,7 @@ mod tests {
 
     #[test]
     fn keyword_and_value_splits_ssh_config_lines() {
-        let rows: [(&str, Option<(&str, &str)>); 15] = [
+        let rows: [(&str, Option<(&str, &str)>); 18] = [
             ("Host a", Some(("Host", "a"))),
             // MEASURED on OpenSSH_10.3p1 — every row below is `ssh -G`'s own
             // answer for the same line. A trailing `=` is part of the VALUE;
@@ -1982,6 +2160,19 @@ mod tests {
                 Some(("IdentityAgent", "\"/a/sock\"")),
             ),
             ("IdentityAgent ", None),
+            // At most ONE `=` is the separator; a second belongs to the value.
+            (
+                "Include ==config.d/proxenos",
+                Some(("Include", "=config.d/proxenos")),
+            ),
+            (
+                "Include==config.d/proxenos",
+                Some(("Include", "=config.d/proxenos")),
+            ),
+            (
+                "Include   =   config.d/proxenos",
+                Some(("Include", "config.d/proxenos")),
+            ),
             (
                 "  Include config.d/proxenos  ",
                 Some(("Include", "config.d/proxenos")),
@@ -2003,6 +2194,12 @@ mod tests {
         for (line, want) in rows {
             assert_eq!(keyword_and_value(line), want, "{line:?}");
         }
+        // And the consequence for the one predicate that acts on the value:
+        // ssh reads this pattern as `=config.d/proxenos`, which does not name
+        // the managed file, so it does NOT cover it.
+        assert!(is_covering_include("Include config.d/proxenos"));
+        assert!(!is_covering_include("Include ==config.d/proxenos"));
+        assert!(!is_movable_include("Include ==config.d/proxenos"));
         assert!(!is_block_start("# Host a"));
         assert!(!is_block_start("User me"));
         assert!(is_block_start("host a"));
@@ -2030,15 +2227,23 @@ mod tests {
                 Some(old.as_str()),
                 "the value's bytes must reach the comparison unchanged"
             );
+            // …and in this tool's OWN spelling those bytes are exactly what it
+            // vouches for, so a door differing by one of them is announced.
+            let was = vouched_identity_agent(&format!("IdentityAgent \"{old}\""))
+                .expect("this tool's own spelling");
+            assert_eq!(was, old);
             assert!(
-                identity_agent_flip(Some(&old), Some(door))
+                identity_agent_flip(&LiveIdentityAgent::Vouched(was), Some(door))
                     .is_some_and(|flip| flip.contains("DIFFERENT host agent door")),
                 "{old:?} -> {door:?} is a moved door and must be announced"
             );
         }
         // And the door that did NOT move still never cries wolf, including
         // when the operator left a trailing comment ssh itself discards.
-        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
+        assert_eq!(
+            identity_agent_flip(&LiveIdentityAgent::Vouched(door.to_owned()), Some(door)),
+            None
+        );
         assert_eq!(
             identity_agent_value(&format!("IdentityAgent {door} # mine")),
             Some(door)
