@@ -303,8 +303,8 @@ links here rather than carrying the detail inline.
   changing visibility, perform one fail-closed cutover:
 
   1. Delete/unset **all four routing variables**: `LINUX_RUNNER`,
-     `LINUX_APP_RUNNER`, `MACOS_RUNNER`, and `WINDOWS_RUNNER` (the last
-     already unset, 2026-09-16); also delete or clear `LINUX_POOL_MEMBERS` so
+     `LINUX_APP_RUNNER`, `MACOS_RUNNER`, and `WINDOWS_RUNNER` (routed to saga
+     since 2026-09-21); also delete or clear `LINUX_POOL_MEMBERS` so
      the scheduled matrix cannot address pool members directly.
   2. Make every `pull_request` and `merge_group` gate structurally
      GitHub-hosted; do not rely only on an unset variable. Verify `linux` →
@@ -320,9 +320,12 @@ links here rather than carrying the detail inline.
      API. Clearing labels or variables is scheduling, not authorization. After
      a runner has executed workflow code, do not execute its writable
      `config.sh`/`config.cmd` as an administrator merely to remove it. **The
-     Windows half is done:** baldur was retired this way on 2026-09-16 —
-     service disabled via `Set-Service`/`Stop-Service`, runner id 26 deleted
-     through the API (`docs/build/self-hosted-ci-runner-windows.md` M6.5).
+     Windows half is NOT done:** saga (runner id 27, registered 2026-09-21)
+     is a live repo-scoped runner. baldur's retirement (M6.5 in
+     `docs/build/self-hosted-ci-runner-windows.md`) is the tested recipe:
+     disable then stop the service via `Set-Service`/`Stop-Service` over
+     `-EncodedCommand`, wait for the runner to report offline, then DELETE its
+     id through the API.
   4. Owned hardware may return only as an organization runner-group tier
      restricted to exact reviewed workflows and code already on protected
      `main` (protected-main `push`, or `workflow_dispatch` hard-bound to
