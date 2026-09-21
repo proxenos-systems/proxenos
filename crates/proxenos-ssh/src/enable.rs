@@ -773,8 +773,8 @@ pub fn enable(
                 changes.push(format!(
                     "replaced content this tool did not write, or could not read back \
                      exactly. What this call wrote: daemon flags {wrote_flags:?}, and \
-                     {wrote_line}. Every directive the old file carried is gone, whatever \
-                     it was.{carried} `ssh -G <host>.mesh` shows what ssh uses now. Re-run \
+                     {wrote_line}. The previous contents were replaced, whatever they \
+                     were.{carried} `ssh -G <host>.mesh` shows what ssh uses now. Re-run \
                      with the flags this seat needs, and with --identity-agent, if either \
                      was not intended"
                 ));
