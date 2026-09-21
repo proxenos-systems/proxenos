@@ -560,8 +560,13 @@ pub(crate) fn verify_parent(parent: &Path, daemon_uid: u32) -> anyhow::Result<()
 /// Deliberately NOT
 /// `config::clear_leftover_door_socket`: that one runs at startup with an
 /// UNSET key and leaves a symlink alone with a WARN, which is right there and
-/// wrong here — a symlink at a path this daemon is about to BIND must refuse,
-/// because unlinking it would follow the operator's link, not this path.
+/// wrong here — a symlink at a path this daemon is about to BIND must refuse.
+///
+/// Not because the unlink would follow it. `unlink(2)` removes the LINK, never
+/// its target (MEASURED 2026-09-20), so replacing a link here would be safe.
+/// It refuses because `bind(2)` does follow one: a link at this name means
+/// something has already aimed the door somewhere, and the door deletes an
+/// operator's link no more than it deletes their file (the arm below).
 #[cfg(unix)]
 async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
     use std::os::unix::fs::FileTypeExt as _;
@@ -580,8 +585,9 @@ async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
     };
     if meta.file_type().is_symlink() {
         anyhow::bail!(
-            "the host agent door's path {} is a SYMLINK. It is refused rather than \
-             replaced: unlinking it would act on the link's target, not on this path.",
+            "the host agent door's path {} is a SYMLINK. `bind(2)` follows one, so \
+             the door would open at a path of someone else's choosing. Refused \
+             rather than replaced: the door does not delete an operator's link.",
             path.display()
         );
     }
