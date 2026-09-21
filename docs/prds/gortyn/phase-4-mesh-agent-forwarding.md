@@ -518,6 +518,25 @@ seat** is the seat whose sandbox or host-side shell asks.
     human prompt it had raised. In place of
     proxd prompts the operator guidance is: forwarding grants
     destination-bound, short-lived, counted, one record per requester seat.
+    *Ruled 2026-09-21 (gortyn/4.4's residuals, with the operator) — the
+    Bitwarden prompt's own timeout is NOT a number this phase needs.* The
+    configuration as the operator states it (stated, not measured): mac-dev's
+    Bitwarden agent does not confirm per signature — approval is
+    session-scoped with no timeout once the vault is unlocked, and a fresh
+    confirmation is demanded only after a vault switch or a lock. While that
+    confirmation is pending the agent lists its keys and refuses every
+    signature rather than holding the request
+    (`results/M3.4-real-fleet.md`, finding 7); how long the dialog itself
+    stays up is UNMEASURED, by this ruling and not by omission — nothing
+    here consumes it, and provoking it means switching vaults mid-session. On
+    that seat the residual above is therefore confined to the window after a
+    switch, where a request is refused, not held; it stays true of an
+    arbitrary upstream. No deadline is added on proxd's side: it could not
+    cancel a human prompt, and it would cut off a slow legitimate approval on
+    another upstream — the structural bounds above remain the control. With
+    the demo's seats as named (§Increments and gates: K = odin-dev) no gate
+    of this phase has Bitwarden upstream; an attended window on mac-dev opens
+    with the fleet's vault unlocked and sees no vault switch until it closes.
 13. **Tiers and Windows.** Forwarding is tier-BLIND by construction — it
     consumes the door's output behind the listener — so this phase adds no
     per-tier LOGIC (each backend passes the mount's forward target through
@@ -3336,6 +3355,28 @@ terminal session and the rows on all three seats. The seats are named at 4.4
 with the operator. The FaceID-tap variant stays with the phone-resident-keys
 increment.
 
+*Named 2026-09-19 (the operator's ruling at gortyn/4.4 planning; re-checked
+against the 2026-09-20 door move, ratified and recorded here 2026-09-21).*
+**R = mac-dev** — the only seat that roams (gortyn/phase-2's ratified flip,
+Wi-Fi to the phone tether, `results/M2.4-real-fleet.md` G3), running the host
+door and the AVF dialing tier. **K = odin-dev** — a stock non-prompting
+`ssh-agent` at posture `off`; it is also G5's key-holding seat, which is why
+that leg carries P4-55's non-requester refusal. **T = frigg** — a `.mesh` target reached from
+both dialers at M2.4 (`M2.4-g1-frigg`, `M2.4-g1-frigg-odin`). mac-dev cannot
+also be K: its own agent (Bitwarden) demands a confirmation after a vault
+switch, G5's instrument forbids a prompting upstream, and no roaming R would
+remain. What the naming obliges, each with its owner. *The fleet-ops window:*
+T authorizes a key K's agent holds (frigg's recovery is physical only, so the
+change is staged, not improvised); the forwarding records name R by uuid,
+bound to T's host key; the demo does NOT ride the one counted record P4-57
+counts. *4.6:* the alias limit (P4-52's table) binds R — the literal
+`<uuid>.mesh` name, or the door's line in T's alias block above mac-dev's
+`Host *`, the script pinning which and why; the flip carries TWO connections
+on R (the bridge to T and the tenant connection to K) and "survives" is read
+on both; R's `enable --force --identity-agent` runs after R's last daemon
+restart (`docs/future/0129`); odin-dev is also the fleet's gate box, so the
+recording holds `tools/fleet/fleet-lock.sh`.
+
 ## Evidence plan
 
 Every record is collected on a tree the feature branch's draft PR has already
@@ -3383,6 +3424,13 @@ accepted: push → every lane green → collect → commit the record → push.
   control instead detects erroneous teardown (no use remains to spend). On the
   fleet, a pending Bitwarden prompt on mac-dev is a natural held upstream for
   the in-flight ordering — a hypothesis until its own timeout is checked.
+  *Amended 2026-09-21 (gortyn/4.4's residuals).* Retired, without the check:
+  a pending Bitwarden confirmation REFUSES rather than holds and exists only
+  after a vault switch (decision 12's ruling of the same date), and with K =
+  odin-dev it is not upstream of this leg. The fleet leg holds its upstream
+  with an instrument it controls on K, designed and validated at 4.6 — a
+  confirm-marked key behind an askpass that waits is the candidate, and a
+  hypothesis until it has run.
 - **The budget (P4-57).** Reads its spend from the audit rows (the phase-1
   spike's method); the control leg is the instrument proof.
 - **One narrow adversarial lens on each rig at its design time** (the
@@ -3690,6 +3738,11 @@ refusal-row budget's numbers — 4.1's and 4.2's, each a number only after a
 measurement; the demo's three seats and the Bitwarden prompt's own timeout —
 4.4's and 4.6's with the operator; the G5 bracket — proposed at 4.3, ruled at
 4.6.
+
+*Amended 2026-09-21 (gortyn/4.4's residuals).* Both of 4.4's are decided. The
+seats are named under Increment 2 (§Increments and gates). The Bitwarden
+prompt's own timeout is ruled not a number this phase needs (decision 12's
+ruling of the same date); its value stays unmeasured by that ruling.
 
 ## Checkpoint
 
