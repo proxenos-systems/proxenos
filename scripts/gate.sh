@@ -141,23 +141,37 @@ fi
 # doc 2 s, frontend 1 s; the next `--workspace` clippy 1 s), which is why the
 # full tier runs it rather than leaving it to a pre-push hook.
 #
+# The three cargo steps run through scripts/ci-app-exec.sh — byte-identical to
+# the linux-app-build lane's commands. Everywhere else the shim is a plain
+# exec; with RUNNER_ENVIRONMENT=self-hosted (the nightly cache refresh on the
+# CI guests) or PROXENOS_CI_APP_CONTAINER=1 (a gate host with the GUI runtime
+# but no -devel half: odin, docs/future/0124) it runs them in that lane's
+# ubuntu-22.04 container, and the step labels say so.
+#
 # The frontend half needs `bun` and an installed `app/node_modules`. Missing
 # either is a loud SKIP, never a silent pass and never a failure: the Rust half
 # is the part that catches the compile break, and a host without bun should
-# still get a usable gate.
+# still get a usable gate. The frontend is platform-neutral, so the Mac gate
+# and CI's `app` job cover it wherever it skips.
 app_desktop_gates() {
-  run "app (clippy desktop)" cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
-  run "app (test desktop)"   cargo nextest run -p proxenos-app --features desktop
-  run "app (doc desktop)"    env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p proxenos-app --features desktop
+  local where=""
+  # KEEP IN LOCKSTEP with ci-app-exec.sh's trigger (app-gate-table.sh pins both).
+  if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] || [ "${PROXENOS_CI_APP_CONTAINER:-0}" = 1 ]; then
+    where=" [ci-app container]"
+  fi
+  run "app (clippy desktop)$where" scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+  run "app (test desktop)$where"   scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
+  run "app (doc desktop)$where"    env RUSTDOCFLAGS="-D warnings" scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
   # The ts-rs drift check: the export tests above rewrite app/src/lib/bindings,
   # so a binding the author forgot to commit shows up as a dirty tree here.
   run "app (bindings drift)" git diff --exit-code -- app/src/lib/bindings
+  local frontend_where="platform-neutral: the Mac gate and CI's app job run it"
   if ! command -v bun >/dev/null 2>&1; then
-    echo "SKIP  app (frontend): bun is not installed — svelte-check + tsc + the production build did not run"
+    echo "SKIP  app (frontend): bun is not installed — svelte-check + tsc + the production build did not run here ($frontend_where)"
     return
   fi
   if [ ! -d app/node_modules ]; then
-    echo "SKIP  app (frontend): app/node_modules is absent — run 'cd app && bun install' once"
+    echo "SKIP  app (frontend): app/node_modules is absent — run 'cd app && bun install' once ($frontend_where)"
     return
   fi
   run "app (frontend check)" bash -c 'cd app && bun run check'
