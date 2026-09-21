@@ -179,6 +179,20 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: spike check (the ceremony tools build)
+        # `spikes/iroh-mesh` is its own workspace, so no `--workspace` step
+        # compiles it — yet `mesh-root` and the three verifier examples are what
+        # every fleet ceremony runs, and they path-depend on proxenos-ipc/-mesh.
+        # gortyn/4.1 changed `MeshStream` and the tools stayed broken for four
+        # milestones, found only mid-ceremony. `check`, not clippy: the spike is
+        # not held to `-D warnings`. Scoped to the lib + the four load-bearing
+        # targets, so a dead experiment bin cannot red a PR. The quarantine's
+        # purpose is untouched: iroh's unstable feature stays out of the root
+        # lock and out of `cargo deny`. Mirrors the step in scripts/gate.sh.
+        run: >-
+          cargo check --manifest-path spikes/iroh-mesh/Cargo.toml
+          --lib --bin mesh-root --example verify_snapshot
+          --example verify_grant_set --example dump_members
       - name: test (nextest, serial-sandboxes enforced)
         # PROXENOS_REQUIRE_LANDLOCK turns every `DEFERRED[landlock-unenforceable]`
         # self-skip into a hard failure. The 9p share-confinement tests are the

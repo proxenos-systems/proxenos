@@ -36,7 +36,9 @@ use iroh::endpoint::transports::{FourTuple, PathSelection, PathSelectionContext,
 use iroh::endpoint::{Connection as RawConn, presets};
 use iroh::{Endpoint, EndpointAddr, RelayMap, RelayMode, RelayUrl, SecretKey};
 use proxenos_ipc::Connection as IpcConnection;
-use proxenos_ipc::{AdmissionHook, IrohTransport, MeshConn, MeshStream, MeshTransport};
+use proxenos_ipc::{
+    AdmissionHook, IrohTransport, MeshConn, MeshStream, MeshTransport, PlainMeshStream,
+};
 use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
 use proxenos_proto::ipc::{
     ClientFrame, PingRequest, PingResponse, ServerFrame, client_frame, server_frame,
@@ -399,7 +401,15 @@ pub async fn serve(flags: &Flags) -> anyhow::Result<()> {
                 loop {
                     match conn.accept_bi().await {
                         Ok((send, recv)) if alpn == LOAD_ALPN => {
-                            tokio::spawn(echo_bytes(Box::new(tokio::io::join(recv, send))));
+                            // `MeshStream` lost its blanket impl at gortyn/4.1
+                            // (an explicit `reset()`). The bytes still ride the
+                            // real QUIC halves; `echo_bytes` never resets, so
+                            // the wrapper's no-op reset is honest HERE — and
+                            // `IrohBiStream`'s constructor is sealed in
+                            // `proxenos-ipc` by design.
+                            tokio::spawn(echo_bytes(Box::new(PlainMeshStream::new(
+                                tokio::io::join(recv, send),
+                            ))));
                         }
                         Ok((send, recv)) => {
                             tokio::spawn(echo_frames(IpcConnection::from_iroh_stream(
@@ -568,7 +578,11 @@ pub async fn dial(flags: &Flags) -> anyhow::Result<bool> {
                     loop {
                         match conn.accept_bi().await {
                             Ok((send, recv)) if alpn == LOAD_ALPN => {
-                                tokio::spawn(echo_bytes(Box::new(tokio::io::join(recv, send))));
+                                // As in `serve`: a no-op reset over the real
+                                // QUIC halves, which this echo never resets.
+                                tokio::spawn(echo_bytes(Box::new(PlainMeshStream::new(
+                                    tokio::io::join(recv, send),
+                                ))));
                             }
                             Ok((send, recv)) => {
                                 tokio::spawn(echo_frames(IpcConnection::from_iroh_stream(
