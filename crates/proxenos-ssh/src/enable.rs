@@ -343,8 +343,20 @@ fn embedded_identity_agent(include: &str) -> Option<Option<String>> {
 /// Recognize the live directive in OpenSSH's keyword syntax, including an
 /// operator's case or whitespace edit. Both regeneration warning paths use
 /// this predicate; a comment mentioning IdentityAgent is never a live line.
+///
+/// What it does NOT do: evaluate `Host`/`Match` scope. It recognizes a
+/// directive and reads its literal value, so in a hand-edited include a line
+/// under a block that does not match `*.mesh` is still reported — which is
+/// why the warnings below name the directive rather than asserting what ssh
+/// will do.
 fn identity_agent_value(line: &str) -> Option<&str> {
     let (keyword, value) = keyword_and_value(line)?;
+    // An EMPTY value is not a live setting: MEASURED, ssh refuses the whole
+    // file ("no argument after keyword \"identityagent\""), so there is no
+    // setting to warn about.
+    if value.is_empty() {
+        return None;
+    }
     keyword
         .eq_ignore_ascii_case("IdentityAgent")
         .then_some(value)
@@ -366,10 +378,12 @@ fn identity_agent_flip(before: Option<&str>, after: Option<&str>) -> Option<Stri
         (Some(was), None) => Some(format!(
             "regenerated WITHOUT --identity-agent: the IdentityAgent line ({was:?}) is gone \
              and your own ssh-agent serves `*.mesh` hosts again. Re-run with \
-             --identity-agent if that was not intended"
+             --identity-agent if that was not intended; `ssh -G <host>.mesh` shows what \
+             is in effect"
         )),
         (Some(was), Some(door)) if was != door => Some(format!(
-            "regenerated with a DIFFERENT host agent door: {was:?} -> {door:?}"
+            "regenerated with a DIFFERENT host agent door: {was:?} -> {door:?}. \
+             `ssh -G <host>.mesh` shows what is in effect"
         )),
         _ => None,
     }
@@ -554,10 +568,29 @@ fn keyword_and_value(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     let (keyword, rest) = line.split_once(|c: char| c.is_whitespace() || c == '=')?;
-    Some((
-        keyword,
-        rest.trim_matches(|c: char| c.is_whitespace() || c == '='),
-    ))
+    // Consume the separator RUN, then cut a trailing comment — and nothing
+    // else. MEASURED on OpenSSH_10.3p1: a trailing `=` belongs to the value
+    // (`IdentityAgent /a/sock=` resolves to `/a/sock=`), `#` opens a comment
+    // only when whitespace precedes it AND it is outside quotes (`/a/sock#b`
+    // keeps the hash, `/a/sock #b` does not, `"/a/so#ck"` keeps it). Trimming
+    // both ends would eat that `=`, and a moved door whose old value carried
+    // one would then compare EQUAL to the new one and go unannounced.
+    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '=');
+    let mut quoted = false;
+    let mut previous = ' ';
+    let mut end = rest.len();
+    for (at, character) in rest.char_indices() {
+        match character {
+            '"' => quoted = !quoted,
+            '#' if !quoted && previous.is_whitespace() => {
+                end = at;
+                break;
+            }
+            _ => {}
+        }
+        previous = character;
+    }
+    Some((keyword, rest[..end].trim_end()))
 }
 
 fn is_block_start(line: &str) -> bool {
@@ -1923,8 +1956,32 @@ mod tests {
 
     #[test]
     fn keyword_and_value_splits_ssh_config_lines() {
-        let rows: [(&str, Option<(&str, &str)>); 9] = [
+        let rows: [(&str, Option<(&str, &str)>); 15] = [
             ("Host a", Some(("Host", "a"))),
+            // MEASURED on OpenSSH_10.3p1 — every row below is `ssh -G`'s own
+            // answer for the same line. A trailing `=` is part of the VALUE;
+            // a `#` opens a comment only after whitespace and outside quotes.
+            (
+                "IdentityAgent /a/sock=",
+                Some(("IdentityAgent", "/a/sock=")),
+            ),
+            (
+                "IdentityAgent /a/sock#b",
+                Some(("IdentityAgent", "/a/sock#b")),
+            ),
+            (
+                "IdentityAgent /a/sock #b",
+                Some(("IdentityAgent", "/a/sock")),
+            ),
+            (
+                "IdentityAgent \"/a/so#ck\"",
+                Some(("IdentityAgent", "\"/a/so#ck\"")),
+            ),
+            (
+                "IdentityAgent \"/a/sock\" # note",
+                Some(("IdentityAgent", "\"/a/sock\"")),
+            ),
+            ("IdentityAgent ", None),
             (
                 "  Include config.d/proxenos  ",
                 Some(("Include", "config.d/proxenos")),
@@ -1950,6 +2007,42 @@ mod tests {
         assert!(!is_block_start("User me"));
         assert!(is_block_start("host a"));
         assert!(is_block_start("  MATCH all"));
+        // A keyword with no argument is not a live setting: ssh refuses the
+        // whole file for it, so there is nothing to warn about.
+        assert_eq!(identity_agent_value("IdentityAgent "), None);
+        assert_eq!(identity_agent_value("IdentityAgent"), None);
+    }
+
+    /// The reader compares the OLD value against the door being written, so a
+    /// byte it silently drops is a moved door that goes unannounced. A
+    /// trailing `=` is the case: `ssh -G` keeps it (MEASURED, OpenSSH_10.3p1),
+    /// and trimming it made `…-agent.sock=` compare EQUAL to `…-agent.sock`.
+    #[test]
+    fn a_value_byte_openssh_keeps_is_never_dropped_before_the_comparison() {
+        let door = "/runtime/proxenos-501-agent.sock";
+        for old in [
+            format!("{door}="),
+            format!("{door}#b"),
+            "/somewhere/else.sock".to_owned(),
+        ] {
+            assert_eq!(
+                identity_agent_value(&format!("IdentityAgent {old}")),
+                Some(old.as_str()),
+                "the value's bytes must reach the comparison unchanged"
+            );
+            assert!(
+                identity_agent_flip(Some(&old), Some(door))
+                    .is_some_and(|flip| flip.contains("DIFFERENT host agent door")),
+                "{old:?} -> {door:?} is a moved door and must be announced"
+            );
+        }
+        // And the door that did NOT move still never cries wolf, including
+        // when the operator left a trailing comment ssh itself discards.
+        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
+        assert_eq!(
+            identity_agent_value(&format!("IdentityAgent {door} # mine")),
+            Some(door)
+        );
     }
 
     #[cfg(unix)]
