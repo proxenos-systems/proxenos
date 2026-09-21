@@ -229,8 +229,11 @@ See also `docs/architecture/capabilities.md`,
   does not sweep host-door connections: each serves its requests serially and
   re-checks EVERY one, so a revoke stops the next request and an idle
   connection re-checks when its next arrives — but the request already
-  admitted has no timed cutoff, because SSH-agent brokering carries no idle
-  deadline by decision, so it may complete arbitrarily late. The bound is
+  admitted has no timed cutoff, so it may complete arbitrarily late. The one
+  deadline on the path does not bound it: `proxenos-mesh`'s `GAP_TIMEOUT`
+  (60 s) is the DIALER's gap timer, reset by any recognized frame including a
+  `Progress`, so it detects a silent PEER — never client inactivity and never
+  total signing duration. The bound is
   STRUCTURAL, not temporal: at most one admitted request per driven
   connection, and `proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT` (32) of those.
   An ordinary revoke is therefore not an emergency stop; stopping proxd
