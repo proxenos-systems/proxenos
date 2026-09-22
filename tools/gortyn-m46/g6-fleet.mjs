@@ -44,7 +44,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { nowIso, parseOptions, positiveInteger, requireOptions, runArgv, runMain, sleep } from "../gortyn-m24/common.mjs";
+import { nowIso, parseOptions, positiveInteger, requireOptions, runArgv, runMainAsync, sleep } from "../gortyn-m24/common.mjs";
 import { attributedCloses } from "./m46-common.mjs";
 
 const NAME = "g6-fleet";
@@ -266,9 +266,14 @@ if (isMain) {
   if (process.argv.includes("--self-test")) {
     selfTest().catch((e) => { console.error(`${NAME} self-test FAILED: ${e.stack || e.message}`); process.exit(1); });
   } else {
-    const sub = process.argv[2];
-    const options = parseOptions(process.argv.slice(3), { flags: [] });
-    runMain(NAME, async () => {
+    // `hold`/`dial` are async and their refusals reject the promise — and
+    // `parseOptions` throws on a bad flag — so both run INSIDE `runMainAsync`,
+    // which awaits and turns a refusal into the `g6-fleet: <reason>` message +
+    // exit 2 rather than an unhandled rejection (the m24 `g6-real-pair.mjs`
+    // sibling pattern; PR #358 review).
+    runMainAsync(NAME, async () => {
+      const sub = process.argv[2];
+      const options = parseOptions(process.argv.slice(3), { flags: [] });
       if (sub === "hold") console.log(JSON.stringify(await hold(options), null, 2));
       else if (sub === "dial") await dial(options);
       else if (sub === "twin") twin(options);

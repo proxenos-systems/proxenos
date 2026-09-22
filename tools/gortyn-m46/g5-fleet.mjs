@@ -45,7 +45,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  nowIso, parseOptions, positiveInteger, requireOptions, runArgv, runMain, sleep,
+  nowIso, parseOptions, positiveInteger, requireOptions, runArgv, runMainAsync, sleep,
 } from "../gortyn-m24/common.mjs";
 import { pathReports, SEAT_UUIDS } from "./m46-common.mjs";
 
@@ -299,6 +299,10 @@ if (isMain) {
   if (process.argv.includes("--self-test")) {
     Promise.resolve(selfTest()).catch((e) => { console.error(`${NAME} self-test FAILED: ${e.message}`); process.exit(1); });
   } else {
-    runMain(NAME, () => { run(parseConfig(process.argv.slice(2))); return 0; });
+    // `run` is async and its "refuse before sample 1" guards reject the
+    // promise — `runMainAsync` awaits it so a refusal is the `g5-fleet:
+    // <reason>` message + exit 2, not an unhandled rejection (the m24
+    // `g5-real-pair.mjs` sibling pattern; PR #358 review).
+    runMainAsync(NAME, () => run(parseConfig(process.argv.slice(2))));
   }
 }
