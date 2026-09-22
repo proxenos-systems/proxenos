@@ -657,6 +657,9 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "forward_capability": p.forward_capability,
                 "request_index": p.request_index,
                 "suppressed": p.suppressed,
+                // gortyn/4.6: the m46 validator refuses a harvest without
+                // this key — it is the served close row's only attribution.
+                "presenting_endpoint_id": p.presenting_endpoint_id,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -671,6 +674,10 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "peer_device_uuid": p.peer_device_uuid,
                 "direction": p.direction,
                 "correlation_id": p.correlation_id,
+                // The key-holding seat leaves `peer_device_uuid` empty on its
+                // close row by design (it holds no snapshot there), so the
+                // presenting endpoint is what names the dialer.
+                "presenting_endpoint_id": p.presenting_endpoint_id,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -4965,6 +4972,11 @@ mod audit_payload_tests {
     /// their PRESENCE: `None` renders `null` (no coverage check ran — the
     /// `off`-posture shape the DOGFOOD.container_off criterion reads),
     /// `Some(false)` renders `false`, and a zero count present renders `0`.
+    ///
+    /// gortyn/4.6: both kinds render `presenting_endpoint_id`, and render it
+    /// even when EMPTY — the m46 validator tells a pre-4.6 client from an
+    /// off-mesh row by the key's presence, so an absent key must never read
+    /// as an empty one.
     #[test]
     fn decode_payload_renders_agent_kinds_and_keeps_optional_presence() {
         let unchecked = audit_proto::AgentRequestPayload {
@@ -5027,6 +5039,10 @@ mod audit_payload_tests {
         );
         assert!(v["suppressed"].is_null(), "no suppression accounting: {v}");
         assert_eq!(v["direction"], "", "a local row has no direction: {v}");
+        assert_eq!(
+            v["presenting_endpoint_id"], "",
+            "a local row presents no endpoint, and says so: {v}"
+        );
 
         // gortyn/4.2: a SERVED mesh row — index zero and a zero suppression
         // count are both real answers, so both must render as numbers rather
@@ -5036,6 +5052,7 @@ mod audit_payload_tests {
             peer_device_uuid: "00000000-0000-4000-8000-0000000000aa".into(),
             correlation_id: "00000000-0000-4000-8000-0000000000bb".into(),
             peer_attested_sandbox_id: "00000000-0000-4000-8000-0000000000cc".into(),
+            presenting_endpoint_id: "718e2d6d".into(),
             request_index: Some(0),
             suppressed: Some(0),
             ..unchecked.clone()
@@ -5054,6 +5071,7 @@ mod audit_payload_tests {
         );
         assert_eq!(v["request_index"], 0, "index zero is an index: {v}");
         assert_eq!(v["suppressed"], 0, "present zero is a zero: {v}");
+        assert_eq!(v["presenting_endpoint_id"], "718e2d6d");
 
         let refused = audit_proto::AgentRequestPayload {
             outcome: "refused".into(),
@@ -5093,6 +5111,24 @@ mod audit_payload_tests {
         assert_eq!(v["reason"], "eof");
         assert_eq!(v["requests"], 4);
         assert_eq!(v["duration_us"], 12_345);
+        assert_eq!(v["presenting_endpoint_id"], "", "{v}");
+
+        // The key-holding seat's close row: no requester uuid by design, so
+        // the presenting endpoint is the dialer's only name on it.
+        let served_close = audit_proto::AgentConnectionClosedPayload {
+            sandbox_id: String::new(),
+            presenting_endpoint_id: "47a22b92".into(),
+            reason: "mesh_closed".into(),
+            direction: "served".into(),
+            correlation_id: "00000000-0000-4000-8000-0000000000bb".into(),
+            ..closed
+        };
+        let v = decode_payload("agent.connection_closed", &served_close.encode_to_vec());
+        no_stub(&v);
+        assert_eq!(v["peer_device_uuid"], "");
+        assert_eq!(v["direction"], "served");
+        assert_eq!(v["correlation_id"], "00000000-0000-4000-8000-0000000000bb");
+        assert_eq!(v["presenting_endpoint_id"], "47a22b92");
     }
 
     #[test]
