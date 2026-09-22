@@ -126,6 +126,9 @@ struct G6 {
     stream: Box<dyn proxenos_ipc::MeshStream>,
     upstream: HeldUpstream,
     plane: Arc<GrantPlane>,
+    /// K's own audit chain: what the seat RECORDED, which the dialer's side
+    /// of a closed stream cannot show.
+    audit: Arc<SqliteAuditLog>,
     membership: Arc<RwLock<AuthorizedSet>>,
     root: MeshRoot,
     sweep: GrantSweepClient,
@@ -279,6 +282,7 @@ impl G6 {
             stream,
             upstream,
             plane,
+            audit,
             membership,
             root,
             sweep,
@@ -394,6 +398,52 @@ impl G6 {
         .expect("detached snapshot");
     }
 
+    /// What K's chain holds once the held upstream has been released: the
+    /// held sign's verdict (it was past it), NO `agent.request` row — a
+    /// signature that reached the wire after the revocation would have one —
+    /// and exactly one close row for the stream, carrying that one request,
+    /// closed `mesh_closed` because the sweep is the seat's own close.
+    ///
+    /// The dialer-side reads above cannot see this: its stream is closed, so
+    /// a seat that kept serving under a closing connection writes its reply
+    /// into nothing and its row into the chain. Only the chain tells.
+    async fn assert_k_released_nothing(&self) {
+        let closed = |audit: Arc<SqliteAuditLog>| async move {
+            decode::<proxenos_proto::audit::AgentConnectionClosedPayload>(
+                &audit,
+                "agent.connection_closed",
+            )
+            .await
+        };
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        while closed(self.audit.clone()).await.is_empty() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "K never wrote the stream's close row"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // A served row would land BEFORE the close row (the session's `ended`
+        // runs after its request); a short settle covers a detached append.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let allowed =
+            decode::<proxenos_proto::audit::GrantAllowedPayload>(&self.audit, "grant.allowed")
+                .await;
+        assert_eq!(allowed.len(), 1, "the held sign was past its verdict");
+        let requests = decode::<AgentRequestPayload>(&self.audit, "agent.request").await;
+        assert!(
+            requests.is_empty(),
+            "K recorded a request after the revocation: {requests:?}"
+        );
+        let closed = closed(self.audit.clone()).await;
+        assert_eq!(closed.len(), 1, "{closed:?}");
+        assert_eq!(
+            (closed[0].reason.as_str(), closed[0].requests),
+            ("mesh_closed", 1),
+            "{closed:?}"
+        );
+    }
+
     async fn shutdown(self) {
         self.token.cancel();
         let _ = tokio::time::timeout(PATIENCE, self.run).await;
@@ -459,6 +509,7 @@ async fn g6_omission_releases_no_signature_after_the_close() {
     rig.assert_no_reply_on_closed_stream().await;
     rig.upstream.release.notify_waiters();
     rig.assert_no_reply_on_closed_stream().await;
+    rig.assert_k_released_nothing().await;
     rig.shutdown().await;
 }
 
@@ -512,10 +563,25 @@ async fn g6_detach_releases_no_signature_after_the_close() {
     rig.assert_no_reply_on_closed_stream().await;
     rig.upstream.release.notify_waiters();
     rig.assert_no_reply_on_closed_stream().await;
+    rig.assert_k_released_nothing().await;
     rig.shutdown().await;
 }
 
 // ---- plumbing ----
+
+async fn decode<P: proxenos_audit::AuditPayload + Default>(
+    audit: &SqliteAuditLog,
+    kind: &str,
+) -> Vec<P> {
+    audit
+        .query(AuditQuery::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.event_kind == kind)
+        .map(|e| P::decode(e.payload.as_slice()).unwrap())
+        .collect()
+}
 
 fn snapshot_bytes(root: &MeshRoot, members: &[(MeshId, &str)]) -> Vec<u8> {
     let now = now_unix();

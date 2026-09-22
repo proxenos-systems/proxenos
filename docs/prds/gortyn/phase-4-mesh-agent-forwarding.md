@@ -1598,6 +1598,16 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   A deliberate retain-revoked-keys splice now fails specifically at the
   actual-connection-close assertion (run `38fea73f-8358-4dc2-b142-66f5332f22f3`),
   before the held upstream is released. Both splices were removed.
+  Whole-branch review correction (gortyn/4.6): since that change the rig
+  cannot observe a RELEASED signature at the dialer — the close assertion
+  fires first and the stream is closed — so the "RELEASES a real
+  `ssh-ed25519` signature" sentence above describes the rig before
+  `e6dc9642`. The release legs now read K's own chain after the upstream is
+  let go (`assert_k_released_nothing`): one `grant.allowed`, NO
+  `agent.request`, one `agent.connection_closed{mesh_closed, requests 1}`. A
+  serve loop that awaits the pending request on a closing connection passes
+  every dialer-side read and fails this at "K recorded a request after the
+  revocation" (run `20260922-195150Z-70772-000000`).
 - **P4-25 — spend at the verdict, cancellation inherits the local contract.**
   Shipped: the spend and `grant.allowed` are durable in the detached task; the
   outcome row is handed to its detached writer BEFORE the reply frame is
@@ -3538,7 +3548,9 @@ accepted: push → every lane green → collect → commit the record → push.
 - **G6.** Rig legs at 4.2 (P4-24), fleet legs at 4.6 (P4-56), each ordering
   twice — omission and device detach. *Instrument proofs (splices, each
   recorded red):* on OMISSION with membership unchanged, remove the key-record
-  write ⇒ the held in-flight signature is released when the upstream resumes;
+  write ⇒ the held in-flight signature is released when the upstream resumes
+  (observed, since the rig asserts the close first, as a served row in K's
+  chain — P4-24's review correction);
   remove the agent grant-coverage clause ⇒ the connection survives. On DETACH,
   remove the membership teardown ⇒ the connection survives; the grant clause
   must be neutralized in this instrument leg because it independently refuses
