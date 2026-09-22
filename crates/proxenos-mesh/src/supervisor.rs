@@ -9378,6 +9378,75 @@ mod tests {
         );
     }
 
+    /// The per-peer stream bound is per PEER: every serving agent connection a
+    /// peer registers shares ONE `AgentPeerSlots` — the stream cap and the
+    /// requester's TURN (P4-26) — or a peer with four connections would hold
+    /// four turns, and four verdicts could be past one install. The
+    /// connections here stay registered, so a later registration finding the
+    /// peer's counter is the only thing that keeps the SAME one.
+    #[tokio::test]
+    async fn a_peers_agent_connections_share_one_slot_counter() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+        let mut seen = Vec::new();
+        for _ in 0..crate::agent::AGENT_PEER_CONNECTION_LIMIT {
+            core.register(
+                Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+                Direction::TheyDialed,
+            );
+            seen.push(
+                core.agent_slots
+                    .get(&id_d)
+                    .expect("a serving agent connection has the peer's counter")
+                    .clone(),
+            );
+        }
+        assert_eq!(
+            core.registry[&id_d]
+                .iter()
+                .filter(|c| c.kind == ConnKind::Agent)
+                .count(),
+            crate::agent::AGENT_PEER_CONNECTION_LIMIT
+        );
+        assert!(
+            seen.iter().all(|slots| Arc::ptr_eq(slots, &seen[0])),
+            "every connection of one peer must share its slot counter"
+        );
+        assert_eq!(
+            seen[0].cap(),
+            crate::agent::AGENT_PEER_STREAM_LIMIT,
+            "the counter carries the production stream bound"
+        );
+    }
+
     /// A served agent connection whose close behaves as noq's does here:
     /// closing it fails every accepted stream's reads FIRST, and only then
     /// its `accept_stream` — the ordering that let a stream's `io` beat the

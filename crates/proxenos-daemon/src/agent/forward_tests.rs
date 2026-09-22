@@ -1067,9 +1067,18 @@ fn the_two_key_holding_reasons_are_authored_by_the_serving_seat() {
     for (reason, path) in serving {
         let src = std::fs::read_to_string(path)
             .unwrap_or_else(|e| panic!("read {path} for the K-side authorship check: {e}"));
+        // The SERVING seat's production code only: a test's literal, or one in
+        // the mesh layer's dial plane, authors nothing on the key-holding seat.
+        let serving = src
+            .split("\n#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap_or_default()
+            .split("\n// The dial plane")
+            .next()
+            .unwrap_or_default();
         let literal = format!("\"{reason}\"");
         assert!(
-            src.contains(&literal),
+            serving.contains(&literal),
             "{reason} must be authored at {path} — if its producer moved, the \
              relay gate's accept set needs re-justifying, not the path updating"
         );

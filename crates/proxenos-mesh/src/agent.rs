@@ -921,7 +921,7 @@ impl AgentPeerSlots {
     }
 
     /// The bound, for the WARN that names it.
-    fn cap(&self) -> u32 {
+    pub(crate) fn cap(&self) -> u32 {
         self.cap
     }
 
@@ -3634,6 +3634,102 @@ mod tests {
             "got {decision:?}"
         );
         task.await.unwrap();
+    }
+
+    /// A served connection whose incoming streams are handed in by the test.
+    struct QueuedConn {
+        incoming: tokio::sync::Mutex<mpsc::UnboundedReceiver<Box<dyn MeshStream>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for QueuedConn {
+        fn peer_id(&self) -> MeshId {
+            [7u8; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            AGENT_ALPN.to_vec()
+        }
+        fn path(&self) -> proxenos_ipc::PathMetrics {
+            proxenos_ipc::PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            Err(proxenos_ipc::MeshError::Stream("stub".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            self.incoming
+                .lock()
+                .await
+                .recv()
+                .await
+                .ok_or_else(|| proxenos_ipc::MeshError::Stream("closed".into()))
+        }
+        fn close(&self, _code: u32, _reason: &[u8]) {}
+        async fn closed(&self) -> proxenos_ipc::CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// The per-peer stream bound, through the REAL accept loop and the
+    /// production cap: [`AGENT_PEER_STREAM_LIMIT`] streams are accepted and
+    /// held, and the next is refused `peer_stream_limit` with no handler
+    /// consulted. The refusal fixture above calls `refuse_open` with its own
+    /// literal, so neither the cap nor the loop's over-bound arm was pinned.
+    #[tokio::test]
+    async fn the_accept_loop_refuses_the_stream_past_the_peer_bound() {
+        assert_eq!(
+            AGENT_PEER_STREAM_LIMIT, 64,
+            "P4-7's bound; moving it needs the derivation re-argued, not this literal"
+        );
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let (tx_streams, incoming) = mpsc::unbounded_channel();
+        let conn = Arc::new(QueuedConn {
+            incoming: tokio::sync::Mutex::new(incoming),
+        });
+        let (tx, _events) = mpsc::channel(16);
+        let serve = tokio::spawn(serve_agent_conn(
+            conn,
+            handler,
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            ConnKey {
+                peer: [7u8; 32],
+                id: 1,
+            },
+            Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT)),
+            tx,
+            CancellationToken::new(),
+        ));
+        let mut held = Vec::new();
+        for i in 0..=AGENT_PEER_STREAM_LIMIT {
+            let (mut client, server) = tokio::io::duplex(1 << 12);
+            tx_streams
+                .send(Box::new(PlainMeshStream::new(server)) as Box<dyn MeshStream>)
+                .unwrap();
+            client.write_all(&framed(&open_frame())).await.unwrap();
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).await.unwrap();
+            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+            client.read_exact(&mut body).await.unwrap();
+            let decision = AgentDecision::decode(body.as_slice()).unwrap();
+            let refused = matches!(
+                decision.body,
+                Some(agent_decision::Body::Refused(AgentRefused { ref reason }))
+                    if reason == "peer_stream_limit"
+            );
+            assert_eq!(
+                refused,
+                i == AGENT_PEER_STREAM_LIMIT,
+                "stream {i} of a {AGENT_PEER_STREAM_LIMIT}-stream bound: {decision:?}"
+            );
+            held.push(client);
+        }
+        assert_eq!(
+            observed.lock().unwrap().opens.len(),
+            AGENT_PEER_STREAM_LIMIT as usize,
+            "the over-bound stream never reaches the handler"
+        );
+        drop(held);
+        drop(tx_streams);
+        let _ = tokio::time::timeout(Duration::from_secs(5), serve).await;
     }
 
     // -------------------------------------------------------------------
