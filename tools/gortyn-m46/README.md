@@ -8,7 +8,7 @@ both dialing tiers (P4-59). Every driver COLLECTS; none computes a verdict.
 `validate-m46-evidence.mjs` re-derives the numbers and the row-level
 assertions from the committed transcripts, and `tools/evidence` indexes the
 PRD close texts into the record's `criteria[]` (the referenced-record split,
-the inverse of phase 3's).
+the inverse of gortyn/phase-3's).
 
 Zero-dependency `.mjs` (node ≥ 18 — the Linux seats have node, not bun) and
 `bash`. Every script takes `--self-test` and runs it hermetically (shimmed

@@ -7,7 +7,7 @@
 // `{derivation}` line for the referenced-record stub, `--self-test` proves
 // the checks discriminate.
 //
-// M4.6 is the phase-4 close on the REAL fleet: the G5 overhead bracket
+// M4.6 is the gortyn/phase-4 close on the REAL fleet: the G5 overhead bracket
 // (P4-55a) and the non-requester refusal (P4-55b), G6 in both orderings for
 // omission (P4-56a) and device detach (P4-56b), the counted budget spent live
 // (P4-57), the joint demo (P4-58) and the Checkpoint's SCHEDULED N across
@@ -17,7 +17,7 @@
 // committed transcripts and compared byte-for-byte (`JSON.stringify` per
 // key, the m34 :824 rule); every other `derivation` key is author-sourced and
 // passes through. Numbers are integers (µs) so the raw-text round trip is
-// byte-stable. The verdict is three-valued (phase 2's rule): FAIL when any
+// byte-stable. The verdict is three-valued (gortyn/phase-2's rule): FAIL when any
 // leg's evidence refuses; FINDINGS when the G5 bracket is RETAINED or a demo
 // survival read fails (both honest outcomes, never a red); PASS otherwise.
 //
