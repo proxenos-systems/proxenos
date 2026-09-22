@@ -681,6 +681,9 @@ jobs:
         run: |
           cargo test -p proxenos-app --lib
           git diff --exit-code src/lib/bindings
+          # `git diff` misses a binding the export wrote that was never committed.
+          untracked="$(git ls-files --others --exclude-standard -- src/lib/bindings)"
+          [ -z "$untracked" ] || { printf 'untracked binding: %s\n' $untracked; exit 1; }
       - name: Type-check (svelte-check + tsc)
         run: bun run check
       - name: Production build
