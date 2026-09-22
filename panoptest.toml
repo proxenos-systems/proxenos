@@ -289,6 +289,13 @@ expect = "pass"
 timeout = "10m"
 description = "the gortyn/2.4 collectors' hermetic self-tests (shimmed clients, canned rows, a fake log; no fleet, no root) — incl. the settle predicate's negative case: a peer tag 98 does not report `up` never settles. Nothing in CI runs these (node is not a gate prerequisite), so this suite is the recorded 'did it run'"
 
+[suite.m46-selftest]
+cmd = ["sh", "-c", "set -e; for s in m46-common g5-fleet budget-fleet g6-fleet checkpoint-fleet hold-proxy validate-m46-evidence demo-extract; do node tools/gortyn-m46/$s.mjs --self-test; done; for b in hold-agent run-m46 demo; do bash tools/gortyn-m46/$b.sh --self-test; done"]
+parser = "generic"
+expect = "pass"
+timeout = "10m"
+description = "the M4.6 instrument's hermetic self-tests (shimmed ssh/ping/query-audit; no fleet, no keys): the shared m46-common parsers and the (correlation_id, request_index) join + the g5.rs label rule; the four fleet drivers (g5 warm-series prechecks, the budget's virgin-ledger + 20-served-then-exhausted + 25-control-survives shape, g6 hold/dial/twin for omission and detach, the Checkpoint's two-tier launch); the held-upstream instruments (hold-agent.sh proves a `-c` key blocks a headless agent and releases on the fifo — the OQ2/H2 answer on the running box — and hold-proxy.mjs's wire-level fallback parks the first sign request); run-m46.sh's harvest sidecar + witness partition; and the validator (a synthetic transcript set per leg assembles and re-derives PASS, FINDINGS on a RETAINED G5 bracket, then 37 mutations refused, the count a literal — the G5 join/label/RTT-tolerance conjuncts, P4-55b's refusal, the budget rows, the Checkpoint N, both G6 orderings, the demo file set, frigg-flip, the lifted fleet-ops block, the partition, and the record-comparison edits). NOT gated (node is not a gate prerequisite); the m46-evidence gate joins the evidence gate with the record at S7e"
+
 # --- gates ------------------------------------------------------------------
 # Scope-specific rather than one catch-all: a gate's parameters are the union
 # of its members' parameters and members run sequentially, so a single
