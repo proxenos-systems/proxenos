@@ -2,263 +2,480 @@
 // Copyright 2026 Proxenos Systems PBC
 
 // gortyn/4.6 S7a — the M4.6 validator's hermetic self-test: a complete
-// synthetic transcript set (the G5 bracket + non-requester refusal, the
-// counted budget, the Checkpoint's two tiers, both G6 orderings, the demo
-// file set, the frigg-flip, the two ceremonies, the lifted fleet-ops block,
-// the partition + content root) assembles and re-derives, then every
-// mutation in the table below is refused by the check that owns it. The
-// count is asserted as a LITERAL: a mutation that stops being refused, or a
-// check that stops being exercised, moves the number.
+// synthetic transcript set in the REAL shapes the fleet writes (a forwarded
+// stream is session-bind → identities → sign, closing `requests: 3`; one
+// harvest per seat per window with its sidecar; K's held-sign stream closing
+// with one received request that has no row), built from the committed
+// fleet-ops `M4-ops-*` facts, assembles and re-derives PASS; a RETAINED G5
+// and a failing demo read each derive FINDINGS; then every mutation in the
+// table below is refused by the assertion that owns it. Each mutation is
+// aimed at ONE assertion and names the words that assertion prints. The
+// count is a LITERAL (`EXPECTED_MUTATIONS`): a mutation that stops being
+// refused, or a row dropped from the table, moves the number and reds this.
 //
 // `validate-m46-evidence.mjs --self-test` runs it as its own process (it
 // imports the validator, so a cyclic dynamic import would deadlock);
 // `node m46-selftest.mjs` runs it directly.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { CRITERIA, DERIVED_KEYS, derive, validate } from "./validate-m46-evidence.mjs";
-import { ENDPOINT_HEX, SEAT_UUIDS } from "./m46-common.mjs";
+import { CRITERIA, derive, validate } from "./validate-m46-evidence.mjs";
+import { DEMO_PAYLOADS, judgeDemo, syntheticDemo } from "./demo-extract.mjs";
+import { DETACH_GRANT_ID, ENDPOINT_HEX, FORWARDING_RECORDS, SEAT_UUIDS, isMain, loadFleetFacts } from "./m46-common.mjs";
 
-const PREFIX = "M4.6";
-const R_UUID = SEAT_UUIDS["mac-dev"];
-const K_UUID = SEAT_UUIDS["odin-dev"];
+const REAL_TRANSCRIPTS = fileURLToPath(new URL("../../docs/prds/gortyn/results/transcripts", import.meta.url));
+const FACTS = loadFleetFacts(REAL_TRANSCRIPTS);
+const R = SEAT_UUIDS["mac-dev"];
+const K = SEAT_UUIDS["odin-dev"];
+const T = SEAT_UUIDS.frigg;
+const X = "cf1ebff8-bbb2-4092-9e15-757a3ee240bf";   // a member at epoch 23 that no record names
+const R_HEX = ENDPOINT_HEX["mac-dev"];
 const K_HEX = ENDPOINT_HEX["odin-dev"];
-const T_UUID = SEAT_UUIDS.frigg;
-const X_UUID = "cf1ebff8-bbb2-4092-9e15-757a3ee240bf";
-const COUNTED_ID = "agent-fwd-odin-dev-from-mac-dev-counted";
-const CONTROL_ID = "agent-fwd-odin-dev-from-mac-dev-control";
-const G5_N = 32;
-const BUDGET = 2;
-const CONTROL_N = 2;
+const X_HEX = FACTS.members.get(X);
+const COUNTED = FORWARDING_RECORDS.counted.grant_id;
+const CONTROL = FORWARDING_RECORDS.control.grant_id;
+const DEMO = FORWARDING_RECORDS.demo.grant_id;
+const SECOND = FORWARDING_RECORDS.second_tier.grant_id;
+const DEMO_FP = FACTS.keys.demo.fingerprint;
+const DETACH_FP = "SHA256:detachKEYdetachKEYdetachKEYdetachKEYdetach1";
+/// Ceremony B's issued_at (unix seconds).
+const B_ISSUED = 1790700000;
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
+const TOOLS = "a".repeat(40);
+const SB_AVF = "5d1f3c2a-0b4e-4f6a-9c1d-2e3f4a5b6c7d";
+const SB_CTR = "9e8d7c6b-5a49-4382-b170-6f5e4d3c2b1a";
 
-const iso = (s) => `2026-09-21T19:${s}Z`;
+// --- time ---------------------------------------------------------------------
 
-// --- the harvests ------------------------------------------------------------
+const W1 = Date.UTC(2026, 8, 21, 19, 0, 0) * 1000;   // µs
+const W2 = Date.UTC(2026, 8, 23, 10, 0, 0) * 1000;
+const at = (base, sec) => base + Math.round(sec * 1e6);
+const iso = (us) => `${new Date(Math.floor(us / 1000)).toISOString().slice(0, 19)}.${String(us % 1e6).padStart(6, "0")}Z`;
+const logTs = (us) => iso(us);
 
-/// R's harvest (mac-dev): the G5 dialed streams (identities index 0 + sign
-/// index 1 per stream, in sequence window 1000..1200) then the budget
-/// relayed refusal (window 2000+).
-function macDevRows() {
-  const rows = [];
-  let seq = 1001;
-  for (let i = 0; i < G5_N; i++) {
-    const c = `c-g5-${i}`;
-    rows.push({ sequence: seq++, event_kind: "agent.request", payload: { sandbox_id: "", connection_id: `l-${i}`, message_type: 11, outcome: "served", direction: "dialed", peer_device_uuid: K_UUID, correlation_id: c, request_index: 0, duration_us: 900, presenting_endpoint_id: "" } });
-    rows.push({ sequence: seq++, event_kind: "agent.request", payload: { sandbox_id: "", connection_id: `l-${i}`, message_type: 13, outcome: "served", sign_kind: "userauth", direction: "dialed", peer_device_uuid: K_UUID, correlation_id: c, request_index: 1, duration_us: 2500, presenting_endpoint_id: "" } });
-    rows.push({ sequence: seq++, event_kind: "agent.connection_closed", payload: { sandbox_id: "", connection_id: `l-${i}`, reason: "eof", requests: 2, correlation_id: c, direction: "dialed", peer_device_uuid: K_UUID, presenting_endpoint_id: "" } });
-  }
-  // The budget leg's relayed refusal (a different window).
-  seq = 2001;
-  rows.push({ sequence: seq++, event_kind: "agent.request", payload: { sandbox_id: "", connection_id: "b-1", message_type: 13, outcome: "refused", reason: "budget_exhausted", direction: "dialed", peer_device_uuid: K_UUID, correlation_id: "c-budget-21", request_index: 1, duration_us: 300, presenting_endpoint_id: "" } });
-  rows.push({ sequence: seq++, event_kind: "agent.connection_closed", payload: { sandbox_id: "", connection_id: "b-1", reason: "eof", requests: 2, correlation_id: "c-budget-21", direction: "dialed", peer_device_uuid: K_UUID, presenting_endpoint_id: "" } });
-  return rows;
+// --- row builders (numbered later, per harvest) --------------------------------
+
+const agentReq = (t, p) => ({ timestamp: iso(t), event_kind: "agent.request", payload: {
+  sandbox_id: "", connection_id: "", message_type: 0, outcome: "served", reason: "", peer_device_uuid: "", direction: "",
+  correlation_id: "", peer_attested_sandbox_id: "", request_index: null, grant_id: "", duration_us: 0,
+  identities_withheld: null, presenting_endpoint_id: "", ...p } });
+const agentClose = (t, p) => ({ timestamp: iso(t), event_kind: "agent.connection_closed", payload: {
+  sandbox_id: "", connection_id: "", reason: "eof", requests: 0, duration_us: 0, peer_device_uuid: "", direction: "",
+  correlation_id: "", presenting_endpoint_id: "", ...p } });
+const allowed = (t, grant, counted, peer) => ({ timestamp: iso(t), event_kind: "grant.allowed", payload: { grant_id: grant, class: "ssh-signing", enforcement_point: "ssh_signing", counted, advisory: false, peer_device_uuid: peer } });
+const denied = (t, reason, peer, presenting) => ({ timestamp: iso(t), event_kind: "grant.denied", payload: { reason, class: "ssh-signing", enforcement_point: "ssh_signing", advisory: false, peer_device_uuid: peer, presenting_endpoint_id: presenting, suppressed: 0 } });
+const filler = (t) => ({ timestamp: iso(t), event_kind: "grant.set_aging", payload: { seq: 5 } });
+const boot = (t) => ({ timestamp: iso(t), event_kind: "grant.posture_resolved", payload: { posture: "off" } });
+
+/// A dialed stream: bind → identities → sign (+ close). `sign` overrides the
+/// sign row's fields; `close` the close row's.
+function dialed(rows, t0, { corr, peer, sandbox = "", sign = {}, close = {}, signDur = 2500, types = [27, 11, 13] }) {
+  const base = { direction: "dialed", peer_device_uuid: peer, correlation_id: corr, sandbox_id: sandbox };
+  types.forEach((mt, ix) => {
+    const extra = mt === 13 ? { duration_us: signDur, sign_kind: "userauth", ...sign } : { duration_us: mt === 27 ? 800 : 900 };
+    rows.push(agentReq(t0 + ix * 10_000, { ...base, message_type: mt, request_index: ix, ...extra }));
+  });
+  rows.push(agentClose(t0 + 40_000, { direction: "dialed", peer_device_uuid: peer, correlation_id: corr, sandbox_id: sandbox, reason: "eof", requests: types.length, ...close }));
 }
 
-/// K's harvest (odin-dev): the G5 served signs, then the budget counted
-/// allows + exhaustion + control served signs.
-function odinDevRows() {
-  const rows = [];
-  let seq = 5001;
-  for (let i = 0; i < G5_N; i++) {
-    rows.push({ sequence: seq++, event_kind: "agent.request", payload: { sandbox_id: "", connection_id: `s-${i}`, message_type: 13, outcome: "served", sign_kind: "userauth", direction: "served", peer_device_uuid: R_UUID, correlation_id: `c-g5-${i}`, request_index: 1, duration_us: 1500, presenting_endpoint_id: R_UUID.slice(0, 8) } });
-  }
-  // The budget leg: `budget` counted allows adjacent-before each served sign,
-  // then the exhaustion, then control served signs.
-  seq = 6001;
-  for (let i = 0; i < BUDGET; i++) {
-    rows.push({ sequence: seq++, event_kind: "grant.allowed", payload: { grant_id: COUNTED_ID, class: "ssh-signing", enforcement_point: "ssh_signing", counted: true, advisory: false, peer_device_uuid: R_UUID } });
-    rows.push({ sequence: seq++, event_kind: "agent.request", payload: { sandbox_id: "", connection_id: "bk", message_type: 13, outcome: "served", direction: "served", peer_device_uuid: R_UUID, correlation_id: `c-budget-${i}`, request_index: 1, duration_us: 1500, grant_id: COUNTED_ID, presenting_endpoint_id: R_UUID.slice(0, 8) } });
-  }
-  rows.push({ sequence: seq++, event_kind: "grant.denied", payload: { reason: "budget_exhausted", class: "ssh-signing", enforcement_point: "ssh_signing", advisory: false, peer_device_uuid: R_UUID, presenting_endpoint_id: R_UUID.slice(0, 8), suppressed: 0 } });
-  for (let i = 0; i < CONTROL_N; i++) {
-    rows.push({ sequence: seq++, event_kind: "grant.allowed", payload: { grant_id: CONTROL_ID, class: "ssh-signing", enforcement_point: "ssh_signing", counted: false, advisory: false, peer_device_uuid: R_UUID } });
-    rows.push({ sequence: seq++, event_kind: "agent.request", payload: { sandbox_id: "", connection_id: "ck", message_type: 13, outcome: "served", direction: "served", peer_device_uuid: R_UUID, correlation_id: `c-ctrl-${i}`, request_index: 1, duration_us: 1500, grant_id: CONTROL_ID, presenting_endpoint_id: R_UUID.slice(0, 8) } });
-  }
-  return rows;
+/// The served twin on the key-holding seat: bind → identities → verdict →
+/// sign (+ close). `verdict` is a row builder `(t) => row` or null.
+function served(rows, t0, { corr, peer, peerHex, attested = "", grant, verdict, sign = {}, close = {}, signDur = 1500, types = [27, 11, 13], identities = {} }) {
+  const base = { direction: "served", peer_device_uuid: peer, correlation_id: corr, peer_attested_sandbox_id: attested };
+  types.forEach((mt, ix) => {
+    if (mt === 13 && verdict) rows.push(verdict(t0 + ix * 10_000 - 1000));
+    const extra = mt === 13 ? { duration_us: signDur, grant_id: grant, sign_kind: "userauth", ...sign } : mt === 11 ? { duration_us: 700, identities_answered: 3, identities_withheld: 0, ...identities } : { duration_us: 600 };
+    rows.push(agentReq(t0 + 2000 + ix * 10_000, { ...base, message_type: mt, request_index: ix, presenting_endpoint_id: peerHex, ...extra }));
+  });
+  rows.push(agentClose(t0 + 42_000, { direction: "served", peer_device_uuid: "", correlation_id: corr, reason: "eof", requests: types.length, presenting_endpoint_id: peerHex, ...close }));
 }
 
-/// X's harvest: the refused open (P4-55b) + the mesh-close.
-function xRows() {
-  return [
-    { sequence: 7001, event_kind: "agent.request", payload: { sandbox_id: "", connection_id: "x-1", message_type: 13, outcome: "refused", reason: "no_matching_grant", direction: "dialed", peer_device_uuid: K_UUID, correlation_id: "c-x-1", request_index: null, presenting_endpoint_id: "" } },
-    { sequence: 7002, event_kind: "agent.connection_closed", payload: { sandbox_id: "", connection_id: "x-1", reason: "mesh_closed", requests: 1, correlation_id: "c-x-1", direction: "dialed", peer_device_uuid: K_UUID, presenting_endpoint_id: K_HEX } },
-  ];
-}
+const openLine = (t, reused) => `${logTs(t)} DEBUG mesh: agent forwarding stream accepted peer_device_uuid=${K} path="direct" reused=${reused}`;
+const pathLine = (t, kind = "direct", rtt = "1.4") => `${logTs(t)} DEBUG mesh: path_report peer=${K_HEX} direction=we_dialed path_kind=${kind} rtt_ms=${rtt} relay_url=-`;
+const closeLine = (t, reason, direction = "we_dialed") => `${logTs(t)}  INFO mesh: conn_closed peer=${K_HEX} direction=${direction} reason=peer_closed(code=2, reason="${reason}")`;
 
-// --- the witnesses (mesh-log slices, ping) -----------------------------------
+// --- the synthetic transcript set ---------------------------------------------
 
-function g5Log(rDur = 2500) {
-  void rDur;
-  const lines = [];
-  for (let i = 0; i < G5_N; i++) {
-    lines.push(`${iso(`00:${String(i).padStart(2, "0")}.000000`)} DEBUG mesh: agent forwarding stream accepted peer_device_uuid=${K_UUID} path=direct reused=${i === 0 ? "false" : "true"}`);
-    lines.push(`${iso(`00:${String(i).padStart(2, "0")}.500000`)} DEBUG mesh: path_report peer=${K_HEX} direction=we_dialed path_kind=direct rtt_ms=1.4 relay_url=-`);
+/// `opts` reshape a leg where a mutation needs a structural change (a row
+/// added, moved or re-typed) rather than a field edit.
+export function build(opts = {}) {
+  const g5N = opts.g5N ?? 32;
+  const rDur = opts.retainedG5 ? 8000 : 2500;
+  const H = { "mac-dev-w1": [], "odin-dev-w1": [], "x-w1": [], "frigg-w1": [], "mac-dev-w2": [], "odin-dev-w2": [], "x-w2": [] };
+  const F = {};
+  const r1 = H["mac-dev-w1"]; const k1 = H["odin-dev-w1"]; const x1 = H["x-w1"];
+  r1.push(boot(at(W1, -600))); k1.push(boot(at(W1, -600)));
+  H["frigg-w1"].push(boot(at(W1, -600)), filler(at(W1, -599)));
+
+  // G5 — R's host door → K, the control key, n streams 1.5 s apart.
+  const g5Log = [];
+  for (let s = -20; s <= 2 + 1.5 * g5N + 10; s += 5) g5Log.push(pathLine(at(W1, s)));
+  const invocations = [];
+  for (let i = 0; i < g5N; i++) {
+    const t0 = at(W1, 2 + 1.5 * i);
+    const types = opts.g5SignFirst && i === 3 ? [13, 27, 11] : [27, 11, 13];
+    dialed(r1, t0, { corr: `c-g5-${i}`, peer: K, signDur: rDur, types });
+    served(k1, t0, { corr: `c-g5-${i}`, peer: R, peerHex: R_HEX, grant: CONTROL, verdict: (t) => allowed(t, CONTROL, false, R), types });
+    if (i % 8 === 4) k1.push(filler(t0 + 50_000));
+    if (i === 10 && !opts.xDenialAfterG5) k1.push(denied(t0 + 60_000, "no_matching_grant", X, X_HEX));
+    g5Log.push(openLine(t0 - 1000, i !== 0));
+    if (i === 0) g5Log.push(`${logTs(t0 - 900)}  INFO mesh: conn_registered peer=${K_HEX} direction=we_dialed`);
+    invocations.push({ i, t_start: iso(t0 - 5000), t_end: iso(t0 + 60_000), exit: 0, stderr: "" });
   }
-  return lines.join("\n") + "\n";
-}
-const g5Ping = () => Array.from({ length: 20 }, () => "64 bytes from 192.168.1.9: icmp_seq=1 ttl=64 time=1.5 ms").join("\n") + "\n";
-const budgetLog = () => `${iso("10:00.000000")} DEBUG mesh: path_report peer=${K_HEX} direction=we_dialed path_kind=direct rtt_ms=1.4 relay_url=-\n`;
+  if (opts.xDenialAfterG5) k1.push(denied(at(W1, 150), "no_matching_grant", X, X_HEX));
+  g5Log.sort((a, b) => a.localeCompare(b));
+  F["M4.6-g5-mesh-log-mac-dev.txt"] = `${g5Log.join("\n")}\n`;
+  F["M4.6-g5-ping.txt"] = Array.from({ length: 40 }, (_, i) => `64 bytes from 192.168.1.9: icmp_seq=${i} ttl=64 time=1.5 ms`).join("\n") + "\n";
+  F["M4.6-g5-driver.json"] = { leg: "g5", dialer_seat: "mac-dev", key_holder_seat: "odin-dev", target_uuid: T, peer_uuid: K, peer_hex: K_HEX, n: g5N, interval_ms: 1500, ping_host: "192.168.1.9", started: iso(at(W1, 0)), ended: iso(at(W1, 2 + 1.5 * g5N + 1)), invocations };
 
-// --- the driver records ------------------------------------------------------
+  // P4-55b — X's refused open, on X's clock, inside the G5 run.
+  x1.push(boot(at(W1, -600)));
+  x1.push(agentReq(at(W1, 20.1), { direction: "dialed", peer_device_uuid: K, correlation_id: "c-x", message_type: 11, outcome: "refused", reason: "no_matching_grant", request_index: null }));
+  x1.push(agentClose(at(W1, 20.12), { direction: "dialed", peer_device_uuid: K, correlation_id: "c-x", reason: "mesh_closed", requests: 1 }));
+  F["M4.6-g5-nonrequester.json"] = { leg: "g5_non_requester", x_uuid: X, auth_sock: "/run/user/1000/m46-x/proxenos-agent.sock", t_start: iso(at(W1, 20)), t_end: iso(at(W1, 20.5)), exit: 1, stdout: "", stderr: "error fetching identities: agent refused operation" };
+  if (opts.kAgentRowForX) k1.push(agentReq(at(W1, 160), { direction: "served", peer_device_uuid: X, correlation_id: "c-x-leak", message_type: 11, request_index: 0, presenting_endpoint_id: X_HEX }));
 
-const g5Driver = (rDur) => ({ leg: "g5", dialer_seat: "mac-dev", key_holder_seat: "odin-dev", target_uuid: T_UUID, peer_uuid: K_UUID, peer_hex: K_HEX, n: G5_N, interval_ms: 1500, ping_host: "192.168.1.9", started: iso("00:00.000000"), ended: iso("01:00.000000"), dialer_sequence_window: [1000, 1200], invocations: [], expected: { warm_signs: G5_N, stream_opens: G5_N, cold: 1, fresh: G5_N - 1 } });
-const budgetDriver = () => ({ leg: "budget", dialer_seat: "mac-dev", key_holder_seat: "odin-dev", target_uuid: T_UUID, peer_uuid: K_UUID, counted_grant_id: COUNTED_ID, budget: BUDGET, counted_n: BUDGET + 1, control_n: CONTROL_N, started: iso("10:00.000000"), ended: iso("11:00.000000"), dialer_sequence_window: [2000, 2100], counted: Array.from({ length: BUDGET + 1 }, (_, i) => ({ i, exit: i < BUDGET ? 0 : 255, stderr: "" })), control: Array.from({ length: CONTROL_N }, (_, i) => ({ i, exit: 0, stderr: "" })), expected: { counted_served: BUDGET, exhausted_at: BUDGET, control_served: CONTROL_N } });
-const checkpointDriver = (tier) => ({ leg: "checkpoint", tier, kind_requested: tier === "avf" ? "separate-kernel" : "container", dialer_seat: tier === "avf" ? "mac-dev" : "odin-dev", forward_seat: tier === "avf" ? K_UUID : R_UUID, frigg_destination: "core@192.168.1.21:22", recipe_id: `rcp-${tier}`, recipe_name: `m46-checkpoint-${tier}`, n_scheduled: 20, steps_exit_zero: 20, sandbox_id: `sb-${tier}`, started: iso("20:00.000000"), ended: iso("21:00.000000"), launch_record: { steps: [] } });
-const g6Hold = (leg, reason) => ({ leg, role: "hold", reason, staged: "s", target: "t", gap_s: 10, t_hold_armed: iso("30:00.000000"), entered_stamp: iso("30:01.000000"), t_entered: iso("30:01.000000"), t_install: iso("30:02.000000"), t_release: iso("30:12.000000") });
-const g6Dial = (leg, reason) => ({ leg, role: "dial", reason, peer_hex: K_HEX, t_ssh_start: iso("30:00.000000"), t_close_observed: iso("30:03.000000"), t_ssh_exit: iso("30:04.000000"), close_line: `conn_closed peer=${K_HEX} ... reason=peer_closed(code=2, reason="${reason}")`, ssh_exit: 255, ssh_signal: null, ssh_stderr: "sign_and_send_pubkey: signing failed", close_observed: true, exit_255: true, stderr_is_agent_refusal: true });
-const g6TwinOmission = () => ({ leg: "omission", role: "twin", kind: "ssh", exit: 255, stderr: "Permission denied", exit_255: true });
-const g6TwinDetach = () => ({ leg: "detach", role: "twin", kind: "ssh-add", exit: 1, stderr: "agent refused operation", exit_1: true });
+  // The budget — 21 counted (20 served, the 21st exhausted) then 25 control.
+  const budgetLog = [];
+  const counted = [];
+  const control = [];
+  for (let s = 190; s <= 270; s += 5) budgetLog.push(pathLine(at(W1, s)));
+  if (opts.extraCountedAllow) k1.push(allowed(at(W1, 195), COUNTED, true, R));
+  for (let i = 0; i < 46; i++) {
+    const isCounted = i < 21;
+    const tStart = at(W1, 201 + i * 1.2);
+    const t0 = tStart + 100_000;
+    const corr = `c-b-${i}`;
+    const exhaust = i === 20;
+    dialed(r1, t0, { corr, peer: K, sign: exhaust ? { outcome: "refused", reason: "budget_exhausted" } : {} });
+    served(k1, t0, {
+      corr, peer: R, peerHex: R_HEX, grant: isCounted && !exhaust ? COUNTED : exhaust ? "" : CONTROL,
+      verdict: exhaust ? (t) => denied(t, "budget_exhausted", R, R_HEX) : (t) => allowed(t, isCounted ? COUNTED : CONTROL, isCounted, R),
+      sign: exhaust ? { outcome: "refused", reason: "budget_exhausted" } : {},
+    });
+    if (i % 10 === 5) k1.push(filler(t0 + 50_000));
+    budgetLog.push(openLine(t0 - 1000, true));
+    const inv = { i: isCounted ? i : i - 21, t_start: iso(tStart), t_end: iso(tStart + 800_000), exit: exhaust ? 255 : 0, stderr: exhaust ? "sign_and_send_pubkey: signing failed for ED25519 \"c.pub\" from agent: agent refused operation" : "" };
+    (isCounted ? counted : control).push(inv);
+  }
+  if (opts.extraBudgetStream) dialed(r1, at(W1, 201 + 30 * 1.2 + 0.95), { corr: "c-b-extra", peer: K });
+  budgetLog.sort((a, b) => a.localeCompare(b));
+  F["M4.6-budget-mesh-log-mac-dev.txt"] = `${budgetLog.join("\n")}\n`;
+  F["M4.6-budget-driver.json"] = { leg: "budget", dialer_seat: "mac-dev", key_holder_seat: "odin-dev", target_uuid: T, peer_uuid: K, counted_grant_id: COUNTED, counted_since: 24104, virgin_read: { rows: 40, counted_allows: 0 }, budget: 20, counted_n: 21, control_n: 25, started: iso(at(W1, 200)), ended: iso(at(W1, 201 + 46 * 1.2 + 1)), counted, control, aborted: null };
 
-// --- the demo, frigg-flip, ceremonies, fleet-ops, sidecars -------------------
+  // The Checkpoint — AVF (mac-dev → K, control) and container (odin-dev → mac-dev, second tier).
+  const cpN = opts.checkpointN ?? 20;
+  for (let i = 0; i < cpN; i++) {
+    const t0 = at(W1, 400 + i * 2);
+    dialed(r1, t0, { corr: `c-avf-${i}`, peer: K, sandbox: SB_AVF });
+    served(k1, t0, { corr: `c-avf-${i}`, peer: R, peerHex: R_HEX, attested: SB_AVF, grant: CONTROL, verdict: (t) => allowed(t, CONTROL, false, R) });
+  }
+  for (let i = 0; i < cpN; i++) {
+    const t0 = at(W1, 500 + i * 2);
+    dialed(k1, t0, { corr: `c-ctr-${i}`, peer: R, sandbox: SB_CTR });
+    served(r1, t0, { corr: `c-ctr-${i}`, peer: K, peerHex: K_HEX, attested: SB_CTR, grant: SECOND, verdict: (t) => allowed(t, SECOND, true, K) });
+  }
+  const cpDriver = (tier, sb, dialer, holder, kind) => ({ leg: "checkpoint", tier, kind_requested: kind, dialer_seat: dialer, key_holder_seat: holder, forward_seat: SEAT_UUIDS[holder], frigg_destination: "core@192.168.1.21:22", recipe_id: "3b0b8f1e-6d1a-4c3e-9a57-0d7e2f6b9c11", recipe_name: `m46-checkpoint-${tier}`, n_scheduled: cpN, steps_exit_zero: cpN, sandbox_id: sb, launch_exit: 0, started: iso(at(W1, tier === "avf" ? 399 : 499)), ended: iso(at(W1, tier === "avf" ? 450 : 550)), launch_record: { launch: { sandbox_id: sb }, steps: Array.from({ length: cpN }, () => ({ exit_code: 0 })) } });
+  F["M4.6-checkpoint-avf-driver.json"] = cpDriver("avf", SB_AVF, "mac-dev", "odin-dev", "native_vm");
+  F["M4.6-checkpoint-container-driver.json"] = cpDriver("container", SB_CTR, "odin-dev", "mac-dev", "native");
 
-const demoFiles = () => ({
-  "M4.6-demo.cast": "[0.0, \"o\", \"$ ssh frigg.mesh\\r\\n\"]\n",
-  "M4.6-demo-typescript.txt": "Script started\n",
-  "M4.6-demo-probe.json": { probe: "rtt", survived: true, max_inter_echo_gap_ms: 900 },
-  "M4.6-demo-samples.jsonl": [{ i: 0, rtt_ms: 30 }],
-  "M4.6-demo-phases.jsonl": [{ mark: "flip" }],
-  "M4.6-demo-marks.jsonl": [{ mark: "sign2" }],
-  "M4.6-demo-context.json": { carrier: "synthetic", door: "/door.sock" },
-  "M4.6-demo-audit-mac-dev.jsonl": [{ sequence: 1, event_kind: "agent.request", payload: { presenting_endpoint_id: "", message_type: 13 } }],
-  "M4.6-demo-audit-odin-dev.jsonl": [{ sequence: 1, event_kind: "agent.request", payload: { presenting_endpoint_id: R_UUID.slice(0, 8), message_type: 13 } }],
-  "M4.6-demo-audit-frigg.jsonl": [{ sequence: 1, event_kind: "ssh.stream_closed", payload: { direction: "served" } }],
-  "M4.6-demo-mesh-log-mac-dev.txt": "path_report ...\n",
-  "M4.6-demo-rows.jsonl": [{ seat: "R", rows: 6 }],
-});
+  // Window 2 — G6 omission: R dials, K holds the demo sign, seq 6 installs.
+  const r2 = H["mac-dev-w2"]; const k2 = H["odin-dev-w2"]; const x2 = H["x-w2"];
+  r2.push(boot(at(W2, -600))); k2.push(boot(at(W2, -600))); x2.push(boot(at(W2, -600)));
+  {
+    const corr = "c-om";
+    r2.push(agentReq(at(W2, 10.9), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 27, request_index: 0 }));
+    r2.push(agentReq(at(W2, 10.91), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 11, request_index: 1 }));
+    k2.push(agentReq(at(W2, 11.0), { direction: "served", peer_device_uuid: R, correlation_id: corr, message_type: 27, request_index: 0, presenting_endpoint_id: R_HEX }));
+    k2.push(agentReq(at(W2, 11.01), { direction: "served", peer_device_uuid: R, correlation_id: corr, message_type: 11, request_index: 1, presenting_endpoint_id: R_HEX, identities_answered: 3, identities_withheld: 1 }));
+    const install = { timestamp: iso(at(W2, 13.0)), event_kind: "grant.set_installed", payload: { seq: 6, revoked_grant_ids: [DEMO], records_verified: 10, source: "file" } };
+    if (opts.g6InstallEarly) k2.push(install);
+    k2.push(allowed(at(W2, 11.95), DEMO, true, R));
+    if (opts.g6KSignRow) k2.push(agentReq(at(W2, 12.5), { direction: "served", peer_device_uuid: R, correlation_id: corr, message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
+    if (opts.g6Boot) k2.push(boot(at(W2, 12.8)));
+    if (!opts.g6InstallEarly) k2.push(install);
+    k2.push(agentClose(at(W2, 13.5), { direction: "served", correlation_id: corr, reason: opts.kCloseIo ? "io" : "mesh_closed", requests: 3, presenting_endpoint_id: R_HEX }));
+    r2.push(agentReq(at(W2, 13.6), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 13, request_index: 2, outcome: "refused", reason: "stream_lost", key_fingerprint: DEMO_FP }));
+    r2.push(agentClose(at(W2, 13.61), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, reason: "mesh_closed", requests: 3 }));
+    if (opts.g6Leak) k2.push(agentReq(at(W2, 20), { direction: "served", peer_device_uuid: R, correlation_id: "c-leak", message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
+    // The twin (after the release): the demo key withheld; then the control sign on a new connection.
+    dialed(r2, at(W2, 30.1), { corr: "c-om-twin", peer: K, types: [27, 11] });
+    served(k2, at(W2, 30.1), { corr: "c-om-twin", peer: R, peerHex: R_HEX, grant: "", verdict: null, types: [27, 11], identities: { identities_answered: 2, identities_withheld: 2 } });
+    dialed(r2, at(W2, 32.1), { corr: "c-om-ctrl", peer: K });
+    served(k2, at(W2, 32.1), { corr: "c-om-ctrl", peer: R, peerHex: R_HEX, grant: CONTROL, verdict: (t) => allowed(t, CONTROL, false, R) });
+  }
+  const omClose = closeLine(at(W2, 13.55), "grant-revoked");
+  F["M4.6-g6-omission-mesh-log-mac-dev.txt"] = `${pathLine(at(W2, 10))}\n${omClose}\n${pathLine(at(W2, 15))}\n`;
+  F["M4.6-g6-omission-hold.json"] = { leg: "omission", role: "hold", reason: "grant-revoked", key_fp: DEMO_FP, staged: "/var/home/core/.proxenos/mesh/grant-set.new", target: "/var/home/core/.proxenos/mesh/grant-set.bin", gap_s: 10, t_hold_armed: iso(at(W2, 10)), entered_stamp: iso(at(W2, 12)), t_entered: iso(at(W2, 12.05)), askpass_pid: 4242, mechanism: "askpass", holder_args: "/bin/bash /var/home/core/proxenos/tools/gortyn-m46/hold-askpass.sh Allow use of key", prompt: `Allow use of key demo?\nKey fingerprint ${DEMO_FP}.`, prompt_names_key: true, t_install: iso(at(W2, 12.1)), askpass_alive_before_install: true, askpass_alive_after_install: true, t_release: iso(at(W2, 22.2)), reader_present_at_release: true, aborted: null };
+  F["M4.6-g6-omission-dial.json"] = { leg: "omission", role: "dial", reason: "grant-revoked", dialer_seat: "mac-dev", peer_hex: K_HEX, t_ssh_start: iso(at(W2, 10.5)), t_close_observed: iso(at(W2, 13.7)), t_ssh_exit: iso(at(W2, 13.8)), close_line: omClose, ssh_exit: 255, ssh_signal: null, ssh_stderr: "sign_and_send_pubkey: signing failed for ED25519 \"demo.pub\" from agent: agent refused operation\ncore@x.mesh: Permission denied (publickey).", aborted: null };
+  F["M4.6-g6-omission-twin.json"] = { leg: "omission", role: "twin", dialer_seat: "mac-dev", kind: "ssh", t_start: iso(at(W2, 30)), t_end: iso(at(W2, 31)), exit: 255, stdout: "", stderr: "core@x.mesh: Permission denied (publickey).", control: { t_start: iso(at(W2, 32)), t_end: iso(at(W2, 33)), exit: 0, stdout: "", stderr: "" } };
 
-const fleetOpsSidecar = () => ({ leg: "M4-ops", leg_block: { evidence_prefix: "M4-ops", epoch_after: 23, seq_after: 5, members: 9, records_verified: 10 } });
+  // G6 detach: X dials, K holds the detach sign, epoch 25 drops X, then seq 7.
+  {
+    const corr = "c-de";
+    x2.push(agentReq(at(W2, 110.9), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 27, request_index: 0 }));
+    x2.push(agentReq(at(W2, 110.91), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 11, request_index: 1 }));
+    k2.push(agentReq(at(W2, 111.0), { direction: "served", peer_device_uuid: X, correlation_id: corr, message_type: 27, request_index: 0, presenting_endpoint_id: X_HEX }));
+    k2.push(agentReq(at(W2, 111.01), { direction: "served", peer_device_uuid: X, correlation_id: corr, message_type: 11, request_index: 1, presenting_endpoint_id: X_HEX, identities_withheld: 0 }));
+    k2.push(allowed(at(W2, 111.95), DETACH_GRANT_ID, false, X));
+    if (opts.xSelfInstall) x2.push({ timestamp: iso(at(W2, 112.5)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "coordinator" } });
+    k2.push({ timestamp: iso(at(W2, 113.0)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "file" } });
+    const set7 = { timestamp: iso(at(W2, 114.0)), event_kind: "grant.set_installed", payload: { seq: 7, revoked_grant_ids: [COUNTED, CONTROL, DETACH_GRANT_ID, SECOND], records_verified: 6, source: "file", issued_at_unix: B_ISSUED } };
+    if (opts.set7BeforeClose) k2.push(set7);
+    k2.push(agentClose(at(W2, 113.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: X_HEX }));
+    if (!opts.set7BeforeClose) k2.push(set7);
+    // The install tick judges the new set and, with 30-day certs, reports it
+    // aging at once — carrying B's re-minted cert deadline.
+    k2.push({ timestamp: iso(at(W2, 114.01)), event_kind: "grant.set_aging", payload: { seq: 7, issued_at_unix: B_ISSUED, age_secs: 60, effective_ceiling_secs: 7776000, ceiling_source: "local", cert_not_after_unix: B_ISSUED + 30 * 24 * 3600 } });
+    if (opts.kRowForXAfter25) k2.push(denied(at(W2, 125), "peer_not_member", X, X_HEX));
+    x2.push(agentReq(at(W2, 113.6), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 13, request_index: 2, outcome: "refused", reason: "stream_lost", key_fingerprint: DETACH_FP }));
+    x2.push(agentClose(at(W2, 113.61), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, reason: "mesh_closed", requests: 3 }));
+    x2.push(agentReq(at(W2, 130.1), { direction: "dialed", peer_device_uuid: K, correlation_id: "c-de-twin", message_type: 11, outcome: "refused", reason: "peer_unreachable", request_index: null }));
+    x2.push(agentClose(at(W2, 130.12), { direction: "dialed", peer_device_uuid: K, correlation_id: "c-de-twin", reason: "mesh_closed", requests: 1 }));
+  }
+  const deClose = closeLine(at(W2, 113.55), "revoked");
+  F["M4.6-g6-detach-mesh-log-x.txt"] = `${deClose}\n${closeLine(at(W2, 113.56), "revoked", "they_dialed")}\n`;
+  F["M4.6-g6-detach-hold.json"] = { leg: "detach", role: "hold", reason: "revoked", key_fp: DETACH_FP, staged: "/var/home/core/.proxenos/mesh/snapshot.new", target: "/var/home/core/.proxenos/mesh/snapshot.bin", gap_s: 10, t_hold_armed: iso(at(W2, 110)), entered_stamp: iso(at(W2, 112)), t_entered: iso(at(W2, 112.05)), askpass_pid: 4343, mechanism: "askpass", holder_args: "/bin/bash /var/home/core/proxenos/tools/gortyn-m46/hold-askpass.sh Allow use of key", prompt: `Allow use of key detach?\nKey fingerprint ${DETACH_FP}.`, prompt_names_key: true, t_install: iso(at(W2, 112.1)), askpass_alive_before_install: true, askpass_alive_after_install: true, t_release: iso(at(W2, 122.2)), reader_present_at_release: true, aborted: null };
+  F["M4.6-g6-detach-dial.json"] = { leg: "detach", role: "dial", reason: "revoked", dialer_seat: "x", peer_hex: K_HEX, t_ssh_start: iso(at(W2, 110.5)), t_close_observed: iso(at(W2, 113.7)), t_ssh_exit: iso(at(W2, 113.8)), close_line: deClose, ssh_exit: 255, ssh_signal: null, ssh_stderr: "sign_and_send_pubkey: signing failed for ED25519 \"detach.pub\" from agent: agent refused operation", aborted: null };
+  F["M4.6-g6-detach-twin.json"] = { leg: "detach", role: "twin", dialer_seat: "x", kind: "ssh-add", t_start: iso(at(W2, 130)), t_end: iso(at(W2, 130.5)), exit: 1, stdout: "", stderr: "error fetching identities: agent refused operation" };
 
-// The seat/leg sidecars — the partition owners.
-function sidecars() {
-  const sc = (leg, files) => ({ leg, host: leg, os: "synthetic", kernel: "synthetic", ssh: "OpenSSH_10.3", proxd_current: "0123456", head: "0123456789abcdef0123456789abcdef01234567", tree_clean: true, dirty: [], started: iso("00:00.000000"), ended: iso("59:00.000000"), sequence_range: [1, 2], evidence_files: files });
-  return {
-    "M4.6-mac-dev-run.json": sc("mac-dev", ["M4.6-mac-dev-audit.jsonl", "M4.6-g5-driver.json", "M4.6-budget-driver.json", "M4.6-checkpoint-avf-driver.json", "M4.6-g6-omission-dial.json", "M4.6-g6-omission-twin.json"]),
-    "M4.6-odin-dev-run.json": sc("odin-dev", ["M4.6-odin-dev-audit.jsonl", "M4.6-checkpoint-container-driver.json", "M4.6-g6-omission-hold.json", "M4.6-g6-detach-hold.json"]),
-    "M4.6-x-run.json": sc("x", ["M4.6-x-audit.jsonl", "M4.6-g6-detach-dial.json", "M4.6-g6-detach-twin.json"]),
-    "M4.6-frigg-run.json": sc("frigg", ["M4.6-frigg-flip-revert.txt", "M4.6-frigg-flip-rearm.txt", "M4.6-frigg-flip-scan.txt"]),
-    "M4.6-demo-run.json": sc("demo", ["M4.6-demo-context.json", "M4.6-demo-audit-mac-dev.jsonl", "M4.6-demo-audit-odin-dev.jsonl", "M4.6-demo-audit-frigg.jsonl", "M4.6-demo-rows.jsonl"]),
-    "M4.6-ceremonies-a-run.json": { leg: "ceremony-a", started: iso("40:00.000000"), evidence_files: ["M4.6-ceremony-a-snapshot.json"] },
-    "M4.6-ceremonies-b-run.json": { leg: "ceremony-b", started: iso("50:00.000000"), evidence_files: ["M4.6-ceremony-b-snapshot.json"] },
+  // The demo (its own harvests and sidecar), frigg's reopened window, the ceremonies.
+  const demo = opts.demo ?? syntheticDemo();
+  const w = (rows) => rows;
+  F["M4.6-demo-context.json"] = demo.context;
+  F["M4.6-demo-audit-mac-dev.jsonl"] = w(demo.rRows);
+  F["M4.6-demo-audit-odin-dev.jsonl"] = w(demo.kRows);
+  F["M4.6-demo-audit-frigg.jsonl"] = w(demo.tRows);
+  F["M4.6-demo-mesh-log-mac-dev.txt"] = demo.rLog;
+  F["M4.6-demo-phases.jsonl"] = demo.phases;
+  F["M4.6-demo-marks.jsonl"] = demo.marks;
+  F["M4.6-demo-probe.json"] = demo.probe;
+  F["M4.6-demo-samples.jsonl"] = [{ i: 0, rtt_ms: 30 }];
+  F["M4.6-demo.cast"] = '{"version":3,"term":{"cols":80,"rows":24}}\n[0.1,"o","== gortyn/4.6 joint demo ==\\r\\n"]\n';
+  F["M4.6-demo-typescript.txt"] = "== gortyn/4.6 joint demo ==\r\n";
+  F["M4.6-demo-rows.jsonl"] = judgeDemo(demo).rows;
+  const flip = (phase, by, exit = 0) => `# M4.6 frigg-flip phase=${phase} captured_by=${by} t_start=2026-09-21T20:00:00Z t_end=2026-09-21T20:00:05Z exit=${exit}\n${phase} transcript\n`;
+  F["M4.6-frigg-flip-revert.txt"] = flip("revert", "operator");
+  F["M4.6-frigg-flip-rearm.txt"] = flip("rearm", "operator");
+  F["M4.6-frigg-flip-scan.txt"] = flip("scan", "run-m46");
+  F["M4.6-ceremony-a-request.json"] = { epoch: 24, seq: 6 };
+  F["M4.6-ceremony-b-request.json"] = { epoch: 25, seq: 7 };
+  F["M4.6-ceremonies-tools.txt"] = "mesh-root sha256 …\n";
+
+  // The sidecars.
+  const claims = {
+    "mac-dev-w1": ["M4.6-g5-driver.json", "M4.6-budget-driver.json", "M4.6-checkpoint-avf-driver.json"],
+    "odin-dev-w1": ["M4.6-checkpoint-container-driver.json"],
+    "x-w1": ["M4.6-g5-nonrequester.json"],
+    "frigg-w1": ["M4.6-frigg-flip-revert.txt", "M4.6-frigg-flip-rearm.txt", "M4.6-frigg-flip-scan.txt"],
+    "mac-dev-w2": ["M4.6-g6-omission-dial.json", "M4.6-g6-omission-twin.json"],
+    "odin-dev-w2": ["M4.6-g6-omission-hold.json", "M4.6-g6-detach-hold.json"],
+    "x-w2": ["M4.6-g6-detach-dial.json", "M4.6-g6-detach-twin.json"],
   };
+  const S = {};
+  for (const [key, files] of Object.entries(claims)) {
+    const [seat, window] = [key.slice(0, key.lastIndexOf("-")), key.slice(key.lastIndexOf("-") + 1)];
+    S[key] = { leg: key, seat, window, host: seat, os: "synthetic", kernel: "synthetic", ssh: "OpenSSH_10.3", proxd_current: HEAD.slice(0, 7), head: HEAD, started: iso(W1), ended: iso(W2), sequence_range: null, tools_head: TOOLS, tools_tree_clean: true, tools_dirty: [], evidence_files: [`M4.6-${key}-audit.jsonl`, ...files] };
+  }
+  const L = {
+    "M4.6-demo-run.json": { leg: "demo", started: iso(W1), ended: iso(W1 + 1), head: HEAD, proxd_current: HEAD.slice(0, 7), tools_head: TOOLS, tools_tree_clean: true, tools_dirty: [], evidence_files: DEMO_PAYLOADS, judgment: null, findings: [], problems: [] },
+    "M4.6-ceremonies-a-run.json": { leg: "ceremony-a", started: iso(W2), ended: iso(W2 + 1), tools_head: TOOLS, tools_tree_clean: true, tools_dirty: [], evidence_files: ["M4.6-ceremony-a-request.json", "M4.6-ceremonies-tools.txt"] },
+    "M4.6-ceremonies-b-run.json": { leg: "ceremony-b", started: iso(W2), ended: iso(W2 + 1), tools_head: TOOLS, tools_tree_clean: true, tools_dirty: [], evidence_files: ["M4.6-ceremony-b-request.json"] },
+  };
+  return { H, F, S, L, tamper: {}, extraFiles: {} };
 }
 
-/// The whole synthetic transcript set (`{name: content}`; arrays → JSONL,
-/// objects → JSON). `over` mutates the plain object before serialization.
-export function syntheticTranscripts({ retainedG5 = false } = {}) {
-  const rDur = retainedG5 ? 8000 : 2500;
-  const T = {};
-  T[`${PREFIX}-mac-dev-audit.jsonl`] = retainedG5
-    ? macDevRows().map((r) => (r.event_kind === "agent.request" && r.payload.message_type === 13 && r.payload.outcome === "served" && r.payload.direction === "dialed" && r.payload.correlation_id.startsWith("c-g5") ? { ...r, payload: { ...r.payload, duration_us: rDur } } : r))
-    : macDevRows();
-  T[`${PREFIX}-odin-dev-audit.jsonl`] = odinDevRows();
-  T[`${PREFIX}-x-audit.jsonl`] = xRows();
-  T[`${PREFIX}-g5-driver.json`] = g5Driver(rDur);
-  T[`${PREFIX}-g5-mesh-log-mac-dev.txt`] = g5Log(rDur);
-  T[`${PREFIX}-g5-ping.txt`] = g5Ping();
-  T[`${PREFIX}-budget-driver.json`] = budgetDriver();
-  T[`${PREFIX}-budget-mesh-log-mac-dev.txt`] = budgetLog();
-  T[`${PREFIX}-checkpoint-avf-driver.json`] = checkpointDriver("avf");
-  T[`${PREFIX}-checkpoint-container-driver.json`] = checkpointDriver("container");
-  T[`${PREFIX}-g6-omission-hold.json`] = g6Hold("omission", "grant-revoked");
-  T[`${PREFIX}-g6-omission-dial.json`] = g6Dial("omission", "grant-revoked");
-  T[`${PREFIX}-g6-omission-twin.json`] = g6TwinOmission();
-  T[`${PREFIX}-g6-detach-hold.json`] = g6Hold("detach", "revoked");
-  T[`${PREFIX}-g6-detach-dial.json`] = g6Dial("detach", "revoked");
-  T[`${PREFIX}-g6-detach-twin.json`] = g6TwinDetach();
-  Object.assign(T, demoFiles());
-  T[`${PREFIX}-frigg-flip-revert.txt`] = "revert\n";
-  T[`${PREFIX}-frigg-flip-rearm.txt`] = "rearm\n";
-  T[`${PREFIX}-frigg-flip-scan.txt`] = "scan exit 0\n";
-  T[`${PREFIX}-ceremony-a-snapshot.json`] = { epoch: 24 };
-  T[`${PREFIX}-ceremony-b-snapshot.json`] = { epoch: 25 };
-  T["M4-ops-sidecar.json"] = fleetOpsSidecar();
-  Object.assign(T, sidecars());
-  return T;
-}
-
-function writeTranscripts(dir, T) {
+/// Number each harvest contiguously (the shape harvest-m34 writes), fill the
+/// seat sidecars' ranges, copy the real fleet-ops facts, write everything.
+function writeSet(dir, B) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  for (const [name, content] of Object.entries(T)) {
-    const body = typeof content === "string" ? content : name.endsWith(".jsonl") ? content.map((r) => JSON.stringify(r)).join("\n") + "\n" : JSON.stringify(content, null, 2) + "\n";
+  for (const f of ["M4-ops-dump-epoch23.json", "M4-ops-sidecar.json", "M4-ops-verify-set-5.json"]) {
+    if (!B.dropOps?.includes(f)) copyFileSync(join(REAL_TRANSCRIPTS, f), join(dir, f));
+  }
+  const bases = { "mac-dev-w1": 150_000, "odin-dev-w1": 24_200, "x-w1": 500, "frigg-w1": 3_000, "mac-dev-w2": 160_000, "odin-dev-w2": 26_000, "x-w2": 900 };
+  for (const [key, rows] of Object.entries(B.H)) {
+    let numbered = rows.map((r, i) => ({ sequence: bases[key] + i, ...r }));
+    if (B.S[key]) B.S[key].sequence_range = [numbered[0].sequence, numbered.at(-1).sequence];
+    if (B.tamper[key]) numbered = B.tamper[key](numbered);
+    if (!B.dropHarvest?.includes(key)) writeFileSync(join(dir, `M4.6-${key}-audit.jsonl`), numbered.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  }
+  for (const [key, sc] of Object.entries(B.S)) writeFileSync(join(dir, `M4.6-${key}-run.json`), `${JSON.stringify(sc, null, 2)}\n`);
+  const put = (name, content) => {
+    const body = typeof content === "string" ? content : name.endsWith(".jsonl") ? content.map((r) => JSON.stringify(r)).join("\n") + "\n" : `${JSON.stringify(content, null, 2)}\n`;
     writeFileSync(join(dir, name), body);
-  }
+  };
+  for (const [name, content] of Object.entries({ ...B.F, ...B.L, ...B.extraFiles })) if (content !== undefined) put(name, content);
 }
 
-// --- the mutation table ------------------------------------------------------
+// --- the mutation table ---------------------------------------------------------
 
-const rowsOf = (T, host) => T[`${PREFIX}-${host}-audit.jsonl`];
-const findSign = (T, host, pred) => rowsOf(T, host).find((r) => r.event_kind === "agent.request" && r.payload.message_type === 13 && pred(r));
+const rowsOf = (B, key) => B.H[key];
+const find = (B, key, pred) => B.H[key].find((r) => pred(r.payload, r));
+const byCorr = (c, mt) => (p) => p.correlation_id === c && (mt == null || p.message_type === mt);
+const closeOf = (c) => (p, r) => r.event_kind === "agent.connection_closed" && p.correlation_id === c;
+const opt = (o) => ({ opts: o });
 
-/** Each edit to the transcript set must be refused by the check that owns it. */
+/** `[label, edit | {opts}, needle]` — each refused by the assertion that prints `needle`. */
 export const MUTATIONS = [
+  // The context: facts, harvests.
+  ["fleet facts unreadable", (B) => { B.dropOps = ["M4-ops-dump-epoch23.json"]; }, "fleet facts:"],
+  ["a seat harvest missing", (B) => { B.dropHarvest = ["x-w1"]; }, "the x w1 harvest is missing"],
+  ["a harvest out of order", (B) => { B.tamper["frigg-w1"] = (rows) => [rows[1], rows[0]]; }, "not strictly ascending"],
+  ["a pre-4.6 harvest", (B) => { delete find(B, "mac-dev-w1", byCorr("c-g5-0", 13)).payload.presenting_endpoint_id; }, "pre-4.6 test-client"],
   // G5.
-  ["g5 driver missing", (T) => { delete T[`${PREFIX}-g5-driver.json`]; }, "g5 driver"],
-  ["g5 a warm sample joins nowhere (unmatched twin)", (T) => { rowsOf(T, "odin-dev").splice(0, 1); }, "unmatched twin"],
-  ["g5 a stream-open line dropped", (T) => { T[`${PREFIX}-g5-mesh-log-mac-dev.txt`] = T[`${PREFIX}-g5-mesh-log-mac-dev.txt`].split("\n").filter((l) => !l.includes("stream accepted") || !l.includes(":01.000000")).join("\n"); }, "the open/stream join is off"],
-  ["g5 a relay path_report in the bracket", (T) => { T[`${PREFIX}-g5-mesh-log-mac-dev.txt`] += `${iso("00:59.000000")} DEBUG mesh: path_report peer=${K_HEX} direction=we_dialed path_kind=relay rtt_ms=20.0 relay_url=https://fsn1\n`; }, "non-direct path_report"],
-  ["g5 the ping disagrees with the telemetry", (T) => { T[`${PREFIX}-g5-ping.txt`] = "time=99.0 ms\n".repeat(20); }, "disagrees with ping"],
-  ["g5 the warm cohort is too small", (T) => { const rows = rowsOf(T, "odin-dev"); T[`${PREFIX}-odin-dev-audit.jsonl`] = rows.filter((r) => !(r.event_kind === "agent.request" && r.payload.correlation_id?.startsWith("c-g5-") && Number(r.payload.correlation_id.split("-")[2]) >= 5)); T[`${PREFIX}-mac-dev-audit.jsonl`] = rowsOf(T, "mac-dev").filter((r) => !(r.payload.correlation_id?.startsWith("c-g5-") && Number(r.payload.correlation_id.split("-")[2]) >= 5)); T[`${PREFIX}-g5-mesh-log-mac-dev.txt`] = g5LogSmall(5); }, "warm sample"],
-  ["g5 a pre-4.6 R harvest (no presenting_endpoint_id)", (T) => { const r = findSign(T, "mac-dev", (x) => x.payload.correlation_id === "c-g5-0"); delete r.payload.presenting_endpoint_id; }, "pre-4.6 test-client"],
-  ["g5 the ping witness is empty", (T) => { T[`${PREFIX}-g5-ping.txt`] = "no samples here\n"; }, "no time= samples"],
+  ["g5 driver bracket unparseable", (B) => { B.F["M4.6-g5-driver.json"].started = "yesterday"; }, "not two ordered µs stamps"],
+  ["g5 an ssh did not exit 0", (B) => { B.F["M4.6-g5-driver.json"].invocations[3].exit = 255; }, "not all exit 0"],
+  ["g5 a stream missing", (B) => { B.H["mac-dev-w1"] = rowsOf(B, "mac-dev-w1").filter((r) => r.payload.correlation_id !== "c-g5-5"); }, "but the driver ran 32 ssh"],
+  ["g5 a request not served", (B) => { find(B, "mac-dev-w1", byCorr("c-g5-2", 11)).payload.outcome = "refused"; }, "has a request not served"],
+  ["g5 not the host door", (B) => { for (const r of rowsOf(B, "mac-dev-w1")) if (r.payload.correlation_id === "c-g5-4") r.payload.sandbox_id = SB_AVF; }, "g5: R: stream c-g5-4 did not come through the HOST door"],
+  ["g5 an unmatched twin", (B) => { find(B, "odin-dev-w1", byCorr("c-g5-6", 13)).payload.correlation_id = "c-g5-6x"; }, "the sign join refused"],
+  ["g5 K twin not R's host door", (B) => { for (const r of rowsOf(B, "odin-dev-w1")) if (r.payload.correlation_id === "c-g5-7") r.payload.peer_attested_sandbox_id = SB_AVF; }, "is not R's host door"],
+  ["g5 K sign without its control verdict", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.allowed" && p.grant_id === CONTROL).payload.counted = true; }, "without its adjacent grant.allowed{…-control"],
+  ["g5 a plane change on K mid-bracket", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.set_aging").event_kind = "grant.set_rejected"; }, "plane-change row(s) on K inside the bracket"],
+  ["g5 a stream-open line dropped", (B) => { B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].split("\n").filter((l, i, a) => !(l.includes("stream accepted") && a.slice(0, i).filter((x) => x.includes("stream accepted")).length === 5)).join("\n"); }, "the open/stream join is off"],
+  ["g5 the tenant re-dialed mid-bracket", (B) => { let n = 0; B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].split("\n").map((l) => (l.includes("stream accepted") && n++ === 9 ? l.replace("reused=true", "reused=false") : l)).join("\n"); }, "re-dialed mid-bracket"],
+  ["g5 a relay path_report in the bracket", (B) => { B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].replace(/path_kind=direct(?= rtt_ms=1.4 relay_url=-\n[^\n]*stream accepted[^\n]*reused=true\n)/, "path_kind=relay"); }, "non-direct path_report"],
+  ["g5 no path_report within 15 s of a sample", (B) => { B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].split("\n").filter((l) => !(l.includes("path_report") && l > logTs(at(W1, 12)) && l < logTs(at(W1, 40)))).join("\n"); }, "within 15 s before it"],
+  ["g5 the warm cohort under the floor", opt({ g5N: 29 }), "warm sample(s) (< 30)"],
+  ["g5 a sign opening its stream (index 0)", opt({ g5SignFirst: true }), "the warm set holds only signs on an accepted stream"],
+  ["g5 the ping witness empty", (B) => { B.F["M4.6-g5-ping.txt"] = "no samples\n"; }, "no time= samples"],
+  ["g5 ping disagrees with the telemetry", (B) => { B.F["M4.6-g5-ping.txt"] = "time=9.0 ms\n".repeat(40); }, "disagrees with ping median"],
   // P4-55b.
-  ["55b X's refused open is gone", (T) => { T[`${PREFIX}-x-audit.jsonl`] = rowsOf(T, "x").filter((r) => r.event_kind !== "agent.request"); }, "no X agent.request{refused"],
-  ["55b X's mesh-close is gone", (T) => { T[`${PREFIX}-x-audit.jsonl`] = rowsOf(T, "x").filter((r) => r.event_kind !== "agent.connection_closed"); }, "no X agent.connection_closed"],
-  // Budget.
-  ["budget a counted allow is missing", (T) => { const rows = rowsOf(T, "odin-dev"); const i = rows.findIndex((r) => r.event_kind === "grant.allowed" && r.payload.counted === true); rows.splice(i, 1); }, "counted grant.allowed on K, expected"],
-  ["budget no exhaustion", (T) => { T[`${PREFIX}-odin-dev-audit.jsonl`] = rowsOf(T, "odin-dev").filter((r) => r.payload?.reason !== "budget_exhausted"); }, "no K grant.denied{budget_exhausted}"],
-  ["budget no relayed reason on R", (T) => { T[`${PREFIX}-mac-dev-audit.jsonl`] = rowsOf(T, "mac-dev").filter((r) => r.payload?.reason !== "budget_exhausted"); }, "the relayed reason"],
-  ["budget the connection dropped mid-leg", (T) => { T[`${PREFIX}-budget-mesh-log-mac-dev.txt`] += `${iso("10:30.000000")} INFO mesh: conn_closed peer=${K_HEX} direction=we_dialed reason=keepalive_timeout\n`; }, "did not stay up"],
-  ["budget a control ssh failed", (T) => { T[`${PREFIX}-budget-driver.json`].control[0].exit = 255; }, "did not survive exhaustion"],
-  // Checkpoint.
-  ["checkpoint under the scheduled N", (T) => { T[`${PREFIX}-checkpoint-avf-driver.json`].steps_exit_zero = 5; T[`${PREFIX}-checkpoint-container-driver.json`].steps_exit_zero = 5; }, "fewer than the scheduled"],
-  ["checkpoint a tier driver missing", (T) => { delete T[`${PREFIX}-checkpoint-container-driver.json`]; }, "checkpoint container driver"],
-  // G6.
-  ["g6 omission wrong close reason", (T) => { T[`${PREFIX}-g6-omission-dial.json`].reason = "revoked"; }, "dial reason"],
-  ["g6 omission close not observed", (T) => { T[`${PREFIX}-g6-omission-dial.json`].close_observed = false; }, "attributed close was not observed"],
-  ["g6 omission ssh not 255", (T) => { T[`${PREFIX}-g6-omission-dial.json`].exit_255 = false; }, "did not exit 255"],
-  ["g6 omission a banner stderr", (T) => { T[`${PREFIX}-g6-omission-dial.json`].stderr_is_agent_refusal = false; }, "not an agent refusal"],
-  ["g6 omission install before entered", (T) => { T[`${PREFIX}-g6-omission-hold.json`].t_install = iso("30:00.000000"); }, "hold stamp order"],
-  ["g6 omission twin not refused", (T) => { T[`${PREFIX}-g6-omission-twin.json`].exit_255 = false; }, "twin was not refused"],
-  ["g6 detach wrong close reason", (T) => { T[`${PREFIX}-g6-detach-dial.json`].reason = "grant-revoked"; }, "dial reason"],
-  ["g6 detach twin not refused", (T) => { T[`${PREFIX}-g6-detach-twin.json`].exit_1 = false; }, "twin was not refused"],
-  // Demo.
-  ["demo a file is missing", (T) => { delete T[`${PREFIX}-demo-context.json`]; }, "demo: missing file"],
-  // frigg-flip + ceremonies.
-  ["frigg-flip a phase is missing", (T) => { delete T[`${PREFIX}-frigg-flip-scan.txt`]; }, "scan transcript is missing"],
-  ["fleet-ops sidecar missing", (T) => { delete T["M4-ops-sidecar.json"]; }, "fleet-ops sidecar"],
-  // Partition / content root.
-  ["a payload claimed by no sidecar", (T) => { T[`${PREFIX}-orphan.json`] = { x: 1 }; }, "claimed by no sidecar"],
-  ["a sidecar claims a missing payload", (T) => { T[`${PREFIX}-mac-dev-run.json`].evidence_files.push("M4.6-ghost.json"); }, "outside the payload set"],
+  ["55b X not a member", (B) => { B.F["M4.6-g5-nonrequester.json"].x_uuid = "00000000-0000-4000-8000-00000000abcd"; }, "is not a member at epoch 23"],
+  ["55b X is a named seat", (B) => { B.F["M4.6-g5-nonrequester.json"].x_uuid = SEAT_UUIDS.fulla; }, "is one of R/K/T/fulla"],
+  ["55b ssh-add did not refuse", (B) => { B.F["M4.6-g5-nonrequester.json"].stderr = "The agent has no identities."; }, "expected 1 with \"agent refused operation\""],
+  ["55b X wrote no dialed row", (B) => { find(B, "x-w1", byCorr("c-x", 11)).payload.direction = "served"; }, "dialed agent.request row(s) on X during its ssh-add"],
+  ["55b X's refusal reason", (B) => { find(B, "x-w1", byCorr("c-x", 11)).payload.reason = "peer_not_member"; }, "expected {refused, no_matching_grant, index null, peer K}"],
+  ["55b X's close", (B) => { find(B, "x-w1", closeOf("c-x")).payload.reason = "eof"; }, "agent.connection_closed{mesh_closed}"],
+  ["55b K has no denial for X", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.denied" && p.peer_device_uuid === X).payload.peer_device_uuid = T; }, "grant.denied for X on K, expected exactly one"],
+  ["55b K's denial advisory", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.denied" && p.peer_device_uuid === X).payload.advisory = true; }, "expected {no_matching_grant, ssh-signing"],
+  ["55b the denial outside the G5 run", opt({ xDenialAfterG5: true }), "not \"in the same run\""],
+  ["55b an agent.request for X on K", opt({ kAgentRowForX: true }), "an open-time refusal writes only grant.denied"],
+  // The budget.
+  ["budget the wrong grant spent", (B) => { B.F["M4.6-budget-driver.json"].counted_grant_id = CONTROL; }, "budget: the driver spent"],
+  ["budget an aborted driver", (B) => { B.F["M4.6-budget-driver.json"].aborted = "counted #5 exited 255"; }, "the driver aborted"],
+  ["budget a smaller budget than the record's", (B) => { B.F["M4.6-budget-driver.json"].budget = 19; }, "the driver ran a budget of 19, but the counted record allows 20"],
+  ["budget more than one sign past the budget", (B) => { B.F["M4.6-budget-driver.json"].counted_n = 22; }, "exactly one past the budget is the exhaustion"],
+  ["budget a series short", (B) => { B.F["M4.6-budget-driver.json"].control.pop(); }, "not the planned lengths"],
+  ["budget an invocation maps to no stream", (B) => { const c = B.F["M4.6-budget-driver.json"].counted[7]; c.t_start = iso(at(W1, 900)); c.t_end = iso(at(W1, 901)); }, "invocations map to"],
+  ["budget a stream no invocation made", opt({ extraBudgetStream: true }), "streams in the leg but 46 invocations"],
+  ["budget not the host door", (B) => { for (const r of rowsOf(B, "mac-dev-w1")) if (r.payload.correlation_id === "c-b-3") r.payload.sandbox_id = SB_AVF; }, "budget: stream 3 did not come through the HOST door"],
+  ["budget a counted stream unclean", (B) => { find(B, "mac-dev-w1", byCorr("c-b-3", 13)).payload.outcome = "refused"; }, "budget: R: stream c-b-3"],
+  ["budget the exhaustion not relayed", (B) => { find(B, "mac-dev-w1", byCorr("c-b-20", 13)).payload.reason = "unregistered_refusal_reason"; }, "expected refused budget_exhausted (the relayed reason)"],
+  ["budget the exhausting stream's identities", (B) => { find(B, "mac-dev-w1", byCorr("c-b-20", 11)).payload.outcome = "refused"; }, "the exhausting stream's other requests"],
+  ["budget the exhausting close", (B) => { find(B, "mac-dev-w1", closeOf("c-b-20")).payload.reason = "mesh_closed"; }, "the connection stayed up, the client left"],
+  ["budget an unmatched twin", (B) => { find(B, "odin-dev-w1", byCorr("c-b-9", 27)).payload.correlation_id = "c-b-9x"; }, "budget: the join refused"],
+  ["budget a twin without its sign", (B) => { find(B, "odin-dev-w1", byCorr("c-b-11", 13)).payload.message_type = 12; }, "stream 11 has no sign twin"],
+  ["budget a counted verdict uncounted", (B) => { const s = find(B, "odin-dev-w1", byCorr("c-b-4", 13)); const rows = rowsOf(B, "odin-dev-w1"); rows[rows.indexOf(s) - 1].payload.counted = false; }, `expected grant.allowed{${COUNTED}, counted:true`],
+  ["budget a counted twin refused", (B) => { find(B, "odin-dev-w1", byCorr("c-b-6", 13)).payload.outcome = "refused"; }, "sign twin 6 is refused"],
+  ["budget the exhausting twin's reason", (B) => { find(B, "odin-dev-w1", byCorr("c-b-20", 13)).payload.reason = "no_matching_grant"; }, "the exhausting twin is refused no_matching_grant"],
+  ["budget the exhausting verdict unattributed", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.denied" && p.reason === "budget_exhausted").payload.presenting_endpoint_id = ""; }, "expected grant.denied{budget_exhausted, presenting R}"],
+  ["budget a spend before the leg", opt({ extraCountedAllow: true }), "21 counted grant.allowed on K, expected 20"],
+  ["budget a re-dial after exhaustion", (B) => { let n = 0; B.F["M4.6-budget-driver.json"]; B.F["M4.6-budget-mesh-log-mac-dev.txt"] = B.F["M4.6-budget-mesh-log-mac-dev.txt"].split("\n").map((l) => (l.includes("stream accepted") && n++ === 30 ? l.replace("reused=true", "reused=false") : l)).join("\n"); }, "DIALED"],
+  ["budget K mesh-closed R mid-leg", (B) => { find(B, "odin-dev-w1", closeOf("c-b-25")).payload.reason = "mesh_closed"; }, "mesh_closed close row(s) on K for R"],
+  ["budget a set installed mid-leg", (B) => { const f = rowsOf(B, "odin-dev-w1").filter((r) => r.event_kind === "grant.set_aging"); f.at(-2).event_kind = "grant.set_installed"; }, "future/0111"],
+  // The Checkpoint.
+  ["checkpoint a driver without its sandbox", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].sandbox_id = null; }, "avf: the driver recorded no sandbox id"],
+  ["checkpoint an unmatched twin", (B) => { find(B, "odin-dev-w1", byCorr("c-avf-3", 11)).payload.correlation_id = "c-avf-3x"; }, "avf: the join refused"],
+  ["checkpoint a twin attested elsewhere", (B) => { for (const r of rowsOf(B, "odin-dev-w1")) if (r.payload.correlation_id === "c-avf-5") r.payload.peer_attested_sandbox_id = SB_CTR; }, "is not attested to sandbox"],
+  ["checkpoint the container verdict uncounted", (B) => { const s = find(B, "mac-dev-w1", byCorr("c-ctr-2", 13)); const rows = rowsOf(B, "mac-dev-w1"); rows[rows.indexOf(s) - 1].payload.counted = false; }, "container: served sign"],
+  ["checkpoint a tier with no forwarded sign", (B) => { for (const r of rowsOf(B, "mac-dev-w1")) if (r.payload.correlation_id?.startsWith("c-ctr-") && r.payload.message_type === 13) r.payload.outcome = "refused"; }, "contributed no forwarded sign"],
+  ["checkpoint under the scheduled N", opt({ checkpointN: 10 }), "fewer than the scheduled 30"],
+  // G6 omission.
+  ["g6 omission the wrong key held", (B) => { B.F["M4.6-g6-omission-hold.json"].key_fp = DETACH_FP; }, "g6 omission: the hold did not hold the leg key"],
+  ["g6 omission held by an unknown process", (B) => { B.F["M4.6-g6-omission-hold.json"].mechanism = "unknown"; }, "is neither hold-askpass.sh nor hold-proxy.mjs"],
+  ["g6 omission the askpass died before the install", (B) => { B.F["M4.6-g6-omission-hold.json"].askpass_alive_after_install = false; }, "askpass was not alive across the install"],
+  ["g6 omission no reader at the release", (B) => { B.F["M4.6-g6-omission-hold.json"].reader_present_at_release = false; }, "no reader was blocked on the fifo"],
+  ["g6 omission a stale entered.stamp", (B) => { B.F["M4.6-g6-omission-hold.json"].entered_stamp = iso(at(W2, -3600)); }, "a stale stamp"],
+  ["g6 omission the close unobserved", (B) => { B.F["M4.6-g6-omission-dial.json"].t_close_observed = null; }, "the dial did not observe the close"],
+  ["g6 omission ssh timed out", (B) => { const d = B.F["M4.6-g6-omission-dial.json"]; d.ssh_stderr = "Connection closed by UNKNOWN port 65535"; }, "not the agent refusal"],
+  ["g6 omission the dialer tore K down", (B) => { B.F["M4.6-g6-omission-mesh-log-mac-dev.txt"] += `${logTs(at(W2, 12))}  INFO mesh: conn_closed peer=${K_HEX} direction=we_dialed reason=revoked\n`; }, "tore its own connection to K down"],
+  ["g6 omission the dialer's sign names another key", (B) => { find(B, "mac-dev-w2", byCorr("c-om", 13)).payload.key_fingerprint = DETACH_FP; }, "the dialer's held sign names"],
+  ["g6 omission K's close is eof", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.reason = "eof"; }, "expected {mesh_closed|io"],
+  ["g6 omission the twin failed in transport", (B) => { B.F["M4.6-g6-omission-twin.json"].stderr = "ssh: connect to host x.mesh port 22: Connection timed out"; }, "expected 255 with a publickey denial"],
+  ["g6 omission the twin asked for a signature", (B) => { find(B, "mac-dev-w2", byCorr("c-om-twin", 11)).payload.message_type = 13; }, "the twin's streams carry a sign row"],
+  ["g6 omission two attributed closes", (B) => { B.F["M4.6-g6-omission-mesh-log-mac-dev.txt"] += `${closeLine(at(W2, 13.56), "grant-revoked")}\n`; }, "the omission closes only the agent connection"],
+  ["g6 omission the observed line not committed", (B) => { B.F["M4.6-g6-omission-dial.json"].close_line = "elsewhere"; }, "not in the committed log slice"],
+  ["g6 omission no dialed stream", (B) => { for (const r of rowsOf(B, "mac-dev-w2")) if (r.payload.correlation_id === "c-om") r.payload.peer_device_uuid = T; }, "dialed stream(s) to K in the dial, expected one"],
+  ["g6 omission the sign relayed a verdict", (B) => { find(B, "mac-dev-w2", byCorr("c-om", 13)).payload.reason = "no_matching_grant"; }, "expected refused stream_lost"],
+  ["g6 omission the identities refused", (B) => { find(B, "mac-dev-w2", byCorr("c-om", 11)).payload.outcome = "refused"; }, "bind/identities were not served"],
+  ["g6 omission the dialer closed eof", (B) => { find(B, "mac-dev-w2", closeOf("c-om")).payload.reason = "eof"; }, "expected {mesh_closed, requests 3}"],
+  ["g6 omission K has no close", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.correlation_id = "c-om-x"; }, "has no served stream + close for c-om"],
+  ["g6 omission K released the sign", opt({ g6KSignRow: true }), "the held signature was released (F3"],
+  ["g6 omission K's rows for another peer", (B) => { find(B, "odin-dev-w2", byCorr("c-om", 11)).payload.peer_device_uuid = X; }, "are not mac-dev's served bind/identities"],
+  ["g6 omission the twins do not join", (B) => { find(B, "odin-dev-w2", byCorr("c-om", 11)).payload.request_index = 5; }, "the twins do not join"],
+  ["g6 omission no seq-6 install", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_installed" && p.seq === 6).payload.seq = 66; }, "grant.set_installed{seq 6} row(s) on K, expected one"],
+  ["g6 omission the wrong record revoked", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_installed" && p.seq === 6).payload.revoked_grant_ids = [CONTROL]; }, "seq 6 revokes"],
+  ["g6 omission the verdict uncounted", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.allowed" && p.grant_id === DEMO).payload.counted = false; }, `expected one grant.allowed{${DEMO}, counted:true}`],
+  ["g6 omission the install before the verdict", opt({ g6InstallEarly: true }), "expected verdict < install < close"],
+  ["g6 omission K's close counts every request", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.requests = 2; }, "one received request with no row"],
+  ["g6 omission a restart between", opt({ g6Boot: true }), "the close came from a restart"],
+  ["g6 omission a sign released after the install", opt({ g6Leak: true }), "a signature was released"],
+  ["g6 omission released before the install", (B) => { B.F["M4.6-g6-omission-hold.json"].t_release = iso(at(W2, 12.5)); }, "expected entered ≤ install ≤ release"],
+  ["g6 omission the twin signed", (B) => { B.F["M4.6-g6-omission-twin.json"].exit = 0; }, "the omission twin exited 0"],
+  ["g6 omission the twin was offered the key", (B) => { find(B, "odin-dev-w2", byCorr("c-om-twin", 11)).payload.identities_withheld = 0; }, "expected exactly one key fewer"],
+  ["g6 omission the control sign failed", (B) => { B.F["M4.6-g6-omission-twin.json"].control.exit = 255; }, "the control sign after the omission exited 255"],
+  // G6 detach.
+  ["g6 detach no close this seat dialed", (B) => { B.F["M4.6-g6-detach-mesh-log-x.txt"] = B.F["M4.6-g6-detach-mesh-log-x.txt"].replace("direction=we_dialed", "direction=they_dialed"); B.F["M4.6-g6-detach-dial.json"].close_line = B.F["M4.6-g6-detach-mesh-log-x.txt"].split("\n")[0]; }, "no attributed close of a connection this seat dialed"],
+  ["g6 detach X tore itself down", (B) => { B.F["M4.6-g6-detach-mesh-log-x.txt"] = B.F["M4.6-g6-detach-mesh-log-x.txt"].replaceAll('reason=peer_closed(code=2, reason="revoked")', "reason=revoked"); }, "shows no peer_closed(code=2, reason=\"revoked\")"],
+  ["g6 detach X's teardown beside the attributed close", (B) => { B.F["M4.6-g6-detach-mesh-log-x.txt"] += `${logTs(at(W2, 113.57))}  INFO mesh: conn_closed peer=${K_HEX} direction=we_dialed reason=revoked\n`; }, "tore its own connection to K down"],
+  ["g6 detach the snapshot keeps X", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "mesh.snapshot_installed").payload.members = 9; }, "epoch 25 carries 9 members"],
+  ["g6 detach the set before the close", opt({ set7BeforeClose: true }), "the membership clause must land first"],
+  ["g6 detach X installed epoch 25 itself", opt({ xSelfInstall: true }), "tore itself down"],
+  ["g6 detach the twin listed nothing", (B) => { B.F["M4.6-g6-detach-twin.json"].stderr = ""; }, "g6 detach: the detach twin exited 1"],
+  ["g6 detach X's twin reason", (B) => { find(B, "x-w2", byCorr("c-de-twin", 11)).payload.reason = "no_matching_grant"; }, "expected one refused peer_unreachable"],
+  ["g6 detach K still answers X", opt({ kRowForXAfter25: true }), "K row(s) for X after epoch 25"],
+  // The demo.
+  ["demo a witness missing", (B) => { B.F["M4.6-demo.cast"] = undefined; }, "demo: missing witness file"],
+  ["demo the typescript empty", (B) => { B.F["M4.6-demo-typescript.txt"] = "  \n"; }, "the typescript is empty"],
+  ["demo the flip never ran", (B) => { B.F["M4.6-demo-phases.jsonl"] = B.F["M4.6-demo-phases.jsonl"].filter((m) => m.mark !== "flip"); }, "demo: the probe's phases carry no executed flip"],
+  // frigg's reopened window.
+  ["frigg-flip a transcript missing", (B) => { B.F["M4.6-frigg-flip-scan.txt"] = undefined; B.S["frigg-w1"].evidence_files = B.S["frigg-w1"].evidence_files.filter((f) => f !== "M4.6-frigg-flip-scan.txt"); }, "M4.6-frigg-flip-scan.txt is missing"],
+  ["frigg-flip no header", (B) => { B.F["M4.6-frigg-flip-rearm.txt"] = "rearm transcript\n"; }, "the rearm transcript has no run-m46 header"],
+  ["frigg-flip the scan exited nonzero", (B) => { B.F["M4.6-frigg-flip-scan.txt"] = B.F["M4.6-frigg-flip-scan.txt"].replace("exit=0", "exit=3"); }, "frigg-flip: scan exited 3"],
+  ["frigg-flip the scan typed in", (B) => { B.F["M4.6-frigg-flip-scan.txt"] = B.F["M4.6-frigg-flip-scan.txt"].replace("captured_by=run-m46", "captured_by=operator"); }, "was not captured by run-m46"],
+  // The ceremonies.
+  ["ceremonies a sidecar missing", (B) => { delete B.L["M4.6-ceremonies-b-run.json"]; B.extraFiles["M4.6-ceremony-b-request.json"] = undefined; B.F["M4.6-ceremony-b-request.json"] = undefined; }, "M4.6-ceremonies-b-run.json is missing"],
+  ["ceremonies B revokes the wrong set", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_installed" && p.seq === 7).payload.revoked_grant_ids = [COUNTED]; }, "seq 7 revokes"],
+  ["ceremonies no aging row for seq 7", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_aging" && p.seq === 7).payload.seq = 77; }, "grant.set_aging{seq 7} row(s), expected one"],
+  ["ceremonies the cert deadline is not B + 30 d", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_aging" && p.seq === 7).payload.cert_not_after_unix += 86400; }, "expected B's issued_at"],
+  ["ceremonies A added more than one record", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_installed" && p.seq === 6).payload.records_verified = 11; }, "records verified: seq6 11"],
+  // The sidecars, the partition.
+  ["a sidecar head short", (B) => { B.S["x-w2"].head = "0123456"; }, "head is not a full sha"],
+  ["a sidecar from a dirty tools tree", (B) => { B.S["frigg-w1"].tools_tree_clean = false; }, "were not a committed revision"],
+  ["a sidecar range off its harvest", (B) => { B.tamper["x-w1"] = (rows) => rows.map((r) => ({ ...r, sequence: r.sequence + 7 })); }, "does not match its harvest"],
+  ["a harvest missing a row", (B) => { B.tamper["x-w1"] = (rows) => [rows[0], rows[2]]; }, "a row is missing"],
+  ["a sidecar misnames its window", (B) => { B.S["x-w1"].window = "w2"; }, "records seat x window w2"],
+  ["two fielded heads", (B) => { B.S["odin-dev-w2"].head = "f".repeat(40); B.S["odin-dev-w2"].proxd_current = "fffffff"; }, "fielded heads"],
+  ["an unknown sidecar", (B) => { B.extraFiles["M4.6-bogus-run.json"] = { leg: "bogus", evidence_files: [] }; }, "is not a known sidecar"],
+  ["a payload claimed by no sidecar", (B) => { B.extraFiles["M4.6-orphan.json"] = { x: 1 }; }, "claimed by no sidecar"],
+  ["a sidecar claims a missing payload", (B) => { B.S["mac-dev-w1"].evidence_files.push("M4.6-ghost.json"); }, "outside the payload set"],
+  ["two sidecars claim one payload", (B) => { B.S["odin-dev-w1"].evidence_files.push("M4.6-g5-driver.json"); }, "is claimed by both"],
+  ["a sidecar claims a witness", (B) => { B.S["mac-dev-w1"].evidence_files.push("M4.6-g5-ping.txt"); }, "claims the witness"],
 ];
-
-/// The small-cohort log for the "warm sample too small" mutation.
-function g5LogSmall(n) {
-  const lines = [];
-  for (let i = 0; i < n; i++) {
-    lines.push(`${iso(`00:${String(i).padStart(2, "0")}.000000`)} DEBUG mesh: agent forwarding stream accepted peer_device_uuid=${K_UUID} path=direct reused=${i === 0 ? "false" : "true"}`);
-    lines.push(`${iso(`00:${String(i).padStart(2, "0")}.500000`)} DEBUG mesh: path_report peer=${K_HEX} direction=we_dialed path_kind=direct rtt_ms=1.4 relay_url=-`);
-  }
-  return lines.join("\n") + "\n";
-}
 
 /** Edits to the assembled record; each must be refused by `validate`. */
 export const RECORD_MUTATIONS = [
   ["hypothesis wrong", (r) => { r.hypothesis = "M4.5"; }, 'not "M4.6"'],
-  ["a derived key edited", (r) => { r.derivation.content_root = "0".repeat(64); }, "derivation.content_root disagrees"],
-  ["the legs block edited", (r) => { r.derivation.legs.budget.counted_served = 99; }, "derivation.legs disagrees"],
+  ["the content root edited", (r) => { r.derivation.content_root = "0".repeat(64); }, "derivation.content_root disagrees"],
+  ["the fielded head edited", (r) => { r.derivation.head = "f".repeat(40); }, "derivation.head disagrees"],
+  ["a leg number edited", (r) => { r.derivation.legs.budget.control_signs_incl_g5 = 99; }, "derivation.legs disagrees"],
+  ["the hard criteria edited", (r) => { r.derivation.hard_criteria = ["P4-55a"]; }, "derivation.hard_criteria disagrees"],
   ["a criterion id dropped", (r) => { r.criteria = r.criteria.filter((c) => c.id !== "P4-57a"); }, "criteria ids"],
   ["the criteria reordered", (r) => { r.criteria.reverse(); }, "criteria ids"],
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-export const EXPECTED_MUTATIONS = MUTATIONS.length + RECORD_MUTATIONS.length + 1; // +1: the two-line record.
+/// A LITERAL: 124 transcript mutations + 8 record mutations + the two-line
+/// record + an edited witness. Move it only together with the tables, never to make a red go away.
+export const EXPECTED_MUTATIONS = 134;
 
-// --- the runner --------------------------------------------------------------
+// --- the runner ---------------------------------------------------------------
 
 export function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "m46-"));
@@ -266,24 +483,55 @@ export function selfTest() {
   const recordPath = join(root, "M4.6.jsonl");
   const opts = { record: recordPath, transcripts: dir };
   try {
-    // The clean fixture re-derives with no problems, verdict PASS.
-    writeTranscripts(dir, syntheticTranscripts());
+    // The clean set derives PASS, in the real shapes.
+    writeSet(dir, build());
     const clean = derive(dir);
-    if (clean.problems.length) throw new Error(`the clean fixture does not derive: ${JSON.stringify(clean.problems)}`);
-    if (clean.verdict !== "PASS") throw new Error(`the clean verdict is ${clean.verdict}, not PASS`);
-    if (clean.derivation.legs.g5.verdict !== "RATIFIED") throw new Error(`the clean G5 is ${clean.derivation.legs.g5.verdict}, not RATIFIED`);
-    if (clean.derivation.legs.g5.cold !== 1 || clean.derivation.legs.g5.fresh !== G5_N - 1) throw new Error(`G5 cold/fresh = ${clean.derivation.legs.g5.cold}/${clean.derivation.legs.g5.fresh}`);
-    if (clean.derivation.legs.checkpoint.total_forwarded_signs !== 40) throw new Error(`checkpoint total ${clean.derivation.legs.checkpoint.total_forwarded_signs}`);
+    if (clean.problems.length) throw new Error(`the clean set does not derive: ${JSON.stringify(clean.problems, null, 1)}`);
+    if (clean.verdict !== "PASS") throw new Error(`the clean verdict is ${clean.verdict}, not PASS (${JSON.stringify(clean.findings)})`);
+    const L = clean.derivation.legs;
+    assert.equal(L.g5.verdict, "RATIFIED");
+    assert.equal(L.g5.warm_n, 32);
+    assert.deepEqual([L.g5.cold, L.g5.fresh], [1, 31]);
+    assert.equal(L.g5.net_us.p95, 1000 - 1400, "added 2500 − 1500, less the 1.4 ms path term");
+    assert.equal(L.budget.control_signs_incl_g5, 32 + 25 + 20, "window 1's control signs on K: G5's, the budget's, the Checkpoint's AVF tier");
+    assert.equal(L.checkpoint.total_forwarded_signs, 40);
+    assert.equal(L.g6_omission.k.close_requests, 3, "two rows + the cancelled sign");
+    assert.equal(L.g6_omission.k.close_reason, "mesh_closed");
+    assert.deepEqual(L.g6_omission.twin.identities_after, { answered: 2, withheld: 2 }, "exactly one key fewer than the held stream's 3/1");
+    assert.equal(L.g6_detach.attributed_closes, 2, "the tenant and the they-dialed presence connection");
+    assert.equal(clean.derivation.ceremonies.b.cert_not_after, new Date((B_ISSUED + 30 * 24 * 3600) * 1000).toISOString().replace(".000Z", "Z"));
 
-    // A RETAINED-G5 fixture → verdict FINDINGS, no problem, the bracket kept.
-    writeTranscripts(dir, syntheticTranscripts({ retainedG5: true }));
+    // K's held close may read `io` (the pending read fails as the accept
+    // loop cancels): accepted, and recorded as observed.
+    writeSet(dir, build({ kCloseIo: true }));
+    const io = derive(dir);
+    if (io.problems.length) throw new Error(`the io-close set does not derive: ${JSON.stringify(io.problems)}`);
+    assert.equal(io.derivation.legs.g6_omission.k.close_reason, "io");
+    // An unattributed close in the dial (a presence keepalive; `conn_*`
+    // names no connection kind) is recorded, never gated.
+    const keepalive = build();
+    keepalive.F["M4.6-g6-omission-mesh-log-mac-dev.txt"] += `${logTs(at(W2, 12))}  INFO mesh: conn_closed peer=${K_HEX} direction=we_dialed reason=keepalive_timeout\n`;
+    writeSet(dir, keepalive);
+    const ka = derive(dir);
+    if (ka.problems.length) throw new Error(`an unattributed close refused the leg: ${JSON.stringify(ka.problems)}`);
+    assert.deepEqual(ka.derivation.legs.g6_omission.other_closes_any_kind, ["keepalive_timeout"]);
+    assert.equal(clean.derivation.head, HEAD);
+
+    // A RETAINED G5 and a failing demo read are honest outcomes: FINDINGS, never FAIL.
+    writeSet(dir, build({ retainedG5: true }));
     const retained = derive(dir);
-    if (retained.problems.length) throw new Error(`the retained-G5 fixture does not derive: ${JSON.stringify(retained.problems)}`);
-    if (retained.verdict !== "FINDINGS") throw new Error(`a RETAINED G5 must be FINDINGS, got ${retained.verdict}`);
-    if (retained.derivation.legs.g5.verdict !== "RETAINED") throw new Error("the retained G5 is not RETAINED");
+    if (retained.problems.length) throw new Error(`the retained-G5 set does not derive: ${JSON.stringify(retained.problems)}`);
+    assert.equal(retained.verdict, "FINDINGS");
+    assert.equal(retained.derivation.legs.g5.verdict, "RETAINED");
+    const demo = syntheticDemo();
+    demo.probe = { survived: false };
+    writeSet(dir, build({ demo }));
+    const demoFinding = derive(dir);
+    if (demoFinding.problems.length) throw new Error(`the demo-finding set does not derive: ${JSON.stringify(demoFinding.problems)}`);
+    assert.equal(demoFinding.verdict, "FINDINGS");
 
-    // Build a committed record from the clean derivation and validate it.
-    writeTranscripts(dir, syntheticTranscripts());
+    // The committed record built from the clean derivation validates.
+    writeSet(dir, build());
     const { derivation, verdict } = derive(dir);
     const record = { hypothesis: "M4.6", run_id: "M4.6-selftest", ci_run: "0", host: "synthetic", pin: "synthetic", criteria_source: { file: "x", rev: "0".repeat(40), note: "" }, derivation, criteria: CRITERIA.map((id) => ({ id, expected: id, close_text_line: 1, pass: true, status: "evaluated" })), criteria_count: CRITERIA.length, verdict, notes: "" };
     writeFileSync(recordPath, `${JSON.stringify(record)}\n`);
@@ -292,16 +540,14 @@ export function selfTest() {
 
     let mutations = 0;
     for (const [label, edit, needle] of MUTATIONS) {
-      const T = syntheticTranscripts();
-      edit(T);
-      writeTranscripts(dir, T);
+      const B = typeof edit === "function" ? build() : build(edit.opts);
+      if (typeof edit === "function") edit(B);
+      writeSet(dir, B);
       const { problems } = derive(dir);
-      if (!problems.some((m) => m.includes(needle))) throw new Error(`${label} was not refused by ${JSON.stringify(needle)} (problems: ${JSON.stringify(problems)})`);
+      if (!problems.some((m) => m.includes(needle))) throw new Error(`${label} was not refused by ${JSON.stringify(needle)} (problems: ${JSON.stringify(problems, null, 1)})`);
       mutations++;
     }
-
-    // The record-comparison mutations.
-    writeTranscripts(dir, syntheticTranscripts());
+    writeSet(dir, build());
     for (const [label, edit, needle] of RECORD_MUTATIONS) {
       const r = structuredClone(record);
       edit(r);
@@ -313,13 +559,17 @@ export function selfTest() {
     writeFileSync(recordPath, `${JSON.stringify(record)}\n${JSON.stringify(record)}\n`);
     if (!validate(opts).some((m) => m.includes("exactly one JSON line"))) throw new Error("a two-line record was not refused");
     mutations++;
+    // A witness edited after the record: no number moves, the root does.
+    writeFileSync(recordPath, `${JSON.stringify(record)}\n`);
+    writeFileSync(join(dir, "M4.6-g5-ping.txt"), `${readFileSync(join(dir, "M4.6-g5-ping.txt"), "utf8")}# an edit\n`);
+    if (!validate(opts).some((m) => m.includes("derivation.content_root disagrees"))) throw new Error("an edited witness did not move the content root");
+    mutations++;
 
-    if (mutations !== EXPECTED_MUTATIONS) throw new Error(`${mutations} mutations, expected ${EXPECTED_MUTATIONS}`);
-    console.log(`m46 self-test: the clean synthetic transcript set assembles, validates (PASS; FINDINGS on a RETAINED G5), and ${mutations} mutations are refused`);
+    if (mutations !== EXPECTED_MUTATIONS) throw new Error(`${mutations} mutations ran, the literal says ${EXPECTED_MUTATIONS}`);
+    console.log(`m46 self-test: the clean synthetic set assembles and validates (PASS; FINDINGS on a RETAINED G5 and on a failing demo read), and ${mutations} mutations are refused, each by the assertion it aims at`);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) selfTest();
+if (isMain(import.meta.url)) selfTest();

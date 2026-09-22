@@ -4,10 +4,16 @@
 #
 # gortyn/4.6 P4-56 — the SSH_ASKPASS the held upstream ssh-agent runs to
 # CONFIRM a signature for a `-c` key. It is the instrument that makes G6's
-# in-flight ordering assertable: it stamps that the request REACHED the agent
-# (so "contacted" and "answered" stay separable), records the prompt text,
-# then BLOCKS reading a fifo until the leg driver releases it. Exit 0 confirms
-# the signature (ssh-agent's `-c` path reads the exit status, not stdout).
+# in-flight ordering assertable: it records its own pid and the prompt (which
+# names the key's fingerprint — `ssh-agent.c` confirm_key: "Allow use of key
+# …?\nKey fingerprint SHA256:…."), stamps that the request REACHED the agent
+# (so "contacted" and "answered" stay separable), then BLOCKS reading a fifo
+# until the leg driver releases it.
+#
+# The answer is read by `readpass.c` ask_permission: a NONZERO exit denies; an
+# exit 0 with empty stdout (or "yes") allows. So this prints nothing and exits
+# 0 once released — the agent then signs into a task the sweep has already
+# cancelled.
 #
 # ssh-agent invokes this with SSH_ASKPASS_REQUIRE=force and no DISPLAY, so it
 # runs headless. HOLD_DIR names the fifo + the stamps; the agent inherits it
@@ -28,10 +34,12 @@ now_iso() {
   esac
 }
 
-# Recorded BEFORE the block: the request is genuinely in flight, which is what
-# makes "no signature was released after the close" mean anything.
-now_iso >"$HOLD_DIR/entered.stamp"
+# The pid and the prompt first, the stamp LAST and atomically: the driver
+# treats entered.stamp as "the hold is live — the pid and prompt are there".
+printf '%s\n' "$$" >"$HOLD_DIR/askpass.pid"
 printf '%s\n' "${1:-<no prompt>}" >"$HOLD_DIR/prompt.txt"
+now_iso >"$HOLD_DIR/entered.stamp.tmp"
+mv -f "$HOLD_DIR/entered.stamp.tmp" "$HOLD_DIR/entered.stamp"
 
 # Block until the leg releases us (a write to the fifo). `cat` on a fifo waits
 # for a writer; the driver writes after the revocation has installed and the
