@@ -198,7 +198,7 @@ export function build(opts = {}) {
     if (opts.g6KSignRow) k2.push(agentReq(at(W2, 12.5), { direction: "served", peer_device_uuid: R, correlation_id: corr, message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
     if (opts.g6Boot) k2.push(boot(at(W2, 12.8)));
     if (!opts.g6InstallEarly) k2.push(install);
-    k2.push(agentClose(at(W2, 13.5), { direction: "served", correlation_id: corr, reason: opts.kCloseIo ? "io" : "mesh_closed", requests: 3, presenting_endpoint_id: R_HEX }));
+    k2.push(agentClose(at(W2, 13.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: R_HEX }));
     r2.push(agentReq(at(W2, 13.6), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 13, request_index: 2, outcome: "refused", reason: "stream_lost", key_fingerprint: DEMO_FP }));
     r2.push(agentClose(at(W2, 13.61), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, reason: "mesh_closed", requests: 3 }));
     if (opts.g6Leak) k2.push(agentReq(at(W2, 20), { direction: "served", peer_device_uuid: R, correlation_id: "c-leak", message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
@@ -377,7 +377,8 @@ export const MUTATIONS = [
   ["budget the exhausting verdict unattributed", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.denied" && p.reason === "budget_exhausted").payload.presenting_endpoint_id = ""; }, "expected grant.denied{budget_exhausted, presenting R}"],
   ["budget a spend before the leg", opt({ extraCountedAllow: true }), "21 counted grant.allowed on K, expected 20"],
   ["budget a re-dial after exhaustion", (B) => { let n = 0; B.F["M4.6-budget-driver.json"]; B.F["M4.6-budget-mesh-log-mac-dev.txt"] = B.F["M4.6-budget-mesh-log-mac-dev.txt"].split("\n").map((l) => (l.includes("stream accepted") && n++ === 30 ? l.replace("reused=true", "reused=false") : l)).join("\n"); }, "DIALED"],
-  ["budget K mesh-closed R mid-leg", (B) => { find(B, "odin-dev-w1", closeOf("c-b-25")).payload.reason = "mesh_closed"; }, "mesh_closed close row(s) on K for R"],
+  ["budget K mesh-closed R mid-leg", (B) => { find(B, "odin-dev-w1", closeOf("c-b-25")).payload.reason = "mesh_closed"; }, "non-eof close row(s) on K for R"],
+  ["budget R's connection died mid-leg", (B) => { find(B, "odin-dev-w1", closeOf("c-b-25")).payload.reason = "io"; }, "non-eof close row(s) on K for R during the leg (io)"],
   ["budget a set installed mid-leg", (B) => { const f = rowsOf(B, "odin-dev-w1").filter((r) => r.event_kind === "grant.set_aging"); f.at(-2).event_kind = "grant.set_installed"; }, "future/0111"],
   // The Checkpoint.
   ["checkpoint a driver without its sandbox", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].sandbox_id = null; }, "avf: the driver recorded no sandbox id"],
@@ -396,7 +397,8 @@ export const MUTATIONS = [
   ["g6 omission ssh timed out", (B) => { const d = B.F["M4.6-g6-omission-dial.json"]; d.ssh_stderr = "Connection closed by UNKNOWN port 65535"; }, "not the agent refusal"],
   ["g6 omission the dialer tore K down", (B) => { B.F["M4.6-g6-omission-mesh-log-mac-dev.txt"] += `${logTs(at(W2, 12))}  INFO mesh: conn_closed peer=${K_HEX} direction=we_dialed reason=revoked\n`; }, "tore its own connection to K down"],
   ["g6 omission the dialer's sign names another key", (B) => { find(B, "mac-dev-w2", byCorr("c-om", 13)).payload.key_fingerprint = DETACH_FP; }, "the dialer's held sign names"],
-  ["g6 omission K's close is eof", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.reason = "eof"; }, "expected {mesh_closed|io"],
+  ["g6 omission K's close is eof", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.reason = "eof"; }, "expected {mesh_closed,"],
+  ["g6 omission K's close is io", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.reason = "io"; }, "K's close is {io,"],
   ["g6 omission the twin failed in transport", (B) => { B.F["M4.6-g6-omission-twin.json"].stderr = "ssh: connect to host x.mesh port 22: Connection timed out"; }, "expected 255 with a publickey denial"],
   ["g6 omission the twin asked for a signature", (B) => { find(B, "mac-dev-w2", byCorr("c-om-twin", 11)).payload.message_type = 13; }, "the twin's streams carry a sign row"],
   ["g6 omission two attributed closes", (B) => { B.F["M4.6-g6-omission-mesh-log-mac-dev.txt"] += `${closeLine(at(W2, 13.56), "grant-revoked")}\n`; }, "the omission closes only the agent connection"],
@@ -471,9 +473,9 @@ export const RECORD_MUTATIONS = [
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-/// A LITERAL: 124 transcript mutations + 8 record mutations + the two-line
+/// A LITERAL: 126 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 134;
+export const EXPECTED_MUTATIONS = 136;
 
 // --- the runner ---------------------------------------------------------------
 
@@ -501,12 +503,6 @@ export function selfTest() {
     assert.equal(L.g6_detach.attributed_closes, 2, "the tenant and the they-dialed presence connection");
     assert.equal(clean.derivation.ceremonies.b.cert_not_after, new Date((B_ISSUED + 30 * 24 * 3600) * 1000).toISOString().replace(".000Z", "Z"));
 
-    // K's held close may read `io` (the pending read fails as the accept
-    // loop cancels): accepted, and recorded as observed.
-    writeSet(dir, build({ kCloseIo: true }));
-    const io = derive(dir);
-    if (io.problems.length) throw new Error(`the io-close set does not derive: ${JSON.stringify(io.problems)}`);
-    assert.equal(io.derivation.legs.g6_omission.k.close_reason, "io");
     // An unattributed close in the dial (a presence keepalive; `conn_*`
     // names no connection kind) is recorded, never gated.
     const keepalive = build();

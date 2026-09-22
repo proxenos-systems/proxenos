@@ -989,26 +989,29 @@ pub(crate) async fn serve_agent_conn(
     key: ConnKey,
     slots: Arc<AgentPeerSlots>,
     tx: mpsc::Sender<Event>,
+    closing: CancellationToken,
 ) {
     let mut streams = tokio::task::JoinSet::new();
-    // Cancelled when this connection goes away, so each accepted stream ends
-    // `MeshClosed` and STILL reports through `AgentSession::ended`. A
-    // `JoinSet` abort would drop those futures mid-`ended` and lose the close
-    // row, which `ended`'s exactly-once contract does not allow — an abort is
-    // how `serve_ssh_conn` can do it, because its report is a `Drop` guard
-    // and this one cannot be (a guard can neither tell a FIN from a framing
-    // fault nor await the audit log).
-    let closing = CancellationToken::new();
+    // `closing` is the supervisor's: cancelled when the SEAT closes this
+    // connection (a sweep, shutdown), BEFORE the close is issued, so every
+    // accepted stream on it ends `MeshClosed` whichever of its reads or its
+    // token it notices first — and STILL reports through
+    // `AgentSession::ended`. A `JoinSet` abort would drop those futures
+    // mid-`ended` and lose the close row, which `ended`'s exactly-once
+    // contract does not allow — an abort is how `serve_ssh_conn` can do it,
+    // because its report is a `Drop` guard and this one cannot be (a guard
+    // can neither tell a FIN from a framing fault nor await the audit log).
     loop {
         tokio::select! {
             accepted = conn.accept_stream() => {
                 let Ok(stream) = accepted else {
                     // Connection closing/closed — the watcher attributes the
-                    // cause. Cancel, then DRAIN: each stream task's remaining
-                    // work is its own `ended`, whose promptness is the
-                    // daemon's contract (`run()`'s leaf-task drain bounds the
-                    // whole set at shutdown).
-                    closing.cancel();
+                    // cause, and the close already failed every stream's
+                    // reads. DRAIN: each stream task's remaining work is its
+                    // own `ended`, whose promptness is the daemon's contract
+                    // (`run()`'s leaf-task drain bounds the whole set at
+                    // shutdown). Nothing is cancelled here: a connection the
+                    // peer or the transport ended is `io`, not `mesh_closed`.
                     while streams.join_next().await.is_some() {}
                     return;
                 };
@@ -1242,8 +1245,10 @@ async fn refuse_decided(wire: &mut AgentWire, peer: MeshId, reason: &str) {
 /// The `ended` call is the reason this function exists separately: it must
 /// happen on every path out of the request loop, and it must NOT be a `Drop`
 /// (a drop guard cannot tell a clean FIN from a framing fault, and cannot
-/// await the audit log). The serve loop therefore CANCELS its streams and
-/// DRAINS them rather than aborting them — see `serve_agent_conn`.
+/// await the audit log). A closing connection therefore ENDS its streams —
+/// the supervisor's `closing` token, or the close failing their reads — and
+/// the serve loop DRAINS them rather than aborting them; see
+/// `serve_agent_conn`.
 #[allow(clippy::too_many_arguments)]
 async fn serve_accepted(
     wire: &mut AgentWire,
@@ -1257,6 +1262,16 @@ async fn serve_accepted(
 ) -> AgentStreamEnd {
     let (end, requests, session) =
         serve_requests(wire, peer, key, authorized, tx, session, gates, closing).await;
+    // The ONE place the seat's own close is attributed. The supervisor
+    // cancels `closing` before it closes the connection, so an I/O fault the
+    // close itself caused — a read, a progress write, a reply write — is
+    // seen here with the token already cancelled: the seat's close wins the
+    // tie, whichever `select!` arm noticed first.
+    let end = if end == AgentStreamEnd::Io && closing.is_cancelled() {
+        AgentStreamEnd::MeshClosed
+    } else {
+        end
+    };
     session.ended(end, requests).await;
     end
 }

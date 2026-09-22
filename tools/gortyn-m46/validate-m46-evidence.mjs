@@ -414,12 +414,13 @@ function deriveBudget(ctx, g5) {
   if (upOpens.length !== invs.length - budget || upOpens.some((o) => !o.reused)) { fail(`the stream opens after the exhaustion are ${upOpens.map((o) => (o.reused ? "reused" : "DIALED")).join(",") || "none"} — expected ${invs.length - budget}, all reused`); return null; }
   const lastTwin = Math.max(...twins.kStreams.flatMap((k) => k.requests.map((r) => r.sequence)));
   // The leg on K ends at its last twin's own close row: the streams are
-  // serial on one connection, so a connection lost mid-leg closes the
-  // in-flight twin `mesh_closed` inside this span (and the next open re-dials
-  // — the reused check above).
+  // serial on one connection and each ends when its client leaves (`eof`),
+  // so ANY other close inside this span is the connection lost mid-leg —
+  // `mesh_closed` if K closed it, `io` if it died (and the next open
+  // re-dials — the reused check above).
   const legEnd = Math.max(...twins.kStreams.map((k) => k.last_seq));
-  const kMeshClosed = kRows.filter((r) => r.event_kind === "agent.connection_closed" && r.payload.reason === "mesh_closed" && r.payload.presenting_endpoint_id === ENDPOINT_HEX["mac-dev"] && r.sequence > firstTwin && r.sequence <= legEnd).length;
-  if (kMeshClosed) { fail(`${kMeshClosed} mesh_closed close row(s) on K for R during the leg`); return null; }
+  const kLost = kRows.filter((r) => r.event_kind === "agent.connection_closed" && r.payload.reason !== "eof" && r.payload.presenting_endpoint_id === ENDPOINT_HEX["mac-dev"] && r.sequence > firstTwin && r.sequence <= legEnd);
+  if (kLost.length) { fail(`${kLost.length} non-eof close row(s) on K for R during the leg (${kLost.map((r) => r.payload.reason).join(",")})`); return null; }
   // future/0111: no set installed (nor snapshot, nor boot) mid-leg.
   const firstAllow = countedAllows[0].sequence;
   const planeChanges = planeChangesBetween(kRows, firstAllow, lastTwin);
@@ -428,7 +429,7 @@ function deriveBudget(ctx, g5) {
   return {
     budget, counted_served: budget, exhausted_at: budget, relayed_reason: "budget_exhausted",
     control_served: driver.control_n, control_signs_incl_g5: controlSigns, control_exhausted: false,
-    still_up: { opens_after_exhaustion: upOpens.length, all_reused: true, k_mesh_closed: 0, conn_events_any_kind: upEvents.length },
+    still_up: { opens_after_exhaustion: upOpens.length, all_reused: true, k_lost_closes: 0, conn_events_any_kind: upEvents.length },
     plane_changes_mid_leg: 0, counted_since: driver.counted_since, virgin_rows_read: driver.virgin_read?.rows ?? null,
     g5_control_signs: g5 ? g5.block.n : null,
   };
@@ -585,14 +586,14 @@ function deriveG6(ctx, leg, nonReq) {
     fail(`between C's identities and its close, K shows ${verdicts.map((v) => `${v.event_kind}{${v.payload.grant_id ?? v.payload.reason}}`).join(",") || "no verdict"}, expected one grant.allowed{${L.grant}, counted:${L.counted}} (the held sign was past its verdict)`); return null;
   }
   if (!(verdicts[0].sequence < inst.sequence && inst.sequence < ks.close.sequence)) { fail(`K's order is verdict ${verdicts[0].sequence}, install ${inst.sequence}, close ${ks.close.sequence} — expected verdict < install < close`); return null; }
-  // K's close: `mesh_closed` or `io`. The sweep's `conn.close` fails the held
-  // request's pending stream read (`io`) in the same instant the accept loop
-  // cancels its streams (`mesh_closed`); which arm wins is scheduling, and
-  // the G6 rig pins only the dialer's close. Either is the connection going
-  // away under the held sign; the reason observed is recorded.
+  // K's close: `mesh_closed`. The sweep is the seat's own close, and the
+  // supervisor cancels the connection's token before it closes, so the held
+  // stream's row cannot read `io` whichever arm noticed first (pinned by
+  // `the_seats_own_close_is_mesh_closed_*`). An `io` here is a connection
+  // that died on its own under the held sign — not this leg.
   const c = ks.close.payload;
-  if (!["mesh_closed", "io"].includes(c.reason) || c.requests !== ks.requests.length + 1 || c.presenting_endpoint_id !== L.dialerHex || c.direction !== "served") {
-    fail(`K's close is {${c.reason}, requests ${c.requests}, presenting ${c.presenting_endpoint_id}}, expected {mesh_closed|io, requests ${ks.requests.length + 1} (one received request with no row), presenting ${L.dialer}}`); return null;
+  if (c.reason !== "mesh_closed" || c.requests !== ks.requests.length + 1 || c.presenting_endpoint_id !== L.dialerHex || c.direction !== "served") {
+    fail(`K's close is {${c.reason}, requests ${c.requests}, presenting ${c.presenting_endpoint_id}}, expected {mesh_closed, requests ${ks.requests.length + 1} (one received request with no row), presenting ${L.dialer}}`); return null;
   }
   const boots = kRows.filter((r) => r.event_kind === "grant.posture_resolved" && r.sequence > ks.requests[0].sequence && r.sequence < ks.close.sequence);
   if (boots.length) { fail("a boot boundary on K between the stream's rows and its close — the close came from a restart"); return null; }

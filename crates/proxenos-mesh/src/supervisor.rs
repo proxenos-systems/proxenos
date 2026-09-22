@@ -50,7 +50,9 @@ use crate::coord_server::{self, CoordInstallSink, CoordServerState, InstallDispo
 use crate::inference::{self, InferenceHandler};
 use crate::keepalive;
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
-use crate::presence::{ConnHealth, ConnMachine, Input, PeerPresence, Thresholds, derive_peer};
+use crate::presence::{
+    ConnHealth, ConnMachine, GoneReason, Input, PeerPresence, Thresholds, derive_peer,
+};
 use crate::relays::{RelayCeiling, effective_relays};
 use crate::{
     A2A_ALPN, AGENT_ALPN, CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN,
@@ -800,9 +802,35 @@ struct SupervisedConn {
     /// lists stay EMPTY — the same structure, and the same load-bearing
     /// half, as `admitted_services`.
     served_keys: Vec<String>,
+    /// Cancelled when the SEAT closes this connection (see
+    /// [`closed_by_the_seat`]), BEFORE the close is issued — the agent
+    /// tenant's close-row input. Closing a connection wakes its streams' reads
+    /// first, so a token the serve task cancelled on its own afterwards lost
+    /// that race and a sweep's close row read `io`. Every kind carries one;
+    /// only the agent serve task holds it.
+    seat_closing: CancellationToken,
     /// Advisory only (surfaced in logs beside `PathMetrics`) — never a state
     /// input.
     last_rtt: Option<Duration>,
+}
+
+/// Whether a connection ending for `reason` was closed by this seat's own
+/// hand — a sweep or shutdown — rather than found dead or closed by the peer.
+/// The PRD's terminal table gives the two different close rows
+/// (`mesh_closed` vs `io`), and this match is where the line is drawn, so a
+/// new [`GoneReason`] has to take a side. A keepalive timeout is a DEAD
+/// connection the seat only acknowledges: the transport's own verdict, not a
+/// decision to end live streams.
+fn closed_by_the_seat(reason: &GoneReason) -> bool {
+    match reason {
+        GoneReason::Revoked
+        | GoneReason::RelayDeauthorized
+        | GoneReason::GrantRevoked
+        | GoneReason::LocalShutdown => true,
+        GoneReason::KeepaliveTimeout
+        | GoneReason::PeerClosed { .. }
+        | GoneReason::TransportError(_) => false,
+    }
 }
 
 #[derive(Default)]
@@ -2717,6 +2745,7 @@ impl SupervisorCore {
         self.next_conn_id += 1;
         let key = ConnKey { peer, id };
         let machine = ConnMachine::new(self.thresholds());
+        let seat_closing = CancellationToken::new();
         self.registry.entry(peer).or_default().push(SupervisedConn {
             id,
             conn: conn.clone(),
@@ -2725,6 +2754,7 @@ impl SupervisorCore {
             machine,
             admitted_services: Vec::new(),
             served_keys: Vec::new(),
+            seat_closing: seat_closing.clone(),
             last_rtt: None,
         });
         tracing::info!(target: "mesh", peer = %hex(&peer), direction = %direction, "conn_registered");
@@ -2817,6 +2847,7 @@ impl SupervisorCore {
                     key,
                     slots,
                     self.tx.clone(),
+                    seat_closing,
                 ));
             }
             Serving::Ssh(handler) => {
@@ -3838,6 +3869,9 @@ impl SupervisorCore {
             return;
         };
         if let Some((code, reason)) = close {
+            if matches!(entry.machine.health(), ConnHealth::Gone(r) if closed_by_the_seat(r)) {
+                entry.seat_closing.cancel();
+            }
             entry.conn.close(code, reason);
         }
         let reason = match entry.machine.health() {
@@ -6224,6 +6258,7 @@ mod tests {
             machine,
             admitted_services: Vec::new(),
             served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         });
         core.on_tick(Some(snap2.clone())); // unchanged bytes: NO install path
@@ -7659,6 +7694,7 @@ mod tests {
             machine: ConnMachine::new(core.thresholds()),
             admitted_services: Vec::new(),
             served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         };
         core.registry.entry(id_e).or_default().push(e_entry);
@@ -7672,6 +7708,7 @@ mod tests {
             machine: ConnMachine::new(core.thresholds()),
             admitted_services: Vec::new(),
             served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         };
         core.registry.entry(id_x).or_default().push(x_entry);
@@ -9341,6 +9378,434 @@ mod tests {
         );
     }
 
+    /// A served agent connection whose close behaves as noq's does here:
+    /// closing it fails every accepted stream's reads FIRST, and only then
+    /// its `accept_stream` — the ordering that let a stream's `io` beat the
+    /// accept loop's own cancel. `die` is the same death with no close from
+    /// this seat (the peer or the transport ended it).
+    ///
+    /// `linger` holds `close` open after the streams are failed, as a real
+    /// close runs on while the woken stream tasks already run on other
+    /// workers: on a multi-thread runtime it is the window in which a token
+    /// cancelled AFTER the close would be too late.
+    struct ClosingConn {
+        peer: MeshId,
+        incoming: tokio::sync::Mutex<mpsc::UnboundedReceiver<Box<dyn MeshStream>>>,
+        streams_dead: CancellationToken,
+        accept_dead: CancellationToken,
+        closes: std::sync::Mutex<CloseRecord>,
+        linger: Duration,
+    }
+
+    impl ClosingConn {
+        fn die(&self) {
+            self.streams_dead.cancel();
+            self.accept_dead.cancel();
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for ClosingConn {
+        fn peer_id(&self) -> MeshId {
+            self.peer
+        }
+        fn alpn(&self) -> Vec<u8> {
+            crate::AGENT_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            Err(MeshError::Stream("stub".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            let mut incoming = self.incoming.lock().await;
+            tokio::select! {
+                () = self.accept_dead.cancelled() => Err(MeshError::Stream("closed".into())),
+                next = incoming.recv() => next.ok_or_else(|| MeshError::Stream("closed".into())),
+            }
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+            self.streams_dead.cancel();
+            std::thread::sleep(self.linger);
+            self.accept_dead.cancel();
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// One accepted stream of a [`ClosingConn`]: a duplex whose reads and
+    /// writes fail with an I/O error once the connection is dead.
+    struct DyingStream {
+        inner: tokio::io::DuplexStream,
+        dead: CancellationToken,
+        dead_wait: std::pin::Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>>,
+        /// Bytes the serve task has read — how a test knows a frame was
+        /// CONSUMED rather than merely sent.
+        read: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl DyingStream {
+        fn poll_dead(&mut self, cx: &mut std::task::Context<'_>) -> bool {
+            self.dead.is_cancelled() || self.dead_wait.as_mut().poll(cx).is_ready()
+        }
+    }
+
+    fn connection_lost() -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::ConnectionAborted, "connection lost")
+    }
+
+    impl tokio::io::AsyncRead for DyingStream {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            if self.poll_dead(cx) {
+                return std::task::Poll::Ready(Err(connection_lost()));
+            }
+            let before = buf.filled().len();
+            let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+            self.read.fetch_add(
+                buf.filled().len() - before,
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            polled
+        }
+    }
+
+    impl tokio::io::AsyncWrite for DyingStream {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            if self.poll_dead(cx) {
+                return std::task::Poll::Ready(Err(connection_lost()));
+            }
+            std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+        }
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+        }
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    impl MeshStream for DyingStream {
+        fn reset(&mut self) {}
+    }
+
+    /// Accepts every open; a request never completes (the upstream is a
+    /// human who has not answered), so one stream holds the peer's turn and
+    /// the next queues behind it. Records every `ended`.
+    struct HeldAgent {
+        retains: std::sync::atomic::AtomicBool,
+        requests: Arc<std::sync::atomic::AtomicUsize>,
+        ended: Arc<std::sync::Mutex<Vec<(crate::agent::AgentStreamEnd, u64)>>>,
+    }
+
+    struct HeldSession {
+        requests: Arc<std::sync::atomic::AtomicUsize>,
+        ended: Arc<std::sync::Mutex<Vec<(crate::agent::AgentStreamEnd, u64)>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::agent::AgentHandler for HeldAgent {
+        async fn open(
+            &self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            _open: crate::agent::AgentOpen,
+        ) -> crate::agent::AgentOpenVerdict {
+            crate::agent::AgentOpenVerdict::Accepted(Box::new(HeldSession {
+                requests: self.requests.clone(),
+                ended: self.ended.clone(),
+            }))
+        }
+        fn retains_key(&self, _peer: MeshId, _set: &AuthorizedSet, _key_fp: &str) -> bool {
+            self.retains.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::agent::AgentSession for HeldSession {
+        async fn request(
+            &mut self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            _message: zeroize::Zeroizing<Vec<u8>>,
+            _keys: &dyn crate::agent::AgentKeySink,
+        ) -> crate::agent::AgentOutcome {
+            self.requests
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::pending().await
+        }
+        async fn ended(self: Box<Self>, end: crate::agent::AgentStreamEnd, requests: u64) {
+            self.ended.lock().unwrap().push((end, requests));
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum AgentConnEnd {
+        /// The key-coverage sweep closes it (`grant-revoked`).
+        Sweep,
+        /// Daemon shutdown closes it.
+        Shutdown,
+        /// The peer or the transport ends it; this seat issues no close. The
+        /// watcher's report reaches the core FIRST, so a token cancelled on
+        /// any removal would be seen before the reads fail.
+        PeerGone,
+        /// The keepalive declares it dead: the seat closes a connection the
+        /// transport already lost.
+        KeepaliveTimeout,
+    }
+
+    /// Serve an agent connection carrying an IDLE stream, a PENDING one (its
+    /// request holds the peer's turn) and a QUEUED one (its request waits
+    /// for that turn), end the connection the way `how` says, and return the
+    /// three close rows the session saw.
+    async fn agent_close_rows(
+        how: AgentConnEnd,
+        linger: Duration,
+    ) -> Vec<(crate::agent::AgentStreamEnd, u64)> {
+        use crate::agent::{
+            AgentDecision, AgentFrame, AgentOpenFrame, AgentRequest, AgentWire, agent_decision,
+            agent_frame,
+        };
+        const KEY: &str = "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ended = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let agent = Arc::new(HeldAgent {
+            retains: std::sync::atomic::AtomicBool::new(true),
+            requests: requests.clone(),
+            ended: ended.clone(),
+        });
+        core.agent_handler = Some(agent.clone());
+
+        let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
+        let conn = Arc::new(ClosingConn {
+            peer: id_d,
+            incoming: tokio::sync::Mutex::new(incoming_rx),
+            streams_dead: CancellationToken::new(),
+            accept_dead: CancellationToken::new(),
+            closes: std::sync::Mutex::new(Vec::new()),
+            linger,
+        });
+        core.register(conn.clone(), Direction::TheyDialed);
+        let key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.kind == ConnKind::Agent)
+                .expect("the agent connection is registered and served")
+                .id,
+        };
+        assert_eq!(core.record_served_key(key, KEY.to_string()), Ok(()));
+
+        let mut clients = Vec::new();
+        let mut consumed = Vec::new();
+        let mut open_len = 0;
+        for i in 0..3u8 {
+            let (client, server) = tokio::io::duplex(1 << 16);
+            let dead = conn.streams_dead.clone();
+            let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            incoming_tx
+                .send(Box::new(DyingStream {
+                    inner: server,
+                    dead_wait: Box::pin(dead.clone().cancelled_owned()),
+                    dead,
+                    read: read.clone(),
+                }) as Box<dyn MeshStream>)
+                .unwrap();
+            consumed.push(read);
+            let mut wire = AgentWire::new(Box::new(proxenos_ipc::PlainMeshStream::new(client)));
+            let open = AgentOpenFrame {
+                correlation_id: format!("3f2504e0-4f89-41d3-9a0c-0305e82c33{i:02x}"),
+                principal: None,
+            };
+            open_len = 4 + open.encoded_len();
+            wire.write_frame(&open).await.unwrap();
+            let decision: AgentDecision = wire
+                .read_frame(crate::agent::AGENT_MAX_FRAME_LEN)
+                .await
+                .unwrap();
+            assert!(
+                matches!(decision.body, Some(agent_decision::Body::Accepted(_))),
+                "stream {i} was not accepted: {decision:?}"
+            );
+            clients.push(wire);
+        }
+        // Stream 1 takes the turn and holds it; stream 2 queues behind it;
+        // stream 0 stays idle.
+        let request = AgentFrame {
+            body: Some(agent_frame::Body::Request(AgentRequest {
+                message: vec![11],
+            })),
+        };
+        clients[1].write_frame(&request).await.unwrap();
+        let patience = tokio::time::Instant::now() + Duration::from_secs(5);
+        while requests.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(
+                tokio::time::Instant::now() < patience,
+                "stream 1's request never reached the handler"
+            );
+            tokio::task::yield_now().await;
+        }
+        clients[2].write_frame(&request).await.unwrap();
+        // QUEUED, observably: the serve task has consumed stream 2's whole
+        // request. From there it counts the request and waits for the turn
+        // without yielding, so however the close lands the row carries it.
+        let queued = open_len + 4 + request.encoded_len();
+        let patience = tokio::time::Instant::now() + Duration::from_secs(5);
+        while consumed[2].load(std::sync::atomic::Ordering::SeqCst) < queued {
+            assert!(
+                tokio::time::Instant::now() < patience,
+                "stream 2's request was never read"
+            );
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            requests.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "stream 2 must be QUEUED behind stream 1's turn, not in the handler"
+        );
+
+        match how {
+            AgentConnEnd::Sweep => {
+                agent
+                    .retains
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                core.sweep();
+                assert_eq!(
+                    conn.closes.lock().unwrap().clone(),
+                    vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())]
+                );
+            }
+            AgentConnEnd::Shutdown => {
+                core.shutdown();
+                assert_eq!(
+                    conn.closes.lock().unwrap().clone(),
+                    vec![(CLOSE_SHUTDOWN, b"shutdown".to_vec())]
+                );
+            }
+            AgentConnEnd::PeerGone => {
+                core.terminate(key, Input::TransportError("lost".into()), None);
+                assert!(conn.closes.lock().unwrap().is_empty());
+                conn.die();
+            }
+            AgentConnEnd::KeepaliveTimeout => {
+                for _ in 0..inert_keepalive().gone_misses {
+                    core.on_event(Event::MissedPing { key });
+                }
+                assert_eq!(
+                    conn.closes.lock().unwrap().clone(),
+                    vec![(
+                        crate::CLOSE_KEEPALIVE_TIMEOUT,
+                        b"keepalive-timeout".to_vec()
+                    )]
+                );
+            }
+        }
+        let patience = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let rows = ended.lock().unwrap().clone();
+            if rows.len() == 3 {
+                let mut rows = rows;
+                rows.sort_by_key(|(_, requests)| *requests);
+                drop(clients);
+                return rows;
+            }
+            assert!(
+                tokio::time::Instant::now() < patience,
+                "close rows after {how:?}: {rows:?}"
+            );
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The seat's own close is `mesh_closed` on EVERY accepted stream,
+    /// whatever state it was in and whichever `select!` arm noticed first;
+    /// a connection the peer or the transport ended is `io` on every one
+    /// (the PRD's terminal table, both rows). The supervisor cancels the
+    /// connection's token BEFORE it closes, and the tenant attributes at one
+    /// site — so the order the fake wakes things in (reads before accept,
+    /// noq's) cannot decide the row.
+    #[tokio::test]
+    async fn the_seats_own_close_is_mesh_closed_on_every_stream_and_a_dead_connection_is_io() {
+        use crate::agent::AgentStreamEnd::{Io, MeshClosed};
+        for how in [AgentConnEnd::Sweep, AgentConnEnd::Shutdown] {
+            assert_eq!(
+                agent_close_rows(how, Duration::ZERO).await,
+                vec![(MeshClosed, 0), (MeshClosed, 1), (MeshClosed, 1)],
+                "{how:?}"
+            );
+        }
+        for how in [AgentConnEnd::PeerGone, AgentConnEnd::KeepaliveTimeout] {
+            assert_eq!(
+                agent_close_rows(how, Duration::ZERO).await,
+                vec![(Io, 0), (Io, 1), (Io, 1)],
+                "{how:?}"
+            );
+        }
+    }
+
+    /// The same, where the stream tasks and the supervisor really race.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_seats_own_close_is_mesh_closed_under_a_multi_thread_runtime() {
+        use crate::agent::AgentStreamEnd::MeshClosed;
+        for round in 0..16 {
+            let how = if round % 2 == 0 {
+                AgentConnEnd::Sweep
+            } else {
+                AgentConnEnd::Shutdown
+            };
+            assert_eq!(
+                agent_close_rows(how, Duration::from_millis(50)).await,
+                vec![(MeshClosed, 0), (MeshClosed, 1), (MeshClosed, 1)],
+                "round {round}, {how:?}"
+            );
+        }
+    }
+
     /// gortyn/4.1 P4-10: the agent key-coverage sweep clause kills a
     /// coverage-lost agent connection and SPARES every other kind on the
     /// SAME peer.
@@ -10214,6 +10679,7 @@ mod tests {
             machine,
             admitted_services: Vec::new(),
             served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         });
         let dialed_key = ConnKey {
@@ -10942,6 +11408,7 @@ mod tests {
             machine,
             admitted_services: Vec::new(),
             served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         });
 
