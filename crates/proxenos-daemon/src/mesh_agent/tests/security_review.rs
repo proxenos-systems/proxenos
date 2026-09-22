@@ -187,6 +187,29 @@ async fn cancelled_counted_allow_keeps_spend_and_no_terminal_request_row() {
             tokio::time::timeout(Duration::from_secs(2), held.appended.notified())
                 .await
                 .unwrap();
+        } else {
+            // Let the HELD upstream answer. A forward that outlived the
+            // cancellation would now read the signature and write its served
+            // row; waiting only while the upstream can never answer would pass
+            // it. The upstream connection closing is the forward's end.
+            rig.release.notify_one();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while rig.upstream_closed.lock().unwrap().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the cancelled forward's upstream connection closes");
+            // A forward that outlived the cancellation appends from a detached
+            // task after its upstream closes; give it a bounded window to show.
+            let quiet = tokio::time::Instant::now() + Duration::from_millis(500);
+            while tokio::time::Instant::now() < quiet {
+                assert!(
+                    rig.rows().await.is_empty(),
+                    "a row appeared after the release"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         }
         assert_eq!(rig.allows().await.len(), 1);
         assert!(rig.allows().await[0].counted);
@@ -207,6 +230,83 @@ async fn cancelled_counted_allow_keeps_spend_and_no_terminal_request_row() {
             matches!(outcome, AgentOutcome::Refused { reason } if reason == "budget_exhausted")
         );
     }
+}
+
+/// The control that makes the release above mean something: the SAME held
+/// forward, released WITHOUT a cancellation, is served and writes its row. So
+/// "released, and still no row" is an observation the rig can make, not a
+/// row the upstream could never have produced.
+#[tokio::test]
+async fn a_held_forward_released_without_cancellation_writes_its_row() {
+    let rig = Rig::with_members(EnforcePosture::On, &[(SEAT, 1), (PEER, 2)], true).await;
+    rig.install_marked(1, rig.binding(&[PEER]), false, Some(1));
+    let mut session = rig.accept(endpoint(2)).await;
+    let set = rig.snapshot();
+    let message = sign_request(&rig.key, &sshsig("git"));
+    let request = tokio::spawn(async move {
+        session
+            .request(endpoint(2), set, message.into(), &Sink::ok())
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), rig.entered.notified())
+        .await
+        .unwrap();
+    rig.release.notify_one();
+    let outcome = tokio::time::timeout(Duration::from_secs(2), request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "{}",
+        describe(&outcome)
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, "served");
+}
+
+/// A JUDGED row outlives its request's cancellation: `record_request` writes
+/// from a detached task, so a FIN, reset or second frame — the requester's to
+/// send — cannot delete the served row of a signature that was released. Held
+/// at the `agent.request` append itself, the request is aborted, and the row
+/// still lands once the append is released.
+#[tokio::test]
+async fn a_judged_row_survives_its_requests_cancellation() {
+    let mut rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let held = Arc::new(HeldAudit {
+        inner: rig.audit.clone(),
+        kind: "agent.request",
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        appended: tokio::sync::Notify::new(),
+    });
+    Arc::get_mut(&mut rig.handler.inner).unwrap().audit = held.clone();
+    let mut session = rig.accept(endpoint(2)).await;
+    let set = rig.snapshot();
+    let message = sign_request(&rig.key, &sshsig("git"));
+    let request = tokio::spawn(async move {
+        session
+            .request(endpoint(2), set, message.into(), &Sink::ok())
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), held.entered.notified())
+        .await
+        .expect("the served row reaches its append");
+    request.abort();
+    assert!(request.await.err().unwrap().is_cancelled());
+    held.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while rig.rows().await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a judged row must land after its request is cancelled");
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, "served");
 }
 
 #[tokio::test]
