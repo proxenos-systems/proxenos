@@ -10348,11 +10348,34 @@ mod tests {
             peer: id_d,
             id: core.registry[&id_d].last().unwrap().id,
         };
+        // The connection that served BOTH keys: the clause's `any` is what it
+        // exercises — under `all` it would outlive the omission of one.
+        let both = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(both.clone()), Direction::TheyDialed);
+        let both_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d].last().unwrap().id,
+        };
         assert_eq!(core.record_served_key(keeper_key, KEEP.to_string()), Ok(()));
         assert_eq!(core.record_served_key(loser_key, LOSE.to_string()), Ok(()));
+        assert_eq!(core.record_served_key(both_key, KEEP.to_string()), Ok(()));
+        assert_eq!(core.record_served_key(both_key, LOSE.to_string()), Ok(()));
+
+        core.sweep();
+        for (name, conn) in [("keeper", &keeper), ("loser", &loser), ("both", &both)] {
+            assert!(
+                conn.closes().is_empty(),
+                "{name} survives a sweep that lost coverage for NEITHER key"
+            );
+        }
 
         agent.revoke(LOSE);
         core.sweep();
+        assert_eq!(
+            both.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "a connection that served two keys dies on losing EITHER"
+        );
         assert_eq!(
             loser.closes(),
             vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
