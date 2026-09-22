@@ -30,7 +30,7 @@
 // Zero-dependency; node >= 18 and git.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,8 +48,21 @@ const BUILT_KEYS = ["criteria_source", "criteria", "criteria_count"];
 
 class InstrumentError extends Error {}
 
+// A git hook exports GIT_DIR (absolute, in a linked worktree), and GIT_DIR
+// outranks `-C`: an inherited one would point every command below — the
+// self-test's `init`, `add -A`, `commit` and `checkout --orphan` included — at
+// the repository being pushed, not the one named. Every spawn drops the
+// repository-local variables so `-C` alone decides.
+const GIT_ENV = (() => {
+  const local = spawnSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" });
+  if (local.status !== 0) throw new InstrumentError(`git rev-parse --local-env-vars: ${local.stderr}`);
+  const env = { ...process.env };
+  for (const name of local.stdout.split("\n").filter(Boolean)) delete env[name];
+  return env;
+})();
+
 function git(repo, args) {
-  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
+  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28, env: GIT_ENV });
 }
 
 function readAtRev(repo, rev, file) {
@@ -384,7 +397,7 @@ function main(argv) {
 // must be refused. The instrument proves it discriminates before it is trusted.
 function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "evidence-"));
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const env = { ...GIT_ENV, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
     if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")}: ${r.stderr}`);
@@ -445,6 +458,9 @@ function selfTest() {
   };
   try {
     g("init", "-q", "-b", "main");
+    // The fixture must be the repository every later command writes to.
+    const gitDir = g("rev-parse", "--absolute-git-dir");
+    if (realpathSync(gitDir) !== realpathSync(join(root, ".git"))) throw new Error(`self-test: git resolves ${gitDir}, not the fixture — an inherited GIT_DIR?`);
     w("prd.md", prd());
     w(`${SCOPE}/${REGISTRY}`, JSON.stringify(reg));
     g("add", "-A"); g("commit", "-qm", "the PRD");

@@ -1560,6 +1560,19 @@ jobs:
         run: node tools/tracker/tracker.mjs lint
       - name: evidence self-test
         run: node tools/evidence/evidence.mjs --self-test
+      - name: evidence self-test under a hook's GIT_DIR
+        # The pre-push hook runs the self-test with git's exported GIT_DIR;
+        # an inherited one outranks `-C` and would aim the fixture's init,
+        # commits and orphan checkout at the pushed repository. A sentinel
+        # stands in for it and must come out untouched.
+        run: |
+          sentinel="$(mktemp -d)"
+          git init -q -b main "$sentinel"
+          git -C "$sentinel" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m sentinel
+          snap() { git -C "$sentinel" for-each-ref --format='%(refname) %(objectname)'; git -C "$sentinel" symbolic-ref HEAD; git -C "$sentinel" status --porcelain; }
+          before="$(snap)"
+          GIT_DIR="$sentinel/.git" node tools/evidence/evidence.mjs --self-test
+          [ "$before" = "$(snap)" ] || { echo "the self-test wrote into the repository GIT_DIR named"; exit 1; }
       - name: evidence records
         run: node tools/evidence/evidence.mjs validate
 
