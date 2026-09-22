@@ -3869,6 +3869,69 @@ mod tests {
         );
     }
 
+    /// Q01 / P4-21, through the REAL sink: `served()` answers with the
+    /// supervisor's ACKNOWLEDGEMENT of the key record, never with the
+    /// enqueue. While the record is unanswered the request does not finish
+    /// (so no upstream is contacted); the answer the supervisor gives is the
+    /// answer the session sees, a `ConnectionGone` included — which ends the
+    /// request with no reply frame. A sink that answered `Ok` once its event
+    /// was queued would let an install overtake the record and a signature
+    /// outlive its revocation.
+    #[tokio::test]
+    async fn a_served_key_is_acknowledged_by_the_supervisor_not_by_the_enqueue() {
+        const KEY: &str = "SHA256:the-served-key";
+        for answer in [Ok(()), Err(AgentKeySinkError::ConnectionGone)] {
+            let observed = Arc::new(Mutex::new(Observed::default()));
+            let handler = Arc::new(StubHandler {
+                accept: true,
+                refusal: String::new(),
+                outcomes: Arc::new(Mutex::new(
+                    vec![AgentOutcome::Reply(Zeroizing::new(vec![14, 1]))].into(),
+                )),
+                report_key: Some(KEY.into()),
+                observed: observed.clone(),
+                retains: true,
+            });
+            let mut rig = StreamRig::start(handler, observed.clone());
+            rig.write(&framed(&open_frame())).await;
+            let _: AgentDecision = rig.read().await;
+            rig.write(&framed(&request_frame(b"sign".to_vec()))).await;
+
+            let event = tokio::time::timeout(Duration::from_secs(5), rig.events.recv())
+                .await
+                .expect("the key record reaches the supervisor")
+                .expect("the rig keeps its receiver");
+            let Event::AgentKeyServed { key, key_fp, ack } = event else {
+                panic!("expected the key record");
+            };
+            assert_eq!((key.id, key_fp.as_str()), (1, KEY));
+            // Queued, not yet answered: `served()` must still be waiting.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(
+                observed.lock().unwrap().keys.is_empty(),
+                "served() returned before the supervisor answered the record"
+            );
+            ack.send(answer).unwrap();
+            if answer.is_ok() {
+                let reply: AgentFrame = rig.read().await;
+                assert!(matches!(reply.body, Some(agent_frame::Body::Reply(_))));
+            } else {
+                // The server ends the stream on its own, with no frame first.
+                assert_eq!(rig.read_end().await.unwrap(), 0);
+            }
+            let keys = observed.lock().unwrap().keys.clone();
+            assert_eq!(keys, vec![(KEY.to_owned(), answer)]);
+            let ended = rig.finish().await;
+            if answer.is_err() {
+                assert_eq!(
+                    ended,
+                    vec![(AgentStreamEnd::Local, 1)],
+                    "an unacknowledged record ends the stream with no reply"
+                );
+            }
+        }
+    }
+
     /// The dialer's own side of the terminal table: a refusal is a REFUSAL
     /// (the stream stays usable), while an arm in an illegal direction is a
     /// wire violation the dialer answers by ending the stream.
