@@ -889,6 +889,54 @@ async fn an_allowed_sign_records_its_key_before_the_upstream_and_relays_the_sign
     assert_eq!(rig.allows().await.len(), 1);
 }
 
+/// A peer's key coverage is ENFORCED at every posture (decision 4), so every
+/// peer sign row records that the check ran — `key_covered` present — even
+/// at `off`, where the local door rightly records it absent. The seat's
+/// posture is not the answer for a peer: a row saying "no coverage check
+/// ran" of a check that did is a false chain row.
+#[tokio::test]
+async fn a_peer_sign_row_records_its_coverage_at_every_posture() {
+    for posture in [
+        EnforcePosture::Off,
+        EnforcePosture::Audit,
+        EnforcePosture::On,
+    ] {
+        let rig = Rig::new(posture).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let mut session = rig.accept(endpoint(2)).await;
+        let sink = Sink::ok();
+        for (key, namespace) in [
+            (&rig.key, "git"),
+            (&rig.other, "git"),
+            (&rig.key, "not-git"),
+        ] {
+            session
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(key, &sshsig(namespace)).into(),
+                    &sink,
+                )
+                .await;
+        }
+        let rows = rig.rows().await;
+        let seen: Vec<(&str, &str, Option<bool>)> = rows
+            .iter()
+            .map(|r| (r.outcome.as_str(), r.reason.as_str(), r.key_covered))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("served", "", Some(true)),
+                ("refused", "key_not_covered", Some(false)),
+                ("refused", "no_matching_grant", Some(true)),
+            ],
+            "posture {}",
+            posture.as_str()
+        );
+    }
+}
+
 /// **P4-21, the two refusals.** A key record that is not acknowledged ends the
 /// stream and the upstream is NEVER contacted; and as a cancellation it leaves
 /// no `agent.request` row, while the spend and its `grant.allowed` stand.

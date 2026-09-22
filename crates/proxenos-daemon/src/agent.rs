@@ -420,11 +420,13 @@ impl AgentBroker {
                     bind_attempt = Some(bind);
                     tainted |= bind == BindOutcome::Refused(BindRefusal::Forwarding);
                 }
+                let posture = self.plane.posture();
                 let mut row = request_row(
                     &sandbox.0.to_string(),
                     connection,
                     record,
-                    self.plane.posture(),
+                    posture,
+                    CoverageCheck::at(posture),
                     grant_id,
                     advisory_denial,
                     micros(started),
@@ -857,17 +859,41 @@ pub(crate) async fn read_frame<S: AsyncRead + Unpin>(
         .ok_or(UpstreamError::Framing)
 }
 
+/// Whether a row's key-coverage check RAN — what the presence of
+/// `key_covered` records (absent = no check ran). The seat's posture is the
+/// answer only on the local door: a PEER's coverage is enforced at every
+/// posture (decision 4), so a key-holding seat at `off` still ran it, and the
+/// dialing door ran none of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CoverageCheck {
+    Ran,
+    NotRun,
+}
+
+impl CoverageCheck {
+    /// The local door's rule: the check runs iff the posture evaluates.
+    pub(crate) fn at(posture: EnforcePosture) -> Self {
+        if posture.evaluates() {
+            Self::Ran
+        } else {
+            Self::NotRun
+        }
+    }
+}
+
 /// The ONE `Record` -> `AgentRequestPayload` mapping, shared by the local
 /// door and the `proxenos/agent/1` key-holding seat (gortyn/4.2). `sandbox_id`
 /// is a string rather than a [`SandboxId`] because a SERVED mesh row has no
 /// local sandbox: its attribution is the peer, in-payload. The two callers
 /// must not grow separate mappings — a row that said `destination_bound` on
 /// one door and nothing on the other would be a silent reporting split.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn request_row(
     sandbox_id: &str,
     connection: &str,
     record: Record,
     posture: EnforcePosture,
+    coverage: CoverageCheck,
     grant_id: Option<String>,
     advisory_denial: Option<proxenos_grants::DenyReason>,
     duration_us: u64,
@@ -934,7 +960,7 @@ pub(crate) fn request_row(
             .bound_by
             .map(|b| b.as_str().to_owned())
             .unwrap_or_default();
-        row.key_covered = posture.evaluates().then_some(context.key_covered);
+        row.key_covered = (coverage == CoverageCheck::Ran).then_some(context.key_covered);
         row.tainted |= context.tainted;
     }
     row

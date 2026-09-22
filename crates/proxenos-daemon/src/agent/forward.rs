@@ -59,7 +59,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use super::{AgentBroker, Ask, micros, open_door, request_row};
+use super::{AgentBroker, Ask, CoverageCheck, micros, open_door, request_row};
 
 /// `direction` on every row this door writes (the `ssh.stream_closed`
 /// vocabulary); `peer_device_uuid` then names the KEY-HOLDING seat.
@@ -569,6 +569,7 @@ impl AgentDoors {
                     connection,
                     record,
                     EnforcePosture::Off,
+                    CoverageCheck::NotRun,
                     None,
                     None,
                     micros(started),

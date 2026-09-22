@@ -94,7 +94,7 @@ use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
-use crate::agent::{UpstreamError, micros, now_unix, read_frame, request_row};
+use crate::agent::{CoverageCheck, UpstreamError, micros, now_unix, read_frame, request_row};
 use crate::grants::refusal_budget::{PeerRefusalGate, RefusalBudget, RowVerdict};
 use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
 use crate::mesh::hex;
@@ -872,6 +872,9 @@ impl AgentSession for KeyHoldingSession {
                         advisory: false,
                     },
                     inner.plane.posture(),
+                    // Enforced at every posture (decision 4): the named-key
+                    // pre-check above ran with `advisory: false`.
+                    CoverageCheck::Ran,
                     None,
                     None,
                     0,
@@ -975,6 +978,8 @@ impl AgentSession for KeyHoldingSession {
             connection_id,
             record,
             inner.plane.posture(),
+            // A peer's coverage ran whatever the posture (decision 4).
+            CoverageCheck::Ran,
             grant_id,
             // Never advisory for a peer (decision 4), so there is no advisory
             // denial to report.
