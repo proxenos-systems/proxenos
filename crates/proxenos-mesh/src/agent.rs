@@ -483,8 +483,14 @@ impl AgentFrameError {
 /// select race leaves the partial frame intact and the next call resumes at
 /// the same byte. The buffer never holds more than one frame: the length
 /// claim is checked against the cap BEFORE the body is sized, and the
-/// allocation is reused across frames (it settles at the largest frame the
-/// stream has actually carried, bounded by the cap + 4).
+/// allocation is reused across frames up to `WIRE_BUF_RETAIN`; a buffer a
+/// larger frame grew is released when that frame ends.
+///
+/// **A frame's cost is proportional to THAT frame.** The scrub after each
+/// frame covers only the bytes a read wrote, and every read spends tokio's
+/// cooperative budget. Without both, one maximal frame followed by a flood of
+/// tiny ignored ones made each tiny frame re-scrub the whole grown buffer on
+/// a task that never yielded (noq's reads take no budget of their own).
 pub struct AgentWire {
     stream: Box<dyn MeshStream>,
     /// The frame in progress: 4 header bytes, then the body.
@@ -492,7 +498,15 @@ pub struct AgentWire {
     /// How many bytes of `buf` are valid. Reset to 0 once a frame is
     /// consumed; NEVER reset by a cancelled read.
     filled: usize,
+    /// The high-water mark of the buffer a read was handed since the last
+    /// scrub: everything past it is zero, so the scrub stops here.
+    dirty: usize,
 }
+
+/// The largest buffer a wire keeps between frames. It trades a reallocation
+/// per larger frame against resident memory per stream, and has no security
+/// role: a frame over it is still read whole, then its buffer is dropped.
+const WIRE_BUF_RETAIN: usize = 16 * 1024;
 
 impl AgentWire {
     /// Wrap an opened stream.
@@ -501,6 +515,7 @@ impl AgentWire {
             stream,
             buf: Zeroizing::new(Vec::new()),
             filled: 0,
+            dirty: 0,
         }
     }
 
@@ -514,6 +529,9 @@ impl AgentWire {
             // back to the header by the next call.
             self.buf.resize(target, 0);
         }
+        // Before the read, not after it: a reader that wrote into the slice and
+        // then failed or was cancelled still leaves nothing past `dirty`.
+        self.dirty = self.dirty.max(target);
         while self.filled < target {
             let n = self.stream.read(&mut self.buf[self.filled..target]).await?;
             if n == 0 {
@@ -552,15 +570,31 @@ impl AgentWire {
         &mut self,
         cap: u32,
     ) -> Result<M, AgentFrameError> {
+        // Before any byte moves, so a cancelled call here lost nothing. The
+        // loops that IGNORE a frame read the next one straight away; this is
+        // what makes them yield to the rest of the runtime.
+        tokio::task::coop::consume_budget().await;
         let result = match self.read_frame_bytes(cap).await {
             Ok(len) => M::decode(self.body(len)).map_err(AgentFrameError::from),
             Err(error) => Err(error),
         };
         // A cancelled read retains its prefix so the next poll can resume.
         // A completed read, including every error, has no such owner.
-        self.buf.as_mut_slice().zeroize();
-        self.filled = 0;
+        self.scrub();
         result
+    }
+
+    /// Zero what reads wrote and forget the frame in progress; release a
+    /// buffer a frame grew past [`WIRE_BUF_RETAIN`] (already zero, so the
+    /// freed allocation holds nothing).
+    fn scrub(&mut self) {
+        self.buf[..self.dirty].zeroize();
+        self.dirty = 0;
+        self.filled = 0;
+        if self.buf.len() > WIRE_BUF_RETAIN {
+            self.buf.truncate(WIRE_BUF_RETAIN);
+            self.buf.shrink_to(WIRE_BUF_RETAIN);
+        }
     }
 
     /// Write one length-prefixed frame. A message that encodes above
@@ -587,8 +621,7 @@ impl AgentWire {
     /// Every "the stream ends" outcome that names a wire violation goes
     /// through here.
     pub fn reset(&mut self) {
-        self.buf.as_mut_slice().zeroize();
-        self.filled = 0;
+        self.scrub();
         self.stream.reset();
     }
 }
@@ -2136,6 +2169,58 @@ mod tests {
         wire.reset();
         assert!(wire.buf.iter().all(|b| *b == 0));
         assert_eq!(wire.filled, 0);
+    }
+
+    /// A pre-buffered stream whose reads never spend tokio's cooperative
+    /// budget — the property of noq's `RecvStream` that a tokio duplex
+    /// (which does spend it) would hide.
+    fn prebuffered(bytes: Vec<u8>) -> AgentWire {
+        AgentWire::new(Box::new(PlainMeshStream::new(std::io::Cursor::new(bytes))))
+    }
+
+    /// One maximal frame must not tax every frame after it: the buffer it
+    /// grew is released at its end, and nothing stays behind in it.
+    #[tokio::test]
+    async fn a_frame_over_the_retain_bound_releases_its_buffer() {
+        let big = request_frame(vec![0xa5; 200_000]);
+        let mut bytes = framed(&big);
+        bytes.extend_from_slice(&unknown_frame());
+        let mut wire = prebuffered(bytes);
+        let read: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+        assert_eq!(read, big);
+        assert!(
+            wire.buf.len() <= WIRE_BUF_RETAIN,
+            "a {}-byte buffer outlived its frame",
+            wire.buf.len()
+        );
+        assert!(wire.buf.iter().all(|b| *b == 0));
+        assert_eq!(wire.dirty, 0);
+        let next: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+        assert!(next.body.is_none());
+    }
+
+    /// A peer streaming frames the loops ignore must not keep this task on
+    /// its worker: on a current-thread runtime, a sibling task has to get a
+    /// turn before the flood is drained.
+    #[tokio::test]
+    async fn a_flood_of_ignored_frames_yields_to_the_runtime() {
+        const FRAMES: usize = 10_000;
+        let mut wire = prebuffered(unknown_frame().repeat(FRAMES));
+        let sibling_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = sibling_ran.clone();
+        tokio::spawn(async move { flag.store(true, std::sync::atomic::Ordering::SeqCst) });
+        let mut ran_after = None;
+        for i in 0..FRAMES {
+            let frame: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+            assert!(frame.body.is_none());
+            if ran_after.is_none() && sibling_ran.load(std::sync::atomic::Ordering::SeqCst) {
+                ran_after = Some(i);
+            }
+        }
+        assert!(
+            ran_after.is_some(),
+            "{FRAMES} ignored frames were read without the task ever yielding"
+        );
     }
 
     #[test]
