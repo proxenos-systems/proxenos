@@ -606,9 +606,26 @@ async fn a_requester_whose_cert_expired_per_the_snapshot_is_refused() {
         AgentOpenVerdict::Accepted(_)
     ));
 
-    // Re-mint the same peer with a cert that lapsed a minute ago. The
-    // snapshot still BINDS it — membership has not changed — so only the
-    // expiry check can refuse it.
+    *rig.membership.write().unwrap() = lapsed_membership(&rig);
+
+    let verdict = rig.open(endpoint(2)).await;
+    assert!(
+        matches!(&verdict, AgentOpenVerdict::Refused { reason } if reason == "peer_not_member"),
+        "an expired requester cert refuses peer_not_member"
+    );
+    assert!(rig.seen.lock().unwrap().is_empty());
+}
+
+/// The same membership with the PEER's cert re-minted to have lapsed a minute
+/// ago. The snapshot still BINDS it — membership has not changed — so only an
+/// expiry check can refuse it.
+fn lapsed_membership(rig: &Rig) -> AuthorizedSet {
+    membership_with_peer_cert(rig, now_unix() - 60)
+}
+
+/// The same membership, re-signed as epoch 2 with the PEER's cert ending at
+/// `peer_not_after`.
+fn membership_with_peer_cert(rig: &Rig, peer_not_after: u64) -> AuthorizedSet {
     let now = now_unix();
     let seat = rig
         .root
@@ -616,7 +633,7 @@ async fn a_requester_whose_cert_expired_per_the_snapshot_is_refused() {
             endpoint_id: endpoint(1).to_vec(),
             device_uuid: SEAT.to_owned(),
             chain_depth: 1,
-            not_before_unix: now - 60,
+            not_before_unix: now - 7200,
             not_after_unix: now + 3600,
             ..Default::default()
         })
@@ -628,7 +645,7 @@ async fn a_requester_whose_cert_expired_per_the_snapshot_is_refused() {
             device_uuid: PEER.to_owned(),
             chain_depth: 1,
             not_before_unix: now - 7200,
-            not_after_unix: now - 60,
+            not_after_unix: peer_not_after,
             ..Default::default()
         })
         .unwrap();
@@ -643,17 +660,68 @@ async fn a_requester_whose_cert_expired_per_the_snapshot_is_refused() {
     .unwrap();
     assert!(
         set.sole_device_uuid_of(&endpoint(2)).is_some(),
-        "the snapshot must still BIND the peer, or this test pins membership \
-         rather than expiry"
+        "the snapshot must still BIND the peer, or this pins membership rather \
+         than expiry"
     );
-    *rig.membership.write().unwrap() = set;
+    set
+}
 
-    let verdict = rig.open(endpoint(2)).await;
+/// **P4-13 / ruling 3, the per-REQUEST halves.** A stream accepted while the
+/// requester's cert was live is refused `peer_not_member` at its next request
+/// once the request's snapshot carries the lapse — with the upstream never
+/// contacted — and the sweep's retention says the same, so a lapsed
+/// requester's served key keeps nothing up. The open-time pin above cannot see
+/// either call site: a request or a retention check that resolved through
+/// membership alone would pass it.
+#[tokio::test]
+async fn a_lapsed_requester_is_refused_per_request_and_retains_nothing() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let key = Fingerprint::of_blob(&rig.key.public_blob()).to_string();
+    let mut session = rig.accept(endpoint(2)).await;
+    // Control, on the live cert: the request is served and the key retained.
+    let served = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await;
     assert!(
-        matches!(&verdict, AgentOpenVerdict::Refused { reason } if reason == "peer_not_member"),
-        "an expired requester cert refuses peer_not_member"
+        matches!(served, AgentOutcome::Reply(_)),
+        "{}",
+        describe(&served)
     );
-    assert!(rig.seen.lock().unwrap().is_empty());
+    assert!(rig.handler.retains_key(endpoint(2), &rig.snapshot(), &key));
+    rig.seen.lock().unwrap().clear();
+
+    // Control for the retention half: the SAME re-signed epoch with a live
+    // cert still retains, so only the lapse can be what drops the key.
+    let renewed = membership_with_peer_cert(&rig, now_unix() + 3600);
+    assert!(rig.handler.retains_key(endpoint(2), &renewed, &key));
+    let lapsed = lapsed_membership(&rig);
+    let outcome = session
+        .request(
+            endpoint(2),
+            lapsed.clone(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "peer_not_member"),
+        "a request under a lapsed cert: {}",
+        describe(&outcome)
+    );
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "a lapsed requester's request never reaches the upstream"
+    );
+    assert!(
+        !rig.handler.retains_key(endpoint(2), &lapsed, &key),
+        "a lapsed requester's served key retains nothing"
+    );
 }
 
 /// **P4-14.** A resolved peer equal to the LOCAL seat is refused `self_dial`
