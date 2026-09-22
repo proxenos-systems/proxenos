@@ -172,6 +172,11 @@ async fn main() -> anyhow::Result<()> {
         // `InvalidInput` naming neither the length nor the remedy.
         let door = agent::host_door::door_path_beside(&socket_path)?;
         config::refuse_door_path_if_too_long(&door, config::SUN_PATH_LEN)?;
+        config::refuse_upstream_if_door(
+            launch.ssh_agent_socket.as_deref(),
+            launch.ssh_agent_socket_source,
+            &door,
+        )?;
         // Fail FAST on a runtime directory the door will refuse to bind in.
         // The bind's own check is ~1,700 lines away, after
         // `reconcile_at_startup` has orphaned every live sandbox — and with

@@ -338,6 +338,19 @@ pub(crate) struct DoorSocket {
     identity: (u64, u64),
     /// The uid every peer is compared against, captured at bind.
     daemon_uid: u32,
+    /// This process's pid, captured at bind: the one peer the door refuses
+    /// at its own uid (see [`run_door_accept_loop`]).
+    daemon_pid: i32,
+}
+
+#[cfg(all(test, unix))]
+impl DoorSocket {
+    /// Every in-process test client presents THIS process's pid, so a test
+    /// that needs an admitted peer names some other pid as the daemon's.
+    pub(super) fn with_daemon_pid(mut self, pid: i32) -> Self {
+        self.daemon_pid = pid;
+        self
+    }
 }
 
 /// A [`DoorSocket`] over one end of a connected socket PAIR, whose `accept(2)`
@@ -361,6 +374,7 @@ pub(super) fn fatal_door_socket() -> (DoorSocket, std::os::unix::net::UnixStream
         path: PathBuf::from("/nonexistent/proxenos-fatal-door.sock"),
         identity: (0, 0),
         daemon_uid: 0,
+        daemon_pid: own_pid(),
     };
     (socket, peer)
 }
@@ -478,7 +492,14 @@ pub(crate) async fn bind_door_socket(path: &Path, daemon_uid: u32) -> anyhow::Re
         path: path.to_path_buf(),
         identity,
         daemon_uid,
+        daemon_pid: own_pid(),
     })
+}
+
+/// This process's pid in the width the peer credential reports it.
+#[cfg(unix)]
+fn own_pid() -> i32 {
+    i32::try_from(std::process::id()).unwrap_or(i32::MAX)
 }
 
 /// A real directory, owned by this uid, with no group or other bits — VERIFIED,
@@ -714,12 +735,21 @@ pub(crate) fn peer_verdict(peer_uid: u32, daemon_uid: u32) -> bool {
     peer_uid == daemon_uid
 }
 
-/// How the accept loop learns a peer's uid. Injected so a test can BE the
-/// wrong uid without running as one — the uid boundary is the door's only
+/// What the accept loop learns about a peer: its uid, and its pid where the
+/// platform reports one (always on Linux, best-effort on macOS).
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DoorPeer {
+    pub(crate) uid: u32,
+    pub(crate) pid: Option<i32>,
+}
+
+/// How the accept loop learns a peer's credentials. Injected so a test can BE
+/// the wrong uid without running as one — the uid boundary is the door's only
 /// admission control, and a boundary no test can cross is not proved.
 #[cfg(unix)]
 pub(crate) type PeerUidReader =
-    Arc<dyn Fn(&tokio::net::UnixStream) -> std::io::Result<u32> + Send + Sync>;
+    Arc<dyn Fn(&tokio::net::UnixStream) -> std::io::Result<DoorPeer> + Send + Sync>;
 
 /// The door's accept loop: ONE accept site, one uid gate, one queue.
 ///
@@ -793,8 +823,8 @@ pub(crate) async fn run_door_accept_loop(
                 return refused_peers;
             }
         };
-        let peer_uid = match read_uid(&stream) {
-            Ok(uid) => uid,
+        let peer = match read_uid(&stream) {
+            Ok(peer) => peer,
             Err(error) => {
                 refused_peers += 1;
                 tracing::warn!(
@@ -808,6 +838,7 @@ pub(crate) async fn run_door_accept_loop(
                 continue;
             }
         };
+        let peer_uid = peer.uid;
         if !peer_verdict(peer_uid, daemon_uid) {
             refused_peers += 1;
             tracing::warn!(
@@ -816,6 +847,32 @@ pub(crate) async fn run_door_accept_loop(
                 daemon_uid,
                 refused_peers,
                 "refusing a host agent door connection from another uid"
+            );
+            drop(stream);
+            continue;
+        }
+        // proxd ITSELF, dialing its upstream agent: `ssh_agent_socket` reaches
+        // this door. Admitted, it would relay
+        // requests that a sandbox holding only tag 28 made at the local door
+        // on under the OWNER's tag-28 + tag-29 pair — and, on a seat that also
+        // serves peers, relay already-judged requests onward, so the far seat
+        // judges this seat rather than the requester. A door seat never takes
+        // the inherited SSH_AUTH_SOCK as its upstream
+        // (`config::resolve_agent_socket`), and startup refuses a configured
+        // spelling of the door (`config::refuse_upstream_if_door`); this is the
+        // backstop for a path that reaches the door some other way. It
+        // recognises only this process, never classifies other peers — the
+        // ADR 0007 D1 line above still holds — and where the platform reports
+        // no pid it cannot fire. A relay process between proxd and the door
+        // presents its own pid and defeats this and the startup check alike.
+        if peer.pid == Some(socket.daemon_pid) {
+            refused_peers += 1;
+            tracing::warn!(
+                target: "agent",
+                refused_peers,
+                "refusing a host agent door connection from this proxd itself: its \
+                 upstream agent socket reaches its own door. Point ssh_agent_socket \
+                 at the operator's own agent, or unset it"
             );
             drop(stream);
             continue;
@@ -846,8 +903,11 @@ fn once(latched: &mut bool, warn: impl FnOnce()) {
 
 /// `read_peer_info`, as the accept loop's injected reader.
 #[cfg(unix)]
-pub(crate) fn real_peer_uid(stream: &tokio::net::UnixStream) -> std::io::Result<u32> {
+pub(crate) fn real_peer_uid(stream: &tokio::net::UnixStream) -> std::io::Result<DoorPeer> {
     proxenos_ipc::read_peer_info(stream)
-        .map(|peer| peer.uid)
+        .map(|peer| DoorPeer {
+            uid: peer.uid,
+            pid: peer.pid,
+        })
         .map_err(std::io::Error::other)
 }

@@ -436,7 +436,7 @@ mod proptests {
 #[cfg(unix)]
 mod socket {
     use super::super::host_door::{
-        DoorSocket, PeerUidReader, bind_door_socket, fatal_door_socket, peer_verdict,
+        DoorPeer, DoorSocket, PeerUidReader, bind_door_socket, fatal_door_socket, peer_verdict,
         run_door_accept_loop,
     };
     use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
@@ -770,7 +770,12 @@ mod socket {
             let reader: PeerUidReader = match shape {
                 "wrong uid" => {
                     let daemon = uid();
-                    Arc::new(move |_: &tokio::net::UnixStream| Ok(daemon.wrapping_add(1)))
+                    Arc::new(move |_: &tokio::net::UnixStream| {
+                        Ok(DoorPeer {
+                            uid: daemon.wrapping_add(1),
+                            pid: None,
+                        })
+                    })
                 }
                 "unreadable credentials" => Arc::new(|_: &tokio::net::UnixStream| {
                     Err(std::io::Error::other("no credentials here"))
@@ -805,7 +810,12 @@ mod socket {
     async fn a_matching_uid_reaches_the_queue() {
         let dir = TempDir::new().unwrap();
         let path = door_path_in_a_private_runtime_dir(dir.path());
-        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        // The client below is THIS process; the daemon is named as pid 1 so the
+        // self-refusal is not what this control exercises.
+        let socket = bind_door_socket(&path, uid())
+            .await
+            .unwrap()
+            .with_daemon_pid(1);
         let (handle, mut queue) = watched_handle();
         let stop = CancellationToken::new();
         let reader: PeerUidReader = Arc::new(super::super::host_door::real_peer_uid);
@@ -822,6 +832,44 @@ mod socket {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
     }
 
+    /// The daemon ITSELF never reaches its own door's queue — the loop that an
+    /// upstream agent socket pointed at the door would otherwise close, with
+    /// a tag-28-only sandbox's request re-asked under the owner's pair. The
+    /// real credential reader runs, and the client is this process, which is
+    /// exactly what proxd's own upstream dial presents. The control above is
+    /// the same connect with the daemon named as another pid.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn the_daemon_itself_never_reaches_its_own_doors_queue() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path_in_a_private_runtime_dir(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        let (handle, mut queue) = watched_handle();
+        let stop = CancellationToken::new();
+        let reader: PeerUidReader = Arc::new(super::super::host_door::real_peer_uid);
+        let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, stop.clone()));
+        let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        assert_eq!(
+            super::super::host_door::real_peer_uid(&client).unwrap().pid,
+            Some(i32::try_from(std::process::id()).unwrap()),
+            "the platform must report this process's pid, or the refusal below proves nothing"
+        );
+        use tokio::io::AsyncReadExt as _;
+        let mut byte = [0u8; 1];
+        let read =
+            tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut byte)).await;
+        assert!(
+            matches!(read, Ok(Ok(0))),
+            "the daemon's own connection reads EOF, got {read:?}"
+        );
+        assert!(
+            queue.try_recv().is_err(),
+            "the daemon's own connection reached the driver queue"
+        );
+        stop.cancel();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+    }
+
     /// A fatal accept fault ENDS the loop rather than spinning on it. The
     /// injection is a socketpair end, whose `accept(2)` the kernel refuses
     /// `EINVAL` on both platforms.
@@ -829,7 +877,8 @@ mod socket {
     async fn a_fatal_accept_fault_ends_the_loop() {
         let (socket, peer) = fatal_door_socket();
         let (handle, _queue) = watched_handle();
-        let reader: PeerUidReader = Arc::new(|_: &tokio::net::UnixStream| Ok(0));
+        let reader: PeerUidReader =
+            Arc::new(|_: &tokio::net::UnixStream| Ok(DoorPeer { uid: 0, pid: None }));
         let task = tokio::spawn(run_door_accept_loop(
             socket,
             handle,
@@ -1081,9 +1130,15 @@ mod socket {
         let daemon = uid();
         let reader: PeerUidReader = Arc::new(move |_: &tokio::net::UnixStream| {
             match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-                0 | 2 => Ok(daemon.wrapping_add(1)),
+                0 | 2 => Ok(DoorPeer {
+                    uid: daemon.wrapping_add(1),
+                    pid: None,
+                }),
                 1 | 3 => Err(std::io::Error::other("no credentials here")),
-                _ => Ok(daemon),
+                _ => Ok(DoorPeer {
+                    uid: daemon,
+                    pid: None,
+                }),
             }
         });
         let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, stop.clone()));
