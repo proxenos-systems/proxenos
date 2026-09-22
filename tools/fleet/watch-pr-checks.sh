@@ -31,8 +31,20 @@
 # and one that lists three defects are the same green check. Watching only
 # checks means reading the verdict and missing the content.
 #
-# Exit: 0 all lanes passed (skipped/neutral count as passed), 1 at least one
-# failed, 2 usage or a `gh` problem.
+# GREEN IS DECIDED BY THE RUNS, not by the lanes seen so far. A dependent
+# job's check appears only once it is queued, so a sweep landing just after
+# `preflight` passes sees nothing pending and one green lane. The verdict
+# waits until every pull_request workflow run for the PR's head has
+# completed — and at least one has been found — so a missing lane cannot pass.
+# The verdict is the LAST sweep's, for ONE head: a lane cancelled and re-run
+# green is green, and a push between reading the runs and reading the lanes
+# is a re-read, never a mixed verdict. A bucket this script does not know
+# counts as a failure, never a pass. Runs that cannot be read at all (an old
+# gh, a token without Actions read) end the watch with 2 rather than waiting
+# forever. tools/fleet/test-watch-pr-checks.sh is the table.
+#
+# Exit: 0 all lanes passed (skipped counts as passed), 1 at least one failed,
+# was cancelled, or reported an unknown bucket, 2 usage or a `gh` problem.
 set -uo pipefail
 
 pr="${1:-}"
@@ -63,6 +75,9 @@ comments_seen="$(gh pr view "$pr" --json comments \
   --jq '.comments[] | (.id|tostring) + ":" + ((.body|length)|tostring)' 2>/dev/null || true)"
 merge_seen=""
 no_checks_sweeps=0
+run_list_failures=0
+run_err="$(mktemp)"
+trap 'rm -f "$run_err"' EXIT
 
 while :; do
   # `gh pr checks` exits nonzero when anything is pending or failing, which is
@@ -87,7 +102,29 @@ while :; do
     exit 1
   fi
 
-  rows="$(gh pr checks "$pr" 2>/dev/null)" || true
+  # The runs are read BEFORE the lanes: runs all completed at this point means
+  # the lanes read next are final, so a green verdict never races a lane.
+  head="$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+  runs_done=0
+  if runs="$(gh run list --commit "${head:-unknown}" --event pull_request --limit 100 \
+    --json status,name --jq '.[] | .status + "\t" + .name' 2>"$run_err")"; then
+    run_list_failures=0
+    if [[ -n "$head" && -n "$runs" ]] && ! grep -qv '^completed	' <<<"$runs"; then
+      runs_done=1
+    fi
+  else
+    run_list_failures=$((run_list_failures + 1))
+    echo "… gh run list failed (${run_list_failures}/3): $(head -n 1 "$run_err")"
+    if [[ "$run_list_failures" -ge 3 ]]; then
+      echo "cannot read the workflow runs for #${pr}; no verdict is possible without them" >&2
+      exit 2
+    fi
+  fi
+
+  # `bucket` is gh's own classification (pass, fail, pending, skipping,
+  # cancel); the non-JSON table's second column is a rendering, not a contract.
+  rows="$(gh pr checks "$pr" --json name,bucket,state,link \
+    --jq '.[] | [.name, .bucket, .state, .link] | @tsv' 2>/dev/null)" || true
   if [[ -z "$rows" ]] || grep -q 'no checks reported' <<<"${rows:-}"; then
     no_checks_sweeps=$((no_checks_sweeps + 1))
     # Say so once, then again only if it persists — silence here reads as
@@ -101,22 +138,29 @@ while :; do
   no_checks_sweeps=0
 
   pending=0
-  while IFS=$'\t' read -r name state elapsed url _rest; do
+  sweep_failed=0
+  while IFS=$'\t' read -r name bucket state url _rest; do
     [[ -z "${name:-}" ]] && continue
-    case "$state" in
-      pending|queued|in_progress) pending=$((pending + 1)) ;;
+    [[ "$bucket" == pending ]] && pending=$((pending + 1))
+    case "$bucket" in
+      pass|skipping|pending) ;;
+      *) sweep_failed=1 ;;
     esac
     # Report only CHANGES, so a long wait does not scroll.
-    if ! printf '%s\n' "$seen" | grep -qxF "${name}	${state}"; then
-      case "$state" in
-        pass|skipping|neutral) printf '  %-22s %-10s %s\n' "$name" "$state" "${elapsed:-}" ;;
-        fail|failure|cancelled|timed_out)
-          printf '  %-22s %-10s %s  %s\n' "$name" "$state" "${elapsed:-}" "$url"
+    if ! printf '%s\n' "$seen" | grep -qxF "${name}	${bucket}"; then
+      case "$bucket" in
+        pass|skipping) printf '  %-22s %-10s\n' "$name" "$bucket" ;;
+        pending) printf '  %-22s %-10s %s\n' "$name" "$bucket" "${state:-}" ;;
+        fail|cancel)
+          printf '  %-22s %-10s %s  %s\n' "$name" "$bucket" "${state:-}" "$url"
           failed=1
           ;;
-        *) printf '  %-22s %-10s\n' "$name" "$state" ;;
+        *)
+          printf '  %-22s %-10s %s  %s  <- unknown bucket, counted as a failure\n' "$name" "$bucket" "${state:-}" "$url"
+          failed=1
+          ;;
       esac
-      seen="$(printf '%s\n%s\t%s' "$seen" "$name" "$state")"
+      seen="$(printf '%s\n%s\t%s' "$seen" "$name" "$bucket")"
     fi
   done <<<"$rows"
 
@@ -143,8 +187,16 @@ while :; do
     echo "FAILED after $(( $(date +%s) - started ))s (fail-fast; other lanes still running)"
     exit 1
   fi
-  if [[ "$pending" -eq 0 ]]; then
-    if [[ "$failed" -eq 1 ]]; then
+  # The verdict is for ONE head. A push between the run read and the lane read
+  # would pair one head's finished runs with another's first lanes.
+  head_after="$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+  if [[ "$head_after" != "$head" ]]; then
+    echo "… the head moved (${head:-unknown} → ${head_after:-unknown}); re-reading"
+    sleep "$interval"
+    continue
+  fi
+  if [[ "$pending" -eq 0 && "$runs_done" -eq 1 ]]; then
+    if [[ "$sweep_failed" -eq 1 || "$merge_now" == CONFLICTING* ]]; then
       echo "FAILED after $(( $(date +%s) - started ))s"
       exit 1
     fi
