@@ -1757,6 +1757,15 @@ impl AgentClientStream {
                 Err(AgentClientError::Violation(e.to_string()))
             }
             Ok(Err(e)) => Err(AgentClientError::Lost(e.to_string())),
+            // `timeout_at` never consults a deadline while its read keeps
+            // completing, so a peer streaming frames this version ignores
+            // would otherwise outlive the gap. An ignored frame read after
+            // the deadline IS the gap timeout; a recognized one still counts.
+            Ok(Ok(frame))
+                if frame.body.is_none() && tokio::time::Instant::now() >= self.gap_deadline =>
+            {
+                Err(AgentClientError::Lost("gap timeout".into()))
+            }
             Ok(Ok(frame)) => Ok(frame.body),
         }
     }
@@ -3822,6 +3831,27 @@ mod tests {
             "the deadline is the one armed at the request, not one pushed out by ignored frames"
         );
         chatter.abort();
+    }
+
+    /// The flood half of the gap: frames that keep arriving mean the
+    /// deadline is never consulted by `timeout_at`, so the read itself must
+    /// see that the gap passed. Two ignored frames are buffered and the clock
+    /// is past the gap: the first read is the gap timeout and the second
+    /// frame is still unread.
+    #[tokio::test(start_paused = true)]
+    async fn an_ignored_frame_read_past_the_gap_is_the_gap_timeout() {
+        let mut stream = AgentClientStream::accepted(prebuffered(unknown_frame().repeat(2)));
+        tokio::time::advance(GAP_TIMEOUT + Duration::from_secs(1)).await;
+        let got = stream.read_body().await;
+        assert!(
+            matches!(got, Err(AgentClientError::Lost(ref m)) if m.contains("gap timeout")),
+            "got {got:?}"
+        );
+        let left: AgentFrame = stream.wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+        assert!(
+            left.body.is_none(),
+            "the timeout must stop the read, not drain the flood"
+        );
     }
 
     /// The dialer's own side of the terminal table: a refusal is a REFUSAL
