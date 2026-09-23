@@ -34,8 +34,13 @@
 //! recorded and acknowledged -> upstream contacted AND HELD -> the revocation
 //! installs -> the sweep closes the connection -> the upstream is released.
 //! The assertion is that the dialer receives no reply, before OR after the
-//! release. Each leg's control is a first sign that IS served, so a refusal
-//! cannot come from a rig that never worked.
+//! release. Each leg has a control that shows the rig works, and it is not
+//! the same control on both orderings: the REFUSE-THE-NEXT-REQUEST legs first
+//! serve one sign (`serve_one`), so their refusal cannot come from a rig that
+//! never worked; the RELEASE-NOTHING legs cannot serve first — their sign IS
+//! the in-flight one — so their control is that the sign demonstrably reached
+//! the held upstream (`entered`, and on omission `seen == [SIGN_REQUEST]`)
+//! before the revocation lands (gortyn/4.6 review F-90).
 //!
 //! # The honest limit, stated
 //!

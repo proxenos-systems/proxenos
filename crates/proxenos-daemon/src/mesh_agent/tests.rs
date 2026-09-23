@@ -82,9 +82,7 @@ struct Rig {
     /// Released to let a HELD upstream answer, and signalled once it has been
     /// asked. The G6 instrument: "contacted" and "answered" have to be
     /// separable to observe a release that did not happen.
-    #[allow(dead_code, reason = "the G6 rig lands next")]
     release: Arc<tokio::sync::Notify>,
-    #[allow(dead_code, reason = "the G6 rig lands next")]
     entered: Arc<tokio::sync::Notify>,
     upstream_task: tokio::task::JoinHandle<()>,
     _dir: tempfile::TempDir,
@@ -549,7 +547,6 @@ fn sshsig(namespace: &str) -> Vec<u8> {
     w.into_bytes()
 }
 
-#[allow(dead_code, reason = "the P4-19 destination pins land next")]
 fn userauth(key: &TestKey, host: Option<&TestKey>, user: &str) -> Vec<u8> {
     let mut w = Writer::new();
     w.put_string(&[8; 32])

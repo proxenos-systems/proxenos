@@ -358,6 +358,18 @@ impl Inner {
     /// snapshot installs (`future/0120`), and a path attacker can delay the
     /// snapshot that would detach a seat.
     ///
+    /// Retention resolves through here too ([`AgentHandler::retains_key`]),
+    /// so the expiry is re-checked by the SWEEP as well as at open and per
+    /// request: a lapsed requester's connection that served a key retains
+    /// nothing, and the supervisor's next sweep closes it. It closes it under
+    /// the AGENT clause — recorded `grant-revoked` — not as a membership
+    /// close, because the supervisor's own membership test is time-blind
+    /// (gortyn/4.6 review F-15; the supervisor's text and `future/0120`'s "does
+    /// not re-check the requester's cert expiry" are corrected by their
+    /// owners). Completion of an in-flight request is therefore bounded by the
+    /// cert's expiry plus at most one sweep tick; a connection that never
+    /// served a key is cut at its next request instead.
+    ///
     /// `not_after_of` answering `None` means "not a member", which the first
     /// arm has already caught; it must never read as "expired".
     fn resolve(&self, peer: MeshId, set: &AuthorizedSet, now: u64) -> Option<String> {
@@ -648,7 +660,8 @@ struct KeyHoldingSession {
     /// a newer set may re-bind an endpoint to another device. The endpoint
     /// itself cannot be re-bound — it is what the TLS layer authenticated for
     /// this connection — and nothing reads this field to decide anything.
-    /// `the_stored_endpoint_is_never_an_authorization_input` is the pin.
+    /// `a_close_row_names_its_peer_by_endpoint_and_that_endpoint_decides_nothing`
+    /// is the pin.
     peer: MeshId,
     /// This STREAM's identity on the chain. A fresh uuid rather than the
     /// dialer's `correlation_id`, which is an unverified assertion and not
