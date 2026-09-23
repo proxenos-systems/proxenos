@@ -630,14 +630,16 @@ mod tests {
         use proxenos_grants::SshSigningBindingV1;
         use proxenos_mesh_cert::GRANT_SSH_SIGNING_PROFILE_V1;
         let log = tempfile::NamedTempFile::new().unwrap();
-        tracing::subscriber::set_global_default(
+        // Thread-local, never global: a second global install panics under a
+        // shared-process runner (plain `cargo test`, `gate.sh`'s fallback), and a
+        // global sink would count other tests' lines (gortyn/4.6 review F-51).
+        let _subscriber = tracing::subscriber::set_default(
             tracing_subscriber::fmt()
                 .without_time()
                 .with_ansi(false)
                 .with_writer(log.reopen().unwrap())
                 .finish(),
-        )
-        .unwrap();
+        );
         let mut rig = Rig::new();
         rig.enroll();
         rig.plane = Arc::new(GrantPlane::new(
@@ -732,6 +734,55 @@ mod tests {
         assert!(logs.contains("valid_now=false"));
         assert!(logs.contains(&format!("not_before_unix={}", now + 600)));
         assert!(logs.contains("any_destination=false"));
+    }
+
+    /// **gortyn/4.6 review F-51.** No source under `crates/*/src` installs a
+    /// GLOBAL tracing subscriber by hand. Test code must take the thread-local
+    /// `set_default` guard: a global install panics the second time in one
+    /// process — plain `cargo test`, and `gate.sh`'s fallback when nextest is
+    /// missing — and makes every log-counting assertion racy. Nextest's
+    /// process-per-test hid both. Production binaries use the builder's
+    /// `.init()`, once, in `main`, which this does not match.
+    #[test]
+    fn no_source_installs_a_global_tracing_subscriber() {
+        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    rs_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let crates = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let mut files = Vec::new();
+        for krate in std::fs::read_dir(crates).expect("read crates/") {
+            rs_files(&krate.expect("crate entry").path().join("src"), &mut files);
+        }
+        assert!(
+            files.iter().any(|f| f.ends_with("grants/install.rs")),
+            "the scan must reach this very file, or it scanned the wrong tree"
+        );
+        // Split so this test's own source is not a match.
+        let needle = concat!("set_global", "_default(");
+        let offenders: Vec<String> = files
+            .iter()
+            .filter(|path| {
+                std::fs::read_to_string(path)
+                    .expect("read source")
+                    .contains(needle)
+            })
+            .map(|path| path.display().to_string())
+            .collect();
+        assert!(
+            offenders.is_empty(),
+            "a global tracing subscriber is installed by hand in {offenders:?}; \
+             use `tracing::subscriber::set_default` (a thread-local guard)"
+        );
     }
 
     /// A ledger that refuses every spend. Install never reaches the ledger —

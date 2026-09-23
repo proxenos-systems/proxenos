@@ -353,14 +353,16 @@ async fn measure_the_refusal_rate_a_hostile_peer_can_force() {
     // write cost. A temporary file is an explicit sink, not a fleet logging
     // benchmark; retain its byte count so logging cannot silently disappear.
     let log = tempfile::NamedTempFile::new().unwrap();
-    tracing::subscriber::set_global_default(
+    // Thread-local, never global: a second global install panics under a
+    // shared-process runner (plain `cargo test`, `gate.sh`'s fallback), and a
+    // global sink would count other tests' lines (gortyn/4.6 review F-51).
+    let _subscriber = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
             .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
             .with_ansi(false)
             .with_writer(log.reopen().unwrap())
             .finish(),
-    )
-    .unwrap();
+    );
     let rig = Rig::new(EnforcePosture::On).await;
     rig.install(1, rig.binding(&[PEER]));
     let sink = Sink::ok();
