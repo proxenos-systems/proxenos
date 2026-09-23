@@ -507,8 +507,10 @@ pub struct AgentWire {
     /// scrub: everything past it is zero, so the scrub stops here.
     dirty: usize,
     /// The frame being written, header and body in ONE buffer so a frame
-    /// is one `write_all`. Kept (zeroed) across frames up to
-    /// [`WIRE_BUF_RETAIN`], like `buf`.
+    /// is one `write_all`. Between frames it holds only ZEROS: a frame up to
+    /// [`WIRE_BUF_RETAIN`] is zeroed in place (its length kept, so what the
+    /// allocation holds stays observable), a larger one is zeroed and its
+    /// allocation released, like `buf`.
     out: Zeroizing<Vec<u8>>,
     /// A frame write has started and not finished. Set across the
     /// `write_all`, so it is still set iff that future was DROPPED part-way
@@ -638,15 +640,19 @@ impl AgentWire {
                 cap: AGENT_MAX_FRAME_LEN,
             });
         }
+        // Only zeros from the previous frame.
+        self.out.clear();
         self.out.reserve(4 + len as usize);
         self.out.extend_from_slice(&len.to_be_bytes());
         msg.encode_raw(&mut *self.out);
         self.writing = true;
         let written = self.stream.write_all(&self.out).await;
         self.writing = false;
-        self.out.zeroize();
         if self.out.capacity() > WIRE_BUF_RETAIN {
+            self.out.zeroize();
             self.out.shrink_to(WIRE_BUF_RETAIN);
+        } else {
+            self.out.as_mut_slice().zeroize();
         }
         written?;
         self.stream.flush().await?;
@@ -2361,6 +2367,30 @@ mod tests {
         far.read_to_end(&mut got).await.unwrap();
         assert_eq!(got, framed(&request_frame(vec![7u8; 40_000])));
         assert!(!reset.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// gortyn/4.6 review F-110, round 2: the RETAINED write buffer holds no
+    /// frame bytes once a frame is written — every byte of the allocation
+    /// the frame used is zero. The retained length is what makes this
+    /// observable without reading uninitialised capacity.
+    #[tokio::test]
+    async fn a_written_frame_leaves_only_zeros_in_the_retained_write_buffer() {
+        let frame = request_frame(vec![0xA5; 1_000]);
+        let (mut far, near) = tokio::io::duplex(1 << 16);
+        let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(near)));
+        wire.write_frame(&frame).await.unwrap();
+        let mut got = vec![0u8; framed(&frame).len()];
+        far.read_exact(&mut got).await.unwrap();
+        assert_eq!(got, framed(&frame), "the frame itself crossed intact");
+        assert_eq!(
+            wire.out.len(),
+            framed(&frame).len(),
+            "a frame under the retain bound keeps its (zeroed) length"
+        );
+        assert!(
+            wire.out.iter().all(|b| *b == 0),
+            "the retained allocation still holds frame bytes"
+        );
     }
 
     /// One maximal frame must not tax every frame after it: the buffer it
