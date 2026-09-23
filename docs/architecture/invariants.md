@@ -375,9 +375,26 @@ See also `docs/architecture/capabilities.md`,
   log line). Advisory by decision: the bind is an explicit operator grant;
   `allow_writable_binds` authorizes filesystem writes and remains unchanged.
   The PRD's mitigation is visibility. The overlap rule is
-  LEXICAL and component-wise (either path a prefix of the other; `~/.sshx`
-  is not `~/.ssh`): `.` and `..` are collapsed before the component-prefix
-  test, and because NO symlink is resolved that collapse is unsound in BOTH
+  LEXICAL and component-wise (`~/.sshx` is not `~/.ssh`). For the ssh-hook
+  and state-dir hooks it is TWO-WAY (either path a prefix of the other): a
+  bind below `~/.ssh` or below the state dir DOES reach what those hooks
+  protect. **For the runtime-dir hook it is ONE-WAY** (the gortyn/4.6
+  review's F-35; the operator approved this invariant change 2026-09-23). A
+  bind warns iff its host path is the runtime directory itself, an ANCESTOR
+  of it, or EXACTLY one of the runtime-dir LISTENER sockets: the IPC socket
+  and the host agent door. Those are drawn from ONE shared list of
+  runtime-dir listeners that the daemon's bind sites also use, and a guard
+  fails if the daemon binds a runtime-dir socket missing from it, so a new
+  listener cannot silently escape the hook. A bind BELOW the runtime
+  directory does not warn: it cannot reach a sibling socket, and it is
+  routine (`$TMPDIR/proj` on macOS), so warning on it trained operators past
+  the real line. The kernel names the sockets from the IPC socket's file
+  name (`Kernel::ipc_socket_name`, set by the daemon beside
+  `Kernel::runtime_dir` from the same listener path; the door from it by
+  `proxenos_ipc::agent_door_socket_path`). With the name unset, as in
+  kernel-level rigs, only the directory and its ancestors match. Both
+  directions share one normalization: `.` and `..` are collapsed before the
+  component-prefix test, and because NO symlink is resolved that collapse is unsound in BOTH
   directions — it can MISS a real overlap (`~/.ssh/../x` collapses to
   `~/x`, but if `~/.ssh` is a symlink the kernel walks the LINK's parent)
   and it can REPORT one that does not exist (`~/link/../.ssh` collapses to

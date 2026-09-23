@@ -215,8 +215,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
   BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
-- Writable ssh-hook binds and all state-dir AND runtime-dir binds (read-only
-  included) WARN at create (N12), never refuse; lexical overlap, no symlink
+- Writable ssh-hook binds, all state-dir binds, and runtime-dir binds that
+  reach its listeners (the dir, an ancestor, or a listener socket; read-only
+  included) WARN at create (N12), never refuse; lexical, no symlink
   resolution. Owner-authority listeners live in the runtime dir only.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
