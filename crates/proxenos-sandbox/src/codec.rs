@@ -606,16 +606,29 @@ fn proto_to_mount(p: proto::MountProto) -> Result<Mount, SandboxError> {
             forward_target_device_uuid: if agent.forward_target_device_uuid.is_empty() {
                 None
             } else {
-                // Validated, never rewritten: the create gate checks the
-                // tag-29 capability against exactly this string, and the
-                // grant's own targets are canonical at decode.
-                Some(
-                    uuid::Uuid::parse_str(&agent.forward_target_device_uuid)
-                        .map(|u| u.to_string())
-                        .map_err(|_| {
-                            SandboxError::Backend("agent forward target is not a UUID".into())
-                        })?,
-                )
+                // Validated, never rewritten (P4-33b, `sandbox.proto`'s "a
+                // canonical device uuid"): any spelling other than the
+                // canonical hyphenated lower-case one is REFUSED. The create
+                // gate compares the tag-29 capability's canonical target
+                // against exactly this string, so a rewrite here would admit
+                // an upper-case, braced, urn or simple spelling that recipe
+                // `validate` refuses. Nothing persisted re-enters this
+                // decoder: the store reads `spec_payload` at the proto level.
+                match uuid::Uuid::parse_str(&agent.forward_target_device_uuid) {
+                    Ok(u) if u.to_string() == agent.forward_target_device_uuid => {
+                        Some(agent.forward_target_device_uuid)
+                    }
+                    Ok(_) => {
+                        return Err(SandboxError::Backend(
+                            "agent forward target is not a canonical UUID".into(),
+                        ));
+                    }
+                    Err(_) => {
+                        return Err(SandboxError::Backend(
+                            "agent forward target is not a UUID".into(),
+                        ));
+                    }
+                }
             },
             forward_capability_id: if agent.forward_capability_id.is_empty() {
                 None
