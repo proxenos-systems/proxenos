@@ -317,6 +317,17 @@ impl KernelAgentHandler {
         local_id: MeshId,
         work: tokio_util::task::TaskTracker,
     ) -> Self {
+        // P4-28 on a seat whose first grant install precedes its first local
+        // client (gortyn/4.6 review F-30): the install-time WARN found no
+        // subject and said only that, and nothing re-ran it once the subject
+        // latched — so the peer authority went live silently. The latch now
+        // restates the installed peer rows. Nothing when no set is installed:
+        // the startup WARN already said so, and the first install will speak.
+        plane.on_first_subject(|plane| {
+            if let Some(set) = plane.installed() {
+                warn_changed_requester_rows(plane, &set, None);
+            }
+        });
         Self {
             inner: Arc::new(Inner {
                 plane,
@@ -1413,7 +1424,18 @@ pub(crate) fn warn_changed_requester_rows(
         else {
             continue;
         };
-        if binding.requester_device_uuids.is_empty() {
+        // The PEER requesters only. This seat's own uuid in the list is
+        // served via `allow_self_requester`'s rule, never as a peer, so a
+        // record naming only this seat names no peer — WARNing it as one
+        // over-disclosed and suppressed the "no peer can be served" INFO
+        // (gortyn/4.6 review F-31).
+        let peers: Vec<&str> = binding
+            .requester_device_uuids
+            .iter()
+            .map(String::as_str)
+            .filter(|requester| *requester != seat)
+            .collect();
+        if peers.is_empty() {
             continue;
         }
         named += 1;
@@ -1438,7 +1460,7 @@ pub(crate) fn warn_changed_requester_rows(
         tracing::warn!(
             target: "grants",
             grant_id = %current.grant_id(),
-            requesters = %binding.requester_device_uuids.join(","),
+            requesters = %peers.join(","),
             keys = %binding.key_fingerprints.join(","),
             kinds = %binding.kinds.join(","),
             any_user = binding.any_user,

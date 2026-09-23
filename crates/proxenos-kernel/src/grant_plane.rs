@@ -166,6 +166,9 @@ pub struct GrantSetAgingReport {
     pub cert_not_after_unix: u64,
 }
 
+/// [`GrantPlane::on_first_subject`]'s hook.
+type SubjectHook = Box<dyn Fn(&GrantPlane) + Send + Sync>;
+
 /// The seat's grant-plane state: the installed set, the ledger, and the
 /// identity a grant is checked against. One instance per daemon run.
 pub struct GrantPlane {
@@ -209,6 +212,9 @@ pub struct GrantPlane {
     /// await inside, and an async mutex here would put a suspension point on
     /// the audit path of every denial.
     stale_denial_windows: Mutex<HashMap<GrantClass, u64>>,
+    /// Run once, when [`Self::observe_subject`] latches the FIRST subject —
+    /// see [`Self::on_first_subject`].
+    on_first_subject: std::sync::OnceLock<SubjectHook>,
 }
 
 impl GrantPlane {
@@ -238,7 +244,25 @@ impl GrantPlane {
             posture,
             aging_latched: AtomicBool::new(false),
             stale_denial_windows: Mutex::new(HashMap::new()),
+            on_first_subject: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Register `hook` to run once, synchronously, when
+    /// [`Self::observe_subject`] latches this seat's FIRST subject — after the
+    /// latch is visible, with no lock held.
+    ///
+    /// What it is for: a seat whose first grant install precedes its first
+    /// local client has no subject when the install lands, so anything that
+    /// reads the grants AS the subject's (the key-holding seat's P4-28
+    /// requester WARN) has nothing to say then, and nothing re-runs it once
+    /// the subject appears — the authority went live silently (gortyn/4.6
+    /// review F-30). A plane seeded with a subject at startup never latches,
+    /// so the hook never runs; its registrant covers that case itself.
+    ///
+    /// One hook: a second registration is ignored and returns `false`.
+    pub fn on_first_subject(&self, hook: impl Fn(&GrantPlane) + Send + Sync + 'static) -> bool {
+        self.on_first_subject.set(Box::new(hook)).is_ok()
     }
 
     /// What this seat does with a verdict.
@@ -271,20 +295,32 @@ impl GrantPlane {
     /// seat says so instead of quietly following.
     pub fn observe_subject(&self, user_id: UserId) {
         let canonical = canonical_subject(user_id);
-        let mut slot = self
-            .subject_user
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match slot.as_deref() {
-            None => *slot = Some(canonical),
-            Some(held) if held == canonical => {}
-            Some(held) => tracing::warn!(
-                target: "grants",
-                held,
-                observed = %canonical,
-                "a second local user resolved on this seat; the grant plane keeps its \
-                 latched subject (grants are scoped to the first)"
-            ),
+        let latched = {
+            let mut slot = self
+                .subject_user
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match slot.as_deref() {
+                None => {
+                    *slot = Some(canonical);
+                    true
+                }
+                Some(held) if held == canonical => false,
+                Some(held) => {
+                    tracing::warn!(
+                        target: "grants",
+                        held,
+                        observed = %canonical,
+                        "a second local user resolved on this seat; the grant plane keeps its \
+                         latched subject (grants are scoped to the first)"
+                    );
+                    false
+                }
+            }
+        };
+        // Outside the write guard: the hook reads the subject it just latched.
+        if latched && let Some(hook) = self.on_first_subject.get() {
+            hook(self);
         }
     }
 
@@ -983,6 +1019,30 @@ mod tests {
             p.subject_user(),
             Some(canonical_subject(a)),
             "the latched subject never followed the second user"
+        );
+    }
+
+    /// The first-subject hook runs exactly once, on the FIRST latch, after
+    /// the subject is readable — never on a re-observation or a refused
+    /// second user (gortyn/4.6 review F-30).
+    #[test]
+    fn the_first_subject_hook_runs_once_on_the_first_latch() {
+        use uuid::Uuid;
+        let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let hooked = seen.clone();
+        assert!(p.on_first_subject(move |plane| {
+            hooked.lock().unwrap().push(plane.subject_user());
+        }));
+        assert!(!p.on_first_subject(|_| {}), "one hook");
+        let a = UserId(Uuid::new_v4());
+        p.observe_subject(a);
+        p.observe_subject(a);
+        p.observe_subject(UserId(Uuid::new_v4()));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![Some(canonical_subject(a))],
+            "once, and with the latched subject already visible"
         );
     }
 

@@ -736,6 +736,157 @@ mod tests {
         assert!(logs.contains("any_destination=false"));
     }
 
+    /// One `ssh-signing` record naming `requesters`, as a signed set's bytes.
+    #[cfg(all(unix, feature = "mesh"))]
+    fn signing_set_bytes(rig: &Rig, seq: u64, requesters: &[&str]) -> Vec<u8> {
+        use proxenos_grants::SshSigningBindingV1;
+        use proxenos_mesh_cert::GRANT_SSH_SIGNING_PROFILE_V1;
+        let now = super::super::now_unix();
+        let record = rig
+            .root
+            .mint_grant_record(
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                GrantRecordPayload {
+                    format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                    grant_id: format!("signing-{seq}"),
+                    subject_user: USER.into(),
+                    seat_device_uuid: SEAT.into(),
+                    class: GrantClass::SshSigning.discriminant(),
+                    binding: encode_binding(&Binding::SshSigningV1(SshSigningBindingV1 {
+                        allow_self_requester: requesters.contains(&SEAT),
+                        requester_device_uuids: requesters.iter().map(|r| (*r).into()).collect(),
+                        key_fingerprints: vec![
+                            "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+                        ],
+                        kinds: vec!["sshsig".into()],
+                        sshsig_namespaces: vec!["git".into()],
+                        ..Default::default()
+                    }))
+                    .unwrap(),
+                    not_before_unix: now - 60,
+                    expires_at_unix: now + 3600,
+                    use_count: None,
+                    human_in_loop: false,
+                },
+            )
+            .unwrap();
+        rig.root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, vec![record])
+            .unwrap()
+            .encode_to_vec()
+    }
+
+    /// **gortyn/4.6 review F-30.** On a fresh seat the first grant install can
+    /// land before the first local client, when the plane has no subject: the
+    /// install-time P4-28 WARN then says only "no subject user". The subject's
+    /// LATCH must restate the peer rows, or that authority goes live silently.
+    /// The hook is registered by the key-holding handler itself, so the pin
+    /// builds one.
+    #[cfg(all(unix, feature = "mesh"))]
+    #[tokio::test]
+    async fn serving_warns_the_peer_rows_once_the_subject_latches_after_the_install() {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let rig = Rig::new();
+        rig.enroll();
+        assert_eq!(rig.plane.subject_user(), None, "a seat nobody has used yet");
+        let pins = tempfile::tempdir().unwrap();
+        let _handler = crate::mesh_agent::KernelAgentHandler::new(
+            rig.plane.clone(),
+            rig.audit.clone(),
+            Arc::new(proxenos_kernel::ssh::SshPinStore::new(pins.path())),
+            pins.path().join("upstream.sock"),
+            endpoint(1),
+            tokio_util::task::TaskTracker::new(),
+        );
+        let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
+        assert_eq!(
+            poller
+                .on_tick(Some(signing_set_bytes(&rig, 1, &[OTHER])))
+                .await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        let before = std::fs::read_to_string(log.path()).unwrap();
+        assert!(before.contains("has no subject user"), "{before}");
+        assert_eq!(before.matches("record names a PEER requester").count(), 0);
+
+        rig.plane
+            .observe_subject(proxenos_types::UserId(USER.parse().unwrap()));
+        // A re-observation is not a second latch.
+        rig.plane
+            .observe_subject(proxenos_types::UserId(USER.parse().unwrap()));
+        let after = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(
+            after.matches("record names a PEER requester").count(),
+            1,
+            "the first latch restates the installed peer authority, once: {after}"
+        );
+        assert!(after.contains(&format!("requesters={OTHER}")));
+    }
+
+    /// **gortyn/4.6 review F-31.** This seat's OWN uuid in a record's
+    /// requester list is not a PEER requester: a record naming only this seat
+    /// is not WARNed as peer authority (and leaves "no peer can be served"
+    /// standing), and a mixed list names only its peers.
+    #[cfg(all(unix, feature = "mesh"))]
+    #[tokio::test]
+    async fn serving_does_not_warn_a_self_only_requester_row_as_a_peer() {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let mut rig = Rig::new();
+        rig.enroll();
+        rig.plane = Arc::new(GrantPlane::new(
+            Arc::new(NeverSpends),
+            rig.authorized.clone(),
+            endpoint(1),
+            Some(proxenos_types::UserId(USER.parse().unwrap())),
+            3600,
+            EnforcePosture::Off,
+        ));
+        let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
+        assert_eq!(
+            poller
+                .on_tick(Some(signing_set_bytes(&rig, 1, &[SEAT])))
+                .await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(
+            logs.matches("record names a PEER requester").count(),
+            0,
+            "a self-only requester row names no peer: {logs}"
+        );
+        assert!(
+            logs.contains("no peer can be served yet"),
+            "and the seat still says no peer can be served: {logs}"
+        );
+
+        assert_eq!(
+            poller
+                .on_tick(Some(signing_set_bytes(&rig, 2, &[SEAT, OTHER])))
+                .await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(logs.matches("record names a PEER requester").count(), 1);
+        assert!(
+            logs.contains(&format!("requesters={OTHER} ")),
+            "only the peer is named: {logs}"
+        );
+    }
+
     /// **gortyn/4.6 review F-51.** No source under `crates/*/src` installs a
     /// GLOBAL tracing subscriber by hand. Test code must take the thread-local
     /// `set_default` guard: a global install panics the second time in one
