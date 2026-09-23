@@ -2290,6 +2290,80 @@ fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
     sources
 }
 
+/// `main.rs` with every `//` comment removed, for the source scrapes that pin
+/// main's startup order (gortyn/4.6 review round 2). A scrape matches CODE,
+/// so a commented-out call can never satisfy one. A `//` inside a string
+/// literal is kept (the literal state carries across `\`-continued lines);
+/// a line that held only a comment is dropped, and trailing whitespace is
+/// trimmed. main.rs has no raw strings and no quote char literal; the
+/// self-test below fails if the scan desynchronizes.
+#[cfg(test)]
+fn main_rs_code() -> String {
+    // Spelled as numbers: a quote or backslash literal here would be read by
+    // this very scanner when it scans its own file.
+    const QUOTE: u8 = 0x22;
+    const BACKSLASH: u8 = 0x5c;
+    const SLASH: u8 = 0x2f;
+    let mut code = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for line in include_str!("main.rs").lines() {
+        let bytes = line.as_bytes();
+        let mut cut = bytes.len();
+        for (i, &byte) in bytes.iter().enumerate() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if byte == BACKSLASH {
+                    escaped = true;
+                } else if byte == QUOTE {
+                    in_string = false;
+                }
+            } else if byte == QUOTE {
+                in_string = true;
+            } else if byte == SLASH && bytes.get(i + 1) == Some(&SLASH) {
+                cut = i;
+                break;
+            }
+        }
+        // A `\` at the end of a line inside a string escapes the newline.
+        escaped = false;
+        let kept = line[..cut].trim_end();
+        if kept.is_empty() && cut < bytes.len() {
+            continue;
+        }
+        code.push_str(kept);
+        code.push('\n');
+    }
+    code
+}
+
+/// The scrape helper itself (gortyn/4.6 review round 2): comments go,
+/// code and string literals stay.
+#[cfg(test)]
+mod main_rs_code_tests {
+    #[test]
+    fn main_rs_code_strips_comments_and_keeps_code() {
+        let code = super::main_rs_code();
+        assert!(
+            code.lines()
+                .all(|line| !line.trim_start().starts_with("//")),
+            "a comment line survived"
+        );
+        for kept in [
+            "async fn main() -> anyhow::Result<()> {",
+            "        \"ready\"",
+            "fn main_rs_code_strips_comments_and_keeps_code() {",
+        ] {
+            assert!(code.contains(kept), "code lost: {kept}");
+        }
+        assert!(
+            !code.contains(concat!("the macOS descriptor", " raise")),
+            "a doc comment survived"
+        );
+    }
+}
+
 /// gortyn/4.6 review F-20: the macOS descriptor raise.
 #[cfg(test)]
 mod nofile_tests {
@@ -2360,7 +2434,7 @@ mod nofile_tests {
     /// limit; and it stays gated to macOS rather than vanishing from it.
     #[test]
     fn main_raises_the_macos_nofile_limit_before_the_store_opens() {
-        let main = include_str!("main.rs");
+        let main = super::main_rs_code();
         let body = &main[main.find("async fn main()").expect("main")..];
         let raise = body
             .find("\n    raise_nofile_soft_limit_macos();")
@@ -2383,25 +2457,33 @@ mod n12_hook_tests {
     /// The hook gets the ABSOLUTE state dir. The rule it feeds is lexical, so
     /// the raw `--state-dir` string (relative when the operator typed one)
     /// never overlaps an absolute bind and the warn never fires. `main` is not
-    /// callable from a test, so this is a scrape of the one setter.
+    /// callable from a test, so this is a scrape of the one setter: the
+    /// absolute binding must be the code line DIRECTLY before it, byte for
+    /// byte, so nothing (a shadowing rebind included) can come between.
     #[test]
     fn main_hands_n12_the_absolute_state_dir() {
-        let main = include_str!("main.rs");
+        let code = super::main_rs_code();
+        let lines: Vec<&str> = code.lines().collect();
         // Spelled in two halves so this test's own text is not a match.
         let setter = concat!("kernel.state_dir", ".set(");
-        assert_eq!(main.matches(setter).count(), 1, "one setter");
-        let set = main.find(setter).unwrap();
-        assert!(
-            main[set..].starts_with(concat!("kernel.state_dir", ".set(n12_state_dir);")),
-            "the N12 state-dir hook takes something other than the absolute state dir"
-        );
-        let binding = concat!("let n12_state_dir = ", "std::path::absolute(&state_dir)");
+        let at: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].contains(setter))
+            .collect();
+        assert_eq!(at.len(), 1, "one setter: {at:?}");
         assert_eq!(
-            main.matches(binding).count(),
-            1,
-            "the hook's value is absolute"
+            lines[at[0]],
+            concat!("    let _ = kernel.state_dir", ".set(n12_state_dir);"),
+            "the setter's shape"
         );
-        assert!(main.find(binding).unwrap() < set);
+        assert_eq!(
+            lines[at[0] - 1],
+            concat!(
+                "    let n12_state_dir = ",
+                "std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone());"
+            ),
+            "the hook's value is bound from the ABSOLUTE state dir on the line \
+             directly before the setter"
+        );
     }
 }
 

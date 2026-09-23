@@ -2039,7 +2039,7 @@ mod tests {
     /// config orphans nothing).
     #[test]
     fn main_refuses_an_upstream_that_is_the_door_before_the_store_opens() {
-        let main = include_str!("main.rs");
+        let main = crate::main_rs_code();
         let call = main
             .find("config::refuse_upstream_if_door(")
             .expect("main must call refuse_upstream_if_door");

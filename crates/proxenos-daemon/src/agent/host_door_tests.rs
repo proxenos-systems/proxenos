@@ -945,7 +945,7 @@ mod socket {
     /// second keeps the door beside the socket this daemon ACTUALLY bound.
     #[test]
     fn the_door_is_named_from_the_bound_listener_in_main() {
-        let main = include_str!("../main.rs");
+        let main = crate::main_rs_code();
         let at = |needle: &str| {
             main.find(needle)
                 .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
@@ -1042,7 +1042,7 @@ mod socket {
         // Anchored on CALL syntax, not bare names: `main.rs` carries prose
         // about this very ordering, and a substring scrape matched the
         // comment instead of the code the first time it was written.
-        let main = include_str!("../main.rs");
+        let main = crate::main_rs_code();
         let at = |needle: &str| {
             main.find(needle)
                 .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
