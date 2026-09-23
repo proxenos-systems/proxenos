@@ -30,9 +30,9 @@
 // Zero-dependency; node >= 18 and git.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -526,11 +526,24 @@ function selfTest() {
     expectThrow("a stub without a verdict", "lacks verdict", () => build({ ...opts, record: "T1.1", rev, base: stub("T1.1").replace('"verdict": "MET", ', "") }));
     expectThrow("an unregistered build", "is in no", () => build({ ...opts, record: "T9.9", rev, base: stub("T9.9") }));
 
-    console.log(`self-test: two records build and validate at a rev the working tree has moved past, and ${refused} mutations are refused`);
+    // Node canonicalizes the loaded module, but argv keeps the caller's
+    // checkout spelling. A symlinked checkout must still run the CLI: exit 0
+    // with no output would make every evidence command a silent no-op.
+    const entry = fileURLToPath(import.meta.url);
+    const alias = join(root, "entry through a symlink");
+    symlinkSync(dirname(entry), alias, process.platform === "win32" ? "junction" : "dir");
+    const cli = spawnSync(process.execPath, [join(alias, basename(entry)), "--not-a-command"], { encoding: "utf8", env: GIT_ENV });
+    if (cli.status !== 2 || cli.stderr.trim() !== USAGE) throw new Error(`self-test: the symlinked CLI did not run (status ${cli.status}, stderr ${JSON.stringify(cli.stderr)})`);
+
+    console.log(`self-test: two records build and validate at a rev the working tree has moved past, ${refused} mutations are refused, and the symlinked CLI runs`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; } // An importer such as `node -` has no entry file.
+})();
 if (isMain) {
   try { main(process.argv.slice(2)); } catch (e) {
     console.error(`${e instanceof InstrumentError ? "INSTRUMENT" : "ERROR"}: ${e.message}`);
