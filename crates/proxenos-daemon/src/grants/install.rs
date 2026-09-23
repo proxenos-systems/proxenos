@@ -16,6 +16,7 @@
 //! is preserved by SHAPE instead — when publish lands, the supervisor emits a
 //! `MeshEvent` and the daemon's existing pump calls this same
 //! [`install_grant_set`] with a different [`GrantSetSource`].
+
 //!
 //! **Why the module is nonetheless `mesh`-gated.** The PLANE is unconditional
 //! and so is the read: a mesh-less seat honestly answers "not enrolled, nothing
@@ -889,8 +890,10 @@ mod tests {
 
     /// **gortyn/4.6 review F-51.** No code under `crates/*/src` or
     /// `crates/*/tests` installs a GLOBAL tracing subscriber — neither by hand
-    /// (`set_global_default`) nor through a subscriber builder's `.init()` /
-    /// `.try_init()`, which install one too. Test code takes the thread-local
+    /// (`set_global_default`) nor through a builder's `.init()` /
+    /// `.try_init()`, which install one too. Every such builder terminal is
+    /// checked, even when its `tracing_subscriber` creation is more than 12
+    /// lines away. Test code takes the thread-local
     /// `set_default` guard: a global install panics the second time in one
     /// process — plain `cargo test`, and `gate.sh`'s fallback when nextest is
     /// missing — and makes every log-counting assertion racy. Nextest's
@@ -926,27 +929,19 @@ mod tests {
             }
         }
         /// The global installs in one source, by line (comments skipped).
-        /// A builder's `.init()` / `.try_init()` counts when a subscriber is
-        /// named on its line or in the 12 before it — the builder chain.
+        /// Every `.init()` / `.try_init()` outside a binary main needs review:
+        /// a builder can be passed through a helper or configured far from
+        /// its creation, so a nearby `subscriber` word is not a guard.
         fn installs(src: &str) -> usize {
             // Split so this test's own source is not a match.
             let by_hand = concat!("set_global", "_default(");
             let init = concat!(".in", "it()");
             let try_init = concat!(".try_in", "it()");
-            let lines: Vec<&str> = src.lines().collect();
-            (0..lines.len())
-                .filter(|&n| {
-                    let line = lines[n].trim_start();
-                    if line.starts_with("//") {
-                        return false;
-                    }
-                    if line.contains(by_hand) {
-                        return true;
-                    }
-                    (line.contains(init) || line.contains(try_init))
-                        && lines[n.saturating_sub(12)..=n]
-                            .iter()
-                            .any(|l| l.contains("subscriber") || l.contains("Subscriber"))
+            src.lines()
+                .map(str::trim_start)
+                .filter(|line| !line.starts_with("//"))
+                .filter(|line| {
+                    line.contains(by_hand) || line.contains(init) || line.contains(try_init)
                 })
                 .count()
         }
@@ -996,6 +991,11 @@ mod tests {
         assert_eq!(
             installs(concat!("tracing::subscriber::set_global", "_default(x)")),
             1
+        );
+        assert_eq!(
+            installs(concat!("builder.in", "it();")),
+            1,
+            "a builder can be initialized far from its tracing_subscriber creation"
         );
         assert_eq!(
             installs(concat!("// tracing_subscriber::fmt().in", "it();")),
