@@ -930,6 +930,49 @@ async fn the_seats_own_faults_refuse_the_open_under_their_own_reasons() {
     assert_eq!(denials.len(), 1);
     assert_eq!(denials[0].reason, "no_grant_set");
     assert_eq!(denials[0].presenting_endpoint_id, hex(&endpoint(2)));
+
+    // PER REQUEST, the same predicate and the same rule (gortyn/4.6 pin
+    // batch, `future/0140`): a stream accepted while the seat was a member,
+    // whose request's snapshot no longer binds the SEAT itself, is refused
+    // under the seat's own reason — `subject_seat_not_member`, the fault an
+    // operator fixes by re-enrolling this seat — never as the requester's
+    // `no_matching_grant`, and without contacting the upstream.
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    rig.detach(&[(PEER, 2)]);
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "subject_seat_not_member"),
+        "per request, the seat's own fault keeps its own reason: {}",
+        describe(&outcome)
+    );
+    assert_eq!(
+        rig.rows()
+            .await
+            .last()
+            .map(|row| row.reason.clone())
+            .as_deref(),
+        Some("subject_seat_not_member")
+    );
+    // And at open, under the same snapshot.
+    assert!(
+        matches!(
+            rig.open(endpoint(2)).await,
+            AgentOpenVerdict::Refused { reason } if reason == "subject_seat_not_member"
+        ),
+        "at open, the same fault under the same reason"
+    );
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "a seat fault never reaches the upstream"
+    );
 }
 
 // ---- P4-17, P4-18: the two coverage reads ----
@@ -1372,6 +1415,110 @@ async fn a_set_installed_between_two_requests_changes_the_seconds_verdict() {
     assert_eq!(rows[1].peer_device_uuid, OTHER, "resolved afresh");
 }
 
+/// **P4-11, "no wire field influences it"** (gortyn/4.6 pin batch,
+/// `future/0140`). The requester is resolved from the TLS-verified connection
+/// and the request's snapshot ONLY. The open frame's `correlation_id` is the
+/// dialer's assertion, and every other pin sends the same one; here it is a
+/// canonical uuid that is ANOTHER MEMBER's device uuid — the value a
+/// resolution keyed on it would most plausibly accept, because it resolves.
+///
+/// Both directions, so neither a lenient nor a strict misreading passes: a
+/// record naming only the CONNECTION's requester serves it — an identities
+/// request and a sign — whatever the correlation id names; a record naming
+/// only the device the correlation id names refuses it, per request and at
+/// open. The attested slot is P4-30's twins.
+#[tokio::test]
+async fn the_correlation_id_never_resolves_the_requester() {
+    let rig = Rig::with_members(
+        EnforcePosture::On,
+        &[(SEAT, 1), (PEER, 2), (OTHER, 3)],
+        false,
+    )
+    .await;
+    rig.install(1, rig.binding(&[PEER]));
+    let claims_other = AgentOpen {
+        correlation_id: OTHER.into(),
+        ..open_frame()
+    };
+    let AgentOpenVerdict::Accepted(mut session) = rig
+        .handler
+        .open(endpoint(2), rig.snapshot(), claims_other.clone())
+        .await
+    else {
+        panic!("the connection's requester is named, whatever the correlation id says");
+    };
+    let sink = Sink::ok();
+
+    let listed = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(listed, AgentOutcome::Reply(_)),
+        "identities for the CONNECTION's requester, though the correlation id \
+         names another member: {}",
+        describe(&listed)
+    );
+    let signed = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(signed, AgentOutcome::Reply(_)),
+        "a covered sign for the connection's requester: {}",
+        describe(&signed)
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(
+            row.peer_device_uuid, PEER,
+            "resolved from the connection, never from the correlation id"
+        );
+        assert_eq!(
+            row.correlation_id, OTHER,
+            "the correlation id is RECORDED verbatim, as the audit-only field it is"
+        );
+    }
+    assert_eq!(rig.allows().await[0].peer_device_uuid, PEER);
+
+    // The other direction: only the device the correlation id names is named.
+    rig.install(2, rig.binding(&[OTHER]));
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "no_matching_grant"),
+        "per request: the correlation id naming a named device authorizes nothing: {}",
+        describe(&outcome)
+    );
+    assert!(
+        matches!(
+            rig.handler.open(endpoint(2), rig.snapshot(), claims_other).await,
+            AgentOpenVerdict::Refused { reason } if reason == "no_matching_grant"
+        ),
+        "and at open"
+    );
+    assert_eq!(
+        *rig.seen.lock().unwrap(),
+        vec![kind::REQUEST_IDENTITIES, kind::SIGN_REQUEST],
+        "only the two served requests ever reached the upstream"
+    );
+}
+
 /// **P4-15, the per-request half.** On an open stream whose requester no
 /// record names any longer, the next request — an IDENTITIES request
 /// included — is answered `RefusedThenEnd{no_matching_grant}` and the stream
@@ -1533,6 +1680,68 @@ async fn one_streams_bind_does_not_prove_another_streams_destination() {
         "the other stream proved nothing, so its request is UNBOUND and the \
          record does not cover it: {}",
         describe(&outcome)
+    );
+}
+
+/// **P4-19, the unverifiable bind** (gortyn/4.6 pin batch, `future/0140`). A
+/// `session-bind@openssh.com` whose signature does not verify under the host
+/// key it names is refused AT THIS SEAT, typed, with ZERO upstream contact —
+/// the seat's own parse judges it, so neither the dialer's nor the upstream
+/// agent's opinion of the bind is ever asked — and it proves nothing: the
+/// classic `publickey` userauth after it is judged UNBOUND, which the
+/// destination-bound record refuses.
+#[tokio::test]
+async fn an_unverifiable_bind_is_refused_here_with_zero_upstream_contact() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+
+    // The host key the bind NAMES, a signature by a DIFFERENT key.
+    let mut unverifiable = vec![kind::EXTENSION];
+    unverifiable.extend_from_slice(
+        &encode_session_bind(
+            &rig.host.public_blob(),
+            &[8; 32],
+            &rig.other.sign(&[8; 32]),
+            0,
+        )
+        .bytes,
+    );
+    let outcome = session
+        .request(endpoint(2), rig.snapshot(), unverifiable.into(), &sink)
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "bind_signature_invalid"),
+        "an unverifiable bind is refused typed at this seat: {}",
+        describe(&outcome)
+    );
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "the bind is judged HERE: the upstream agent is never contacted for it"
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].bind_attempt, "refused");
+
+    // It proved nothing: the git front-end userauth that a VERIFIED bind
+    // makes servable (the sibling pin) is unbound here, and refused.
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &userauth(&rig.key, None, "git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "no_matching_grant"),
+        "an unverified bind proves no destination: {}",
+        describe(&outcome)
+    );
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "and nothing on this stream ever reached the upstream"
     );
 }
 
@@ -1924,6 +2133,112 @@ async fn an_open_time_refusal_writes_one_budgeted_row_and_never_a_pair() {
     .await;
 }
 
+/// **P4-27, the `suppressed` count** (gortyn/4.6 pin batch, `future/0140`).
+/// The next WRITTEN event of a (peer, reason) bucket carries the count of
+/// events its bucket withheld — on the row, through each of this seat's three
+/// budgeted writers: a pre-core refusal (`refuse`), a verdict denial's pair
+/// (both halves), and an open-time `grant.denied`.
+///
+/// Every other handler-level budget pin runs inside ONE window, where the
+/// tally is always zero, so they assert `Some(0)`; the budget's own table test
+/// pins the roll-up in `RefusalBudget` but not that a writer carries it onto
+/// its row. The tally is seeded here in an OLD window of the handler's own
+/// budget (the wall clock keys it, so no real refusal can be moved there): the
+/// next refusal lands in a newer window, refills, and must report it.
+#[tokio::test]
+async fn a_withheld_tally_rides_the_next_written_row_of_each_writer() {
+    let rig = Rig::with_members(
+        EnforcePosture::On,
+        &[(SEAT, 1), (PEER, 2), (OTHER, 3)],
+        false,
+    )
+    .await;
+    rig.install(1, rig.binding(&[PEER, OTHER]));
+    let budget = rig.handler.inner.budget.clone();
+    // `withheld` events past a full bucket, at unix time 0 — window 0.
+    let seed = |peer: MeshId, reason: &'static str, withheld: u32| {
+        for t in 0..AGENT_REFUSAL_EVENTS_PER_WINDOW + withheld {
+            let _ = budget.admit(peer, reason, u64::from(t));
+        }
+    };
+    seed(endpoint(2), "no_matching_grant", 1);
+    seed(endpoint(3), "no_matching_grant", 2);
+    seed(endpoint(9), "peer_not_member", 3);
+    let sink = Sink::ok();
+
+    // The verdict's pair, for OTHER: a covered key outside its namespace.
+    let mut other = rig.accept(endpoint(3)).await;
+    let outcome = other
+        .request(
+            endpoint(3),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("not-git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "no_matching_grant"),
+        "{}",
+        describe(&outcome)
+    );
+    let denials = rig.denials().await;
+    assert_eq!(denials.len(), 1);
+    assert_eq!(
+        denials[0].suppressed,
+        Some(2),
+        "the verdict's grant.denied carries its bucket's withheld count"
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].suppressed,
+        Some(2),
+        "and so does the pair's agent.request half"
+    );
+
+    // A pre-core refusal, for PEER: the per-request naming gate after the
+    // requester stops being named.
+    let mut peer = rig.accept(endpoint(2)).await;
+    rig.install(2, rig.binding(&[OTHER]));
+    let outcome = peer
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "no_matching_grant"),
+        "{}",
+        describe(&outcome)
+    );
+    let row = rig.rows().await.pop().expect("the pre-core refusal's row");
+    assert_eq!(row.peer_device_uuid, PEER);
+    assert_eq!(
+        row.suppressed,
+        Some(1),
+        "a pre-core refusal's row carries its bucket's withheld count"
+    );
+
+    // An open-time refusal, for an endpoint the snapshot does not bind.
+    assert!(matches!(
+        rig.open(endpoint(9)).await,
+        AgentOpenVerdict::Refused { reason } if reason == "peer_not_member"
+    ));
+    let denial = rig
+        .denials()
+        .await
+        .pop()
+        .expect("the open-time grant.denied");
+    assert_eq!(denial.presenting_endpoint_id, hex(&endpoint(9)));
+    assert_eq!(
+        denial.suppressed,
+        Some(3),
+        "an open-time grant.denied carries its bucket's withheld count"
+    );
+}
+
 /// **P4-27, never suppressed.** A request whose verdict ALLOWED writes its
 /// terminal row however many the same peer has had before it — even when that
 /// row is a REFUSAL, because the upstream then failed.
@@ -2227,6 +2542,39 @@ async fn every_stream_end_maps_to_its_own_close_reason() {
     /// them. `sandbox_closed` and `capability_denied` are the LOCAL door's and
     /// `door_closed` is gortyn/4.4's; none is reachable from here.
     const REASONS: &[&str] = &["eof", "framing", "io", "mesh_closed"];
+
+    // The local list is a deliberate SUBSET of the registered vocabulary, so
+    // the guard is membership rather than equality (`future/0126`): a reason
+    // added here that the vocabulary does not know would let a close row the
+    // proto never declared pass the membership assertion below.
+    //
+    // The vocabulary's code-side record, `AGENT_CLOSED_REASONS`, is private to
+    // the host door's tests (and held there in lockstep with the proto). It is
+    // SCRAPED rather than made visible: widening that test module adds a
+    // `pub(crate) mod` to `agent.rs`, which the door's own module scrape
+    // (`the_scrape_covers_every_source_the_door_is_made_of`) rightly refuses.
+    let registered: Vec<&str> = include_str!("../agent/host_door_tests.rs")
+        .split_once("const AGENT_CLOSED_REASONS: &[&str] = &[")
+        .expect("AGENT_CLOSED_REASONS moved: the scrape anchor is stale")
+        .1
+        .split_once("];")
+        .expect("AGENT_CLOSED_REASONS is unclosed")
+        .0
+        .split(',')
+        .map(|entry| entry.trim().trim_matches('"'))
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    assert!(
+        registered.contains(&"eof") && registered.contains(&"door_closed"),
+        "instrument: the scrape must read the whole registered vocabulary, got {registered:?}"
+    );
+    for reason in REASONS {
+        assert!(
+            registered.contains(reason),
+            "`{reason}` is in this seat's close reasons but not in the registered \
+             `agent.connection_closed` vocabulary {registered:?}"
+        );
+    }
 
     for (end, expected) in [
         (AgentStreamEnd::Fin, "eof"),
