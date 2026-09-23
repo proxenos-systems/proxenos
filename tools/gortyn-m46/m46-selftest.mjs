@@ -96,6 +96,8 @@ function served(rows, t0, { corr, peer, peerHex, attested = "", grant, verdict, 
 
 const openLine = (t, reused) => `${logTs(t)} DEBUG mesh: agent forwarding stream accepted peer_device_uuid=${K} path="direct" reused=${reused}`;
 const pathLine = (t, kind = "direct", rtt = "1.4") => `${logTs(t)} DEBUG mesh: path_report peer=${K_HEX} direction=we_dialed path_kind=${kind} rtt_ms=${rtt} relay_url=-`;
+/// K's view of the same presence connection (G5's path term since S7b).
+const kPathLine = (t, kind = "direct", rtt = "1.4") => `${logTs(t)} DEBUG mesh: path_report peer=${R_HEX} direction=they_dialed path_kind=${kind} rtt_ms=${rtt} relay_url=-`;
 const closeLine = (t, reason, direction = "we_dialed") => `${logTs(t)}  INFO mesh: conn_closed peer=${K_HEX} direction=${direction} reason=peer_closed(code=2, reason="${reason}")`;
 
 // --- the synthetic transcript set ---------------------------------------------
@@ -111,9 +113,15 @@ export function build(opts = {}) {
   r1.push(boot(at(W1, -600))); k1.push(boot(at(W1, -600)));
   H["frigg-w1"].push(boot(at(W1, -600)), filler(at(W1, -599)));
 
-  // G5 — R's host door → K, the control key, n streams 1.5 s apart.
+  // G5 — R's host door → K, the control key, n streams 1.5 s apart. K's
+  // journal carries the path term; R's own reports are an observation (and
+  // `rJump` jumps one of them, which must not gate).
   const g5Log = [];
-  for (let s = -20; s <= 2 + 1.5 * g5N + 10; s += 5) g5Log.push(pathLine(at(W1, s)));
+  const g5KLog = [];
+  for (let s = -20; s <= 2 + 1.5 * g5N + 10; s += 5) {
+    g5Log.push(pathLine(at(W1, s), "direct", opts.rJump && s === 30 ? "848.8" : "1.4"));
+    g5KLog.push(kPathLine(at(W1, s + 0.5)));
+  }
   const invocations = [];
   for (let i = 0; i < g5N; i++) {
     const t0 = at(W1, 2 + 1.5 * i);
@@ -129,6 +137,7 @@ export function build(opts = {}) {
   if (opts.xDenialAfterG5) k1.push(denied(at(W1, 150), "no_matching_grant", X, X_HEX));
   g5Log.sort((a, b) => a.localeCompare(b));
   F["M4.6-g5-mesh-log-mac-dev.txt"] = `${g5Log.join("\n")}\n`;
+  F["M4.6-g5-mesh-log-odin-dev.txt"] = `${g5KLog.join("\n")}\n`;
   F["M4.6-g5-ping.txt"] = Array.from({ length: 40 }, (_, i) => `64 bytes from 192.168.1.9: icmp_seq=${i} ttl=64 time=1.5 ms`).join("\n") + "\n";
   F["M4.6-g5-driver.json"] = { leg: "g5", dialer_seat: "mac-dev", key_holder_seat: "odin-dev", target_uuid: T, peer_uuid: K, peer_hex: K_HEX, n: g5N, interval_ms: 1500, ping_host: "192.168.1.9", started: iso(at(W1, 0)), ended: iso(at(W1, 2 + 1.5 * g5N + 1)), invocations };
 
@@ -372,8 +381,10 @@ export const MUTATIONS = [
   ["g5 a plane change on K mid-bracket", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.set_aging").event_kind = "grant.set_rejected"; }, "plane-change row(s) on K inside the bracket"],
   ["g5 a stream-open line dropped", (B) => { B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].split("\n").filter((l, i, a) => !(l.includes("stream accepted") && a.slice(0, i).filter((x) => x.includes("stream accepted")).length === 5)).join("\n"); }, "the open/stream join is off"],
   ["g5 the tenant re-dialed mid-bracket", (B) => { let n = 0; B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].split("\n").map((l) => (l.includes("stream accepted") && n++ === 9 ? l.replace("reused=true", "reused=false") : l)).join("\n"); }, "re-dialed mid-bracket"],
-  ["g5 a relay path_report in the bracket", (B) => { B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].replace(/path_kind=direct(?= rtt_ms=1.4 relay_url=-\n[^\n]*stream accepted[^\n]*reused=true\n)/, "path_kind=relay"); }, "non-direct path_report"],
-  ["g5 no path_report within 15 s of a sample", (B) => { B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].split("\n").filter((l) => !(l.includes("path_report") && l > logTs(at(W1, 12)) && l < logTs(at(W1, 40)))).join("\n"); }, "within 15 s before it"],
+  ["g5 K's journal slice missing", (B) => { delete B.F["M4.6-g5-mesh-log-odin-dev.txt"]; }, "M4.6-g5-mesh-log-odin-dev.txt is missing"],
+  ["g5 a relay path_report in the bracket", (B) => { B.F["M4.6-g5-mesh-log-odin-dev.txt"] = B.F["M4.6-g5-mesh-log-odin-dev.txt"].replace(kPathLine(at(W1, 30.5)), kPathLine(at(W1, 30.5), "relay")); }, "non-direct path_report"],
+  ["g5 no path_report within 15 s of a sample", (B) => { B.F["M4.6-g5-mesh-log-odin-dev.txt"] = B.F["M4.6-g5-mesh-log-odin-dev.txt"].split("\n").filter((l) => !(l.includes("path_report") && l > logTs(at(W1, 12)) && l < logTs(at(W1, 40)))).join("\n"); }, "within 15 s before it"],
+  ["g5 a jump in K's path_report (the median still agrees)", (B) => { B.F["M4.6-g5-mesh-log-odin-dev.txt"] = B.F["M4.6-g5-mesh-log-odin-dev.txt"].replace(kPathLine(at(W1, 40.5)), kPathLine(at(W1, 40.5), "direct", "848.8")); }, "a jump in the smoothed RTT"],
   ["g5 the warm cohort under the floor", opt({ g5N: 29 }), "warm sample(s) (< 30)"],
   ["g5 a sign opening its stream (index 0)", opt({ g5SignFirst: true }), "the warm set holds only signs on an accepted stream"],
   ["g5 the ping witness empty", (B) => { B.F["M4.6-g5-ping.txt"] = "no samples\n"; }, "no time= samples"],
@@ -533,9 +544,9 @@ export const RECORD_MUTATIONS = [
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-/// A LITERAL: 141 transcript mutations + 8 record mutations + the two-line
+/// A LITERAL: 143 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 151;
+export const EXPECTED_MUTATIONS = 153;
 
 // --- the runner ---------------------------------------------------------------
 
@@ -555,6 +566,14 @@ export function selfTest() {
     assert.equal(L.g5.warm_n, 32);
     assert.deepEqual([L.g5.cold, L.g5.fresh], [1, 31]);
     assert.equal(L.g5.net_us.p95, 1000 - 1400, "added 2500 − 1500, less the 1.4 ms path term");
+    assert.deepEqual([L.g5.path_source, L.g5.path_rtt_max_dev_us, L.g5.r_own_path_report_us.max], ["odin-dev", 0, 1400]);
+    // R's own view jumping is recorded, never gated: the set still derives
+    // PASS, with the jump visible in the observation.
+    writeSet(dir, build({ rJump: true }));
+    const rJumped = derive(dir);
+    if (rJumped.problems.length || rJumped.verdict !== "PASS") throw new Error(`R's own jumped report gated the run: ${JSON.stringify(rJumped.problems)}`);
+    assert.equal(rJumped.derivation.legs.g5.r_own_path_report_us.max, 848800);
+    assert.equal(rJumped.derivation.legs.g5.net_us.p95, 1000 - 1400, "the path term is K's, untouched by R's jump");
     assert.equal(L.budget.control_signs_incl_g5, 32 + 25 + 20, "window 1's control signs on K: G5's, the budget's, the Checkpoint's AVF tier");
     assert.equal(L.checkpoint.total_forwarded_signs, 40);
     assert.equal(L.g6_omission.k.close_requests, 3, "two rows + the cancelled sign");

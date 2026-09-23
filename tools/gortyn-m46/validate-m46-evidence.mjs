@@ -201,8 +201,9 @@ function deriveG5(ctx) {
   const rRows = ctx.rows("mac-dev", "w1");
   const kRows = ctx.rows("odin-dev", "w1");
   const log = ctx.text(`${PREFIX}-g5-mesh-log-mac-dev.txt`);
+  const kLog = ctx.text(`${PREFIX}-g5-mesh-log-odin-dev.txt`);
   const ping = ctx.text(`${PREFIX}-g5-ping.txt`);
-  if (!driver || !rRows || !kRows || log == null || ping == null || !ctx.facts) return null;
+  if (!driver || !rRows || !kRows || log == null || kLog == null || ping == null || !ctx.facts) return null;
   const lo = isoUs(driver.started);
   const hi = isoUs(driver.ended);
   if (lo == null || hi == null || hi < lo) { fail(`the driver's bracket [${driver.started}, ${driver.ended}] is not two ordered µs stamps`); return null; }
@@ -258,10 +259,15 @@ function deriveG5(ctx) {
   const events = connEvents(log, kHex).filter((e) => within(e.tsUs, lo, hi));
   const connEventsAnyKind = { registered: events.filter((e) => e.kind === "conn_registered").length, closed: events.filter((e) => e.kind === "conn_closed").length };
 
-  // The path term, per WARM sample: the nearest path_report at-or-before
-  // the sample (R's sign row — the same clock as R's log), ≤ 15 s old;
-  // every report the bracket reads must be direct.
-  const reports = pathReports(log, kHex).filter((p) => within(p.tsUs, lo - PATH_LOOKBACK_US, hi));
+  // The path term, per WARM sample: K's path_report for R nearest
+  // at-or-before K's served sign row (K's journal and K's rows share K's
+  // clock), ≤ 15 s old. S7b moved the term off R's own reports: R's estimate
+  // of K's presence connection took multi-second samples while K's estimate
+  // of the same connection held steady, and a jumped term lowers `net`.
+  // Every report the bracket reads must be direct.
+  const kTimes = twins.kStreams.flatMap((s) => s.requests.map(tsOf));
+  const [kLo, kHi] = [Math.min(...kTimes), Math.max(...kTimes)];
+  const reports = pathReports(kLog, ENDPOINT_HEX["mac-dev"]).filter((p) => within(p.tsUs, kLo - PATH_LOOKBACK_US, kHi));
   const nonDirect = reports.filter((p) => p.path_kind !== "direct");
   if (nonDirect.length) { fail(`${nonDirect.length} non-direct path_report(s) in the bracket (${[...new Set(nonDirect.map((p) => p.path_kind))].join(",")}) — an instrument fault, not a ruling`); return null; }
   const warm = [];
@@ -270,21 +276,26 @@ function deriveG5(ctx) {
     const kRow = kRows.find((r) => r.sequence === served.sequence);
     if (dRow.payload.message_type !== SSH_AGENTC_SIGN_REQUEST) continue;
     if (labelFor(dRow.payload.request_index, true) !== "accepted") { fail(`a sign at request_index ${dRow.payload.request_index} — the warm set holds only signs on an accepted stream`); return null; }
-    const t = tsOf(dRow);
+    const t = tsOf(kRow);
     const path = reports.filter((p) => p.rtt_ms != null && p.tsUs <= t && t - p.tsUs <= PATH_LOOKBACK_US).at(-1);
-    if (!path) { fail(`sample ${dRow.sequence} has no path_report for K within 15 s before it`); return null; }
+    if (!path) { fail(`sample ${kRow.sequence} has no path_report for R in K's journal within 15 s before it`); return null; }
     const added = dRow.payload.duration_us - kRow.payload.duration_us;
     warm.push({ added, net: added - Math.round(path.rtt_ms * 1000) });
   }
   if (warm.length < G5_WARM_FLOOR) { fail(`only ${warm.length} warm sample(s) (< ${G5_WARM_FLOOR}) — the bracket is unproven`); return null; }
 
-  // The independent ICMP cross-check on the bracket's own reports (the
-  // same rule the pilot applied before the run).
-  const icmp = icmpCrossCheck(reports.filter((p) => p.rtt_ms != null && p.tsUs >= lo).map((p) => p.rtt_ms), ping);
+  // The independent ICMP cross-check over every report the bracket read
+  // (the same two rules the pilot applied before the run): the median
+  // agrees, and no single report jumped off it.
+  const icmp = icmpCrossCheck(reports.filter((p) => p.rtt_ms != null).map((p) => p.rtt_ms), ping);
   if (icmp.ping_n === 0) { fail("the ping witness carries no time= samples"); return null; }
   if (icmp.path_n === 0) { fail("no path_report RTT inside the bracket for the ICMP cross-check"); return null; }
-  const { path_median_us: pathMedianUs, ping_median_us: pingMedianUs, tolerance_us: toleranceUs } = icmp;
+  const { path_median_us: pathMedianUs, ping_median_us: pingMedianUs, tolerance_us: toleranceUs, path_max_dev_us: pathMaxDevUs } = icmp;
   if (!icmp.agrees) { fail(`path_report RTT median ${pathMedianUs} µs disagrees with ping median ${pingMedianUs} µs beyond ${toleranceUs} µs — an instrument fault`); return null; }
+  if (!icmp.steady) { fail(`a path_report RTT in the bracket sits ${pathMaxDevUs} µs off the path median (> ${toleranceUs} µs) — a jump in the smoothed RTT, an instrument fault`); return null; }
+  // R's own reports for K over the bracket: recorded, never gated (the view
+  // S7b found jumping).
+  const rOwn = pathReports(log, kHex).filter((p) => within(p.tsUs, lo - PATH_LOOKBACK_US, hi) && p.rtt_ms != null).map((p) => Math.round(p.rtt_ms * 1000));
 
   const net = statsInt(warm.map((s) => s.net));
   const verdict = net.p95 <= G5_BRACKET_US ? "RATIFIED" : "RETAINED";
@@ -292,8 +303,10 @@ function deriveG5(ctx) {
     block: {
       n: driver.n, warm_n: warm.length, cold, fresh: labels.filter((l) => l === "fresh").length, conn_events_any_kind: connEventsAnyKind,
       added_us: statsInt(warm.map((s) => s.added)), net_us: net,
-      rtt_model: "per warm sample, the nearest path_report for K at-or-before it on R's clock (<= 15 s); path_report names no connection kind, so it is the presence connection's — a per-peer proxy",
-      path_rtt_median_us: pathMedianUs, ping_median_us: pingMedianUs, rtt_tolerance_us: toleranceUs,
+      rtt_model: "per warm sample, K's path_report for R nearest at-or-before K's served sign row on K's clock (<= 15 s); path_report names no connection kind, so it is the presence connection's — a per-peer proxy; R's own path_report for K is recorded, not used (it took multi-second samples at S7b)",
+      path_source: "odin-dev",
+      path_rtt_median_us: pathMedianUs, ping_median_us: pingMedianUs, rtt_tolerance_us: toleranceUs, path_rtt_max_dev_us: pathMaxDevUs,
+      r_own_path_report_us: statsInt(rOwn),
       k_bracket: kBracket, bracket_us: G5_BRACKET_US, verdict,
     },
     kBracket,
