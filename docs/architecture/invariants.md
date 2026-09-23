@@ -4797,10 +4797,20 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   sweepable, so a signature released on it could outlive a revocation. A
   refused acknowledgment resolves the pending, DISCARDS its reply and ends the
   stream having contacted nothing.
-  **Refusals cross typed, and the FAILURE byte is the upstream's alone**
-  (P4-20). Every refusal this seat makes crosses as `refused{reason}`; the
-  core's FAILURE reply is discarded. A `reply` carrying FAILURE therefore
-  means the UPSTREAM said so, which is what makes the byte diagnostic.
+  **Refusals cross typed, and a `reply` never carries FAILURE** (P4-20, as
+  corrected by the gortyn/4.2 security review). Every refusal this seat makes
+  crosses as `refused{reason}`, and the core's FAILURE reply is discarded.
+  An UPSTREAM that answers FAILURE is a refusal too: the core maps it to
+  `Outcome::Refused{upstream_failed}`, so it crosses typed as
+  `upstream_failed` and the byte itself never crosses. The seat sends no
+  reply for any refusal, so it cannot manufacture that byte. On the dialing
+  seat a `reply` whose type is not the one its request expects (FAILURE
+  included) is a wire violation, which RESETS the stream and closes the
+  local connection. Pinned by
+  `a_refusal_crosses_typed_and_never_as_a_failure_reply` and
+  `an_upstream_failure_crosses_typed_and_never_as_a_relayed_byte` (this seat),
+  and by `a_lost_stream_fails_the_request_closes_the_connection_and_is_never_re_streamed`
+  (the dialer's wrong-type reset).
   **Each stream has its OWN upstream connection** (P4-22), never pooled,
   dialed lazily and closed with the stream, with its own broker connection
   state — OpenSSH keeps bind state per agent connection, so sharing it would
