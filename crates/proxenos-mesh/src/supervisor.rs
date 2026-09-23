@@ -2115,11 +2115,7 @@ impl SupervisorCore {
                     .flat_map(|(peer, conns)| {
                         conns
                             .iter()
-                            .filter(|c| {
-                                let m = c.conn.path();
-                                matches!(m.path_kind, PathKind::Relay | PathKind::Mixed)
-                                    && m.relay_url.as_deref().is_some_and(|u| !ceiling.permits(u))
-                            })
+                            .filter(|c| relay_deauthorized(c, &ceiling))
                             .map(|c| ConnKey {
                                 peer: *peer,
                                 id: c.id,
@@ -2243,31 +2239,17 @@ impl SupervisorCore {
                 self.registry
                     .iter()
                     .flat_map(|(peer, conns)| {
-                        conns
-                            .iter()
-                            .filter(|c| {
-                                c.kind == ConnKind::Agent
-                                    && c.direction == Direction::TheyDialed
-                                    && c.served_keys.iter().any(|k| !h.retains_key(*peer, &set, k))
+                        conns.iter().filter_map(|c| {
+                            agent_coverage_close(&**h, *peer, c, &set, now).map(|input| {
+                                (
+                                    ConnKey {
+                                        peer: *peer,
+                                        id: c.id,
+                                    },
+                                    input,
+                                )
                             })
-                            .map(|c| {
-                                let key = ConnKey {
-                                    peer: *peer,
-                                    id: c.id,
-                                };
-                                // Inclusive of the instant, as `verify_cert`
-                                // and the handler's resolution both read it.
-                                // `None` (unbound) is not an expiry.
-                                let lapsed = set
-                                    .sole_device_uuid_of(peer)
-                                    .and_then(|uuid| set.not_after_of(uuid))
-                                    .is_some_and(|not_after| not_after < now);
-                                if lapsed {
-                                    (key, Input::Revoked)
-                                } else {
-                                    (key, Input::GrantRevoked)
-                                }
-                            })
+                        })
                     })
                     .collect()
             }
@@ -3364,15 +3346,53 @@ impl SupervisorCore {
             return Err(crate::agent::AgentKeySinkError::ConnectionGone);
         }
         // The record-time re-check. An install wake can overtake this event,
-        // so sweeping here is what closes the inverse ordering: whichever of
-        // the two reaches the loop first, one of them sweeps with the key
-        // visible. Idempotent, so the common record-before-wake ordering is
-        // harmlessly redundant.
-        self.sweep();
+        // so re-checking here is what closes the inverse ordering: whichever
+        // of the two reaches the loop first, one of them judges THIS
+        // connection with the key visible. Only this connection: every other
+        // one's standing is unchanged by this record, and the install wake
+        // (or the next tick) sweeps them all — a full sweep here would run on
+        // the loop, on the sign's critical path, once per served key
+        // (gortyn/4.6 review F-104). Idempotent, so the common
+        // record-before-wake ordering is harmlessly redundant.
+        self.recheck_agent_conn(key);
         if self.with_entry(key, |_| ()).is_some() {
             Ok(())
         } else {
             Err(crate::agent::AgentKeySinkError::ConnectionGone)
+        }
+    }
+
+    /// `sweep()`'s clauses, in its order, for ONE serving agent connection:
+    /// membership, the relay ceiling, then key coverage. (The ssh grant
+    /// clause is scoped to `ConnKind::Ssh` and never applies here.) The
+    /// predicates are the sweep's own (`relay_deauthorized`,
+    /// `agent_coverage_close`), so the two cannot disagree.
+    fn recheck_agent_conn(&mut self, key: ConnKey) {
+        let input = {
+            let Some(c) = self
+                .registry
+                .get(&key.peer)
+                .and_then(|conns| conns.iter().find(|c| c.id == key.id))
+            else {
+                return;
+            };
+            let set = self
+                .authorized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            let ceiling = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
+            if !set.contains(&key.peer) {
+                Some(Input::Revoked)
+            } else if ceiling.active() && relay_deauthorized(c, &ceiling) {
+                Some(Input::RelayDeauthorized)
+            } else {
+                self.agent_handler
+                    .as_deref()
+                    .and_then(|h| agent_coverage_close(h, key.peer, c, &set, now_unix()))
+            }
+        };
+        if let Some(input) = input {
+            self.terminate(key, input, None);
         }
     }
 
@@ -4153,6 +4173,44 @@ pub fn path_kind_str(kind: proxenos_ipc::PathKind) -> &'static str {
 }
 
 pub(crate) use proxenos_types::hex;
+
+/// The relay-ceiling clause's predicate, for one connection: its SELECTED
+/// path transits a relay outside the effective set. See `sweep()`.
+fn relay_deauthorized(c: &SupervisedConn, ceiling: &RelayCeiling) -> bool {
+    let m = c.conn.path();
+    matches!(m.path_kind, PathKind::Relay | PathKind::Mixed)
+        && m.relay_url.as_deref().is_some_and(|u| !ceiling.permits(u))
+}
+
+/// The agent key-coverage clause's verdict, for one connection: `None`
+/// spares it; otherwise the input it closes with — `Revoked` for a
+/// requester whose cert has lapsed (membership, not grant omission; F-15),
+/// `GrantRevoked` for every other coverage loss. See `sweep()`.
+fn agent_coverage_close(
+    h: &dyn crate::agent::AgentHandler,
+    peer: MeshId,
+    c: &SupervisedConn,
+    set: &AuthorizedSet,
+    now: u64,
+) -> Option<Input> {
+    let lost = c.kind == ConnKind::Agent
+        && c.direction == Direction::TheyDialed
+        && c.served_keys.iter().any(|k| !h.retains_key(peer, set, k));
+    if !lost {
+        return None;
+    }
+    // Inclusive of the instant, as `verify_cert` and the handler's
+    // resolution both read it. `None` (unbound) is not an expiry.
+    let lapsed = set
+        .sole_device_uuid_of(&peer)
+        .and_then(|uuid| set.not_after_of(uuid))
+        .is_some_and(|not_after| not_after < now);
+    Some(if lapsed {
+        Input::Revoked
+    } else {
+        Input::GrantRevoked
+    })
+}
 
 pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
@@ -10484,6 +10542,79 @@ mod tests {
              unsweepable with a signature in flight"
         );
         assert!(!core.registry.contains_key(&id_d));
+    }
+
+    /// gortyn/4.6 review F-104: the record-time re-check judges ONLY the
+    /// recording connection. Another peer's connection that lost coverage
+    /// with no wake is the sweep's to close (the next tick or install wake),
+    /// not every signature's — a full sweep per served key ran on the loop,
+    /// on the sign's critical path.
+    #[tokio::test]
+    async fn the_record_time_recheck_judges_only_the_recording_connection() {
+        const KEY_D: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        const KEY_E: &str = "SHA256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        let sk = random_secret();
+        let (id_self, id_d, id_e) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_e, "00000000-0000-4000-8000-0000000000ee"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
+        core.agent_handler = Some(agent.clone());
+        let mut keys = Vec::new();
+        let mut conns = Vec::new();
+        for peer in [id_d, id_e] {
+            let conn = StubConn::with_alpn(peer, crate::AGENT_ALPN);
+            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            keys.push(ConnKey {
+                peer,
+                id: core.registry[&peer][0].id,
+            });
+            conns.push(conn);
+        }
+        assert_eq!(core.record_served_key(keys[1], KEY_E.to_string()), Ok(()));
+
+        // E's key loses coverage with no wake; D records a covered key.
+        agent.revoke(KEY_E);
+        assert_eq!(core.record_served_key(keys[0], KEY_D.to_string()), Ok(()));
+        assert!(
+            conns[1].closes().is_empty(),
+            "D's record must not judge E's connection"
+        );
+        assert!(conns[0].closes().is_empty());
+
+        // The sweep is what closes E.
+        core.sweep();
+        assert_eq!(
+            conns[1].closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())]
+        );
+        assert!(conns[0].closes().is_empty());
     }
 
     /// gortyn/4.1: an install wake sweeps an agent connection IMMEDIATELY,
