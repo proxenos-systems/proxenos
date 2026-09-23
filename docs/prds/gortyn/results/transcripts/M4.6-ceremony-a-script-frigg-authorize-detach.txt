@@ -1,0 +1,20 @@
+#!/bin/bash
+# gortyn/4.6 S7c step 0 — authorize the detach key on frigg (operator-run: the
+# session's tool policy refuses remote authorized_keys writes).
+# Appends ONE line to ~core/.ssh/authorized_keys.d/proxenos-agent-forward in the
+# file's existing format; `ignition` is not touched. Transcript beside this script.
+set -euo pipefail
+LINE='restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO0S1NVxeDT54YgYHcyWsx5p/ODKXM9ex6b5lIrNYvvJ agent-fwd-detach-2026-09'
+OUT=~/grant-evidence/4.6/s7c/frigg-authorize-detach.txt
+{
+  echo "# $(date -u +%FT%TZ) append agent-fwd-detach-2026-09 (SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk) to frigg's proxenos-agent-forward"
+  ssh -o BatchMode=yes frigg-mesh "set -e
+    f=\$HOME/.ssh/authorized_keys.d/proxenos-agent-forward
+    echo '## before'; sha256sum \$HOME/.ssh/authorized_keys.d/*
+    if grep -qF 'agent-fwd-detach-2026-09' \$f; then echo 'already present — nothing written'; exit 0; fi
+    printf '%s\n' '$LINE' >> \$f
+    chmod 0600 \$f
+    restorecon -v \$f || true
+    echo '## after'; ls -laZ \$HOME/.ssh/authorized_keys.d/; sha256sum \$HOME/.ssh/authorized_keys.d/*
+    echo '## tail'; tail -n 2 \$f"
+} 2>&1 | tee "$OUT"

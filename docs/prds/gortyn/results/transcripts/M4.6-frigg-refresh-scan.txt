@@ -1,0 +1,11 @@
+# M4.6-frigg-refresh-scan — 2026-09-23T17:40:30Z from thor 192.168.1.35; tools tree 18756c41d9b4c3c8e6538191aaa3bcd50c8c71cd (H0 66bacd6b); scanner sha256 43002eee9e4bccb7…
+--- stealth (thor)
+Firewall stealth mode is off
+--- $ tools/fleet/scan-ssh-exposure.sh --expect-loopback
+# ssh-exposure (port 22, gate)
+thor           macos    external[v4=closed v6=absent]  on-node[loopback]
+odin           linux    external[v4=closed v6=absent]  on-node[loopback]
+frigg          linux    external[v4=closed v6=absent]  on-node[loopback]
+fulla          macos    external[v4=closed v6=absent]  on-node[loopback]
+mjolnir        windows  external[v4=open v6=absent]  on-node[n/a-windows]
+scan exit=0

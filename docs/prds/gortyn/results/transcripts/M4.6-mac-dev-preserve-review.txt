@@ -1,0 +1,87 @@
+# M4.6 — §4a pre-serve review on mac-dev (R, and K′ for the container tier), BEFORE setting [mesh] serve_agent (gortyn/4.6 S7b, 2026-09-23T18:24:23Z)
+# runbook docs/prds/gortyn/phase-1-grant-arming-runbook.md §4a; tools at H0 66bacd6b; mac-dev runs proxd-66bacd6; seat=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 subject=656beaca-4a21-4808-9da1-ead65b06bdec (from the daemon's 'grant plane resolved' line)
+
+## 2. What is installed, from the artifact (verify_grant_set, H0 build, sha256 8667b4fa88cf051658ada89e36e031b44789693f3366a5d9b3ed91e7f8e9843f)
+$ shasum -a 256 grant-set.bin root-pub.sec1   # copied from ~/.proxenos/selfhost/state/mesh/
+8dae2411f39f713e59f81c9625b42b8f13be5e21f30839b7c14e745602da2197  grant-set.bin
+9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c  root-pub.sec1
+$ verify_grant_set grant-set.bin root-pub.sec1 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 > verify-installed.json
+exit=0
+{"seq":5,"issued_at":null,"records":10}
+$ jq --arg seat $SEAT --arg subject $SUBJECT '<the §4a filter>' verify-installed.json
+[
+  {
+    "grant_id": "agent-fwd-mac-dev-from-odin-dev",
+    "requesters": [
+      "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+    ],
+    "keys": [
+      "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+    ],
+    "kinds": [
+      "userauth"
+    ],
+    "human_in_loop": false,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465
+  }
+]
+# (context, not the filter: every ssh-signing record at this seat)
+[{"grant_id":"agent-fwd-mac-dev-from-odin-dev","requesters":["c41d6486-5f89-4b3e-9e51-357baef8e1da"],"allow_self_requester":false,"subject_user":"656beaca-4a21-4808-9da1-ead65b06bdec"},{"grant_id":"ssh-signing-mac-dev-github-2","requesters":[],"allow_self_requester":true,"subject_user":"656beaca-4a21-4808-9da1-ead65b06bdec"}]
+
+## cross-check: the newest grant.set_installed row on mac-dev (the daemon's set)
+{"rows":81,"sequence":207195,"timestamp":"2026-09-23T18:10:00.756016Z","seq":5}
+
+## 3. Each named requester seat's host agent door (point-in-time; the only requester is odin-dev)
+path=/run/user/1000/proxenos-1000-agent.sock
+no door socket on odin-dev (no ssh_agent_forward_seat there; the container tier dials through its per-sandbox door, not a host door)
+
+## config change (one restart, 18:24:37Z stop → 18:24:42Z start): config.toml vs config.toml.pre-m46
+9a10,14
+> # gortyn/4.6 S7b (2026-09-23): R opens the host agent door to K = odin-dev and serves K' for the
+> # odin-dev container tier; ssh_agent_socket above stays the Bitwarden socket (F-01). Reverted at S7c cleanup.
+> ssh_agent_forward_seat = "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+> log_level = "info,mesh=debug"
+> 
+12a18
+> serve_agent = true
+
+## 4. Restart, and read the WARN lines back (proxd.out.log, from 18:24:42Z)
+2026-09-23T18:24:46.013219Z  INFO agent: upstream agent socket source="configured (config.toml)" path=/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock probe="ok"
+2026-09-23T18:24:46.023269Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review them once the set lands.
+2026-09-23T18:24:46.073738Z  INFO mesh: mesh_started policy=Production epoch=23 members=9 endpoint_id=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32
+2026-09-23T18:24:46.074293Z  WARN agent: the host agent door is OPEN: every process at this uid can ask the named seat to sign, under the owner's capabilities, and its requests are indistinguishable from the operator's own seat=c41d6486-5f89-4b3e-9e51-357baef8e1da source="configured (config.toml)" path=/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock
+2026-09-23T18:24:46.074323Z  INFO proxd: ready state_dir=/Users/dustin/.proxenos/selfhost/state socket=/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501.sock version="0.26.0"
+2026-09-23T18:24:46.080710Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat can ask for these keys grant_id=agent-fwd-mac-dev-from-odin-dev requesters=c41d6486-5f89-4b3e-9e51-357baef8e1da keys=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY kinds=userauth any_user=false users=core any_destination=false allow_unbound_destination=false destinations=SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk,SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA,SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY namespaces= human_in_loop=false not_before_unix=1790014465 expires_at_unix=1797790465 valid_now=true
+2026-09-23T18:24:46.080805Z  INFO grants: grant_set_installed seq=5 issued_at=1790015360 records=10 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="47a22b92-ecae-4dfc-8e0b-028ea98c47c9" source=file
+
+## arm (after the restart): proxenos-test-client cap arm-agent-forward c41d6486-5f89-4b3e-9e51-357baef8e1da
+{
+  "agent_brokering": {
+    "capability_id": "f232150c-2ff7-48e6-b9fc-797bd23d3151",
+    "state": "issued"
+  },
+  "agent_forward": {
+    "capability_id": "cc0930a2-eae2-4980-9f65-f3a70a8e96f1",
+    "state": "issued"
+  },
+  "label": "ssh-agent-forward:c41d6486-5f89-4b3e-9e51-357baef8e1da",
+  "seat": "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+}
+
+## proxenos-ssh (H0 66bacd6, from bundle run 35833574913) --state-dir ~/.proxenos/selfhost/state enable --force --identity-agent (AFTER R's last restart, future/0129)
+warning: /Users/dustin/.ssh/config.d/proxenos replaced content this tool did not write, or could not read back exactly. What this call wrote: daemon flags "--state-dir \"/Users/dustin/.proxenos/selfhost/state\"", and IdentityAgent "/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock". The previous contents were replaced, whatever they were. Its hook line carried the same daemon flags. `ssh -G <host>.mesh` shows what ssh uses now. Re-run with the flags this seat needs, and with --identity-agent, if either was not intended.
+wrote /Users/dustin/.ssh/config.d/proxenos
+unchanged /Users/dustin/.ssh/config
+enable: hosts named `*.mesh` now use the Proxenos host agent door /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock instead of your own ssh-agent (only the keys the key-holding seat's grant covers are offered). A short alias still uses an `IdentityAgent` you set earlier — typically under `Host *` — unless its own Host block carries this line above it. Re-run `enable --force --identity-agent` if proxd's socket path ever changes. To turn it off, regenerate WITHOUT the flag (`enable --force`) BEFORE unsetting the daemon's forward seat: once the door is gone this line points at nothing, and ssh does not fall back to your own agent.
+enable: `enable` cannot verify the door is ARMED — arming is a separate capability step. Arm it with: proxenos-test-client cap arm-agent-forward <SEAT_UUID>   (the seat is the daemon's `ssh_agent_forward_seat`; proxd logs this exact command when an unarmed door is asked)
+
+$ ssh -G 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh | grep -i identityagent
+identityagent /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock
+$ SSH_AUTH_SOCK=<door> ssh-add -l
+256 SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc (ED25519)
+256 SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w (ED25519)
+256 SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU (ED25519)
+exit=0
+
+# verdict: exactly one peer-requester WARN, agent-fwd-mac-dev-from-odin-dev, as reviewed; the door OPEN at the path enable froze; armed; K serves the three seq-5 keys through it.

@@ -47,16 +47,16 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseOptions, requireOptions, runMain } from "../gortyn-m24/common.mjs";
+import { parseOptions, requireOptions, runMainAsync } from "../gortyn-m24/common.mjs";
 import { SHA } from "../gortyn-evidence/g1-criteria.mjs";
 import {
-  ENDPOINT_HEX, FORWARDING_RECORDS, SEAT_UUIDS, connEvents, isMain, isoUs, joinRK, nearestRank, pathReports,
-  requireDecoded, streamOpens, streamShape, streamsOf, verdictFor,
+  ENDPOINT_HEX, FORWARDING_RECORDS, SEAT_UUIDS, connEvents, fileTail, isMain, isoUs, joinRK, logLines, nearestRank, pathReports,
+  requireDecoded, streamOpens, streamShape, streamsOf, verdictFor, windowLines,
 } from "./m46-common.mjs";
 
 const NAME = "demo-extract";
@@ -116,6 +116,136 @@ function pathTable(logText, hex, startUs, flipUs, restoreUs, endUs) {
     return { n: rs.length, kinds, rtt_median_ms: median(rs.map((p) => p.rtt_ms).filter((v) => v != null)), relay_urls: [...new Set(rs.map((p) => p.relay_url).filter(Boolean))].sort() };
   };
   return { pre: phase(startUs, flipUs), flipped: phase(flipUs, restoreUs + 1), post: phase(restoreUs + 1, endUs + 1) };
+}
+
+// --- the live view (S7b take 2) -------------------------------------------------
+//
+// Take 1's cast showed none of the roam: the rtt-probe runs silently for its
+// whole duration (it writes its samples only on exit), so the recording held
+// a banner, two exit codes and a tag-98 read taken AFTER the restore, which
+// printed both peers back on `direct`. The flipped phase had fallen to the
+// relay at ~425 ms behind a 9.7 s stall, and nothing on screen said so. The
+// ticker prints what IS live while the probe runs: the probe's phase marks as
+// it appends them, the Wi-Fi and tether state, and K's and T's newest
+// `path_report` in R's log, with a line for every path-kind change and every
+// conn event. `story` closes the take with the probe's own numbers and the
+// before / flipped / after path table. Both are presentation: the judge reads
+// the probe files and the harvests, never the cast.
+
+const PHASE_TEXT = {
+  start: "the probe opens its ssh session to T (sign 1) and starts typing",
+  "flip-start": "turning Wi-Fi off",
+  flip: "Wi-Fi is down: the session must move to the tether",
+  "restore-start": "turning Wi-Fi back on",
+  restore: "Wi-Fi is back",
+  end: "the probe stops typing",
+};
+
+/// One status line: seconds since the probe started, both interfaces, and
+/// each peer's newest report (kind, smoothed RTT, age).
+export function statusLine({ elapsedS, wifiUp, tetherUp, peers, nowUs }) {
+  const iface = (name, up) => `${name} ${up ? "up  " : "DOWN"}`;
+  const peer = ([name, p]) => (p ? `${name} ${p.path_kind.padEnd(6)} ${String(p.rtt_ms ?? "-").padStart(6)} ms (${Math.max(0, Math.round((nowUs - p.tsUs) / 1e6))}s ago)` : `${name} (no report yet)`);
+  return `  +${String(Math.round(elapsedS)).padStart(3, "0")}s  ${iface("wifi", wifiUp)}  ${iface("tether", tetherUp)}  |  ${Object.entries(peers).map(peer).join("   ")}`;
+}
+
+/// The live loop. `deps` makes it hermetic: `ifaceUp(name)`, `alive()`,
+/// `nowMs()`, `sleep(ms)`, `print(line)`, `readPhases()`. Besides the status
+/// line it prints, from R's log as they land: every agent stream R opens to
+/// K (its path, and whether it rode the existing tenant connection), every
+/// ssh bridge session to T that closes, every path-kind change and every
+/// conn event. It never reads K's or T's chain: those reads ride R's mesh and
+/// would add connections inside the window the survival read judges.
+export async function ticker(o, deps = {}) {
+  const now = deps.nowMs ?? (() => Date.now());
+  const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const print = deps.print ?? ((l) => process.stdout.write(`${l}\n`));
+  const ifaceUp = deps.ifaceUp ?? ((name) => { try { return /status: active/.test(execFileSync("ifconfig", [name], { encoding: "utf8" })); } catch { return false; } });
+  const alive = deps.alive ?? (() => { try { process.kill(Number(o["until-pid"]), 0); return true; } catch { return false; } });
+  const readPhases = deps.readPhases ?? (() => (existsSync(o.phases) ? readFileSync(o.phases, "utf8") : ""));
+  const tail = deps.tail ?? fileTail(o.log);
+  const peers = { K: o["k-hex"], T: o["t-hex"] };
+  // Each peer's last report BEFORE the ticker started (the log's last 256 KiB),
+  // so the first status line is not blank; events count only from the start.
+  const seedText = deps.seedText ?? (() => {
+    const size = statSync(o.log).size;
+    const n = Math.min(size, 256 * 1024);
+    const buf = Buffer.alloc(n);
+    const fd = openSync(o.log, "r");
+    try { readSync(fd, buf, 0, n, size - n); } finally { closeSync(fd); }
+    return buf.toString("utf8");
+  })();
+  const seeded = Object.fromEntries(Object.entries(peers).map(([name, hex]) => [name, pathReports(seedText, hex).filter((p) => p.tsUs != null).at(-1) ?? null]));
+  let opensSeen = 0;
+  let bridgeSeen = 0;
+  const everyMs = Number(o["every-s"] ?? 5) * 1000;
+  const t0 = now();
+  let startMs = null;
+  let phasesSeen = 0;
+  const kinds = { K: seeded.K?.path_kind ?? null, T: seeded.T?.path_kind ?? null };
+  const connSeen = { K: 0, T: 0 };
+  let nextStatus = 0;
+  const tick = () => {
+    const nowMs = now();
+    const marks = jsonl(readPhases());
+    for (const m of marks.slice(phasesSeen)) {
+      if (m.mark === "start") startMs = Math.round(m.unix * 1000);
+      const at = startMs == null ? 0 : (Math.round(m.unix * 1000) - startMs) / 1000;
+      if (PHASE_TEXT[m.mark]) print(`>>> +${at.toFixed(1)}s  ${PHASE_TEXT[m.mark]}`);
+    }
+    phasesSeen = marks.length;
+    const text = tail.since(tail.start);
+    const newest = {};
+    for (const [name, hex] of Object.entries(peers)) {
+      const rs = pathReports(text, hex).filter((p) => p.tsUs != null);
+      newest[name] = rs.at(-1) ?? seeded[name];
+      if (newest[name] && kinds[name] != null && newest[name].path_kind !== kinds[name]) {
+        print(`>>> ${name}'s path: ${kinds[name]} -> ${newest[name].path_kind} (smoothed RTT ${newest[name].rtt_ms ?? "-"} ms)`);
+      }
+      if (newest[name]) kinds[name] = newest[name].path_kind;
+      const ev = connEvents(text, hex);
+      for (const e of ev.slice(connSeen[name])) print(`>>> R ${e.kind} ${name} ${e.direction ?? ""}${e.reason ? ` reason=${e.reason}` : ""}`);
+      connSeen[name] = ev.length;
+    }
+    const rel = (tsUs) => (startMs == null || tsUs == null ? "" : `+${((tsUs / 1000 - startMs) / 1000).toFixed(1)}s  `);
+    const opens = streamOpens(text, SEAT_UUIDS["odin-dev"]);
+    for (const e of opens.slice(opensSeen)) {
+      print(`>>> ${rel(e.tsUs)}R -> K agent stream over ${e.path ?? "?"}, ${e.reused ? "reused=true: the SAME tenant connection, never re-dialed" : "reused=false: a NEW tenant connection"}`);
+    }
+    opensSeen = opens.length;
+    const closes = logLines(text, "ssh_stream_closed_dialed").filter((l) => l.fields.peer_device_uuid === SEAT_UUIDS.frigg);
+    for (const l of closes.slice(bridgeSeen)) {
+      print(`>>> ${rel(l.tsUs)}R's ssh bridge session to T closed after ${l.fields.duration_ms} ms, over ${l.fields.path_kind}`);
+    }
+    bridgeSeen = closes.length;
+    if (nowMs >= nextStatus) {
+      const elapsedS = ((nowMs - (startMs ?? t0)) / 1000);
+      print(statusLine({ elapsedS, wifiUp: ifaceUp(o["wifi-if"]), tetherUp: ifaceUp(o["tether-if"]), peers: newest, nowUs: nowMs * 1000 }));
+      nextStatus = nowMs + everyMs;
+    }
+  };
+  while (alive()) {
+    tick();
+    await sleep(500);
+  }
+  tick();
+  return 0;
+}
+
+/// The closing card: the probe's own numbers and the path table.
+export function storyLines({ probe, marks, logText, kHex, tHex }) {
+  const at = (name) => isoUs(marks.find((m) => m.mark === name)?.iso);
+  const [start, flip, restore, end] = [at("start"), at("flip"), at("restore"), at("end")];
+  const lines = ["", "-- what the roam did --"];
+  lines.push(`the session ${probe.survived ? "SURVIVED" : "DID NOT SURVIVE"}: ${probe.echoed}/${probe.keystrokes} keystrokes echoed across Wi-Fi -> tether -> Wi-Fi`);
+  lines.push(`longest stall ${(probe.max_inter_echo_gap_ms / 1000).toFixed(1)} s; first echo after Wi-Fi went down ${(probe.first_echo_after_flip_ms / 1000).toFixed(1)} s`);
+  if ([start, flip, restore, end].some((v) => v == null)) { lines.push("(the phase marks are incomplete; no path table)"); return lines; }
+  const fmt = (ph) => `${Object.entries(ph.kinds).map(([k, n]) => `${k} x${n}`).join(", ") || "none"} (median ${ph.rtt_median_ms ?? "-"} ms)`;
+  for (const [name, hex] of [["K", kHex], ["T", tHex]]) {
+    const t = pathTable(logText, hex, start, flip, restore, end);
+    lines.push(`${name}: before ${fmt(t.pre)} | Wi-Fi off ${fmt(t.flipped)} | after ${fmt(t.post)}`);
+  }
+  return lines;
 }
 
 /// The three survival reads + the probe's verdict. Returns `{problems,
@@ -320,7 +450,7 @@ export function syntheticDemo() {
   return { context: { preflight_at: t("00:00.000000"), bookmarks: { since: { r: 99, k: 499, t: 898 }, t_first: 897, t_sessions_after_since: 1 } }, rRows, kRows, tRows, rLog, phases, marks, probe: { survived: true, max_inter_echo_gap_ms: 900 } };
 }
 
-function selfTest() {
+async function selfTest() {
   let checks = 0;
   const base = syntheticDemo();
   const clean = judgeDemo(base);
@@ -407,23 +537,97 @@ function selfTest() {
     rmSync(root, { recursive: true, force: true });
   }
 
+  // ticker: phase marks, a path-kind change, a conn event and an interface
+  // drop each print as they land; a status line every `every-s`.
+  {
+    const K_HEX = ENDPOINT_HEX["odin-dev"];
+    const T_HEX = ENDPOINT_HEX.frigg;
+    const base = Date.UTC(2026, 8, 23, 19, 0, 0);
+    const iso = (ms) => new Date(ms).toISOString().replace("Z", "000Z");
+    const pr = (ms, hex, kind, rtt) => `${iso(ms)} DEBUG mesh: path_report peer=${hex} direction=they_dialed path_kind=${kind} rtt_ms=${rtt} relay_url=-`;
+    const mk = (ms, mark) => JSON.stringify({ mark, unix: ms / 1000, iso: new Date(ms).toISOString() });
+    // Per tick: [log lines, phase lines, wifi up].
+    const script = [
+      [[pr(base, K_HEX, "direct", 4.3), pr(base, T_HEX, "direct", 5.4)], [mk(base, "start")], true],
+      [[], [mk(base + 60_000, "flip-start"), mk(base + 60_200, "flip")], false],
+      [[pr(base + 70_000, K_HEX, "relay", 424.8), `${iso(base + 71_000)}  INFO mesh: conn_closed peer=${T_HEX} direction=we_dialed reason=idle`,
+        `${iso(base + 75_000)} DEBUG mesh: agent forwarding stream accepted peer_device_uuid=${SEAT_UUIDS["odin-dev"]} path="relay" reused=true`,
+        `${iso(base + 75_300)}  INFO grants: ssh_stream_closed_dialed peer_device_uuid=${SEAT_UUIDS.frigg} target_service=ssh bytes_up=1 bytes_down=1 duration_ms=297 path_kind=relay dial_kind="warm" dial_us=1 clean=false`], [], false],
+    ];
+    let i = -1; let log = ""; let phases = ""; let clock = base;
+    const out = [];
+    const deps = {
+      nowMs: () => clock,
+      sleep: async () => { clock += 500; },
+      print: (l) => out.push(l),
+      alive: () => { i++; if (i < script.length) { log += script[i][0].map((l) => `${l}\n`).join(""); phases += script[i][1].map((l) => `${l}\n`).join(""); } return i < script.length; },
+      ifaceUp: (name) => (name === "en0" ? script[Math.min(i, script.length - 1)][2] : true),
+      readPhases: () => phases,
+      tail: { start: 0, since: () => log },
+      seedText: pr(base - 9_000, K_HEX, "direct", 4.2),
+    };
+    await ticker({ "k-hex": K_HEX, "t-hex": T_HEX, "wifi-if": "en0", "tether-if": "en9", "every-s": "0" }, deps);
+    const text = out.join("\n");
+    assert.match(text, />>> \+0\.0s  the probe opens its ssh session/); checks++;
+    assert.match(text, />>> \+60\.0s  turning Wi-Fi off/); checks++;
+    assert.match(text, />>> \+60\.2s  Wi-Fi is down/); checks++;
+    assert.match(text, />>> K's path: direct -> relay \(smoothed RTT 424\.8 ms\)/); checks++;
+    assert.match(text, />>> R conn_closed T we_dialed reason=idle/); checks++;
+    assert.match(text, /wifi DOWN\s+tether up\s+\|\s+K relay /); checks++;
+    assert.match(text, />>> \+75\.0s  R -> K agent stream over relay, reused=true: the SAME tenant connection/); checks++;
+    assert.match(text, />>> \+75\.3s  R's ssh bridge session to T closed after 297 ms, over relay/); checks++;
+    assert(!/T's path/.test(text), "T never changed kind, so no T transition line"); checks++;
+    // No live report yet: the status line shows the seeded one.
+    const seedOut = [];
+    await ticker({ "k-hex": K_HEX, "t-hex": T_HEX, "wifi-if": "en0", "tether-if": "en9" }, {
+      nowMs: () => base, sleep: async () => {}, print: (l) => seedOut.push(l), alive: () => false, ifaceUp: () => true,
+      readPhases: () => "", tail: { start: 0, since: () => "" }, seedText: pr(base - 9_000, K_HEX, "direct", 4.2),
+    });
+    assert.match(seedOut.join("\n"), /K direct\s+4\.2 ms \(9s ago\)\s+T \(no report yet\)/); checks++;
+  }
+
+  // storyLines: the probe's numbers and the path table around the flip.
+  {
+    const K_HEX = ENDPOINT_HEX["odin-dev"];
+    const T_HEX = ENDPOINT_HEX.frigg;
+    const t = (s) => `2026-09-23T19:0${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.000000Z`;
+    const logText = [[10, K_HEX, "direct", 4.3], [70, K_HEX, "relay", 424.8], [130, K_HEX, "direct", 4.1], [10, T_HEX, "direct", 5.4], [80, T_HEX, "relay", 423]]
+      .map(([s, hex, kind, rtt]) => `${t(s)} DEBUG mesh: path_report peer=${hex} direction=they_dialed path_kind=${kind} rtt_ms=${rtt} relay_url=-`).join("\n");
+    const marks = [["start", 0], ["flip", 60], ["restore", 120], ["end", 180]].map(([mark, s]) => ({ mark, iso: t(s) }));
+    const lines = storyLines({ probe: { survived: true, echoed: 1784, keystrokes: 1784, max_inter_echo_gap_ms: 9692, first_echo_after_flip_ms: 9592.2 }, marks, logText, kHex: K_HEX, tHex: T_HEX });
+    assert.match(lines.join("\n"), /SURVIVED: 1784\/1784/); checks++;
+    assert.match(lines.join("\n"), /longest stall 9\.7 s; first echo after Wi-Fi went down 9\.6 s/); checks++;
+    assert(lines.includes("K: before direct x1 (median 4.3 ms) | Wi-Fi off relay x1 (median 424.8 ms) | after direct x1 (median 4.1 ms)"), lines.join("\n")); checks++;
+    assert.match(storyLines({ probe: { survived: false, echoed: 1, keystrokes: 2, max_inter_echo_gap_ms: 1, first_echo_after_flip_ms: 1 }, marks: [], logText: "", kHex: K_HEX, tHex: T_HEX }).join("\n"), /DID NOT SURVIVE[\s\S]*marks are incomplete/); checks++;
+  }
+
   console.log(`${NAME} self-test: ${checks} checks, OK`);
 }
 
 if (isMain(import.meta.url)) {
   if (process.argv.includes("--self-test")) {
-    try { selfTest(); } catch (e) { console.error(`${NAME} self-test FAILED: ${e.stack || e.message}`); process.exit(1); }
+    selfTest().catch((e) => { console.error(`${NAME} self-test FAILED: ${e.stack || e.message}`); process.exit(1); });
   } else {
-    runMain(NAME, () => {
+    runMainAsync(NAME, async () => {
       const sub = process.argv[2];
       const options = parseOptions(process.argv.slice(3), {});
       if (sub === "judge") return judgeCmd(options);
+      if (sub === "ticker") {
+        requireOptions(options, ["log", "phases", "k-hex", "t-hex", "wifi-if", "tether-if", "until-pid"], ["every-s"]);
+        return await ticker(options);
+      }
+      if (sub === "story") {
+        requireOptions(options, ["probe", "phases", "log", "k-hex", "t-hex", "since-iso"], []);
+        const logText = windowLines(readFileSync(options.log, "utf8"), isoUs(options["since-iso"]), Number.MAX_SAFE_INTEGER);
+        for (const l of storyLines({ probe: JSON.parse(readFileSync(options.probe, "utf8")), marks: jsonl(readFileSync(options.phases, "utf8")), logText, kHex: options["k-hex"], tHex: options["t-hex"] })) process.stdout.write(`${l}\n`);
+        return 0;
+      }
       if (sub === "render-typescript") {
         requireOptions(options, ["cast", "out"], []);
         writeFileSync(options.out, renderTypescript(readFileSync(options.cast, "utf8")));
         return 0;
       }
-      process.stderr.write("usage: demo-extract.mjs judge|render-typescript ... | --self-test\n");
+      process.stderr.write("usage: demo-extract.mjs judge|render-typescript|ticker|story ... | --self-test\n");
       return 2;
     });
   }

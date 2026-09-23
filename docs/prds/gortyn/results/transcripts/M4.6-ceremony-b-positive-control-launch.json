@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "ba8c9a6d-82c7-48e0-9447-e45c2beb5526",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "9b4a0d9b-aa65-40e5-8810-398cc47d7b31",
+    "network_policy_capability_id": "c898a6df-7c33-4aaa-b6b1-3207b18327d1",
+    "sandbox_id": "726b7301-383b-4b0b-b934-4bbd6d0d25b7",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "CmNoYW5nZWQgMiBwYWNrYWdlcyBpbiAzcwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 7282
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh-add -l; echo \"ssh-add exit=$?\"; ssh -T -o BatchMode=yes -o ConnectTimeout=20 git@github.com; echo \"ssh -T exit=$? (1 is GitHub normal no-shell exit)\""
+      ],
+      "ended_ns": 1790196276781367000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790196275927004000,
+      "stderr_base64": "SGkgcHJveGVub3Mtc3lzdGVtcy9hZ2VudC1kb29yLXNjcmF0Y2ghIFlvdSd2ZSBzdWNjZXNzZnVsbHkgYXV0aGVudGljYXRlZCwgYnV0IEdpdEh1YiBkb2VzIG5vdCBwcm92aWRlIHNoZWxsIGFjY2Vzcy4K",
+      "stdout_base64": "MjU2IFNIQTI1NjpkMEFGT1R3MWU5TjkzcDk5T0FUT1M0RXE0clMyNjIrU2oxQXB2TmpBQ0JZIFNIQTI1NjpkMEFGT1R3MWU5TjkzcDk5T0FUT1M0RXE0clMyNjIrU2oxQXB2TmpBQ0JZIChFRDI1NTE5KQpzc2gtYWRkIGV4aXQ9MApzc2ggLVQgZXhpdD0xICgxIGlzIEdpdEh1YiBub3JtYWwgbm8tc2hlbGwgZXhpdCkK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 852
+    }
+  ]
+}

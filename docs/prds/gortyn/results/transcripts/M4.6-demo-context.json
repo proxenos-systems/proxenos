@@ -1,0 +1,73 @@
+{
+  "preflight_at": "2026-09-23T19:38:19.720Z",
+  "all_pass": true,
+  "checks": [
+    "PASS the demo key's public half is SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU",
+    "PASS ssh -G names the IdentityAgent door and it is a socket (/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock)",
+    "PASS the door, demo key and ssh config paths carry no whitespace",
+    "PASS no tunnel up (wg show empty, no connected scutil --nc service)",
+    "PASS Wi-Fi (en0) active",
+    "PASS the tether (en9) active — the flip needs somewhere to go",
+    "PASS no ssh ControlMaster to T at the configured ControlPath",
+    "PASS the door lists exactly the three seq-5 forwarding keys (counted, control, demo)",
+    "PASS ssh to odin-dev does not sign through the door",
+    "PASS ssh to frigg-mesh does not sign through the door",
+    "PASS K's upstream agent holds the demo key",
+    "PASS a path_report for K AND T in the last 60 s of R's log (log_level info,mesh=debug)",
+    "PASS demo uses spent (4, from K's chain) <= cap (44)",
+    "PASS rtt-probe --self-test",
+    "PASS warm-up ssh core@T.mesh true (1 use)"
+  ],
+  "r_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+  "k_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+  "t_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+  "demo_key": "/Users/dustin/m46/keys/agent-fwd-demo-2026-09.pub",
+  "demo_key_fp": "SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU",
+  "demo_grant_id": "agent-fwd-odin-dev-from-mac-dev-demo",
+  "door": "/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock",
+  "ssh_config": null,
+  "wifi_if": "en0",
+  "tether_if": "en9",
+  "probe": {
+    "interval_ms": 100,
+    "duration_s": 180,
+    "flip_at_s": 60,
+    "restore_at_s": 120
+  },
+  "uses_spent_before": 4,
+  "uses_cap": 44,
+  "clocks": {
+    "r": "2026-09-23T19:38:19Z",
+    "k": "2026-09-23T19:38:18Z",
+    "t": "2026-09-23T19:38:18Z"
+  },
+  "r": {
+    "test_client": "/Users/dustin/.proxenos/selfhost/bin/proxenos-test-client-66bacd6",
+    "state_dir": "/Users/dustin/.proxenos/selfhost/state",
+    "log": "/Users/dustin/.proxenos/selfhost/logs/proxd.out.log"
+  },
+  "k": {
+    "ssh": "odin-dev",
+    "test_client": "/home/dustin/.proxenos/selfhost/bin/proxenos-test-client-66bacd6",
+    "state_dir": "/home/dustin/.proxenos/selfhost/state"
+  },
+  "t": {
+    "ssh": "frigg-mesh",
+    "test_client": "/var/home/core/.proxenos/selfhost/bin/proxenos-test-client-66bacd6",
+    "state_dir": "/var/home/core/.proxenos/selfhost/state"
+  },
+  "bookmarks": {
+    "since": {
+      "r": 226026,
+      "k": 26266,
+      "t": 3793
+    },
+    "t_first": 3774,
+    "t_sessions_after_since": 1,
+    "until": {
+      "r": 226259,
+      "k": 26302,
+      "t": 3818
+    }
+  }
+}

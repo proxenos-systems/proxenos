@@ -106,6 +106,12 @@ export const SSH_AGENTC_SIGN_REQUEST = 13;
 /// bind (index 0) → identities (1) → sign (2), closing with `requests: 3`
 /// (the M4-ops positive control's rows show the same order on the local door).
 export const SSH_AGENTC_EXTENSION = 27;
+/// OpenSSH's final userauth failure, `Permission denied (<methods>)`, with
+/// publickey among the methods. The list is the SERVER's: frigg's sshd
+/// answers `(publickey,gssapi-keyex,gssapi-with-mic,password)`, so a literal
+/// `(publickey)` matched only the self-tests' canned line (S7c, 2026-09-23 —
+/// the omission dial's own stderr showed the fleet form before the twin ran).
+export const PUBLICKEY_DENIED_RE = /Permission denied \((?:[\w-]+,)*publickey(?:,[\w-]+)*\)/;
 
 // --- time --------------------------------------------------------------------
 
@@ -321,15 +327,27 @@ export const PATH_LOOKBACK_US = 15_000_000;
 /// `path_report` RTT (ms values) against the median `time=` of a ping
 /// series, within max(1 ms, 25 % of the ping median). Medians are null when
 /// a side has no samples; `agrees` is false then.
+///
+/// `steady` bounds every report, not just the median: each one must lie
+/// within the same tolerance of the path median. A median check alone lets
+/// a jump in the smoothed RTT through when it covers under half the reports,
+/// and a jumped report inflates its samples' path term, which lowers
+/// `p95(added − path RTT)` in the gate's favour. S7b saw exactly that on R:
+/// R's estimate of K's presence connection took intermittent multi-second
+/// samples (the EWMA reading 4 → 849 ms) while K's estimate of the same
+/// connection held at ~4 ms.
 export function icmpCrossCheck(pathRttsMs, pingText) {
   const pings = [...pingText.matchAll(/time[=<]([0-9.]+)\s*ms/g)].map((m) => Math.round(Number(m[1]) * 1000));
-  const pathMedian = nearestRank(pathRttsMs.map((v) => v * 1000), 0.5);
+  const pathUs = pathRttsMs.map((v) => v * 1000);
+  const pathMedian = nearestRank(pathUs, 0.5);
   const pingMedian = nearestRank(pings, 0.5);
   const path_median_us = pathMedian == null ? null : Math.round(pathMedian);
   const ping_median_us = pingMedian == null ? null : Math.round(pingMedian);
   const tolerance_us = ping_median_us == null ? null : Math.max(1000, Math.round(0.25 * ping_median_us));
   const agrees = path_median_us != null && ping_median_us != null && Math.abs(path_median_us - ping_median_us) <= tolerance_us;
-  return { path_n: pathRttsMs.length, ping_n: pings.length, path_median_us, ping_median_us, tolerance_us, agrees };
+  const path_max_dev_us = path_median_us == null ? null : Math.round(Math.max(...pathUs.map((v) => Math.abs(v - path_median_us))));
+  const steady = path_max_dev_us != null && tolerance_us != null && path_max_dev_us <= tolerance_us;
+  return { path_n: pathRttsMs.length, ping_n: pings.length, path_median_us, ping_median_us, tolerance_us, agrees, path_max_dev_us, steady };
 }
 
 /// Reads only what a log gains after `start` (its size when the tail was
@@ -716,6 +734,13 @@ function selfTest() {
     assert.deepEqual([pct.tolerance_us, pct.agrees], [5000, true], "the 25 % arm above 4 ms"); checks++;
     assert.equal(icmpCrossCheck([], ping("1.5")).agrees, false); checks++;
     assert.equal(icmpCrossCheck([1.5], "no samples").agrees, false); checks++;
+    // steady: the S7b shape — a median that agrees while one decaying jump
+    // (under half the reports) is 800 ms off it — is NOT steady.
+    const jumped = icmpCrossCheck([4.1, 4.2, 4.1, 4.3, 848.8, 650.8, 4.2], ping("3.3"));
+    assert.deepEqual([jumped.agrees, jumped.steady, jumped.path_max_dev_us], [true, false, 844600]); checks++;
+    const jitter = icmpCrossCheck([3.7, 4.5, 4.1, 3.9], ping("3.3"));
+    assert.deepEqual([jitter.agrees, jitter.steady, jitter.path_max_dev_us], [true, true, 600], "the fleet's measured ±0.4 ms jitter is steady"); checks++;
+    assert.equal(icmpCrossCheck([], ping("1.5")).steady, false); checks++;
   }
 
   // fileTail: only the bytes appended after the tail was taken.

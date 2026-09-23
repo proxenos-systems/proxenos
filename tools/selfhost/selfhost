@@ -7,7 +7,8 @@
 #
 # This daemon powers the in-repo offload tooling (/draft-commit, /draft-critic,
 # /local-summarize), which POST to proxd's HTTP endpoint at
-# http://127.0.0.1:8645 (PROXENOS_ENDPOINT), routed to a local oMLX at :8000.
+# http://127.0.0.1:8645 (PROXENOS_ENDPOINT), routed to whichever backends the
+# daemon has registered (SELFHOST_BACKENDS at install; none by default).
 #
 # It is a FULLY SEPARATE artifact from the dev/test build tree: its binary
 # lives in ~/.proxenos/selfhost/bin (a COPY, never target/ — signed on macOS),
@@ -30,12 +31,12 @@
 #
 # Usage: tools/selfhost/selfhost <command> [args]
 #   install            first-time setup: dirs, config, signed binary, LaunchAgent,
-#                      oMLX backend registration
+#                      SELFHOST_BACKENDS registration
 #   update             build current tree -> sign -> smoke -> swap current ->
 #                      restart -> verify (auto-rollback on failure). Prints old->new.
 #   rollback           point current back to lkg -> restart. Instant recovery.
 #   promote            mark the running build as lkg (after you confirm it's good)
-#   status             current/lkg sha, daemon up?, :8645 + :8000 reachable, app, aliases
+#   status             current/lkg sha, daemon up?, :8645, registered backends, app, aliases
 #   app                build + launch the Tauri control-plane app wired to this daemon
 #   app-stop           stop the control-plane app
 #   start | stop       load / unload the daemon LaunchAgent
@@ -43,14 +44,14 @@
 #   uninstall [--purge]  remove the LaunchAgent (--purge also deletes ~/.proxenos/selfhost)
 #
 # Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
-#   SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
+#   SELFHOST_HTTP_LISTEN, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
 #   Sandbox-capable build: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE point
 #   at REAL prebuilt images (unset = the fast routing-only hatch). NOTE the hatch
 #   is macOS-ONLY: on Linux proxd unpacks the embedded rootfs unconditionally at
 #   boot and hard-errors on an empty archive, so SELFHOST_BASE_IMAGE is REQUIRED
 #   there even for a routing-only daemon (see tools/selfhost/README.md). Backends:
 #   SELFHOST_BACKENDS = newline-separated `backend register` arg-strings, one
-#   backend per line, kind-agnostic (unset = the default local oMLX).
+#   backend per line, kind-agnostic (unset = none registered).
 
 set -euo pipefail
 
@@ -85,8 +86,6 @@ UNIT_PATH="$UNIT_DIR/$UNIT"
 
 # --- Config (overridable) ---------------------------------------------------
 HTTP_LISTEN="${SELFHOST_HTTP_LISTEN:-127.0.0.1:8645}"
-OMLX_ENDPOINT="${SELFHOST_OMLX_ENDPOINT:-http://127.0.0.1:8000/v1}"
-OMLX_BASE="${OMLX_ENDPOINT%/v1}"
 SMOKE_PORT="${SELFHOST_SMOKE_PORT:-8646}"
 PROFILE="${SELFHOST_PROFILE:-release}"
 # Mesh is the workspace default since 2026-08-07 (the ADR 0015 addendum), so
@@ -921,10 +920,11 @@ register_one_backend() {
         || warn "backend register failed for: $args — register it by hand (see tools/offload/README.md)"
 }
 
-# On install, register the daemon's backend(s). With SELFHOST_BACKENDS set, each
-# non-empty line is a full `backend register` argument string (one backend per
-# line) — fully flexible + kind-agnostic. Unset → the default keyless local oMLX
-# at $OMLX_ENDPOINT that powers the offload tooling (the pre-0.10.6 behavior).
+# On install, register the daemon's backend(s): each non-empty line of
+# SELFHOST_BACKENDS is a full `backend register` argument string (one backend
+# per line) — fully flexible + kind-agnostic. Unset registers nothing: a seat's
+# engine is a per-seat fact (oMLX is macOS-only; the Linux seats run llama.cpp
+# or vLLM), so a default here was wrong on every seat it did not describe.
 register_backend() {
     # Prefer the copy stamp() installed beside the daemon: on a seat with no
     # checkout it is the only one, and it tracks whatever is actually running.
@@ -940,15 +940,41 @@ $SELFHOST_BACKENDS
 EOF_BACKENDS
         return 0
     fi
-    if "$TEST_CLIENT" --state-dir "$STATE_DIR" backend list 2>/dev/null | grep -qi "mlx"; then
-        info "oMLX backend already registered"
+    # A re-install keeps what store.db already holds; only a seat with none is
+    # warned about.
+    local rows
+    if rows="$(backend_rows)" && [ -n "$rows" ]; then
+        info "SELFHOST_BACKENDS is unset — keeping the $(printf '%s\n' "$rows" | wc -l | tr -d ' ') backend(s) already registered"
         return 0
     fi
-    info "registering local oMLX backend ($OMLX_ENDPOINT)..."
-    "$TEST_CLIENT" --state-dir "$STATE_DIR" backend register \
-        --kind mlx --paging-policy demand-paged --endpoint "$OMLX_ENDPOINT" \
-        --concurrency-budget 4 --concurrency-profile concurrent-ok \
-        || warn "backend register failed — register it by hand (see tools/offload/README.md)"
+    warn "SELFHOST_BACKENDS is unset — no backend registered. Register one by hand (tools/selfhost/README.md, Backends) for inference to route."
+}
+
+# The daemon's registered backends as `kind endpoint reachability` lines, from
+# `backend list` — the daemon's own advisory reachability, not a probe from
+# here. awk rather than jq so a bundle seat needs nothing extra; RS="}" splits
+# the array into objects. Fails when there is no client or the daemon does not
+# answer, which the caller reports as unavailable rather than as "none".
+backend_rows() {
+    local json
+    [ -x "$BIN_DIR/test-client" ] && TEST_CLIENT="$BIN_DIR/test-client"
+    [ -x "$TEST_CLIENT" ] || return 1
+    json="$("$TEST_CLIENT" --state-dir "$STATE_DIR" backend list 2>/dev/null)" || return 1
+    printf '%s\n' "$json" | awk '
+        function field(s, key) {
+            if (!match(s, "\"" key "\"[ \t\r\n]*:[ \t\r\n]*\"[^\"]*\"")) return ""
+            s = substr(s, RSTART, RLENGTH)
+            sub(/^[^:]*:[ \t\r\n]*"/, "", s)
+            sub(/"$/, "", s)
+            return s
+        }
+        BEGIN { RS = "}" }
+        {
+            kind = field($0, "kind")
+            if (kind == "") next
+            reach = field($0, "reachability")
+            print kind, field($0, "endpoint_url"), (reach == "" ? "unknown" : reach)
+        }'
 }
 
 # Warn (non-fatal) if the auto-seeded `claude-code` recipe is absent. The daemon
@@ -1242,7 +1268,7 @@ cmd_app_stop() {
 }
 
 cmd_status() {
-    local cur lkg dcode dstate ocode astate cur_target lkg_target prov lkg_prov
+    local cur lkg dcode dstate astate cur_target lkg_target prov lkg_prov rows kind endpoint reach
     cur="$(link_sha "$CURRENT")"
     lkg="$(link_sha "$LKG")"
     cur_target="$(readlink "$CURRENT" 2>/dev/null || true)"
@@ -1255,7 +1281,6 @@ cmd_status() {
         if svc_loaded; then dstate="active"; else dstate="inactive"; fi
     fi
     dcode="$(http_code "http://$HTTP_LISTEN/healthz")"
-    ocode="$(http_code "$OMLX_BASE/v1/models")"
     if app_running; then
         astate="running (pid $(app_pid), build $(cat "$APP_SHA_FILE" 2>/dev/null || echo '?'))"
     else
@@ -1276,8 +1301,17 @@ cmd_status() {
     fi
     printf '  endpoint      : http://%s  ->  %s\n' "$HTTP_LISTEN" \
         "$([ "$dcode" = 200 ] && echo 'up (200)' || echo "DOWN ($dcode)")"
-    printf '  oMLX backend  : %s  ->  %s\n' "$OMLX_BASE" \
-        "$([ "$ocode" = 200 ] && echo 'up (200)' || echo "DOWN ($ocode)")"
+    local rows_ok=1
+    rows="$(backend_rows)" || rows_ok=0
+    if [ "$rows_ok" = 0 ]; then
+        printf '  backends      : unavailable (backend list did not answer)\n'
+    elif [ -z "$rows" ]; then
+        printf '  backends      : none registered\n'
+    else
+        while read -r kind endpoint reach; do
+            printf '  backend       : %s %s  ->  %s\n' "$kind" "$endpoint" "$reach"
+        done <<<"$rows"
+    fi
     printf '  control app   : %s\n' "$astate"
 
     if [ "$dcode" = 200 ]; then
@@ -1289,7 +1323,15 @@ cmd_status() {
     [ "$(origin_field "$cur_target.origin" origin)" = branch-bundle ] \
         && warn "current build is an UNATTESTED branch bundle — 'selfhost update --from latest' restores an attested main build."
     [ "$cur" != "$lkg" ] && warn "current ($cur) != lkg ($lkg) — running an unpromoted build."
-    [ "$ocode" != 200 ] && warn "oMLX is unreachable at $OMLX_BASE — start it (port 8000) for inference to route."
+    [ "$rows_ok" = 1 ] && [ -z "$rows" ] \
+        && warn "no backend is registered — register one (tools/selfhost/README.md, Backends) for inference to route."
+    if [ "$rows_ok" = 1 ] && [ -n "$rows" ]; then
+        while read -r kind endpoint reach; do
+            if [ "$reach" != reachable ]; then
+                warn "$kind backend at $endpoint reports '$reach' — start it for inference to route there."
+            fi
+        done <<<"$rows"
+    fi
     return 0
 }
 
@@ -1349,7 +1391,7 @@ selfhost — manage the persistent self-hosted Proxenos dogfood daemon.
 
 Usage: tools/selfhost/selfhost <command> [args]
   install [--from R] first-time setup: dirs, config, signed binary, LaunchAgent,
-                     oMLX backend registration
+                     SELFHOST_BACKENDS registration
   update  [--from R] build current tree -> sign -> smoke -> swap current ->
                      restart -> verify (auto-rollback on failure). Prints old->new.
 
@@ -1382,7 +1424,7 @@ Usage: tools/selfhost/selfhost <command> [args]
   attested main build.
   rollback           point current back to lkg -> restart. Instant recovery.
   promote            mark the running build as lkg (after you confirm it's good)
-  status             current/lkg sha, daemon up?, :8645 + :8000 reachable, app, aliases
+  status             current/lkg sha, daemon up?, :8645, registered backends, app, aliases
   app                build + launch the Tauri control-plane app, wired to THIS
                      daemon (auto-connects); re-run to resync it after changes
   app-stop           stop the control-plane app
@@ -1391,14 +1433,14 @@ Usage: tools/selfhost/selfhost <command> [args]
   uninstall [--purge]  remove the LaunchAgent + app (--purge also deletes ~/.proxenos/selfhost)
 
 Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
-  SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
+  SELFHOST_HTTP_LISTEN, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
   Bundles: SELFHOST_ARTIFACT (a path) / SELFHOST_ARTIFACT_REF (latest|tag) are
   the env twins of --from, SELFHOST_ARTIFACT_TAG of --tag; SELFHOST_GH_REPO
   overrides the source repo; SELFHOST_ALLOW_UNATTESTED=1 accepts a bundle with
   no provenance attestation.
   Sandbox-capable: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE = real prebuilt
   images (unset = routing-only). SELFHOST_BACKENDS = newline-separated
-  `backend register` arg-strings, one backend per line (unset = local oMLX).
+  `backend register` arg-strings, one backend per line (unset = none registered).
 USAGE
 }
 

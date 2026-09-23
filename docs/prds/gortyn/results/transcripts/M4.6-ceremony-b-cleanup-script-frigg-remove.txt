@@ -1,0 +1,17 @@
+#!/bin/bash
+# gortyn/4.6 S7c cleanup — remove frigg's forwarding-keys file (operator-run: the session's tool
+# policy refuses remote authorized_keys writes). Every record naming these keys was omitted at
+# seq 7; `ignition` (thor's key) and `authorized_keys` (odin-dev's dialer key) are NOT touched.
+# Transcript beside this script.
+set -euo pipefail
+OUT=~/grant-evidence/4.6/s7c/frigg-remove-forwarding-file.txt
+{
+  echo "# $(date -u +%FT%TZ) remove ~core/.ssh/authorized_keys.d/proxenos-agent-forward on frigg (5 keys: counted, control, demo, thor scratch, detach)"
+  ssh -o BatchMode=yes frigg-mesh 'set -e
+    d=$HOME/.ssh/authorized_keys.d
+    echo "## before"; ls -laZ $d; sha256sum $d/* $HOME/.ssh/authorized_keys
+    rm -f $d/proxenos-agent-forward
+    echo "## after"; ls -laZ $d; sha256sum $d/* $HOME/.ssh/authorized_keys'
+  echo "## a fresh login still works (Bitwarden key via ignition, over the mesh):"
+  ssh -o BatchMode=yes frigg-mesh 'echo "admitted-as $(id -un) on $(hostname)"'
+} 2>&1 | tee "$OUT"

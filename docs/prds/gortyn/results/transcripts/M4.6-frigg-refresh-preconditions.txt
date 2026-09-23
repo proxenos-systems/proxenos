@@ -1,0 +1,68 @@
+# M4.6-frigg-refresh-preconditions — 2026-09-23T17:27:53Z host=frigg user=core
+--- lan address (ipv4.method, nmcli)
+192.168.1.21/24
+manual
+--- sshd units
+active
+inactive
+inactive
+KillMode=process
+--- listener
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+--- sudo
+core NOPASSWD: ok
+--- legacy .loopback-state
+owner=service
+socket_unit=
+service_unit=sshd.service
+port=22
+--- sshd_config.d
+total 48
+drwx------. 2 root root 4096 Sep 17 04:37 .
+drwxr-xr-x. 4 root root 4096 Sep 17 04:37 ..
+-rw-r--r--. 1 root root   61 Sep  1 19:53 .loopback-state
+-rw-r--r--. 1 root root   38 Sep  1 19:53 .loopback-verified
+-rw-r--r--. 1 root root  176 Sep  1 19:53 10-proxenos-loopback.conf
+-rw-r--r--. 1 root root  210 Sep 16 07:43 40-disable-passwords.conf
+-rw-r--r--. 1 root root  200 Sep  1 18:44 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root  412 Sep 16 07:43 40-redhat-crypto-policies.conf
+-rw-------. 1 root root  360 Sep 16 07:43 50-redhat.conf
+-rw-r--r--. 1 root root   65 Sep 16 07:43 90-afterburn-authorized-keys-file.conf
+-rw-r--r--. 1 root root  147 Sep 16 07:43 90-enable-localhost-passwords.conf
+-rw-r--r--. 1 root root   65 Sep 16 07:43 91-ignition-authorized-keys-file.conf
+--- sshd -T
+listenaddress 127.0.0.1:22
+listenaddress [::1]:22
+persourcepenaltyexemptlist 127.0.0.0/8,::1
+authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys.d/*
+--- authorized_keys.d (not touched)
+total 8
+drwx------. 2 core core  52 Sep 21 18:19 .
+drwx------. 3 core core  54 Sep  1 19:33 ..
+-rw-------. 1 core core 101 Jun 27 00:00 ignition
+-rw-------. 1 core core 581 Sep 21 18:19 proxenos-agent-forward
+1678da49a35be3a11518dee94953715fb493700592022c4f05773e2437f3e0ca  /var/home/core/.ssh/authorized_keys.d/ignition
+703e1fd4f50a1a7fb607ecf8c1e74b944226f74498f5c9e6092adda41d2b3122  /var/home/core/.ssh/authorized_keys.d/proxenos-agent-forward
+--- legacy dead-man remnants (expect none)
+--- script copies
+fe5b70c2c71663a79716a2b891e345c4e234ce0d92e49f50062c3e7397e86fea  /var/home/core/loopback-sshd-linux.sh
+90e703488072e9f39d8fc32cad31908c75089cb577d445c12d9661eea94d9e51  /tmp/loopback-sshd-linux.sh
+d410a9dd55a4cbdb5e7c98d0f8024b7eaad7fe90402ba716e177a78b00efbee9  /var/home/core/loopback-sshd-linux-ce7b63c6-retired.sh
+--- selinux
+Enforcing
+--- rpm-ostree (no staged deployment)
+Deployments:
+  ostree-image-signed:docker://ghcr.io/ublue-os/ucore-hci:lts
+● ostree-image-signed:docker://ghcr.io/ublue-os/ucore-hci:lts
+  ostree-image-signed:docker://ghcr.io/ublue-os/ucore-hci:lts
+--- selfhost
+/var/home/core/.proxenos/selfhost/bin/proxd-ddd6922
+/var/home/core/.proxenos/selfhost/bin/proxd-ddd6922
+acacec5b80cf856f2f82a4c07e63fcfa915f97f173b3c6e9dd3d74839ba6c665  /var/home/core/.proxenos/selfhost/bin/selfhost
+--- self-test (current script, sudo)
+SKIP  bare --dry-run writes nothing (this box already has /etc/ssh/sshd_config.d/10-proxenos-loopback.conf)
+SKIP  bare --dry-run writes nothing (this box already has /tmp/loopback-linux-self-test.gHDNjK/armed-box/10-proxenos-loopback.conf)
+
+loopback-sshd-linux self-test: 125 checks (2 skipped), OK
+self-test rc=0  (PASS lines: 125)

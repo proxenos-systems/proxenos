@@ -1,0 +1,39 @@
+# S7c cleanup — R (mac-dev) revert: enable WITHOUT --identity-agent first, then the config, then ONE restart — 2026-09-23T21:00:43Z
+## proxenos-ssh enable --force (no --identity-agent)
+warning: /Users/dustin/.ssh/config.d/proxenos regenerated WITHOUT --identity-agent: the IdentityAgent line ("/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock") is gone and your own ssh-agent serves `*.mesh` hosts again. Re-run with --identity-agent if that was not intended.
+wrote /Users/dustin/.ssh/config.d/proxenos
+unchanged /Users/dustin/.ssh/config
+## .mesh IdentityAgent now:
+identityagent /Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock
+0
+## config restored from config.toml.pre-m46
+identical
+## stop 2026-09-23T21:00:43Z
+[0;32m[selfhost][0m stopped
+stopped after 1s 2026-09-23T21:00:48Z
+## start
+[0;32m[selfhost][0m started
+## status 2026-09-23T21:01:15Z
+Proxenos self-hosted daemon (/Users/dustin/.proxenos/selfhost)
+  current build : 66bacd6
+  provenance    : UNATTESTED branch bundle — branch 'gortyn/phase-4', run 35833574913, commit 66bacd6b36ae1775c2684b2a2a880d94a65c7e5f
+  lkg build     : a2215e4
+  lkg provenance: attested (ci.yml @ main)
+  LaunchAgent   : loaded (systems.proxenos.dogfood)
+  endpoint      : http://127.0.0.1:8645  ->  up (200)
+  oMLX backend  : http://127.0.0.1:8000  ->  up (200)
+  control app   : stopped
+{"device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","installed_epoch":25,"n":8}
+## door socket (expect absent)
+"/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock": No such file or directory (os error 2)
+## startup log since restart
+2026-09-23T21:00:52.253081Z  INFO grants: grant plane resolved posture="on" seat="" subject="656beaca-4a21-4808-9da1-ead65b06bdec" staleness_ceiling_secs=7776000 set_path=/Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+2026-09-23T21:00:52.254349Z  INFO agent: upstream agent socket source="configured (config.toml)" path=/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock probe="ok"
+2026-09-23T21:00:52.270056Z  INFO mesh: snapshot_installed epoch=25 members=8 source=file
+2026-09-23T21:00:52.319256Z  INFO grants: grant_set_installed seq=7 issued_at=1790196060 records=6 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="47a22b92-ecae-4dfc-8e0b-028ea98c47c9" source=file
+2026-09-23T21:00:52.320088Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=7 age_secs=1192 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1792788060
+2026-09-23T21:01:06.403891Z  INFO grants: ssh_stream_closed_dialed peer_device_uuid=c41d6486-5f89-4b3e-9e51-357baef8e1da target_service=ssh bytes_up=2794 bytes_down=3294 duration_ms=273 path_kind=direct dial_kind="warm" dial_us=6548 clean=false
+2026-09-23T21:01:06.410907Z  INFO grants: ssh_stream_closed_dialed peer_device_uuid=c41d6486-5f89-4b3e-9e51-357baef8e1da target_service=ssh bytes_up=2690 bytes_down=3294 duration_ms=249 path_kind=direct dial_kind="warm" dial_us=5439 clean=false
+2026-09-23T21:01:06.426241Z  INFO grants: ssh_stream_closed_dialed peer_device_uuid=c41d6486-5f89-4b3e-9e51-357baef8e1da target_service=ssh bytes_up=2794 bytes_down=3346 duration_ms=287 path_kind=direct dial_kind="warm" dial_us=4469 clean=false
+## DEBUG lines since restart (expect 0)
+0

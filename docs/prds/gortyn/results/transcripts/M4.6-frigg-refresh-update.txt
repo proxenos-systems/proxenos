@@ -1,0 +1,83 @@
+# M4.6-frigg-refresh-update — 2026-09-23T17:40:56Z host=frigg user=core
+# SSH_CONNECTION=<none> TMUX=
+
+## selfhost status before — 2026-09-23T17:40:56Z
+$ /var/home/core/.proxenos/selfhost/bin/selfhost status
+Proxenos self-hosted daemon (/var/home/core/.proxenos/selfhost)
+  current build : ddd6922
+  provenance    : attested (ci.yml @ main)
+  lkg build     : ddd6922
+  systemd unit  : active (proxenos-dogfood.service)
+  endpoint      : http://127.0.0.1:8645  ->  up (200)
+  oMLX backend  : http://127.0.0.1:8000  ->  DOWN (000)
+  control app   : stopped
+  routable models / aliases:
+    - proxenos/default
+    - proxenos/frontier
+    - proxenos/large
+    - proxenos/mid
+    - proxenos/small
+    - gpt-oss-20b
+[0;33m[selfhost] WARNING:[0m oMLX is unreachable at http://127.0.0.1:8000 — start it (port 8000) for inference to route.
+rc=0
+
+## UPDATE --from run:35833574913 — 2026-09-23T17:40:57Z
+$ /var/home/core/.proxenos/selfhost/bin/selfhost update --from run:35833574913 --accept-unattested
+[0;36m[selfhost][0m downloading proxd-linux-x86_64 from branch-bundles.yml run 35833574913 ('gortyn/phase-4' @ 66bacd6b36ae1775c2684b2a2a880d94a65c7e5f)...
+[0;33m[selfhost] WARNING:[0m installing an UNATTESTED branch bundle: run 35833574913, branch 'gortyn/phase-4', commit 66bacd6b36ae1775c2684b2a2a880d94a65c7e5f — 'selfhost update --from latest' restores an attested main build
+[0;36m[selfhost][0m unpacking proxd-linux-x86_64-66bacd6.tar.zst...
+[0;36m[selfhost][0m verifying checksums...
+[0;36m[selfhost][0m bundle 66bacd6 (linux/x86_64, version 0.26.0, built 2026-09-23T08:01:55Z)
+[0;36m[selfhost][0m smoke-testing proxd-66bacd6 on 127.0.0.1:8646 (isolated)...
+[0;36m[selfhost][0m swapped current -> 66bacd6; restarting daemon...
+[0;36m[selfhost][0m updater installed at /var/home/core/.proxenos/selfhost/bin/selfhost
+[0;36m[selfhost][0m pruned proxd-1846f90
+[0;32m[selfhost][0m updated ddd6922 -> 66bacd6
+[0;33m[selfhost] WARNING:[0m running an UNPROMOTED build (66bacd6); 'selfhost promote' once you trust it, or 'selfhost rollback'.
+[0;36m[selfhost][0m seeded claude-code recipe present
+
+Proxenos self-hosted daemon (/var/home/core/.proxenos/selfhost)
+  current build : 66bacd6
+  provenance    : UNATTESTED branch bundle — branch 'gortyn/phase-4', run 35833574913, commit 66bacd6b36ae1775c2684b2a2a880d94a65c7e5f
+  lkg build     : ddd6922
+  lkg provenance: attested (ci.yml @ main)
+  systemd unit  : active (proxenos-dogfood.service)
+  endpoint      : http://127.0.0.1:8645  ->  up (200)
+  oMLX backend  : http://127.0.0.1:8000  ->  DOWN (000)
+  control app   : stopped
+  routable models / aliases:
+    - proxenos/default
+    - proxenos/frontier
+    - proxenos/large
+    - proxenos/mid
+    - proxenos/small
+    - gpt-oss-20b
+[0;33m[selfhost] WARNING:[0m current build is an UNATTESTED branch bundle — 'selfhost update --from latest' restores an attested main build.
+[0;33m[selfhost] WARNING:[0m current (66bacd6) != lkg (ddd6922) — running an unpromoted build.
+[0;33m[selfhost] WARNING:[0m oMLX is unreachable at http://127.0.0.1:8000 — start it (port 8000) for inference to route.
+rc=0
+
+## selfhost status after — 2026-09-23T17:42:23Z
+$ /var/home/core/.proxenos/selfhost/bin/selfhost status
+Proxenos self-hosted daemon (/var/home/core/.proxenos/selfhost)
+  current build : 66bacd6
+  provenance    : UNATTESTED branch bundle — branch 'gortyn/phase-4', run 35833574913, commit 66bacd6b36ae1775c2684b2a2a880d94a65c7e5f
+  lkg build     : ddd6922
+  lkg provenance: attested (ci.yml @ main)
+  systemd unit  : active (proxenos-dogfood.service)
+  endpoint      : http://127.0.0.1:8645  ->  up (200)
+  oMLX backend  : http://127.0.0.1:8000  ->  DOWN (000)
+  control app   : stopped
+  routable models / aliases:
+    - proxenos/default
+    - proxenos/frontier
+    - proxenos/large
+    - proxenos/mid
+    - proxenos/small
+    - gpt-oss-20b
+[0;33m[selfhost] WARNING:[0m current build is an UNATTESTED branch bundle — 'selfhost update --from latest' restores an attested main build.
+[0;33m[selfhost] WARNING:[0m current (66bacd6) != lkg (ddd6922) — running an unpromoted build.
+[0;33m[selfhost] WARNING:[0m oMLX is unreachable at http://127.0.0.1:8000 — start it (port 8000) for inference to route.
+rc=0
+
+>>> update phase done. Tell Claude "updated".

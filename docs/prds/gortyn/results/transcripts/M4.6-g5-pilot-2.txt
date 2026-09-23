@@ -1,0 +1,26 @@
+{
+  "started": "2026-09-23T18:33:23.977000Z",
+  "ended": "2026-09-23T18:35:00.627937Z",
+  "samples": 10,
+  "timeout_s": 180,
+  "go": false,
+  "problems": [
+    "path_report RTT median 504500 µs disagrees with ping median 3291 µs beyond 1000 µs"
+  ],
+  "path_reports": 10,
+  "directions": {
+    "they_dialed": 10
+  },
+  "gap_s": {
+    "median": 10,
+    "max": 10
+  },
+  "lookback_s": 15,
+  "path_n": 10,
+  "ping_n": 473,
+  "path_median_us": 504500,
+  "ping_median_us": 3291,
+  "tolerance_us": 1000,
+  "agrees": false
+}
+g5-fleet pilot: NO-GO — path_report RTT median 504500 µs disagrees with ping median 3291 µs beyond 1000 µs

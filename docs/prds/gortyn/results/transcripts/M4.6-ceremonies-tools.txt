@@ -1,0 +1,6 @@
+# tools — 2026-09-23T08:00:28Z
+built from gortyn/phase-4 H0 @ 66bacd6b36ae1775c2684b2a2a880d94a65c7e5f (worktree gortyn-4.6-review at 628bb36f, tree == H0's, clean): cargo build --manifest-path spikes/iroh-mesh/Cargo.toml --bin mesh-root --example verify_snapshot --example verify_grant_set --example dump_members
+441d8970efa61a2c4a6da5494a528bcac57072ea219058fac1d4bd93f0b3a1c8  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-4.6-review/spikes/iroh-mesh/target/debug/mesh-root
+6bbb2fe60cf16a2e63303b5f897aac640d13b9d49ca25ecef7e8a5ff86214792  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-4.6-review/spikes/iroh-mesh/target/debug/examples/verify_snapshot
+8667b4fa88cf051658ada89e36e031b44789693f3366a5d9b3ed91e7f8e9843f  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-4.6-review/spikes/iroh-mesh/target/debug/examples/verify_grant_set
+5897323689c443933f26f3e0dc26ea41bc49977645b358a4e343670f5a39ecfc  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-4.6-review/spikes/iroh-mesh/target/debug/examples/dump_members

@@ -12,16 +12,16 @@ A persistent `proxd` running as a per-user service — a **macOS LaunchAgent** o
 separate** from the dev/test build tree (own binary copy in
 `~/.proxenos/selfhost/bin/`, own state in `~/.proxenos/selfhost/state/`), so
 `cargo build` and the sandbox test harness never churn it. It serves the host
-inference endpoint on `:8645` that the offload tools POST to, routing to a local
-oMLX on `:8000`. The lifecycle verbs are identical on both OSes; only the service
-manager and the macOS binary-signing step differ.
+inference endpoint on `:8645` that the offload tools POST to, routing to the
+backends registered on that seat. The lifecycle verbs are identical on both OSes;
+only the service manager and the macOS binary-signing step differ.
 
 For a slash-command invocation, run `tools/selfhost/selfhost $ARGUMENTS`;
 if `$ARGUMENTS` is empty, run `tools/selfhost/selfhost status`.
 Run the lifecycle tool and show its output verbatim:
 
 ```
-tools/selfhost/selfhost status      # current/lkg sha, daemon up?, :8645 + :8000, aliases
+tools/selfhost/selfhost status      # current/lkg sha, daemon up?, :8645, registered backends, aliases
 tools/selfhost/selfhost update       # build dev tree -> sign -> smoke -> swap -> restart -> verify
 tools/selfhost/selfhost rollback     # current -> lkg, restart (instant recovery)
 tools/selfhost/selfhost promote      # mark the running build as last-known-good
@@ -36,8 +36,9 @@ On Linux the service is a systemd `--user` unit, so `logs` tails the journal
 ## When to use which verb
 
 - **"is the local daemon up?" / offload says "cannot reach Proxenos"** → `status`
-  (it reports `:8645` and `:8000` health and warns if oMLX is down or the running
-  build is unpromoted). If down, `start`.
+  (it reports `:8645` health and each registered backend's reachability, and warns
+  if none is registered, one is unreachable, or the running build is unpromoted).
+  If down, `start`.
 - **"update the dogfood daemon to the latest code"** (after a pull/commit) →
   `update`. It smoke-tests the new build in isolation first and **auto-rolls back**
   if the live daemon fails its health check, so it's safe to run.
@@ -63,9 +64,9 @@ On Linux the service is a systemd `--user` unit, so `logs` tails the journal
   expect a build. Set **`SELFHOST_BASE_IMAGE`** (a real base image, staged OUTSIDE
   `target/`) to build a **sandbox-capable** daemon that can launch agents;
   **`SELFHOST_BACKENDS`** (newline-separated `backend register` arg-strings, one per
-  line, kind-agnostic) registers backends beyond the default local oMLX. It does
-  **not** touch `target/`-based dev work beyond a normal `cargo build` (the running
-  daemon is a separate signed copy).
+  line, kind-agnostic) names the backends `install` registers — unset registers
+  none (no default engine). It does **not** touch `target/`-based dev work beyond
+  a normal `cargo build` (the running daemon is a separate signed copy).
 - `update --from run:<id>` / `branch:<name>` installs an UNATTESTED branch
   bundle and requires the operator's explicit `--accept-unattested` on every
   invocation. **Never supply that flag on your own** — if the tool refuses,

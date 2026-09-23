@@ -1,0 +1,13 @@
+# M4.6 ceremony B (epoch 24 -> 25, grant seq 6 -> 7) — what the phone must show; read fingerprints by eye against THIS file (future/0131 soft-wrap dash)
+Baseline at import: epoch 24, 9 members. Will sign epoch 25.
+Membership: ONE removed — odin (7498fc38-675a-44c5-855a-3bfe6c8f5291, words bulldog-network-seven-robert) — X, the detach subject; its uuid is tombstoned (ADR 0030).
+            8 unchanged, 0 new. Relays: fsn1 unchanged.
+Grant set: seq 6 -> 7. No declared cadence. Fleet-wide.
+REVOKED (4) — every forwarding record:
+  agent-fwd-odin-dev-from-mac-dev-counted   seat odin-dev  requester mac-dev  key SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc  budget 20
+  agent-fwd-odin-dev-from-mac-dev-control   seat odin-dev  requester mac-dev  key SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w  uncounted
+  agent-fwd-odin-dev-from-odin-detach       seat odin-dev  requester odin     key SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk uncounted
+  agent-fwd-mac-dev-from-odin-dev           seat mac-dev   requester odin-dev key SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY  budget 100
+ADDED: none.  CHANGED: none.  Unchanged: 6 (ssh-odin-dev-from-mac-dev-2, ssh-frigg-from-mac-dev-2, offload-hosted-fallback-mac-dev-3,
+  ssh-fulla-from-mac-dev-odin-dev-2, ssh-frigg-from-odin-dev-2, ssh-signing-mac-dev-github-2).  Revoke-everything toggle: must NOT appear.
+ABORT (runbook §4): any other membership change (a second removed row, any new member); any other REVOKED row; any ADDED/CHANGED row; the toggle; a baseline other than 24 / 9.

@@ -1,0 +1,37 @@
+# offline verify B — 2026-09-23T20:41:47Z — BEFORE any install; root = the fleet's INSTALLED root-pub.sec1 (mac-dev), tools = the H0-built hashed copies
+## root: installed vs exported
+IDENTICAL 9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c
+## artifact hashes
+16eb47b65025e80ef0672c1ce6028af342227604d4b239c94c1f4f03d69a5697  request-25.json
+ee46139c1d8cd041d09ea0bd9ecfd44f5cfa3f8afd395983db8ba7e69148f9db  snapshot-25.bin
+84d706cc0b4e5371d0d206ceee861809d29c6e6bbcb36eff32848ea2b7f4cbe7  grant-set-7.bin
+## verify_snapshot (production)
+exit=0
+{"verified":true,"epoch":25,"member_count":8,"policy":"production","admitted":8}
+## X (7498fc38…) absent from the admitted set:
+true
+## dump_members
+exit=0
+{"epoch":25,"member_count":8}
+## members join 24 x 25 on (device_uuid, endpoint_id, capability_pubkey)
+  carried identical: 8
+  dropped: ["7498fc38-675a-44c5-855a-3bfe6c8f5291"]
+  new: []
+## verify_grant_set, per member uuid (the 8, then X's for the record)
+cf1ebff8-bbb2-4092-9e15-757a3ee240bf exit=0 {"verified":true,"seq":7,"scope_device_uuid":null,"record_count":6,"dropped_unverifiable":0,"issued_at_unix":1790196060}
+23ce9d5d-e370-4b66-94c0-76ee83475710 exit=0 {"verified":true,"seq":7,"scope_device_uuid":null,"record_count":6,"dropped_unverifiable":0,"issued_at_unix":1790196060}
+e1f22cd0-d1a9-400d-96c3-15a3c756f2bf exit=0 {"verified":true,"seq":7,"scope_device_uuid":null,"record_count":6,"dropped_unverifiable":0,"issued_at_unix":1790196060}
+605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 exit=0 {"verified":true,"seq":7,"scope_device_uuid":null,"record_count":6,"dropped_unverifiable":0,"issued_at_unix":1790196060}
+47a22b92-ecae-4dfc-8e0b-028ea98c47c9 exit=0 {"verified":true,"seq":7,"scope_device_uuid":null,"record_count":6,"dropped_unverifiable":0,"issued_at_unix":1790196060}
+c41d6486-5f89-4b3e-9e51-357baef8e1da exit=0 {"verified":true,"seq":7,"scope_device_uuid":null,"record_count":6,"dropped_unverifiable":0,"issued_at_unix":1790196060}
+6060a0f4-f377-446e-bf5f-0258acbb48f4 exit=0 {"verified":true,"seq":7,"scope_device_uuid":null,"record_count":6,"dropped_unverifiable":0,"issued_at_unix":1790196060}
+9b412944-0cff-47cc-a1d8-9da529b81d41 exit=0 {"verified":true,"seq":7,"scope_device_uuid":null,"record_count":6,"dropped_unverifiable":0,"issued_at_unix":1790196060}
+7498fc38-675a-44c5-855a-3bfe6c8f5291 exit=0 {"verified":true,"seq":7,"scope_device_uuid":null,"record_count":6,"dropped_unverifiable":0,"issued_at_unix":1790196060}
+## signed seq-7 records == manifest grants-seq7.json (every field)
+EQUAL (6 records)
+## signed seq-7 records == signed seq-6's six standing records
+EQUAL (6 carried)
+## ids: seq6 -> seq7
+  revoked: agent-fwd-mac-dev-from-odin-dev agent-fwd-odin-dev-from-mac-dev-control agent-fwd-odin-dev-from-mac-dev-counted agent-fwd-odin-dev-from-odin-detach 
+  added:   
+## issued_at 2026-09-23T20:41:00Z (1790196060); cert not_after = +30 d → 2026-10-23T20:41:00Z (1792788060); certs-only ceremony owed by B + 23 d = 2026-10-16

@@ -1,0 +1,8 @@
+# install a — stopped seats: files only, read-back deferred (no running proxd) — 2026-09-23T20:17:00.475697Z
+## mac (thor, ~/m24-fleet/mac/state/mesh)
+2cf8daa9743d25cbebe33d63ff02274be283a165747fbf6661ab1b48f532311b  /Users/dustin/m24-fleet/mac/state/mesh/snapshot.bin
+fea3d5fbe304e29e1274fec474e9f0daab52348680a9efa812e988e5a980f025  /Users/dustin/m24-fleet/mac/state/mesh/grant-set.bin
+## mjolnir (C:/Users/dustin/m74/state/mesh)
+2cf8daa9743d25cbebe33d63ff02274be283a165747fbf6661ab1b48f532311b
+fea3d5fbe304e29e1274fec474e9f0daab52348680a9efa812e988e5a980f025
+done 2026-09-23T20:17:01.788655Z

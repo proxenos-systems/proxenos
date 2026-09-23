@@ -1,0 +1,7 @@
+# M4.6 frigg-flip phase=scan captured_by=run-m46 t_start=2026-09-23T19:08:56Z t_end=2026-09-23T19:09:00Z exit=0
+# ssh-exposure (port 22, gate)
+thor           macos    external[v4=closed v6=absent]  on-node[loopback]
+odin           linux    external[v4=closed v6=absent]  on-node[loopback]
+frigg          linux    external[v4=closed v6=absent]  on-node[loopback]
+fulla          macos    external[v4=closed v6=absent]  on-node[loopback]
+mjolnir        windows  external[v4=open v6=absent]  on-node[n/a-windows]

@@ -1,0 +1,19 @@
+# 2026-09-23T21:01:35Z remove ~core/.ssh/authorized_keys.d/proxenos-agent-forward on frigg (5 keys: counted, control, demo, thor scratch, detach)
+## before
+total 8
+drwx------. 2 core core unconfined_u:object_r:ssh_home_t:s0  52 Sep 21 18:19 .
+drwx------. 3 core core unconfined_u:object_r:ssh_home_t:s0  54 Sep  1 19:33 ..
+-rw-------. 1 core core unconfined_u:object_r:ssh_home_t:s0 101 Jun 27 00:00 ignition
+-rw-------. 1 core core unconfined_u:object_r:ssh_home_t:s0 700 Sep 23 20:03 proxenos-agent-forward
+1678da49a35be3a11518dee94953715fb493700592022c4f05773e2437f3e0ca  /var/home/core/.ssh/authorized_keys.d/ignition
+da480dd8229e2925ec2acb3c471b5978e6543d30c9f66fb821d5947a63bbf3e5  /var/home/core/.ssh/authorized_keys.d/proxenos-agent-forward
+e48b68668b7bcea29a64c6ec367a5a5142cfb1cb72f0bd9e2b29cc974a78b5b1  /var/home/core/.ssh/authorized_keys
+## after
+total 4
+drwx------. 2 core core unconfined_u:object_r:ssh_home_t:s0  22 Sep 23 21:01 .
+drwx------. 3 core core unconfined_u:object_r:ssh_home_t:s0  54 Sep  1 19:33 ..
+-rw-------. 1 core core unconfined_u:object_r:ssh_home_t:s0 101 Jun 27 00:00 ignition
+1678da49a35be3a11518dee94953715fb493700592022c4f05773e2437f3e0ca  /var/home/core/.ssh/authorized_keys.d/ignition
+e48b68668b7bcea29a64c6ec367a5a5142cfb1cb72f0bd9e2b29cc974a78b5b1  /var/home/core/.ssh/authorized_keys
+## a fresh login still works (Bitwarden key via ignition, over the mesh):
+admitted-as core on frigg

@@ -1,0 +1,27 @@
+{
+  "leg": "odin-dev-w1",
+  "seat": "odin-dev",
+  "window": "w1",
+  "host": "odin-dev",
+  "os": "Linux  Aurora (Version: latest-44.20260918.2)",
+  "kernel": "Linux 7.2.5-200.fc44.x86_64",
+  "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.8 25 Aug 2026",
+  "proxd_current": "66bacd6",
+  "head": "66bacd6b36ae1775c2684b2a2a880d94a65c7e5f",
+  "started": "2026-09-23T19:28:29Z",
+  "ended": "2026-09-23T19:28:30Z",
+  "sequence_range": [
+    24719,
+    26181
+  ],
+  "tools_head": "e63e1df67d49e4a4afe8ba6abcc477a5166dbd41",
+  "tools_tree_clean": true,
+  "tools_dirty": [],
+  "evidence_files": [
+    "M4.6-odin-dev-w1-audit.jsonl",
+    "M4.6-checkpoint-container-driver.json",
+    "M4.6-odin-dev-preserve-review.txt",
+    "M4.6-checkpoint-h1-pilot-container.json",
+    "M4.6-checkpoint-h1-pilot-container-refused.json"
+  ]
+}

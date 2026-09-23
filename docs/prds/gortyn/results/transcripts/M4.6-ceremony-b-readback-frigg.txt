@@ -1,0 +1,14 @@
+## read-back b frigg — 2026-09-23T20:44:03Z
+-- mesh.snapshot_installed (newest two)
+{"sequence":3886,"timestamp":"2026-09-23T20:16:29.287008014Z","payload":{"epoch":24,"members":9,"source":"coordinator"}}
+{"sequence":3994,"timestamp":"2026-09-23T20:42:35.489441486Z","payload":{"epoch":25,"members":8,"source":"coordinator"}}
+-- grant.set_installed (newest two)
+{"sequence":3895,"timestamp":"2026-09-23T20:17:02.816095281Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790194148,"records_verified":10,"refresh_interval_secs":0,"revoked_grant_ids":["agent-fwd-odin-dev-from-mac-dev-demo"],"scope_device_uuid":"","seat_device_uuid":"6060a0f4-f377-446e-bf5f-0258acbb48f4","seq":6,"source":"file"}}
+{"sequence":4004,"timestamp":"2026-09-23T20:43:42.813525922Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790196060,"records_verified":6,"refresh_interval_secs":0,"revoked_grant_ids":["agent-fwd-mac-dev-from-odin-dev","agent-fwd-odin-dev-from-mac-dev-control","agent-fwd-odin-dev-from-mac-dev-counted","agent-fwd-odin-dev-from-odin-detach"],"scope_device_uuid":"","seat_device_uuid":"6060a0f4-f377-446e-bf5f-0258acbb48f4","seq":7,"source":"file"}}
+-- grant.set_aging (newest two)
+{"sequence":3896,"timestamp":"2026-09-23T20:17:02.816779136Z","payload":{"age_secs":474,"ceiling_source":"local","cert_not_after_unix":1792786148,"effective_ceiling_secs":7776000,"issued_at_unix":1790194148,"seq":6}}
+{"sequence":4005,"timestamp":"2026-09-23T20:43:42.814248958Z","payload":{"age_secs":162,"ceiling_source":"local","cert_not_after_unix":1792788060,"effective_ceiling_secs":7776000,"issued_at_unix":1790196060,"seq":7}}
+-- grant.set_rejected (total; expect 0)
+0
+-- tag 98
+{"device_uuid":"6060a0f4-f377-446e-bf5f-0258acbb48f4","installed_epoch":25,"members":8}

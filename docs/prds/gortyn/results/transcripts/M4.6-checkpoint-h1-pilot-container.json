@@ -1,0 +1,84 @@
+{
+  "leg": "checkpoint",
+  "tier": "container",
+  "kind_requested": "native",
+  "dialer_seat": "odin-dev",
+  "key_holder_seat": "mac-dev",
+  "forward_seat": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+  "frigg_destination": "core@frigg.idealsolenoid.com:22",
+  "host_keys": {
+    "token": "frigg.idealsolenoid.com",
+    "scanned": [
+      "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+      "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+      "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+    ],
+    "trusted": [
+      "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+      "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+      "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+    ],
+    "trust_sources": [
+      "/home/dustin/.ssh/known_hosts",
+      "/etc/ssh/ssh_known_hosts"
+    ],
+    "expected": [
+      "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+      "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+      "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+    ]
+  },
+  "ssh_opts": [],
+  "harness": "/home/dustin/m46/cp-ctr-harness",
+  "recipe_id": "a9c40bbb-e11e-4483-891d-f2d21fbcbea1",
+  "recipe_name": "m46-h1-pilot-container-2",
+  "n_scheduled": 1,
+  "started": "2026-09-23T19:07:03.043000Z",
+  "steps_exit_zero": 1,
+  "sandbox_id": "0440460a-f3c3-42c4-8fe8-33cffaf6f384",
+  "launch_exit": 0,
+  "launch_signal": null,
+  "ended": "2026-09-23T19:07:05.611697Z",
+  "launch_record": {
+    "all_steps_ok": true,
+    "destroyed": true,
+    "kept": false,
+    "launch": {
+      "effective_cpu_millicores": 2000,
+      "entrypoint": [
+        "claude"
+      ],
+      "exec_capability_id": "bc24dc54-1f64-4541-9334-8b7604f7e8f8",
+      "kind": "native_linux",
+      "lifecycle_capability_id": "45f4907e-276a-4611-ae7c-3e6dcb4c1774",
+      "network_policy_capability_id": "4c2ea077-a83f-4ae7-a9f5-3d3307687e1a",
+      "sandbox_id": "0440460a-f3c3-42c4-8fe8-33cffaf6f384",
+      "setup_report": {
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "stderr_base64": "bnBtIG5vdGljZQpucG0gbm90aWNlIE5ldyBtYWpvciB2ZXJzaW9uIG9mIG5wbSBhdmFpbGFibGUhIDExLjEzLjAgLT4gMTIuMS4wCm5wbSBub3RpY2UgQ2hhbmdlbG9nOiBodHRwczovL2dpdGh1Yi5jb20vbnBtL2NsaS9yZWxlYXNlcy90YWcvdjEyLjEuMApucG0gbm90aWNlIFRvIHVwZGF0ZSBydW46IG5wbSBpbnN0YWxsIC1nIG5wbUAxMi4xLjAKbnBtIG5vdGljZQo=",
+        "stdout_base64": "CmFkZGVkIDIgcGFja2FnZXMgaW4gMnMK",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 1971
+      }
+    },
+    "steps": [
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-door-scratch-thor-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190425553337300,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190425213937400,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 338
+      }
+    ]
+  }
+}

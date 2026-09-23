@@ -1,0 +1,388 @@
+{
+  "leg": "checkpoint",
+  "tier": "avf",
+  "kind_requested": "native_vm",
+  "dialer_seat": "mac-dev",
+  "key_holder_seat": "odin-dev",
+  "forward_seat": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+  "frigg_destination": "core@frigg.idealsolenoid.com:22",
+  "host_keys": {
+    "token": "frigg.idealsolenoid.com",
+    "scanned": [
+      "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+      "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+      "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+    ],
+    "trusted": [
+      "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+      "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+      "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+    ],
+    "trust_sources": [
+      "/Users/dustin/.ssh/known_hosts",
+      "/etc/ssh/ssh_known_hosts"
+    ],
+    "expected": [
+      "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+      "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+      "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+    ]
+  },
+  "ssh_opts": [],
+  "harness": "/Users/dustin/m46/cp-avf-harness",
+  "recipe_id": "a4df83e3-e491-4e4e-b6af-a52044fce1e8",
+  "recipe_name": "m46-checkpoint-avf",
+  "n_scheduled": 20,
+  "started": "2026-09-23T19:07:23.706000Z",
+  "steps_exit_zero": 20,
+  "sandbox_id": "d4d897d5-dd9c-4699-8723-eec5d6286231",
+  "launch_exit": 0,
+  "launch_signal": null,
+  "ended": "2026-09-23T19:07:40.636727Z",
+  "launch_record": {
+    "all_steps_ok": true,
+    "destroyed": true,
+    "kept": false,
+    "launch": {
+      "effective_cpu_millicores": 2000,
+      "entrypoint": [
+        "claude"
+      ],
+      "exec_capability_id": "ef4d0559-38d1-4dfb-b087-08d6674c9e69",
+      "kind": "native_macos_vm",
+      "lifecycle_capability_id": "c3b9d989-26c8-4289-b137-a346c224462f",
+      "network_policy_capability_id": "4863e333-28d9-4d2f-b893-4786dae83332",
+      "sandbox_id": "d4d897d5-dd9c-4699-8723-eec5d6286231",
+      "setup_report": {
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "stderr_base64": "bnBtIG5vdGljZQpucG0gbm90aWNlIE5ldyBtYWpvciB2ZXJzaW9uIG9mIG5wbSBhdmFpbGFibGUhIDExLjEzLjAgLT4gMTIuMS4wCm5wbSBub3RpY2UgQ2hhbmdlbG9nOiBodHRwczovL2dpdGh1Yi5jb20vbnBtL2NsaS9yZWxlYXNlcy90YWcvdjEyLjEuMApucG0gbm90aWNlIFRvIHVwZGF0ZSBydW46IG5wbSBpbnN0YWxsIC1nIG5wbUAxMi4xLjAKbnBtIG5vdGljZQo=",
+        "stdout_base64": "CmFkZGVkIDIgcGFja2FnZXMgaW4gNnMK",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 8835
+      }
+    },
+    "steps": [
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190453882253000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190453543230000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 336
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190454185281000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190453882291000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 300
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190454537768000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190454185296000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 349
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190454898979000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190454537783000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 358
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190455265651000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190454898994000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 364
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190455634042000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190455265677000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 366
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190455948785000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190455634058000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 312
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190456310808000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190455948879000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 359
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190456661404000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190456310825000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 347
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190456982202000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190456661421000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 318
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190457331177000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190456982217000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 346
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190457693030000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190457331212000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 359
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190458052521000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190457693042000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 356
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190458417130000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190458052537000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 361
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190458786915000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190458417146000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 367
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190459141949000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190458786933000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 352
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190459521069000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190459141968000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 376
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190459863742000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190459521081000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 340
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190460212033000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190459863752000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 346
+      },
+      {
+        "argv": [
+          "/bin/sh",
+          "-c",
+          "ssh -o IdentitiesOnly=yes -i /workspace/agent-fwd-control-2026-09.pub -o BatchMode=yes -o ConnectTimeout=20 -p 22 core@frigg.idealsolenoid.com true"
+        ],
+        "ended_ns": 1790190460529278000,
+        "error": null,
+        "exit_code": 0,
+        "peak_memory_bytes": 0,
+        "started_ns": 1790190460212066000,
+        "stderr_base64": "",
+        "stdout_base64": "",
+        "termination_reason": null,
+        "wall_time_elapsed_ms": 310
+      }
+    ]
+  }
+}

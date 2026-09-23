@@ -1,0 +1,25 @@
+# M4.6 frigg-flip phase=revert captured_by=operator t_start=2026-09-23T19:00:39Z t_end=2026-09-23T19:00:39Z exit=0
+t_open_start=2026-09-23T18:59:55.506920700Z
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      present
+socket drop-in: absent
+generation:   20260923T173936Z-9482-13948
+verified:     yes
+dead-man:     absent
+on-node class: loopback
+REMOVED /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+Failed to stop proxenos-loopback-deadman-20260923T173936Z-9482-13948.timer: Unit proxenos-loopback-deadman-20260923T173936Z-9482-13948.timer not loaded.
+Failed to reset failed state of unit proxenos-loopback-deadman-20260923T173936Z-9482-13948.service: Unit proxenos-loopback-deadman-20260923T173936Z-9482-13948.service not loaded.
+dead-man cancelled
+REMOVED /etc/ssh/sshd_config.d/.loopback-state
+REVERTED (the LAN listener is back)
+revert-exit=0
+t_open=2026-09-23T18:59:56.593952804Z
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      absent
+socket drop-in: absent
+generation:   legacy-or-none
+verified:     no
+dead-man:     absent
+on-node class: wildcard
+core@frigg:~$
