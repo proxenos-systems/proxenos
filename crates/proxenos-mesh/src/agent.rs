@@ -1213,17 +1213,8 @@ async fn serve_one_agent_stream(
                 );
                 return;
             }
-            let end = serve_accepted(
-                &mut wire,
-                peer,
-                key,
-                &authorized,
-                &tx,
-                session,
-                slot.gates(),
-                &closing,
-            )
-            .await;
+            let end =
+                serve_accepted(wire, peer, key, &authorized, &tx, session, slot, &closing).await;
             tracing::debug!(
                 target: "mesh",
                 peer = %hex(&peer),
@@ -1263,19 +1254,35 @@ async fn refuse_decided(wire: &mut AgentWire, peer: MeshId, reason: &str) {
 /// the supervisor's `closing` token, or the close failing their reads — and
 /// the serve loop DRAINS them rather than aborting them; see
 /// `serve_agent_conn`.
+///
+/// The stream and its per-peer slot are released BEFORE `ended` is awaited,
+/// as every other door drops its resources before its close row: `ended`
+/// appends that row, and a slow audit store must not keep a finished
+/// stream's QUIC stream open or its slot held. What still bounds the
+/// streams sitting in `ended` is the append latency every one of them met
+/// on its way in, under a slot.
 #[allow(clippy::too_many_arguments)]
 async fn serve_accepted(
-    wire: &mut AgentWire,
+    mut wire: AgentWire,
     peer: MeshId,
     key: ConnKey,
     authorized: &Arc<RwLock<AuthorizedSet>>,
     tx: &mpsc::Sender<Event>,
     session: Box<dyn AgentSession>,
-    gates: &Arc<AgentPeerSlots>,
+    slot: AgentStreamSlot,
     closing: &CancellationToken,
 ) -> AgentStreamEnd {
-    let (end, requests, session) =
-        serve_requests(wire, peer, key, authorized, tx, session, gates, closing).await;
+    let (end, requests, session) = serve_requests(
+        &mut wire,
+        peer,
+        key,
+        authorized,
+        tx,
+        session,
+        slot.gates(),
+        closing,
+    )
+    .await;
     // The ONE place the seat's own close is attributed. The supervisor
     // cancels `closing` before it closes the connection. A buffered FIN or
     // partial frame can still finish a read after that close, and a handler
@@ -1286,6 +1293,9 @@ async fn serve_accepted(
     } else {
         end
     };
+    // A violation already reset the stream; any other end FINishes it here.
+    drop(wire);
+    drop(slot);
     session.ended(end, requests).await;
     end
 }
@@ -3012,7 +3022,7 @@ mod tests {
                     closing: seat_closes.then(|| closing.clone()),
                 };
                 let stream = tokio::io::join(reader, tokio::io::sink());
-                let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(stream)));
+                let wire = AgentWire::new(Box::new(PlainMeshStream::new(stream)));
                 let (handler, observed) = StubHandler::accepting(vec![]);
                 let set = AuthorizedSet::default();
                 let AgentOpenVerdict::Accepted(session) = handler
@@ -3022,11 +3032,12 @@ mod tests {
                     panic!("the fixture accepts the stream");
                 };
                 let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+                let slot = gates.try_acquire().unwrap();
                 let held = gates.turn().await.unwrap();
                 let authorized = Arc::new(RwLock::new(set));
                 let (tx, _events) = mpsc::channel(1);
                 let end = serve_accepted(
-                    &mut wire,
+                    wire,
                     [7u8; 32],
                     ConnKey {
                         peer: [7u8; 32],
@@ -3035,7 +3046,7 @@ mod tests {
                     &authorized,
                     &tx,
                     session,
-                    &gates,
+                    slot,
                     &closing,
                 )
                 .await;
@@ -3056,6 +3067,103 @@ mod tests {
                 assert!(observed.requests.is_empty(), "the request stayed queued");
             }
         }
+    }
+
+    /// gortyn/4.6 review F-26 (the mesh half): a finished stream's QUIC
+    /// stream and its per-peer slot are released BEFORE `ended` — which
+    /// appends the close row — is awaited, so a slow audit store holds
+    /// neither. The session's `ended` parks until the test releases it;
+    /// meanwhile the dialer must already see the stream end and the slot
+    /// must already be free.
+    #[tokio::test]
+    async fn a_finished_stream_releases_its_wire_and_slot_before_ended() {
+        struct ParkedEnd {
+            entered: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+        }
+        #[async_trait::async_trait]
+        impl AgentSession for ParkedEnd {
+            async fn request(
+                &mut self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _message: Zeroizing<Vec<u8>>,
+                _keys: &dyn AgentKeySink,
+            ) -> AgentOutcome {
+                AgentOutcome::End
+            }
+            async fn ended(self: Box<Self>, _end: AgentStreamEnd, _requests: u64) {
+                self.entered.notify_one();
+                self.release.notified().await;
+            }
+        }
+        struct H {
+            entered: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+        }
+        #[async_trait::async_trait]
+        impl AgentHandler for H {
+            async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
+                AgentOpenVerdict::Accepted(Box::new(ParkedEnd {
+                    entered: self.entered.clone(),
+                    release: self.release.clone(),
+                }))
+            }
+            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+                true
+            }
+        }
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let (tx, _events) = mpsc::channel(16);
+        let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+        let slot = slots.try_acquire().unwrap();
+        let task = tokio::spawn(serve_one_agent_stream(
+            AgentWire::new(Box::new(PlainMeshStream::new(server))),
+            [6u8; 32],
+            ConnKey {
+                peer: [6u8; 32],
+                id: 1,
+            },
+            Arc::new(H {
+                entered: entered.clone(),
+                release: release.clone(),
+            }),
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            tx,
+            slot,
+            CancellationToken::new(),
+        ));
+        client.write_all(&framed(&open_frame())).await.unwrap();
+        client.flush().await.unwrap();
+        let mut header = [0u8; 4];
+        client.read_exact(&mut header).await.unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        client.read_exact(&mut body).await.unwrap();
+        // A request the session ends the stream on.
+        client
+            .write_all(&framed(&request_frame(b"sign".to_vec())))
+            .await
+            .unwrap();
+        client.flush().await.unwrap();
+        tokio::time::timeout(PATIENCE, entered.notified())
+            .await
+            .expect("the session reaches `ended`");
+
+        let mut rest = Vec::new();
+        tokio::time::timeout(PATIENCE, client.read_to_end(&mut rest))
+            .await
+            .expect("the dialer sees the stream end while `ended` is still parked")
+            .unwrap();
+        assert_eq!(slots.held(), 0, "the slot is free while `ended` is parked");
+        assert!(!task.is_finished(), "`ended` is genuinely still parked");
+
+        release.notify_one();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the stream task ends once `ended` returns")
+            .unwrap();
     }
 
     /// An open-time refusal: the decision frame carries the handler's reason
