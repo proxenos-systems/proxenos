@@ -265,6 +265,11 @@ fn the_door_path_is_the_ipc_sockets_sibling_table() {
 /// ABSENCE: every production source file of the daemon crate is read, and none
 /// may call the engine's three minting methods. (Test files mint freely; they
 /// are skipped by name.)
+///
+/// The needles cover every spelling that reaches a new `capabilities` row, not
+/// only the method-call one (review F-68): a UFCS call (`Engine::issue(`), the
+/// engine's session instantiation, the store's `pub` insert that bypasses the
+/// engine entirely, and raw SQL. The SQL needle is matched case-insensitively.
 #[test]
 fn no_daemon_code_path_mints_a_capability() {
     fn production_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -292,9 +297,20 @@ fn no_daemon_code_path_mints_a_capability() {
     );
     for source in sources {
         let text = std::fs::read_to_string(&source).unwrap();
-        for mint in [".issue(", ".issue_from_template(", ".attenuate("] {
+        let lowered = text.to_ascii_lowercase();
+        for mint in [
+            ".issue(",
+            ".issue_from_template(",
+            ".attenuate(",
+            "::issue(",
+            "::issue_from_template(",
+            "::attenuate(",
+            "instantiate_session_capabilities",
+            "insert_capability",
+            "into capabilities",
+        ] {
             assert!(
-                !text.contains(mint),
+                !lowered.contains(&mint.to_ascii_lowercase()),
                 "{} calls `{mint}`: the daemon mints no capability — the host door's pair \
                  is the owner's, issued from an owner session through the kernel's door",
                 source.display()
