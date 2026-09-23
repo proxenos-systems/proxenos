@@ -1785,6 +1785,17 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   original outcome budgeting makes
   `spent_requests_keep_outcomes_when_upstream_is_unavailable` fail with four
   rows for six consumed uses (run `16cbb535-bf71-46e1-acf0-51627e3d363d`).
+  *Corrected 2026-09-23 (gortyn/4.6, the all-sixty audit).* "Upstream
+  failures after a spend are unbudgeted" is exact, and narrower than it may
+  read: the exemption keys on the SPEND, not the allow — a refusal is
+  budgeted unless its verdict consumed a counted use
+  (`budgeted = refused.is_some() && !spent`, `mesh_agent.rs`), so an upstream
+  failure after an UNCOUNTED allow is budgeted like any refusal. That
+  narrower rule is pinned by `uncounted_upstream_refusals_still_obey_the_budget`
+  (`mesh_agent/tests/security_review.rs`), which this text did not name. The
+  second reviewer's `an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails`
+  passes only because it installs a COUNTED record (`Some(64)`); its name
+  overstates the landed rule.
 
   The SECOND reviewer's tests for the same two defects are kept beside them and
   pass against this implementation:
