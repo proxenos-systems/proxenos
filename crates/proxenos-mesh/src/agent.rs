@@ -3755,6 +3755,104 @@ mod tests {
         (client, task, events, reset)
     }
 
+    /// gortyn/4.6 review F-55/F-96, round 2 — the negative controls for the
+    /// table below, in the same two states (`while_pending`): a clean FIN
+    /// ends the stream `eof` with NO reset, and an absent/unknown body is
+    /// IGNORED — no reset, and the request stays pending (it is still
+    /// answered once the handler, or the turn, is released).
+    #[tokio::test]
+    async fn a_clean_fin_and_an_unknown_body_pass_while_queued_and_while_pending() {
+        for queued in [false, true] {
+            for fin in [true, false] {
+                let state = if queued { "queued" } else { "pending" };
+                let row = if fin {
+                    "a clean FIN"
+                } else {
+                    "an unknown body"
+                };
+                let observed = Arc::new(Mutex::new(Observed::default()));
+                let release = Arc::new(tokio::sync::Notify::new());
+                let handler = Arc::new(ParkingHandler {
+                    observed: observed.clone(),
+                    release: release.clone(),
+                });
+                let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+                let (mut a, task_a, _events_a, reset_a) =
+                    parked_stream_observed(&gates, handler.clone(), 1).await;
+                a.write_all(&framed(&request_frame(b"A".to_vec())))
+                    .await
+                    .unwrap();
+                a.flush().await.unwrap();
+                assert!(until(|| !observed.lock().unwrap().requests.is_empty()).await);
+                let (mut target, task, _events, reset, _a) = if queued {
+                    let (mut b, task_b, events_b, reset_b) =
+                        parked_stream_observed(&gates, handler.clone(), 2).await;
+                    b.write_all(&framed(&request_frame(b"B".to_vec())))
+                        .await
+                        .unwrap();
+                    b.flush().await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    (b, task_b, events_b, reset_b, Some((a, task_a, reset_a)))
+                } else {
+                    (a, task_a, _events_a, reset_a, None)
+                };
+
+                if fin {
+                    target.shutdown().await.unwrap();
+                    tokio::time::timeout(Duration::from_secs(5), task)
+                        .await
+                        .unwrap_or_else(|_| panic!("{state}, {row}: the stream must end"))
+                        .unwrap();
+                    assert!(
+                        !reset.load(std::sync::atomic::Ordering::SeqCst),
+                        "{state}, {row}: a clean end must not reset"
+                    );
+                    let ended = observed.lock().unwrap().ended.clone();
+                    assert!(
+                        ended.contains(&(AgentStreamEnd::Fin, 1)),
+                        "{state}, {row}: ends `eof`, got {ended:?}"
+                    );
+                } else {
+                    target.write_all(&unknown_frame()).await.unwrap();
+                    target.flush().await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    assert!(!task.is_finished(), "{state}, {row}: the stream stays up");
+                    assert!(
+                        !reset.load(std::sync::atomic::Ordering::SeqCst),
+                        "{state}, {row}: an ignored body must not reset"
+                    );
+                    // Still pending: released, the request is answered (or,
+                    // queued, reaches the handler).
+                    release.notify_waiters();
+                    if queued {
+                        assert!(
+                            until(|| observed.lock().unwrap().requests.len() == 2).await,
+                            "{state}, {row}: the queued request must still be queued"
+                        );
+                    } else {
+                        let reply = loop {
+                            let mut header = [0u8; 4];
+                            target.read_exact(&mut header).await.unwrap();
+                            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+                            target.read_exact(&mut body).await.unwrap();
+                            let frame = AgentFrame::decode(body.as_slice()).unwrap();
+                            if !matches!(frame.body, Some(agent_frame::Body::Progress(_))) {
+                                break frame;
+                            }
+                        };
+                        assert_eq!(
+                            reply,
+                            reply_frame(b"sig".to_vec()),
+                            "{state}, {row}: the pending request must still be answered"
+                        );
+                    }
+                    task.abort();
+                }
+                release.notify_waiters();
+            }
+        }
+    }
+
     /// gortyn/4.6 review F-55: P4-6's violation rows, in the two states
     /// `every_violation_row_asks_for_a_reset` (idle only) never reaches —
     /// QUEUED (another stream of the peer holds the turn) and PENDING (the
@@ -4189,6 +4287,36 @@ mod tests {
             "got {decision:?}"
         );
         task.await.unwrap();
+    }
+
+    /// gortyn/4.6 review F-16, round 2 — the negative control for the table
+    /// below: an opener that FINs before sending a single byte has committed
+    /// no violation. `refuse_open` ends silently: no reset, no decision.
+    #[tokio::test]
+    async fn a_fin_before_any_open_at_the_bound_ends_silently() {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let wrapped = PlainMeshStream::new(server);
+        let reset = wrapped.reset_observer();
+        let task = tokio::spawn(async move {
+            refuse_open(
+                AgentWire::new(Box::new(wrapped)),
+                [1u8; 32],
+                "peer_stream_limit",
+            )
+            .await;
+        });
+        client.shutdown().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("a FIN ends the refusal task")
+            .unwrap();
+        let mut answered = Vec::new();
+        client.read_to_end(&mut answered).await.unwrap();
+        assert!(
+            !reset.load(std::sync::atomic::Ordering::SeqCst),
+            "a clean FIN is no violation: no reset"
+        );
+        assert!(answered.is_empty(), "and no decision: {answered:?}");
     }
 
     /// gortyn/4.6 review F-16: a stream refused at the per-peer bound has
