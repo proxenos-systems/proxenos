@@ -1973,15 +1973,16 @@ async fn handshake(
             recipe_content_hash: p.recipe_content_hash.clone(),
         }),
     };
-    if let Err(e) = wire.write_frame(&frame).await {
-        return Err(A2aCallError::Unreachable(e.to_string()));
-    }
-    let decision: AgentDecision = match tokio::time::timeout(
-        FIRST_FRAME_TIMEOUT,
-        wire.read_frame(AGENT_OPEN_MAX_LEN),
-    )
-    .await
-    {
+    // ONE deadline over the open's write AND the decision's read: a
+    // key-holding seat that stops reading parks the write (flow control)
+    // exactly as one that never answers parks the read, and either would
+    // otherwise hold the local client with no bound.
+    let exchanged = tokio::time::timeout(FIRST_FRAME_TIMEOUT, async {
+        wire.write_frame(&frame).await?;
+        wire.read_frame::<AgentDecision>(AGENT_OPEN_MAX_LEN).await
+    })
+    .await;
+    let decision: AgentDecision = match exchanged {
         Ok(Ok(d)) => d,
         // A wire violation on the decision frame is the key-holding seat's
         // fault, not the path's: `Protocol`, after the reset, so the door
@@ -2031,12 +2032,16 @@ pub(crate) async fn dial(
     reply: oneshot::Sender<AgentDialReply>,
 ) {
     let stale = if let Some(conn) = cached {
-        match conn.open_stream().await {
-            Ok(stream) => {
+        // Bounded: a connection whose peer grants no stream credit would
+        // otherwise park the caller here with no deadline at all. A cached
+        // connection that cannot open a stream in time is treated as the
+        // stale one it is.
+        match tokio::time::timeout(FIRST_FRAME_TIMEOUT, conn.open_stream()).await {
+            Ok(Ok(stream)) => {
                 let _ = reply.send(handshake(&*conn, stream, &open, true).await);
                 return;
             }
-            Err(_) => Some(conn),
+            Ok(Err(_)) | Err(_) => Some(conn),
         }
     } else {
         None
@@ -2123,8 +2128,13 @@ pub(crate) async fn open_registered_stream(
             ));
         };
 
+        // Bounded like every other step of the leg: see `dial`'s cached arm.
         let opened = tokio::select! {
-            opened = selected.open_stream() => opened,
+            opened = tokio::time::timeout(FIRST_FRAME_TIMEOUT, selected.open_stream()) => {
+                opened.unwrap_or_else(|_| {
+                    Err(proxenos_ipc::MeshError::Stream("agent stream open timed out".into()))
+                })
+            }
             _ = loop_tx.closed() => {
                 if !Arc::ptr_eq(&selected, &candidate) {
                     candidate.close(CLOSE_SHUTDOWN, b"shutdown");
@@ -3070,7 +3080,19 @@ mod tests {
     async fn a_silent_open_times_out_and_ends_only_that_stream() {
         let (handler, observed) = StubHandler::accepting(vec![]);
         let rig = StreamRig::start(handler, observed);
-        tokio::time::sleep(FIRST_FRAME_TIMEOUT + Duration::from_secs(1)).await;
+        // The TIMEOUT must end the task, before the client does anything:
+        // `finish()` below FINs, which alone would end a stream with no
+        // timeout at all (gortyn/4.6 review F-56).
+        tokio::time::sleep(FIRST_FRAME_TIMEOUT - Duration::from_secs(1)).await;
+        assert!(
+            !rig.task.is_finished(),
+            "not before the first-frame timeout"
+        );
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            until_paused(|| rig.task.is_finished()).await,
+            "the first-frame timeout ends the stream with the client still silent"
+        );
         let ended = rig.finish().await;
         assert!(
             ended.is_empty(),
@@ -4166,6 +4188,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Yield until `f` holds (paused-clock tests: no real sleeping).
+    async fn until_paused(mut f: impl FnMut() -> bool) -> bool {
+        for _ in 0..100 {
+            if f() {
+                return true;
+            }
+            tokio::task::yield_now().await;
+        }
+        false
+    }
+
+    /// gortyn/4.6 review F-56: a stream refused at the bound whose opener
+    /// stays silent is ended by `refuse_open`'s first-frame timeout, not
+    /// before it and not by anything the client does.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_open_over_the_bound_times_out() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let task = tokio::spawn(async move {
+            refuse_open(
+                AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                [1u8; 32],
+                "peer_stream_limit",
+            )
+            .await;
+        });
+        tokio::time::sleep(FIRST_FRAME_TIMEOUT - Duration::from_secs(1)).await;
+        assert!(!task.is_finished(), "not before the first-frame timeout");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            until_paused(|| task.is_finished()).await,
+            "the first-frame timeout ends a silent over-bound open"
+        );
+        drop(client);
     }
 
     /// A served connection whose incoming streams are handed in by the test.
@@ -6107,6 +6164,134 @@ mod tests {
             }
             drop(far.await.unwrap());
         }
+    }
+
+    /// gortyn/4.6 review F-56, the dialer: the open's write AND the
+    /// decision's read sit under ONE first-frame deadline. A key-holding
+    /// seat that reads the open and never answers, and one that never reads
+    /// at all (so the write parks on flow control), both end in
+    /// `Unreachable` at exactly `FIRST_FRAME_TIMEOUT` — never a parked local
+    /// client.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_key_holding_seat_times_the_handshake_out() {
+        for reads_the_open in [true, false] {
+            // 4 bytes of buffer: a far end that never reads parks the write.
+            let (theirs, ours) = tokio::io::duplex(if reads_the_open { 1 << 16 } else { 4 });
+            let far = tokio::spawn(async move {
+                let mut theirs = theirs;
+                if reads_the_open {
+                    let mut header = [0u8; 4];
+                    theirs.read_exact(&mut header).await.unwrap();
+                    let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+                    theirs.read_exact(&mut body).await.unwrap();
+                }
+                std::future::pending::<()>().await;
+            });
+            let (conn, _closes) = DialerConn::new(vec![]);
+            let started = tokio::time::Instant::now();
+            // The outer bound only turns a missing deadline into a failure
+            // rather than a hang.
+            let result = tokio::time::timeout(
+                FIRST_FRAME_TIMEOUT * 2,
+                handshake(
+                    &*conn,
+                    Box::new(PlainMeshStream::new(ours)),
+                    &agent_open(),
+                    true,
+                ),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("reads_the_open={reads_the_open}: no deadline fired"));
+            assert!(
+                matches!(&result, Err(A2aCallError::Unreachable(m)) if m.contains("timed out")),
+                "reads_the_open={reads_the_open}: got {:?}",
+                result.map(|_| ())
+            );
+            assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
+            far.abort();
+        }
+    }
+
+    /// A connection whose `open_stream` never completes: a peer that grants
+    /// no stream credit.
+    struct WedgedConn;
+
+    #[async_trait::async_trait]
+    impl MeshConn for WedgedConn {
+        fn peer_id(&self) -> MeshId {
+            [9u8; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            AGENT_ALPN.to_vec()
+        }
+        fn path(&self) -> proxenos_ipc::PathMetrics {
+            proxenos_ipc::PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            std::future::pending().await
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, _code: u32, _reason: &[u8]) {}
+        async fn closed(&self) -> proxenos_ipc::CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// gortyn/4.6 review F-56: a registered candidate whose `open_stream`
+    /// never completes ends the leg `Unreachable` at the first-frame
+    /// deadline rather than parking the caller forever.
+    #[tokio::test(start_paused = true)]
+    async fn a_wedged_stream_open_on_a_registered_candidate_times_out() {
+        let candidate: Arc<dyn MeshConn> = Arc::new(WedgedConn);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let open = {
+            let candidate = candidate.clone();
+            tokio::spawn(async move { open_registered_stream(candidate, None, &loop_tx).await })
+        };
+        let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
+            panic!("expected AgentOutbound");
+        };
+        let started = tokio::time::Instant::now();
+        assert!(registered.send(Some(candidate)).is_ok());
+        let outcome = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 2, open)
+            .await
+            .expect("no deadline fired on the wedged open")
+            .unwrap();
+        assert!(
+            matches!(&outcome, Err(A2aCallError::Unreachable(m)) if m.contains("timed out")),
+            "got {:?}",
+            outcome.map(|_| ())
+        );
+        assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
+    }
+
+    /// gortyn/4.6 review F-56: a CACHED connection whose `open_stream`
+    /// never completes is treated as stale at the first-frame deadline, and
+    /// the leg falls through to a fresh dial (here into a transport that
+    /// cannot reach the peer) — it answers, rather than parking the caller.
+    #[tokio::test(start_paused = true)]
+    async fn a_wedged_cached_connection_falls_through_instead_of_parking() {
+        let transport = inert_transport().await;
+        let (loop_tx, _loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        let leg = tokio::spawn(dial(
+            transport,
+            [9u8; 32],
+            None,
+            vec![],
+            Some(Arc::new(WedgedConn)),
+            agent_open(),
+            loop_tx,
+            reply,
+        ));
+        let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 3, rx)
+            .await
+            .expect("the leg must answer: a wedged cached open is bounded")
+            .unwrap();
+        assert!(answer.is_err(), "the peer is unreachable");
+        leg.abort();
     }
 
     /// The far end of one accepted stream: read the open, accept it, answer
