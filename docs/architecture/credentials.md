@@ -22,8 +22,8 @@ the broker attaches the secret bytes to outbound operations at the
 moment of use and zeroizes them immediately after.
 
 This property extends to the **network egress path**. A
-`DnsAllowList` sandbox's only off-box route is the daemon's egress
-proxy, which is **CONNECT-passthrough**: it reads the destination
+`DnsAllowList` sandbox's only off-box byte-stream route is the daemon's
+egress proxy, which is **CONNECT-passthrough**: it reads the destination
 host from the `CONNECT` line but never terminates TLS, so a
 credential a harness legitimately places in an `Authorization`
 header travels inside end-to-end TLS the proxy cannot read. Brokered

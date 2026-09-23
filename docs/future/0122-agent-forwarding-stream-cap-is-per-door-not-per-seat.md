@@ -20,10 +20,12 @@
 
 It is not a security boundary failure. The refusal is graceful and typed, the
 key-holding seat's own bound holds exactly as specified, and no authority
-crosses. The per-peer **turn** semaphore separately holds each requester seat
-to ONE request in flight past the membership snapshot, so 96 streams are 96
+crosses. The per-peer **turn** semaphore separately lets at most ONE request
+per requester seat reach the upstream at a time, so 96 streams are 96
 mostly-idle slots rather than 96 concurrent signatures — what contends is
-stream slots, not signing work.
+stream slots, not signing work. (A cancelled request's detached verdict can
+outlive its turn, holding a pending-sign permit until it finishes: the PRD's
+decision 12 as amended by the gortyn/4.6 review.)
 
 ## Why the obvious fix is the wrong direction
 
@@ -64,16 +66,43 @@ to a report is to look for stuck clients, not to raise the cap.
 Fixed 2026-09-19 as part of raising this, because the failure was previously
 invisible on the machine the operator is sitting at: a remote open refusal now
 emits a WARN at the DIALING seat naming the sandbox, the target seat and the
-relayed reason (`the key-holding seat refused this sandbox's agent stream`).
-Before that, only the key-holding seat logged — on a different machine — and
-the dialing seat left just an `agent.request` row. Per-REQUEST refusals stay
-unlogged there deliberately: a client walking its keys produces them normally
-and they would drown the terminal case.
+relayed reason. Its message today reads `the key-holding seat refused this
+seat's agent stream; the connection is closed and will not be re-opened`
+(fields `sandbox_id`, `peer_device_uuid`, `reason`; `agent/forward.rs`, the
+`ForwardOpenError::Refused` arm of `cross`). Before that, only the key-holding
+seat logged — on a different machine — and the dialing seat left just an
+`agent.request` row. Per-REQUEST refusals stay unlogged there deliberately: a
+client walking its keys produces them normally and they would drown the
+terminal case.
 
 So a report of this looks like: a sandbox's `git` or `ssh` failing to sign
 with no local explanation, and that WARN on the dialing seat carrying
-`reason = peer_stream_limit`. The audit rows carry the same reason on both
-seats, joinable on the correlation id.
+`reason = peer_stream_limit`. The DIALING seat's `agent.request` row records
+the same reason. The key-holding seat writes NO audit row for this refusal:
+the over-bound stream is refused in the mesh layer's accept loop before any
+handler exists for it (`crates/proxenos-mesh/src/agent.rs`, `refuse_open`), so
+its only trace there is a `mesh` WARN, `agent stream over the per-peer bound;
+refusing peer_stream_limit`, naming the peer's endpoint (hex) and the cap.
+There is therefore no row to join on the correlation id. Join the dialing
+seat's row to that WARN by time and endpoint.
+*Corrected 2026-09-23 (the gortyn/4.6 whole-branch review, F-77).* This
+paragraph said the audit rows carry the same reason on both seats, joinable on
+the correlation id, and quoted an earlier wording of the dialing seat's WARN.
+
+**A residual the operator accepted (the same review, F-16).** The over-bound
+refusal is judged in the mesh layer and never reaches the handler.
+`refuse_open` checks the wire (a violation resets), then the open's grammar
+(`malformed`), then gives the bound's reason. Since F-16 it judges an open
+at the bound in that order, like any other open. It never asks the policy
+questions a handler would ask first: whether the peer is a member whose
+cert has lapsed (the mesh layer's membership `contains` is time-blind,
+`docs/future/0120`), and whether the target is this seat. So a lapsed
+member, or a self-dial, that reaches the 64-stream bound is told
+`peer_stream_limit` rather than `peer_not_member` or `self_dial`, and no row
+is written for it on the key-holding seat. This predates the review and is
+accepted as a residual. The refusal is still typed and final, nothing is
+served, and the member's other refusals and the sweep carry the membership
+fact.
 
 ## Revisit trigger
 
@@ -100,3 +129,21 @@ no authority crosses, and the sound inversion is still a lower per-door cap on
 the DIALING seat. No coefficient is invented here for the host door either,
 and the revisit trigger is untouched — a first `peer_stream_limit` row on the
 fleet, from any door.
+
+## The upstream permits are shared fairly, with a reserve (gortyn/4.6, 2026-09-23)
+
+The gortyn/4.6 whole-branch review (F-19) gave the key-holding seat's
+daemon-wide cap on upstream agent connections (SR-1's 128) a fair-share rule
+with a reserve. Each peer's share is 32, one door's worth (the per-door cap
+above). A peer below its share takes a permit whenever one is free. A peer at
+or past its share takes one only if at least 32 permits stay free after the
+take, and is otherwise refused `upstream_unavailable`.
+
+For this item that means a seat running several doors is NOT held to one
+door's worth while the fleet is quiet: it keeps its full 64-stream bound, and
+`peer_stream_limit` stays the refusal it meets first. It meets
+`upstream_unavailable` instead only when the key-holding seat's free permits
+are down to the reserve, which is other peers' load, not its own. On the
+dialing seat that reason arrives as a per-REQUEST refusal, which the dialing
+door does not log. The diagnosis above is unchanged, and so is the direction
+of any fix to the per-door cap.

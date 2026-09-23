@@ -67,14 +67,14 @@ pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
 pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_only_acl};
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
-#[cfg(any(unix, windows))]
-pub use listener::agent_door_socket_path;
 #[cfg(windows)]
 pub use listener::default_helper_pipe_name;
 #[cfg(windows)]
 pub use listener::default_pipe_name;
 #[cfg(unix)]
 pub use listener::{UnixAcceptSupport, default_socket_path};
+#[cfg(any(unix, windows))]
+pub use listener::{agent_door_socket_path, runtime_dir_listeners};
 #[cfg(any(unix, windows))]
 pub use peer::PeerInfo;
 #[cfg(unix)]

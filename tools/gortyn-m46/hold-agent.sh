@@ -22,7 +22,8 @@
 #                         [--confirm-key FILE ...]
 #       Start a dedicated `ssh-agent -D` on --sock with hold-askpass.sh forced
 #       as SSH_ASKPASS, add each plain key and each confirm key (`-c`), write
-#       the pid. At least one key. Refuses a live socket.
+#       the pid. At least one key. Refuses a live socket. Leaves the hold
+#       DISARMED (no fifo): `arm` is the only step that arms it.
 #   hold-agent.sh confirm --sock PATH --key FILE   # re-add FILE with -c (before G6)
 #   hold-agent.sh arm     --hold-dir DIR           # fresh fifo, stamps cleared
 #   hold-agent.sh release --hold-dir DIR           # let the held signature proceed
@@ -65,12 +66,19 @@ now_iso() {
   esac
 }
 
-arm_holddir() {
+# The hold dir with every stamp cleared and NO fifo: DISARMED. The fifo's
+# existence IS the armed state to hold-proxy.mjs, so only `arm` (and
+# `validate`, which arms itself) creates it.
+clear_holddir() {
   local dir="$1"
   mkdir -p "$dir"
   rm -f "$dir/release.fifo" "$dir/entered.stamp" "$dir/entered.stamp.tmp" "$dir/released.stamp" \
     "$dir/release.requested.stamp" "$dir/prompt.txt" "$dir/askpass.pid"
-  mkfifo "$dir/release.fifo"
+}
+
+arm_holddir() {
+  clear_holddir "$1"
+  mkfifo "$1/release.fifo"
 }
 
 add_key() { # $1 sock, $2 key file, $3 "-c" or ""
@@ -98,7 +106,9 @@ cmd_start() {
   ((${#plain[@]} + ${#confirm[@]} > 0)) || die "start needs at least one --plain-key or --confirm-key"
   [[ -S "$sock" ]] && die "a socket already exists at $sock — stop the old agent first"
   [[ -x "$askpass" ]] || die "hold-askpass.sh is not executable at $askpass"
-  arm_holddir "$holddir"
+  # DISARMED (gortyn/4.6 review F-46): an armed hold here made the fallback
+  # proxy park window 1's first leg-key sign (the demo warm-up) indefinitely.
+  clear_holddir "$holddir"
 
   # The dedicated agent: -D (foreground/no-fork) so we own its lifetime, on
   # its own socket, with the blocking askpass FORCED even with no DISPLAY.
@@ -297,9 +307,26 @@ self_test() {
 
   # Window 1: every key PLAIN — the leg key signs immediately too.
   cmd_start --sock "$sock" --hold-dir "$hd" --plain-key "$root/leg" --plain-key "$root/control"
+  [[ ! -e "$hd/release.fifo" ]] || die "start left the hold ARMED (a fifo at $hd/release.fifo)"
   printf 'plain\n' | SSH_AUTH_SOCK="$sock" ssh-keygen -Y sign -f "$root/leg.pub" -n m46-selftest >"$root/plain.sig" 2>"$root/plain.err" \
     || die "the leg key did not sign while PLAIN: $(cat "$root/plain.err")"
   [[ ! -f "$hd/entered.stamp" ]] || die "a PLAIN key reached the askpass"
+  # ...and through the fallback proxy right after `start` (window 1's demo
+  # warm-up sign): a start that armed the hold parks it indefinitely, so the
+  # sign is bounded rather than awaited.
+  if command -v node >/dev/null; then
+    node "$here/hold-proxy.mjs" --listen "$root/warm.sock" --upstream "$sock" --hold-dir "$hd" --key-pub "$root/leg.pub" &
+    local warmpid=$! i=0
+    while [[ ! -S "$root/warm.sock" ]]; do i=$((i + 1)); ((i > 100)) && die "hold-proxy did not listen"; sleep 0.05; done
+    ( printf 'warm\n' | SSH_AUTH_SOCK="$root/warm.sock" ssh-keygen -Y sign -f "$root/leg.pub" -n m46-selftest >"$root/warm.sig" 2>"$root/warm.err"; echo $? >"$root/warm.rc" ) &
+    local warmsign=$!
+    i=0
+    while [[ ! -f "$root/warm.rc" ]] && ((i < 100)); do sleep 0.05; i=$((i + 1)); done
+    kill "$warmsign" "$warmpid" 2>/dev/null || true
+    wait "$warmpid" 2>/dev/null || true
+    [[ ! -f "$hd/entered.stamp" ]] || die "the proxy PARKED the leg key's first sign after start (the hold was armed)"
+    [[ "$(cat "$root/warm.rc" 2>/dev/null)" == 0 ]] || die "the leg key's first sign through the proxy after start did not return in 5 s"
+  fi
 
   # Before G6: the leg key becomes confirm-only.
   cmd_confirm --sock "$sock" --key "$root/leg"
@@ -311,6 +338,9 @@ self_test() {
     || die "the control key did not sign: $(cat "$root/control.err")"
   t1=$(date +%s)
   (( t1 - t0 <= 5 )) || die "the control key took $((t1 - t0)) s — not immediate"
+
+  # G6 arms the hold before its leg; the askpass blocks on the fifo `arm` makes.
+  cmd_arm --hold-dir "$hd"
 
   # The confirm key BLOCKS: run the sign in the background, prove entered.stamp
   # appears with a LIVE askpass pid and a prompt naming the key, the sign still

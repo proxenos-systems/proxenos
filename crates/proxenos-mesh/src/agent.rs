@@ -2,8 +2,9 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The `proxenos/agent/1` mesh agent-forwarding tenant (gortyn/4.1) — the
-//! WIRE only, and **INERT**: no daemon handler exists yet, so no
-//! configuration of this milestone can serve a request.
+//! WIRE only. The daemon's `KernelAgentHandler` (gortyn/4.2) serves it when
+//! `[mesh].serve_agent` is set, and the daemon's forwarding door
+//! (gortyn/4.3) dials it through [`AgentClient`].
 //!
 //! Like the a2a, inference and ssh modules this crate carries the wire and
 //! stays audit-free and grant-blind: the daemon-injected [`AgentHandler`]
@@ -152,7 +153,7 @@ pub const AGENT_OPEN_MAX_LEN: u32 = 1_024;
 ///
 /// Deliberately NOT the shared 4 MiB `coord` cap, and deliberately not a
 /// dependency on the broker crate — this crate stays a leaf of the mesh
-/// stack. `agent_frame_cap_tracks_the_broker_frame_len` keeps the two in
+/// stack. `the_agent_caps_track_the_brokers_frame_len` keeps the two in
 /// lockstep by reading the broker's source, the
 /// `grant_denial_reasons_match_the_deny_reason_source` mould.
 pub const AGENT_MAX_FRAME_LEN: u32 = 262_144 + 64;
@@ -191,12 +192,16 @@ const GAP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Concurrent agent streams one PEER may hold, counted across ALL that peer's
 /// agent connections.
 ///
-/// Derived, not chosen. One dialing door's own ceiling is
-/// `AGENT_DRIVEN_LIMIT + AGENT_QUEUE_DEPTH` = 32 + 32 = 64 local agent
-/// connections (`proxenos-sandbox`'s agent module), and one local agent
-/// connection maps 1:1 to one stream here for life — so 64 is exactly what a
-/// single honest door can present, and a smaller number would refuse honest
-/// work. It also sits below the transport's own limit of 100 concurrent
+/// Why 64. One dialing door presents at most `AGENT_DRIVEN_LIMIT` = 32
+/// streams here (`proxenos-sandbox`'s agent module): a stream opens only
+/// when a DRIVEN local connection forwards its first message, a queued
+/// connection holds none, and the map is 1:1 for life — P4-45's structural
+/// per-door cap, which `a_saturated_door_leaves_a_second_door_able_to_open`
+/// pins at 32 per door. 64 is twice that, so one saturated door leaves the
+/// seat room for another. (The gortyn/4.1 derivation read 64 as one door's
+/// `AGENT_DRIVEN_LIMIT + AGENT_QUEUE_DEPTH`, counting queued connections as
+/// streams; they are not, as M4.1's own `handed_to_4_3` records.) It also
+/// sits below the transport's own limit of 100 concurrent
 /// incoming bidirectional streams per CONNECTION (noq's `TransportConfig`
 /// default, which iroh does not override), which is why this bound is
 /// load-bearing rather than decorative: the transport bounds one connection,
@@ -483,8 +488,14 @@ impl AgentFrameError {
 /// select race leaves the partial frame intact and the next call resumes at
 /// the same byte. The buffer never holds more than one frame: the length
 /// claim is checked against the cap BEFORE the body is sized, and the
-/// allocation is reused across frames (it settles at the largest frame the
-/// stream has actually carried, bounded by the cap + 4).
+/// allocation is reused across frames up to `WIRE_BUF_RETAIN`; a buffer a
+/// larger frame grew is released when that frame ends.
+///
+/// **A frame's cost is proportional to THAT frame.** The scrub after each
+/// frame covers only the bytes a read wrote, and every read spends tokio's
+/// cooperative budget. Without both, one maximal frame followed by a flood of
+/// tiny ignored ones made each tiny frame re-scrub the whole grown buffer on
+/// a task that never yielded (noq's reads take no budget of their own).
 pub struct AgentWire {
     stream: Box<dyn MeshStream>,
     /// The frame in progress: 4 header bytes, then the body.
@@ -492,7 +503,26 @@ pub struct AgentWire {
     /// How many bytes of `buf` are valid. Reset to 0 once a frame is
     /// consumed; NEVER reset by a cancelled read.
     filled: usize,
+    /// The high-water mark of the buffer a read was handed since the last
+    /// scrub: everything past it is zero, so the scrub stops here.
+    dirty: usize,
+    /// The frame being written, header and body in ONE buffer so a frame
+    /// is one `write_all`. Between frames it holds only ZEROS: a frame up to
+    /// [`WIRE_BUF_RETAIN`] is zeroed in place (its length kept, so what the
+    /// allocation holds stays observable), a larger one is zeroed and its
+    /// allocation released, like `buf`.
+    out: Zeroizing<Vec<u8>>,
+    /// A frame write has started and not finished. Set across the
+    /// `write_all`, so it is still set iff that future was DROPPED part-way
+    /// — the peer may hold a partial frame, and only a reset says so. A FIN
+    /// after it would read as a framing fault on an honest stream.
+    writing: bool,
 }
+
+/// The largest buffer a wire keeps between frames. It trades a reallocation
+/// per larger frame against resident memory per stream, and has no security
+/// role: a frame over it is still read whole, then its buffer is dropped.
+const WIRE_BUF_RETAIN: usize = 16 * 1024;
 
 impl AgentWire {
     /// Wrap an opened stream.
@@ -501,6 +531,9 @@ impl AgentWire {
             stream,
             buf: Zeroizing::new(Vec::new()),
             filled: 0,
+            dirty: 0,
+            out: Zeroizing::new(Vec::new()),
+            writing: false,
         }
     }
 
@@ -514,6 +547,9 @@ impl AgentWire {
             // back to the header by the next call.
             self.buf.resize(target, 0);
         }
+        // Before the read, not after it: a reader that wrote into the slice and
+        // then failed or was cancelled still leaves nothing past `dirty`.
+        self.dirty = self.dirty.max(target);
         while self.filled < target {
             let n = self.stream.read(&mut self.buf[self.filled..target]).await?;
             if n == 0 {
@@ -552,22 +588,51 @@ impl AgentWire {
         &mut self,
         cap: u32,
     ) -> Result<M, AgentFrameError> {
+        // Before any byte moves, so a cancelled call here lost nothing. The
+        // loops that IGNORE a frame read the next one straight away; this is
+        // what makes them yield to the rest of the runtime.
+        tokio::task::coop::consume_budget().await;
         let result = match self.read_frame_bytes(cap).await {
             Ok(len) => M::decode(self.body(len)).map_err(AgentFrameError::from),
             Err(error) => Err(error),
         };
         // A cancelled read retains its prefix so the next poll can resume.
         // A completed read, including every error, has no such owner.
-        self.buf.as_mut_slice().zeroize();
-        self.filled = 0;
+        self.scrub();
         result
+    }
+
+    /// Zero what reads wrote and forget the frame in progress; release a
+    /// buffer a frame grew past [`WIRE_BUF_RETAIN`] (already zero, so the
+    /// freed allocation holds nothing).
+    fn scrub(&mut self) {
+        self.buf[..self.dirty].zeroize();
+        self.dirty = 0;
+        self.filled = 0;
+        if self.buf.len() > WIRE_BUF_RETAIN {
+            self.buf.truncate(WIRE_BUF_RETAIN);
+            self.buf.shrink_to(WIRE_BUF_RETAIN);
+        }
     }
 
     /// Write one length-prefixed frame. A message that encodes above
     /// [`AGENT_MAX_FRAME_LEN`] is a LOCAL bug, not a wire condition — the
     /// inner-message checks upstream of here make it unreachable — and is
     /// refused rather than truncated.
+    ///
+    /// **Not cancel-safe, and made safe to cancel:** a dropped call can
+    /// leave part of a frame on the wire. `writing` records that; the wire
+    /// then RESETS rather than FINishing when it is dropped, and refuses
+    /// (resetting) any later write, which could only follow the fragment.
     pub async fn write_frame<M: Message>(&mut self, msg: &M) -> Result<(), AgentFrameError> {
+        if self.writing {
+            self.out.zeroize();
+            self.reset();
+            return Err(AgentFrameError::Io(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "an earlier frame write was cancelled part-way",
+            )));
+        }
         let len = u32::try_from(msg.encoded_len()).unwrap_or(u32::MAX);
         if len > AGENT_MAX_FRAME_LEN {
             return Err(AgentFrameError::TooLarge {
@@ -575,10 +640,21 @@ impl AgentWire {
                 cap: AGENT_MAX_FRAME_LEN,
             });
         }
-        let mut bytes = Zeroizing::new(Vec::with_capacity(len as usize));
-        msg.encode_raw(&mut *bytes);
-        self.stream.write_all(&len.to_be_bytes()).await?;
-        self.stream.write_all(&bytes).await?;
+        // Only zeros from the previous frame.
+        self.out.clear();
+        self.out.reserve(4 + len as usize);
+        self.out.extend_from_slice(&len.to_be_bytes());
+        msg.encode_raw(&mut *self.out);
+        self.writing = true;
+        let written = self.stream.write_all(&self.out).await;
+        self.writing = false;
+        if self.out.capacity() > WIRE_BUF_RETAIN {
+            self.out.zeroize();
+            self.out.shrink_to(WIRE_BUF_RETAIN);
+        } else {
+            self.out.as_mut_slice().zeroize();
+        }
+        written?;
         self.stream.flush().await?;
         Ok(())
     }
@@ -587,9 +663,18 @@ impl AgentWire {
     /// Every "the stream ends" outcome that names a wire violation goes
     /// through here.
     pub fn reset(&mut self) {
-        self.buf.as_mut_slice().zeroize();
-        self.filled = 0;
+        self.scrub();
         self.stream.reset();
+    }
+}
+
+impl Drop for AgentWire {
+    fn drop(&mut self) {
+        // A frame write dropped part-way: the peer must see a reset, not a
+        // FIN after a fragment (which it would record as `framing`).
+        if self.writing {
+            self.stream.reset();
+        }
     }
 }
 
@@ -816,24 +901,30 @@ pub trait AgentKeySink: Send + Sync {
 /// `register()` pushes connections uncapped, and a serve loop sees only its
 /// own connection — so a per-connection counter cannot express "this peer's
 /// concurrent streams across all of them", and a per-stream permit cannot
-/// express "one verdict in flight per REQUESTER SEAT". The supervisor creates
-/// one of these per peer at the first agent registration and drops it when the
-/// peer's last agent connection deregisters, so the map is bounded by
-/// membership.
+/// express "one request per REQUESTER SEAT past the snapshot". The supervisor
+/// creates one of these per peer at the first agent registration and drops it
+/// once the peer's last agent connection has deregistered and no serve task
+/// still holds it, so the map is bounded by membership.
 ///
 /// One peer IS one requester seat, which is what makes a per-peer permit the
 /// right shape for the turn.
 pub(crate) struct AgentPeerSlots {
     held: AtomicU32,
     cap: u32,
-    /// The requester's turn: exactly one permit, so at most one request per
-    /// peer is past the membership snapshot at any moment.
+    /// The requester's turn: exactly one permit, held from the request's
+    /// snapshot until its reply or refusal is written.
     ///
-    /// The bound this buys is decision 12's and decision 7's together. At most
-    /// ONE verdict per requester seat is in flight past any install, which is
-    /// what makes decision 7's residual (iv) "at most one signature"; and
-    /// upstream prompts from one requester arrive SINGLY rather than as a
-    /// burst of up to [`AGENT_PEER_STREAM_LIMIT`].
+    /// What it bounds (restated per gortyn/4.6 review F-21, as amended): at
+    /// most ONE request per requester seat reaches `served()` and the
+    /// upstream at a time, which is what makes decision 7's residual (iv)
+    /// "at most one signature", and upstream prompts from one requester
+    /// arrive SINGLY rather than as a burst of up to
+    /// [`AGENT_PEER_STREAM_LIMIT`]. It does NOT bound verdicts: a request
+    /// cancelled by a FIN, a reset or a second frame releases the turn with
+    /// its request future, while the daemon's detached verdict for it runs
+    /// on — so the next request's verdict can overlap it. Those detached
+    /// verdicts are bounded by the daemon's pending-sign permit, which moves
+    /// into the verdict task, not by this turn.
     turn: Arc<tokio::sync::Semaphore>,
 }
 
@@ -888,7 +979,7 @@ impl AgentPeerSlots {
     }
 
     /// The bound, for the WARN that names it.
-    fn cap(&self) -> u32 {
+    pub(crate) fn cap(&self) -> u32 {
         self.cap
     }
 
@@ -941,7 +1032,9 @@ impl Drop for AgentStreamSlot {
 /// - A slot was free: the task serves.
 /// - The peer is at its bound: the task's only job is to read the open under
 ///   the first-frame timeout and answer the typed refusal
-///   `peer_stream_limit`. It holds no slot, because it will never serve.
+///   `peer_stream_limit` (an open that breaks the wire or the grammar is
+///   judged first, as anywhere else — see `refuse_open`). It holds no
+///   slot, because it will never serve.
 ///   That refusal population is bounded by the transport itself — at most
 ///   100 concurrent incoming bidirectional streams per connection (noq's
 ///   default) times [`AGENT_PEER_CONNECTION_LIMIT`] registered connections —
@@ -956,26 +1049,29 @@ pub(crate) async fn serve_agent_conn(
     key: ConnKey,
     slots: Arc<AgentPeerSlots>,
     tx: mpsc::Sender<Event>,
+    closing: CancellationToken,
 ) {
     let mut streams = tokio::task::JoinSet::new();
-    // Cancelled when this connection goes away, so each accepted stream ends
-    // `MeshClosed` and STILL reports through `AgentSession::ended`. A
-    // `JoinSet` abort would drop those futures mid-`ended` and lose the close
-    // row, which `ended`'s exactly-once contract does not allow — an abort is
-    // how `serve_ssh_conn` can do it, because its report is a `Drop` guard
-    // and this one cannot be (a guard can neither tell a FIN from a framing
-    // fault nor await the audit log).
-    let closing = CancellationToken::new();
+    // `closing` is the supervisor's: cancelled when the SEAT closes this
+    // connection (a sweep, shutdown), BEFORE the close is issued, so every
+    // accepted stream on it ends `MeshClosed` whichever of its reads or its
+    // token it notices first — and STILL reports through
+    // `AgentSession::ended`. A `JoinSet` abort would drop those futures
+    // mid-`ended` and lose the close row, which `ended`'s exactly-once
+    // contract does not allow — an abort is how `serve_ssh_conn` can do it,
+    // because its report is a `Drop` guard and this one cannot be (a guard
+    // can neither tell a FIN from a framing fault nor await the audit log).
     loop {
         tokio::select! {
             accepted = conn.accept_stream() => {
                 let Ok(stream) = accepted else {
                     // Connection closing/closed — the watcher attributes the
-                    // cause. Cancel, then DRAIN: each stream task's remaining
-                    // work is its own `ended`, whose promptness is the
-                    // daemon's contract (`run()`'s leaf-task drain bounds the
-                    // whole set at shutdown).
-                    closing.cancel();
+                    // cause, and the close already failed every stream's
+                    // reads. DRAIN: each stream task's remaining work is its
+                    // own `ended`, whose promptness is the daemon's contract
+                    // (`run()`'s leaf-task drain bounds the whole set at
+                    // shutdown). Nothing is cancelled here: a connection the
+                    // peer or the transport ended is `io`, not `mesh_closed`.
                     while streams.join_next().await.is_some() {}
                     return;
                 };
@@ -1018,28 +1114,40 @@ pub(crate) async fn serve_agent_conn(
 /// refusal, with no handler consulted and no slot held.
 ///
 /// The open still has to be READ: the client speaks first, so there is
-/// nowhere to write a decision until it has. A read fault at this point ends
-/// the stream and nothing else — an unaccepted stream leaves no close row,
-/// its refusal row (which the daemon writes at 4.2) being its whole record.
+/// nowhere to write a decision until it has. It is read and judged exactly
+/// as an accepted stream's open is, in the same order: a wire violation
+/// (an over-cap claim, a partial frame, bytes that do not decode) RESETS
+/// with no decision frame; any other read fault or the timeout ends the
+/// stream silently; an open that decodes but fails the grammar is refused
+/// `malformed`; only a well-formed open earns `reason`. This seat writes
+/// no row for a stream refused here — the handler never sees it — so the
+/// mesh log line at the call site is its only record on this side.
 async fn refuse_open(mut wire: AgentWire, peer: MeshId, reason: &str) {
-    if tokio::time::timeout(
+    let open: AgentOpenFrame = match tokio::time::timeout(
         FIRST_FRAME_TIMEOUT,
-        wire.read_frame_bytes(AGENT_OPEN_MAX_LEN),
+        wire.read_frame(AGENT_OPEN_MAX_LEN),
     )
     .await
-    .is_err()
     {
-        tracing::debug!(target: "mesh", peer = %hex(&peer), "agent open frame timed out");
-        return;
-    }
-    let frame = AgentDecision {
-        body: Some(agent_decision::Body::Refused(AgentRefused {
-            reason: reason.to_owned(),
-        })),
+        Ok(Ok(f)) => f,
+        Ok(Err(e)) => {
+            if e.is_violation() {
+                wire.reset();
+            }
+            tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "agent open frame error");
+            return;
+        }
+        Err(_) => {
+            tracing::debug!(target: "mesh", peer = %hex(&peer), "agent open frame timed out");
+            return;
+        }
     };
-    if let Err(e) = wire.write_frame(&frame).await {
-        tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "agent refusal write error");
-    }
+    let reason = if decode_open(open).is_some() {
+        reason
+    } else {
+        "malformed"
+    };
+    refuse_decided(&mut wire, peer, reason).await;
 }
 
 /// Decode and grammar-check an open frame. `None` = refuse `malformed`.
@@ -1163,17 +1271,8 @@ async fn serve_one_agent_stream(
                 );
                 return;
             }
-            let end = serve_accepted(
-                &mut wire,
-                peer,
-                key,
-                &authorized,
-                &tx,
-                session,
-                slot.gates(),
-                &closing,
-            )
-            .await;
+            let end =
+                serve_accepted(wire, peer, key, &authorized, &tx, session, slot, &closing).await;
             tracing::debug!(
                 target: "mesh",
                 peer = %hex(&peer),
@@ -1209,22 +1308,58 @@ async fn refuse_decided(wire: &mut AgentWire, peer: MeshId, reason: &str) {
 /// The `ended` call is the reason this function exists separately: it must
 /// happen on every path out of the request loop, and it must NOT be a `Drop`
 /// (a drop guard cannot tell a clean FIN from a framing fault, and cannot
-/// await the audit log). The serve loop therefore CANCELS its streams and
-/// DRAINS them rather than aborting them — see `serve_agent_conn`.
+/// await the audit log). A closing connection therefore ENDS its streams —
+/// the supervisor's `closing` token, or the close failing their reads — and
+/// the serve loop DRAINS them rather than aborting them; see
+/// `serve_agent_conn`.
+///
+/// The STREAM is released before `ended` is awaited: `ended` appends the
+/// close row, and a slow audit store must not keep a finished stream's QUIC
+/// stream open or its dialer waiting for the end. The per-peer SLOT is
+/// released only AFTER `ended` returns, deliberately: it is the one bound
+/// on how many of a peer's streams can sit in the close-row append. Not
+/// every stream touches the store under its slot on the way in — an
+/// accepted open writes nothing, and a stream that FINs while queued
+/// reaches no verdict — so a slot released early would let a churning peer
+/// grow that population without limit (memory, the audit queue every
+/// writer shares, the connection drain, shutdown's wait). Held, it
+/// throttles only the churning peer.
 #[allow(clippy::too_many_arguments)]
 async fn serve_accepted(
-    wire: &mut AgentWire,
+    mut wire: AgentWire,
     peer: MeshId,
     key: ConnKey,
     authorized: &Arc<RwLock<AuthorizedSet>>,
     tx: &mpsc::Sender<Event>,
     session: Box<dyn AgentSession>,
-    gates: &Arc<AgentPeerSlots>,
+    slot: AgentStreamSlot,
     closing: &CancellationToken,
 ) -> AgentStreamEnd {
-    let (end, requests, session) =
-        serve_requests(wire, peer, key, authorized, tx, session, gates, closing).await;
+    let (end, requests, session) = serve_requests(
+        &mut wire,
+        peer,
+        key,
+        authorized,
+        tx,
+        session,
+        slot.gates(),
+        closing,
+    )
+    .await;
+    // The ONE place the seat's own close is attributed. The supervisor
+    // cancels `closing` before it closes the connection. A buffered FIN or
+    // partial frame can still finish a read after that close, and a handler
+    // can finish concurrently too. The seat's close wins every such tie,
+    // whichever `select!` arm noticed first.
+    let end = if closing.is_cancelled() {
+        AgentStreamEnd::MeshClosed
+    } else {
+        end
+    };
+    // A violation already reset the stream; any other end FINishes it here.
+    drop(wire);
     session.ended(end, requests).await;
+    drop(slot);
     end
 }
 
@@ -1375,53 +1510,23 @@ async fn serve_one_request(
         key,
         tx: tx.clone(),
     };
-    let request = session.request(peer, set, message, &sink);
-    tokio::pin!(request);
-
-    let outcome = loop {
-        let step = tokio::select! {
-            out = &mut request => PendingStep::Done(out),
-            read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN) => PendingStep::Read(read),
-            _ = ticker.tick() => PendingStep::Progress,
-            () = closing.cancelled() => PendingStep::Closing,
-        };
-        match step {
-            PendingStep::Done(out) => break out,
-            // Dropping `request` here CANCELS it. A use spent at the verdict
-            // stands, and so does its `grant.allowed` row — the local door's
-            // documented contract, inherited unchanged.
-            PendingStep::Closing => return Pending::End(AgentStreamEnd::MeshClosed),
-            PendingStep::Progress => {
-                if write_progress(wire).await.is_err() {
-                    return Pending::End(AgentStreamEnd::Io);
-                }
-            }
-            PendingStep::Read(Err(e)) => {
-                // A FIN or reset while a request is pending CANCELS the
-                // request: no reply is written, the session's upstream
-                // connection closes with the stream, and a use spent at the
-                // verdict stands.
-                let end = e.stream_end();
-                if e.is_violation() {
-                    wire.reset();
-                }
-                return Pending::End(end);
-            }
-            PendingStep::Read(Ok(frame)) => match frame.body {
-                // A SECOND request while one is pending ends the stream
-                // before any verdict, upstream contact or spend FOR THE
-                // SECOND REQUEST. The first request's spend, if it made one,
-                // stands.
-                Some(agent_frame::Body::Request(_))
-                | Some(agent_frame::Body::Reply(_))
-                | Some(agent_frame::Body::Refused(_))
-                | Some(agent_frame::Body::Progress(_)) => {
-                    wire.reset();
-                    return Pending::End(AgentStreamEnd::Framing);
-                }
-                None => {}
-            },
-        }
+    // Every way the stream ends while the handler works — the seat's close,
+    // a FIN or reset, a violation (a SECOND request included, which ends the
+    // stream before any verdict, upstream contact or spend FOR IT) — drops
+    // the request future, which CANCELS it: no reply is written, the
+    // session's upstream connection closes with the stream, and a use spent
+    // at the verdict stands, as does its `grant.allowed` row (the local
+    // door's documented contract, inherited unchanged).
+    let outcome = match while_pending(
+        wire,
+        ticker,
+        closing,
+        session.request(peer, set, message, &sink),
+    )
+    .await
+    {
+        Waited::Done(outcome) => outcome,
+        Waited::End(end) => return Pending::End(end),
     };
 
     match outcome {
@@ -1472,7 +1577,7 @@ async fn serve_one_request(
 /// Wait for this peer's TURN while the stream stays alive.
 ///
 /// Three things must keep running while a request is queued, and each is why
-/// this is a select loop rather than a bare await:
+/// this is [`while_pending`]'s select loop rather than a bare await:
 ///
 /// - the progress cadence, because the dialer's 60 s gap timeout does not stop
 ///   for a queue and a queued request is exactly the long silence it would
@@ -1481,54 +1586,84 @@ async fn serve_one_request(
 ///   WHILE it waits rather than only when its turn comes;
 /// - the connection's own teardown.
 ///
-/// The acquire future is created ONCE and polled by reference. Re-creating it
-/// each iteration would drop the queue position and lose the semaphore's FIFO
-/// fairness, so a peer whose stream ticks often could starve one that does
-/// not.
+/// The acquire future is created ONCE, here, and `while_pending` polls it by
+/// reference. Re-creating it each iteration would drop the queue position and
+/// lose the semaphore's FIFO fairness, so a peer whose stream ticks often
+/// could starve one that does not.
 async fn await_turn(
     wire: &mut AgentWire,
     gates: &Arc<AgentPeerSlots>,
     ticker: &mut tokio::time::Interval,
     closing: &CancellationToken,
 ) -> Turn {
-    let waiting = gates.turn();
-    tokio::pin!(waiting);
+    match while_pending(wire, ticker, closing, gates.turn()).await {
+        Waited::Done(Some(permit)) => Turn::Held(permit),
+        // Only reachable if the semaphore were closed, which nothing does.
+        Waited::Done(None) => Turn::End(AgentStreamEnd::MeshClosed),
+        Waited::End(end) => Turn::End(end),
+    }
+}
+
+/// Drive `work` to completion while the stream stays alive: the QUEUED and
+/// the PENDING states share this loop, because a request is pending for its
+/// stream from the moment its frame was read, whether it waits for the
+/// peer's turn or for the handler (gortyn/4.6 review F-96: it was written
+/// out once per state, so any change to the arms needed coordinated edits).
+///
+/// `work` is created ONCE by the caller and polled by reference, so a
+/// cancel-sensitive future keeps its place: re-creating the turn's acquire
+/// future each iteration would drop its queue position and lose the
+/// semaphore's FIFO fairness.
+///
+/// The arms, and why each ends the stream as it does:
+/// - the seat closing the connection → `MeshClosed`;
+/// - the progress cadence, which must keep running in both states (the
+///   dialer's gap timeout does not stop for a queue or a slow upstream) — a
+///   failed write → `Io`;
+/// - the inbound read, so a FIN, a reset or a violation ends the stream
+///   WHILE it waits: a read fault ends it by its own classification
+///   (resetting on a violation), and EVERY recognized arm is illegal here —
+///   a second `request` included, because the broker's bind and taint state
+///   is order-dependent — so it resets and ends `Framing`. An absent or
+///   unrecognized body is ignored and resets no timer.
+async fn while_pending<F: std::future::Future>(
+    wire: &mut AgentWire,
+    ticker: &mut tokio::time::Interval,
+    closing: &CancellationToken,
+    work: F,
+) -> Waited<F::Output> {
+    tokio::pin!(work);
     loop {
+        // `select!` as an EXPRESSION: the read borrows `wire`, which the
+        // arms' handling below needs too.
         let step = tokio::select! {
-            held = &mut waiting => TurnStep::Held(held),
-            read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN) => TurnStep::Read(read),
-            _ = ticker.tick() => TurnStep::Progress,
-            () = closing.cancelled() => TurnStep::Closing,
+            out = &mut work => PendingStep::Done(out),
+            read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN) => PendingStep::Read(read),
+            _ = ticker.tick() => PendingStep::Progress,
+            () = closing.cancelled() => PendingStep::Closing,
         };
         match step {
-            TurnStep::Held(Some(permit)) => return Turn::Held(permit),
-            // Only reachable if the semaphore were closed, which nothing does.
-            TurnStep::Held(None) => return Turn::End(AgentStreamEnd::MeshClosed),
-            TurnStep::Closing => return Turn::End(AgentStreamEnd::MeshClosed),
-            TurnStep::Progress => {
+            PendingStep::Done(out) => return Waited::Done(out),
+            PendingStep::Closing => return Waited::End(AgentStreamEnd::MeshClosed),
+            PendingStep::Progress => {
                 if write_progress(wire).await.is_err() {
-                    return Turn::End(AgentStreamEnd::Io);
+                    return Waited::End(AgentStreamEnd::Io);
                 }
             }
-            TurnStep::Read(Err(e)) => {
+            PendingStep::Read(Err(e)) => {
                 let end = e.stream_end();
                 if e.is_violation() {
                     wire.reset();
                 }
-                return Turn::End(end);
+                return Waited::End(end);
             }
-            // A request is PENDING for this stream from the moment its frame
-            // was read, so every one of these is illegal exactly as it is
-            // while the handler runs — a second `request` included, and for
-            // the same reason: the broker's bind and taint state is
-            // order-dependent.
-            TurnStep::Read(Ok(frame)) => match frame.body {
+            PendingStep::Read(Ok(frame)) => match frame.body {
                 Some(agent_frame::Body::Request(_))
                 | Some(agent_frame::Body::Reply(_))
                 | Some(agent_frame::Body::Refused(_))
                 | Some(agent_frame::Body::Progress(_)) => {
                     wire.reset();
-                    return Turn::End(AgentStreamEnd::Framing);
+                    return Waited::End(AgentStreamEnd::Framing);
                 }
                 None => {}
             },
@@ -1536,20 +1671,17 @@ async fn await_turn(
     }
 }
 
-/// One step of the QUEUED loop, carried out of the `select!` expression so the
-/// wire's borrow ends with it.
-enum TurnStep {
-    Held(Option<tokio::sync::OwnedSemaphorePermit>),
-    Read(Result<AgentFrame, AgentFrameError>),
-    Progress,
-    Closing,
-}
-
 /// The queued request's outcome.
 enum Turn {
     /// The turn is held for as long as the permit lives.
     Held(tokio::sync::OwnedSemaphorePermit),
     /// The stream ended before its turn came.
+    End(AgentStreamEnd),
+}
+
+/// How [`while_pending`] ended: its work finished, or the stream did.
+enum Waited<T> {
+    Done(T),
     End(AgentStreamEnd),
 }
 
@@ -1585,9 +1717,9 @@ enum Idle {
     Closing,
 }
 
-/// One step of the request-pending loop, same reason.
-enum PendingStep {
-    Done(AgentOutcome),
+/// One step of [`while_pending`]'s loop, same reason.
+enum PendingStep<T> {
+    Done(T),
     Read(Result<AgentFrame, AgentFrameError>),
     Progress,
     Closing,
@@ -1717,13 +1849,29 @@ impl AgentClientStream {
         .await;
         match read {
             // A gap timeout ends the stream — and therefore the local
-            // connection. It is not a wire violation, so no reset.
-            Err(_) => Err(AgentClientError::Lost("gap timeout".into())),
+            // connection. It is a LOSS, not a wire violation, but it still
+            // RESETS: the key-holding seat must record `io` for it (PRD
+            // terminal table, "a gap timeout at the dialer" → `io`), and a
+            // FIN would read there as the dialer's clean end, `eof`.
+            Err(_) => {
+                self.wire.reset();
+                Err(AgentClientError::Lost("gap timeout".into()))
+            }
             Ok(Err(e)) if e.is_violation() => {
                 self.wire.reset();
                 Err(AgentClientError::Violation(e.to_string()))
             }
             Ok(Err(e)) => Err(AgentClientError::Lost(e.to_string())),
+            // `timeout_at` never consults a deadline while its read keeps
+            // completing, so a peer streaming frames this version ignores
+            // would otherwise outlive the gap. An ignored frame read after
+            // the deadline IS the gap timeout; a recognized one still counts.
+            Ok(Ok(frame))
+                if frame.body.is_none() && tokio::time::Instant::now() >= self.gap_deadline =>
+            {
+                self.wire.reset();
+                Err(AgentClientError::Lost("gap timeout".into()))
+            }
             Ok(Ok(frame)) => Ok(frame.body),
         }
     }
@@ -1826,7 +1974,10 @@ impl AgentClientStream {
 ///
 /// Every refusal outcome leaves the CONNECTION standing (the serving side's
 /// own doctrine — teardown authority is the sweep's). An absent decision body
-/// is FATAL: this message's shape is closed.
+/// is FATAL: this message's shape is closed. It and every other wire
+/// violation on the decision frame reset the stream and answer
+/// [`A2aCallError::Protocol`]; a path fault answers
+/// [`A2aCallError::Unreachable`].
 async fn handshake(
     conn: &dyn MeshConn,
     stream: Box<dyn MeshStream>,
@@ -1841,22 +1992,27 @@ async fn handshake(
             recipe_content_hash: p.recipe_content_hash.clone(),
         }),
     };
-    if let Err(e) = wire.write_frame(&frame).await {
-        return Err(A2aCallError::Unreachable(e.to_string()));
-    }
-    let decision: AgentDecision = match tokio::time::timeout(
-        FIRST_FRAME_TIMEOUT,
-        wire.read_frame(AGENT_OPEN_MAX_LEN),
-    )
-    .await
-    {
+    // ONE deadline over the open's write AND the decision's read: a
+    // key-holding seat that stops reading parks the write (flow control)
+    // exactly as one that never answers parks the read, and either would
+    // otherwise hold the local client with no bound.
+    let exchanged = tokio::time::timeout(FIRST_FRAME_TIMEOUT, async {
+        wire.write_frame(&frame).await?;
+        wire.read_frame::<AgentDecision>(AGENT_OPEN_MAX_LEN).await
+    })
+    .await;
+    let decision: AgentDecision = match exchanged {
         Ok(Ok(d)) => d,
-        Ok(Err(e)) => {
-            if e.is_violation() {
-                wire.reset();
-            }
-            return Err(A2aCallError::Unreachable(e.to_string()));
+        // A wire violation on the decision frame is the key-holding seat's
+        // fault, not the path's: `Protocol`, after the reset, so the door
+        // closes its local connection `framing` (PRD: "a wire violation
+        // closes under the existing `framing`"). A plain read fault is the
+        // path's.
+        Ok(Err(e)) if e.is_violation() => {
+            wire.reset();
+            return Err(A2aCallError::Protocol(e.to_string()));
         }
+        Ok(Err(e)) => return Err(A2aCallError::Unreachable(e.to_string())),
         Err(_) => return Err(A2aCallError::Unreachable("agent decision timed out".into())),
     };
     match decision.body {
@@ -1895,12 +2051,16 @@ pub(crate) async fn dial(
     reply: oneshot::Sender<AgentDialReply>,
 ) {
     let stale = if let Some(conn) = cached {
-        match conn.open_stream().await {
-            Ok(stream) => {
+        // Bounded: a connection whose peer grants no stream credit would
+        // otherwise park the caller here with no deadline at all. A cached
+        // connection that cannot open a stream in time is treated as the
+        // stale one it is.
+        match tokio::time::timeout(FIRST_FRAME_TIMEOUT, conn.open_stream()).await {
+            Ok(Ok(stream)) => {
                 let _ = reply.send(handshake(&*conn, stream, &open, true).await);
                 return;
             }
-            Err(_) => Some(conn),
+            Ok(Err(_)) | Err(_) => Some(conn),
         }
     } else {
         None
@@ -1987,8 +2147,13 @@ pub(crate) async fn open_registered_stream(
             ));
         };
 
+        // Bounded like every other step of the leg: see `dial`'s cached arm.
         let opened = tokio::select! {
-            opened = selected.open_stream() => opened,
+            opened = tokio::time::timeout(FIRST_FRAME_TIMEOUT, selected.open_stream()) => {
+                opened.unwrap_or_else(|_| {
+                    Err(proxenos_ipc::MeshError::Stream("agent stream open timed out".into()))
+                })
+            }
             _ = loop_tx.closed() => {
                 if !Arc::ptr_eq(&selected, &candidate) {
                     candidate.close(CLOSE_SHUTDOWN, b"shutdown");
@@ -2136,6 +2301,148 @@ mod tests {
         wire.reset();
         assert!(wire.buf.iter().all(|b| *b == 0));
         assert_eq!(wire.filled, 0);
+    }
+
+    /// A pre-buffered stream whose reads never spend tokio's cooperative
+    /// budget — the property of noq's `RecvStream` that a tokio duplex
+    /// (which does spend it) would hide.
+    fn prebuffered(bytes: Vec<u8>) -> AgentWire {
+        AgentWire::new(Box::new(PlainMeshStream::new(std::io::Cursor::new(bytes))))
+    }
+
+    /// gortyn/4.6 review F-27: a frame write cancelled part-way (a door stop
+    /// while the send window is exhausted) leaves a fragment on the wire.
+    /// Dropping the stream then RESETS — a FIN after a fragment would make
+    /// the key-holding seat record `framing` for an honest shutdown — and
+    /// any later write on it refuses, resetting. The control: a write that
+    /// completed, then a drop, does not reset.
+    #[tokio::test(start_paused = true)]
+    async fn a_frame_write_cancelled_part_way_resets_instead_of_finishing() {
+        // Cancelled mid-frame, then dropped.
+        let (_far, near) = tokio::io::duplex(8);
+        let wrapped = PlainMeshStream::new(near);
+        let reset = wrapped.reset_observer();
+        let mut stream = AgentClientStream::accepted(AgentWire::new(Box::new(wrapped)));
+        let cancelled =
+            tokio::time::timeout(Duration::from_secs(1), stream.request(vec![7u8; 1000])).await;
+        assert!(
+            cancelled.is_err(),
+            "the far end never reads: the write parks"
+        );
+        assert!(!reset.load(std::sync::atomic::Ordering::SeqCst));
+        drop(stream);
+        assert!(
+            reset.load(std::sync::atomic::Ordering::SeqCst),
+            "a stream dropped with a fragment on the wire must RESET"
+        );
+
+        // Cancelled mid-frame, then written again.
+        let (_far, near) = tokio::io::duplex(8);
+        let wrapped = PlainMeshStream::new(near);
+        let reset = wrapped.reset_observer();
+        let mut wire = AgentWire::new(Box::new(wrapped));
+        let frame = request_frame(vec![7u8; 1000]);
+        let cancelled =
+            tokio::time::timeout(Duration::from_secs(1), wire.write_frame(&frame)).await;
+        assert!(cancelled.is_err());
+        let again = tokio::time::timeout(
+            Duration::from_secs(1),
+            wire.write_frame(&request_frame(b"sign".to_vec())),
+        )
+        .await;
+        assert!(
+            matches!(again, Ok(Err(AgentFrameError::Io(_)))),
+            "nothing can be framed after a fragment, got {again:?}"
+        );
+        assert!(reset.load(std::sync::atomic::Ordering::SeqCst));
+
+        // The control: a completed write, then a drop, FINishes.
+        let (mut far, near) = tokio::io::duplex(1 << 16);
+        let wrapped = PlainMeshStream::new(near);
+        let reset = wrapped.reset_observer();
+        let mut wire = AgentWire::new(Box::new(wrapped));
+        wire.write_frame(&request_frame(vec![7u8; 40_000]))
+            .await
+            .unwrap();
+        assert!(
+            wire.out.is_empty() && wire.out.capacity() <= WIRE_BUF_RETAIN,
+            "the write buffer is emptied and released past the retain bound"
+        );
+        drop(wire);
+        let mut got = Vec::new();
+        far.read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, framed(&request_frame(vec![7u8; 40_000])));
+        assert!(!reset.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// gortyn/4.6 review F-110, round 2: the RETAINED write buffer holds no
+    /// frame bytes once a frame is written — every byte of the allocation
+    /// the frame used is zero. The retained length is what makes this
+    /// observable without reading uninitialised capacity.
+    #[tokio::test]
+    async fn a_written_frame_leaves_only_zeros_in_the_retained_write_buffer() {
+        let frame = request_frame(vec![0xA5; 1_000]);
+        let (mut far, near) = tokio::io::duplex(1 << 16);
+        let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(near)));
+        wire.write_frame(&frame).await.unwrap();
+        let mut got = vec![0u8; framed(&frame).len()];
+        far.read_exact(&mut got).await.unwrap();
+        assert_eq!(got, framed(&frame), "the frame itself crossed intact");
+        assert_eq!(
+            wire.out.len(),
+            framed(&frame).len(),
+            "a frame under the retain bound keeps its (zeroed) length"
+        );
+        assert!(
+            wire.out.iter().all(|b| *b == 0),
+            "the retained allocation still holds frame bytes"
+        );
+    }
+
+    /// One maximal frame must not tax every frame after it: the buffer it
+    /// grew is released at its end, and nothing stays behind in it.
+    #[tokio::test]
+    async fn a_frame_over_the_retain_bound_releases_its_buffer() {
+        let big = request_frame(vec![0xa5; 200_000]);
+        let mut bytes = framed(&big);
+        bytes.extend_from_slice(&unknown_frame());
+        let mut wire = prebuffered(bytes);
+        let read: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+        assert_eq!(read, big);
+        assert!(
+            wire.buf.capacity() <= WIRE_BUF_RETAIN,
+            "a {}-byte allocation outlived its frame (length {})",
+            wire.buf.capacity(),
+            wire.buf.len()
+        );
+        assert!(wire.buf.iter().all(|b| *b == 0));
+        assert_eq!(wire.dirty, 0);
+        let next: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+        assert!(next.body.is_none());
+    }
+
+    /// A peer streaming frames the loops ignore must not keep this task on
+    /// its worker: on a current-thread runtime, a sibling task has to get a
+    /// turn before the flood is drained.
+    #[tokio::test]
+    async fn a_flood_of_ignored_frames_yields_to_the_runtime() {
+        const FRAMES: usize = 10_000;
+        let mut wire = prebuffered(unknown_frame().repeat(FRAMES));
+        let sibling_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = sibling_ran.clone();
+        tokio::spawn(async move { flag.store(true, std::sync::atomic::Ordering::SeqCst) });
+        let mut ran_after = None;
+        for i in 0..FRAMES {
+            let frame: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+            assert!(frame.body.is_none());
+            if ran_after.is_none() && sibling_ran.load(std::sync::atomic::Ordering::SeqCst) {
+                ran_after = Some(i);
+            }
+        }
+        assert!(
+            ran_after.is_some(),
+            "{FRAMES} ignored frames were read without the task ever yielding"
+        );
     }
 
     #[test]
@@ -2639,6 +2946,57 @@ mod tests {
         );
     }
 
+    /// gortyn/4.6 review F-58: every frame cap ADMITS a frame of exactly its
+    /// size — on the read side for both caps (the open's and the stream's),
+    /// on the write side for the one the writer enforces. The maximal-frame
+    /// test above sits below the cap, so a `>=` in place of `>` survived it.
+    #[tokio::test]
+    async fn every_frame_cap_admits_a_frame_of_exactly_its_size() {
+        for cap in [AGENT_OPEN_MAX_LEN, AGENT_MAX_FRAME_LEN] {
+            let mut bytes = framed_claim(cap, &vec![0u8; cap as usize]);
+            bytes.extend_from_slice(&framed_claim(cap + 1, b""));
+            let mut wire = prebuffered(bytes);
+            assert_eq!(
+                wire.read_frame_bytes(cap).await.unwrap(),
+                cap as usize,
+                "a claim of exactly {cap} is admitted"
+            );
+            assert!(
+                matches!(
+                    wire.read_frame_bytes(cap).await,
+                    Err(AgentFrameError::TooLarge { .. })
+                ),
+                "and one byte more is not"
+            );
+        }
+
+        // The writer: a request whose encoding is exactly the cap.
+        let exact = (0..=AGENT_MAX_FRAME_LEN as usize)
+            .rev()
+            .map(|n| request_frame(vec![1u8; n]))
+            .find(|frame| frame.encoded_len() == AGENT_MAX_FRAME_LEN as usize)
+            .expect("some message length encodes to exactly the cap");
+        let (mut far, near) = tokio::io::duplex(1 << 20);
+        let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(near)));
+        let reader = tokio::spawn(async move {
+            let mut got = vec![0u8; 4 + AGENT_MAX_FRAME_LEN as usize];
+            far.read_exact(&mut got).await.unwrap();
+            got
+        });
+        wire.write_frame(&exact)
+            .await
+            .expect("a frame of exactly the cap is written");
+        assert_eq!(reader.await.unwrap(), framed(&exact));
+        let mut over = exact.clone();
+        if let Some(agent_frame::Body::Request(req)) = &mut over.body {
+            req.message.push(1);
+        }
+        assert!(matches!(
+            wire.write_frame(&over).await,
+            Err(AgentFrameError::TooLarge { .. })
+        ));
+    }
+
     /// The inner-message bounds, and that they are the TENANT's check rather
     /// than a relayed core verdict: an empty or over-cap `message` ends the
     /// stream `framing` with the session never seeing a request at all.
@@ -2816,7 +3174,19 @@ mod tests {
     async fn a_silent_open_times_out_and_ends_only_that_stream() {
         let (handler, observed) = StubHandler::accepting(vec![]);
         let rig = StreamRig::start(handler, observed);
-        tokio::time::sleep(FIRST_FRAME_TIMEOUT + Duration::from_secs(1)).await;
+        // The TIMEOUT must end the task, before the client does anything:
+        // `finish()` below FINs, which alone would end a stream with no
+        // timeout at all (gortyn/4.6 review F-56).
+        tokio::time::sleep(FIRST_FRAME_TIMEOUT - Duration::from_secs(1)).await;
+        assert!(
+            !rig.task.is_finished(),
+            "not before the first-frame timeout"
+        );
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            until_paused(|| rig.task.is_finished()).await,
+            "the first-frame timeout ends the stream with the client still silent"
+        );
         let ended = rig.finish().await;
         assert!(
             ended.is_empty(),
@@ -2827,6 +3197,201 @@ mod tests {
     // -------------------------------------------------------------------
     // P4-6 — the terminal table
     // -------------------------------------------------------------------
+
+    /// noq may return a buffered FIN even after the carrying connection has
+    /// closed: `RecvStream::poll_read_generic` consults stream data/FIN before
+    /// `conn.error`. The seat's token must therefore win against EOF and a
+    /// partial frame, as well as against an I/O error.
+    ///
+    /// Cancel immediately before returning the scripted EOF to force the read
+    /// arm to notice first, without relying on select's random polling order.
+    /// The held turn keeps this stream queued after its first valid request;
+    /// it has a close row to write but has contacted no handler or upstream.
+    #[tokio::test]
+    async fn the_seats_close_wins_a_buffered_fin_or_partial_frame() {
+        struct ClosingReader {
+            bytes: std::io::Cursor<Vec<u8>>,
+            closing: Option<CancellationToken>,
+        }
+
+        impl tokio::io::AsyncRead for ClosingReader {
+            fn poll_read(
+                mut self: std::pin::Pin<&mut Self>,
+                cx: &mut std::task::Context<'_>,
+                buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                let before = buf.filled().len();
+                let polled = std::pin::Pin::new(&mut self.bytes).poll_read(cx, buf);
+                if matches!(polled, std::task::Poll::Ready(Ok(())))
+                    && buf.filled().len() == before
+                    && let Some(closing) = self.closing.take()
+                {
+                    closing.cancel();
+                }
+                polled
+            }
+        }
+
+        for partial in [false, true] {
+            for seat_closes in [false, true] {
+                let closing = CancellationToken::new();
+                let mut bytes = framed(&request_frame(vec![11]));
+                if partial {
+                    bytes.extend_from_slice(&[0, 0]);
+                }
+                let reader = ClosingReader {
+                    bytes: std::io::Cursor::new(bytes),
+                    closing: seat_closes.then(|| closing.clone()),
+                };
+                let stream = tokio::io::join(reader, tokio::io::sink());
+                let wire = AgentWire::new(Box::new(PlainMeshStream::new(stream)));
+                let (handler, observed) = StubHandler::accepting(vec![]);
+                let set = AuthorizedSet::default();
+                let AgentOpenVerdict::Accepted(session) = handler
+                    .open([7u8; 32], set.clone(), decode_open(open_frame()).unwrap())
+                    .await
+                else {
+                    panic!("the fixture accepts the stream");
+                };
+                let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+                let slot = gates.try_acquire().unwrap();
+                let held = gates.turn().await.unwrap();
+                let authorized = Arc::new(RwLock::new(set));
+                let (tx, _events) = mpsc::channel(1);
+                let end = serve_accepted(
+                    wire,
+                    [7u8; 32],
+                    ConnKey {
+                        peer: [7u8; 32],
+                        id: 1,
+                    },
+                    &authorized,
+                    &tx,
+                    session,
+                    slot,
+                    &closing,
+                )
+                .await;
+                drop(held);
+                let expected = if seat_closes {
+                    AgentStreamEnd::MeshClosed
+                } else if partial {
+                    AgentStreamEnd::Framing
+                } else {
+                    AgentStreamEnd::Fin
+                };
+                assert_eq!(
+                    end, expected,
+                    "partial={partial}, seat_closes={seat_closes}"
+                );
+                let observed = observed.lock().unwrap();
+                assert_eq!(observed.ended, vec![(expected, 1)]);
+                assert!(observed.requests.is_empty(), "the request stayed queued");
+            }
+        }
+    }
+
+    /// gortyn/4.6 review F-26 (the mesh half): a finished stream's QUIC
+    /// stream is released BEFORE `ended` — which appends the close row — is
+    /// awaited, so the dialer sees the end promptly; its per-peer SLOT is
+    /// held until `ended` returns, because the slot is the one bound on how
+    /// many of a peer's streams can sit in that append. The session's
+    /// `ended` parks until the test releases it.
+    #[tokio::test]
+    async fn a_finished_stream_releases_its_wire_before_ended_and_its_slot_after() {
+        struct ParkedEnd {
+            entered: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+        }
+        #[async_trait::async_trait]
+        impl AgentSession for ParkedEnd {
+            async fn request(
+                &mut self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _message: Zeroizing<Vec<u8>>,
+                _keys: &dyn AgentKeySink,
+            ) -> AgentOutcome {
+                AgentOutcome::End
+            }
+            async fn ended(self: Box<Self>, _end: AgentStreamEnd, _requests: u64) {
+                self.entered.notify_one();
+                self.release.notified().await;
+            }
+        }
+        struct H {
+            entered: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+        }
+        #[async_trait::async_trait]
+        impl AgentHandler for H {
+            async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
+                AgentOpenVerdict::Accepted(Box::new(ParkedEnd {
+                    entered: self.entered.clone(),
+                    release: self.release.clone(),
+                }))
+            }
+            fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+                true
+            }
+        }
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let (tx, _events) = mpsc::channel(16);
+        let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+        let slot = slots.try_acquire().unwrap();
+        let task = tokio::spawn(serve_one_agent_stream(
+            AgentWire::new(Box::new(PlainMeshStream::new(server))),
+            [6u8; 32],
+            ConnKey {
+                peer: [6u8; 32],
+                id: 1,
+            },
+            Arc::new(H {
+                entered: entered.clone(),
+                release: release.clone(),
+            }),
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            tx,
+            slot,
+            CancellationToken::new(),
+        ));
+        client.write_all(&framed(&open_frame())).await.unwrap();
+        client.flush().await.unwrap();
+        let mut header = [0u8; 4];
+        client.read_exact(&mut header).await.unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        client.read_exact(&mut body).await.unwrap();
+        // A request the session ends the stream on.
+        client
+            .write_all(&framed(&request_frame(b"sign".to_vec())))
+            .await
+            .unwrap();
+        client.flush().await.unwrap();
+        tokio::time::timeout(PATIENCE, entered.notified())
+            .await
+            .expect("the session reaches `ended`");
+
+        let mut rest = Vec::new();
+        tokio::time::timeout(PATIENCE, client.read_to_end(&mut rest))
+            .await
+            .expect("the dialer sees the stream end while `ended` is still parked")
+            .unwrap();
+        assert_eq!(
+            slots.held(),
+            1,
+            "the slot stays held while `ended` is parked: it bounds the parked population"
+        );
+        assert!(!task.is_finished(), "`ended` is genuinely still parked");
+
+        release.notify_one();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the stream task ends once `ended` returns")
+            .unwrap();
+        assert_eq!(slots.held(), 0, "and it is released once `ended` returns");
+    }
 
     /// An open-time refusal: the decision frame carries the handler's reason
     /// VERBATIM, the stream ends, and NO close row is written — an
@@ -3089,8 +3654,6 @@ mod tests {
         assert_eq!(slots.held(), 0, "the slot must come back on every path");
     }
 
-    /// A SECOND request while one is pending ends the stream before any
-    /// verdict for it — the session sees exactly ONE request, not two.
     /// A session that parks in `request` until released, and reports what it
     /// saw. The instrument behind every turn test below: "B's `request` has
     /// not been called" is only observable if A can be held.
@@ -3150,7 +3713,24 @@ mod tests {
         tokio::task::JoinHandle<()>,
         mpsc::Receiver<Event>,
     ) {
+        let (client, task, events, _reset) = parked_stream_observed(gates, handler, id).await;
+        (client, task, events)
+    }
+
+    /// [`parked_stream`], plus the serving side's reset observer.
+    async fn parked_stream_observed(
+        gates: &Arc<AgentPeerSlots>,
+        handler: Arc<ParkingHandler>,
+        id: u64,
+    ) -> (
+        tokio::io::DuplexStream,
+        tokio::task::JoinHandle<()>,
+        mpsc::Receiver<Event>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
         let (mut client, server) = tokio::io::duplex(1 << 16);
+        let wrapped = PlainMeshStream::new(server);
+        let reset = wrapped.reset_observer();
         // The receiver is handed BACK rather than dropped: these streams emit
         // no events, but a dropped receiver would make any future send fail
         // and end the stream for a reason the test did not intend.
@@ -3158,7 +3738,7 @@ mod tests {
         let slot = gates.try_acquire().expect("a free stream slot");
         let task = tokio::spawn(async move {
             serve_one_agent_stream(
-                AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                AgentWire::new(Box::new(wrapped)),
                 [3u8; 32],
                 ConnKey {
                     peer: [3u8; 32],
@@ -3178,7 +3758,193 @@ mod tests {
         client.read_exact(&mut header).await.unwrap();
         let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
         client.read_exact(&mut body).await.unwrap();
-        (client, task, events)
+        (client, task, events, reset)
+    }
+
+    /// gortyn/4.6 review F-55/F-96, round 2 — the negative controls for the
+    /// table below, in the same two states (`while_pending`): a clean FIN
+    /// ends the stream `eof` with NO reset, and an absent/unknown body is
+    /// IGNORED — no reset, and the request stays pending (it is still
+    /// answered once the handler, or the turn, is released).
+    #[tokio::test]
+    async fn a_clean_fin_and_an_unknown_body_pass_while_queued_and_while_pending() {
+        for queued in [false, true] {
+            for fin in [true, false] {
+                let state = if queued { "queued" } else { "pending" };
+                let row = if fin {
+                    "a clean FIN"
+                } else {
+                    "an unknown body"
+                };
+                let observed = Arc::new(Mutex::new(Observed::default()));
+                let release = Arc::new(tokio::sync::Notify::new());
+                let handler = Arc::new(ParkingHandler {
+                    observed: observed.clone(),
+                    release: release.clone(),
+                });
+                let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+                let (mut a, task_a, _events_a, reset_a) =
+                    parked_stream_observed(&gates, handler.clone(), 1).await;
+                a.write_all(&framed(&request_frame(b"A".to_vec())))
+                    .await
+                    .unwrap();
+                a.flush().await.unwrap();
+                assert!(until(|| !observed.lock().unwrap().requests.is_empty()).await);
+                let (mut target, task, _events, reset, _a) = if queued {
+                    let (mut b, task_b, events_b, reset_b) =
+                        parked_stream_observed(&gates, handler.clone(), 2).await;
+                    b.write_all(&framed(&request_frame(b"B".to_vec())))
+                        .await
+                        .unwrap();
+                    b.flush().await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    (b, task_b, events_b, reset_b, Some((a, task_a, reset_a)))
+                } else {
+                    (a, task_a, _events_a, reset_a, None)
+                };
+
+                if fin {
+                    target.shutdown().await.unwrap();
+                    tokio::time::timeout(Duration::from_secs(5), task)
+                        .await
+                        .unwrap_or_else(|_| panic!("{state}, {row}: the stream must end"))
+                        .unwrap();
+                    assert!(
+                        !reset.load(std::sync::atomic::Ordering::SeqCst),
+                        "{state}, {row}: a clean end must not reset"
+                    );
+                    let ended = observed.lock().unwrap().ended.clone();
+                    assert!(
+                        ended.contains(&(AgentStreamEnd::Fin, 1)),
+                        "{state}, {row}: ends `eof`, got {ended:?}"
+                    );
+                } else {
+                    target.write_all(&unknown_frame()).await.unwrap();
+                    target.flush().await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    assert!(!task.is_finished(), "{state}, {row}: the stream stays up");
+                    assert!(
+                        !reset.load(std::sync::atomic::Ordering::SeqCst),
+                        "{state}, {row}: an ignored body must not reset"
+                    );
+                    // Still pending: released, the request is answered (or,
+                    // queued, reaches the handler).
+                    release.notify_waiters();
+                    if queued {
+                        assert!(
+                            until(|| observed.lock().unwrap().requests.len() == 2).await,
+                            "{state}, {row}: the queued request must still be queued"
+                        );
+                    } else {
+                        let reply = loop {
+                            let mut header = [0u8; 4];
+                            target.read_exact(&mut header).await.unwrap();
+                            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+                            target.read_exact(&mut body).await.unwrap();
+                            let frame = AgentFrame::decode(body.as_slice()).unwrap();
+                            if !matches!(frame.body, Some(agent_frame::Body::Progress(_))) {
+                                break frame;
+                            }
+                        };
+                        assert_eq!(
+                            reply,
+                            reply_frame(b"sig".to_vec()),
+                            "{state}, {row}: the pending request must still be answered"
+                        );
+                    }
+                    task.abort();
+                }
+                release.notify_waiters();
+            }
+        }
+    }
+
+    /// gortyn/4.6 review F-55: P4-6's violation rows, in the two states
+    /// `every_violation_row_asks_for_a_reset` (idle only) never reaches —
+    /// QUEUED (another stream of the peer holds the turn) and PENDING (the
+    /// handler is working on this stream's request). Every row must reset
+    /// the stream and close it `framing`, and a queued stream's request
+    /// must never reach the handler.
+    #[tokio::test]
+    async fn every_violation_row_resets_while_queued_and_while_pending() {
+        let violations: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "an over-cap length claim",
+                framed_claim(AGENT_MAX_FRAME_LEN + 1, b"x"),
+            ),
+            (
+                "a frame that does not decode",
+                framed_claim(3, &[(1u8 << 3) | 2, 5, 0xFF]),
+            ),
+            (
+                "a server-only arm",
+                framed(&AgentFrame {
+                    body: Some(agent_frame::Body::Progress(AgentProgress {})),
+                }),
+            ),
+            ("a second request", framed(&request_frame(b"C".to_vec()))),
+        ];
+        for queued in [false, true] {
+            for (name, violation) in &violations {
+                let state = if queued { "queued" } else { "pending" };
+                let observed = Arc::new(Mutex::new(Observed::default()));
+                let release = Arc::new(tokio::sync::Notify::new());
+                let handler = Arc::new(ParkingHandler {
+                    observed: observed.clone(),
+                    release: release.clone(),
+                });
+                let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+
+                // A's request reaches the handler and parks there, holding
+                // the peer's turn.
+                let (mut a, task_a, _events_a, reset_a) =
+                    parked_stream_observed(&gates, handler.clone(), 1).await;
+                a.write_all(&framed(&request_frame(b"A".to_vec())))
+                    .await
+                    .unwrap();
+                a.flush().await.unwrap();
+                assert!(until(|| !observed.lock().unwrap().requests.is_empty()).await);
+
+                // The stream under test: A itself (pending), or B queued
+                // behind A's turn.
+                let (mut target, task, _events, reset, _b) = if queued {
+                    let (mut b, task_b, events_b, reset_b) =
+                        parked_stream_observed(&gates, handler.clone(), 2).await;
+                    b.write_all(&framed(&request_frame(b"B".to_vec())))
+                        .await
+                        .unwrap();
+                    b.flush().await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    (b, task_b, events_b, reset_b, Some((a, task_a, reset_a)))
+                } else {
+                    (a, task_a, _events_a, reset_a, None)
+                };
+                target.write_all(violation).await.unwrap();
+                target.flush().await.unwrap();
+                tokio::time::timeout(Duration::from_secs(5), task)
+                    .await
+                    .unwrap_or_else(|_| panic!("{state}, {name}: the stream must end"))
+                    .unwrap();
+                assert!(
+                    reset.load(std::sync::atomic::Ordering::SeqCst),
+                    "{state}, {name}: a violation must RESET, never FIN"
+                );
+                {
+                    let obs = observed.lock().unwrap();
+                    assert_eq!(
+                        obs.requests,
+                        vec![b"A".to_vec()],
+                        "{state}, {name}: nothing but A's request reached the handler"
+                    );
+                    assert!(
+                        obs.ended.contains(&(AgentStreamEnd::Framing, 1)),
+                        "{state}, {name}: closed `framing`, got {:?}",
+                        obs.ended
+                    );
+                }
+                release.notify_waiters();
+            }
+        }
     }
 
     /// Poll until `f` holds, or give up — the rig's one wait primitive.
@@ -3193,7 +3959,9 @@ mod tests {
     }
 
     /// **gortyn/4.2 P4-26, the mesh half.** One peer is one requester seat, so
-    /// at most ONE of its requests is past the membership snapshot at a time.
+    /// at most ONE of its requests is being served — past the snapshot and
+    /// not yet answered or cancelled — at a time. (A cancelled request's
+    /// detached verdict can outlive its turn; see `AgentPeerSlots::turn`.)
     /// With A held at the handler, B's `request` must NOT have been called —
     /// B is queued in the MESH layer, which is what makes "a queued request
     /// holds no snapshot and has spent nothing" true of the handler by
@@ -3359,6 +4127,8 @@ mod tests {
         let _ = tokio::time::timeout(Duration::from_secs(5), task_b).await;
     }
 
+    /// A SECOND request while one is pending ends the stream before any
+    /// verdict for it — the session sees exactly ONE request, not two.
     #[tokio::test]
     async fn a_second_request_while_one_is_pending_ends_the_stream() {
         struct Parked {
@@ -3525,6 +4295,260 @@ mod tests {
             "got {decision:?}"
         );
         task.await.unwrap();
+    }
+
+    /// gortyn/4.6 review F-16, round 2 — the negative control for the table
+    /// below: an opener that FINs before sending a single byte has committed
+    /// no violation. `refuse_open` ends silently: no reset, no decision.
+    #[tokio::test]
+    async fn a_fin_before_any_open_at_the_bound_ends_silently() {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let wrapped = PlainMeshStream::new(server);
+        let reset = wrapped.reset_observer();
+        let task = tokio::spawn(async move {
+            refuse_open(
+                AgentWire::new(Box::new(wrapped)),
+                [1u8; 32],
+                "peer_stream_limit",
+            )
+            .await;
+        });
+        client.shutdown().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("a FIN ends the refusal task")
+            .unwrap();
+        let mut answered = Vec::new();
+        client.read_to_end(&mut answered).await.unwrap();
+        assert!(
+            !reset.load(std::sync::atomic::Ordering::SeqCst),
+            "a clean FIN is no violation: no reset"
+        );
+        assert!(answered.is_empty(), "and no decision: {answered:?}");
+    }
+
+    /// gortyn/4.6 review F-16: a stream refused at the per-peer bound has
+    /// its open's WIRE and GRAMMAR judged as an accepted stream's are, and
+    /// before the bound (P4-6). The handler's policy refusals are not
+    /// reached on this path — a noted residual, `future/0122`.
+    /// A violation RESETS with no decision frame; a decodable open that
+    /// fails the grammar is refused `malformed`, never the bound's reason;
+    /// a well-formed open gets the bound's reason and no reset.
+    #[tokio::test]
+    async fn an_open_refused_at_the_bound_is_judged_like_any_open() {
+        let mut malformed = open_frame();
+        malformed.correlation_id = "not-a-uuid".into();
+        // (row, bytes the dialer sends, FIN after them, the decision reason
+        // expected, or None for "reset, no decision").
+        let cases: Vec<(&str, Vec<u8>, bool, Option<&str>)> = vec![
+            (
+                "an over-cap open claim",
+                framed_claim(AGENT_OPEN_MAX_LEN + 1, b"x"),
+                false,
+                None,
+            ),
+            (
+                "an open that does not decode",
+                framed_claim(3, &[(1u8 << 3) | 2, 5, 0xFF]),
+                false,
+                None,
+            ),
+            (
+                "a partial open frame, then FIN",
+                framed_claim(10, b"abc"),
+                true,
+                None,
+            ),
+            (
+                "an open that fails the grammar",
+                framed(&malformed),
+                false,
+                Some("malformed"),
+            ),
+            (
+                "a well-formed open",
+                framed(&open_frame()),
+                false,
+                Some("peer_stream_limit"),
+            ),
+        ];
+        for (row, bytes, fin, expected) in cases {
+            let (mut client, server) = tokio::io::duplex(1 << 16);
+            let wrapped = PlainMeshStream::new(server);
+            let observer = wrapped.reset_observer();
+            let task = tokio::spawn(async move {
+                refuse_open(
+                    AgentWire::new(Box::new(wrapped)),
+                    [1u8; 32],
+                    "peer_stream_limit",
+                )
+                .await;
+            });
+            client.write_all(&bytes).await.unwrap();
+            if fin {
+                client.shutdown().await.unwrap();
+            }
+            client.flush().await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .unwrap_or_else(|_| panic!("{row}: refuse_open must finish"))
+                .unwrap();
+            let mut answered = Vec::new();
+            client.read_to_end(&mut answered).await.unwrap();
+            let reset = observer.load(std::sync::atomic::Ordering::SeqCst);
+            match expected {
+                None => {
+                    assert!(reset, "{row}: a violation must RESET, never FIN");
+                    assert!(
+                        answered.is_empty(),
+                        "{row}: a violation earns no decision frame, got {answered:?}"
+                    );
+                }
+                Some(reason) => {
+                    assert!(!reset, "{row}: a decided refusal must not reset");
+                    let decision = AgentDecision::decode(&answered[4..]).unwrap();
+                    assert!(
+                        matches!(
+                            decision.body,
+                            Some(agent_decision::Body::Refused(AgentRefused { reason: ref got }))
+                                if got == reason
+                        ),
+                        "{row}: expected refused {reason}, got {decision:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Yield until `f` holds (paused-clock tests: no real sleeping).
+    async fn until_paused(mut f: impl FnMut() -> bool) -> bool {
+        for _ in 0..100 {
+            if f() {
+                return true;
+            }
+            tokio::task::yield_now().await;
+        }
+        false
+    }
+
+    /// gortyn/4.6 review F-56: a stream refused at the bound whose opener
+    /// stays silent is ended by `refuse_open`'s first-frame timeout, not
+    /// before it and not by anything the client does.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_open_over_the_bound_times_out() {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let task = tokio::spawn(async move {
+            refuse_open(
+                AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                [1u8; 32],
+                "peer_stream_limit",
+            )
+            .await;
+        });
+        tokio::time::sleep(FIRST_FRAME_TIMEOUT - Duration::from_secs(1)).await;
+        assert!(!task.is_finished(), "not before the first-frame timeout");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            until_paused(|| task.is_finished()).await,
+            "the first-frame timeout ends a silent over-bound open"
+        );
+        drop(client);
+    }
+
+    /// A served connection whose incoming streams are handed in by the test.
+    struct QueuedConn {
+        incoming: tokio::sync::Mutex<mpsc::UnboundedReceiver<Box<dyn MeshStream>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for QueuedConn {
+        fn peer_id(&self) -> MeshId {
+            [7u8; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            AGENT_ALPN.to_vec()
+        }
+        fn path(&self) -> proxenos_ipc::PathMetrics {
+            proxenos_ipc::PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            Err(proxenos_ipc::MeshError::Stream("stub".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            self.incoming
+                .lock()
+                .await
+                .recv()
+                .await
+                .ok_or_else(|| proxenos_ipc::MeshError::Stream("closed".into()))
+        }
+        fn close(&self, _code: u32, _reason: &[u8]) {}
+        async fn closed(&self) -> proxenos_ipc::CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// The per-peer stream bound, through the REAL accept loop and the
+    /// production cap: [`AGENT_PEER_STREAM_LIMIT`] streams are accepted and
+    /// held, and the next is refused `peer_stream_limit` with no handler
+    /// consulted. The refusal fixture above calls `refuse_open` with its own
+    /// literal, so neither the cap nor the loop's over-bound arm was pinned.
+    #[tokio::test]
+    async fn the_accept_loop_refuses_the_stream_past_the_peer_bound() {
+        assert_eq!(
+            AGENT_PEER_STREAM_LIMIT, 64,
+            "P4-7's bound; moving it needs the derivation re-argued, not this literal"
+        );
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let (tx_streams, incoming) = mpsc::unbounded_channel();
+        let conn = Arc::new(QueuedConn {
+            incoming: tokio::sync::Mutex::new(incoming),
+        });
+        let (tx, _events) = mpsc::channel(16);
+        let serve = tokio::spawn(serve_agent_conn(
+            conn,
+            handler,
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            ConnKey {
+                peer: [7u8; 32],
+                id: 1,
+            },
+            Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT)),
+            tx,
+            CancellationToken::new(),
+        ));
+        let mut held = Vec::new();
+        for i in 0..=AGENT_PEER_STREAM_LIMIT {
+            let (mut client, server) = tokio::io::duplex(1 << 12);
+            tx_streams
+                .send(Box::new(PlainMeshStream::new(server)) as Box<dyn MeshStream>)
+                .unwrap();
+            client.write_all(&framed(&open_frame())).await.unwrap();
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).await.unwrap();
+            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+            client.read_exact(&mut body).await.unwrap();
+            let decision = AgentDecision::decode(body.as_slice()).unwrap();
+            let refused = matches!(
+                decision.body,
+                Some(agent_decision::Body::Refused(AgentRefused { ref reason }))
+                    if reason == "peer_stream_limit"
+            );
+            assert_eq!(
+                refused,
+                i == AGENT_PEER_STREAM_LIMIT,
+                "stream {i} of a {AGENT_PEER_STREAM_LIMIT}-stream bound: {decision:?}"
+            );
+            held.push(client);
+        }
+        assert_eq!(
+            observed.lock().unwrap().opens.len(),
+            AGENT_PEER_STREAM_LIMIT as usize,
+            "the over-bound stream never reaches the handler"
+        );
+        drop(held);
+        drop(tx_streams);
+        let _ = tokio::time::timeout(Duration::from_secs(5), serve).await;
     }
 
     // -------------------------------------------------------------------
@@ -3739,6 +4763,96 @@ mod tests {
         chatter.abort();
     }
 
+    /// The flood half of the gap: frames that keep arriving mean the
+    /// deadline is never consulted by `timeout_at`, so the read itself must
+    /// see that the gap passed. Two ignored frames are buffered and the clock
+    /// is past the gap: the first read is the gap timeout and the second
+    /// frame is still unread.
+    #[tokio::test(start_paused = true)]
+    async fn an_ignored_frame_read_past_the_gap_is_the_gap_timeout() {
+        let wrapped = PlainMeshStream::new(std::io::Cursor::new(unknown_frame().repeat(2)));
+        let reset = wrapped.reset_observer();
+        let mut stream = AgentClientStream::accepted(AgentWire::new(Box::new(wrapped)));
+        tokio::time::advance(GAP_TIMEOUT + Duration::from_secs(1)).await;
+        let got = stream.read_body().await;
+        assert!(
+            matches!(got, Err(AgentClientError::Lost(ref m)) if m.contains("gap timeout")),
+            "got {got:?}"
+        );
+        assert!(
+            reset.load(std::sync::atomic::Ordering::SeqCst),
+            "this arm is the gap timeout too, and resets like it (F-28)"
+        );
+        let left: AgentFrame = stream.wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
+        assert!(
+            left.body.is_none(),
+            "the timeout must stop the read, not drain the flood"
+        );
+    }
+
+    /// Q01 / P4-21, through the REAL sink: `served()` answers with the
+    /// supervisor's ACKNOWLEDGEMENT of the key record, never with the
+    /// enqueue. While the record is unanswered the request does not finish
+    /// (so no upstream is contacted); the answer the supervisor gives is the
+    /// answer the session sees, a `ConnectionGone` included — which ends the
+    /// request with no reply frame. A sink that answered `Ok` once its event
+    /// was queued would let an install overtake the record and a signature
+    /// outlive its revocation.
+    #[tokio::test]
+    async fn a_served_key_is_acknowledged_by_the_supervisor_not_by_the_enqueue() {
+        const KEY: &str = "SHA256:the-served-key";
+        for answer in [Ok(()), Err(AgentKeySinkError::ConnectionGone)] {
+            let observed = Arc::new(Mutex::new(Observed::default()));
+            let handler = Arc::new(StubHandler {
+                accept: true,
+                refusal: String::new(),
+                outcomes: Arc::new(Mutex::new(
+                    vec![AgentOutcome::Reply(Zeroizing::new(vec![14, 1]))].into(),
+                )),
+                report_key: Some(KEY.into()),
+                observed: observed.clone(),
+                retains: true,
+            });
+            let mut rig = StreamRig::start(handler, observed.clone());
+            rig.write(&framed(&open_frame())).await;
+            let _: AgentDecision = rig.read().await;
+            rig.write(&framed(&request_frame(b"sign".to_vec()))).await;
+
+            let event = tokio::time::timeout(Duration::from_secs(5), rig.events.recv())
+                .await
+                .expect("the key record reaches the supervisor")
+                .expect("the rig keeps its receiver");
+            let Event::AgentKeyServed { key, key_fp, ack } = event else {
+                panic!("expected the key record");
+            };
+            assert_eq!((key.id, key_fp.as_str()), (1, KEY));
+            // Queued, not yet answered: `served()` must still be waiting.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(
+                observed.lock().unwrap().keys.is_empty(),
+                "served() returned before the supervisor answered the record"
+            );
+            ack.send(answer).unwrap();
+            if answer.is_ok() {
+                let reply: AgentFrame = rig.read().await;
+                assert!(matches!(reply.body, Some(agent_frame::Body::Reply(_))));
+            } else {
+                // The server ends the stream on its own, with no frame first.
+                assert_eq!(rig.read_end().await.unwrap(), 0);
+            }
+            let keys = observed.lock().unwrap().keys.clone();
+            assert_eq!(keys, vec![(KEY.to_owned(), answer)]);
+            let ended = rig.finish().await;
+            if answer.is_err() {
+                assert_eq!(
+                    ended,
+                    vec![(AgentStreamEnd::Local, 1)],
+                    "an unacknowledged record ends the stream with no reply"
+                );
+            }
+        }
+    }
+
     /// The dialer's own side of the terminal table: a refusal is a REFUSAL
     /// (the stream stays usable), while an arm in an illegal direction is a
     /// wire violation the dialer answers by ending the stream.
@@ -3947,9 +5061,12 @@ mod tests {
             PROGRESS_INTERVAL * 18 + GAP_TIMEOUT,
             "the gap runs from the LAST progress frame"
         );
+        // A LOSS (the arm above), not a violation — and still a reset, so the
+        // key-holding seat records `io`, never the clean end `eof` a FIN
+        // would read as (PRD terminal table; gortyn/4.6 review F-28).
         assert!(
-            !reset.load(std::sync::atomic::Ordering::SeqCst),
-            "a gap timeout is not a wire violation"
+            reset.load(std::sync::atomic::Ordering::SeqCst),
+            "a gap timeout must RESET the stream"
         );
         far_end.abort();
     }
@@ -4539,20 +5656,12 @@ mod tests {
     // P4-6 — a violation is a RESET, over the REAL adapter
     // -------------------------------------------------------------------
 
-    /// Every in-module test above runs over [`PlainMeshStream`], whose
-    /// `reset()` is a recorded flag — so **none of them can discriminate
-    /// the reset**: neutering `AgentWire::reset` leaves them all green.
-    /// That is precisely why P4-6 forbids a fake stream here and the pin
-    /// below runs two REAL iroh endpoints.
-    ///
-    /// The claim: a wire violation on an accepted stream makes the peer
-    /// observe a transport RESET (`ConnectionReset`), never an orderly
-    /// `eof`. An over-cap length claim is the violation, because it is the
-    /// one a peer can commit without the serving side having to decode
-    /// anything.
-    #[tokio::test]
-    async fn a_violation_resets_the_stream_over_the_real_adapter() {
-        use proxenos_ipc::{AdmissionHook, IrohTransport, MeshTransport as _};
+    async fn agent_endpoint_pair() -> (
+        proxenos_ipc::IrohTransport,
+        proxenos_ipc::IrohTransport,
+        Arc<RwLock<AuthorizedSet>>,
+    ) {
+        use proxenos_ipc::{AdmissionHook, IrohTransport};
         use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
 
         fn member(id: [u8; 32], device: &str) -> CertPayload {
@@ -4611,6 +5720,68 @@ mod tests {
         )
         .await
         .unwrap();
+        (server, client, authorized)
+    }
+
+    /// A FIN the real adapter has received remains EOF after this seat closes
+    /// the connection. Local close does not turn every readable ending into an
+    /// I/O error; the attribution pin above deliberately covers that result.
+    #[tokio::test]
+    async fn a_received_fin_remains_eof_after_local_close_over_the_real_adapter() {
+        use proxenos_ipc::MeshTransport as _;
+
+        let (server, client, _authorized) = agent_endpoint_pair().await;
+        let peer = server.local_id();
+        let hints = server.bound_sockets();
+        let (accepted, dialed) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                server.accept(),
+                client.dial(peer, &hints, crate::AGENT_ALPN)
+            )
+        })
+        .await
+        .expect("the endpoint pair connects");
+        let accepted = accepted.unwrap();
+        let dialed = dialed.unwrap();
+        let mut sender = dialed.open_stream().await.unwrap();
+        sender.write_all(b"x").await.unwrap();
+        sender.shutdown().await.unwrap();
+        let mut receiver = tokio::time::timeout(Duration::from_secs(10), accepted.accept_stream())
+            .await
+            .expect("the primed stream arrives")
+            .unwrap();
+        let mut bytes = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), receiver.read_to_end(&mut bytes))
+            .await
+            .expect("the peer's FIN arrives")
+            .unwrap();
+        assert_eq!(bytes, b"x");
+        accepted.close(crate::CLOSE_SHUTDOWN, b"shutdown");
+        let mut one = [0u8; 1];
+        assert_eq!(
+            receiver.read(&mut one).await.unwrap(),
+            0,
+            "noq preserves the received FIN across a local connection close"
+        );
+    }
+
+    /// Every in-module test above runs over [`PlainMeshStream`], whose
+    /// `reset()` is a recorded flag — so **none of them can discriminate
+    /// the reset**: neutering `AgentWire::reset` leaves them all green.
+    /// That is precisely why P4-6 forbids a fake stream here and the pin
+    /// below runs two REAL iroh endpoints.
+    ///
+    /// The claim: a wire violation on an accepted stream makes the peer
+    /// observe a transport RESET (`ConnectionReset`), never an orderly
+    /// `eof`. An over-cap length claim is the violation, because it is the
+    /// one a peer can commit without the serving side having to decode
+    /// anything.
+    #[tokio::test]
+    async fn a_violation_resets_the_stream_over_the_real_adapter() {
+        use proxenos_ipc::MeshTransport as _;
+
+        let (server, client, authorized) = agent_endpoint_pair().await;
+        let id_s = server.local_id();
         let hints = server.bound_sockets();
 
         // The serving side: one real accepted stream through the module's
@@ -4694,6 +5865,80 @@ mod tests {
             std::io::ErrorKind::ConnectionReset,
             "the violation must surface as ConnectionReset, got {err:?}"
         );
+        drop(serving.await.unwrap());
+    }
+
+    /// gortyn/4.6 review F-59: the DIALER-side twin of the test above. When
+    /// the forwarding door detects a violation (a reply of the wrong type)
+    /// it resets through `AgentClientStream::reset`; over two REAL
+    /// endpoints the key-holding seat must then record `io` — never the
+    /// `eof` a neutered reset (the stream merely dropped, which FINishes)
+    /// would give it. The control stream is dropped without a reset and
+    /// records `eof`.
+    #[tokio::test]
+    async fn a_dialer_reset_reaches_the_key_holding_seat_as_io_over_the_real_adapter() {
+        use proxenos_ipc::MeshTransport as _;
+
+        let (server, client, authorized) = agent_endpoint_pair().await;
+        let id_s = server.local_id();
+        let hints = server.bound_sockets();
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let serving = tokio::spawn(async move {
+            let conn = server.accept().await.expect("accept");
+            let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+            let (tx, _rx) = mpsc::channel(16);
+            for id in 1..=2 {
+                let stream = conn.accept_stream().await.expect("accept_stream");
+                serve_one_agent_stream(
+                    AgentWire::new(stream),
+                    conn.peer_id(),
+                    ConnKey {
+                        peer: conn.peer_id(),
+                        id,
+                    },
+                    handler.clone(),
+                    authorized.clone(),
+                    tx.clone(),
+                    slots.try_acquire().unwrap(),
+                    CancellationToken::new(),
+                )
+                .await;
+            }
+            // Hold the endpoint until the dialer is done, so an endpoint
+            // drop cannot stand in for either ending.
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            conn
+        });
+
+        let conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial(id_s, &hints, crate::AGENT_ALPN),
+        )
+        .await
+        .expect("dial must not hang")
+        .expect("a member reaches the configured tenant");
+        for reset in [true, false] {
+            let stream = conn.open_stream().await.expect("open_stream");
+            let mut dialed = handshake(&*conn, stream, &agent_open(), false)
+                .await
+                .expect("the stream is accepted");
+            if reset {
+                dialed.stream.reset();
+            }
+            drop(dialed);
+            let expected = if reset {
+                AgentStreamEnd::Io
+            } else {
+                AgentStreamEnd::Fin
+            };
+            let seen =
+                until(|| observed.lock().unwrap().ended.last() == Some(&(expected, 0))).await;
+            assert!(
+                seen,
+                "reset={reset}: the key-holding seat must record {expected:?}, saw {:?}",
+                observed.lock().unwrap().ended
+            );
+        }
         drop(serving.await.unwrap());
     }
 
@@ -5159,6 +6404,246 @@ mod tests {
                 recipe_content_hash: HASH.into(),
             }),
         }
+    }
+
+    /// gortyn/4.6 review F-17: a wire violation on the DECISION frame is the
+    /// key-holding seat's fault, not the path's. The dialer resets and
+    /// answers `Protocol` — which the forwarding door closes `framing` —
+    /// while a plain FIN before any decision stays `Unreachable`, unreset.
+    #[tokio::test]
+    async fn a_violating_decision_is_a_protocol_error_and_resets() {
+        // (row, what K writes after reading the open; None = FIN).
+        let cases: Vec<(&str, Option<Vec<u8>>)> = vec![
+            (
+                "an empty decision",
+                Some(framed(&AgentDecision { body: None })),
+            ),
+            (
+                "an over-cap decision claim",
+                Some(framed_claim(AGENT_OPEN_MAX_LEN + 1, b"x")),
+            ),
+            (
+                "a decision that does not decode",
+                Some(framed_claim(3, &[(1u8 << 3) | 2, 5, 0xFF])),
+            ),
+            ("a FIN before any decision", None),
+        ];
+        for (row, answer) in cases {
+            let (theirs, ours) = tokio::io::duplex(1 << 16);
+            let wrapped = PlainMeshStream::new(ours);
+            let observer = wrapped.reset_observer();
+            let (conn, _closes) = DialerConn::new(vec![]);
+            let far = tokio::spawn(async move {
+                let mut theirs = theirs;
+                let mut header = [0u8; 4];
+                theirs.read_exact(&mut header).await.unwrap();
+                let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+                theirs.read_exact(&mut body).await.unwrap();
+                if let Some(bytes) = answer {
+                    theirs.write_all(&bytes).await.unwrap();
+                }
+                theirs.shutdown().await.unwrap();
+                theirs
+            });
+            let result = tokio::time::timeout(
+                PATIENCE,
+                handshake(&*conn, Box::new(wrapped), &agent_open(), true),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{row}: the handshake must finish"));
+            let reset = observer.load(std::sync::atomic::Ordering::SeqCst);
+            if row == "a FIN before any decision" {
+                assert!(
+                    matches!(result, Err(A2aCallError::Unreachable(_))),
+                    "{row}: a path fault stays Unreachable"
+                );
+                assert!(!reset, "{row}: a clean end is not reset");
+            } else {
+                assert!(
+                    matches!(result, Err(A2aCallError::Protocol(_))),
+                    "{row}: a violating decision is Protocol, got {:?}",
+                    result.map(|_| ())
+                );
+                assert!(reset, "{row}: a violating decision resets");
+            }
+            drop(far.await.unwrap());
+        }
+    }
+
+    /// gortyn/4.6 review F-56, the dialer: the open's write AND the
+    /// decision's read sit under ONE first-frame deadline. A key-holding
+    /// seat that reads the open and never answers, and one that never reads
+    /// at all (so the write parks on flow control), both end in
+    /// `Unreachable` at exactly `FIRST_FRAME_TIMEOUT` — never a parked local
+    /// client.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_key_holding_seat_times_the_handshake_out() {
+        for reads_the_open in [true, false] {
+            // 4 bytes of buffer: a far end that never reads parks the write.
+            let (theirs, ours) = tokio::io::duplex(if reads_the_open { 1 << 16 } else { 4 });
+            let far = tokio::spawn(async move {
+                let mut theirs = theirs;
+                if reads_the_open {
+                    let mut header = [0u8; 4];
+                    theirs.read_exact(&mut header).await.unwrap();
+                    let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+                    theirs.read_exact(&mut body).await.unwrap();
+                }
+                std::future::pending::<()>().await;
+            });
+            let (conn, _closes) = DialerConn::new(vec![]);
+            let started = tokio::time::Instant::now();
+            // The outer bound only turns a missing deadline into a failure
+            // rather than a hang.
+            let result = tokio::time::timeout(
+                FIRST_FRAME_TIMEOUT * 2,
+                handshake(
+                    &*conn,
+                    Box::new(PlainMeshStream::new(ours)),
+                    &agent_open(),
+                    true,
+                ),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("reads_the_open={reads_the_open}: no deadline fired"));
+            assert!(
+                matches!(&result, Err(A2aCallError::Unreachable(m)) if m.contains("timed out")),
+                "reads_the_open={reads_the_open}: got {:?}",
+                result.map(|_| ())
+            );
+            assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
+            far.abort();
+        }
+    }
+
+    /// A connection whose `open_stream` never completes: a peer that grants
+    /// no stream credit.
+    struct WedgedConn;
+
+    #[async_trait::async_trait]
+    impl MeshConn for WedgedConn {
+        fn peer_id(&self) -> MeshId {
+            [9u8; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            AGENT_ALPN.to_vec()
+        }
+        fn path(&self) -> proxenos_ipc::PathMetrics {
+            proxenos_ipc::PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            std::future::pending().await
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+            std::future::pending().await
+        }
+        fn close(&self, _code: u32, _reason: &[u8]) {}
+        async fn closed(&self) -> proxenos_ipc::CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// gortyn/4.6 review F-56: a registered candidate whose `open_stream`
+    /// never completes ends the leg `Unreachable` at the first-frame
+    /// deadline rather than parking the caller forever.
+    #[tokio::test(start_paused = true)]
+    async fn a_wedged_stream_open_on_a_registered_candidate_times_out() {
+        let candidate: Arc<dyn MeshConn> = Arc::new(WedgedConn);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let open = {
+            let candidate = candidate.clone();
+            tokio::spawn(async move { open_registered_stream(candidate, None, &loop_tx).await })
+        };
+        let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
+            panic!("expected AgentOutbound");
+        };
+        let started = tokio::time::Instant::now();
+        assert!(registered.send(Some(candidate)).is_ok());
+        let outcome = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 2, open)
+            .await
+            .expect("no deadline fired on the wedged open")
+            .unwrap();
+        assert!(
+            matches!(&outcome, Err(A2aCallError::Unreachable(m)) if m.contains("timed out")),
+            "got {:?}",
+            outcome.map(|_| ())
+        );
+        assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
+    }
+
+    /// gortyn/4.6 review F-56: a CACHED connection whose `open_stream`
+    /// never completes is treated as stale at the first-frame deadline, and
+    /// the leg falls through to a fresh dial (here into a transport that
+    /// cannot reach the peer) — it answers, rather than parking the caller.
+    #[tokio::test(start_paused = true)]
+    async fn a_wedged_cached_connection_falls_through_instead_of_parking() {
+        let transport = inert_transport().await;
+        let (loop_tx, _loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        let leg = tokio::spawn(dial(
+            transport,
+            [9u8; 32],
+            None,
+            vec![],
+            Some(Arc::new(WedgedConn)),
+            agent_open(),
+            loop_tx,
+            reply,
+        ));
+        let answer = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 3, rx)
+            .await
+            .expect("the leg must answer: a wedged cached open is bounded")
+            .unwrap();
+        // The FRESH dial's error (the transport's `mesh dial:` failure: no
+        // address for the peer), not the cached open's timeout — a leg that
+        // answered the timeout instead of falling through would say
+        // "timed out" here.
+        assert!(
+            matches!(&answer, Err(A2aCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+            "the wedged cached connection must be treated as stale and the leg fall \
+             through to a fresh dial, got {:?}",
+            answer.map(|_| ())
+        );
+        leg.abort();
+    }
+
+    /// gortyn/4.6 review F-57: the agent dial leg's twin of the ssh leg's
+    /// `supervisor_shutdown_while_registration_is_queued_closes_without_opening`.
+    /// Supervisor shutdown can win with `AgentOutbound` still queued. Closing
+    /// the receiver must wake the acknowledgment wait, explicitly close the
+    /// unregistered connection, and leave its first stream unopened.
+    #[tokio::test]
+    async fn supervisor_shutdown_while_agent_registration_is_queued_closes_without_opening() {
+        let (_theirs, ours) = tokio::io::duplex(64);
+        let (conn, closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let conn_for_open: Arc<dyn MeshConn> = conn.clone();
+        let open =
+            tokio::spawn(
+                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
+            );
+        let queued = loop_rx.recv().await.unwrap();
+        let Event::AgentOutbound { registered, .. } = queued else {
+            panic!("expected AgentOutbound");
+        };
+
+        loop_rx.close();
+        let outcome = tokio::time::timeout(PATIENCE, open)
+            .await
+            .expect("loop closure wakes the registration wait within the bound")
+            .unwrap();
+        assert!(
+            matches!(outcome, Err(A2aCallError::SupervisorStopped)),
+            "shutdown preserves the supervisor-stopped error"
+        );
+        assert_eq!(
+            closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"shutdown".to_vec())]
+        );
+        assert_eq!(conn.streams.lock().unwrap().len(), 1);
+        drop(registered);
     }
 
     /// The far end of one accepted stream: read the open, accept it, answer

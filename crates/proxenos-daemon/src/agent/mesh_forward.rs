@@ -65,11 +65,24 @@ impl AgentForwarder for MeshAgentForwarder {
                 );
                 Ok(Box::new(MeshForwardStream(dialed.stream)))
             }
-            // The ONE arm that carries the key-holding seat's words. Every
-            // other failure is this seat's own account of the PATH.
-            Err(A2aCallError::Refused(reason)) => Err(ForwardOpenError::Refused(reason)),
-            Err(other) => Err(ForwardOpenError::Unreachable(other.to_string())),
+            Err(error) => Err(open_error(error)),
         }
+    }
+}
+
+/// The dial leg's failure, as the door's three open outcomes.
+fn open_error(error: A2aCallError) -> ForwardOpenError {
+    match error {
+        // The ONE arm that carries the key-holding seat's WORDS.
+        A2aCallError::Refused(reason) => ForwardOpenError::Refused(reason),
+        // The key-holding seat broke the wire on its decision frame; the
+        // stream is already reset. Its row reason is still the path's
+        // (`peer_unreachable`), its close `framing`.
+        A2aCallError::Protocol(detail) => ForwardOpenError::Violation(detail),
+        // Every other failure is this seat's own account of the PATH —
+        // though its text may carry a peer's QUIC close reason (see
+        // `ForwardOpenError::Unreachable`).
+        other => ForwardOpenError::Unreachable(other.to_string()),
     }
 }
 
@@ -109,5 +122,65 @@ fn stream_gone(error: AgentClientError) -> StreamGone {
         // already resets as one, so reaching here is a local bug — and the
         // fail-closed reading of it is a lost stream.
         AgentClientError::Refused(_) => StreamGone::Lost("refusal with no request".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// gortyn/4.6 review F-17: the handshake's `Protocol` (a violation on the
+    /// decision frame) reaches the door as a violation, which closes
+    /// `framing`; the key-holding seat's refusal keeps its words; every
+    /// other failure is the path's.
+    #[test]
+    fn the_dial_legs_failures_map_to_the_doors_open_outcomes() {
+        // Not a registered reason: a registered literal here would read, to
+        // the relay-gate scrape over this door's sources, as authorship.
+        assert!(matches!(
+            open_error(A2aCallError::Refused("remote words".into())),
+            ForwardOpenError::Refused(r) if r == "remote words"
+        ));
+        assert!(matches!(
+            open_error(A2aCallError::Protocol("empty agent decision".into())),
+            ForwardOpenError::Violation(_)
+        ));
+        for path in [
+            A2aCallError::Unreachable("dial timed out".into()),
+            A2aCallError::SupervisorStopped,
+            A2aCallError::UnknownPeer("x".into()),
+        ] {
+            assert!(matches!(open_error(path), ForwardOpenError::Unreachable(_)));
+        }
+    }
+
+    /// gortyn/4.6 review F-59, the adapter hop. When the door detects a
+    /// violation it resets through `ForwardStream::reset`; if this adapter
+    /// dropped that call the stream would merely be dropped, which FINishes
+    /// it, and the key-holding seat would record `eof` for a violation.
+    /// What the seat records for a real reset is pinned over real endpoints
+    /// by the mesh crate's
+    /// `a_dialer_reset_reaches_the_key_holding_seat_as_io_over_the_real_adapter`;
+    /// this hop's `AgentClientStream` has no constructor outside that crate
+    /// (it exists only as an accepted dial's result), so the delegation is
+    /// pinned on the source instead.
+    #[test]
+    fn the_adapters_reset_delegates_to_the_client_stream() {
+        let source = include_str!("mesh_forward.rs");
+        let adapter = source
+            .split("impl ForwardStream for MeshForwardStream {")
+            .nth(1)
+            .expect("the adapter's ForwardStream impl");
+        let adapter = &adapter[..adapter.find("\n}\n").expect("the impl's end")];
+        let reset = adapter
+            .split("fn reset(&mut self) {")
+            .nth(1)
+            .expect("the adapter implements reset");
+        let body = &reset[..reset.find("\n    }").expect("reset's end")];
+        assert_eq!(
+            body.trim(),
+            "self.0.reset();",
+            "the adapter's reset must delegate to the client stream, and only that"
+        );
     }
 }

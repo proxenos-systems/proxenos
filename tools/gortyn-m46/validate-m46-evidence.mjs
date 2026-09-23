@@ -228,6 +228,10 @@ function deriveG5(ctx) {
     if (ks.requests.some((r) => r.payload.peer_device_uuid !== R || r.payload.peer_attested_sandbox_id !== "")) { fail(`K: served stream ${ks.correlation_id} is not R's host door (peer ${ks.requests[0].payload.peer_device_uuid}, attested sandbox "${ks.requests[0].payload.peer_attested_sandbox_id}")`); return null; }
     const sign = streamShape(ks).sign[0];
     if (!sign) { fail(`K: served stream ${ks.correlation_id} has no sign row`); return null; }
+    // A verdict precedes upstream contact, so an allowed sign can still be
+    // refused by K. Its duration is not a served-sign latency sample, even
+    // if the dialing seat's twin claims success.
+    if (sign.payload.outcome !== "served") { fail(`K: sign ${sign.sequence} is ${sign.payload.outcome} ${sign.payload.reason}, expected served for the latency sample`); return null; }
     const p = allowProblem(kRows, sign, control, false);
     if (p) { fail(`K: ${p} (a K sign row without its adjacent grant.allowed{…-control, counted:false})`); return null; }
   }
@@ -351,8 +355,24 @@ function deriveBudget(ctx, g5) {
   // harvest proves the ledger was virgin from the harvest alone.
   if (budget !== ctx.facts?.keys.counted.use_count) { fail(`the driver ran a budget of ${budget}, but the counted record allows ${ctx.facts?.keys.counted.use_count}`); return null; }
   if (driver.counted_n !== budget + 1) { fail(`the driver ran ${driver.counted_n} counted signs for a budget of ${budget} — exactly one past the budget is the exhaustion`); return null; }
+  // The exhausting request alone cannot witness survival afterwards. P4-57
+  // needs a served uncounted control on that same connection after it.
+  if (!Number.isSafeInteger(driver.control_n) || driver.control_n < 1) { fail(`the driver planned ${driver.control_n} controls — at least one uncounted control after exhaustion is required`); return null; }
   const invs = [...(driver.counted ?? []), ...(driver.control ?? [])];
   if ((driver.counted ?? []).length !== driver.counted_n || (driver.control ?? []).length !== driver.control_n) { fail("the driver's series are not the planned lengths"); return null; }
+
+  // The driver finishes each command before starting the next. Array
+  // position cannot stand in for that order: a counted success after the
+  // exhaustion can otherwise replace an earlier control in the open count.
+  // nowIsoUs can re-anchor backwards between one exit and the next start;
+  // allow that boundary overlap, while requiring starts to advance.
+  let previousStart = null;
+  for (const [i, inv] of invs.entries()) {
+    const lo = isoUs(inv.t_start);
+    const hi = isoUs(inv.t_end);
+    if (lo == null || hi == null || hi < lo || (previousStart != null && lo <= previousStart)) { fail(`invocation ${i}: the brackets must be valid with increasing starts in counted, exhaustion, control order`); return null; }
+    previousStart = lo;
+  }
 
   // One stream per invocation, identified by the invocation's own stamps
   // (R's clock), in order.
@@ -378,9 +398,15 @@ function deriveBudget(ctx, g5) {
   let twins;
   try { twins = twinsOf(streams, kRows); } catch (e) { fail(`the join refused: ${e.message}`); return null; }
   const kSignOf = (s) => streamShape(twins.kStreams.find((k) => k.correlation_id === s.correlation_id) ?? { requests: [] }).sign[0];
+  let previousSignSequence = null;
   for (const [i, s] of streams.entries()) {
     const ks = kSignOf(s);
     if (!ks) { fail(`K: stream ${i} has no sign twin`); return null; }
+    // A completed reply has awaited its request row before the driver can
+    // issue the next command. Judge K by its chain, never R's clock, and do
+    // not order close rows: their detached append can lag the next stream.
+    if (previousSignSequence != null && ks.sequence <= previousSignSequence) { fail(`K: sign twin ${i} is not after its predecessor in counted, exhaustion, control order`); return null; }
+    previousSignSequence = ks.sequence;
     if (i < budget || i > budget) {
       const p = allowProblem(kRows, ks, i < budget ? counted : control, i < budget);
       if (p) { fail(`K: ${p}`); return null; }
@@ -414,12 +440,13 @@ function deriveBudget(ctx, g5) {
   if (upOpens.length !== invs.length - budget || upOpens.some((o) => !o.reused)) { fail(`the stream opens after the exhaustion are ${upOpens.map((o) => (o.reused ? "reused" : "DIALED")).join(",") || "none"} — expected ${invs.length - budget}, all reused`); return null; }
   const lastTwin = Math.max(...twins.kStreams.flatMap((k) => k.requests.map((r) => r.sequence)));
   // The leg on K ends at its last twin's own close row: the streams are
-  // serial on one connection, so a connection lost mid-leg closes the
-  // in-flight twin `mesh_closed` inside this span (and the next open re-dials
-  // — the reused check above).
+  // serial on one connection and each ends when its client leaves (`eof`),
+  // so ANY other close inside this span is the connection lost mid-leg —
+  // `mesh_closed` if K closed it, `io` if it died (and the next open
+  // re-dials — the reused check above).
   const legEnd = Math.max(...twins.kStreams.map((k) => k.last_seq));
-  const kMeshClosed = kRows.filter((r) => r.event_kind === "agent.connection_closed" && r.payload.reason === "mesh_closed" && r.payload.presenting_endpoint_id === ENDPOINT_HEX["mac-dev"] && r.sequence > firstTwin && r.sequence <= legEnd).length;
-  if (kMeshClosed) { fail(`${kMeshClosed} mesh_closed close row(s) on K for R during the leg`); return null; }
+  const kLost = kRows.filter((r) => r.event_kind === "agent.connection_closed" && r.payload.reason !== "eof" && r.payload.presenting_endpoint_id === ENDPOINT_HEX["mac-dev"] && r.sequence > firstTwin && r.sequence <= legEnd);
+  if (kLost.length) { fail(`${kLost.length} non-eof close row(s) on K for R during the leg (${kLost.map((r) => r.payload.reason).join(",")})`); return null; }
   // future/0111: no set installed (nor snapshot, nor boot) mid-leg.
   const firstAllow = countedAllows[0].sequence;
   const planeChanges = planeChangesBetween(kRows, firstAllow, lastTwin);
@@ -428,7 +455,7 @@ function deriveBudget(ctx, g5) {
   return {
     budget, counted_served: budget, exhausted_at: budget, relayed_reason: "budget_exhausted",
     control_served: driver.control_n, control_signs_incl_g5: controlSigns, control_exhausted: false,
-    still_up: { opens_after_exhaustion: upOpens.length, all_reused: true, k_mesh_closed: 0, conn_events_any_kind: upEvents.length },
+    still_up: { opens_after_exhaustion: upOpens.length, all_reused: true, k_lost_closes: 0, conn_events_any_kind: upEvents.length },
     plane_changes_mid_leg: 0, counted_since: driver.counted_since, virgin_rows_read: driver.virgin_read?.rows ?? null,
     g5_control_signs: g5 ? g5.block.n : null,
   };
@@ -439,9 +466,10 @@ function deriveBudget(ctx, g5) {
 function deriveCheckpoint(ctx) {
   const fail = (m) => ctx.fail(`checkpoint: ${m}`);
   const tiers = {};
+  let scheduled = 0;
   const want = {
-    avf: { dialer: "mac-dev", holder: "odin-dev", grant: FORWARDING_RECORDS.control.grant_id, counted: false },
-    container: { dialer: "odin-dev", holder: "mac-dev", grant: FORWARDING_RECORDS.second_tier.grant_id, counted: true },
+    avf: { dialer: "mac-dev", holder: "odin-dev", grant: FORWARDING_RECORDS.control.grant_id, counted: false, requested: "native_vm", actual: "native_macos_vm" },
+    container: { dialer: "odin-dev", holder: "mac-dev", grant: FORWARDING_RECORDS.second_tier.grant_id, counted: true, requested: "native", actual: "native_linux" },
   };
   for (const [tier, w] of Object.entries(want)) {
     const d = ctx.json(`${PREFIX}-checkpoint-${tier}-driver.json`);
@@ -450,9 +478,28 @@ function deriveCheckpoint(ctx) {
     if (!d || !dRows || !hRows) return null;
     const sb = d.sandbox_id;
     if (typeof sb !== "string" || sb === "") { fail(`${tier}: the driver recorded no sandbox id`); return null; }
+    // A count accumulated on a named sandbox is not the scheduled run. The
+    // driver keeps the launch and every requested step, including failures.
+    if (!Number.isSafeInteger(d.n_scheduled) || d.n_scheduled < 1) { fail(`${tier}: n_scheduled must be a positive safe integer`); return null; }
+    scheduled += d.n_scheduled;
+    if (d.kind_requested !== w.requested) { fail(`${tier}: requested ${d.kind_requested}, expected ${w.requested}`); return null; }
+    const launch = d.launch_record;
+    if (launch?.launch?.sandbox_id !== sb || launch?.launch?.kind !== w.actual) { fail(`${tier}: the launch must name sandbox ${sb} with actual kind ${w.actual}`); return null; }
+    if (!Array.isArray(launch.steps) || launch.steps.length !== d.n_scheduled) { fail(`${tier}: the launch records ${launch.steps?.length} steps for ${d.n_scheduled} scheduled`); return null; }
+    const stepsExitZero = launch.steps.filter((s) => s.exit_code === 0).length;
+    if (d.steps_exit_zero !== stepsExitZero) { fail(`${tier}: steps_exit_zero ${d.steps_exit_zero} disagrees with the launch's ${stepsExitZero}`); return null; }
+    const loUs = isoUs(d.started);
+    const hiUs = isoUs(d.ended);
+    if (loUs == null || hiUs == null || hiUs < loUs) { fail(`${tier}: the driver's bracket is not two ordered stamps`); return null; }
+    const inRun = (row) => within(tsOf(row), loUs, hiUs);
+    // The backend's own row proves the actual tier independently of the
+    // driver's descriptor and reply. Its append precedes the exec steps.
+    const created = dRows.filter((r) => r.event_kind === "sandbox.created" && r.payload.sandbox_id === sb);
+    if (created.length !== 1 || created[0].payload.kind !== w.actual || !inRun(created[0])) { fail(`${tier}: expected one sandbox.created for ${sb} with kind ${w.actual} inside the driver's bracket`); return null; }
     // The tier's forwarded streams: the dialer's rows from THIS sandbox, the
     // key holder's served rows the dialer attested to this sandbox.
-    const dStreams = streamsOf(dRows, "dialed").filter((s) => s.requests.length && s.requests.every((r) => r.payload.sandbox_id === sb && r.payload.peer_device_uuid === SEAT_UUIDS[w.holder]));
+    const dStreams = streamsOf(dRows, "dialed").filter((s) => s.requests.length && s.requests.every((r) => inRun(r) && r.payload.sandbox_id === sb && r.payload.peer_device_uuid === SEAT_UUIDS[w.holder]));
+    if (dStreams.some((s) => s.requests[0].sequence <= created[0].sequence)) { fail(`${tier}: a forwarded stream precedes its sandbox.created row`); return null; }
     let twins;
     try { twins = twinsOf(dStreams, hRows); } catch (e) { fail(`${tier}: the join refused: ${e.message}`); return null; }
     if (twins.kStreams.some((s) => s.requests.some((r) => r.payload.peer_attested_sandbox_id !== sb || r.payload.peer_device_uuid !== SEAT_UUIDS[w.dialer]))) { fail(`${tier}: a served twin is not attested to sandbox ${sb} from ${w.dialer}`); return null; }
@@ -467,11 +514,12 @@ function deriveCheckpoint(ctx) {
     for (const r of hRows) if (r.event_kind === "grant.denied" && r.payload.peer_device_uuid === SEAT_UUIDS[w.dialer] && r.sequence >= lo && r.sequence <= hi) denials[r.payload.reason] = (denials[r.payload.reason] ?? 0) + 1;
     tiers[tier] = {
       sandbox_id: sb, kind_requested: d.kind_requested, dialer: w.dialer, key_holder: w.holder, grant_id: w.grant,
-      n_scheduled: d.n_scheduled, steps_exit_zero: d.steps_exit_zero, forwarded_signs_served: served.length,
+      n_scheduled: d.n_scheduled, steps_exit_zero: stepsExitZero, forwarded_signs_served: served.length,
       twins_joined: twins.pairs.length, denials_by_reason: denials,
       latency_us: { served: statsInt(served.map((r) => r.payload.duration_us)) },
     };
   }
+  if (scheduled < CHECKPOINT_N_REQUIRED) { fail(`${scheduled} scheduled operations across both tiers, fewer than ${CHECKPOINT_N_REQUIRED}`); return null; }
   const total = tiers.avf.forwarded_signs_served + tiers.container.forwarded_signs_served;
   if (tiers.avf.forwarded_signs_served === 0 || tiers.container.forwarded_signs_served === 0) { fail("a dialing tier contributed no forwarded sign — the N must span both tiers"); return null; }
   if (total < CHECKPOINT_N_REQUIRED) { fail(`${total} forwarded signs across both tiers, fewer than the scheduled ${CHECKPOINT_N_REQUIRED}`); return null; }
@@ -585,14 +633,14 @@ function deriveG6(ctx, leg, nonReq) {
     fail(`between C's identities and its close, K shows ${verdicts.map((v) => `${v.event_kind}{${v.payload.grant_id ?? v.payload.reason}}`).join(",") || "no verdict"}, expected one grant.allowed{${L.grant}, counted:${L.counted}} (the held sign was past its verdict)`); return null;
   }
   if (!(verdicts[0].sequence < inst.sequence && inst.sequence < ks.close.sequence)) { fail(`K's order is verdict ${verdicts[0].sequence}, install ${inst.sequence}, close ${ks.close.sequence} — expected verdict < install < close`); return null; }
-  // K's close: `mesh_closed` or `io`. The sweep's `conn.close` fails the held
-  // request's pending stream read (`io`) in the same instant the accept loop
-  // cancels its streams (`mesh_closed`); which arm wins is scheduling, and
-  // the G6 rig pins only the dialer's close. Either is the connection going
-  // away under the held sign; the reason observed is recorded.
+  // K's close: `mesh_closed`. The sweep is the seat's own close, and the
+  // supervisor cancels the connection's token before it closes, so the held
+  // stream's row cannot read `io` whichever arm noticed first (pinned by
+  // `the_seats_own_close_is_mesh_closed_*`). An `io` here is a connection
+  // that died on its own under the held sign — not this leg.
   const c = ks.close.payload;
-  if (!["mesh_closed", "io"].includes(c.reason) || c.requests !== ks.requests.length + 1 || c.presenting_endpoint_id !== L.dialerHex || c.direction !== "served") {
-    fail(`K's close is {${c.reason}, requests ${c.requests}, presenting ${c.presenting_endpoint_id}}, expected {mesh_closed|io, requests ${ks.requests.length + 1} (one received request with no row), presenting ${L.dialer}}`); return null;
+  if (c.reason !== "mesh_closed" || c.requests !== ks.requests.length + 1 || c.presenting_endpoint_id !== L.dialerHex || c.direction !== "served") {
+    fail(`K's close is {${c.reason}, requests ${c.requests}, presenting ${c.presenting_endpoint_id}}, expected {mesh_closed, requests ${ks.requests.length + 1} (one received request with no row), presenting ${L.dialer}}`); return null;
   }
   const boots = kRows.filter((r) => r.event_kind === "grant.posture_resolved" && r.sequence > ks.requests[0].sequence && r.sequence < ks.close.sequence);
   if (boots.length) { fail("a boot boundary on K between the stream's rows and its close — the close came from a restart"); return null; }

@@ -6,8 +6,9 @@
 //! Kept out of `host_door.rs` so that file stays scrapeable by
 //! `door_sources()` — a test asserting on a reason string would otherwise red
 //! the door's single-producer pin for the wrong reason. Kept out of
-//! `forward_tests.rs` because that module is `cfg(all(test, unix))` and the
-//! selection is platform-neutral: the Windows lane must judge it too.
+//! `forward_tests.rs`, whose socket rig the pure selector does not need. Like
+//! everything under `mod agent` (which is `cfg(unix)` in main.rs), it runs on
+//! the macOS and Linux lanes only; the Windows lane never compiles it.
 
 use proxenos_capabilities::{Capability, CapabilityGrant};
 use proxenos_types::{CapabilityId, SessionId, UserId};
@@ -265,8 +266,36 @@ fn the_door_path_is_the_ipc_sockets_sibling_table() {
 /// ABSENCE: every production source file of the daemon crate is read, and none
 /// may call the engine's three minting methods. (Test files mint freely; they
 /// are skipped by name.)
+///
+/// The needles cover every spelling that reaches a new `capabilities` row, not
+/// only the method-call one (review F-68): a UFCS call (`Engine::issue(`), the
+/// engine's session instantiation, the store's `pub` insert that bypasses the
+/// engine entirely, the kernel's `pub` `recipe_launch` (which issues), and raw
+/// SQL that inserts or updates a capabilities row. The source is case-folded
+/// and whitespace-collapsed before matching, and SQL quoting and the `main.`
+/// schema are folded away. SQL block comments between `INTO` / `UPDATE` and
+/// the table name are skipped too: SQLite accepts that spelling, and a source
+/// scrape that looks only for adjacent words silently misses the write.
 #[test]
 fn no_daemon_code_path_mints_a_capability() {
+    fn names_capabilities_after(source: &str, verb: &str) -> bool {
+        source.match_indices(verb).any(|(at, _)| {
+            let mut tail = &source[at + verb.len()..];
+            loop {
+                tail = tail.trim_start();
+                if let Some(comment) = tail.strip_prefix("/*") {
+                    let Some(end) = comment.find("*/") else {
+                        return false;
+                    };
+                    tail = &comment[end + 2..];
+                } else {
+                    break;
+                }
+            }
+            tail.starts_with("capabilities")
+        })
+    }
+
     fn production_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
@@ -292,15 +321,49 @@ fn no_daemon_code_path_mints_a_capability() {
     );
     for source in sources {
         let text = std::fs::read_to_string(&source).unwrap();
-        for mint in [".issue(", ".issue_from_template(", ".attenuate("] {
+        // Case-folded, every whitespace run collapsed to one space, quoting
+        // (`"` `` ` `` `[` `]`, and the `\` that escapes a quote inside a Rust
+        // string) removed and the `main.` schema folded away, so
+        // `INSERT INTO\n  \"capabilities\"` and `INTO main.capabilities`
+        // meet the same needle as `into capabilities`.
+        let normalized = text
+            .to_ascii_lowercase()
+            .replace(['"', '`', '[', ']', '\\'], "")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace("main.capabilities", "capabilities");
+        for mint in [
+            ".issue(",
+            ".issue_from_template(",
+            ".attenuate(",
+            "::issue(",
+            "::issue_from_template(",
+            "::attenuate(",
+            "instantiate_session_capabilities",
+            "insert_capability",
+            // `pub` in proxenos-kernel, and it ISSUES the recipe's grants.
+            "recipe_launch(",
+            "into capabilities",
+            "update capabilities",
+        ] {
+            let found = match mint {
+                "into capabilities" => names_capabilities_after(&normalized, "into"),
+                "update capabilities" => names_capabilities_after(&normalized, "update"),
+                _ => normalized.contains(mint),
+            };
             assert!(
-                !text.contains(mint),
+                !found,
                 "{} calls `{mint}`: the daemon mints no capability — the host door's pair \
                  is the owner's, issued from an owner session through the kernel's door",
                 source.display()
             );
         }
     }
+    assert!(
+        names_capabilities_after("insert into /* audit */ capabilities", "into"),
+        "a SQL block comment cannot hide the capabilities table"
+    );
 }
 
 mod proptests {
@@ -308,6 +371,10 @@ mod proptests {
     use proptest::prelude::*;
 
     proptest! {
+        // The case count in code (CLAUDE.md): proptest's default, pinned, so
+        // the run is the same whatever the library's default becomes.
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
         /// The twin of `the_door_path_is_the_ipc_sockets_sibling_table`: for any
         /// IPC socket path built of normal components (optionally written
         /// with a trailing `/` or `/.`, which must yield NO door) and any
@@ -436,7 +503,7 @@ mod proptests {
 #[cfg(unix)]
 mod socket {
     use super::super::host_door::{
-        DoorSocket, PeerUidReader, bind_door_socket, fatal_door_socket, peer_verdict,
+        DoorPeer, DoorSocket, PeerUidReader, bind_door_socket, fatal_door_socket, peer_verdict,
         run_door_accept_loop,
     };
     use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
@@ -664,7 +731,7 @@ mod socket {
 
     /// A DEAD socket left by an earlier run is unlinked and replaced; a LIVE
     /// one is replaced too, but only after the probe establishes that
-    /// something ANSWERED there. Both end with this daemon owning the name.
+    /// something is LISTENING there. Both end with this daemon owning the name.
     #[tokio::test]
     async fn a_stale_socket_is_replaced_whether_or_not_anything_answers() {
         for answering in [false, true] {
@@ -770,7 +837,12 @@ mod socket {
             let reader: PeerUidReader = match shape {
                 "wrong uid" => {
                     let daemon = uid();
-                    Arc::new(move |_: &tokio::net::UnixStream| Ok(daemon.wrapping_add(1)))
+                    Arc::new(move |_: &tokio::net::UnixStream| {
+                        Ok(DoorPeer {
+                            uid: daemon.wrapping_add(1),
+                            pid: None,
+                        })
+                    })
                 }
                 "unreadable credentials" => Arc::new(|_: &tokio::net::UnixStream| {
                     Err(std::io::Error::other("no credentials here"))
@@ -805,7 +877,12 @@ mod socket {
     async fn a_matching_uid_reaches_the_queue() {
         let dir = TempDir::new().unwrap();
         let path = door_path_in_a_private_runtime_dir(dir.path());
-        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        // The client below is THIS process; the daemon is named as pid 1 so the
+        // self-refusal is not what this control exercises.
+        let socket = bind_door_socket(&path, uid())
+            .await
+            .unwrap()
+            .with_daemon_pid(1);
         let (handle, mut queue) = watched_handle();
         let stop = CancellationToken::new();
         let reader: PeerUidReader = Arc::new(super::super::host_door::real_peer_uid);
@@ -822,6 +899,44 @@ mod socket {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
     }
 
+    /// The daemon ITSELF never reaches its own door's queue — the loop that an
+    /// upstream agent socket pointed at the door would otherwise close, with
+    /// a tag-28-only sandbox's request re-asked under the owner's pair. The
+    /// real credential reader runs, and the client is this process, which is
+    /// exactly what proxd's own upstream dial presents. The control above is
+    /// the same connect with the daemon named as another pid.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn the_daemon_itself_never_reaches_its_own_doors_queue() {
+        let dir = TempDir::new().unwrap();
+        let path = door_path_in_a_private_runtime_dir(dir.path());
+        let socket = bind_door_socket(&path, uid()).await.unwrap();
+        let (handle, mut queue) = watched_handle();
+        let stop = CancellationToken::new();
+        let reader: PeerUidReader = Arc::new(super::super::host_door::real_peer_uid);
+        let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, stop.clone()));
+        let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        assert_eq!(
+            super::super::host_door::real_peer_uid(&client).unwrap().pid,
+            Some(i32::try_from(std::process::id()).unwrap()),
+            "the platform must report this process's pid, or the refusal below proves nothing"
+        );
+        use tokio::io::AsyncReadExt as _;
+        let mut byte = [0u8; 1];
+        let read =
+            tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut byte)).await;
+        assert!(
+            matches!(read, Ok(Ok(0))),
+            "the daemon's own connection reads EOF, got {read:?}"
+        );
+        assert!(
+            queue.try_recv().is_err(),
+            "the daemon's own connection reached the driver queue"
+        );
+        stop.cancel();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+    }
+
     /// A fatal accept fault ENDS the loop rather than spinning on it. The
     /// injection is a socketpair end, whose `accept(2)` the kernel refuses
     /// `EINVAL` on both platforms.
@@ -829,7 +944,8 @@ mod socket {
     async fn a_fatal_accept_fault_ends_the_loop() {
         let (socket, peer) = fatal_door_socket();
         let (handle, _queue) = watched_handle();
-        let reader: PeerUidReader = Arc::new(|_: &tokio::net::UnixStream| Ok(0));
+        let reader: PeerUidReader =
+            Arc::new(|_: &tokio::net::UnixStream| Ok(DoorPeer { uid: 0, pid: None }));
         let task = tokio::spawn(run_door_accept_loop(
             socket,
             handle,
@@ -875,7 +991,7 @@ mod socket {
     /// second keeps the door beside the socket this daemon ACTUALLY bound.
     #[test]
     fn the_door_is_named_from_the_bound_listener_in_main() {
-        let main = include_str!("../main.rs");
+        let main = crate::main_rs_code();
         let at = |needle: &str| {
             main.find(needle)
                 .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
@@ -910,6 +1026,26 @@ mod socket {
                 && main.contains("kernel.runtime_dir.set(spellings)"),
             "main.rs no longer hands the runtime directory to the N12 warn"
         );
+        // gortyn/4.6 review F-35: the hook is one-way, so a bind naming the
+        // IPC socket or the door itself is caught only through this name.
+        // The name must be the BOUND listener's: taken from any other path, the
+        // hook would name sockets the daemon never binds, and a bind of the
+        // real IPC socket or door would pass unwarned. So the setter's own line
+        // must follow the binding from `listener.socket_path()` directly.
+        let lines: Vec<&str> = main
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        let setter = lines
+            .iter()
+            .position(|line| *line == "let _ = kernel.ipc_socket_name.set(name.to_owned());");
+        assert!(
+            setter.is_some_and(|at| at > 0
+                && lines[at - 1] == "if let Some(name) = listener.socket_path().file_name() {"),
+            "main.rs no longer hands the N12 warn the BOUND IPC socket's name: a bind of \
+             the IPC socket or the door itself would pass unwarned"
+        );
         assert!(
             main.contains("std::fs::canonicalize(runtime_dir)"),
             "the N12 hook lost its canonical spelling: on macOS the daemon's string is \
@@ -943,6 +1079,14 @@ mod socket {
             early < placement && placement < at("Store::open("),
             "the state/runtime placement refusal must follow verify_parent before state opens"
         );
+        // The PATH is judged early as well (review F-33): a file or symlink
+        // left there refuses at the bind, after the orphaning.
+        let path = at("agent::host_door::classify_door_path(&door)?;");
+        assert!(
+            path < at("Store::open(") && path < at(".reconcile_at_startup()"),
+            "a door path the bind will refuse must fail startup before any state is \
+             touched and before any sandbox is orphaned"
+        );
         // And the unset-key leftover clear unlinks only where the door could
         // have been bound.
         assert!(
@@ -964,7 +1108,7 @@ mod socket {
         // Anchored on CALL syntax, not bare names: `main.rs` carries prose
         // about this very ordering, and a substring scrape matched the
         // comment instead of the code the first time it was written.
-        let main = include_str!("../main.rs");
+        let main = crate::main_rs_code();
         let at = |needle: &str| {
             main.find(needle)
                 .unwrap_or_else(|| panic!("main.rs no longer contains `{needle}`"))
@@ -1018,8 +1162,8 @@ mod socket {
              identity-checked Drop and the PRE-BIND stale-socket clear"
         );
         assert!(
-            src.contains("fn clear_stale_socket"),
-            "the stale-socket clear is the second"
+            src.contains("fn unlink_stale_socket"),
+            "the stale-socket clear's unlink is the second"
         );
     }
 
@@ -1054,15 +1198,296 @@ mod socket {
         );
     }
 
-    /// A probe TIMEOUT is not "nothing answered": a live listener whose accept
-    /// backlog is full blocks `connect(2)`. Pure, so the timeout arm has a row
-    /// without filling a real backlog.
+    /// A probe TIMEOUT is not "nothing answered", and neither is every
+    /// refusal: the connect is non-blocking, so a live listener with a full
+    /// backlog fails it AT ONCE — `EAGAIN` on Linux, `ECONNREFUSED` on XNU,
+    /// where a dead socket says the same (review F-34). Both kernels' rows run
+    /// on both Unix lanes.
     #[test]
     fn a_stale_probe_timeout_is_undetermined_not_refused() {
         use super::super::host_door::{StaleProbe, stale_probe};
-        assert_eq!(stale_probe::<()>(Ok(true)), StaleProbe::Answered);
-        assert_eq!(stale_probe::<()>(Ok(false)), StaleProbe::Refused);
-        assert_eq!(stale_probe(Err(())), StaleProbe::Undetermined);
+        use std::io::{Error, ErrorKind};
+        // (case, the probe, xnu, the verdict)
+        type Row = (
+            &'static str,
+            Result<std::io::Result<()>, ()>,
+            bool,
+            StaleProbe,
+        );
+        let rows: &[Row] = &[
+            ("connected, linux", Ok(Ok(())), false, StaleProbe::Listening),
+            ("connected, xnu", Ok(Ok(())), true, StaleProbe::Listening),
+            (
+                "a full backlog, linux (EAGAIN)",
+                Ok(Err(Error::from(ErrorKind::WouldBlock))),
+                false,
+                StaleProbe::Listening,
+            ),
+            (
+                "refused, linux: nothing listens",
+                Ok(Err(Error::from(ErrorKind::ConnectionRefused))),
+                false,
+                StaleProbe::Refused,
+            ),
+            (
+                "refused, xnu: dead OR a full backlog",
+                Ok(Err(Error::from(ErrorKind::ConnectionRefused))),
+                true,
+                StaleProbe::Ambiguous,
+            ),
+            (
+                "another error",
+                Ok(Err(Error::from(ErrorKind::PermissionDenied))),
+                true,
+                StaleProbe::Refused,
+            ),
+            (
+                "the deadline elapsed",
+                Err(()),
+                false,
+                StaleProbe::Undetermined,
+            ),
+        ];
+        for (case, probe, xnu, expected) in rows {
+            let probe = match probe {
+                Ok(Ok(())) => Ok(Ok(())),
+                Ok(Err(error)) => Ok(Err(Error::from(error.kind()))),
+                Err(()) => Err(()),
+            };
+            assert_eq!(stale_probe(probe, *xnu), *expected, "{case}");
+        }
+    }
+
+    /// Every captured event, as `(level, message)`.
+    type Events = std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>;
+
+    /// Every event emitted on THIS thread while the guard it returns lives,
+    /// as `(level, message)`. A thread-local default (`set_default`), never
+    /// the global subscriber: nextest isolates processes, but nothing here may
+    /// leak into another test's logging.
+    fn capture_events() -> (Events, tracing::subscriber::DefaultGuard) {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        struct Capture(Events);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                struct Message(String);
+                impl tracing::field::Visit for Message {
+                    fn record_debug(
+                        &mut self,
+                        field: &tracing::field::Field,
+                        value: &dyn std::fmt::Debug,
+                    ) {
+                        if field.name() == "message" {
+                            self.0 = format!("{value:?}");
+                        }
+                    }
+                }
+                let mut message = Message(String::new());
+                event.record(&mut message);
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((*event.metadata().level(), message.0));
+            }
+        }
+        let events = std::sync::Arc::default();
+        let subscriber =
+            tracing_subscriber::registry().with(Capture(std::sync::Arc::clone(&events)));
+        (events, tracing::subscriber::set_default(subscriber))
+    }
+
+    /// The pre-bind clear's DISPATCH, observed through a real bind (round-2
+    /// review of F-34): the level table above is only worth something if
+    /// `clear_stale_socket` logs at the level it returns. A LIVE squatter that
+    /// accepts is the impersonator the WARN exists for: exactly one WARN,
+    /// carrying the Listening line. A DEAD leftover logs no WARN at all and
+    /// exactly one INFO: XNU's Ambiguous line on macOS, the Refused line
+    /// elsewhere. Current-thread runtime, so every event lands on the guarded
+    /// thread.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_pre_bind_clear_logs_each_probe_at_its_level() {
+        use super::super::host_door::StaleProbe;
+
+        for live in [true, false] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path_in_a_private_runtime_dir(dir.path());
+            let squatter = tokio::net::UnixListener::bind(&path).unwrap();
+            let task = if live {
+                Some(tokio::spawn(async move {
+                    while squatter.accept().await.is_ok() {}
+                }))
+            } else {
+                drop(squatter);
+                None
+            };
+            let (events, guard) = capture_events();
+            let socket = bind_door_socket(&path, uid()).await.unwrap();
+            drop(guard);
+            let events = events.lock().unwrap().clone();
+            let warns: Vec<&String> = events
+                .iter()
+                .filter(|(level, _)| *level == tracing::Level::WARN)
+                .map(|(_, message)| message)
+                .collect();
+            let infos: Vec<&String> = events
+                .iter()
+                .filter(|(level, _)| *level == tracing::Level::INFO)
+                .map(|(_, message)| message)
+                .collect();
+            if live {
+                assert_eq!(
+                    warns,
+                    [StaleProbe::Listening.message()],
+                    "a live squatter: exactly one WARN, the Listening line ({events:?})"
+                );
+            } else {
+                let expected = if cfg!(target_os = "macos") {
+                    StaleProbe::Ambiguous.message()
+                } else {
+                    StaleProbe::Refused.message()
+                };
+                assert!(warns.is_empty(), "a dead leftover never WARNs: {events:?}");
+                assert_eq!(infos, [expected], "a dead leftover: one INFO ({events:?})");
+            }
+            drop(socket);
+            if let Some(task) = task {
+                task.abort();
+            }
+        }
+    }
+
+    /// The level each probe outcome logs at, and what XNU's ambiguous refusal
+    /// says (operator ruling 2026-09-23 on review F-34). WARN where a listener
+    /// is live, or a timeout leaves it possible. XNU's refusal is INFO, because
+    /// a dead leftover and a full backlog look the same there, and its line
+    /// names both. Linux's `EAGAIN` stays `Listening`, at WARN.
+    #[test]
+    fn the_stale_probe_log_level_table() {
+        use super::super::host_door::StaleProbe;
+        use tracing::Level;
+        for (probe, level) in [
+            (StaleProbe::Listening, Level::WARN),
+            (StaleProbe::Refused, Level::INFO),
+            (StaleProbe::Ambiguous, Level::INFO),
+            (StaleProbe::Undetermined, Level::WARN),
+        ] {
+            assert_eq!(probe.level(), level, "{probe:?}");
+        }
+        let ambiguous = StaleProbe::Ambiguous.message();
+        assert!(
+            ambiguous.contains("stale socket") && ambiguous.contains("live listener"),
+            "the ambiguous line names both possibilities: {ambiguous}"
+        );
+    }
+
+    /// F-34 against a REAL listener: one at backlog 1 whose queue this test
+    /// fills with parked connects, never accepting — the same-uid impersonator
+    /// the WARN exists for. The probe must not call it "nothing listening".
+    #[tokio::test]
+    async fn a_listener_with_a_full_backlog_is_never_probed_as_stale() {
+        use super::super::host_door::{StaleProbe, probe_stale_socket};
+        let dir = TempDir::new().unwrap();
+        let path = door_path_in_a_private_runtime_dir(dir.path());
+        let listener = rustix::net::socket(
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::STREAM,
+            None,
+        )
+        .unwrap();
+        rustix::net::bind(
+            &listener,
+            &rustix::net::SocketAddrUnix::new(path.as_path()).unwrap(),
+        )
+        .unwrap();
+        // Backlog 1, not 0: XNU reads a zero backlog as `somaxconn`.
+        rustix::net::listen(&listener, 1).unwrap();
+        let mut parked = Vec::new();
+        let full = loop {
+            match tokio::net::UnixStream::connect(&path).await {
+                Ok(stream) if parked.len() < 64 => parked.push(stream),
+                Ok(_) => panic!("64 connects never filled a backlog-1 queue"),
+                Err(error) => break error,
+            }
+        };
+        let expected = if cfg!(target_os = "macos") {
+            StaleProbe::Ambiguous
+        } else {
+            StaleProbe::Listening
+        };
+        assert_eq!(
+            probe_stale_socket(&path).await,
+            expected,
+            "a full backlog ({full}) was probed as a stale socket"
+        );
+        drop((parked, listener));
+    }
+
+    /// F-50: a stale socket that VANISHED between the classification and the
+    /// unlink — a lingering predecessor's identity-checked Drop, say — is done,
+    /// not a startup refusal. Any other unlink fault still refuses.
+    #[test]
+    fn an_already_vanished_stale_socket_is_not_a_startup_refusal() {
+        use super::super::host_door::unlink_stale_socket;
+        let dir = TempDir::new().unwrap();
+        unlink_stale_socket(&dir.path().join("gone.sock")).expect("vanished is done");
+        let nonempty = dir.path().join("a-directory");
+        std::fs::create_dir(&nonempty).unwrap();
+        unlink_stale_socket(&nonempty).expect_err("a real fault still refuses");
+    }
+
+    /// F-33: the ONE classification the bind and `main`'s early block share.
+    /// Absent and a socket pass; a symlink (dangling, or to a live socket), a
+    /// file and a directory refuse, and each is left where it was.
+    #[tokio::test]
+    async fn the_door_path_classification_admits_only_absent_or_a_socket() {
+        use super::super::host_door::{DoorPath, classify_door_path};
+        let dir = TempDir::new().unwrap();
+        let elsewhere = dir.path().join("elsewhere.sock");
+        let _live = tokio::net::UnixListener::bind(&elsewhere).unwrap();
+        for shape in [
+            "absent",
+            "socket",
+            "dangling symlink",
+            "symlink to a socket",
+            "file",
+            "directory",
+        ] {
+            let path = dir.path().join(format!("{}.sock", shape.replace(' ', "-")));
+            let _held = match shape {
+                "socket" => Some(tokio::net::UnixListener::bind(&path).unwrap()),
+                "dangling symlink" => {
+                    std::os::unix::fs::symlink(dir.path().join("nowhere"), &path).unwrap();
+                    None
+                }
+                "symlink to a socket" => {
+                    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+                    None
+                }
+                "file" => {
+                    std::fs::write(&path, b"mine").unwrap();
+                    None
+                }
+                "directory" => {
+                    std::fs::create_dir(&path).unwrap();
+                    None
+                }
+                _ => None,
+            };
+            let verdict = classify_door_path(&path);
+            match shape {
+                "absent" => assert_eq!(verdict.unwrap(), DoorPath::Absent),
+                "socket" => assert_eq!(verdict.unwrap(), DoorPath::Socket),
+                _ => {
+                    verdict.expect_err(&format!("{shape} must refuse"));
+                    assert!(path.symlink_metadata().is_ok(), "{shape}: left in place");
+                }
+            }
+        }
     }
 
     /// Every refused peer is COUNTED, and the count is the loop's own — not
@@ -1081,9 +1506,15 @@ mod socket {
         let daemon = uid();
         let reader: PeerUidReader = Arc::new(move |_: &tokio::net::UnixStream| {
             match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-                0 | 2 => Ok(daemon.wrapping_add(1)),
+                0 | 2 => Ok(DoorPeer {
+                    uid: daemon.wrapping_add(1),
+                    pid: None,
+                }),
                 1 | 3 => Err(std::io::Error::other("no credentials here")),
-                _ => Ok(daemon),
+                _ => Ok(DoorPeer {
+                    uid: daemon,
+                    pid: None,
+                }),
             }
         });
         let task = tokio::spawn(run_door_accept_loop(socket, handle, reader, stop.clone()));

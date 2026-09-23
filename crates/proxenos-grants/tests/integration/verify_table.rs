@@ -1054,6 +1054,52 @@ async fn grant_expired_means_a_grant_that_would_have_covered_this() {
     );
 }
 
+/// **gortyn/4.6 review F-52.** A SCHEDULED record — covering, but whose window
+/// has not begun — is not an expired one. `valid_at` fails on both sides of
+/// the window, and reading "before" as "after" told an operator to renew a
+/// grant that had not started yet.
+#[tokio::test]
+async fn a_scheduled_grant_is_no_matching_grant_never_grant_expired() {
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let mut scheduled = record_payload(
+        "g-soon",
+        GrantClass::SshAdmission,
+        &admission_binding(&[PEER]),
+    );
+    scheduled.not_before_unix = NOW + 3600;
+    scheduled.expires_at_unix = NOW + 7200;
+    let set = signed_set(&root, vec![scheduled]);
+    let ledger = MemoryLedger::new();
+    assert_eq!(
+        verify(&admission_op(PEER), &ctx(&snap, Some(&set), NOW), &ledger).await,
+        Verdict::Deny(DenyReason::NoMatchingGrant),
+        "a grant that has not started yet is no grant, not an expired one"
+    );
+    // The same record, once its window has passed, IS expired — so the row
+    // above cannot pass by expiry having stopped being reported at all.
+    assert_eq!(
+        verify(
+            &admission_op(PEER),
+            &ctx(&snap, Some(&set), NOW + 7200),
+            &ledger
+        )
+        .await,
+        Verdict::Deny(DenyReason::GrantExpired)
+    );
+    // And inside its window it allows: the boundary is the window's, not an
+    // artefact of the fixture.
+    assert!(matches!(
+        verify(
+            &admission_op(PEER),
+            &ctx(&snap, Some(&set), NOW + 3600),
+            &ledger
+        )
+        .await,
+        Verdict::Allow { .. }
+    ));
+}
+
 #[tokio::test]
 async fn covered_also_answers_no_for_prompt_marked_and_over_ceiling_grants() {
     // covered() has four conjuncts; the existing test observed only two.
@@ -1624,4 +1670,69 @@ fn the_naming_read_reports_the_seats_own_faults_under_their_own_reasons() {
         signing_records_naming(Requester::Peer(PEER), &wrong_seat),
         Err(DenyReason::SubjectSeatNotMember)
     );
+}
+
+/// **gortyn/4.6 review F-37 (+ F-52).** The naming read reports a requester
+/// named ONLY by LAPSED records, so the key-holding seat can refuse it
+/// `grant_expired` — the reason its own local door gives for the same lapse —
+/// instead of `no_matching_grant`. A scheduled record never sets it, and a
+/// live record naming the requester makes the flag moot (`named` wins).
+#[test]
+fn the_naming_read_reports_a_requester_named_only_by_lapsed_records() {
+    use proxenos_grants::signing_records_naming;
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER, OTHER]);
+
+    let mut binding = signing_binding_userauth(&["git"], &[HOST_FP]);
+    let proxenos_grants::Binding::SshSigningV1(b) = &mut binding else {
+        unreachable!()
+    };
+    b.allow_self_requester = false;
+    b.requester_device_uuids = vec![PEER.into()];
+
+    let mut lapsed = record_payload("lapsed", GrantClass::SshSigning, &binding);
+    lapsed.not_before_unix = NOW - 7200;
+    lapsed.expires_at_unix = NOW - 3600;
+    let set = signed_set(&root, vec![lapsed.clone()]);
+    let context = ctx(&snap, Some(&set), NOW);
+    let found = signing_records_naming(Requester::Peer(PEER), &context).expect("a member");
+    assert!(!found.named, "a lapsed record names no one TODAY");
+    assert!(found.keys.is_empty(), "and reaches no key");
+    assert!(
+        found.named_by_expired,
+        "but it did name PEER, and that is what the refusal must say"
+    );
+    // A requester the lapsed record never named is not "expired": it never
+    // had a grant.
+    let found = signing_records_naming(Requester::Peer(OTHER), &context).expect("a member");
+    assert!(!found.named && !found.named_by_expired);
+
+    // Exactly at `expires_at` the window has ended (the bound is exclusive).
+    let mut edge = lapsed.clone();
+    edge.not_before_unix = NOW - 60;
+    edge.expires_at_unix = NOW;
+    let set = signed_set(&root, vec![edge]);
+    let found = signing_records_naming(Requester::Peer(PEER), &ctx(&snap, Some(&set), NOW))
+        .expect("a member");
+    assert!(!found.named && found.named_by_expired);
+
+    // A SCHEDULED record (F-52): not yet valid is not expired.
+    let mut scheduled = lapsed.clone();
+    scheduled.not_before_unix = NOW + 3600;
+    scheduled.expires_at_unix = NOW + 7200;
+    let set = signed_set(&root, vec![scheduled]);
+    let found = signing_records_naming(Requester::Peer(PEER), &ctx(&snap, Some(&set), NOW))
+        .expect("a member");
+    assert!(
+        !found.named && !found.named_by_expired,
+        "a grant that has not started must never read as an expired one"
+    );
+
+    // A live record beside the lapsed one: named, whatever the flag says.
+    let live = record_payload("live", GrantClass::SshSigning, &binding);
+    let set = signed_set(&root, vec![lapsed, live]);
+    let found = signing_records_naming(Requester::Peer(PEER), &ctx(&snap, Some(&set), NOW))
+        .expect("a member");
+    assert!(found.named);
+    assert_eq!(found.keys, [KEY_FP]);
 }

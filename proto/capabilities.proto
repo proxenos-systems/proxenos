@@ -84,8 +84,9 @@ message CapabilityGrantProto {
 
     // ---- gortyn/4.3 (the mesh agent-forwarding dialing seat) ----
     // Exact uuid-set subset attenuation; never template-seeded —
-    // recipe-declared + pre-issued by recipe_launch, or owner-issued
-    // User-bound to arm the config-declared host door.
+    // spec-declared (a recipe's, pre-issued by recipe_launch, or a raw
+    // create's forwarding mount, P4-34b), or owner-issued User-bound to arm
+    // the config-declared host door.
     AgentForwardGrant agent_forward = 29;
   }
 }

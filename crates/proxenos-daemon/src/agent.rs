@@ -66,6 +66,7 @@ use proxenos_types::{CapabilityId, SandboxId, UserId};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::UnixStream;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
 
 use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
@@ -74,9 +75,10 @@ use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
 // on the mesh-less lane; the mesh adapter behind its seam is the gated half.
 pub(crate) mod forward;
 // gortyn/4.4: the HOST door's authority — the owner-armed pair's selector.
-// Not cfg-gated: the selection is platform-neutral logic, so the Windows lane
-// compiles and table-tests it even though the socket that reaches it is
-// Unix-only and the config key refuses on Windows.
+// No cfg gate of its own, but this whole module is `cfg(unix)` (`mod agent` in
+// main.rs), so the selector is compiled and table-tested on the macOS and
+// Linux lanes only; the Windows lane never builds it, and the config key
+// refuses there.
 pub(crate) mod host_door;
 #[cfg(all(unix, feature = "mesh"))]
 pub(crate) mod mesh_forward;
@@ -85,6 +87,8 @@ pub(crate) mod mesh_forward;
 pub(crate) struct AgentBroker {
     pub capabilities: Arc<dyn CapabilityEngine>,
     pub shutdown: CancellationToken,
+    /// Doors and their detached durable work drain before the store closes.
+    pub work: TaskTracker,
     pub upstream: Option<PathBuf>,
     /// gortyn/4.3: whether this seat has a mesh at all — the create-time
     /// answer for a FORWARDING mount, as `upstream` is for a local one.
@@ -371,6 +375,7 @@ impl AgentBroker {
                         let decision = signing_verdict(
                             &self.plane,
                             &self.audit,
+                            &self.work,
                             SigningRequest {
                                 key_fp: context.key_fp.as_str(),
                                 requester: Requester::SelfSeat,
@@ -420,23 +425,19 @@ impl AgentBroker {
                     bind_attempt = Some(bind);
                     tainted |= bind == BindOutcome::Refused(BindRefusal::Forwarding);
                 }
+                let posture = self.plane.posture();
                 let mut row = request_row(
                     &sandbox.0.to_string(),
                     connection,
                     record,
-                    self.plane.posture(),
+                    posture,
+                    CoverageCheck::at(posture),
                     grant_id,
                     advisory_denial,
                     micros(started),
                 );
                 row.presence_capability = scope.capability.0.to_string();
-                row.tainted |= tainted;
-                row.bind_attempt = match bind_attempt {
-                    None => "",
-                    Some(BindOutcome::Verified) => "verified",
-                    Some(BindOutcome::Refused(_)) => "refused",
-                }
-                .into();
+                stamp_connection(&mut row, bind_attempt, tainted);
                 self.record_request(RowActor::Sandbox(sandbox), row, started)
                     .await;
                 if socket.write_all(&reply).await.is_err() {
@@ -611,24 +612,18 @@ impl AgentBroker {
     ) {
         let audit = self.audit.clone();
         let pins = self.pins.clone();
-        if let Err(error) = tokio::spawn(async move {
-            // Optional pin decoration must share the audit's lifetime too:
-            // waiting for the pin file must not make a judged row cancellable.
-            if let Ok(fingerprint) = Fingerprint::parse(&row.destination_fingerprint) {
-                row.derived_device_uuid =
-                    tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .flatten()
-                        .unwrap_or_default();
-            }
-            row.duration_us = micros(started);
-            let (user, session, task, sandbox) = actor.actors();
-            let event = proxenos_audit::build_event(row, user, session, task, sandbox);
-            audit.append_or_log(event).await;
-        })
-        .await
+        if let Err(error) = self
+            .work
+            .spawn(async move {
+                // Optional pin decoration must share the audit's lifetime too:
+                // waiting for the pin file must not make a judged row cancellable.
+                crate::grants::signing::decorate_request(&pins, &mut row).await;
+                row.duration_us = micros(started);
+                let (user, session, task, sandbox) = actor.actors();
+                let event = proxenos_audit::build_event(row, user, session, task, sandbox);
+                audit.append_or_log(event).await;
+            })
+            .await
         {
             tracing::error!(%error, "agent request audit task failed");
         }
@@ -747,7 +742,7 @@ impl AgentBroker {
     /// is also the sink the daemon installs.
     pub(crate) fn open(&self, scope: AgentScope) -> AgentChannelHandle {
         let broker = self.clone();
-        open_door(&self.shutdown, move |socket, stop| {
+        open_door(&self.shutdown, &self.work, move |socket, stop| {
             let broker = broker.clone();
             async move { broker.serve(scope, socket, stop).await }
         })
@@ -760,7 +755,11 @@ impl AgentBroker {
 /// [`AGENT_QUEUE_DEPTH`] more wait unserved. For a forwarding door that bound
 /// is also its cap on concurrent mesh streams (P4-45): a stream exists only
 /// for a DRIVEN connection, one each.
-pub(crate) fn open_door<F, Fut>(shutdown: &CancellationToken, serve_one: F) -> AgentChannelHandle
+pub(crate) fn open_door<F, Fut>(
+    shutdown: &CancellationToken,
+    work: &TaskTracker,
+    serve_one: F,
+) -> AgentChannelHandle
 where
     F: Fn(BoxedAgentStream, CancellationToken) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -768,7 +767,10 @@ where
     let (sender, mut receiver) = tokio::sync::mpsc::channel::<BoxedAgentStream>(AGENT_QUEUE_DEPTH);
     let stop = shutdown.child_token();
     let serving_stop = stop.clone();
-    tokio::spawn(async move {
+    // Track the producer itself, not only the append it may spawn later.
+    // Otherwise shutdown can observe no writers just before a door starts
+    // its final close-row append. This task drains every connection below.
+    work.spawn(async move {
         let mut tasks = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
@@ -857,17 +859,41 @@ pub(crate) async fn read_frame<S: AsyncRead + Unpin>(
         .ok_or(UpstreamError::Framing)
 }
 
+/// Whether a row's key-coverage check RAN — what the presence of
+/// `key_covered` records (absent = no check ran). The seat's posture is the
+/// answer only on the local door: a PEER's coverage is enforced at every
+/// posture (decision 4), so a key-holding seat at `off` still ran it, and the
+/// dialing door ran none of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CoverageCheck {
+    Ran,
+    NotRun,
+}
+
+impl CoverageCheck {
+    /// The local door's rule: the check runs iff the posture evaluates.
+    pub(crate) fn at(posture: EnforcePosture) -> Self {
+        if posture.evaluates() {
+            Self::Ran
+        } else {
+            Self::NotRun
+        }
+    }
+}
+
 /// The ONE `Record` -> `AgentRequestPayload` mapping, shared by the local
 /// door and the `proxenos/agent/1` key-holding seat (gortyn/4.2). `sandbox_id`
 /// is a string rather than a [`SandboxId`] because a SERVED mesh row has no
 /// local sandbox: its attribution is the peer, in-payload. The two callers
 /// must not grow separate mappings — a row that said `destination_bound` on
 /// one door and nothing on the other would be a silent reporting split.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn request_row(
     sandbox_id: &str,
     connection: &str,
     record: Record,
     posture: EnforcePosture,
+    coverage: CoverageCheck,
     grant_id: Option<String>,
     advisory_denial: Option<proxenos_grants::DenyReason>,
     duration_us: u64,
@@ -934,10 +960,30 @@ pub(crate) fn request_row(
             .bound_by
             .map(|b| b.as_str().to_owned())
             .unwrap_or_default();
-        row.key_covered = posture.evaluates().then_some(context.key_covered);
+        row.key_covered = (coverage == CoverageCheck::Ran).then_some(context.key_covered);
         row.tainted |= context.tainted;
     }
     row
+}
+
+/// What a CONNECTION carries into each of its request rows: the bind it
+/// attempted and whether it is tainted. The ONE mapping for the four doors'
+/// rows (the local door, the forwarding door, and the key-holding seat's
+/// request and denial rows), so the `bind_attempt` vocabulary cannot drift
+/// between them (gortyn/4.6 review F-97). The forwarding door overrides only
+/// its own case — a verified bind the key-holding seat refused to record.
+pub(crate) fn stamp_connection(
+    row: &mut AgentRequestPayload,
+    bind_attempt: Option<BindOutcome>,
+    tainted: bool,
+) {
+    row.tainted |= tainted;
+    row.bind_attempt = match bind_attempt {
+        None => "",
+        Some(BindOutcome::Verified) => "verified",
+        Some(BindOutcome::Refused(_)) => "refused",
+    }
+    .into();
 }
 
 pub(crate) fn now_unix() -> u64 {
@@ -957,7 +1003,8 @@ mod tests;
 #[cfg(all(test, unix))]
 mod forward_tests;
 
-// gortyn/4.4: the host door's SELECTOR twins. Not `unix`-gated — the pick is
-// platform-neutral, so the Windows lane judges it too.
+// gortyn/4.4: the host door's SELECTOR twins. No `unix` gate of their own,
+// but they live under `mod agent`, which is `cfg(unix)`: they run on the macOS
+// and Linux lanes, never on Windows.
 #[cfg(test)]
 mod host_door_tests;

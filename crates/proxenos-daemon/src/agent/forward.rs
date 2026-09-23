@@ -54,12 +54,12 @@ use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Step};
 use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder, encode_frame};
 use proxenos_ssh_agent_broker::identities::Coverage;
 use proxenos_ssh_agent_broker::message::{failure, reply};
-use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
+use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal, BoundBy};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use super::{AgentBroker, Ask, micros, open_door, request_row};
+use super::{AgentBroker, Ask, CoverageCheck, micros, open_door, request_row, stamp_connection};
 
 /// `direction` on every row this door writes (the `ssh.stream_closed`
 /// vocabulary); `peer_device_uuid` then names the KEY-HOLDING seat.
@@ -98,8 +98,14 @@ pub(crate) enum ForwardOpenError {
     /// The key-holding seat refused the open, with ITS reason — remote text,
     /// to be passed through [`relayed_reason`] before it is recorded or logged.
     Refused(String),
-    /// The dial or the handshake failed; the detail is locally authored.
+    /// The dial or the handshake failed on the PATH. The detail is NOT
+    /// wholly locally authored: a transport error's text can carry the
+    /// bytes of a peer's QUIC close reason, unescaped. It is never recorded,
+    /// and it is logged with `?` (escaped, one line), never `%`.
     Unreachable(String),
+    /// The key-holding seat violated the wire on its decision frame; the
+    /// stream is already RESET. The detail is locally authored.
+    Violation(String),
 }
 
 /// Why a forwarded request produced no reply.
@@ -265,11 +271,15 @@ impl AgentConnectionSink for AgentDoors {
     /// (P4-45), structurally.
     fn open_forward(&self, scope: AgentScope, forward: AgentForwardScope) -> AgentChannelHandle {
         let doors = self.clone();
-        open_door(&self.broker.shutdown, move |socket, stop| {
-            let doors = doors.clone();
-            let forward = forward.clone();
-            async move { doors.serve_forward(scope, &forward, socket, stop).await }
-        })
+        open_door(
+            &self.broker.shutdown,
+            &self.broker.work,
+            move |socket, stop| {
+                let doors = doors.clone();
+                let forward = forward.clone();
+                async move { doors.serve_forward(scope, &forward, socket, stop).await }
+            },
+        )
     }
 }
 
@@ -443,6 +453,16 @@ impl AgentDoors {
         let mut driver = Connection::new();
         let mut bind_attempt = None;
         let mut tainted = false;
+        // The key-holding seat did NOT record the connection's crossing bind
+        // (it refused it, or the path failed first) while the local driver
+        // verified it and keeps it. From then on this seat's rows state K's
+        // view of the destination, never the driver's (review F-23).
+        //
+        // Set once and never cleared, because nothing can clear it: the local
+        // driver verifies at most ONE bind per connection (a second is refused
+        // `already_bound` here and never crosses), so no later bind can reach
+        // K to be recorded.
+        let mut bind_unrecorded = false;
         let mut buffer = Zeroizing::new([0u8; 8192]);
         loop {
             // Drain complete frames before reading again, one frame into the
@@ -505,7 +525,7 @@ impl AgentDoors {
                 };
                 let request_index = crossing.as_ref().and_then(|c| c.request_index);
                 let mut failed = None;
-                let (reply, record) = match (step, crossing.map(|c| c.outcome)) {
+                let (reply, mut record) = match (step, crossing.map(|c| c.outcome)) {
                     // Local answers: hygiene refusals, `query`, a refused bind.
                     (Step::Reply { frame, record }, None) => (frame, record),
                     // A bind the local driver served crosses, and the client
@@ -515,8 +535,11 @@ impl AgentDoors {
                             .expect("a reply that framed re-frames"),
                         record,
                     ),
-                    (Step::Reply { record, .. }, Some(Crossed::Failed { reason, close })) => {
+                    // K never recorded it, so its row names no destination.
+                    (Step::Reply { mut record, .. }, Some(Crossed::Failed { reason, close })) => {
                         failed = Some((reason, close));
+                        bind_unrecorded = true;
+                        record.bind_hostkey_fp = None;
                         (failure(), record)
                     }
                     (Step::Identities(pending), Some(Crossed::Reply(answer))) => {
@@ -548,6 +571,20 @@ impl AgentDoors {
                     }
                 };
                 let reply = Zeroizing::new(reply);
+                // K resolves a sign on a connection with no bind of its own:
+                // the hostbound blob's key alone, or nothing — exactly
+                // `resolve_destination`'s unbound arm.
+                if bind_unrecorded
+                    && let Some(context) = record.context.as_mut()
+                    && matches!(context.bound_by, Some(BoundBy::SessionBind | BoundBy::Both))
+                {
+                    context.dest_hostkey_fp = context.hostbound_fp.clone();
+                    context.bound_by = Some(if context.hostbound_fp.is_some() {
+                        BoundBy::Hostbound
+                    } else {
+                        BoundBy::None
+                    });
+                }
                 if let Some(bind) = record.bind {
                     bind_attempt = Some(bind);
                     tainted |= bind == BindOutcome::Refused(BindRefusal::Forwarding);
@@ -569,6 +606,7 @@ impl AgentDoors {
                     connection,
                     record,
                     EnforcePosture::Off,
+                    CoverageCheck::NotRun,
                     None,
                     None,
                     micros(started),
@@ -590,13 +628,12 @@ impl AgentDoors {
                     .map(|id| id.0.to_string())
                     .unwrap_or_default();
                 row.request_index = request_index;
-                row.tainted |= tainted;
-                row.bind_attempt = match bind_attempt {
-                    None => "",
-                    Some(BindOutcome::Verified) => "verified",
-                    Some(BindOutcome::Refused(_)) => "refused",
+                stamp_connection(&mut row, bind_attempt, tainted);
+                if bind_unrecorded && bind_attempt == Some(BindOutcome::Verified) {
+                    // The key-holding seat refused the bind this driver
+                    // verified; the row reports what K holds (F-23).
+                    row.bind_attempt = "refused".into();
                 }
-                .into();
                 self.broker
                     .record_request(ask.row_actor(link.owner), row, started)
                     .await;
@@ -684,7 +721,7 @@ impl AgentDoors {
                 Err(error) => {
                     // A refusal is final: this connection never opens again.
                     link.stream = Stream::Closed;
-                    let reason = match error {
+                    let (reason, close) = match error {
                         ForwardOpenError::Refused(remote) => {
                             let reason = relayed_reason(&remote);
                             // An open refusal is TERMINAL for this connection
@@ -707,20 +744,37 @@ impl AgentDoors {
                                 "the key-holding seat refused this seat's agent stream; \
                                  the connection is closed and will not be re-opened"
                             );
-                            reason
+                            (reason, "mesh_closed")
                         }
+                        // `?detail`, never `%`: the text may carry a peer's
+                        // QUIC close-reason bytes, and escaped they cannot
+                        // forge a line or reach a terminal (the precedent is
+                        // presence.rs's `{reason:?}`).
                         ForwardOpenError::Unreachable(detail) => {
                             tracing::warn!(
                                 target: "mesh",
                                 sandbox_id = %ask.sandbox_id(),
                                 peer_device_uuid = %target,
-                                %detail,
+                                ?detail,
                                 "agent forwarding stream could not be opened"
                             );
-                            "peer_unreachable"
+                            ("peer_unreachable", "mesh_closed")
+                        }
+                        // The row reason stays the path's; the close says
+                        // what happened to the wire (ruled 2026-09-23).
+                        ForwardOpenError::Violation(detail) => {
+                            tracing::warn!(
+                                target: "mesh",
+                                sandbox_id = %ask.sandbox_id(),
+                                peer_device_uuid = %target,
+                                ?detail,
+                                "the key-holding seat violated the wire on its agent \
+                                 decision; the connection is closed"
+                            );
+                            ("peer_unreachable", "framing")
                         }
                     };
-                    return refused(reason, Some("mesh_closed"));
+                    return refused(reason, Some(close));
                 }
             }
         }

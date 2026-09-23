@@ -27,6 +27,7 @@ use proxenos_sandbox::{
     Mount, NetworkingMode, Sandbox, SandboxError, SandboxKindRequest, SandboxSpec,
 };
 use proxenos_types::{CapabilityId, SessionId, TaskId, UserId};
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 use uuid::Uuid;
@@ -176,27 +177,51 @@ pub(crate) const SSH_HOOK_RUNTIME_DIR: &str = "runtime_dir";
 /// advisory precisely because it is allowed to be wrong either way: the
 /// cost is a spurious or a missing log line, never an admission decision.
 fn paths_overlap(a: &Path, b: &Path) -> bool {
-    fn normalized_components(path: &Path) -> Vec<Component<'_>> {
-        let mut normalized = Vec::new();
-        for component in path.components() {
-            match component {
-                Component::CurDir => {}
-                Component::ParentDir => match normalized.last() {
-                    Some(Component::Normal(_)) => {
-                        normalized.pop();
-                    }
-                    Some(Component::RootDir | Component::Prefix(_)) => {}
-                    _ => normalized.push(component),
-                },
-                _ => normalized.push(component),
-            }
-        }
-        normalized
-    }
-
     let a = normalized_components(a);
     let b = normalized_components(b);
     a.starts_with(&b) || b.starts_with(&a)
+}
+
+/// `path`'s components with `.` dropped and `..` collapsed lexically (clamped
+/// at the root) — the one normalization behind every N12 comparison.
+fn normalized_components(path: &Path) -> Vec<Component<'_>> {
+    let mut normalized = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match normalized.last() {
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => normalized.push(component),
+            },
+            _ => normalized.push(component),
+        }
+    }
+    normalized
+}
+
+/// Does a bind of `host` reach one of the daemon's owner-authority listeners
+/// in `runtime_dir`? Only the directory ITSELF, an ancestor, or one of the
+/// listener sockets in it does — [`proxenos_ipc::runtime_dir_listeners`] of the
+/// IPC socket named `ipc_socket_name`, the one list the daemon's own
+/// real-daemon test holds to what it binds. A DESCENDANT — `$TMPDIR/proj` on macOS, `/tmp/*`
+/// under the fallback — cannot name either socket, so it is not this hook
+/// (gortyn/4.6 review F-35: the two-way overlap warned on every one). With no
+/// name recorded (kernel-level rigs) only the directory and its ancestors
+/// match. Same lexical rule as [`paths_overlap`].
+fn covers_runtime_dir(host: &Path, runtime_dir: &Path, ipc_socket_name: Option<&OsStr>) -> bool {
+    let host = normalized_components(host);
+    if normalized_components(runtime_dir).starts_with(&host) {
+        return true;
+    }
+    let Some(name) = ipc_socket_name else {
+        return false;
+    };
+    proxenos_ipc::runtime_dir_listeners(&runtime_dir.join(name))
+        .iter()
+        .any(|listener| normalized_components(listener) == host)
 }
 
 /// Which ssh hook paths a host bind path covers (threat-model N12).
@@ -222,7 +247,9 @@ fn paths_overlap(a: &Path, b: &Path) -> bool {
 /// sandbox never gets, and the host agent door beside it, whose only gate is
 /// uid equality and which a container-tier sandbox passes (container-root IS
 /// the daemon's uid). The door lives here precisely so that this one hook
-/// names every directory whose bind reaches it. A bind
+/// names every directory whose bind reaches it. Unlike the other three, this
+/// hook is one-way: a bind BELOW the runtime dir reaches neither socket unless
+/// it names one ([`covers_runtime_dir`]). A bind
 /// reached through a symlink is not detected (lexical rule above). `None`
 /// for a path the daemon cannot resolve means that hook is simply not
 /// checked.
@@ -232,6 +259,7 @@ pub(crate) fn ssh_hook_overlaps(
     exe_dir: Option<&Path>,
     state_dir: Option<&Path>,
     runtime_dirs: &[PathBuf],
+    ipc_socket_name: Option<&OsStr>,
 ) -> Vec<&'static str> {
     let mut covers = Vec::new();
     if let Some(home) = home
@@ -253,7 +281,7 @@ pub(crate) fn ssh_hook_overlaps(
     // one hook: the rule is lexical, so an alias is a different string.
     if runtime_dirs
         .iter()
-        .any(|runtime_dir| paths_overlap(host, runtime_dir))
+        .any(|runtime_dir| covers_runtime_dir(host, runtime_dir, ipc_socket_name))
     {
         covers.push(SSH_HOOK_RUNTIME_DIR);
     }
@@ -280,6 +308,7 @@ pub(crate) fn warn_on_ssh_hook_binds(
     exe_dir: Option<&Path>,
     state_dir: Option<&Path>,
     runtime_dirs: &[PathBuf],
+    ipc_socket_name: Option<&OsStr>,
 ) -> usize {
     let agent_brokered = mounts
         .iter()
@@ -294,7 +323,14 @@ pub(crate) fn warn_on_ssh_hook_binds(
         else {
             continue;
         };
-        let covers = ssh_hook_overlaps(host, home, exe_dir, state_dir, runtime_dirs);
+        let covers = ssh_hook_overlaps(
+            host,
+            home,
+            exe_dir,
+            state_dir,
+            runtime_dirs,
+            ipc_socket_name,
+        );
         if !*readonly && !covers.is_empty() {
             tracing::warn!(
                 host = %host.display(),
@@ -571,6 +607,7 @@ pub(crate) async fn create_sandbox_in_process(
         exe_dir.as_deref(),
         kernel.state_dir.get().map(PathBuf::as_path),
         kernel.runtime_dir.get().map_or(&[], Vec::as_slice),
+        kernel.ipc_socket_name.get().map(OsString::as_os_str),
     );
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         return Ok(Err(CreateRefusal::Unavailable));
@@ -594,6 +631,9 @@ pub(crate) async fn create_sandbox_in_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The IPC socket file name the daemon records beside the runtime dir.
+    const IPC_SOCKET_NAME: &str = "proxenos-1000.sock";
 
     /// byzantion/8.3: the wire→tier bridge. `NativeVm` is the one
     /// separate-kernel cell; everything else — `Native`, `Wasm`, and any
@@ -700,9 +740,20 @@ mod tests {
                 &[SSH_HOOK_RUNTIME_DIR],
             ),
             full("/run/user/1000/proxenos-1000.sock", &[SSH_HOOK_RUNTIME_DIR]),
+            full(
+                "/run/user/1000/proj/../proxenos-1000.sock",
+                &[SSH_HOOK_RUNTIME_DIR],
+            ),
             full("/run/user", &[SSH_HOOK_RUNTIME_DIR]),
             full("/run/user/10000", &[]),
             full("/run/user/1000/../1001", &[]),
+            // gortyn/4.6 review F-35: ONE-way. A bind BELOW the runtime dir
+            // that names neither listener reaches neither (`$TMPDIR/proj` on
+            // macOS, `/tmp/*` under the fallback) — not this hook.
+            full("/run/user/1000/proj", &[]),
+            full("/run/user/1000/proj/deep", &[]),
+            full("/run/user/1000/other.sock", &[]),
+            full("/run/user/1000/proxenos-1000.sock/x", &[]),
             // Coincident directories name BOTH hooks — one bind, two facts.
             (
                 "/var/lib/px",
@@ -758,9 +809,30 @@ mod tests {
             let runtime_dirs: Vec<PathBuf> =
                 runtime_dir.map(Path::to_path_buf).into_iter().collect();
             assert_eq!(
-                ssh_hook_overlaps(Path::new(host), home, exe_dir, state_dir, &runtime_dirs),
+                ssh_hook_overlaps(
+                    Path::new(host),
+                    home,
+                    exe_dir,
+                    state_dir,
+                    &runtime_dirs,
+                    Some(IPC_SOCKET_NAME.as_ref()),
+                ),
                 expected,
                 "host {host}"
+            );
+        }
+        // No socket name recorded (a kernel-level rig): the directory and its
+        // ancestors still match, a socket inside it is no longer nameable.
+        let runtime_dirs = [runtime.to_path_buf()];
+        for (host, expected) in [
+            ("/run/user/1000", &[SSH_HOOK_RUNTIME_DIR][..]),
+            ("/run/user", &[SSH_HOOK_RUNTIME_DIR][..]),
+            ("/run/user/1000/proxenos-1000.sock", &[][..]),
+        ] {
+            assert_eq!(
+                ssh_hook_overlaps(Path::new(host), None, None, None, &runtime_dirs, None),
+                expected,
+                "host {host}, no socket name"
             );
         }
         // The daemon records BOTH spellings of its runtime dir, because the
@@ -775,9 +847,17 @@ mod tests {
             "/var/folders/pz/x/T",
             "/private/var/folders/pz/x/T",
             "/private/var",
+            "/private/var/folders/pz/x/T/proxenos-1000-agent.sock",
         ] {
             assert_eq!(
-                ssh_hook_overlaps(Path::new(host), None, None, None, &spellings),
+                ssh_hook_overlaps(
+                    Path::new(host),
+                    None,
+                    None,
+                    None,
+                    &spellings,
+                    Some(IPC_SOCKET_NAME.as_ref()),
+                ),
                 [SSH_HOOK_RUNTIME_DIR],
                 "host {host}"
             );
@@ -790,7 +870,8 @@ mod tests {
                 None,
                 None,
                 None,
-                &[PathBuf::from("/run/user/1000")]
+                &[PathBuf::from("/run/user/1000")],
+                Some(IPC_SOCKET_NAME.as_ref()),
             ),
             [] as [&str; 0]
         );
@@ -837,6 +918,15 @@ mod tests {
             (vec![bind("/run/user/1000", false)], 1),
             (vec![bind("/run/user", true)], 1),
             (vec![bind("/run/user/10000", true)], 0),
+            // gortyn/4.6 review F-35: a bind BELOW the runtime dir naming
+            // neither listener is routine (`$TMPDIR/proj`), not N12 — in
+            // either mode; one naming the door still warns.
+            (vec![bind("/run/user/1000/proj", true)], 0),
+            (vec![bind("/run/user/1000/proj", false)], 0),
+            (
+                vec![bind("/run/user/1000/proxenos-1000-agent.sock", true)],
+                1,
+            ),
             (
                 vec![
                     bind("/home/u/.ssh", false),
@@ -856,14 +946,15 @@ mod tests {
                     Some(home),
                     Some(exe_dir),
                     Some(state),
-                    &[runtime.to_path_buf()]
+                    &[runtime.to_path_buf()],
+                    Some(IPC_SOCKET_NAME.as_ref()),
                 ),
                 *expected,
                 "mounts {mounts:?}"
             );
         }
         assert_eq!(
-            warn_on_ssh_hook_binds(&[bind("/", false)], None, None, None, &[]),
+            warn_on_ssh_hook_binds(&[bind("/", false)], None, None, None, &[], None),
             0,
             "nothing to check ⇒ nothing emitted"
         );
@@ -873,7 +964,8 @@ mod tests {
                 Some(home),
                 Some(exe_dir),
                 None,
-                &[runtime.to_path_buf()]
+                &[runtime.to_path_buf()],
+                Some(IPC_SOCKET_NAME.as_ref()),
             ),
             0,
             "an unset state dir is simply not checked"
@@ -884,7 +976,8 @@ mod tests {
                 Some(home),
                 Some(exe_dir),
                 Some(state),
-                &[]
+                &[],
+                Some(IPC_SOCKET_NAME.as_ref()),
             ),
             0,
             "an unset runtime dir is simply not checked"
@@ -897,7 +990,8 @@ mod tests {
                     Some(home),
                     Some(exe_dir),
                     Some(state),
-                    &[state.to_path_buf()]
+                    &[state.to_path_buf()],
+                    Some(IPC_SOCKET_NAME.as_ref()),
                 ),
                 1,
                 "one bind over a coincident state + runtime dir, readonly={readonly}"
@@ -953,7 +1047,7 @@ mod tests {
         ];
         for (mounts, expected) in cases {
             assert_eq!(
-                warn_on_ssh_hook_binds(mounts, Some(home), Some(exe_dir), Some(state), &[]),
+                warn_on_ssh_hook_binds(mounts, Some(home), Some(exe_dir), Some(state), &[], None),
                 *expected,
                 "mounts {mounts:?}"
             );
@@ -964,7 +1058,8 @@ mod tests {
                 None,
                 Some(exe_dir),
                 Some(state),
-                &[]
+                &[],
+                Some(IPC_SOCKET_NAME.as_ref()),
             ),
             0,
             "no home to check ⇒ nothing emitted"
@@ -1044,6 +1139,7 @@ mod tests {
                         None,
                         Some(state),
                         &[runtime.to_path_buf()],
+                        Some(IPC_SOCKET_NAME.as_ref()),
                     )
                 });
                 assert_eq!(count, 1, "readonly {host}, brokered={brokered}");

@@ -167,7 +167,8 @@ pub enum PeerCommand {
 pub enum CapCommand {
     /// List capabilities visible to the calling session.
     List {
-        /// Listing scope: "session" | "user" | "task:UUID".
+        /// Listing scope: "session" | "user" | "user:live" (only the user's
+        /// UNREVOKED, USER-bound rows; expired ones included) | "task:UUID".
         #[arg(long, default_value = "session")]
         scope: String,
     },

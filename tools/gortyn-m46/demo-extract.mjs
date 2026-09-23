@@ -181,7 +181,10 @@ export function judgeDemo(inp) {
   const idx = (rows) => rows.filter((r) => r.payload.request_index != null).map((r) => ({ sequence: r.sequence, correlation_id: r.payload.correlation_id, request_index: r.payload.request_index }));
   let joined = 0;
   try { joined = joinRK(idx(signStreams.flatMap((s) => s.requests)), idx(kStreams.flatMap((s) => s.requests))).length; } catch (e) { findings.push(`K: the twins do not join (${e.message})`); }
-  const kSigns = kStreams.flatMap((s) => streamShape(s).sign);
+  // The direction names the serving seat, not the request's outcome: an
+  // allowed verdict can still end in an upstream refusal. Only completed
+  // signs count toward this survival read.
+  const kSigns = kStreams.flatMap((s) => streamShape(s).sign).filter((r) => r.payload.outcome === "served");
   const verdicts = kSigns.map((sg) => verdictFor(inp.kRows, sg));
   const demoAllows = verdicts.filter((v) => v?.event_kind === "grant.allowed" && v.payload.grant_id === DEMO_GRANT && v.payload.counted === true && v.payload.advisory === false).length;
   if (kSigns.length !== DEMO_SIGNS) findings.push(`K: ${kSigns.length} served sign twins, expected ${DEMO_SIGNS}`);
@@ -366,6 +369,7 @@ function selfTest() {
   }
   mutate((i) => { i.kRows = i.kRows.filter((r) => r.event_kind !== "grant.allowed"); }, "carry the verdict");
   mutate((i) => { i.kRows.find((r) => r.event_kind === "grant.allowed").payload.counted = false; }, "carry the verdict");
+  mutate((i) => { const p = i.kRows.find((r) => r.event_kind === "agent.request" && r.payload.message_type === 13).payload; p.outcome = "refused"; p.reason = "upstream_failed"; }, "K: 2 served sign twins, expected 3");
   mutate((i) => { i.kRows = i.kRows.filter((r) => !(r.payload.correlation_id === "c-sign-1" && r.payload.message_type === 27)); }, "twins do not join");
   mutate((i) => { i.kRows.push({ sequence: 999, timestamp: "2026-09-21T20:03:30Z", event_kind: "grant.denied", payload: { reason: "x", peer_device_uuid: R } }); }, "grant.denied for R");
   mutate((i) => { i.tRows[1].payload.clean = false; }, "did not close clean");

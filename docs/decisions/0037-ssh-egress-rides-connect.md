@@ -14,7 +14,8 @@
 > [gortyn/phase-2](../prds/gortyn/phase-2-ssh-stream-bridge.md) decision 3
 > (the `ProxyCommand` client-capture precedent);
 > [`invariants.md`](../architecture/invariants.md) §"Network egress is the sole
-> off-box path"; [`future/0013`](../future/0013-mitm-deep-audit-mode.md) (MITM
+> BYTE-STREAM off-box path" (renamed at gortyn/4.3; the section was "…the sole
+> off-box path" when this ADR was written); [`future/0013`](../future/0013-mitm-deep-audit-mode.md) (MITM
 > stays refused).
 
 ## Context

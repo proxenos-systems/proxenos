@@ -370,8 +370,8 @@ pub fn refuse_serve_agent_if_unsatisfiable(
              key-holding seat with no upstream agent has nothing to sign with, and \
              every forwarded request would answer upstream_unavailable. Set \
              ssh_agent_socket in config.toml (or --ssh-agent-socket / \
-             PROXENOS_SSH_AGENT_SOCKET, or export SSH_AUTH_SOCK for the daemon), or \
-             remove serve_agent."
+             PROXENOS_SSH_AGENT_SOCKET, or export SSH_AUTH_SOCK for the daemon on a \
+             seat without ssh_agent_forward_seat), or remove serve_agent."
         );
     }
     Ok(())
@@ -518,22 +518,6 @@ pub fn refuse_runtime_dir_if_in_state_dir(
     runtime_dir: &Path,
     state_dir: &Path,
 ) -> anyhow::Result<()> {
-    fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
-        let absolute = std::path::absolute(path)
-            .with_context(|| format!("resolve lexical absolute path for {}", path.display()))?;
-        let mut normalized = PathBuf::new();
-        for component in absolute.components() {
-            match component {
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir => {
-                    normalized.pop();
-                }
-                _ => normalized.push(component.as_os_str()),
-            }
-        }
-        Ok(normalized)
-    }
-
     if !lexical_absolute(runtime_dir)?.starts_with(lexical_absolute(state_dir)?) {
         return Ok(());
     }
@@ -544,6 +528,113 @@ pub fn refuse_runtime_dir_if_in_state_dir(
         runtime_dir.display(),
         state_dir.display()
     );
+}
+
+/// Make a path absolute and fold its dot components, without resolving
+/// symlinks.
+///
+/// Do NOT unify this with N12's lexical normalizer
+/// (`proxenos-kernel` `sandbox_create.rs` `paths_overlap`), though the two
+/// look alike. That one folds dots but never makes a path absolute: it
+/// compares exactly the spellings it is handed. Here the state dir comes from
+/// `--state-dir` as typed, so it can be relative.
+/// Under N12's rule a relative state dir would never prefix an absolute
+/// runtime dir, and the placement refusal above would pass exactly the
+/// configuration it exists to refuse (gortyn/4.6 review F-103).
+#[cfg_attr(windows, allow(dead_code))]
+fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
+    let absolute = std::path::absolute(path)
+        .with_context(|| format!("resolve lexical absolute path for {}", path.display()))?;
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    Ok(normalized)
+}
+
+/// The daemon's upstream agent must never be its OWN host agent door.
+///
+/// Both doors dial `ssh_agent_socket` as the agent that holds the keys. If
+/// that socket IS this seat's door, a sandbox holding only tag 28 reaches the
+/// mesh under the owner's tag-28 + tag-29 pair: its request at the local door
+/// is re-asked at the host door, which forwards under the owner's authority.
+/// On a seat that also serves peers, an already-judged request is relayed
+/// onward, so the far seat judges this seat instead of the requester. The
+/// likely route, the inherited `SSH_AUTH_SOCK` of an operator whose own
+/// clients use the door, cannot reach here: [`resolve_agent_socket`] never
+/// consults it on a door seat. What is left is a CONFIGURED socket, and the
+/// refusal names which configuration it came from.
+///
+/// Compared lexically, and again with the parent directory canonicalized and
+/// a final symlink followed, because the door usually does not exist yet at
+/// startup and an alias such as `/tmp` → `/private/tmp` is the common case.
+/// A path that reaches the door some other way (a symlink swapped in later)
+/// meets the door's own refusal of this process at accept. A relay process in
+/// between (socat) defeats both — it presents its own pid — and is the
+/// residual.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn refuse_upstream_if_door(
+    upstream: Option<&Path>,
+    source: AgentSocketSource,
+    door: &Path,
+) -> anyhow::Result<()> {
+    let Some(upstream) = upstream else {
+        return Ok(());
+    };
+    let door_spellings = socket_spellings(door)?;
+    let reaches_door = socket_spellings(upstream)?
+        .iter()
+        .any(|spelling| door_spellings.contains(spelling));
+    if !reaches_door {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "the upstream agent socket {} — {} — is this daemon's own host agent door \
+         ({}). proxd would forward its own requests through the door under the \
+         owner's capabilities. Point ssh_agent_socket at the operator's own agent, \
+         or unset it on a seat whose keys are another seat's.",
+        upstream.display(),
+        source.describe(),
+        door.display()
+    );
+}
+
+/// The spellings a socket path is known by: lexical, then with the parent
+/// canonicalized and each final-component symlink followed (a bounded chain).
+#[cfg_attr(windows, allow(dead_code))]
+fn socket_spellings(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut spellings = vec![lexical_absolute(path)?];
+    // Keep the filesystem walk distinct from the lexical comparison: in
+    // `link/../agent.sock`, `..` applies AFTER following `link`. Folding it
+    // first can miss this door even when every parent already exists.
+    let mut current = path.to_path_buf();
+    for _ in 0..8 {
+        if let (Some(parent), Some(name)) = (current.parent(), current.file_name())
+            && let Ok(parent) = std::fs::canonicalize(parent)
+        {
+            let canonical = parent.join(name);
+            if !spellings.contains(&canonical) {
+                spellings.push(canonical.clone());
+            }
+            current = canonical;
+        }
+        let Ok(target) = std::fs::read_link(&current) else {
+            break;
+        };
+        let target = match current.parent() {
+            Some(parent) if target.is_relative() => parent.join(target),
+            _ => target,
+        };
+        spellings.push(lexical_absolute(&target)?);
+        current = target;
+    }
+    Ok(spellings)
 }
 
 /// A mesh-less build refuses operator mesh intent LOUDLY, never silently:
@@ -582,6 +673,10 @@ pub enum AgentSocketSource {
     SshAuthSock,
     /// No socket anywhere: the door answers `unavailable` at create.
     Unset,
+    /// No socket, although the daemon inherited an `SSH_AUTH_SOCK`: this seat
+    /// runs a host agent door, and on such a seat only a CONFIGURED socket
+    /// is an upstream (see [`resolve_agent_socket`]).
+    InheritedIgnored,
 }
 
 impl AgentSocketSource {
@@ -593,6 +688,10 @@ impl AgentSocketSource {
             Self::File => "configured (config.toml)",
             Self::SshAuthSock => "from SSH_AUTH_SOCK",
             Self::Unset => "unset (door unavailable)",
+            Self::InheritedIgnored => {
+                "unset: the inherited SSH_AUTH_SOCK is ignored on a seat with a host \
+                 agent door (set ssh_agent_socket to give this seat an upstream)"
+            }
         }
     }
 }
@@ -754,6 +853,44 @@ pub fn clear_leftover_door_socket(path: &Path) {
     }
 }
 
+/// The upstream agent socket and its source, in ONE chain so the two cannot
+/// drift: explicit ▸ config.toml ▸ the inherited `SSH_AUTH_SOCK` ▸ none.
+///
+/// On a seat that runs a host agent door (`door_seat`) the inherited leg is
+/// never consulted. That seat's door is an agent socket too, and the operator's
+/// own clients are the likely reason its path is in the environment proxd
+/// was launched from — so an inherited value there is exactly the one that
+/// would make proxd forward its own requests through its own door under the
+/// owner's capabilities. Excluding the source removes that loop by
+/// construction, where comparing paths could only detect the spellings it
+/// knows. A CONFIGURED socket is a deliberate choice; it is still checked
+/// against the door ([`refuse_upstream_if_door`]), and the door refuses this
+/// process at accept whatever the source.
+///
+/// Pure over its inputs (the environment is read by the caller), so the
+/// table runs every combination without touching the process environment.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn resolve_agent_socket(
+    explicit: Option<PathBuf>,
+    file: Option<PathBuf>,
+    inherited: Option<std::ffi::OsString>,
+    door_seat: bool,
+) -> (Option<PathBuf>, AgentSocketSource) {
+    if let Some(path) = explicit {
+        (Some(path), AgentSocketSource::Explicit)
+    } else if let Some(path) = file {
+        (Some(path), AgentSocketSource::File)
+    } else if let Some(path) = inherited {
+        if door_seat {
+            (None, AgentSocketSource::InheritedIgnored)
+        } else {
+            (Some(PathBuf::from(path)), AgentSocketSource::SshAuthSock)
+        }
+    } else {
+        (None, AgentSocketSource::Unset)
+    }
+}
+
 /// True iff the operator set this arg explicitly (a CLI flag or an
 /// environment variable) — i.e. it must win over the config file. A
 /// `DefaultValue` source (or no source at all, for an unset `Option`
@@ -804,17 +941,6 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         file.backend.unwrap_or(args.backend)
     };
 
-    // One chain yields both the path and its source so the two cannot drift.
-    let (ssh_agent_socket, ssh_agent_socket_source) = if let Some(path) = &args.ssh_agent_socket {
-        (Some(path.clone()), AgentSocketSource::Explicit)
-    } else if let Some(path) = file.ssh_agent_socket {
-        (Some(path), AgentSocketSource::File)
-    } else if let Some(path) = std::env::var_os("SSH_AUTH_SOCK") {
-        (Some(PathBuf::from(path)), AgentSocketSource::SshAuthSock)
-    } else {
-        (None, AgentSocketSource::Unset)
-    };
-
     // One chain yields the seat and its source, so value and provenance cannot
     // drift. `explicitly_set` collapses flag and env deliberately (see
     // `ForwardSeatSource`). Note an EMPTY env value is `Some("")` to clap, not
@@ -833,6 +959,13 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
             source: ForwardSeatSource::File,
         })
     };
+
+    let (ssh_agent_socket, ssh_agent_socket_source) = resolve_agent_socket(
+        args.ssh_agent_socket.clone(),
+        file.ssh_agent_socket,
+        std::env::var_os("SSH_AUTH_SOCK"),
+        ssh_agent_forward_seat.is_some(),
+    );
 
     ResolvedLaunchDefaults {
         http_listen,
@@ -1720,6 +1853,198 @@ mod tests {
                 .is_err(),
             "a relative --state-dir must not bypass the check"
         );
+    }
+
+    /// On a seat with a host agent door the inherited `SSH_AUTH_SOCK` is never
+    /// an upstream, whatever it names — the door's own path included, which
+    /// is excluded here with no path comparison at all. Row 1 is the control:
+    /// a seat without a door keeps the fallback. Configured sockets are
+    /// untouched by the door (rows 4 and 5).
+    #[test]
+    fn the_inherited_agent_socket_is_never_an_upstream_on_a_door_seat() {
+        let door = PathBuf::from("/run/user/501/proxd-agent.sock");
+        let inherited = |p: &str| Some(std::ffi::OsString::from(p));
+        // (case, explicit, config.toml, inherited, door seat) → (socket, source)
+        type Row = (
+            &'static str,
+            Option<&'static str>,
+            Option<&'static str>,
+            Option<std::ffi::OsString>,
+            bool,
+            Option<PathBuf>,
+            AgentSocketSource,
+        );
+        let rows: &[Row] = &[
+            (
+                "no door keeps the fallback",
+                None,
+                None,
+                inherited("/run/agent.sock"),
+                false,
+                Some("/run/agent.sock".into()),
+                AgentSocketSource::SshAuthSock,
+            ),
+            (
+                "a door seat ignores the inherited socket",
+                None,
+                None,
+                inherited("/run/agent.sock"),
+                true,
+                None,
+                AgentSocketSource::InheritedIgnored,
+            ),
+            (
+                "a door seat ignores an inherited path to its own door",
+                None,
+                None,
+                Some(door.clone().into_os_string()),
+                true,
+                None,
+                AgentSocketSource::InheritedIgnored,
+            ),
+            (
+                "config.toml still wins on a door seat",
+                None,
+                Some("/cfg/agent.sock"),
+                inherited("/run/agent.sock"),
+                true,
+                Some("/cfg/agent.sock".into()),
+                AgentSocketSource::File,
+            ),
+            (
+                "the flag still wins on a door seat",
+                Some("/flag/agent.sock"),
+                None,
+                inherited("/run/agent.sock"),
+                true,
+                Some("/flag/agent.sock".into()),
+                AgentSocketSource::Explicit,
+            ),
+            (
+                "nothing anywhere",
+                None,
+                None,
+                None,
+                true,
+                None,
+                AgentSocketSource::Unset,
+            ),
+        ];
+        for (case, explicit, file, env, door_seat, want_path, want_source) in rows {
+            let got = resolve_agent_socket(
+                explicit.map(PathBuf::from),
+                file.map(PathBuf::from),
+                env.clone(),
+                *door_seat,
+            );
+            assert_eq!(got, (want_path.clone(), *want_source), "{case}");
+        }
+        assert!(
+            AgentSocketSource::InheritedIgnored
+                .describe()
+                .contains("set ssh_agent_socket"),
+            "the startup line names the fix"
+        );
+    }
+
+    /// The upstream agent socket may not be this daemon's own host door, by
+    /// any spelling the startup check can resolve: the same string, a
+    /// dotted one, a parent reached through a symlinked directory, a final
+    /// symlink (and a chain of them) to the door. A different socket, a
+    /// symlink to one, and no upstream at all pass. Every refusal names the
+    /// configuration it came from, because the remedy differs.
+    #[cfg(unix)]
+    #[test]
+    fn an_upstream_that_reaches_the_host_door_refuses_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let runtime = root.join("runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        let door = runtime.join("proxd-agent.sock");
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&runtime, &alias).unwrap();
+        let link = root.join("link.sock");
+        std::os::unix::fs::symlink(&door, &link).unwrap();
+        let chain = root.join("chain.sock");
+        std::os::unix::fs::symlink("link.sock", &chain).unwrap();
+        // Resolve the symlink BEFORE its following `..`, as connect(2) does.
+        // The door itself need not exist yet: this check runs before bind.
+        std::fs::create_dir(runtime.join("child")).unwrap();
+        let via_child = root.join("via-child");
+        std::os::unix::fs::symlink(runtime.join("child"), &via_child).unwrap();
+        let link_with_parent = root.join("link-with-parent.sock");
+        std::os::unix::fs::symlink("via-child/../proxd-agent.sock", &link_with_parent).unwrap();
+        let other = runtime.join("operator-agent.sock");
+        let to_other = root.join("to-other.sock");
+        std::os::unix::fs::symlink(&other, &to_other).unwrap();
+
+        let rows: &[(&str, Option<PathBuf>, bool)] = &[
+            ("no upstream", None, false),
+            ("the door itself", Some(door.clone()), true),
+            (
+                "a dotted spelling",
+                Some(runtime.join("./x/../proxd-agent.sock")),
+                true,
+            ),
+            (
+                "through a symlinked parent",
+                Some(alias.join("proxd-agent.sock")),
+                true,
+            ),
+            ("a symlink to the door", Some(link.clone()), true),
+            (
+                "a relative symlink chain to the door",
+                Some(chain.clone()),
+                true,
+            ),
+            (
+                "a symlinked parent followed by dot-dot",
+                Some(via_child.join("../proxd-agent.sock")),
+                true,
+            ),
+            (
+                "a final symlink whose target traverses dot-dot",
+                Some(link_with_parent),
+                true,
+            ),
+            ("the operator's own agent", Some(other.clone()), false),
+            (
+                "a symlink to the operator's agent",
+                Some(to_other.clone()),
+                false,
+            ),
+        ];
+        for (case, upstream, refuses) in rows {
+            for source in [AgentSocketSource::Explicit, AgentSocketSource::File] {
+                let verdict = refuse_upstream_if_door(upstream.as_deref(), source, &door);
+                assert_eq!(
+                    verdict.is_err(),
+                    *refuses,
+                    "{case} ({source:?}): {verdict:?}"
+                );
+                if let Err(error) = verdict {
+                    let message = error.to_string();
+                    assert!(message.contains(source.describe()), "{case}: {message}");
+                    assert!(
+                        message.contains(&door.display().to_string()),
+                        "{case}: {message}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The refusal above only protects a daemon that RUNS it: `main` calls it
+    /// with the door it will bind, before the store opens (so a refused
+    /// config orphans nothing).
+    #[test]
+    fn main_refuses_an_upstream_that_is_the_door_before_the_store_opens() {
+        let main = crate::main_rs_code();
+        let call = main
+            .find("config::refuse_upstream_if_door(")
+            .expect("main must call refuse_upstream_if_door");
+        let store = main.find("Store::open(").expect("main opens the store");
+        assert!(call < store, "the refusal must run before the store opens");
     }
 
     /// The `sun_path` refusal names the length AND the remedy, rather than

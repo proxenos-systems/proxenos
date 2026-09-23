@@ -822,55 +822,14 @@ impl NativeMacOsVmBackend {
         super::validate_guest_run_dir_mounts(&spec.mounts)?;
 
         // gortyn/3.3 (P3-30a): the SSH-agent gate, hoisted from the
-        // container backend. A requested channel needs a wired sink with
-        // an upstream (`available()`) and a RESOLVED presence capability;
-        // both refuse `unavailable`, typed, before any AVF call. Unlike the
-        // container tier there is no `DaemonSocket` precondition: the
-        // guest's `/run/proxenos` is the backend's own tmpfs, not the
-        // control-directory bind. The capability is checked again per
-        // REQUEST by the daemon door; here it only has to exist.
-        let agent_mount = spec.mounts.iter().find_map(|mount| match mount {
-            Mount::AgentSocket {
-                capability_id,
-                forward_target_device_uuid,
-                forward_capability_id,
-            } => Some((
-                *capability_id,
-                forward_target_device_uuid.as_deref(),
-                *forward_capability_id,
-            )),
-            _ => None,
-        });
-        // gortyn/4.3: the mount's forward target is handed to the sink so it
-        // answers for the right plane; every refusal and their order are
-        // unchanged. This tier decides nothing about forwarding.
-        let agent = match agent_mount {
-            None => None,
-            Some((capability, forward_target, forward_capability)) => {
-                if self
-                    .agent
-                    .as_ref()
-                    .is_none_or(|sink| !sink.available(forward_target))
-                {
-                    return Err(SandboxError::ResourceUnavailable(
-                        crate::agent::agent_unavailable_refusal(forward_target).into(),
-                    ));
-                }
-                let Some(capability) = capability else {
-                    return Err(SandboxError::ResourceUnavailable(
-                        "SSH-agent presence capability was not resolved".into(),
-                    ));
-                };
-                Some(crate::agent::PlannedAgentChannel {
-                    capability,
-                    forward: crate::agent::plan_agent_forward(
-                        forward_target,
-                        forward_capability,
-                        &spec.recipe_content_hash,
-                    )?,
-                })
-            }
-        };
+        // container backend — `crate::agent::plan_agent_channel`, the one
+        // gate every Unix tier runs. A requested channel needs a wired sink
+        // with an upstream (`available()`) and a RESOLVED presence
+        // capability; both refuse `unavailable`, typed, before any AVF call.
+        // Unlike the container tier there is no `DaemonSocket` precondition:
+        // the guest's `/run/proxenos` is the backend's own tmpfs, not the
+        // control-directory bind.
+        let agent = crate::agent::plan_agent_channel(spec, self.agent.as_deref(), false)?;
 
         // H.3 of v1-prelim-housekeeping: credentials are NO LONGER
         // resolved at create-time and NO LONGER baked into the

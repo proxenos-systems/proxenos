@@ -96,8 +96,8 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
 }
 
 /// `enable` never connects: it is filesystem work on `~/.ssh` — plus, under
-/// `--identity-agent`, a read of the daemon's discovery file and ONE `lstat`
-/// of the host agent door's socket. The daemon globals it was invoked with
+/// `--identity-agent`, a read of the daemon's discovery file and an `lstat`
+/// each of the host agent door's socket and of its directory. The daemon globals it was invoked with
 /// are written into the hooks, so the hooks discover the daemon `enable` was
 /// pointed at (a selfhost seat).
 fn run_enable(args: &cli::Args, force: bool, identity_agent: bool) -> i32 {

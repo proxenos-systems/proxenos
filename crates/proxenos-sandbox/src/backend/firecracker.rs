@@ -706,56 +706,15 @@ impl FirecrackerBackend {
         // kernel with the LSM off and then served unconfined).
         let landlock_for_shares = self.landlock == LandlockSupport::Enforcing;
 
-        // gortyn/3.3 (P3-30b): the SSH-agent gate, the AVF `plan_create`
-        // arm verbatim — a requested channel needs a wired sink with an
-        // upstream (`available()`) and a RESOLVED presence capability;
-        // both refuse `unavailable`, typed, before the sandbox id is
-        // allocated (no VMM, no row). No `DaemonSocket` precondition: the
-        // guest's `/run/proxenos` is this backend's own tmpfs, not the
-        // control-directory bind. The capability is re-checked per REQUEST
-        // by the daemon door; here it only has to exist.
-        let agent_mount = spec.mounts.iter().find_map(|mount| match mount {
-            Mount::AgentSocket {
-                capability_id,
-                forward_target_device_uuid,
-                forward_capability_id,
-            } => Some((
-                *capability_id,
-                forward_target_device_uuid.as_deref(),
-                *forward_capability_id,
-            )),
-            _ => None,
-        });
-        // gortyn/4.3: still the AVF arm verbatim — the mount's forward target
-        // goes to the sink, which answers for the right plane; this tier
-        // decides nothing about forwarding.
-        let agent = match agent_mount {
-            None => None,
-            Some((capability, forward_target, forward_capability)) => {
-                if self
-                    .agent
-                    .as_ref()
-                    .is_none_or(|sink| !sink.available(forward_target))
-                {
-                    return Err(SandboxError::ResourceUnavailable(
-                        crate::agent::agent_unavailable_refusal(forward_target).into(),
-                    ));
-                }
-                let Some(capability) = capability else {
-                    return Err(SandboxError::ResourceUnavailable(
-                        "SSH-agent presence capability was not resolved".into(),
-                    ));
-                };
-                Some(crate::agent::PlannedAgentChannel {
-                    capability,
-                    forward: crate::agent::plan_agent_forward(
-                        forward_target,
-                        forward_capability,
-                        &spec.recipe_content_hash,
-                    )?,
-                })
-            }
-        };
+        // gortyn/3.3 (P3-30b): the SSH-agent gate, the AVF arm's — the one
+        // `crate::agent::plan_agent_channel` every Unix tier runs: a
+        // requested channel needs a wired sink with an upstream
+        // (`available()`) and a RESOLVED presence capability; both refuse
+        // `unavailable`, typed, before the sandbox id is allocated (no VMM,
+        // no row). No `DaemonSocket` precondition: the guest's
+        // `/run/proxenos` is this backend's own tmpfs, not the
+        // control-directory bind.
+        let agent = crate::agent::plan_agent_channel(&spec, self.agent.as_deref(), false)?;
 
         let mut mount_tokens: Vec<String> = Vec::new();
         let mut tmpfs_n = 0usize;

@@ -40,7 +40,7 @@ still ends the leg. (A demo take is recoverable by a retake, 4 uses each.)
 | `hold-proxy.mjs` | The fallback held upstream if H2 fails on K: a relay in front of the stock agent that parks only a `SIGN_REQUEST` for the leg key, only while `release.fifo` exists, and disarms after the release (the fifo AND its own pid file). Same stamp/fifo contract, so `g6-fleet.mjs hold` is unchanged. | — |
 | `run-m46.sh` | The collection runner: `bookmark` (a seat's paged chain tail), `harvest --seat --window w1\|w2` (one per seat per window, `harvest-m34.mjs` verbatim, the tools revision observed, refuses to overwrite), `frigg-flip` (the operator's tmux capture + exit, or `-- CMD` which it runs, tees and stamps), `ceremonies`. | `M4.6-<seat>-<window>-audit.jsonl` + `-run.json`; `M4.6-frigg-flip-<phase>.txt`; `M4.6-ceremony-<which>-*` + `M4.6-ceremonies-<which>-run.json` |
 | `demo.sh` + `demo-extract.mjs` | The joint demo (P4-58): `preflight` → `record` → `extract` (below); `demo-extract.mjs judge` renders the three survival reads, `render-typescript` turns the cast into text without `asciinema cat`. | the demo files (below) |
-| `validate-m46-evidence.mjs` + `m46-selftest.mjs` | Default: `results/M4.6.jsonl`'s `derivation` re-derives from the transcripts, `JSON.stringify`-equal per key. `--assemble` prints `{derivation, verdict}` for the stub. `--self-test`: a synthetic set in the real row shapes derives PASS and FINDINGS, then 134 mutations are refused, each by the assertion it aims at (the count is a literal). | — |
+| `validate-m46-evidence.mjs` + `m46-selftest.mjs` | Default: `results/M4.6.jsonl`'s `derivation` re-derives from the transcripts, `JSON.stringify`-equal per key. `--assemble` prints `{derivation, verdict}` for the stub. `--self-test`: a synthetic set in the real row shapes derives PASS and FINDINGS, then 151 mutations are refused, each by the assertion it aims at (the count is a literal). | — |
 
 ## The layout the validator reads
 
@@ -182,13 +182,15 @@ measures. The pilot dials nothing, so it spends no sign.
   reads K's chain and stops on any `grant.allowed{…-counted}`, and the
   validator requires exactly `budget` counted allows in K's w1 harvest.
   Connection survival is read from the stream opens after the exhaustion:
-  every one must be `reused=true`, and K has no `mesh_closed` for R up to
-  the leg's last close row.
+  every one must be `reused=true`, and K has no close row for R other than
+  `eof` up to the leg's last close row (`mesh_closed` if K closed the
+  connection, `io` if it died).
 - **The G6 in-flight ordering is the discriminating one.** The sign is held
   past the verdict. The revocation installs, the sweep closes the connection,
   and no signature is released. On K there is NO sign row for the held
-  request, and its close is `mesh_closed` or `io` (a scheduling race in the
-  close path; the reason observed is recorded) with `requests` = rows + 1.
+  request, and its close is `mesh_closed` (the sweep is the seat's own
+  close, and the supervisor attributes it before the streams can fail) with
+  `requests` = rows + 1.
   The dialer's held-sign row is `refused stream_lost` and names the held
   key. Its log carries the ATTRIBUTED `peer_closed(code=2,
   reason="grant-revoked"|"revoked")`, read by its exact bytes: exactly one

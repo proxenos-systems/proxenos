@@ -25,14 +25,15 @@
 // verbatim, in order, from `--base` — the existing record when re-emitting
 // one, an author-written stub for a new one.
 //
-// Exit 0 on success, 1 on a failed check, 2 on a usage error or an instrument
-// gap (a shallow clone cannot resolve a rev — that is never a pass).
+// Exit 0 on success, 1 on a failed check (a missing or incomplete registry
+// included), 2 on a usage error or an instrument gap (a shallow clone cannot
+// resolve a rev — that is never a pass).
 // Zero-dependency; node >= 18 and git.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -48,8 +49,21 @@ const BUILT_KEYS = ["criteria_source", "criteria", "criteria_count"];
 
 class InstrumentError extends Error {}
 
+// A git hook exports GIT_DIR (absolute, in a linked worktree), and GIT_DIR
+// outranks `-C`: an inherited one would point every command below — the
+// self-test's `init`, `add -A`, `commit` and `checkout --orphan` included — at
+// the repository being pushed, not the one named. Every spawn drops the
+// repository-local variables so `-C` alone decides.
+const GIT_ENV = (() => {
+  const local = spawnSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" });
+  if (local.status !== 0) throw new InstrumentError(`git rev-parse --local-env-vars: ${local.stderr}`);
+  const env = { ...process.env };
+  for (const name of local.stdout.split("\n").filter(Boolean)) delete env[name];
+  return env;
+})();
+
 function git(repo, args) {
-  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
+  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28, env: GIT_ENV });
 }
 
 function readAtRev(repo, rev, file) {
@@ -58,12 +72,17 @@ function readAtRev(repo, rev, file) {
   return r.stdout;
 }
 
+// A missing or incomplete registry is a FAILED CHECK (exit 1), never an
+// instrument gap: the pre-push lane lets exit 2 through, and only a shallow
+// clone earns that (README "What `validate` refuses"). Deleting the registry
+// must not be a way past the hook.
 function loadRegistry(repo, scope) {
   const path = join(repo, scope, REGISTRY);
-  if (!existsSync(path)) throw new InstrumentError(`scope ${scope} has no ${REGISTRY}`);
-  const reg = JSON.parse(readFileSync(path, "utf8"));
+  if (!existsSync(path)) throw new Error(`scope ${scope} has no ${REGISTRY}`);
+  let reg;
+  try { reg = JSON.parse(readFileSync(path, "utf8")); } catch (e) { throw new Error(`${scope}/${REGISTRY} is not JSON: ${e.message}`); }
   for (const k of ["file", "id_pattern", "require_registered", "records"]) {
-    if (!(k in reg)) throw new InstrumentError(`${scope}/${REGISTRY} lacks ${k}`);
+    if (reg === null || typeof reg !== "object" || !(k in reg)) throw new Error(`${scope}/${REGISTRY} lacks ${k}`);
   }
   return reg;
 }
@@ -261,7 +280,8 @@ export function validate({ repo = REPO, scopes = SCOPES } = {}) {
   }
   const problems = [];
   for (const scope of scopes) {
-    const reg = loadRegistry(repo, scope);
+    let reg;
+    try { reg = loadRegistry(repo, scope); } catch (e) { problems.push(e.message); continue; }
     const must = new RegExp(reg.require_registered);
     // A record nobody registered is a record nothing checks.
     for (const f of readdirSync(join(repo, scope)).sort()) {
@@ -384,7 +404,7 @@ function main(argv) {
 // must be refused. The instrument proves it discriminates before it is trusted.
 function selfTest() {
   const root = mkdtempSync(join(tmpdir(), "evidence-"));
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const env = { ...GIT_ENV, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
   const g = (...args) => {
     const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env });
     if (r.status !== 0) throw new Error(`self-test: git ${args.join(" ")}: ${r.stderr}`);
@@ -435,7 +455,10 @@ function selfTest() {
   const save = (name, rec) => w(`${SCOPE}/${name}.jsonl`, JSON.stringify(rec) + "\n");
   let refused = 0;
   const expectFail = (label, needle) => {
-    const p = validate(opts);
+    // A throw is NOT a refusal: an InstrumentError exits 2, which the pre-push
+    // lane lets through.
+    let p;
+    try { p = validate(opts); } catch (e) { throw new Error(`self-test: ${label} threw instead of failing a check: ${e.message}`); }
     if (!p.some((m) => m.includes(needle))) throw new Error(`self-test: ${label} was not refused (problems: ${JSON.stringify(p)})`);
     refused += 1;
   };
@@ -445,6 +468,9 @@ function selfTest() {
   };
   try {
     g("init", "-q", "-b", "main");
+    // The fixture must be the repository every later command writes to.
+    const gitDir = g("rev-parse", "--absolute-git-dir");
+    if (realpathSync(gitDir) !== realpathSync(join(root, ".git"))) throw new Error(`self-test: git resolves ${gitDir}, not the fixture — an inherited GIT_DIR?`);
     w("prd.md", prd());
     w(`${SCOPE}/${REGISTRY}`, JSON.stringify(reg));
     g("add", "-A"); g("commit", "-qm", "the PRD");
@@ -493,6 +519,12 @@ function selfTest() {
     base(); w(`${SCOPE}/T1.1.jsonl`, built["T1.1"] + built["T1.1"]); expectFail("two JSON lines", "exactly one JSON line");
     base(); rmSync(join(root, SCOPE, "T1.2.jsonl")); expectFail("a registered record that is gone", "record missing");
     base(); w(`${SCOPE}/T1.3.jsonl`, built["T1.1"]); expectFail("an unregistered record", "T1.3.jsonl: not in");
+    // A missing or incomplete registry is a failed check, not an instrument gap.
+    base(); rmSync(join(root, SCOPE, REGISTRY)); expectFail("a deleted registry", `has no ${REGISTRY}`);
+    const { records: _dropped, ...noRecords } = reg;
+    base(); w(`${SCOPE}/${REGISTRY}`, JSON.stringify(noRecords)); expectFail("an incomplete registry", `${REGISTRY} lacks records`);
+    base(); w(`${SCOPE}/${REGISTRY}`, "{"); expectFail("a registry that is not JSON", `${REGISTRY} is not JSON`);
+    w(`${SCOPE}/${REGISTRY}`, JSON.stringify(reg));
 
     // A rev that exists but that HEAD does not descend from.
     g("checkout", "-q", "--orphan", "side"); g("commit", "-qm", "unreachable from main");
@@ -510,11 +542,24 @@ function selfTest() {
     expectThrow("a stub without a verdict", "lacks verdict", () => build({ ...opts, record: "T1.1", rev, base: stub("T1.1").replace('"verdict": "MET", ', "") }));
     expectThrow("an unregistered build", "is in no", () => build({ ...opts, record: "T9.9", rev, base: stub("T9.9") }));
 
-    console.log(`self-test: two records build and validate at a rev the working tree has moved past, and ${refused} mutations are refused`);
+    // Node canonicalizes the loaded module, but argv keeps the caller's
+    // checkout spelling. A symlinked checkout must still run the CLI: exit 0
+    // with no output would make every evidence command a silent no-op.
+    const entry = fileURLToPath(import.meta.url);
+    const alias = join(root, "entry through a symlink");
+    symlinkSync(dirname(entry), alias, process.platform === "win32" ? "junction" : "dir");
+    const cli = spawnSync(process.execPath, [join(alias, basename(entry)), "--not-a-command"], { encoding: "utf8", env: GIT_ENV });
+    if (cli.status !== 2 || cli.stderr.trim() !== USAGE) throw new Error(`self-test: the symlinked CLI did not run (status ${cli.status}, stderr ${JSON.stringify(cli.stderr)})`);
+
+    console.log(`self-test: two records build and validate at a rev the working tree has moved past, ${refused} mutations are refused, and the symlinked CLI runs`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; } // An importer such as `node -` has no entry file.
+})();
 if (isMain) {
   try { main(process.argv.slice(2)); } catch (e) {
     console.error(`${e instanceof InstrumentError ? "INSTRUMENT" : "ERROR"}: ${e.message}`);

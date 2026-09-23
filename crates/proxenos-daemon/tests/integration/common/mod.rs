@@ -218,14 +218,24 @@ impl LiveDaemon {
     /// audit log read-only for assertions. Takes `&mut self` so the harness
     /// (and its `state_dir` `TempDir`) stays alive while the caller asserts.
     pub async fn shutdown_and_open_audit(&mut self) -> Result<(Store, SqliteAuditLog)> {
+        self.shutdown_and_open_audit_within(Duration::from_secs(10))
+            .await
+    }
+
+    /// [`Self::shutdown_and_open_audit`] with the exit deadline named: a
+    /// daemon whose shutdown runs its drain to the end needs longer.
+    pub async fn shutdown_and_open_audit_within(
+        &mut self,
+        deadline: Duration,
+    ) -> Result<(Store, SqliteAuditLog)> {
         let status = std::process::Command::new("kill")
             .args(["-TERM", &self.pid.to_string()])
             .status()
             .context("kill -TERM proxd")?;
         anyhow::ensure!(status.success(), "kill -TERM failed");
-        let exit = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
+        let exit = tokio::time::timeout(deadline, self.child.wait())
             .await
-            .context("proxd did not exit within 10s")?
+            .with_context(|| format!("proxd did not exit within {deadline:?}"))?
             .context("await proxd exit")?;
         anyhow::ensure!(exit.success(), "proxd exited non-zero: {exit:?}");
         let store = Store::open(self.state_dir.path())

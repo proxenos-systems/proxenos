@@ -792,6 +792,20 @@ pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
     Some(socket_path.with_file_name(name))
 }
 
+/// Every owner-authority listener the daemon binds in its runtime directory,
+/// named from the IPC socket's path: the socket itself and the host agent door
+/// beside it ([`agent_door_socket_path`]). This is the ONE list: the N12
+/// runtime-dir hook warns on a sandbox bind naming any of these exactly, and a
+/// real-daemon test enumerates the sockets `proxd` actually leaves in its
+/// runtime directory and requires them to be this set, so a new listener that
+/// lands there without joining the list fails that test rather than silently
+/// escaping the hook (gortyn/4.6 review F-35).
+pub fn runtime_dir_listeners(socket_path: &Path) -> Vec<PathBuf> {
+    let mut listeners = vec![socket_path.to_path_buf()];
+    listeners.extend(agent_door_socket_path(socket_path));
+    listeners
+}
+
 /// Default named-pipe address for the daemon's host listener on Windows:
 /// `\\.\pipe\proxenos`.
 ///

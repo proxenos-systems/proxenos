@@ -43,6 +43,19 @@ run() {
   rm -f "$log"
 }
 
+# `git diff` compares against the index: a regenerated binding that is STAGED
+# passes (the gate runs before the commit), but a file git does not track is
+# invisible to it — so a binding the export created and nobody added would
+# pass. `ls-files --others` is that half.
+bindings_committed() {
+  git diff --exit-code -- app/src/lib/bindings || return 1
+  local untracked
+  untracked="$(git ls-files --others --exclude-standard -- app/src/lib/bindings)"
+  [ -z "$untracked" ] && return 0
+  printf 'untracked binding: %s\n' $untracked
+  return 1
+}
+
 # The `win` tier is the local instrument for a whole class of defect the other
 # tiers cannot see: an item behind `#[cfg(unix)]` (a module, a fn, an import)
 # referenced from a file every backend compiles — `control_host.rs`, `codec.rs`,
@@ -175,7 +188,7 @@ app_desktop_gates() {
   run "app (test desktop)$where"   scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
   run "app (doc desktop)$where"    env RUSTDOCFLAGS="-D warnings" scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
   if [ -z "$bindings_snapshot" ]; then
-    run "app (bindings drift)" git diff --exit-code -- app/src/lib/bindings
+    run "app (bindings drift)" bindings_committed
   else
     run "app (bindings drift vs synced tree)" diff -ru "$bindings_snapshot" app/src/lib/bindings
     rm -rf "$bindings_snapshot"

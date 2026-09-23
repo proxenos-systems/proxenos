@@ -2,11 +2,13 @@
 
 v1.0/phase-3. How a sandbox reaches the network without the daemon ever
 losing the thread: a `DnsAllowList(NetworkPolicy)` sandbox has **no ambient
-network** at all, and its single off-box path runs through a daemon-side
+network** at all, and its single off-box BYTE-STREAM path runs through a daemon-side
 **egress proxy** that matches every connection's destination against a
 declarative allow list, re-checks the authorizing capability, audits the
 decision, and — on allow — splices an end-to-end-encrypted tunnel it cannot
-read.
+read. (The one other off-box path, gortyn/4.3's agent-forward door, carries
+whole ssh-agent messages and no byte stream: `invariants.md` §"Network egress
+is the sole BYTE-STREAM off-box path".)
 
 This is the substrate v1.0/phase-4 (harness recipes) builds on: a recipe that
 needs more than the daemon socket declares a `NetworkPolicy`, and the harness

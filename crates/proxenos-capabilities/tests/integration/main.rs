@@ -10,4 +10,5 @@ mod attenuation_proptest;
 mod attenuation_table;
 mod engine;
 mod seed;
+mod session_less;
 mod store;

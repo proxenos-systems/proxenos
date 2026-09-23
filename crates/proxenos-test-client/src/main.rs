@@ -5053,6 +5053,10 @@ mod audit_payload_tests {
             correlation_id: "00000000-0000-4000-8000-0000000000bb".into(),
             peer_attested_sandbox_id: "00000000-0000-4000-8000-0000000000cc".into(),
             presenting_endpoint_id: "718e2d6d".into(),
+            // gortyn/4.6 review F-69: distinct from every other string field,
+            // so a render that maps the wrong field (or swaps these two) fails.
+            peer_attested_recipe_content_hash: "recipe-hash-dd".into(),
+            forward_capability: "cap-forward-ee".into(),
             request_index: Some(0),
             suppressed: Some(0),
             ..unchecked.clone()
@@ -5072,6 +5076,11 @@ mod audit_payload_tests {
         assert_eq!(v["request_index"], 0, "index zero is an index: {v}");
         assert_eq!(v["suppressed"], 0, "present zero is a zero: {v}");
         assert_eq!(v["presenting_endpoint_id"], "718e2d6d");
+        assert_eq!(
+            v["peer_attested_recipe_content_hash"], "recipe-hash-dd",
+            "{v}"
+        );
+        assert_eq!(v["forward_capability"], "cap-forward-ee", "{v}");
 
         let refused = audit_proto::AgentRequestPayload {
             outcome: "refused".into(),

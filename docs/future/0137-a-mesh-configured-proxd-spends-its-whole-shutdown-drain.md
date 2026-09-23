@@ -1,0 +1,52 @@
+# future/0137 — a mesh-configured proxd spends its whole shutdown drain
+
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** minor
+> **Blocking:** Not blocking. On SIGTERM a `proxd` with a `[mesh]` table waits
+> out the full 30 s graceful drain and then aborts its remaining tasks, with or
+> without an agent door configured. Shutdown always completes and nothing is
+> lost; every stop and restart of a mesh seat is 30 s slower than it needs to
+> be. Measured during the gortyn/4.6 review's minors batch (2026-09-23) and
+> filed by the operator's ruling of the same day.
+> **Related:** [future/0128](./0128-an-idle-pre-handshake-connection-holds-graceful-shutdown-for-the-full-drain.md)
+> (the same symptom from an idle IPC connection — not yet shown to be the same
+> cause), `crates/proxenos-daemon/src/main.rs` (the shutdown drain),
+> `crates/proxenos-mesh/src/supervisor.rs` (`MeshSupervisor::run`),
+> `crates/proxenos-daemon/tests/integration/host_door_e2e.rs` (the rig that
+> measured it).
+
+## What was measured
+
+The hermetic real-daemon host door test (`host_door_e2e`, gortyn/4.6 review
+F-70) starts a memory-backend `proxd` with a relay-less, discovery-less
+`[mesh]` table and no snapshot, then sends SIGTERM. The daemon logs
+`drain timeout; aborting remaining tasks` after the 30 s drain, and iroh logs
+`Endpoint dropped without calling Endpoint::close`. The same rig without the
+door configured behaves the same, so the door is not the cause. The test waits
+45 s for shutdown because of it.
+
+The iroh line says the mesh endpoint was dropped by the abort rather than
+closed during the drain, which points at the mesh supervisor's task not
+finishing when the shutdown token is cancelled. That is an inference from the
+log, not yet traced.
+
+## Relation to future/0128
+
+0128 is an idle pre-handshake IPC connection holding the drain, because the
+dispatch loop's first-frame read has no shutdown arm. This rig holds no idle
+IPC connection of its own once the daemon is up, and the iroh warning is
+specific to the mesh, so the two look different; showing that is part of this
+item. If they prove to be one cause, fold this into 0128.
+
+## Shape of a fix
+
+Trace which task survives the shutdown token on a mesh seat (the supervisor
+loop, its relay-op executor, or a transport task), give it a shutdown arm,
+and close the endpoint explicitly in the drain. Then shorten the rig's wait
+back to the usual 10 s, which becomes the regression pin.
+
+## Triggers
+
+- Any restart-sensitive work on mesh seats (fielding, upgrades).
+- A fix to future/0128, which should re-measure this.

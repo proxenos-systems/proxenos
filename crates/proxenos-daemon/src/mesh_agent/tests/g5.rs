@@ -455,6 +455,7 @@ impl G5 {
                 Arc::new(proxenos_kernel::ssh::SshPinStore::new(k_dir.path())),
                 upstream_socket,
                 k_ep,
+                tokio_util::task::TaskTracker::new(),
             ))),
             k_membership.clone(),
             vec![],
@@ -531,6 +532,7 @@ impl G5 {
                     r_audit.clone(),
                 )),
                 shutdown: CancellationToken::new(),
+                work: tokio_util::task::TaskTracker::new(),
                 // R has NO upstream agent of its own. Nothing may fall back
                 // to one, and this is how the rig proves there was none.
                 upstream: None,
@@ -664,11 +666,15 @@ impl G5 {
         }
         let door = Arc::new(crate::agent::host_door::HostDoor::new(SEAT_K.to_owned()));
         let doors = self.doors.clone();
-        crate::agent::open_door(&self.doors.broker.shutdown, move |stream, stop| {
-            let doors = doors.clone();
-            let door = door.clone();
-            async move { doors.serve_host(&door, stream, stop).await }
-        })
+        crate::agent::open_door(
+            &self.doors.broker.shutdown,
+            &self.doors.broker.work,
+            move |stream, stop| {
+                let doors = doors.clone();
+                let door = door.clone();
+                async move { doors.serve_host(&door, stream, stop).await }
+            },
+        )
     }
 
     /// One client on an arbitrary door — the host door's twin of `connect`.

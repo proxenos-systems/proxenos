@@ -28,9 +28,10 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: gortyn phase 4** (Γ — mesh agent forwarding; `docs/prds/gortyn/`),
-PLANNED. Fleet at epoch 23 / grant seq 5 / 9 members, proxd seats
-loopback-only behind the mesh (the Windows seats still answer on :22);
+**Open: gortyn phase 4** (Γ — mesh agent forwarding; `docs/prds/gortyn/`;
+per its PRD header, 4.1–4.5 closed and 4.6 in progress). Fleet at epoch 23 /
+grant seq 5 / 9 members, proxd seats loopback-only behind the mesh (the
+Windows seats still answer on :22);
 enforcement `on` at mac-dev — STANDING — off elsewhere, so the re-mint before
 the certs lapse 2026-10-21 (every grant 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
@@ -215,8 +216,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
   BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
-- Writable ssh-hook binds and all state-dir AND runtime-dir binds (read-only
-  included) WARN at create (N12), never refuse; lexical overlap, no symlink
+- Writable ssh-hook binds, all state-dir binds, and runtime-dir binds that
+  reach its listeners (the dir, an ancestor, or a listener socket; read-only
+  included) WARN at create (N12), never refuse; lexical, no symlink
   resolution. Owner-authority listeners live in the runtime dir only.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
@@ -248,7 +250,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
 - Egress is the only off-box BYTE STREAM — the one exception is the
-  recipe-declared, tag-29-gated, message-typed agent-forward door (gortyn/4.3)
+  spec-declared, tag-29-gated, message-typed agent-forward door (gortyn/4.3)
   — **CONNECT-passthrough only** for every declared protocol (the label is a
   declaration; host+port enforced — ADR 0037); MITM refused (`future/0013`).
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one

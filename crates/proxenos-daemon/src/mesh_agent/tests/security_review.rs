@@ -119,14 +119,16 @@ async fn spent_requests_keep_outcomes_when_upstream_is_unavailable() {
 #[tokio::test]
 async fn every_verdict_refusal_warns_even_after_audit_budget_exhaustion() {
     let log = tempfile::NamedTempFile::new().unwrap();
-    tracing::subscriber::set_global_default(
+    // Thread-local, never global: a second global install panics under a
+    // shared-process runner (plain `cargo test`, `gate.sh`'s fallback), and a
+    // global sink would count other tests' lines (gortyn/4.6 review F-51).
+    let _subscriber = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
             .without_time()
             .with_ansi(false)
             .with_writer(log.reopen().unwrap())
             .finish(),
-    )
-    .unwrap();
+    );
     let rig = Rig::new(EnforcePosture::On).await;
     rig.install(1, rig.binding(&[PEER]));
     let mut session = rig.accept(endpoint(2)).await;
@@ -187,6 +189,29 @@ async fn cancelled_counted_allow_keeps_spend_and_no_terminal_request_row() {
             tokio::time::timeout(Duration::from_secs(2), held.appended.notified())
                 .await
                 .unwrap();
+        } else {
+            // Let the HELD upstream answer. A forward that outlived the
+            // cancellation would now read the signature and write its served
+            // row; waiting only while the upstream can never answer would pass
+            // it. The upstream connection closing is the forward's end.
+            rig.release.notify_one();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while rig.upstream_closed.lock().unwrap().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the cancelled forward's upstream connection closes");
+            // A forward that outlived the cancellation appends from a detached
+            // task after its upstream closes; give it a bounded window to show.
+            let quiet = tokio::time::Instant::now() + Duration::from_millis(500);
+            while tokio::time::Instant::now() < quiet {
+                assert!(
+                    rig.rows().await.is_empty(),
+                    "a row appeared after the release"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         }
         assert_eq!(rig.allows().await.len(), 1);
         assert!(rig.allows().await[0].counted);
@@ -207,6 +232,83 @@ async fn cancelled_counted_allow_keeps_spend_and_no_terminal_request_row() {
             matches!(outcome, AgentOutcome::Refused { reason } if reason == "budget_exhausted")
         );
     }
+}
+
+/// The control that makes the release above mean something: the SAME held
+/// forward, released WITHOUT a cancellation, is served and writes its row. So
+/// "released, and still no row" is an observation the rig can make, not a
+/// row the upstream could never have produced.
+#[tokio::test]
+async fn a_held_forward_released_without_cancellation_writes_its_row() {
+    let rig = Rig::with_members(EnforcePosture::On, &[(SEAT, 1), (PEER, 2)], true).await;
+    rig.install_marked(1, rig.binding(&[PEER]), false, Some(1));
+    let mut session = rig.accept(endpoint(2)).await;
+    let set = rig.snapshot();
+    let message = sign_request(&rig.key, &sshsig("git"));
+    let request = tokio::spawn(async move {
+        session
+            .request(endpoint(2), set, message.into(), &Sink::ok())
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), rig.entered.notified())
+        .await
+        .unwrap();
+    rig.release.notify_one();
+    let outcome = tokio::time::timeout(Duration::from_secs(2), request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "{}",
+        describe(&outcome)
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, "served");
+}
+
+/// A JUDGED row outlives its request's cancellation: `record_request` writes
+/// from a detached task, so a FIN, reset or second frame — the requester's to
+/// send — cannot delete the served row of a signature that was released. Held
+/// at the `agent.request` append itself, the request is aborted, and the row
+/// still lands once the append is released.
+#[tokio::test]
+async fn a_judged_row_survives_its_requests_cancellation() {
+    let mut rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let held = Arc::new(HeldAudit {
+        inner: rig.audit.clone(),
+        kind: "agent.request",
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        appended: tokio::sync::Notify::new(),
+    });
+    Arc::get_mut(&mut rig.handler.inner).unwrap().audit = held.clone();
+    let mut session = rig.accept(endpoint(2)).await;
+    let set = rig.snapshot();
+    let message = sign_request(&rig.key, &sshsig("git"));
+    let request = tokio::spawn(async move {
+        session
+            .request(endpoint(2), set, message.into(), &Sink::ok())
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), held.entered.notified())
+        .await
+        .expect("the served row reaches its append");
+    request.abort();
+    assert!(request.await.err().unwrap().is_cancelled());
+    held.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while rig.rows().await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a judged row must land after its request is cancelled");
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, "served");
 }
 
 #[tokio::test]
@@ -238,4 +340,246 @@ async fn uncounted_upstream_refusals_still_obey_the_budget() {
         true
     })
     .await;
+}
+
+/// Use a separate tracker from the fixture's handler. Otherwise retaining
+/// `rig` to query its store would keep its producer token live and make a
+/// missing writer registration look like a successful shutdown drain.
+fn shutdown_handler(
+    rig: &Rig,
+    held: &Arc<HeldAudit>,
+    work: &tokio_util::task::TaskTracker,
+) -> KernelAgentHandler {
+    KernelAgentHandler::new(
+        rig.plane.clone(),
+        held.clone(),
+        rig.handler.inner.pins.clone(),
+        rig.handler.inner.upstream.clone(),
+        endpoint(1),
+        work.clone(),
+    )
+}
+
+fn hold_shutdown_row(rig: &Rig, kind: &'static str) -> Arc<HeldAudit> {
+    Arc::new(HeldAudit {
+        inner: rig.audit.clone(),
+        kind,
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        appended: tokio::sync::Notify::new(),
+    })
+}
+
+async fn drain_is_pending<F: std::future::Future>(mut drain: std::pin::Pin<&mut F>) {
+    // Poll exactly once: no sleep or scheduler window stands in for the
+    // producer/worker still owning its shutdown registration.
+    let state = std::future::poll_fn(|cx| {
+        std::task::Poll::Ready(std::future::Future::poll(drain.as_mut(), cx))
+    })
+    .await;
+    assert!(
+        state.is_pending(),
+        "shutdown passed an unfinished agent writer or producer"
+    );
+}
+
+#[tokio::test]
+async fn shutdown_keeps_a_cancelled_counted_verdict_before_pool_close() {
+    let mut rig = Rig::new(EnforcePosture::On).await;
+    rig.install_marked(1, rig.binding(&[PEER]), false, Some(1));
+    let work = tokio_util::task::TaskTracker::new();
+    let held = hold_shutdown_row(&rig, "grant.allowed");
+    let handler = shutdown_handler(&rig, &held, &work);
+    let AgentOpenVerdict::Accepted(mut session) = handler
+        .open(endpoint(2), rig.snapshot(), open_frame())
+        .await
+    else {
+        panic!("the counted requester must be admitted");
+    };
+    let set = rig.snapshot();
+    let message = sign_request(&rig.key, &sshsig("git"));
+    let stopping = tokio_util::sync::CancellationToken::new();
+    let stop_request = stopping.clone();
+    let request = tokio::spawn(async move {
+        let sink = Sink::ok();
+        tokio::select! {
+            _ = stop_request.cancelled() => {},
+            _ = session.request(endpoint(2), set, message.into(), &sink) => {
+                panic!("the verdict append is held");
+            }
+        }
+        session.ended(AgentStreamEnd::MeshClosed, 1).await;
+    });
+    tokio::time::timeout(Duration::from_secs(2), held.entered.notified())
+        .await
+        .unwrap();
+    let spent: i64 = sqlx::query_scalar("SELECT SUM(spent) FROM grant_use_ledger")
+        .fetch_one(rig._store.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        spent, 1,
+        "the real ledger commit precedes the held verdict row"
+    );
+    stopping.cancel();
+    request.await.unwrap();
+    drop(handler);
+    assert!(rig.seen.lock().unwrap().is_empty());
+    assert!(rig.rows().await.is_empty());
+
+    // The stream and every tracked handler/session producer are gone. Only
+    // the detached verdict may keep this drain from closing the real pool.
+    let placeholder_dir = tempfile::tempdir().unwrap();
+    let placeholder = proxenos_store::Store::open(placeholder_dir.path())
+        .await
+        .unwrap();
+    let store = std::mem::replace(&mut rig._store, placeholder);
+    let drain = async {
+        work.close();
+        work.wait().await;
+        store.close().await;
+    };
+    tokio::pin!(drain);
+    drain_is_pending(drain.as_mut()).await;
+    held.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), drain)
+        .await
+        .unwrap();
+    // Under the untracked-worker splice the drain can finish before that
+    // worker. Observe its actual exit before reopening the persisted chain.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while Arc::strong_count(&held) > 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let reopened = proxenos_store::Store::open(rig._dir.path()).await.unwrap();
+    let audit = SqliteAuditLog::open(reopened.pool().clone()).await.unwrap();
+    let rows = audit.query(AuditQuery::default()).await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.event_kind == "grant.allowed")
+            .count(),
+        1,
+        "a counted spend must keep its grant.allowed through orderly shutdown"
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.event_kind == "agent.connection_closed")
+            .count(),
+        1
+    );
+    assert!(!rows.iter().any(|row| row.event_kind == "agent.request"));
+    let spent: i64 = sqlx::query_scalar("SELECT SUM(spent) FROM grant_use_ledger")
+        .fetch_one(reopened.pool())
+        .await
+        .unwrap();
+    assert_eq!(spent, 1);
+    reopened.close().await;
+}
+
+#[tokio::test]
+async fn shutdown_waits_for_a_session_before_its_last_close_writer_exists() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let work = tokio_util::task::TaskTracker::new();
+    let held = hold_shutdown_row(&rig, "agent.connection_closed");
+    let handler = shutdown_handler(&rig, &held, &work);
+    let AgentOpenVerdict::Accepted(session) = handler
+        .open(endpoint(2), rig.snapshot(), open_frame())
+        .await
+    else {
+        panic!("the requester must be admitted");
+    };
+    drop(handler);
+    work.close();
+    let drain = work.wait();
+    tokio::pin!(drain);
+    drain_is_pending(drain.as_mut()).await;
+
+    // Shutdown has already started waiting, but no writer existed yet. The
+    // session is a producer until ended registers the final append. Then
+    // abort its caller as the supervisor's bounded stream drain may do.
+    let ending = tokio::spawn(session.ended(AgentStreamEnd::MeshClosed, 1));
+    tokio::time::timeout(Duration::from_secs(2), held.entered.notified())
+        .await
+        .unwrap();
+    ending.abort();
+    assert!(ending.await.unwrap_err().is_cancelled());
+    drain_is_pending(drain.as_mut()).await;
+    held.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), drain)
+        .await
+        .unwrap();
+    let rows = rig.closed().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].reason, "mesh_closed");
+}
+
+#[tokio::test]
+async fn shutdown_drains_detached_request_and_open_refusal_rows() {
+    // Three distinct writers: a judged sign, a tenant-authored open refusal,
+    // and a grant-plane open denial. All callers are dropped before asking
+    // whether the detached append remains registered with shutdown.
+    for case in ["judged", "self_dial", "peer_not_member"] {
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let work = tokio_util::task::TaskTracker::new();
+        let kind = if case == "peer_not_member" {
+            "grant.denied"
+        } else {
+            "agent.request"
+        };
+        let held = hold_shutdown_row(&rig, kind);
+        let handler = shutdown_handler(&rig, &held, &work);
+        let set = rig.snapshot();
+        let message = sign_request(&rig.key, &sshsig("git"));
+        let request = tokio::spawn(async move {
+            if case == "judged" {
+                let AgentOpenVerdict::Accepted(mut session) =
+                    handler.open(endpoint(2), set.clone(), open_frame()).await
+                else {
+                    panic!("the requester must be admitted");
+                };
+                drop(handler);
+                session
+                    .request(endpoint(2), set, message.into(), &Sink::ok())
+                    .await;
+            } else {
+                let peer = if case == "self_dial" {
+                    endpoint(1)
+                } else {
+                    endpoint(99)
+                };
+                handler.open(peer, set, open_frame()).await;
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(2), held.entered.notified())
+            .await
+            .unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        work.close();
+        let drain = work.wait();
+        tokio::pin!(drain);
+        drain_is_pending(drain.as_mut()).await;
+        held.release.notify_one();
+        tokio::time::timeout(Duration::from_secs(2), drain)
+            .await
+            .unwrap();
+        if case == "peer_not_member" {
+            let rows = rig.denials().await;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].reason, "peer_not_member");
+        } else {
+            let rows = rig.rows().await;
+            assert_eq!(rows.len(), 1, "{case}");
+            if case == "judged" {
+                assert_eq!(rows[0].outcome, "served");
+            } else {
+                assert_eq!(rows[0].reason, "self_dial");
+            }
+        }
+    }
 }

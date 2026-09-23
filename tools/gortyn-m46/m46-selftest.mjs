@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 
 import { CRITERIA, derive, validate } from "./validate-m46-evidence.mjs";
 import { DEMO_PAYLOADS, judgeDemo, syntheticDemo } from "./demo-extract.mjs";
-import { DETACH_GRANT_ID, ENDPOINT_HEX, FORWARDING_RECORDS, SEAT_UUIDS, isMain, loadFleetFacts } from "./m46-common.mjs";
+import { DETACH_GRANT_ID, ENDPOINT_HEX, FORWARDING_RECORDS, SEAT_UUIDS, isMain, isoUs, loadFleetFacts } from "./m46-common.mjs";
 
 const REAL_TRANSCRIPTS = fileURLToPath(new URL("../../docs/prds/gortyn/results/transcripts", import.meta.url));
 const FACTS = loadFleetFacts(REAL_TRANSCRIPTS);
@@ -169,17 +169,20 @@ export function build(opts = {}) {
 
   // The Checkpoint — AVF (mac-dev → K, control) and container (odin-dev → mac-dev, second tier).
   const cpN = opts.checkpointN ?? 20;
+  const cpScheduledN = opts.checkpointScheduledN ?? cpN;
+  r1.push({ timestamp: iso(at(W1, 399.5)), event_kind: "sandbox.created", payload: { sandbox_id: SB_AVF, kind: "native_macos_vm" } });
   for (let i = 0; i < cpN; i++) {
     const t0 = at(W1, 400 + i * 2);
     dialed(r1, t0, { corr: `c-avf-${i}`, peer: K, sandbox: SB_AVF });
     served(k1, t0, { corr: `c-avf-${i}`, peer: R, peerHex: R_HEX, attested: SB_AVF, grant: CONTROL, verdict: (t) => allowed(t, CONTROL, false, R) });
   }
+  k1.push({ timestamp: iso(at(W1, 499.5)), event_kind: "sandbox.created", payload: { sandbox_id: SB_CTR, kind: "native_linux" } });
   for (let i = 0; i < cpN; i++) {
     const t0 = at(W1, 500 + i * 2);
     dialed(k1, t0, { corr: `c-ctr-${i}`, peer: R, sandbox: SB_CTR });
     served(r1, t0, { corr: `c-ctr-${i}`, peer: K, peerHex: K_HEX, attested: SB_CTR, grant: SECOND, verdict: (t) => allowed(t, SECOND, true, K) });
   }
-  const cpDriver = (tier, sb, dialer, holder, kind) => ({ leg: "checkpoint", tier, kind_requested: kind, dialer_seat: dialer, key_holder_seat: holder, forward_seat: SEAT_UUIDS[holder], frigg_destination: "core@192.168.1.21:22", recipe_id: "3b0b8f1e-6d1a-4c3e-9a57-0d7e2f6b9c11", recipe_name: `m46-checkpoint-${tier}`, n_scheduled: cpN, steps_exit_zero: cpN, sandbox_id: sb, launch_exit: 0, started: iso(at(W1, tier === "avf" ? 399 : 499)), ended: iso(at(W1, tier === "avf" ? 450 : 550)), launch_record: { launch: { sandbox_id: sb }, steps: Array.from({ length: cpN }, () => ({ exit_code: 0 })) } });
+  const cpDriver = (tier, sb, dialer, holder, kind) => ({ leg: "checkpoint", tier, kind_requested: kind, dialer_seat: dialer, key_holder_seat: holder, forward_seat: SEAT_UUIDS[holder], frigg_destination: "core@192.168.1.21:22", recipe_id: "3b0b8f1e-6d1a-4c3e-9a57-0d7e2f6b9c11", recipe_name: `m46-checkpoint-${tier}`, n_scheduled: cpScheduledN, steps_exit_zero: cpN, sandbox_id: sb, launch_exit: cpN < cpScheduledN ? 1 : 0, started: iso(at(W1, tier === "avf" ? 399 : 499)), ended: iso(at(W1, tier === "avf" ? 450 : 550)), launch_record: { launch: { sandbox_id: sb, kind: tier === "avf" ? "native_macos_vm" : "native_linux" }, steps: Array.from({ length: cpScheduledN }, (_, i) => ({ exit_code: i < cpN ? 0 : 255 })) } });
   F["M4.6-checkpoint-avf-driver.json"] = cpDriver("avf", SB_AVF, "mac-dev", "odin-dev", "native_vm");
   F["M4.6-checkpoint-container-driver.json"] = cpDriver("container", SB_CTR, "odin-dev", "mac-dev", "native");
 
@@ -198,7 +201,7 @@ export function build(opts = {}) {
     if (opts.g6KSignRow) k2.push(agentReq(at(W2, 12.5), { direction: "served", peer_device_uuid: R, correlation_id: corr, message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
     if (opts.g6Boot) k2.push(boot(at(W2, 12.8)));
     if (!opts.g6InstallEarly) k2.push(install);
-    k2.push(agentClose(at(W2, 13.5), { direction: "served", correlation_id: corr, reason: opts.kCloseIo ? "io" : "mesh_closed", requests: 3, presenting_endpoint_id: R_HEX }));
+    k2.push(agentClose(at(W2, 13.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: R_HEX }));
     r2.push(agentReq(at(W2, 13.6), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 13, request_index: 2, outcome: "refused", reason: "stream_lost", key_fingerprint: DEMO_FP }));
     r2.push(agentClose(at(W2, 13.61), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, reason: "mesh_closed", requests: 3 }));
     if (opts.g6Leak) k2.push(agentReq(at(W2, 20), { direction: "served", peer_device_uuid: R, correlation_id: "c-leak", message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
@@ -320,6 +323,35 @@ const byCorr = (c, mt) => (p) => p.correlation_id === c && (mt == null || p.mess
 const closeOf = (c) => (p, r) => r.event_kind === "agent.connection_closed" && p.correlation_id === c;
 const opt = (o) => ({ opts: o });
 
+// Exchange the last counted success with the first control, preserving
+// each stream, verdict and twin. Sorting and writeSet's numbering leave a
+// coherent chain: control, exhaustion, then the last counted success. The
+// single-seat forms leave the other seat's evidence alone, so neither
+// order guard can mask the other's pin.
+function swapBudgetSuccessAndControl(B, only = null) {
+  const d = B.F["M4.6-budget-driver.json"];
+  const counted = d.counted.at(-2);
+  const control = d.control[0];
+  const cLo = isoUs(counted.t_start), cHi = isoUs(counted.t_end);
+  const uLo = isoUs(control.t_start), uHi = isoUs(control.t_end);
+  const delta = uLo - cLo;
+  const move = (stamp) => {
+    const t = isoUs(stamp);
+    return t >= cLo && t <= cHi ? iso(t + delta) : t >= uLo && t <= uHi ? iso(t - delta) : stamp;
+  };
+  for (const seat of only === "K" ? ["odin-dev-w1"] : only === "R" ? ["mac-dev-w1"] : ["mac-dev-w1", "odin-dev-w1"]) {
+    for (const row of B.H[seat]) row.timestamp = move(row.timestamp);
+    B.H[seat].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  }
+  if (only === "K") return;
+  for (const inv of [counted, control]) { inv.t_start = move(inv.t_start); inv.t_end = move(inv.t_end); }
+  const log = "M4.6-budget-mesh-log-mac-dev.txt";
+  B.F[log] = B.F[log].trimEnd().split("\n").map((line) => {
+    const split = line.indexOf(" ");
+    return move(line.slice(0, split)) + line.slice(split);
+  }).sort((a, b) => a.localeCompare(b)).join("\n") + "\n";
+}
+
 /** `[label, edit | {opts}, needle]` — each refused by the assertion that prints `needle`. */
 export const MUTATIONS = [
   // The context: facts, harvests.
@@ -335,6 +367,7 @@ export const MUTATIONS = [
   ["g5 not the host door", (B) => { for (const r of rowsOf(B, "mac-dev-w1")) if (r.payload.correlation_id === "c-g5-4") r.payload.sandbox_id = SB_AVF; }, "g5: R: stream c-g5-4 did not come through the HOST door"],
   ["g5 an unmatched twin", (B) => { find(B, "odin-dev-w1", byCorr("c-g5-6", 13)).payload.correlation_id = "c-g5-6x"; }, "the sign join refused"],
   ["g5 K twin not R's host door", (B) => { for (const r of rowsOf(B, "odin-dev-w1")) if (r.payload.correlation_id === "c-g5-7") r.payload.peer_attested_sandbox_id = SB_AVF; }, "is not R's host door"],
+  ["g5 K refused a sign after its verdict", (B) => { const p = find(B, "odin-dev-w1", byCorr("c-g5-7", 13)).payload; p.outcome = "refused"; p.reason = "upstream_failed"; }, "expected served for the latency sample"],
   ["g5 K sign without its control verdict", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.allowed" && p.grant_id === CONTROL).payload.counted = true; }, "without its adjacent grant.allowed{…-control"],
   ["g5 a plane change on K mid-bracket", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.set_aging").event_kind = "grant.set_rejected"; }, "plane-change row(s) on K inside the bracket"],
   ["g5 a stream-open line dropped", (B) => { B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].split("\n").filter((l, i, a) => !(l.includes("stream accepted") && a.slice(0, i).filter((x) => x.includes("stream accepted")).length === 5)).join("\n"); }, "the open/stream join is off"],
@@ -361,8 +394,25 @@ export const MUTATIONS = [
   ["budget an aborted driver", (B) => { B.F["M4.6-budget-driver.json"].aborted = "counted #5 exited 255"; }, "the driver aborted"],
   ["budget a smaller budget than the record's", (B) => { B.F["M4.6-budget-driver.json"].budget = 19; }, "the driver ran a budget of 19, but the counted record allows 20"],
   ["budget more than one sign past the budget", (B) => { B.F["M4.6-budget-driver.json"].counted_n = 22; }, "exactly one past the budget is the exhaustion"],
+  ["budget no uncounted control after exhaustion", (B) => {
+    const d = B.F["M4.6-budget-driver.json"];
+    const first = d.control[0].t_start;
+    const last = d.control.at(-1).t_end;
+    d.control = [];
+    d.control_n = 0;
+    d.ended = d.counted.at(-1).t_end;
+    for (const seat of ["mac-dev-w1", "odin-dev-w1"]) B.H[seat] = B.H[seat].filter((r) => {
+      const c = /^c-b-(\d+)$/.exec(r.payload.correlation_id ?? "");
+      return !(c && Number(c[1]) >= d.counted_n)
+        && !(r.event_kind === "grant.allowed" && r.payload.grant_id === CONTROL && r.timestamp >= first && r.timestamp <= last);
+    });
+    B.F["M4.6-budget-mesh-log-mac-dev.txt"] = B.F["M4.6-budget-mesh-log-mac-dev.txt"].split("\n").filter((l) => !l || l.split(" ", 1)[0] <= d.ended).join("\n");
+  }, "at least one uncounted control after exhaustion is required"],
   ["budget a series short", (B) => { B.F["M4.6-budget-driver.json"].control.pop(); }, "not the planned lengths"],
-  ["budget an invocation maps to no stream", (B) => { const c = B.F["M4.6-budget-driver.json"].counted[7]; c.t_start = iso(at(W1, 900)); c.t_end = iso(at(W1, 901)); }, "invocations map to"],
+  ["budget a counted success after exhaustion", (B) => { swapBudgetSuccessAndControl(B); }, "the brackets must be valid with increasing starts"],
+  ["budget R's counted success after exhaustion", (B) => { swapBudgetSuccessAndControl(B, "R"); }, "the brackets must be valid with increasing starts"],
+  ["budget K's counted success after exhaustion", (B) => { swapBudgetSuccessAndControl(B, "K"); }, "K: sign twin 20 is not after its predecessor"],
+  ["budget an invocation maps to no stream", (B) => { const c = B.F["M4.6-budget-driver.json"].counted[7]; c.t_start = iso(at(W1, 210.25)); c.t_end = iso(at(W1, 210.3)); }, "invocations map to"],
   ["budget a stream no invocation made", opt({ extraBudgetStream: true }), "streams in the leg but 46 invocations"],
   ["budget not the host door", (B) => { for (const r of rowsOf(B, "mac-dev-w1")) if (r.payload.correlation_id === "c-b-3") r.payload.sandbox_id = SB_AVF; }, "budget: stream 3 did not come through the HOST door"],
   ["budget a counted stream unclean", (B) => { find(B, "mac-dev-w1", byCorr("c-b-3", 13)).payload.outcome = "refused"; }, "budget: R: stream c-b-3"],
@@ -377,15 +427,26 @@ export const MUTATIONS = [
   ["budget the exhausting verdict unattributed", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.denied" && p.reason === "budget_exhausted").payload.presenting_endpoint_id = ""; }, "expected grant.denied{budget_exhausted, presenting R}"],
   ["budget a spend before the leg", opt({ extraCountedAllow: true }), "21 counted grant.allowed on K, expected 20"],
   ["budget a re-dial after exhaustion", (B) => { let n = 0; B.F["M4.6-budget-driver.json"]; B.F["M4.6-budget-mesh-log-mac-dev.txt"] = B.F["M4.6-budget-mesh-log-mac-dev.txt"].split("\n").map((l) => (l.includes("stream accepted") && n++ === 30 ? l.replace("reused=true", "reused=false") : l)).join("\n"); }, "DIALED"],
-  ["budget K mesh-closed R mid-leg", (B) => { find(B, "odin-dev-w1", closeOf("c-b-25")).payload.reason = "mesh_closed"; }, "mesh_closed close row(s) on K for R"],
+  ["budget K mesh-closed R mid-leg", (B) => { find(B, "odin-dev-w1", closeOf("c-b-25")).payload.reason = "mesh_closed"; }, "non-eof close row(s) on K for R"],
+  ["budget R's connection died mid-leg", (B) => { find(B, "odin-dev-w1", closeOf("c-b-25")).payload.reason = "io"; }, "non-eof close row(s) on K for R during the leg (io)"],
   ["budget a set installed mid-leg", (B) => { const f = rowsOf(B, "odin-dev-w1").filter((r) => r.event_kind === "grant.set_aging"); f.at(-2).event_kind = "grant.set_installed"; }, "future/0111"],
   // The Checkpoint.
   ["checkpoint a driver without its sandbox", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].sandbox_id = null; }, "avf: the driver recorded no sandbox id"],
+  ["checkpoint an unscheduled accumulation", (B) => { for (const tier of ["avf", "container"]) { const d = B.F[`M4.6-checkpoint-${tier}-driver.json`]; d.n_scheduled = 0; d.steps_exit_zero = 0; d.launch_record.steps = []; } }, "n_scheduled must be a positive safe integer"],
+  ["checkpoint the scheduled N below the floor", (B) => { for (const tier of ["avf", "container"]) { const d = B.F[`M4.6-checkpoint-${tier}-driver.json`]; d.n_scheduled = 10; d.steps_exit_zero = 10; d.launch_record.steps = d.launch_record.steps.slice(0, 10); } }, "20 scheduled operations across both tiers, fewer than 30"],
+  ["checkpoint an incomplete launch record", (B) => { const d = B.F["M4.6-checkpoint-avf-driver.json"]; d.launch_record.steps.pop(); d.steps_exit_zero--; }, "the launch records 19 steps for 20 scheduled"],
+  ["checkpoint both tiers swapped", (B) => { for (const [tier, seat, requested, actual] of [["avf", "mac-dev-w1", "native", "native_linux"], ["container", "odin-dev-w1", "native_vm", "native_macos_vm"]]) { const d = B.F[`M4.6-checkpoint-${tier}-driver.json`]; d.kind_requested = requested; d.launch_record.launch.kind = actual; find(B, seat, (p, r) => r.event_kind === "sandbox.created" && p.sandbox_id === d.sandbox_id).payload.kind = actual; } }, "avf: requested native, expected native_vm"],
+  ["checkpoint the backend created another tier", (B) => { find(B, "mac-dev-w1", (p, r) => r.event_kind === "sandbox.created" && p.sandbox_id === SB_AVF).payload.kind = "native_linux"; }, "with kind native_macos_vm inside the driver's bracket"],
+  ["checkpoint the launch returned another tier", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].launch_record.launch.kind = "native_linux"; }, "with actual kind native_macos_vm"],
+  ["checkpoint the created row absent", (B) => { B.H["mac-dev-w1"] = B.H["mac-dev-w1"].filter((r) => !(r.event_kind === "sandbox.created" && r.payload.sandbox_id === SB_AVF)); }, "expected one sandbox.created"],
+  ["checkpoint the launch names another sandbox", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].launch_record.launch.sandbox_id = SB_CTR; }, "the launch must name sandbox"],
+  ["checkpoint the rows precede the run's bracket", (B) => { const d = B.F["M4.6-checkpoint-avf-driver.json"]; d.started = iso(at(W1, 600)); d.ended = iso(at(W1, 650)); }, "inside the driver's bracket"],
+  ["checkpoint the streams start after the run", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].ended = iso(at(W1, 399.8)); }, "a dialing tier contributed no forwarded sign"],
   ["checkpoint an unmatched twin", (B) => { find(B, "odin-dev-w1", byCorr("c-avf-3", 11)).payload.correlation_id = "c-avf-3x"; }, "avf: the join refused"],
   ["checkpoint a twin attested elsewhere", (B) => { for (const r of rowsOf(B, "odin-dev-w1")) if (r.payload.correlation_id === "c-avf-5") r.payload.peer_attested_sandbox_id = SB_CTR; }, "is not attested to sandbox"],
   ["checkpoint the container verdict uncounted", (B) => { const s = find(B, "mac-dev-w1", byCorr("c-ctr-2", 13)); const rows = rowsOf(B, "mac-dev-w1"); rows[rows.indexOf(s) - 1].payload.counted = false; }, "container: served sign"],
   ["checkpoint a tier with no forwarded sign", (B) => { for (const r of rowsOf(B, "mac-dev-w1")) if (r.payload.correlation_id?.startsWith("c-ctr-") && r.payload.message_type === 13) r.payload.outcome = "refused"; }, "contributed no forwarded sign"],
-  ["checkpoint under the scheduled N", opt({ checkpointN: 10 }), "fewer than the scheduled 30"],
+  ["checkpoint under the scheduled N", opt({ checkpointN: 10, checkpointScheduledN: 20 }), "fewer than the scheduled 30"],
   // G6 omission.
   ["g6 omission the wrong key held", (B) => { B.F["M4.6-g6-omission-hold.json"].key_fp = DETACH_FP; }, "g6 omission: the hold did not hold the leg key"],
   ["g6 omission held by an unknown process", (B) => { B.F["M4.6-g6-omission-hold.json"].mechanism = "unknown"; }, "is neither hold-askpass.sh nor hold-proxy.mjs"],
@@ -396,7 +457,8 @@ export const MUTATIONS = [
   ["g6 omission ssh timed out", (B) => { const d = B.F["M4.6-g6-omission-dial.json"]; d.ssh_stderr = "Connection closed by UNKNOWN port 65535"; }, "not the agent refusal"],
   ["g6 omission the dialer tore K down", (B) => { B.F["M4.6-g6-omission-mesh-log-mac-dev.txt"] += `${logTs(at(W2, 12))}  INFO mesh: conn_closed peer=${K_HEX} direction=we_dialed reason=revoked\n`; }, "tore its own connection to K down"],
   ["g6 omission the dialer's sign names another key", (B) => { find(B, "mac-dev-w2", byCorr("c-om", 13)).payload.key_fingerprint = DETACH_FP; }, "the dialer's held sign names"],
-  ["g6 omission K's close is eof", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.reason = "eof"; }, "expected {mesh_closed|io"],
+  ["g6 omission K's close is eof", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.reason = "eof"; }, "expected {mesh_closed,"],
+  ["g6 omission K's close is io", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.reason = "io"; }, "K's close is {io,"],
   ["g6 omission the twin failed in transport", (B) => { B.F["M4.6-g6-omission-twin.json"].stderr = "ssh: connect to host x.mesh port 22: Connection timed out"; }, "expected 255 with a publickey denial"],
   ["g6 omission the twin asked for a signature", (B) => { find(B, "mac-dev-w2", byCorr("c-om-twin", 11)).payload.message_type = 13; }, "the twin's streams carry a sign row"],
   ["g6 omission two attributed closes", (B) => { B.F["M4.6-g6-omission-mesh-log-mac-dev.txt"] += `${closeLine(at(W2, 13.56), "grant-revoked")}\n`; }, "the omission closes only the agent connection"],
@@ -471,9 +533,9 @@ export const RECORD_MUTATIONS = [
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-/// A LITERAL: 124 transcript mutations + 8 record mutations + the two-line
+/// A LITERAL: 141 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 134;
+export const EXPECTED_MUTATIONS = 151;
 
 // --- the runner ---------------------------------------------------------------
 
@@ -501,12 +563,6 @@ export function selfTest() {
     assert.equal(L.g6_detach.attributed_closes, 2, "the tenant and the they-dialed presence connection");
     assert.equal(clean.derivation.ceremonies.b.cert_not_after, new Date((B_ISSUED + 30 * 24 * 3600) * 1000).toISOString().replace(".000Z", "Z"));
 
-    // K's held close may read `io` (the pending read fails as the accept
-    // loop cancels): accepted, and recorded as observed.
-    writeSet(dir, build({ kCloseIo: true }));
-    const io = derive(dir);
-    if (io.problems.length) throw new Error(`the io-close set does not derive: ${JSON.stringify(io.problems)}`);
-    assert.equal(io.derivation.legs.g6_omission.k.close_reason, "io");
     // An unattributed close in the dial (a presence keepalive; `conn_*`
     // names no connection kind) is recorded, never gated.
     const keepalive = build();
@@ -529,6 +585,59 @@ export function selfTest() {
     const demoFinding = derive(dir);
     if (demoFinding.problems.length) throw new Error(`the demo-finding set does not derive: ${JSON.stringify(demoFinding.problems)}`);
     assert.equal(demoFinding.verdict, "FINDINGS");
+    // A K-side refusal after grant.allowed is a failed survival read, even
+    // when R's twin says served. Keep the demo's FINDINGS policy and derive
+    // its served count from the outcome, not the serving-seat direction.
+    const refusedDemo = syntheticDemo();
+    for (const r of refusedDemo.kRows) if (r.event_kind === "agent.request" && r.payload.message_type === 13) {
+      r.payload.outcome = "refused";
+      r.payload.reason = "upstream_failed";
+    }
+    writeSet(dir, build({ demo: refusedDemo }));
+    const refusedDemoFinding = derive(dir);
+    assert.deepEqual(refusedDemoFinding.problems, []);
+    assert.equal(refusedDemoFinding.verdict, "FINDINGS");
+    assert.equal(refusedDemoFinding.derivation.legs.demo.k.served_signs, 0);
+    assert(refusedDemoFinding.derivation.legs.demo.findings_text.some((f) => f.includes("K: 0 served sign twins, expected 3")));
+
+    // nowIsoUs may re-anchor backwards by a millisecond between an exit
+    // and the next start. The commands still have increasing starts and K
+    // records their signs in order; the shared boundary may overlap.
+    const reanchored = build();
+    const budgetDriver = reanchored.F["M4.6-budget-driver.json"];
+    budgetDriver.counted[6].t_end = iso(isoUs(budgetDriver.counted[7].t_start) + 1000);
+    writeSet(dir, reanchored);
+    const reanchoredResult = derive(dir);
+    assert.deepEqual(reanchoredResult.problems, []);
+    assert.equal(reanchoredResult.verdict, "PASS");
+    assert.equal(reanchoredResult.derivation.legs.budget.control_served, 25);
+
+    // The last AVF stream opens inside the run, but its sign finishes
+    // outside. Its earlier identities row cannot pull that sign into N.
+    const lateSign = build();
+    lateSign.F["M4.6-checkpoint-avf-driver.json"].ended = iso(at(W1, 438.01));
+    writeSet(dir, lateSign);
+    const lateSignResult = derive(dir);
+    assert.deepEqual(lateSignResult.problems, []);
+    assert.equal(lateSignResult.verdict, "PASS");
+    assert.equal(lateSignResult.derivation.legs.checkpoint.tiers.avf.forwarded_signs_served, 19);
+    assert.equal(lateSignResult.derivation.legs.checkpoint.total_forwarded_signs, 39);
+
+    // Signing may succeed before the remote command fails. Those completed
+    // signs still count, while the scheduled steps remain an honest record.
+    const failedSteps = build();
+    for (const tier of ["avf", "container"]) {
+      const d = failedSteps.F[`M4.6-checkpoint-${tier}-driver.json`];
+      d.launch_record.steps[0].exit_code = 255;
+      d.steps_exit_zero--;
+      d.launch_exit = 1;
+    }
+    writeSet(dir, failedSteps);
+    const failedStepsResult = derive(dir);
+    assert.deepEqual(failedStepsResult.problems, []);
+    assert.equal(failedStepsResult.verdict, "PASS");
+    assert.equal(failedStepsResult.derivation.legs.checkpoint.total_forwarded_signs, 40);
+    assert.equal(failedStepsResult.derivation.legs.checkpoint.tiers.avf.steps_exit_zero, 19);
 
     // The committed record built from the clean derivation validates.
     writeSet(dir, build());
