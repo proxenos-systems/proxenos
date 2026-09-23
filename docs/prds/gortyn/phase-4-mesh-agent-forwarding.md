@@ -831,6 +831,14 @@ ending the stream and its local connection — the pending request gets the
 FAILURE byte and its row records `stream_lost` (whose definition includes
 "or the reply violated the wire"), and the local `agent.connection_closed`
 row records `framing`; the key-holding seat observes only a reset (`io`).
+*Amended 2026-09-23 (the gortyn/4.6 whole-branch review, F-17; the
+operator's ruling).* The same holds for a violation on the key-holding seat's
+DECISION frame at open (an empty decision, an over-cap claim, bytes that do
+not decode). The dialer's handshake RESETS the stream, the door records the
+request row `peer_unreachable` (the row reason stays the path's), and it
+closes the local connection `framing`, not `mesh_closed`. Before the fix the
+handshake reported such a violation as an unreachable path, and the door
+closed `mesh_closed`.
 
 An unaccepted stream (refused at open, or timed out before its open) writes
 no close row — its open-time refusal row is its whole record — and neither

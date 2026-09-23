@@ -4956,7 +4956,11 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   unset forwarder, a failed dial and a failed handshake are
   `peer_unreachable`. A stream that died, whose reply violated the wire,
   whose gap timed out after a request was sent, or that was already over is
-  `stream_lost`. Neither is ever `upstream_*`: the pendings resolve through
+  `stream_lost`. A wire violation on the key-holding seat's DECISION frame
+  at open is still recorded `peer_unreachable`, but the handshake resets
+  the stream and the local connection closes `framing`, not `mesh_closed`
+  (the gortyn/4.6 review's ruling on F-17). Neither is ever `upstream_*`:
+  the pendings resolve through
   the core's own terminals and the door then overrides the row's
   outcome/reason/detail. Pinned by
   `a_failed_open_is_final_and_a_path_failure_is_never_an_upstream_fault`.
