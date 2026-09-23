@@ -4509,7 +4509,8 @@ impl MeshSupervisor {
         // names an op served over a2a — publishing it handler-less would be
         // an honest-signal violation, byzantion/4.2); `coord` iff this seat
         // serves the embedded coordinator (published AND consumed — derived
-        // coordinator polling).
+        // coordinator polling). The `ssh` and `agent` tenants publish
+        // nothing (`a_seat_serving_the_agent_tenant_publishes_no_agent_service`).
         let mut services = vec![crate::PRESENCE_SERVICE.to_string()];
         if cfg.a2a_handler.is_some() {
             services.push(crate::A2A_SERVICE.to_string());
@@ -9606,6 +9607,39 @@ mod tests {
         assert!(
             dial_again.closes().is_empty(),
             "the connection bound is serving-direction only"
+        );
+    }
+
+    /// gortyn/4.6 review F-72: `proxenos/agent/1` publishes NO directory
+    /// string (rules/mesh.md). The one exact services assertion elsewhere
+    /// runs with no agent handler, so a push gated on `agent_handler` would
+    /// have passed it. Here a seat that SERVES the agent tenant (and ssh,
+    /// its sibling) must still publish presence alone.
+    #[tokio::test]
+    async fn a_seat_serving_the_agent_tenant_publishes_no_agent_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let root = MeshRoot::generate();
+        let snap1 = snapshot_bytes(
+            &root,
+            1,
+            &[(id_s, "00000000-0000-4000-8000-0000000000d4")],
+            &[],
+        );
+        let paths = write_paths(dir.path(), &root, &snap1);
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.agent_handler = Some(StubAgent::retaining(&[]));
+        cfg.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        let (_tap, sup) = start_tapped(cfg).await;
+        assert_eq!(
+            sup.core.services,
+            vec![crate::PRESENCE_SERVICE.to_string()],
+            "a served agent (or ssh) tenant adds no directory string"
         );
     }
 
