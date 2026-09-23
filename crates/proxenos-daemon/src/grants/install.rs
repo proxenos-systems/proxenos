@@ -887,15 +887,31 @@ mod tests {
         );
     }
 
-    /// **gortyn/4.6 review F-51.** No source under `crates/*/src` installs a
-    /// GLOBAL tracing subscriber by hand. Test code must take the thread-local
+    /// **gortyn/4.6 review F-51.** No code under `crates/*/src` or
+    /// `crates/*/tests` installs a GLOBAL tracing subscriber — neither by hand
+    /// (`set_global_default`) nor through a subscriber builder's `.init()` /
+    /// `.try_init()`, which install one too. Test code takes the thread-local
     /// `set_default` guard: a global install panics the second time in one
     /// process — plain `cargo test`, and `gate.sh`'s fallback when nextest is
     /// missing — and makes every log-counting assertion racy. Nextest's
-    /// process-per-test hid both. Production binaries use the builder's
-    /// `.init()`, once, in `main`, which this does not match.
+    /// process-per-test hid both.
+    ///
+    /// Allowed: a binary's `src/main.rs` (production installs once, at
+    /// startup), and the explicit [`ALLOWED`] sites below, each with its
+    /// reason and its exact count, so a new install in those files still
+    /// fails.
     #[test]
     fn no_source_installs_a_global_tracing_subscriber() {
+        /// Files allowed a fixed number of builder `.try_init()` installs.
+        /// The live sandbox suites install an env-filtered diagnostic
+        /// subscriber for `--nocapture` runs: `try_init` never panics when
+        /// one is already installed, and none of them asserts on log
+        /// content, so neither failure the rule exists for can occur.
+        const ALLOWED: &[(&str, usize)] = &[
+            ("proxenos-sandbox/tests/integration/firecracker.rs", 4),
+            ("proxenos-sandbox/tests/integration/native_macos_vm.rs", 1),
+            ("proxenos-sandbox/tests/integration/native_windows_vm.rs", 1),
+        ];
         fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             let Ok(entries) = std::fs::read_dir(dir) else {
                 return;
@@ -909,30 +925,81 @@ mod tests {
                 }
             }
         }
+        /// The global installs in one source, by line (comments skipped).
+        /// A builder's `.init()` / `.try_init()` counts when a subscriber is
+        /// named on its line or in the 12 before it — the builder chain.
+        fn installs(src: &str) -> usize {
+            // Split so this test's own source is not a match.
+            let by_hand = concat!("set_global", "_default(");
+            let init = concat!(".in", "it()");
+            let try_init = concat!(".try_in", "it()");
+            let lines: Vec<&str> = src.lines().collect();
+            (0..lines.len())
+                .filter(|&n| {
+                    let line = lines[n].trim_start();
+                    if line.starts_with("//") {
+                        return false;
+                    }
+                    if line.contains(by_hand) {
+                        return true;
+                    }
+                    (line.contains(init) || line.contains(try_init))
+                        && lines[n.saturating_sub(12)..=n]
+                            .iter()
+                            .any(|l| l.contains("subscriber") || l.contains("Subscriber"))
+                })
+                .count()
+        }
         let crates = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
         let mut files = Vec::new();
         for krate in std::fs::read_dir(crates).expect("read crates/") {
-            rs_files(&krate.expect("crate entry").path().join("src"), &mut files);
+            let krate = krate.expect("crate entry").path();
+            rs_files(&krate.join("src"), &mut files);
+            rs_files(&krate.join("tests"), &mut files);
+        }
+        for must in ["grants/install.rs", "tests/integration/firecracker.rs"] {
+            assert!(
+                files.iter().any(|f| f.ends_with(must)),
+                "the scan must reach {must}, or it scanned the wrong tree"
+            );
+        }
+        let mut offenders = Vec::new();
+        for path in &files {
+            let found = installs(&std::fs::read_to_string(path).expect("read source"));
+            if found == 0 || path.ends_with("src/main.rs") {
+                continue;
+            }
+            let allowed = ALLOWED
+                .iter()
+                .find(|(suffix, _)| path.ends_with(suffix))
+                .map_or(0, |(_, count)| *count);
+            if found != allowed {
+                offenders.push(format!("{} ({found}, allowed {allowed})", path.display()));
+            }
         }
         assert!(
-            files.iter().any(|f| f.ends_with("grants/install.rs")),
-            "the scan must reach this very file, or it scanned the wrong tree"
-        );
-        // Split so this test's own source is not a match.
-        let needle = concat!("set_global", "_default(");
-        let offenders: Vec<String> = files
-            .iter()
-            .filter(|path| {
-                std::fs::read_to_string(path)
-                    .expect("read source")
-                    .contains(needle)
-            })
-            .map(|path| path.display().to_string())
-            .collect();
-        assert!(
             offenders.is_empty(),
-            "a global tracing subscriber is installed by hand in {offenders:?}; \
-             use `tracing::subscriber::set_default` (a thread-local guard)"
+            "a global tracing subscriber is installed in {offenders:?}; use \
+             `tracing::subscriber::set_default` (a thread-local guard), or allow-list \
+             the site with its reason"
+        );
+        // The needle must see the forms it exists for (the probes are split
+        // with `concat!` so this file is not its own match).
+        assert_eq!(
+            installs(concat!("tracing_subscriber::fmt()\n    .in", "it();")),
+            1
+        );
+        assert_eq!(
+            installs(concat!("let _ = tracing_subscriber::fmt().try_in", "it();")),
+            1
+        );
+        assert_eq!(
+            installs(concat!("tracing::subscriber::set_global", "_default(x)")),
+            1
+        );
+        assert_eq!(
+            installs(concat!("// tracing_subscriber::fmt().in", "it();")),
+            0
         );
     }
 
