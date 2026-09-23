@@ -6,8 +6,9 @@
 //! Kept out of `host_door.rs` so that file stays scrapeable by
 //! `door_sources()` — a test asserting on a reason string would otherwise red
 //! the door's single-producer pin for the wrong reason. Kept out of
-//! `forward_tests.rs` because that module is `cfg(all(test, unix))` and the
-//! selection is platform-neutral: the Windows lane must judge it too.
+//! `forward_tests.rs`, whose socket rig the pure selector does not need. Like
+//! everything under `mod agent` (which is `cfg(unix)` in main.rs), it runs on
+//! the macOS and Linux lanes only; the Windows lane never compiles it.
 
 use proxenos_capabilities::{Capability, CapabilityGrant};
 use proxenos_types::{CapabilityId, SessionId, UserId};
@@ -1135,7 +1136,7 @@ mod socket {
     /// refusal: the connect is non-blocking, so a live listener with a full
     /// backlog fails it AT ONCE — `EAGAIN` on Linux, `ECONNREFUSED` on XNU,
     /// where a dead socket says the same (review F-34). Both kernels' rows run
-    /// on every lane.
+    /// on both Unix lanes.
     #[test]
     fn a_stale_probe_timeout_is_undetermined_not_refused() {
         use super::super::host_door::{StaleProbe, stale_probe};

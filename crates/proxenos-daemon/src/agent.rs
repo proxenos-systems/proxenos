@@ -75,9 +75,10 @@ use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
 // on the mesh-less lane; the mesh adapter behind its seam is the gated half.
 pub(crate) mod forward;
 // gortyn/4.4: the HOST door's authority — the owner-armed pair's selector.
-// Not cfg-gated: the selection is platform-neutral logic, so the Windows lane
-// compiles and table-tests it even though the socket that reaches it is
-// Unix-only and the config key refuses on Windows.
+// No cfg gate of its own, but this whole module is `cfg(unix)` (`mod agent` in
+// main.rs), so the selector is compiled and table-tested on the macOS and
+// Linux lanes only; the Windows lane never builds it, and the config key
+// refuses there.
 pub(crate) mod host_door;
 #[cfg(all(unix, feature = "mesh"))]
 pub(crate) mod mesh_forward;
@@ -988,7 +989,8 @@ mod tests;
 #[cfg(all(test, unix))]
 mod forward_tests;
 
-// gortyn/4.4: the host door's SELECTOR twins. Not `unix`-gated — the pick is
-// platform-neutral, so the Windows lane judges it too.
+// gortyn/4.4: the host door's SELECTOR twins. No `unix` gate of their own,
+// but they live under `mod agent`, which is `cfg(unix)`: they run on the macOS
+// and Linux lanes, never on Windows.
 #[cfg(test)]
 mod host_door_tests;

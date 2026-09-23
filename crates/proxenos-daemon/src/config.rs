@@ -532,6 +532,15 @@ pub fn refuse_runtime_dir_if_in_state_dir(
 
 /// Make a path absolute and fold its dot components, without resolving
 /// symlinks.
+///
+/// Do NOT unify this with N12's lexical normalizer
+/// (`proxenos-kernel` `sandbox_create.rs` `paths_overlap`), though the two
+/// look alike. That one folds dots but never makes a path absolute: it
+/// compares exactly the spellings it is handed. Here the state dir comes from
+/// `--state-dir` as typed, so it can be relative.
+/// Under N12's rule a relative state dir would never prefix an absolute
+/// runtime dir, and the placement refusal above would pass exactly the
+/// configuration it exists to refuse (gortyn/4.6 review F-103).
 #[cfg_attr(windows, allow(dead_code))]
 fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
     let absolute = std::path::absolute(path)

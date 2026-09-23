@@ -164,10 +164,6 @@ impl HostDoor {
         }
     }
 
-    /// The owner's live armed pair for this door's seat, chosen fresh.
-    ///
-    /// A list error is an `Unarmed`, not a pass: the door fails CLOSED on a
-    /// store it cannot read.
     /// The seat's owner user, as the grant plane names it right now; `None` on
     /// a seat that has never accepted a client. Read per request by
     /// [`Self::armed_pair`], and once at a host connection's ENTRY so that a
@@ -181,6 +177,10 @@ impl HostDoor {
             .map(UserId)
     }
 
+    /// The owner's live armed pair for this door's seat, chosen fresh.
+    ///
+    /// A list error is an `Unarmed`, not a pass: the door fails CLOSED on a
+    /// store it cannot read.
     pub(crate) async fn armed_pair(
         &self,
         capabilities: &dyn CapabilityEngine,
@@ -241,7 +241,8 @@ impl HostDoor {
 /// The two halves, chosen INDEPENDENTLY, over rows the store has already
 /// narrowed to this owner's live User-bound capabilities of the two kinds.
 ///
-/// PURE, so its twins can table-drive and property-drive it on every lane.
+/// PURE, so its twins can table-drive and property-drive it on every Unix
+/// lane (`mod agent` is `cfg(unix)`; Windows never builds it).
 ///
 /// # Independently, and why that is the point
 ///
@@ -715,8 +716,8 @@ pub(super) enum StaleProbe {
 }
 
 /// Classify the probe: `Err` is the deadline elapsing, `Ok` is `connect(2)`'s
-/// own answer. Pure, and `xnu` is a parameter, so both platforms' rows run on
-/// every lane.
+/// own answer. Pure, and `xnu` is a parameter, so both kernels' rows run on
+/// both Unix lanes.
 ///
 /// The connect is NON-blocking (tokio, over mio, swallows only `EINPROGRESS`),
 /// so a live listener whose accept backlog is full does not block it — it
@@ -780,7 +781,7 @@ fn chmod_and_verify(path: &Path, daemon_uid: u32) -> anyhow::Result<(u64, u64)> 
 /// STRICT equality, so root is refused like anyone else: the door forwards
 /// under the OWNER's capabilities, and a root process is not that owner
 /// however much else it could do on this box. Pure, so the table twin runs it
-/// on every lane.
+/// on every Unix lane.
 ///
 /// What uid equality CAN distinguish: another user's process from this one's.
 /// What it CANNOT: one process at this uid from another — and that includes a

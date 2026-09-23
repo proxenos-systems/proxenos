@@ -1446,8 +1446,11 @@ async fn main() -> anyhow::Result<()> {
     // keys instead of failing loudly. Never fails startup.
     #[cfg(unix)]
     //
-    // Only in a directory the door could have been BOUND in: what the set-key
-    // path refuses to bind in, the unset-key path does not unlink in either.
+    // Only in a directory whose SHAPE the door's bind would accept
+    // (`verify_parent`: a real directory, this uid's, private). The set-key
+    // path's other early refusal, PLACEMENT (the runtime directory at or under
+    // --state-dir), is not applied here: this clear judges the directory, not
+    // where it sits.
     if launch.ssh_agent_forward_seat.is_none()
         && let Some(door) = proxenos_ipc::agent_door_socket_path(listener.socket_path())
         && let Some(runtime_dir) = door.parent()
