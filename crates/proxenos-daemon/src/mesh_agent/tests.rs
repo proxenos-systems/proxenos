@@ -323,6 +323,19 @@ impl Rig {
     /// an omission, a detach or any membership edit.
     fn install_expired(&self, seq: u64, binding: SshSigningBindingV1) {
         let now = now_unix();
+        self.install_window(seq, binding, now - 120, now - 60);
+    }
+
+    /// Install one plain record with the given validity window — an EXPIRED
+    /// one, or a SCHEDULED one whose window has not begun.
+    fn install_window(
+        &self,
+        seq: u64,
+        binding: SshSigningBindingV1,
+        not_before_unix: u64,
+        expires_at_unix: u64,
+    ) {
+        let now = now_unix();
         let record = self
             .root
             .mint_grant_record(
@@ -334,8 +347,8 @@ impl Rig {
                     seat_device_uuid: SEAT.into(),
                     class: GRANT_SSH_SIGNING_PROFILE_V1.class(),
                     binding: encode_binding(&Binding::SshSigningV1(binding)).unwrap(),
-                    not_before_unix: now - 120,
-                    expires_at_unix: now - 60,
+                    not_before_unix,
+                    expires_at_unix,
                     use_count: None,
                     human_in_loop: false,
                 },
@@ -776,6 +789,84 @@ async fn the_open_gate_refuses_an_unnamed_requester_and_admits_a_prompt_only_one
         matches!(rig.open(endpoint(2)).await, AgentOpenVerdict::Accepted(_)),
         "a prompt-marked record still NAMES its requester, so the stream opens"
     );
+}
+
+/// **gortyn/4.6 review F-37 + F-52.** A requester named ONLY by records whose
+/// window has ENDED is refused `grant_expired` — at open and per request —
+/// the reason the local door gives for the same lapse, not `no_matching_grant`
+/// ("you never had one"). A SCHEDULED record is not an expired one and stays
+/// `no_matching_grant`; so does a lapsed record naming somebody else.
+#[tokio::test]
+async fn a_requester_named_only_by_lapsed_records_is_refused_grant_expired() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let served = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(served, AgentOutcome::Reply(_)),
+        "{}",
+        describe(&served)
+    );
+    rig.seen.lock().unwrap().clear();
+
+    // The record lapses under the open stream: the next request is refused.
+    rig.install_expired(2, rig.binding(&[PEER]));
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "grant_expired"),
+        "per request: {}",
+        describe(&outcome)
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 2, "the served identities row, then the refusal");
+    assert_eq!(rows[1].reason, "grant_expired");
+    assert_eq!(rows[1].peer_device_uuid, PEER);
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "the upstream is never asked"
+    );
+
+    // And a fresh open says the same.
+    let verdict = rig.open(endpoint(2)).await;
+    assert!(
+        matches!(&verdict, AgentOpenVerdict::Refused { reason } if reason == "grant_expired"),
+        "at open: a requester whose only records lapsed"
+    );
+    let denials = rig.denials().await;
+    assert_eq!(
+        denials.last().map(|d| d.reason.as_str()),
+        Some("grant_expired")
+    );
+
+    // A lapsed record naming somebody ELSE: this requester never had one.
+    rig.install_expired(3, rig.binding(&[OTHER]));
+    assert!(matches!(
+        rig.open(endpoint(2)).await,
+        AgentOpenVerdict::Refused { reason } if reason == "no_matching_grant"
+    ));
+
+    // A SCHEDULED record naming this requester (F-52): not started is not
+    // expired.
+    let now = now_unix();
+    rig.install_window(4, rig.binding(&[PEER]), now + 3600, now + 7200);
+    assert!(matches!(
+        rig.open(endpoint(2)).await,
+        AgentOpenVerdict::Refused { reason } if reason == "no_matching_grant"
+    ));
 }
 
 /// The seat's OWN faults refuse under their own reasons, never as

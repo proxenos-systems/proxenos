@@ -458,11 +458,10 @@ impl AgentHandler for KernelAgentHandler {
                 }
             }
             Ok(found) if !found.named => {
-                inner
-                    .deny_open(peer, &requester, DenyReason::NoMatchingGrant, &gate)
-                    .await;
+                let reason = unnamed_reason(&found);
+                inner.deny_open(peer, &requester, reason, &gate).await;
                 AgentOpenVerdict::Refused {
-                    reason: DenyReason::NoMatchingGrant.as_str().to_owned(),
+                    reason: reason.as_str().to_owned(),
                 }
             }
             Ok(_) => AgentOpenVerdict::Accepted(Box::new(KeyHoldingSession::new(
@@ -493,6 +492,23 @@ impl AgentHandler for KernelAgentHandler {
             .covered_signing_keys_against(Requester::Peer(&requester), set, now)
             .iter()
             .any(|covered| covered == key_fp)
+    }
+}
+
+/// Why a member that no CURRENT record names is refused, at open and per
+/// request alike (gortyn/4.6 review F-37).
+///
+/// A requester named only by records whose window has ENDED is told
+/// `grant_expired` — the reason this seat's local door gives for the same
+/// lapse, and the one that sends an operator to renew rather than to mint.
+/// `grant_expired` is already registered and the dialing seat's relay gate
+/// passes it. A scheduled record never counts as expired (F-52), so a grant
+/// that has not started yet stays `no_matching_grant`.
+fn unnamed_reason(found: &proxenos_grants::SigningRecordsNaming) -> DenyReason {
+    if found.named_by_expired {
+        DenyReason::GrantExpired
+    } else {
+        DenyReason::NoMatchingGrant
     }
 }
 
@@ -718,14 +734,15 @@ impl AgentSession for KeyHoldingSession {
                 .signing_records_naming_against(Requester::Peer(&requester), &set, now)
             {
                 Ok(found) if found.named => found.keys,
-                Ok(_) => {
+                Ok(found) => {
+                    let reason = unnamed_reason(&found);
                     refuse(
                         inner,
                         connection_id,
                         open,
                         peer,
                         &requester,
-                        DenyReason::NoMatchingGrant.as_str(),
+                        reason.as_str(),
                         message.first().copied().unwrap_or_default(),
                         index,
                         &gate,
@@ -733,7 +750,7 @@ impl AgentSession for KeyHoldingSession {
                     .await;
                     *local_close = Some("mesh_closed");
                     return AgentOutcome::RefusedThenEnd {
-                        reason: DenyReason::NoMatchingGrant.as_str().to_owned(),
+                        reason: reason.as_str().to_owned(),
                     };
                 }
                 Err(reason) => {
