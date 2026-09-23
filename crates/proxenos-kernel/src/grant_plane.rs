@@ -681,27 +681,24 @@ impl GrantPlane {
     /// Current signing-key coverage for the local broker's identities filter.
     /// This is a read without spending, sharing the grant crate's membership,
     /// lifetime and requester rules. A signature still requires `verify`.
+    ///
+    /// The live-handle entry point DELEGATES to
+    /// [`Self::covered_signing_keys_against`] rather than restating it: the
+    /// local door's identities filter and the key-holding seat's must apply
+    /// the same filters (P4-18), and a copy is where they would drift
+    /// (gortyn/4.6 review F-101). The `verify` / `verify_against` split,
+    /// applied the same way.
     pub fn covered_signing_keys(
         &self,
         requester: proxenos_grants::Requester<'_>,
         now_unix: u64,
     ) -> Vec<String> {
-        let Some(subject) = self.subject_user() else {
-            return Vec::new();
-        };
         let snapshot = self
             .authorized
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let Some(seat) = snapshot.sole_device_uuid_of(&self.local_endpoint_id) else {
-            return Vec::new();
-        };
-        let installed = self.installed();
-        proxenos_grants::covered_signing_keys(
-            requester,
-            &self.ctx(&snapshot, seat, &subject, installed.as_deref(), now_unix),
-        )
+        self.covered_signing_keys_against(requester, &snapshot, now_unix)
     }
 
     /// [`Self::covered_signing_keys`] answered against a CALLER-SUPPLIED
