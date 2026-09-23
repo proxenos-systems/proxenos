@@ -395,55 +395,12 @@ impl NativeLinuxBackend {
         by_session: SessionId,
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
-        let agent_mount = spec.mounts.iter().find_map(|mount| match mount {
-            Mount::AgentSocket {
-                capability_id,
-                forward_target_device_uuid,
-                forward_capability_id,
-            } => Some((
-                *capability_id,
-                forward_target_device_uuid.as_deref(),
-                *forward_capability_id,
-            )),
-            _ => None,
-        });
         // gortyn/4.3: the gate's ORDER is unchanged and so is every local
-        // refusal. The only new input is the mount's forward target, handed
-        // to the sink so it can answer for the right plane (`[mesh]` for a
-        // forwarding mount, the upstream socket for a local one) — this
-        // backend decides nothing about either.
-        let agent_channel = match agent_mount {
-            None => None,
-            Some((capability, forward_target, forward_capability)) => {
-                if !spec.mounts.contains(&Mount::DaemonSocket) {
-                    return Err(SandboxError::FeatureUnsupported(
-                        "agent socket requires the sandbox control directory".into(),
-                    ));
-                }
-                if self
-                    .agent
-                    .as_ref()
-                    .is_none_or(|sink| !sink.available(forward_target))
-                {
-                    return Err(SandboxError::ResourceUnavailable(
-                        crate::agent::agent_unavailable_refusal(forward_target).into(),
-                    ));
-                }
-                let Some(capability) = capability else {
-                    return Err(SandboxError::ResourceUnavailable(
-                        "SSH-agent presence capability was not resolved".into(),
-                    ));
-                };
-                Some(crate::agent::PlannedAgentChannel {
-                    capability,
-                    forward: crate::agent::plan_agent_forward(
-                        forward_target,
-                        forward_capability,
-                        &spec.recipe_content_hash,
-                    )?,
-                })
-            }
-        };
+        // refusal; the mount's forward target goes to the sink so it answers
+        // for the right plane — this backend decides nothing about either.
+        // The container tier's agent socket lives in the control-directory
+        // bind, hence `needs_control_dir`.
+        let agent_channel = crate::agent::plan_agent_channel(&spec, self.agent.as_deref(), true)?;
         // Reject WASM specs early: this backend handles native-Linux
         // only. WASM lands in 4.6's WasmSandboxBackend.
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {

@@ -163,6 +163,66 @@ pub fn plan_agent_forward(
     }
 }
 
+/// The SSH-agent create gate every Unix tier runs, in its ONE order (gortyn/4.6
+/// review F-98: it was three verbatim copies). `Ok(None)` = the spec asks for
+/// no channel. Otherwise, each refusal before any backend work:
+/// 1. `needs_control_dir` (the container tier only) and no `DaemonSocket`
+///    mount — its agent socket lives in the control-directory bind; a VM
+///    tier's `/run/proxenos` is its own tmpfs, so it passes `false`;
+/// 2. no sink, or a sink not `available` for this mount's plane — the text
+///    from [`agent_unavailable_refusal`];
+/// 3. an unresolved presence capability (re-checked per REQUEST by the daemon
+///    door; here it only has to exist);
+/// 4. a forward half that is not a pair ([`plan_agent_forward`]).
+///
+/// The first agent mount is the one planned; the kernel's create door refuses
+/// a duplicate directive first.
+pub fn plan_agent_channel(
+    spec: &crate::SandboxSpec,
+    sink: Option<&dyn AgentConnectionSink>,
+    needs_control_dir: bool,
+) -> Result<Option<PlannedAgentChannel>, SandboxError> {
+    let Some((capability, forward_target, forward_capability)) =
+        spec.mounts.iter().find_map(|mount| match mount {
+            crate::Mount::AgentSocket {
+                capability_id,
+                forward_target_device_uuid,
+                forward_capability_id,
+            } => Some((
+                *capability_id,
+                forward_target_device_uuid.as_deref(),
+                *forward_capability_id,
+            )),
+            _ => None,
+        })
+    else {
+        return Ok(None);
+    };
+    if needs_control_dir && !spec.mounts.contains(&crate::Mount::DaemonSocket) {
+        return Err(SandboxError::FeatureUnsupported(
+            "agent socket requires the sandbox control directory".into(),
+        ));
+    }
+    if sink.is_none_or(|sink| !sink.available(forward_target)) {
+        return Err(SandboxError::ResourceUnavailable(
+            agent_unavailable_refusal(forward_target).into(),
+        ));
+    }
+    let Some(capability) = capability else {
+        return Err(SandboxError::ResourceUnavailable(
+            "SSH-agent presence capability was not resolved".into(),
+        ));
+    };
+    Ok(Some(PlannedAgentChannel {
+        capability,
+        forward: plan_agent_forward(
+            forward_target,
+            forward_capability,
+            &spec.recipe_content_hash,
+        )?,
+    }))
+}
+
 /// Daemon-injected local agent service. No private key crosses this seam.
 pub trait AgentConnectionSink: Send + Sync {
     /// Whether the daemon can serve this mount: for a LOCAL mount
@@ -311,6 +371,144 @@ mod forwarding_tests {
                 "{label}: {err:?}"
             );
         }
+    }
+
+    /// gortyn/4.6 review F-98: the ONE create gate every Unix tier runs —
+    /// each refusal, in its order, and both admissions. Pure over the spec
+    /// and a stub sink, so it runs on every lane (the backends' own gate
+    /// tests are per-platform).
+    #[test]
+    fn plan_agent_channel_refuses_in_order_and_plans_both_planes() {
+        struct Sink(bool);
+        impl AgentConnectionSink for Sink {
+            fn available(&self, _forward_target: Option<&str>) -> bool {
+                self.0
+            }
+            fn open(&self, _scope: AgentScope) -> AgentChannelHandle {
+                unreachable!("the gate never opens")
+            }
+            fn open_forward(&self, _: AgentScope, _: AgentForwardScope) -> AgentChannelHandle {
+                unreachable!("the gate never opens")
+            }
+        }
+        let spec = |mounts: Vec<crate::Mount>| crate::SandboxSpec {
+            kind_requested: crate::SandboxKindRequest::Native,
+            limits: crate::ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 500,
+                pids_max: Some(64),
+                wall_time: std::time::Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts,
+            env: vec![],
+            networking: crate::NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: crate::spec::WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "gate".into(),
+            recipe_content_hash: "hash".into(),
+            name_hint: "gate".into(),
+        };
+        let presence = proxenos_types::CapabilityId(Uuid::new_v4());
+        let forward_cap = proxenos_types::CapabilityId(Uuid::new_v4());
+        let agent = |capability, target: Option<&str>, forward| crate::Mount::AgentSocket {
+            capability_id: capability,
+            forward_target_device_uuid: target.map(str::to_owned),
+            forward_capability_id: forward,
+        };
+        let up = Sink(true);
+        let down = Sink(false);
+        let refusal = |result: Result<Option<PlannedAgentChannel>, SandboxError>| match result {
+            Err(SandboxError::FeatureUnsupported(m) | SandboxError::ResourceUnavailable(m)) => m,
+            other => panic!("expected a typed refusal, got {other:?}"),
+        };
+
+        // No agent mount: nothing planned, whatever else is missing.
+        assert_eq!(plan_agent_channel(&spec(vec![]), None, true).unwrap(), None);
+
+        let local = agent(Some(presence), None, None);
+        // 1. The container tier's control-directory precondition comes first
+        //    — before even a missing sink.
+        assert_eq!(
+            refusal(plan_agent_channel(&spec(vec![local.clone()]), None, true)),
+            "agent socket requires the sandbox control directory"
+        );
+        // ...and a VM tier has none.
+        assert_eq!(
+            refusal(plan_agent_channel(&spec(vec![local.clone()]), None, false)),
+            agent_unavailable_refusal(None)
+        );
+        let with_dir = |m: crate::Mount| spec(vec![crate::Mount::DaemonSocket, m]);
+        // 2. No sink, or a sink unavailable for this mount's plane.
+        assert_eq!(
+            refusal(plan_agent_channel(&with_dir(local.clone()), None, true)),
+            agent_unavailable_refusal(None)
+        );
+        assert_eq!(
+            refusal(plan_agent_channel(
+                &with_dir(agent(Some(presence), Some(TARGET), Some(forward_cap))),
+                Some(&down),
+                true
+            )),
+            agent_unavailable_refusal(Some(TARGET))
+        );
+        // 3. The presence capability must be resolved — checked after the sink.
+        assert_eq!(
+            refusal(plan_agent_channel(
+                &with_dir(agent(None, None, None)),
+                Some(&down),
+                true
+            )),
+            agent_unavailable_refusal(None)
+        );
+        assert_eq!(
+            refusal(plan_agent_channel(
+                &with_dir(agent(None, None, None)),
+                Some(&up),
+                true
+            )),
+            "SSH-agent presence capability was not resolved"
+        );
+        // 4. The forward half is a pair.
+        assert!(
+            refusal(plan_agent_channel(
+                &with_dir(agent(Some(presence), Some(TARGET), None)),
+                Some(&up),
+                true
+            ))
+            .contains("forwarding directive is not resolved")
+        );
+        // Both planes plan.
+        assert_eq!(
+            plan_agent_channel(&with_dir(local), Some(&up), true).unwrap(),
+            Some(PlannedAgentChannel {
+                capability: presence,
+                forward: None
+            })
+        );
+        assert_eq!(
+            plan_agent_channel(
+                &spec(vec![agent(Some(presence), Some(TARGET), Some(forward_cap))]),
+                Some(&up),
+                false
+            )
+            .unwrap(),
+            Some(PlannedAgentChannel {
+                capability: presence,
+                forward: Some(AgentForwardScope {
+                    target_device_uuid: TARGET.into(),
+                    capability: forward_cap,
+                    recipe_content_hash: "hash".into(),
+                })
+            })
+        );
     }
 
     /// The selection is the only thing a backend contributes, so it is pinned
