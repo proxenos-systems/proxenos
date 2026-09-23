@@ -2214,10 +2214,19 @@ impl SupervisorCore {
         // `retains_key` asks `covered_signing_keys`, never `verify`: the
         // ledger and staleness are skipped by design, so the sweep never
         // spends and a count-of-1 record's connection survives exhaustion.
-        // An unresolvable peer retains nothing — and the membership clause
-        // above has already closed it, which is why clause order is
-        // load-bearing here too.
-        let agent_kill: Vec<ConnKey> = match &self.agent_handler {
+        // An unresolvable peer retains nothing. A peer outside the set has
+        // already been closed by the membership clause above, which is why
+        // clause order is load-bearing here too. A peer still IN the set
+        // whose cert has lapsed is not: `contains` is time-blind between
+        // installs (`future/0120`), so it reaches this clause, and the
+        // handler's resolution (which refuses a lapsed cert) retains nothing
+        // for it. That close is attributed `revoked`, not `grant-revoked`:
+        // expiry is membership loss (threat-model ruling 3), and
+        // `grant-revoked` is reserved for grant omission (ruling 2). The
+        // expiry test is here rather than inside `retains_key`, so that seam
+        // keeps its one question (is this key still covered?).
+        let now = now_unix();
+        let agent_kill: Vec<(ConnKey, Input)> = match &self.agent_handler {
             // No handler means no ALPN means no SERVING `ConnKind::Agent`
             // entry can exist (an outbound dial-leg entry can — and is
             // exactly what the direction conjunct excludes), so on a
@@ -2239,16 +2248,30 @@ impl SupervisorCore {
                                     && c.direction == Direction::TheyDialed
                                     && c.served_keys.iter().any(|k| !h.retains_key(*peer, &set, k))
                             })
-                            .map(|c| ConnKey {
-                                peer: *peer,
-                                id: c.id,
+                            .map(|c| {
+                                let key = ConnKey {
+                                    peer: *peer,
+                                    id: c.id,
+                                };
+                                // Inclusive of the instant, as `verify_cert`
+                                // and the handler's resolution both read it.
+                                // `None` (unbound) is not an expiry.
+                                let lapsed = set
+                                    .sole_device_uuid_of(peer)
+                                    .and_then(|uuid| set.not_after_of(uuid))
+                                    .is_some_and(|not_after| not_after < now);
+                                if lapsed {
+                                    (key, Input::Revoked)
+                                } else {
+                                    (key, Input::GrantRevoked)
+                                }
                             })
                     })
                     .collect()
             }
         };
-        for key in agent_kill {
-            self.terminate(key, Input::GrantRevoked, None);
+        for (key, input) in agent_kill {
+            self.terminate(key, input, None);
         }
     }
 
@@ -10026,6 +10049,117 @@ mod tests {
         assert!(
             !core.agent_slots.contains_key(&id_d),
             "the slot counter is dropped with the peer's last agent connection"
+        );
+    }
+
+    /// gortyn/4.6 review F-15: a requester whose cert has LAPSED, while the
+    /// installed set still carries it (membership is time-blind between
+    /// installs, `future/0120`), loses its served keys through the agent
+    /// clause — and that close is attributed to MEMBERSHIP (`revoked`),
+    /// never to grant omission (`grant-revoked`). Threat-model rulings 2
+    /// and 3.
+    ///
+    /// The control is a second, in-window requester whose key lost coverage
+    /// in the same sweep: it keeps `grant-revoked`. The `contains`
+    /// assertion is what makes this the agent clause's attribution and not
+    /// the membership clause's: that clause would also say `revoked`.
+    #[tokio::test]
+    async fn a_lapsed_requesters_agent_conn_closes_revoked_not_grant_revoked() {
+        const KEY_D: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        const KEY_E: &str = "SHA256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        let sk = random_secret();
+        let (id_self, id_d, id_e) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_e, "00000000-0000-4000-8000-0000000000ee"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
+        core.agent_handler = Some(agent.clone());
+
+        let mut conns = Vec::new();
+        for (peer, served) in [(id_d, KEY_D), (id_e, KEY_E)] {
+            let conn = StubConn::with_alpn(peer, crate::AGENT_ALPN);
+            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            let key = ConnKey {
+                peer,
+                id: core.registry[&peer]
+                    .iter()
+                    .find(|c| c.kind == ConnKind::Agent)
+                    .unwrap()
+                    .id,
+            };
+            assert_eq!(core.record_served_key(key, served.to_string()), Ok(()));
+            conns.push(conn);
+        }
+
+        // The same members, but D's cert lapsed a minute ago. The set is
+        // built as of an hour ago, when that cert was in its window — the
+        // shape of a set installed before the lapse and not yet replaced.
+        let now = now_unix();
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| {
+                let mut payload = member_payload(*id, dev);
+                if *id == id_d {
+                    payload.not_after_unix = now - 60;
+                }
+                root.mint(payload).unwrap()
+            })
+            .collect();
+        let lapsed = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            now - 3600,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert!(
+            lapsed.contains(&id_d),
+            "the lapsed requester must still be IN the set, or the membership \
+             clause (not the agent clause) is what closes it"
+        );
+        *authorized.write().unwrap() = lapsed;
+
+        // What the real handler answers for both: D resolves to nothing (a
+        // lapsed cert), E's key lost its grant.
+        agent.revoke(KEY_D);
+        agent.revoke(KEY_E);
+        core.sweep();
+
+        assert_eq!(
+            conns[0].closes(),
+            vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+            "a lapsed requester's agent connection closes as membership loss"
+        );
+        assert_eq!(
+            conns[1].closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "an in-window requester's coverage loss stays grant-revoked"
         );
     }
 
