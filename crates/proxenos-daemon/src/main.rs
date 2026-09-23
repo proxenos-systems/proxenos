@@ -1417,6 +1417,12 @@ async fn main() -> anyhow::Result<()> {
             spellings.push(canonical);
         }
         let _ = kernel.runtime_dir.set(spellings);
+        // With the directory, the hook names the two listeners in it exactly
+        // (the door is derived from this name): a bind BELOW the directory
+        // that names neither reaches neither, and is not warned about.
+        if let Some(name) = listener.socket_path().file_name() {
+            let _ = kernel.ipc_socket_name.set(name.to_owned());
+        }
     }
 
     // gortyn/4.4 P4-48: an unset seat means no door, so a socket an earlier run
