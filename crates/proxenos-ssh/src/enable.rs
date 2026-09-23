@@ -2647,7 +2647,7 @@ mod tests {
         let host_first = "Host *\n    ServerAliveInterval 30\nInclude config.d/proxenos\n";
         let match_first = "Match all\n  Include ~/.ssh/config.d/*\nHost x\n  User y\n";
         let mixed = "Host work\n  Include work.conf config.d/proxenos\n";
-        let rows: [(Option<&str>, Option<&str>); 15] = [
+        let rows: [(Option<&str>, Option<&str>); 17] = [
             (None, Some("Include config.d/proxenos\n")),
             (Some(""), Some("Include config.d/proxenos\n")),
             (
@@ -2704,6 +2704,20 @@ mod tests {
                 Some(
                     "Include config.d/proxenos\n\"IdentityAgent\" /tmp/mine.sock\nInclude ~/.ssh/config.d/*\n",
                 ),
+            ),
+            // Review round 2: the directive is NEITHER the first line NOR the
+            // line directly above the Include — a comment header above it, a
+            // comment and a blank gap below it — so a `buried` that looked
+            // only at `.first()` or `.last()` of the lines above goes red.
+            (
+                Some("# my header\nIdentityAgent /tmp/mine.sock\n# gap\n\nInclude config.d/*\n"),
+                Some(
+                    "Include config.d/proxenos\n# my header\nIdentityAgent /tmp/mine.sock\n# gap\n\nInclude config.d/*\n",
+                ),
+            ),
+            (
+                Some("# my header\n\nServerAliveInterval 30\n\n# gap\nInclude config.d/proxenos\n"),
+                Some("Include config.d/proxenos\n# my header\n\nServerAliveInterval 30\n\n# gap\n"),
             ),
             // Only comments, blank lines and other Includes above it: global.
             (
