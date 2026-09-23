@@ -645,7 +645,14 @@ function deriveG6(ctx, leg, nonReq) {
   if (verdicts.length !== 1 || verdicts[0].event_kind !== "grant.allowed" || verdicts[0].payload.grant_id !== L.grant || verdicts[0].payload.counted !== L.counted) {
     fail(`between C's identities and its close, K shows ${verdicts.map((v) => `${v.event_kind}{${v.payload.grant_id ?? v.payload.reason}}`).join(",") || "no verdict"}, expected one grant.allowed{${L.grant}, counted:${L.counted}} (the held sign was past its verdict)`); return null;
   }
-  if (!(verdicts[0].sequence < inst.sequence && inst.sequence < ks.close.sequence)) { fail(`K's order is verdict ${verdicts[0].sequence}, install ${inst.sequence}, close ${ks.close.sequence} — expected verdict < install < close`); return null; }
+  // Verdict < install and verdict < close are causal, so they are read by
+  // sequence. Install < close is NOT: the grant poller wakes the sweep before
+  // it appends `grant.set_installed`, the snapshot row goes through the audit
+  // pump, and the close row is appended by a separately spawned writer — the
+  // install row usually wins, by task hops only. So the close is placed
+  // against the hold's rename on K's clock, the rule the stamps below use.
+  if (!(verdicts[0].sequence < inst.sequence && verdicts[0].sequence < ks.close.sequence)) { fail(`K's order is verdict ${verdicts[0].sequence}, install ${inst.sequence}, close ${ks.close.sequence} — expected verdict < install and verdict < close`); return null; }
+  if (!(isoUs(hold.t_install) <= tsOf(ks.close))) { fail(`the close predates the hold's rename (K's close row ${ks.close.timestamp}, the rename ${hold.t_install}) — the close was not the revocation's`); return null; }
   // K's close: `mesh_closed`. The sweep is the seat's own close, and the
   // supervisor cancels the connection's token before it closes, so the held
   // stream's row cannot read `io` whichever arm noticed first (pinned by

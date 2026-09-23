@@ -209,8 +209,10 @@ export function build(opts = {}) {
     k2.push(allowed(at(W2, 11.95), DEMO, true, R));
     if (opts.g6KSignRow) k2.push(agentReq(at(W2, 12.5), { direction: "served", peer_device_uuid: R, correlation_id: corr, message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
     if (opts.g6Boot) k2.push(boot(at(W2, 12.8)));
+    const kClose = agentClose(at(W2, 13.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: R_HEX });
+    if (opts.g6CloseFirst) k2.push(kClose);
     if (!opts.g6InstallEarly) k2.push(install);
-    k2.push(agentClose(at(W2, 13.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: R_HEX }));
+    if (!opts.g6CloseFirst) k2.push(kClose);
     r2.push(agentReq(at(W2, 13.6), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 13, request_index: 2, outcome: "refused", reason: "stream_lost", key_fingerprint: DEMO_FP }));
     r2.push(agentClose(at(W2, 13.61), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, reason: "mesh_closed", requests: 3 }));
     if (opts.g6Leak) k2.push(agentReq(at(W2, 20), { direction: "served", peer_device_uuid: R, correlation_id: "c-leak", message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
@@ -238,10 +240,13 @@ export function build(opts = {}) {
     // before the dial driver's polled `t_close_observed` (113.7) — accepted;
     // the mutation moves it before the close.
     x2.push({ timestamp: iso(at(W2, opts.xSelfInstall ? 112.5 : 113.65)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "coordinator" } });
-    k2.push({ timestamp: iso(at(W2, 113.0)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "file" } });
+    const snap25 = { timestamp: iso(at(W2, 113.0)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "file" } };
+    const kClose = agentClose(at(W2, 113.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: X_HEX });
+    if (opts.g6CloseFirst) k2.push(kClose);
+    k2.push(snap25);
     const set7 = { timestamp: iso(at(W2, 114.0)), event_kind: "grant.set_installed", payload: { seq: 7, revoked_grant_ids: [COUNTED, CONTROL, DETACH_GRANT_ID, SECOND], records_verified: 6, source: "file", issued_at_unix: B_ISSUED } };
     if (opts.set7BeforeClose) k2.push(set7);
-    k2.push(agentClose(at(W2, 113.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: X_HEX }));
+    if (!opts.g6CloseFirst) k2.push(kClose);
     if (!opts.set7BeforeClose) k2.push(set7);
     // The install tick judges the new set and, with 30-day certs, reports it
     // aging at once — carrying B's re-minted cert deadline.
@@ -488,7 +493,8 @@ export const MUTATIONS = [
   ["g6 omission no seq-6 install", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_installed" && p.seq === 6).payload.seq = 66; }, "grant.set_installed{seq 6} row(s) on K, expected one"],
   ["g6 omission the wrong record revoked", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_installed" && p.seq === 6).payload.revoked_grant_ids = [CONTROL]; }, "seq 6 revokes"],
   ["g6 omission the verdict uncounted", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.allowed" && p.grant_id === DEMO).payload.counted = false; }, `expected one grant.allowed{${DEMO}, counted:true}`],
-  ["g6 omission the install before the verdict", opt({ g6InstallEarly: true }), "expected verdict < install < close"],
+  ["g6 omission the install before the verdict", opt({ g6InstallEarly: true }), "expected verdict < install"],
+  ["g6 omission the close before the rename", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).timestamp = iso(at(W2, 12.08)); }, "g6 omission: the close predates the hold's rename"],
   ["g6 omission K's close counts every request", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.requests = 2; }, "one received request with no row"],
   ["g6 omission a restart between", opt({ g6Boot: true }), "the close came from a restart"],
   ["g6 omission a sign released after the install", opt({ g6Leak: true }), "a signature was released"],
@@ -502,6 +508,7 @@ export const MUTATIONS = [
   ["g6 detach X's teardown beside the attributed close", (B) => { B.F["M4.6-g6-detach-mesh-log-x.txt"] += `${logTs(at(W2, 113.57))}  INFO mesh: conn_closed peer=${K_HEX} direction=we_dialed reason=revoked\n`; }, "tore its own connection to K down"],
   ["g6 detach the snapshot keeps X", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "mesh.snapshot_installed").payload.members = 9; }, "epoch 25 carries 9 members"],
   ["g6 detach the set before the close", opt({ set7BeforeClose: true }), "the membership clause must land first"],
+  ["g6 detach the close before the rename", (B) => { find(B, "odin-dev-w2", closeOf("c-de")).timestamp = iso(at(W2, 112.08)); }, "g6 detach: the close predates the hold's rename"],
   ["g6 detach X installed epoch 25 itself", opt({ xSelfInstall: true }), "tore itself down"],
   ["g6 detach the twin listed nothing", (B) => { B.F["M4.6-g6-detach-twin.json"].stderr = ""; }, "g6 detach: the detach twin exited 1"],
   ["g6 detach X's twin reason", (B) => { find(B, "x-w2", byCorr("c-de-twin", 11)).payload.reason = "no_matching_grant"; }, "expected one refused peer_unreachable"],
@@ -547,9 +554,9 @@ export const RECORD_MUTATIONS = [
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-/// A LITERAL: 143 transcript mutations + 8 record mutations + the two-line
+/// A LITERAL: 145 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 153;
+export const EXPECTED_MUTATIONS = 155;
 
 // --- the runner ---------------------------------------------------------------
 
@@ -594,6 +601,18 @@ export function selfTest() {
     if (ka.problems.length) throw new Error(`an unattributed close refused the leg: ${JSON.stringify(ka.problems)}`);
     assert.deepEqual(ka.derivation.legs.g6_omission.other_closes_any_kind, ["keepalive_timeout"]);
     assert.equal(clean.derivation.head, HEAD);
+
+    // K's close row may be SEQUENCED before the install row (the install row
+    // and the close row are appended by different tasks; H0 does not order
+    // them). The discriminating content does not depend on that order, so
+    // the set still derives PASS, with the order recorded as it happened.
+    writeSet(dir, build({ g6CloseFirst: true }));
+    const closeFirst = derive(dir);
+    if (closeFirst.problems.length || closeFirst.verdict !== "PASS") throw new Error(`a close sequenced before the install refused the leg: ${JSON.stringify(closeFirst.problems)}`);
+    for (const leg of ["g6_omission", "g6_detach"]) {
+      const [, inst, close] = closeFirst.derivation.legs[leg].k.order;
+      assert(close < inst, `${leg}: the fixture sequences the close first`);
+    }
 
     // A RETAINED G5 and a failing demo read are honest outcomes: FINDINGS, never FAIL.
     writeSet(dir, build({ retainedG5: true }));
