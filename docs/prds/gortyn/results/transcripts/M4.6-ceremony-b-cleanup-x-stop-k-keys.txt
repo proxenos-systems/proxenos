@@ -1,0 +1,35 @@
+# S7c cleanup on the odin box — 2026-09-23T20:47:22Z
+## stop X (pid 3937203
+3990032; tombstoned at epoch 25, w2 harvest taken)
+X STILL RUNNING
+## X config restored from config.toml.pre-m46 (the M2.4 [mesh] table)
+identical
+## scratch keys out of both agents
+removed counted from /run/user/1000/proxenos-m46-agent.sock
+removed control from /run/user/1000/proxenos-m46-agent.sock
+removed demo from /run/user/1000/proxenos-m46-agent.sock
+removed detach from /run/user/1000/proxenos-m46-agent.sock
+-- /run/user/1000/proxenos-m46-agent.sock now:
+The agent has no identities.
+removed counted from /run/user/1000/ssh-agent.socket
+removed control from /run/user/1000/ssh-agent.socket
+removed demo from /run/user/1000/ssh-agent.socket
+-- /run/user/1000/ssh-agent.socket now:
+The agent has no identities.
+## key files deleted
+agent-fwd-control-2026-09
+agent-fwd-control-2026-09.pub
+agent-fwd-counted-2026-09
+agent-fwd-counted-2026-09.pub
+agent-fwd-demo-2026-09
+agent-fwd-demo-2026-09.pub
+agent-fwd-detach-2026-09
+agent-fwd-detach-2026-09.pub
+0
+X: no process
+2026-09-23T20:47:27.760484Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-09-23T20:47:27.773548Z  INFO proxd: shutdown complete
+=== S7c: X stopped 2026-09-23T20:48:52Z ===
+total 0
+drwx------.  2 dustin dustin  40 Sep 23 13:47 .
+drwx------. 22 dustin dustin 800 Sep 23 11:22 ..

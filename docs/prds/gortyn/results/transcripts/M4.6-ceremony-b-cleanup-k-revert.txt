@@ -1,0 +1,46 @@
+# S7c cleanup — K (odin-dev) config revert + ONE restart — 2026-09-23T20:50:04Z
+## diff pre-m46 -> now
+4a5,7
+> # gortyn/4.6 S7c close (2026-09-23): the S7b additions reverted (serve_agent, log_level, the hold agent);
+> # the upstream is set EXPLICITLY to the stock agent (never the door, never unset — F-01).
+> ssh_agent_socket = "/run/user/1000/ssh-agent.socket"
+## stop
+## (session cut by the stop at ~20:50:10Z; the operator ran selfhost start at odin's console)
+## status 2026-09-23T20:56:37Z
+Proxenos self-hosted daemon (/home/dustin/.proxenos/selfhost)
+  current build : 66bacd6
+  provenance    : UNATTESTED branch bundle — branch 'gortyn/phase-4', run 35833574913, commit 66bacd6b36ae1775c2684b2a2a880d94a65c7e5f
+  lkg build     : a2215e4
+  lkg provenance: attested (ci.yml @ main)
+  systemd unit  : active (proxenos-dogfood.service)
+  endpoint      : http://127.0.0.1:8645  ->  up (200)
+  oMLX backend  : http://127.0.0.1:8000  ->  DOWN (000)
+ActiveEnterTimestamp=Wed 2026-09-23 13:54:58 PDT
+MainPID=3997502
+{"device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","installed_epoch":25,"n":8}
+## startup log (agent/grants/level lines)
+2026-09-23T20:50:01.159209Z  WARN connect{me=718e2d6d86 alpn=proxenos/presence/1 remote=dbff293cd8}: noq_proto::connection: failed closing path err=MultipathNotNegotiated
+2026-09-23T20:50:09.982620Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-09-23T20:54:59.199894Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+2026-09-23T20:54:59.214136Z  INFO agent: upstream agent socket source="configured (config.toml)" path=/run/user/1000/ssh-agent.socket probe="ok"
+2026-09-23T20:54:59.214666Z  INFO proxd: firecracker (micro-VM) tier ABSENT: firecracker binary not runnable at `firecracker`: No such file or directory (os error 2) (install per docs/decisions/0023-evidence/spike/get-firecracker.sh, or set `firecracker_binary` in config.toml / PROXENOS_FIRECRACKER_BINARY)
+2026-09-23T20:54:59.218705Z  INFO mesh: snapshot_installed epoch=25 members=8 source=file
+2026-09-23T20:54:59.235497Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=7 age_secs=839 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1792788060
+2026-09-23T20:55:00.010972Z  WARN connect{me=718e2d6d86 alpn=proxenos/coord/1 remote=9103e06101}:poll_send{network_path=Ip { remote: [2a01:4f8:c013:4764::1]:51461, local: None } len=35}: noq_udp: sendmsg error: Os { code: 101, kind: NetworkUnreachable, message: "Network is unreachable" }, Transmit: { destination: [2a01:4f8:c013:4764::1]:51461, src_ip: None, ecn: None, len: 35, segment_size: None }
+2026-09-23T20:55:19.236266Z  WARN connect{me=718e2d6d86 alpn=proxenos/presence/1 remote=dbff293cd8}: noq_proto::connection: failed closing path err=MultipathNotNegotiated
+2026-09-23T20:55:55.353974Z  WARN connect{me=718e2d6d86 alpn=proxenos/presence/1 remote=dbff293cd8}: noq_proto::connection: failed closing path err=MultipathNotNegotiated
+2026-09-23T20:56:00.306686Z  WARN connect{me=718e2d6d86 alpn=proxenos/coord/1 remote=9103e06101}:poll_send{network_path=Ip { remote: [2a01:4f8:c013:4764::1]:51461, local: None } len=35}: noq_udp: sendmsg error: Os { code: 101, kind: NetworkUnreachable, message: "Network is unreachable" }, Transmit: { destination: [2a01:4f8:c013:4764::1]:51461, src_ip: None, ecn: None, len: 35, segment_size: None }
+2026-09-23T20:56:31.505464Z  WARN connect{me=718e2d6d86 alpn=proxenos/presence/1 remote=dbff293cd8}: noq_proto::connection: failed closing path err=MultipathNotNegotiated
+## DEBUG mesh lines in the last minute (expect 0 at level info)
+0
+## stop the hold agent 2026-09-23T20:57:01Z
+hold-agent: stopped
+4002268 bash -c OUT=~/m46/out/k-revert.txt; { echo "## stop the hold agent $(date -u +%FT%TZ)"; bash ~/workspace/proxenos-m46/tools/gortyn-m46/hold-agent.sh stop --sock /run/user/1000/proxenos-m46-agent.sock --hold-dir ~/m46/hold; sleep 1; pgrep -af "ssh-agent -D -a /run/user/1000/proxenos-m46-agent.sock" || echo "hold agent: no process"; ls -la /run/user/1000/proxenos-m46-agent.sock 2>&1 | tail -1; for w in g6o g6d g6x hold x; do tmux kill-window -t m46:$w 2>/dev/null && echo "closed m46:$w"; done; tmux list-windows -t m46 | cut -c1-24; } 2>&1 | tee -a $OUT
+4002326 bash -c OUT=~/m46/out/k-revert.txt; { echo "## stop the hold agent $(date -u +%FT%TZ)"; bash ~/workspace/proxenos-m46/tools/gortyn-m46/hold-agent.sh stop --sock /run/user/1000/proxenos-m46-agent.sock --hold-dir ~/m46/hold; sleep 1; pgrep -af "ssh-agent -D -a /run/user/1000/proxenos-m46-agent.sock" || echo "hold agent: no process"; ls -la /run/user/1000/proxenos-m46-agent.sock 2>&1 | tail -1; for w in g6o g6d g6x hold x; do tmux kill-window -t m46:$w 2>/dev/null && echo "closed m46:$w"; done; tmux list-windows -t m46 | cut -c1-24; } 2>&1 | tee -a $OUT
+ls: cannot access '/run/user/1000/proxenos-m46-agent.sock': No such file or directory
+closed m46:g6o
+closed m46:g6d
+closed m46:g6x
+closed m46:hold
+closed m46:x
+2: lock* (1 panes) [80x2

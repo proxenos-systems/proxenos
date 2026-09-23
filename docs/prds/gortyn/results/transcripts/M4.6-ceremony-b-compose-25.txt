@@ -1,0 +1,20 @@
+2026-09-23T20:25:21Z
+# compose — epoch 24→25, grant seq 6→7 (ceremony B: detach X = odin 7498fc38…; omit the four forwarding records)
+/Users/dustin/grant-evidence/4.6/snapshot-24.bin: epoch 24, 9 installed member(s) (structural decode — the phone's baseline diff is the gate)
+existing: cf1ebff8-bbb2-4092-9e15-757a3ee240bf (keys verbatim from the installed cert)
+existing: 23ce9d5d-e370-4b66-94c0-76ee83475710 (keys verbatim from the installed cert)
+existing: e1f22cd0-d1a9-400d-96c3-15a3c756f2bf (keys verbatim from the installed cert)
+existing: 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 (keys verbatim from the installed cert)
+existing: 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 (keys verbatim from the installed cert)
+existing: c41d6486-5f89-4b3e-9e51-357baef8e1da (keys verbatim from the installed cert)
+existing: 6060a0f4-f377-446e-bf5f-0258acbb48f4 (keys verbatim from the installed cert)
+existing: 9b412944-0cff-47cc-a1d8-9da529b81d41 (keys verbatim from the installed cert)
+/Users/dustin/grant-evidence/4.6/grant-set-6.bin: installed grant seq 6, 10 record(s) (structural decode — the phone's floor and the narrow-only parents)
+grants: replace — 6 record(s), installed_seq floor 6, 6 carried id(s) checked narrow-only through mint_compare (an unchanged record passes); revocation is by omission (4 installed id(s) not carried forward)
+wrote /Users/dustin/grant-evidence/4.6/request-25.json (version 5, installed_epoch 24, 8 existing, 0 new, 1 relays, grants replace(6 records), fresh ceremony_id)
+exit=0
+## hashes
+c79ddb36daf95e5f68d26404a3c5fa402a7f730f5115150ca8bc7c72865f7b0b  /Users/dustin/grant-evidence/4.6/grants-seq7.json
+16eb47b65025e80ef0672c1ce6028af342227604d4b239c94c1f4f03d69a5697  /Users/dustin/grant-evidence/4.6/request-25.json
+## request summary
+{"version":5,"installed_epoch":24,"existing":8,"new":0,"relays":1,"op":"replace","installed_seq":6,"records":6}

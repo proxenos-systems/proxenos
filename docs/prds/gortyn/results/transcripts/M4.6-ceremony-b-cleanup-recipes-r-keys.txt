@@ -1,0 +1,22 @@
+# S7c cleanup — R's .pub copies and the Checkpoint recipes — 2026-09-23T20:49:07Z
+## R ~/m46/keys
+agent-door-scratch-thor-2026-09.pub
+agent-fwd-control-2026-09.pub
+agent-fwd-counted-2026-09.pub
+agent-fwd-demo-2026-09.pub
+       0
+## mac-dev recipes (m46-*)
+{"id":"a4df83e3-e491-4e4e-b6af-a52044fce1e8","name":"m46-checkpoint-avf"}
+## odin-dev recipes (m46-*)
+{"id":"a886c841-e1aa-4ad4-ae8e-79e3a1ba3ed8","name":"m46-checkpoint-container"}
+{"id":"a9c40bbb-e11e-4483-891d-f2d21fbcbea1","name":"m46-h1-pilot-container-2"}
+{"id":"d7e3a39f-7ea0-454c-8473-558cb8884778","name":"m46-h1-pilot-container"}
+## remove
+{"ok":true}
+{"ok":true}
+{"ok":true}
+{"ok":true}
+## odin-dev m46-* left:
+0
+## mac-dev m46-* left:
+0

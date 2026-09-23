@@ -1,0 +1,4 @@
+# install b — fulla snapshot then set — t_drop 2026-09-23T20:43:41.510298Z
+ee46139c1d8cd041d09ea0bd9ecfd44f5cfa3f8afd395983db8ba7e69148f9db  .proxenos/selfhost/state/mesh/snapshot.bin
+84d706cc0b4e5371d0d206ceee861809d29c6e6bbcb36eff32848ea2b7f4cbe7  .proxenos/selfhost/state/mesh/grant-set.bin
+dropped; 2026-09-23T20:43:43.668361Z

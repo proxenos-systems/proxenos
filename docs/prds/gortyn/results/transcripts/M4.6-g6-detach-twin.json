@@ -1,0 +1,11 @@
+{
+  "leg": "detach",
+  "role": "twin",
+  "dialer_seat": "x",
+  "kind": "ssh-add",
+  "t_start": "2026-09-23T20:43:21.913000Z",
+  "t_end": "2026-09-23T20:43:21.917681Z",
+  "exit": 1,
+  "stdout": "",
+  "stderr": "error fetching identities: agent refused operation"
+}
