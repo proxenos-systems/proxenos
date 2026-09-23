@@ -1,0 +1,39 @@
+{
+  "leg": "frigg-w1",
+  "seat": "frigg",
+  "window": "w1",
+  "host": "frigg",
+  "os": "Linux  Fedora CoreOS 44.20260829.3.1 (uCore HCI)",
+  "kernel": "Linux 6.18.53-200.fc44.x86_64",
+  "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.7 9 Jun 2026",
+  "proxd_current": "66bacd6",
+  "head": "66bacd6b36ae1775c2684b2a2a880d94a65c7e5f",
+  "started": "2026-09-23T19:28:32Z",
+  "ended": "2026-09-23T19:28:34Z",
+  "sequence_range": [
+    3426,
+    3726
+  ],
+  "tools_head": "e63e1df67d49e4a4afe8ba6abcc477a5166dbd41",
+  "tools_tree_clean": true,
+  "tools_dirty": [],
+  "evidence_files": [
+    "M4.6-frigg-w1-audit.jsonl",
+    "M4.6-frigg-flip-revert.txt",
+    "M4.6-frigg-flip-rearm.txt",
+    "M4.6-frigg-flip-scan.txt",
+    "M4.6-frigg-refresh-arm.txt",
+    "M4.6-frigg-refresh-deadman.txt",
+    "M4.6-frigg-refresh-lan-armed.txt",
+    "M4.6-frigg-refresh-lan-before.txt",
+    "M4.6-frigg-refresh-patch.txt",
+    "M4.6-frigg-refresh-preconditions.txt",
+    "M4.6-frigg-refresh-revert.txt",
+    "M4.6-frigg-refresh-scan.txt",
+    "M4.6-frigg-refresh-tag98.txt",
+    "M4.6-frigg-refresh-update.txt",
+    "M4.6-frigg-refresh-verify.txt",
+    "M4.6-frigg-refresh-scan.json",
+    "M4.6-frigg-refresh-m46-frigg.sh"
+  ]
+}

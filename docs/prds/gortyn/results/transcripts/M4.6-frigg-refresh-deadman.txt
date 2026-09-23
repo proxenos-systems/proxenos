@@ -1,0 +1,28 @@
+# M4.6-frigg-refresh-deadman — 2026-09-23T17:39:36Z host=frigg user=core
+# SSH_CONNECTION=<none> TMUX=
+sha256 ok: /var/home/core/loopback-sshd-linux.sh
+
+## listener before (expect wildcard) — 2026-09-23T17:39:36Z
+$ listener
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+rc=0
+
+## DEADMAN (15 min) — 2026-09-23T17:39:36Z
+$ sudo bash /var/home/core/loopback-sshd-linux.sh deadman --deadman-minutes 15
+WROTE /etc/ssh/sshd_config.d/.loopback-deadman-state
+WROTE /usr/local/sbin/proxenos-loopback-sshd-20260923T173936Z-9482-13948
+Running timer as unit: proxenos-loopback-deadman-20260923T173936Z-9482-13948.timer
+Will run service as unit: proxenos-loopback-deadman-20260923T173936Z-9482-13948.service
+WROTE /etc/systemd/system/proxenos-loopback-deadman-boot-20260923T173936Z-9482-13948.service
+Created symlink '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot-20260923T173936Z-9482-13948.service' → '/etc/systemd/system/proxenos-loopback-deadman-boot-20260923T173936Z-9482-13948.service'.
+WROTE /etc/ssh/sshd_config.d/.loopback-deadman-ready
+DEAD-MAN armed: revert in 15 min unless verified, and again at boot.
+Generation 20260923T173936Z-9482-13948 is complete; both paths execute /usr/local/sbin/proxenos-loopback-sshd-20260923T173936Z-9482-13948.
+rc=0
+
+## dead-man timer + boot unit — 2026-09-23T17:39:38Z
+$ bash -c systemctl list-timers --all 'proxenos-loopback*' --no-legend; systemctl list-unit-files 'proxenos-loopback-deadman-boot-*' --no-legend
+Wed 2026-09-23 17:54:38 UTC 14min - - proxenos-loopback-deadman-20260923T173936Z-9482-13948.timer proxenos-loopback-deadman-20260923T173936Z-9482-13948.service
+proxenos-loopback-deadman-boot-20260923T173936Z-9482-13948.service enabled disabled
+rc=0

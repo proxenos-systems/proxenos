@@ -1,0 +1,30 @@
+{
+  "leg": "mac-dev-w1",
+  "seat": "mac-dev",
+  "window": "w1",
+  "host": "mac-dev",
+  "os": "Darwin  macOS 27.0",
+  "kernel": "Darwin 27.0.0",
+  "ssh": "OpenSSH_10.3p1, LibreSSL 3.3.6",
+  "proxd_current": "66bacd6",
+  "head": "66bacd6b36ae1775c2684b2a2a880d94a65c7e5f",
+  "started": "2026-09-23T19:28:28Z",
+  "ended": "2026-09-23T19:28:29Z",
+  "sequence_range": [
+    210360,
+    224694
+  ],
+  "tools_head": "e63e1df67d49e4a4afe8ba6abcc477a5166dbd41",
+  "tools_tree_clean": true,
+  "tools_dirty": [],
+  "evidence_files": [
+    "M4.6-mac-dev-w1-audit.jsonl",
+    "M4.6-g5-driver.json",
+    "M4.6-budget-driver.json",
+    "M4.6-checkpoint-avf-driver.json",
+    "M4.6-mac-dev-preserve-review.txt",
+    "M4.6-g5-pilot-1.txt",
+    "M4.6-g5-pilot-2.txt",
+    "M4.6-g5-pilot-3.txt"
+  ]
+}

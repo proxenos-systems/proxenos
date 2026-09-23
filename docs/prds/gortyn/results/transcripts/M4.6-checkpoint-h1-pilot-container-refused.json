@@ -1,0 +1,43 @@
+{
+  "leg": "checkpoint",
+  "tier": "container",
+  "kind_requested": "native",
+  "dialer_seat": "odin-dev",
+  "key_holder_seat": "mac-dev",
+  "forward_seat": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+  "frigg_destination": "core@frigg.idealsolenoid.com:22",
+  "host_keys": {
+    "token": "frigg.idealsolenoid.com",
+    "scanned": [
+      "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+      "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+      "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+    ],
+    "trusted": [
+      "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+      "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+      "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+    ],
+    "trust_sources": [
+      "/home/dustin/.ssh/known_hosts",
+      "/etc/ssh/ssh_known_hosts"
+    ],
+    "expected": [
+      "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+      "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+      "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+    ]
+  },
+  "ssh_opts": [],
+  "recipe_id": "d7e3a39f-7ea0-454c-8473-558cb8884778",
+  "recipe_name": "m46-h1-pilot-container",
+  "n_scheduled": 1,
+  "started": "2026-09-23T19:01:10.833000Z",
+  "steps_exit_zero": 0,
+  "sandbox_id": null,
+  "launch_exit": 1,
+  "launch_signal": null,
+  "launch_stderr": "Error: daemon error: code=bad_request message=no host path supplied for a mount role the recipe uses",
+  "ended": "2026-09-23T19:01:10.992902Z",
+  "launch_record": null
+}

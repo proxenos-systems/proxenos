@@ -1,0 +1,17 @@
+# M4.6-frigg-refresh-tag98 — 2026-09-23T17:42:59Z from mac-dev (test-client proxenos-test-client-a2215e4)
+{
+  "installed_epoch": 23,
+  "frigg": [
+    {
+      "advertises_inference": true,
+      "device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+      "endpoint_id": "ac34b590f9a2742ab3a7f91690fe7bc88b490b6977c87b37e2aabe4431f96611",
+      "gone_reason": null,
+      "last_transition_at": "2026-09-23T17:42:23.563487Z",
+      "path_kind": "direct",
+      "presence": "up",
+      "relay_url": "https://fsn1.relay.proxenos.systems/",
+      "rtt_ms": 7
+    }
+  ]
+}
