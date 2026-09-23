@@ -146,3 +146,107 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running the Proxenos app");
 }
+
+/// Scrapes over the Svelte frontend that need no JS toolchain, so they run in
+/// the plain workspace test build (no `desktop`, no bun).
+#[cfg(test)]
+mod frontend_tests {
+    use std::path::{Path, PathBuf};
+
+    fn frontend_src() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../src")
+    }
+
+    fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                // Generated DTO types: no prose.
+                if path.file_name().is_some_and(|name| name != "bindings") {
+                    sources(&path, out);
+                }
+            } else if path
+                .extension()
+                .is_some_and(|ext| ext == "svelte" || ext == "ts")
+            {
+                out.push(path);
+            }
+        }
+    }
+
+    /// `ALL_PANES` as `ui.svelte.ts` declares it.
+    fn all_panes() -> Vec<String> {
+        let ui = std::fs::read_to_string(frontend_src().join("lib/ui.svelte.ts")).unwrap();
+        let start = ui.find("const ALL_PANES = [").expect("ALL_PANES moved");
+        let end = start + ui[start..].find("] as const").expect("ALL_PANES moved");
+        ui[start..end]
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Every "the <Capitalized Words> pane" in `text`, as the words.
+    fn named_panes(text: &str) -> Vec<String> {
+        let mut named = Vec::new();
+        for (at, _) in text.match_indices(" pane") {
+            let after = text[at + " pane".len()..].chars().next();
+            if after.is_some_and(char::is_alphanumeric) {
+                continue; // "panel", "panes"
+            }
+            let mut words = Vec::new();
+            let mut led_by_the = false;
+            for word in text[..at].split_whitespace().rev() {
+                if word == "the" || word == "The" {
+                    led_by_the = true;
+                    break;
+                }
+                if word.chars().next().is_some_and(char::is_uppercase)
+                    && word.chars().all(char::is_alphabetic)
+                {
+                    words.push(word);
+                } else {
+                    break;
+                }
+            }
+            if led_by_the && !words.is_empty() {
+                words.reverse();
+                named.push(words.join(" "));
+            }
+        }
+        named
+    }
+
+    /// gortyn/4.6 review F-44: a hint that sends the operator to a pane names
+    /// one that exists ("the Mesh pane" did not — the device ids are on the
+    /// Fleet pane).
+    #[test]
+    fn every_pane_the_frontend_names_is_a_pane() {
+        let panes = all_panes();
+        assert!(panes.iter().any(|p| p == "Fleet"), "{panes:?}");
+        assert_eq!(
+            named_panes("from the Sandbox Recipes pane. The Critic pane, this pane, panels"),
+            ["Sandbox Recipes", "Critic"]
+        );
+        let mut files = Vec::new();
+        sources(&frontend_src(), &mut files);
+        assert!(
+            files.len() > 10,
+            "the scrape found almost no sources: {files:?}"
+        );
+        let mut unknown = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for name in named_panes(&text) {
+                if !panes.contains(&name) {
+                    unknown.push(format!("{}: the {name} pane", file.display()));
+                }
+            }
+        }
+        assert!(
+            unknown.is_empty(),
+            "no such pane (ALL_PANES = {panes:?}): {unknown:#?}"
+        );
+    }
+}
