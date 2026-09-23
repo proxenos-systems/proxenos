@@ -1391,7 +1391,14 @@ async fn main() -> anyhow::Result<()> {
     // bind over it, read-only included, exposes every sandbox's control
     // sockets; a writable bind also exposes the daemon's store to changes.
     // Advisory: unset only silences that one hook.
-    let _ = kernel.state_dir.set(state_dir.clone());
+    //
+    // ABSOLUTE, because N12's overlap rule is lexical and a bind path is
+    // absolute: a relative `--state-dir` would never overlap one, and the warn
+    // would silently never fire (review F-53). `..` is left for N12's own
+    // normalizer; this fails only on an unreadable working directory, where
+    // the hook keeps the spelling as given.
+    let n12_state_dir = std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone());
+    let _ = kernel.state_dir.set(n12_state_dir);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no
@@ -2346,6 +2353,34 @@ mod nofile_tests {
             .find("Listener::bind(")
             .expect("main binds the IPC listener");
         assert!(raise < store && raise < bind);
+    }
+}
+
+/// gortyn/4.6 review F-53: the N12 state-dir hook.
+#[cfg(test)]
+mod n12_hook_tests {
+    /// The hook gets the ABSOLUTE state dir. The rule it feeds is lexical, so
+    /// the raw `--state-dir` string (relative when the operator typed one)
+    /// never overlaps an absolute bind and the warn never fires. `main` is not
+    /// callable from a test, so this is a scrape of the one setter.
+    #[test]
+    fn main_hands_n12_the_absolute_state_dir() {
+        let main = include_str!("main.rs");
+        // Spelled in two halves so this test's own text is not a match.
+        let setter = concat!("kernel.state_dir", ".set(");
+        assert_eq!(main.matches(setter).count(), 1, "one setter");
+        let set = main.find(setter).unwrap();
+        assert!(
+            main[set..].starts_with(concat!("kernel.state_dir", ".set(n12_state_dir);")),
+            "the N12 state-dir hook takes something other than the absolute state dir"
+        );
+        let binding = concat!("let n12_state_dir = ", "std::path::absolute(&state_dir)");
+        assert_eq!(
+            main.matches(binding).count(),
+            1,
+            "the hook's value is absolute"
+        );
+        assert!(main.find(binding).unwrap() < set);
     }
 }
 
