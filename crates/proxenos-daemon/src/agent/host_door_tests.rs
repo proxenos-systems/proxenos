@@ -999,10 +999,23 @@ mod socket {
         );
         // gortyn/4.6 review F-35: the hook is one-way, so a bind naming the
         // IPC socket or the door itself is caught only through this name.
+        // The name must be the BOUND listener's: taken from any other path, the
+        // hook would name sockets the daemon never binds, and a bind of the
+        // real IPC socket or door would pass unwarned. So the setter's own line
+        // must follow the binding from `listener.socket_path()` directly.
+        let lines: Vec<&str> = main
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        let setter = lines
+            .iter()
+            .position(|line| *line == "let _ = kernel.ipc_socket_name.set(name.to_owned());");
         assert!(
-            main.contains("kernel.ipc_socket_name.set(name.to_owned())"),
-            "main.rs no longer hands the IPC socket's name to the N12 warn: a bind of \
-             the door socket itself would pass unwarned"
+            setter.is_some_and(|at| at > 0
+                && lines[at - 1] == "if let Some(name) = listener.socket_path().file_name() {"),
+            "main.rs no longer hands the N12 warn the BOUND IPC socket's name: a bind of \
+             the IPC socket or the door itself would pass unwarned"
         );
         assert!(
             main.contains("std::fs::canonicalize(runtime_dir)"),

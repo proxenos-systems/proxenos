@@ -203,9 +203,10 @@ fn normalized_components(path: &Path) -> Vec<Component<'_>> {
 }
 
 /// Does a bind of `host` reach one of the daemon's owner-authority listeners
-/// in `runtime_dir`? Only the directory ITSELF, an ancestor, or one of the two
-/// socket paths (the IPC socket named `ipc_socket_name`, and the host agent
-/// door beside it) does. A DESCENDANT — `$TMPDIR/proj` on macOS, `/tmp/*`
+/// in `runtime_dir`? Only the directory ITSELF, an ancestor, or one of the
+/// listener sockets in it does — [`proxenos_ipc::runtime_dir_listeners`] of the
+/// IPC socket named `ipc_socket_name`, the one list the daemon's own
+/// real-daemon test holds to what it binds. A DESCENDANT — `$TMPDIR/proj` on macOS, `/tmp/*`
 /// under the fallback — cannot name either socket, so it is not this hook
 /// (gortyn/4.6 review F-35: the two-way overlap warned on every one). With no
 /// name recorded (kernel-level rigs) only the directory and its ancestors
@@ -218,11 +219,8 @@ fn covers_runtime_dir(host: &Path, runtime_dir: &Path, ipc_socket_name: Option<&
     let Some(name) = ipc_socket_name else {
         return false;
     };
-    let socket = runtime_dir.join(name);
-    let door = proxenos_ipc::agent_door_socket_path(&socket);
-    [Some(socket.as_path()), door.as_deref()]
-        .into_iter()
-        .flatten()
+    proxenos_ipc::runtime_dir_listeners(&runtime_dir.join(name))
+        .iter()
         .any(|listener| normalized_components(listener) == host)
 }
 

@@ -17,7 +17,8 @@
 //! It pins what only the daemon's own wiring can show: the door binds, at the
 //! IPC socket's sibling path, as a socket at 0600 outside the state dir; an
 //! unarmed door refuses a same-uid host peer with `SSH_AGENT_FAILURE` and
-//! writes its row; and a graceful shutdown unlinks the socket.
+//! writes its row; the runtime directory holds exactly the listeners the N12
+//! hook names; and a graceful shutdown unlinks the socket.
 
 use crate::common::*;
 use anyhow::{Context as _, Result, ensure};
@@ -109,6 +110,23 @@ async fn a_configured_host_door_binds_beside_the_ipc_socket_refuses_unarmed_and_
     ensure!(
         !door.starts_with(&state_path),
         "the door is under the state dir"
+    );
+
+    // F-35's one list: every socket this daemon leaves in its runtime
+    // directory is one the N12 runtime-dir hook names. A listener added there
+    // without joining `runtime_dir_listeners` fails here instead of escaping
+    // the hook, whose descendant binds no longer warn.
+    let mut bound: Vec<PathBuf> = std::fs::read_dir(runtime.path())?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_socket()))
+        .map(|entry| entry.path())
+        .collect();
+    bound.sort();
+    let mut listed = proxenos_ipc::runtime_dir_listeners(&ipc_socket);
+    listed.sort();
+    assert_eq!(
+        bound, listed,
+        "the runtime directory's sockets are not exactly the listeners the N12 hook names"
     );
 
     // A same-uid HOST peer is admitted, and an unarmed door answers FAILURE.
