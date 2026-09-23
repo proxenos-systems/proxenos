@@ -622,15 +622,7 @@ impl AgentBroker {
             .spawn(async move {
                 // Optional pin decoration must share the audit's lifetime too:
                 // waiting for the pin file must not make a judged row cancellable.
-                if let Ok(fingerprint) = Fingerprint::parse(&row.destination_fingerprint) {
-                    row.derived_device_uuid =
-                        tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
-                            .await
-                            .ok()
-                            .and_then(Result::ok)
-                            .flatten()
-                            .unwrap_or_default();
-                }
+                crate::grants::signing::decorate_request(&pins, &mut row).await;
                 row.duration_us = micros(started);
                 let (user, session, task, sandbox) = actor.actors();
                 let event = proxenos_audit::build_event(row, user, session, task, sandbox);
