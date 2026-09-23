@@ -16,9 +16,13 @@
 //!
 //! # The unit is an EVENT, not a row
 //!
-//! A refusal writes either ONE row (`grant.denied` for a grant-plane reason,
-//! `agent.request` for a tenant reason) or a PAIR (`grant.denied` +
-//! `agent.request` for a verdict denial the tenant then reports). The pair
+//! A refusal writes either ONE row or a PAIR. One row: at OPEN time,
+//! `grant.denied` for a grant-plane reason and `agent.request` for a tenant
+//! reason; PER REQUEST, `agent.request` alone whatever the reason — the
+//! naming gate's per-request `no_matching_grant` / `grant_expired` /
+//! `peer_not_member` included, since no verdict ran to write a
+//! `grant.denied`. A pair: `grant.denied` + `agent.request` for a VERDICT
+//! denial the tenant then reports (gortyn/4.6 review F-88). The pair
 //! debits one unit and both rows are written or withheld TOGETHER — a budget
 //! of B admits B events and therefore at most 2B rows, and `suppressed` counts
 //! EVENTS. Splitting the pair would put half a denial on the chain.
@@ -36,9 +40,17 @@
 //!
 //! A restart still forgets that the current window already fired, which costs
 //! one window's worth of rows per (peer, reason) rather than resetting the
-//! rate. A clock stepped backwards re-arms one window the same way. Both are
-//! stated rather than defended: the alternative is persisting the budget, which
-//! no mould in the tree does and which would put a write on the refusal path.
+//! rate. That is stated rather than defended: the alternative is persisting
+//! the budget, which no mould in the tree does and which would put a write on
+//! the refusal path.
+//!
+//! An OLDER window never refills a bucket (gortyn/4.6 review F-32). A gate's
+//! `now` is captured when its request starts, so late admits arrive stamped
+//! with a window the bucket has already left — concurrent opens from one
+//! peer, a detached verdict after a ledger await of up to 10 s — and a refill
+//! on any mismatch rewound the bucket and handed out a second budget. A clock
+//! stepped backwards is the same case: it debits the newest window's budget
+//! until the clock passes it again, rather than re-arming one.
 //!
 //! # What is never suppressed
 //!
@@ -125,7 +137,15 @@ struct Bucket {
 pub(crate) struct RefusalBudget {
     events_per_window: u32,
     window_secs: u64,
-    buckets: Mutex<HashMap<(PeerKey, &'static str), Bucket>>,
+    state: Mutex<State>,
+}
+
+/// Everything behind the budget's one lock.
+#[derive(Default)]
+struct State {
+    buckets: HashMap<(PeerKey, &'static str), Bucket>,
+    /// The newest window the stale-bucket sweep has run for.
+    swept_window: u64,
 }
 
 impl RefusalBudget {
@@ -138,8 +158,18 @@ impl RefusalBudget {
             // zero period would divide by zero, and a zero-length window is
             // never what a number means.
             window_secs: window_secs.max(1),
-            buckets: Mutex::new(HashMap::new()),
+            state: Mutex::new(State::default()),
         }
+    }
+
+    /// Buckets currently held — the memory bound's observable.
+    #[cfg(test)]
+    fn bucket_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .buckets
+            .len()
     }
 
     /// Decide whether one refusal event earns its row(s).
@@ -149,8 +179,8 @@ impl RefusalBudget {
     /// cannot be grown by a peer inventing reasons.
     pub(crate) fn admit(&self, peer: PeerKey, reason: &'static str, now_unix: u64) -> RowVerdict {
         let window = now_unix / self.window_secs;
-        let mut buckets = self
-            .buckets
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Drop the buckets the clock has left behind that have nothing left
@@ -158,13 +188,26 @@ impl RefusalBudget {
         // count belongs to the next row written for that (peer, reason),
         // whenever that is, and dropping it would silently under-report the
         // very suppression this field exists to disclose.
-        buckets.retain(|_, bucket| bucket.window >= window || bucket.suppressed > 0);
-        let bucket = buckets.entry((peer, reason)).or_insert(Bucket {
+        //
+        // Once per NEW window, not on every refusal (gortyn/4.6 review
+        // F-109): a bucket becomes droppable only when the clock moves past
+        // its window — an admit re-stamps it to the current window and takes
+        // its tally — so a sweep per window drops what a sweep per admit
+        // would, without walking the whole map under this shared lock on
+        // every refusal.
+        if window > state.swept_window {
+            state.swept_window = window;
+            state
+                .buckets
+                .retain(|_, bucket| bucket.window >= window || bucket.suppressed > 0);
+        }
+        let bucket = state.buckets.entry((peer, reason)).or_insert(Bucket {
             window,
             remaining: self.events_per_window,
             suppressed: 0,
         });
-        if bucket.window != window {
+        // Only a NEWER window refills (F-32; the module doc has the cases).
+        if window > bucket.window {
             bucket.window = window;
             bucket.remaining = self.events_per_window;
         }
@@ -290,12 +333,14 @@ mod tests {
         assert_eq!(after.admit(PEER, "self_dial", 119), RowVerdict::Withhold);
     }
 
-    /// A stale bucket with nothing to report is dropped; one with a withheld
-    /// tally is KEPT until that tally has been reported.
+    /// A stale bucket with a withheld tally is KEPT until that tally has been
+    /// reported, and one with nothing to report is then DROPPED.
     ///
-    /// Asserted through behaviour rather than by reaching into the map, and
-    /// the pair is the claim: the first half alone is satisfied by never
-    /// dropping anything, the second by dropping everything.
+    /// The first half is behaviour (the tally survives). The second is the
+    /// memory bound, and behaviour cannot see it — a kept stale bucket and a
+    /// fresh one answer identically, so deleting the sweep outright passed
+    /// this test as first written (gortyn/4.6 review F-64). It is read off
+    /// the map's size instead.
     #[test]
     fn a_stale_bucket_is_dropped_only_once_it_has_nothing_left_to_report() {
         let budget = RefusalBudget::new(1, 10);
@@ -319,9 +364,46 @@ mod tests {
         // Now that it has been reported the bucket owes nothing, so a later
         // window may forget it — and forgetting is observable as a fresh
         // budget with a zero tally.
+        assert_eq!(budget.bucket_count(), 2, "PEER's and OTHER's buckets");
         assert_eq!(
             budget.admit(PEER, "self_dial", 100),
             RowVerdict::Write { suppressed: 0 }
+        );
+        assert_eq!(
+            budget.bucket_count(),
+            1,
+            "OTHER's reported-out bucket from window 2 is dropped once the \
+             clock leaves it; only PEER's current bucket remains"
+        );
+        // A bucket still OWING a tally is not dropped by a later window.
+        assert_eq!(budget.admit(PEER, "self_dial", 101), RowVerdict::Withhold);
+        assert_eq!(
+            budget.admit(OTHER, "no_matching_grant", 200),
+            RowVerdict::Write { suppressed: 0 }
+        );
+        assert_eq!(budget.bucket_count(), 2, "PEER's owed tally is kept");
+    }
+
+    /// **gortyn/4.6 review F-32.** Only a NEWER window refills a bucket. A
+    /// late admit stamped with an OLDER window — a gate whose `now` was
+    /// captured before a ledger await, or a clock stepped back — debits the
+    /// current budget rather than rewinding the bucket and refilling it.
+    #[test]
+    fn an_older_window_never_refills_a_bucket() {
+        let budget = RefusalBudget::new(1, 60);
+        assert_eq!(
+            budget.admit(PEER, "self_dial", 120),
+            RowVerdict::Write { suppressed: 0 }
+        );
+        // A late admit from the previous window: no refill, so withheld.
+        assert_eq!(budget.admit(PEER, "self_dial", 60), RowVerdict::Withhold);
+        // And back in the current window the bucket is still spent — a
+        // rewind would have refilled it here a second time.
+        assert_eq!(budget.admit(PEER, "self_dial", 120), RowVerdict::Withhold);
+        // The next window refills as always, carrying both withheld events.
+        assert_eq!(
+            budget.admit(PEER, "self_dial", 180),
+            RowVerdict::Write { suppressed: 2 }
         );
     }
 
