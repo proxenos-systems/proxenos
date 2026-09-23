@@ -4258,53 +4258,104 @@ re-encoded byte-for-byte before rendering, and no wire field feeds the
 verdict. *A diff, not an inventory.* *Naming is approver-side* (petnames on
 the phone).
 
-**Disclosure:** nothing ships at this PRD's landing (docs only). At the
-`0.27.0` close, release notes for: the new ALPN and `serve_agent`; tag 29 and
-the recipe field; the host-door key and `enable --identity-agent`, and that
-re-running `enable` rewrites its managed block; **requester rows approved
-while that dimension was inert become LIVE authority the moment a seat sets
-`serve_agent` — review installed `ssh-signing` records' requester rows before
-serving (the daemon WARNs them at startup)**; naming a requester seat
-authorizes every forwarding principal on it, and with its host door on,
-every process at that uid — and a same-uid process can turn the door on
-(edit the launch default, restart, arm the pair); NARROWING a record closes
-no connection — omit the key's
-coverage to cut in-flight work; a key whose upstream prompts a human should
-be granted to remote requesters only as a COUNTED record, and unsetting
-`serve_agent` is the immediate off switch; a use is spent at the verdict, so
-a lost reply consumes it, an on-path party can exhaust a counted budget, and recovery is a
-ceremony; a key covered only by a prompt-marked record is WITHHELD from a
-forwarding door's identities list (`ssh-add -l` shows fewer keys than the
-upstream holds); a live `IdentityAgent` line replaces your own agent for
-`.mesh` hosts; the tenant enforces at EVERY posture, unlike the local door;
-the host door serves only once the owner ARMS it (an owner-issued
-User-bound capability pair, revocable like any other); this tenant is
-unsupported on Windows; `ForwardAgent yes` is replaced.
-*Added at the gortyn/4.4 close (2026-09-20), for the same `0.27.0` notes:* the
-host door's socket lives BESIDE the daemon's own socket, in its runtime
-directory (`proxenos-<uid>-agent.sock`), never under the state dir, and
-`enable --identity-agent` prints the path it wrote; **with
-`ssh_agent_forward_seat` set, proxd refuses to START unless that runtime
-directory is a private directory of its user and lexically outside the state
-directory** — set `XDG_RUNTIME_DIR` (or
-`TMPDIR`) for a daemon launched outside a login session (a system unit, sudo,
-cron), where the `/tmp` fallback is refused; a sandbox bind covering the
-daemon's runtime directory now WARNs at create, read-only included (N12's
-fourth hook) — that directory typically also holds your own ssh-agent socket
-and session bus; "a live `IdentityAgent` line replaces your own agent" is true
-for hosts named literally `*.mesh` and FALSE for a short alias when an
-`IdentityAgent` of yours (typically `Host *`) was obtained first — put the line
-in the alias block above it; switching the managed include between its comment
-and live variants needs `enable … --force`, and a forced regenerate says which
-way the line flipped — a bare `enable --force` would otherwise drop a live line
-silently; the path in that line is fixed at `enable` time, so re-run it if
-proxd's socket path changes, and regenerate WITHOUT the flag before unsetting
-the forward seat — OpenSSH does not fall back from a dangling `IdentityAgent`
-to your own agent (measured on two builds); a dialed `agent.*` row's `reason`
-no longer relays from a remote any of the five strings this seat's own door
-authors (`capability_denied`, `peer_unreachable`, `stream_lost`, `self_dial`,
-`unregistered_refusal_reason`), which record as `unregistered_refusal_reason`;
-`ListCapabilities` accepts a new `scope` value, `"user:live"`.
+**For the `0.27.0` release notes.** Consolidated at the 4.6 close
+(2026-09-23) from the disclosure drafted with this PRD (2026-09-17), the 4.4
+additions and 4.6's — one list, so nothing user-visible in this phase is
+disclosed only in a milestone note. Nothing in CI reads this block; it is the
+authoring source for the release body. Nothing ships at this PRD's landing
+(docs only); these are the notes for the `0.27.0` close.
+
+- The new ALPN `proxenos/agent/1` and the `[mesh] serve_agent` key; tag 29
+  (`AgentForward`) and the recipe field; the host-door key
+  (`ssh_agent_forward_seat`) and `enable --identity-agent`, and re-running
+  `enable` rewrites its managed block.
+- **Requester rows approved while that dimension was inert become LIVE
+  authority the moment a seat sets `serve_agent` — review installed
+  `ssh-signing` records' requester rows before serving (the daemon WARNs them
+  at startup).**
+- Naming a requester seat authorizes every forwarding principal on it, and
+  with its host door on, every process at that uid — and a same-uid process
+  can turn the door on (edit the launch default, restart, arm the pair).
+- NARROWING a record closes no connection — omit the key's coverage to cut
+  in-flight work.
+- A key whose upstream prompts a human should be granted to remote requesters
+  only as a COUNTED record, and unsetting `serve_agent` is the immediate off
+  switch.
+- A use is spent at the verdict, so a lost reply consumes it, an on-path
+  party can exhaust a counted budget, and recovery is a ceremony.
+- A key covered only by a prompt-marked record is WITHHELD from a forwarding
+  door's identities list (`ssh-add -l` shows fewer keys than the upstream
+  holds).
+- A live `IdentityAgent` line replaces your own agent for hosts named
+  literally `*.mesh`, and NOT for a short alias when an `IdentityAgent` of
+  yours (typically `Host *`) was obtained first — put the line in the alias
+  block above it.
+- The tenant enforces at EVERY posture, unlike the local door; the host door
+  serves only once the owner ARMS it (an owner-issued User-bound capability
+  pair, revocable like any other); this tenant is unsupported on Windows;
+  `ForwardAgent yes` is replaced.
+
+*Added at the gortyn/4.4 close (2026-09-20):*
+
+- The host door's socket lives BESIDE the daemon's own socket, in its runtime
+  directory (`proxenos-<uid>-agent.sock`), never under the state dir, and
+  `enable --identity-agent` prints the path it wrote.
+- **With `ssh_agent_forward_seat` set, proxd refuses to START unless that
+  runtime directory is a private directory of its user and lexically outside
+  the state directory** — set `XDG_RUNTIME_DIR` (or `TMPDIR`) for a daemon
+  launched outside a login session (a system unit, sudo, cron), where the
+  `/tmp` fallback is refused.
+- A sandbox bind covering the daemon's runtime directory now WARNs at create,
+  read-only included (N12's fourth hook) — that directory typically also
+  holds your own ssh-agent socket and session bus.
+- Switching the managed include between its comment and live variants needs
+  `enable … --force`, and a forced regenerate says which way the line
+  flipped — a bare `enable --force` would otherwise drop a live line
+  silently. The path in that line is fixed at `enable` time, so re-run it if
+  proxd's socket path changes, and regenerate WITHOUT the flag before
+  unsetting the forward seat — OpenSSH does not fall back from a dangling
+  `IdentityAgent` to your own agent (measured on two builds).
+- A dialed `agent.*` row's `reason` no longer relays from a remote any of the
+  five strings this seat's own door authors (`capability_denied`,
+  `peer_unreachable`, `stream_lost`, `self_dial`,
+  `unregistered_refusal_reason`), which record as
+  `unregistered_refusal_reason`.
+- `ListCapabilities` accepts a new `scope` value, `"user:live"`.
+
+*Added at the gortyn/4.6 close (2026-09-23) — measured on the real fleet:*
+
+- **Counted budgets work live.** Against a counted record of twenty,
+  twenty forwarded signs were served and the twenty-first refused
+  `budget_exhausted`, relayed to the dialer with the connection still up.
+  There is no reset and no remaining-count read (`grant.allowed` carries
+  `counted`, never `remaining`): a spent budget is renewed by a ceremony.
+- **Revocation is an attributed close the dialer's log names.** When a grant
+  set omits a forwarding record, or a snapshot drops the dialing seat, the
+  key-holding seat closes the affected connection and releases no signature;
+  the dialer logs `conn_closed … reason=peer_closed(code=2,
+  reason="grant-revoked")` for an omission and `…reason="revoked"` for a
+  detach. After an omission a stock client meets the key as WITHHELD from
+  the identities list (publickey denied), never as a refused sign.
+- **Member certs are a 30-day constant** (`future/0130`): every ceremony
+  re-mints every cert for 30 days, so a fleet lapses 30 days after its last
+  ceremony — this fleet at 2026-10-23T20:41:00Z, with a certs-only ceremony
+  owed by 2026-10-16. Under `on`, a lapse is a silent git outage in
+  sandboxes.
+- **The added latency, as measured** (G5 RETAINED, not ratified): at p95,
+  forwarding added 5.5 ms over one LAN path round trip (median 2.1 ms); the
+  end-to-end sign at the dialing host door was p50 7.4 ms / p95 10.6 ms
+  against the key-holding seat's own 1.0 / 1.5 ms. A relayed path adds a
+  relay round trip per agent message (the demo's on-tether login: ~360 ms
+  each, through fsn1).
+- **Forwarding is off at the close**: `serve_agent` is unset on every seat
+  and no forwarding record is installed. Turning it on takes a ceremony
+  naming the requester, `serve_agent` on the key-holding seat, and — for a
+  host-side dialer — `ssh_agent_forward_seat` plus an owner arm.
+- `proxenos-test-client query-audit` prints `presenting_endpoint_id` on both
+  `agent.*` kinds.
+- Known issue: `proxenos-ssh enable` writes under `$HOME`, while OpenSSH
+  reads the passwd home's `~/.ssh` — run it with your own `HOME`
+  (`future/0139`).
 
 ## The invariants delta (drafted 2026-09-17; lands with the build, final at 4.6)
 
