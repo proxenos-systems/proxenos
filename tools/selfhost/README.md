@@ -5,7 +5,8 @@ a **separate, persistent** Proxenos daemon (`proxd`) and lets you **update** it 
 the latest dev code with one command, keep a **Last-Known-Good** build, and
 **rollback** instantly. It powers the in-repo offload tooling (`/draft-commit`,
 `/draft-critic`, `/local-summarize`), which POST to proxd's HTTP endpoint at
-`http://127.0.0.1:8645` and route to a local oMLX at `:8000`.
+`http://127.0.0.1:8645` and route to whichever backends the daemon has registered
+(see [Backends](#backends-selfhost_backends)).
 
 > macOS (launchd) and Linux (systemd `--user`). The lifecycle, smoke/LKG/rollback
 > logic, and offload wiring are identical; only the service manager and the
@@ -92,7 +93,7 @@ it's avoided:
 | **State dir** | `~/.proxenos/selfhost/state` | a per-test `TempDir` | distinct → no collision |
 | **IPC + discovery socket** (`$XDG_RUNTIME_DIR/proxenos-<uid>.sock`) | the real `$XDG_RUNTIME_DIR` | sets `XDG_RUNTIME_DIR` to the tempdir | nextest never touches the real socket; the **smoke** also pins `XDG_RUNTIME_DIR`/`TMPDIR` to its throwaway dir so it can't hijack the running socket (`Listener::bind` removes-and-rebinds on `AddrInUse`) |
 | **Offload `:8645`** | binds it | `--backend memory`, no `--http-listen` → binds nothing | no collision; the smoke uses a throwaway port (`:8646`) |
-| **Keychain** (`proxenos` vs `proxenos-test`) | prod `proxenos`, but enrolls **no** keys (oMLX is keyless) | `--backend memory` (no keychain) / gated live tests use `proxenos-test` | no collision |
+| **Keychain** (`proxenos` vs `proxenos-test`) | prod `proxenos`, but enrolls **no** keys (selfhost registers keyless backends only) | `--backend memory` (no keychain) / gated live tests use `proxenos-test` | no collision |
 | **systemd scopes** (`user.slice:proxenos:<id>`) | launches **no** sandboxes (routes inference only) → creates none | `native_linux` tests create per-UUID scopes | no name collision; the dogfood adds no scope pressure |
 
 The one collision the tool cannot dissolve is the **installed app's login-item
@@ -105,7 +106,7 @@ tools/selfhost/selfhost install      # one-time setup (or just run `update` once
 tools/selfhost/selfhost update       # build dev tree -> sign -> smoke -> swap -> restart -> verify
 tools/selfhost/selfhost rollback     # current -> lkg, restart (instant recovery)
 tools/selfhost/selfhost promote      # mark the running build as lkg
-tools/selfhost/selfhost status       # sha's, daemon up?, :8645 + :8000, app, aliases
+tools/selfhost/selfhost status       # sha's, daemon up?, :8645, registered backends, app, aliases
 tools/selfhost/selfhost app          # build + launch the Tauri control-plane app (auto-connects; macOS only)
 tools/selfhost/selfhost app-stop     # stop the app (macOS only)
 tools/selfhost/selfhost start|stop   # load / unload the daemon service
@@ -260,7 +261,7 @@ unproven build) until you `promote`.
 **LKG / rollback semantics:** a fresh `update` leaves `current` ahead of `lkg`.
 `promote` moves `lkg` up to the running build once you trust it. `rollback` always
 lands on the last promoted-good. `status` warns whenever you're on an unpromoted
-build or oMLX is down.
+build, no backend is registered, or a registered backend is not reachable.
 
 ## Sandbox-capable mode (launching agents)
 
@@ -310,15 +311,19 @@ SELFHOST_BASE_IMAGE=/abs/path/to/proxenos-base-image.tar.zst \
 
 ## Backends (`SELFHOST_BACKENDS`)
 
-`install` registers the daemon's backend(s). By default it registers a keyless local
-**oMLX** at `SELFHOST_OMLX_ENDPOINT` (the offload tooling's pool). To register a
-different or multiple backends, set **`SELFHOST_BACKENDS`** to a newline-separated list
-where each line is a full `proxenos-test-client backend register` argument string (one
-backend per line). selfhost is **kind-agnostic** — it never parses `--kind` — so future
+`install` registers the backends named in **`SELFHOST_BACKENDS`**: a newline-separated
+list where each line is a full `proxenos-test-client backend register` argument string
+(one backend per line). Unset, it registers **nothing** and warns — which engine a seat
+runs is a per-seat fact (oMLX is macOS-only; the Linux seats run llama.cpp or vLLM), so
+there is no default. selfhost is **kind-agnostic** — it never parses `--kind` — so future
 engines (Lemonade, vLLM, …) work with no selfhost change once their daemon adapters
 land. Registration is idempotent (keyed on the `--endpoint` URL).
 
 ```
+# The macOS offload default (local oMLX, keyless):
+SELFHOST_BACKENDS='--kind mlx --paging-policy demand-paged --endpoint http://127.0.0.1:8000/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok' \
+  tools/selfhost/selfhost install
+
 # LM Studio (local) + LAN oMLX, on one install:
 SELFHOST_BACKENDS='--kind lm-studio --paging-policy demand-paged --endpoint http://127.0.0.1:1234/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok
 --kind mlx --paging-policy demand-paged --endpoint http://192.168.1.34:8000/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok' \
@@ -327,7 +332,9 @@ SELFHOST_BACKENDS='--kind lm-studio --paging-policy demand-paged --endpoint http
 
 For full flag coverage (model filters, sovereignty, hosted credentials, …) register by
 hand with `proxenos-test-client backend register` — selfhost's list is just a convenience
-wrapper over the same command. After install/update selfhost also **asserts** the
+wrapper over the same command. Registrations persist in `state/store.db`, so `update`
+never re-registers and an existing seat keeps what it has. `status` lists every
+registered backend with the daemon's own reachability for it (`backend list`). After install/update selfhost also **asserts** the
 auto-seeded `claude-code` recipe is present (a warning if not); it does **not** register
 recipes or enroll credentials — the interactive-broker variant + its `sk-ant-api` key
 stay manual runtime steps.
@@ -379,9 +386,9 @@ localStorage).
   silently. **Linux:** a running systemd `--user` manager (the default on a
   logged-in desktop session); `loginctl enable-linger $USER` if you want it up
   before login. No signing.
-- **oMLX running on `:8000`** for inference to actually route. `install` registers
-  the oMLX backend once (persists in `state/store.db`); the daemon and endpoint
-  serve `/v1/models` and `/healthz` even while oMLX is down.
+- **A running inference engine, registered as a backend,** for inference to actually
+  route (see [Backends](#backends-selfhost_backends)). The daemon and endpoint serve
+  `/v1/models` and `/healthz` even while it is down.
 
 ## Aliases
 
@@ -391,7 +398,7 @@ the curated `local/*` aliases at your models exactly as in
 
 ```
 target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
-  route-alias set local/draft --model <oMLX-model-id>
+  route-alias set local/draft --model <model-id>
 ```
 
 `selfhost status` lists the routable models/aliases the endpoint currently serves.
@@ -404,7 +411,6 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | `PROXD_SIGN_ID` | the stable Developer ID | Code-signing identity, **macOS only** (`-` = ad-hoc; ignored on Linux) |
 | `SELFHOST_PROFILE` | `release` | `release` or `debug` (debug compiles faster) |
 | `SELFHOST_HTTP_LISTEN` | `127.0.0.1:8645` | Host endpoint address (written to `config.toml`) |
-| `SELFHOST_OMLX_ENDPOINT` | `http://127.0.0.1:8000/v1` | oMLX backend to register / probe |
 | `SELFHOST_SMOKE_PORT` | `8646` | Throwaway port for the isolated smoke boot |
 | `SELFHOST_KEEP` | `5` | Stamped binaries to keep (plus current/lkg) |
 | `SELFHOST_ARTIFACT` | _(unset)_ | Env twin of `--from <path>` (a bundle tarball on disk) |
@@ -414,4 +420,4 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | `SELFHOST_ALLOW_UNATTESTED` | `0` | `1` accepts a bundle **you built yourself** with no attestation. Does NOT cover branch bundles — their ack is `--accept-unattested`, flag-only by design (no env twin). |
 | `SELFHOST_BASE_IMAGE` | _(unset)_ | Real Linux base image → a **sandbox-capable** proxd (unset = routing-only). Must live outside `target/`. |
 | `SELFHOST_MACOS_GUEST_IMAGE` | _(unset)_ | Real macOS/AVF guest image → sandbox-capable on macOS (unset = routing-only). |
-| `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = local oMLX). |
+| `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = none registered). |
