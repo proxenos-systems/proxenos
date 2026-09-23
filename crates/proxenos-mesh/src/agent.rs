@@ -901,24 +901,30 @@ pub trait AgentKeySink: Send + Sync {
 /// `register()` pushes connections uncapped, and a serve loop sees only its
 /// own connection — so a per-connection counter cannot express "this peer's
 /// concurrent streams across all of them", and a per-stream permit cannot
-/// express "one verdict in flight per REQUESTER SEAT". The supervisor creates
-/// one of these per peer at the first agent registration and drops it when the
-/// peer's last agent connection deregisters, so the map is bounded by
-/// membership.
+/// express "one request per REQUESTER SEAT past the snapshot". The supervisor
+/// creates one of these per peer at the first agent registration and drops it
+/// once the peer's last agent connection has deregistered and no serve task
+/// still holds it, so the map is bounded by membership.
 ///
 /// One peer IS one requester seat, which is what makes a per-peer permit the
 /// right shape for the turn.
 pub(crate) struct AgentPeerSlots {
     held: AtomicU32,
     cap: u32,
-    /// The requester's turn: exactly one permit, so at most one request per
-    /// peer is past the membership snapshot at any moment.
+    /// The requester's turn: exactly one permit, held from the request's
+    /// snapshot until its reply or refusal is written.
     ///
-    /// The bound this buys is decision 12's and decision 7's together. At most
-    /// ONE verdict per requester seat is in flight past any install, which is
-    /// what makes decision 7's residual (iv) "at most one signature"; and
-    /// upstream prompts from one requester arrive SINGLY rather than as a
-    /// burst of up to [`AGENT_PEER_STREAM_LIMIT`].
+    /// What it bounds (restated per gortyn/4.6 review F-21, as amended): at
+    /// most ONE request per requester seat reaches `served()` and the
+    /// upstream at a time, which is what makes decision 7's residual (iv)
+    /// "at most one signature", and upstream prompts from one requester
+    /// arrive SINGLY rather than as a burst of up to
+    /// [`AGENT_PEER_STREAM_LIMIT`]. It does NOT bound verdicts: a request
+    /// cancelled by a FIN, a reset or a second frame releases the turn with
+    /// its request future, while the daemon's detached verdict for it runs
+    /// on — so the next request's verdict can overlap it. Those detached
+    /// verdicts are bounded by the daemon's pending-sign permit, which moves
+    /// into the verdict task, not by this turn.
     turn: Arc<tokio::sync::Semaphore>,
 }
 
@@ -3953,7 +3959,9 @@ mod tests {
     }
 
     /// **gortyn/4.2 P4-26, the mesh half.** One peer is one requester seat, so
-    /// at most ONE of its requests is past the membership snapshot at a time.
+    /// at most ONE of its requests is being served — past the snapshot and
+    /// not yet answered or cancelled — at a time. (A cancelled request's
+    /// detached verdict can outlive its turn; see `AgentPeerSlots::turn`.)
     /// With A held at the handler, B's `request` must NOT have been called —
     /// B is queued in the MESH layer, which is what makes "a queued request
     /// holds no snapshot and has spent nothing" true of the handler by
