@@ -1303,6 +1303,21 @@ verdict is CI run 35306588346 on PR #337.
   disabling the connection-bound check turns it red at "an over-bound
   connection is never registered" (run
   `1213e609-a0b6-42a5-8dbb-cd75ec49feda`).
+  Whole-branch review correction (gortyn/4.6, F-74): the derivation of 64
+  above is false. A door's QUEUED connections hold no stream, because only a
+  DRIVEN connection can have sent a first crossing message, so one door
+  presents at most `AGENT_DRIVEN_LIMIT` = 32 streams, not 64. The same
+  record says so in `derived_numbers.handed_to_4_3`, and P4-45 pins it
+  (`a_saturated_door_leaves_a_second_door_able_to_open`: 64 clients on one
+  door give 32 live streams, a peak of 32 and 32 opens). The same false
+  derivation is in `results/M4.1.jsonl`'s
+  `derived_numbers.AGENT_PEER_STREAM_LIMIT_derivation` and in the
+  constant's doc comment. The NUMBER stands, but it is not "one door's
+  entire ceiling": it admits two full doors, and the one constraint derived
+  from the doors is P4-45's, strictly above one door's 32. `future/0122`
+  records what a seat with several doors meets. The record is left as
+  committed: its author-sourced fields are historical statements about a
+  run (`tools/evidence/README.md`), so the correction lives here.
 - **P4-8 — the progress cadence, the gap timeout, and the MEASUREMENT.**
   (a) Shipped: `AgentProgress` every 10 s from ACCEPTANCE until the stream
   ends, idle streams included; the first tick is suppressed so the cadence
@@ -1320,6 +1335,25 @@ verdict is CI run 35306588346 on PR #337.
   `the_dialer_separates_a_refusal_from_a_wire_violation`.
   (c) MEASUREMENT: see the paragraph below; the tree comment it corrects is
   named there.
+  Whole-branch review correction (gortyn/4.6, F-80): (b) was NOT true at its
+  pinned revision, `7c961290`, the tree `results/M4.1.jsonl` indexes. There
+  the dialer wrapped each READ inside `request()` in a fresh
+  `timeout(GAP_TIMEOUT, …)`, so every frame restarted the 60 s, an
+  unrecognized one included. Nothing read an accepted stream while no
+  request was pending, so the gap ran only inside a request, never "for the
+  stream's whole life". Neither pin could see this: half one drives
+  progress frames and half two drives silence, never a run of unrecognized
+  frames or an idle accepted stream. (b) also records no discriminating
+  run, unlike (a). The property became true at gortyn/4.3, with the
+  inherited gap-timeout defect (Codex Q3) in the 4.3 close texts: one
+  struct-held `gap_deadline` moved only by a recognized arm, and
+  `AgentClientStream::idle()` for accepted-idle liveness. The gortyn/4.6
+  review's F-05 (`623cd062`) completed it. `timeout_at` polls its read
+  first, so a flood of unrecognized frames never let a passed deadline be
+  checked; an ignored frame read past the deadline is now the gap timeout.
+  `evidence.mjs resolve M4.1 P4-8` still prints this item as it read at
+  `7c961290`, without this paragraph. That is by design: a record resolves
+  at its own rev, and this paragraph is where the correction lives.
 - **P4-9 — no 0-RTT.** Shipped: nothing, which is the point — the mechanism
   lives in `proxenos-ipc`'s dial, shared by every ALPN, so there is no
   agent-specific dial to assert about. Pinned by
