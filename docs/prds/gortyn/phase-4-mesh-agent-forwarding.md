@@ -3594,6 +3594,269 @@ its `state.db`: the same mesh identity and config with a fresh store
   - Lane pin: `identity_agent_refuses_on_windows_and_without_a_door` PASSED
     on Windows (splices: P4-52's). No new splice.
 
+*Close texts (2026-09-23, gortyn/4.6 — the real fleet at epoch 23→25 / grant
+seq 5→7 / 9→8 members: thor as `mac-dev` (R) at `enforce = "on"`, odin as
+`odin-dev` (K) at `off`, frigg as T, and a second daemon on odin, `odin`, as
+X; evidence `results/M4.6.jsonl` + `results/M4.6-real-fleet.md`, re-derived
+from `results/transcripts/M4.6-*` by `tools/gortyn-m46/`; verdict FINDINGS).*
+Every leg ran on H0 = `66bacd6b` (#359, the reviewed head, accepted by #337's
+CI run 35833538928; seats fielded from branch-bundle run 35833574913) in two
+attended windows on 2026-09-23; the transcripts landed through #361 at
+`dcee6f0d` (CI run 35923107254), and `git diff --stat 66bacd6b <this head> --
+crates Cargo.lock Cargo.toml proto assets` is empty. One line per item — what
+shipped or was observed, how it differs from the spec, and what pins it: a
+chain sequence, a transcript, a run id. The record's `criteria` are scraped
+from THIS block, so every item's line lives here and the per-criterion prose
+lives in `M4.6-real-fleet.md` — the inverse of phase 3's split, where the 3.4
+items lived in the record. The per-gate rulings close this list.
+
+- **P4-55a — G5 on the real fleet: the forwarding overhead, RETAINED.**
+  OBSERVED at H0 in window 1 (R's clock, 18:53:38.650–18:54:51.338Z) under
+  `fleet-lock.sh`: 40 signs through R's host door to K with the uncounted
+  control key, 1.5 s apart, each `ssh` one stream (bind 0 → identities 1 →
+  sign 2) on the ONE reused tenant connection — 40 fresh opens, 0 cold dials,
+  the 40 signs at `request_index` 2 the WARM cohort. `added` (R's dialed
+  `duration_us` − K's served `duration_us`, joined on `correlation_id` +
+  `request_index`) p50/p95/max 6,233 / 9,382 / 21,856 µs; the path term per
+  sample is K's `path_report` for R nearest at or before K's served row
+  (median 4.4 ms against an independent ICMP median of 3.412 ms — 0.988 ms,
+  inside the 1.0 ms tolerance); **`net = added − path RTT` p50/p95/max 2,128
+  / 5,482 / 17,456 µs**, so the proposed `p95 ≤ 5,000 µs` is unmet by 482 µs
+  and RETAINED (the gate ruling below). K's chain 24781–24980: every served
+  sign has its adjacent `grant.allowed{…-control, counted: false}`, no plane
+  change, no `conn_*` event. The end-to-end sign latency at R's door is p50/p95
+  7,389 / 10,600 µs and K's own share (its served rows) 993 / 1,505 µs — read
+  from the rows, not from G5, as F-61 requires. Differs from the spec: the
+  path term is K's view, not R's — R's `path_report` for K jumped from 4 to
+  849 ms four times in ten minutes, each ~3 s after R's fleet-view pulls,
+  while K's view of the same peer stayed flat; the pilot read NO-GO twice on
+  R's view (medians 70.5 / 504.5 ms) and GO on K's, and `b770964f` moved the
+  term and added a refusal for a jumped report. The term is a per-peer proxy
+  (the presence connection's report; `path_report` names no connection kind,
+  [future/0138](../../future/0138-path-report-names-no-connection-kind.md)).
+  Pinned by `derivation.legs.g5` in `M4.6.jsonl`, re-derived from
+  `M4.6-g5-*` and the w1 harvests by the `m46-evidence` suite; the instrument's
+  discrimination is its self-test (155 mutations refused, the count a
+  literal) — the record's §G5.
+- **P4-55b — the non-requester refusal, in the same run.** OBSERVED: X — a
+  member at epoch 23, armed, named by no record — ran ONE `ssh-add -l`
+  through its own host door inside G5's bracket. K wrote ONE
+  `grant.denied{no_matching_grant, ssh-signing, ssh_signing, advisory false,
+  peer X, presenting X's endpoint, suppressed 0}` at sequence 24901
+  (18:54:23.28Z) and no `agent.*` row for X; X wrote `agent.request{refused,
+  no_matching_grant, type 11, request_index null}` (3555) and
+  `agent.connection_closed{mesh_closed}` (3556); `ssh-add -l` exited 1 with
+  `agent refused operation`. K runs at `off`, where a fail-open would have
+  made G5 greener. Differs from the spec: nothing; the refusal lands at stream
+  OPEN, so the denial is K's only row (F3). Pinned by
+  `derivation.legs.g5_non_requester` — the record's §P4-55b.
+- **P4-56a — G6 on the real fleet: grant-set omission, in flight.** OBSERVED
+  in window 2 with ceremony A (epoch 24 / seq 6, issued 20:09:08Z, the demo
+  record omitted). An askpass-gated upstream on K parked R's demo-key sign
+  past its verdict (armed 20:12:14.076Z, entered 20:12:21.044Z), and
+  `g6-fleet.mjs hold` renamed the staged seq-6 set onto K's target at
+  20:12:21.117Z. K's chain: 26440 bind · 26441 identities (3 answered / 1
+  withheld) · 26442 `grant.allowed{…-demo, counted: true}` · 26443
+  `grant.set_installed{seq 6, revoked [demo]}` 20:12:24.275042Z · 26444
+  `agent.connection_closed{mesh_closed, requests 3, presenting R}`
+  20:12:24.275284Z — and no sign row: no signature was released. R's log
+  carries exactly one `conn_closed … direction=we_dialed
+  reason=peer_closed(code=2, reason="grant-revoked")` (20:12:24.459Z); R's rows
+  read bind and identities served, the sign `refused stream_lost` naming the
+  demo key, the close `mesh_closed` with requests 3; ssh exited 255 with
+  `agent refused operation`. The upstream released 15 s later (20:12:36.122Z)
+  into a still-blocked reader. The revoke-then-request twin (20:14:30.969Z)
+  was publickey-denied, K answering its identities 2 / 2 against the held
+  stream's 3 / 1 — exactly one key fewer — and the control key signed on a new
+  connection (26474–26475). Differs from the spec: a stock client meets an
+  omitted key as a WITHHELD identity (P4-18), never as the rig's sign-shaped
+  `no_matching_grant`; and the validator places K's close after the rename on
+  K's clock, not after the install row by sequence (`72c01a38`: the two rows have
+  different writers and H0 does not order them — here 26443 < 26444 anyway).
+  Pinned by `derivation.legs.g6_omission`; the mechanism's splices are the
+  rig's (P4-24: omission `0d2d9bf4-cd1f-46b9-b6b3-ac6fed4180c4`, release
+  `94993d38-527b-4f23-b6b8-004b2ded27b6`) — the record's §G6 omission.
+- **P4-56b — G6 on the real fleet: device detach, in flight.** OBSERVED with
+  ceremony B (epoch 25 / seq 7, 8 members, issued 20:41:00Z), which dropped X.
+  The hold parked X's detach-key sign (armed 20:42:30.416Z, entered
+  20:42:30.873Z) and renamed the staged epoch-25 snapshot onto K's target at
+  20:42:30.921Z. K's chain: 26713 bind · 26714 identities ·
+  26715 `grant.allowed{…-detach, counted: false}` · 26716
+  `mesh.snapshot_installed{epoch 25, members 8}` 20:42:34.274036Z · 26717
+  `agent.connection_closed{mesh_closed, requests 3, presenting X}`
+  20:42:34.274406Z · 26718 `mesh.peer_removed`; seq 7 was installed by hand
+  after the close (26733). X's log carries `peer_closed(code=2,
+  reason="revoked")` from 20:42:34.274212Z — two attributed closes, the
+  tenant (`we_dialed`) and a presence connection; X's rows read 3843/3846
+  served, 3849 `refused stream_lost` naming the detach key, 3850 the close
+  `mesh_closed` with requests 3; ssh exited 255; X had not installed epoch 25
+  itself. The upstream released at 20:42:45.927Z. The twin (20:43:21.913Z):
+  X's `ssh-add -l` exited 1, its only row 3870 `refused peer_unreachable,
+  request_index null`, and K holds no row for X after 26716 but the close.
+  Differs from the spec: X served a coordinator (M2.4's `serve_coordinator =
+  true`) and re-published epoch 24 to the fleet 4 ms after K's own install at
+  ceremony A, so "agora is the only coordinator" was false while a member
+  served one; X was restarted without it before B
+  (`M4.6-x-coordinator-off.txt`), and the X-self-install check reads X's
+  close LINE (`38505fa5`). X's ssh transport rode odin-dev's bridge (the
+  agent path was X's own door → K); the detach mechanism is path-blind. X's
+  identity is tombstoned (ADR 0030). Pinned by `derivation.legs.g6_detach`;
+  the rig's detach splice is P4-24's `9e819c87-2e08-414c-bd1c-a04b2f80e7bd` —
+  the record's §G6 detach.
+- **P4-57a — the counted budget, spent live.** OBSERVED in window 1
+  (18:56:28–18:56:44Z) after the virgin read (285 rows on K since the seq-5
+  install at 24104, zero counted allows). Twenty signs with the counted key
+  were served, each beside its `grant.allowed{…-counted, counted: true,
+  advisory false}` (K 25065–25160); the twenty-first was refused by ONE admit
+  — `grant.denied{budget_exhausted, presenting R, suppressed 0}` 25165 +
+  `agent.request{refused, budget_exhausted, request_index 2}` 25166 — and
+  relayed verbatim to R (216756). The connection stayed up: all 26 stream
+  opens after the exhaustion were `reused=true`, with no `conn_*` event and no
+  non-`eof` close on K for R. Differs from the spec: "still up" is read from
+  the stream opens, because `conn_*` lines name no connection kind. Pinned by
+  `derivation.legs.budget` — the record's §The counted budget.
+- **P4-57b — the control leg never exhausts.** OBSERVED: 25 control signs
+  served on the same connection straight after the exhaustion (K
+  25170–25290), and 85 control signs on K across window 1 (G5's 40, these 25,
+  the Checkpoint's AVF 20), none refused; the control record is uncounted and
+  covers a different key, so nothing shadows the counted one. Differs from the
+  spec: nothing. Pinned by `derivation.legs.budget.control_*`.
+- **P4-57c — no set installed mid-leg.** OBSERVED:
+  `planeChangesBetween(K, first counted allow, last control served)` is
+  empty and no boot boundary falls inside (`future/0111`). Differs from the
+  spec: nothing. Pinned by `derivation.legs.budget.plane_changes_mid_leg = 0`;
+  the validator's "budget a set installed mid-leg" mutation refuses a spliced
+  install.
+- **P4-58 — the joint demo is recorded.** Recorded 2026-09-23 19:39:16–19:42:17Z
+  (take 2): R roamed Wi-Fi → tether → Wi-Fi under a live `ssh <frigg's
+  uuid>.mesh cat` (the rtt-probe's mechanism A, the M2.4 flip) whose
+  userauth signature K made through the tenant. The probe echoed 1,782 of
+  1,782 lines (longest gap 1.6 s; first echo after the flip 1.5 s), and R's
+  and T's rows for that session agree to the byte (95,262 up / 92,570 down,
+  180 s). Three sign streams on R (bind → identities → sign, each closing
+  `eof`) are twinned on K with three `grant.allowed{…-demo, counted: true}`
+  and no denial. The on-tether login crossed the relay — R's bind / identities
+  / sign 727 / 365 / 360 ms against K's 0.2 / 0.2 / 1.8 ms. R's log shows no
+  `conn_closed`/`conn_registered` across the session, every agent stream
+  `reused=true`; R's path reports for K and T read `relay` while flipped (336
+  / 326 ms median) and `direct` either side; T's three served streams closed
+  clean. Files:
+  `M4.6-demo.cast` (asciinema), the typescript rendered from it, the
+  probe/samples/phases/marks, three harvests and R's mesh-log slice. Differs
+  from the spec: take 1 (19:23–19:26Z, a 9.7 s stall and a cast that showed
+  nothing) is not committed, and the cast now carries a live ticker
+  (`96572ee7`); the flipped phase read `relay`, which answers the relayed-idle
+  residual by observation. Two judge defects were fixed at the close with no
+  transcript changed — sign2's K stamp named sign3's row (`6b183e93`), and R's
+  dialed bridge `clean` flag was read as survival although gortyn/2.3 had
+  recorded it `false` on every real session (`1848f0bc`); the take was judged
+  FINDINGS on that read at S7b and derives with no finding now. Pinned by
+  `derivation.legs.demo` (recorded; a failing read is a FINDING, never a
+  FAIL) — the record's §The joint demo.
+- **P4-59 — the Checkpoint's inputs come from a SCHEDULED N.** OBSERVED: 40
+  forwarded signs against the floor of 30, scheduled across both dialing
+  tiers with frigg's sshd reopened to the LAN for the leg (open at
+  18:59:56.59Z, closed again at 19:08:35.71Z — 8 m 39 s; the off-box scan
+  exit 0 at 19:09:00Z). AVF tier (sandbox `d4d897d5…` on mac-dev → K): 20 of 20
+  served under `…-control`, K 25539–25634. Container tier (sandbox
+  `46e33fdf…` on odin-dev → mac-dev through Bitwarden): 20 of 20 under
+  `agent-fwd-mac-dev-from-odin-dev` (counted, 100). No denials in either
+  tier. Differs from the spec: the tiers reach frigg over the LAN, not the
+  `.mesh` door (a sandbox's ssh leaves through egress CONNECT, ADR 0007 D1),
+  so frigg's loopback flip was reverted for the leg and G2 re-ratified after
+  it (ruling 1 of the 4.6 plan); the known_hosts is the shipped derivation
+  (H1), no fallback. Recorded, never gated: `derivation.legs.checkpoint`; the
+  ruling is under §Checkpoint — the record's §The Checkpoint.
+- **P4-60a — `0.27.0` after `cargo clean`, the docs-cited counts.** Shipped
+  at the close as the LAST commit before #337 merges: `chore(release): 0.26.0
+  → 0.27.0` (`Cargo.toml`, CLAUDE.md's citation, the lockfiles), with `cargo
+  clean` first and the full gate from the clean tree — the `284655bf` mould.
+  The counts stand: audit kinds 60, owner set 8, issued 7. Differs from the
+  spec: the bump follows the record, which is built at the close-texts merge
+  (H1), so it is not in this block's commit. Pinned by
+  `docs_cite_current_workspace_version` (red on a half-done bump, the shape it
+  exists to catch), `docs_cite_current_audit_kind_count` and
+  `version_history_rows_are_semver_ordered`.
+- **P4-60b — the invariants delta, reconciled.** Shipped: the delta drafted
+  in §The invariants delta landed with the build (4.1–4.4) except four sites,
+  which the close's `docs(architecture)` commit reconciles — the Peer-signing
+  exception in invariants.md's enforcement-posture rules, CLAUDE.md's
+  `agent.*` headline (`capability_denied` single-sited at the ONE site both
+  doors share) and accept-loop list (the host agent door), and mesh.md's
+  heading range with an "Evaluated on the fleet" paragraph. Differs from the
+  spec: the `Requestor::Kernel` sentence was corrected earlier, at the 4.6
+  review (F-86). Pinned by `tracker.mjs lint` + `cite` (every cited name
+  resolves — an artifact check) and `proto_audited_markers_match_registered_kinds`
+  (60).
+- **P4-60c — the per-item close texts: the all-sixty audit.** Shipped: every
+  P4-1 … P4-60 has a close line — the mechanical check (`for n in $(seq 1
+  60) … grep -qE "^- \*\*P4-${n}[a-z]? — "`) reports nothing missing, with
+  P4-41 twice by design (4.3's gate and 4.4's amendment); `evidence.mjs
+  resolve` answers every id of M4.1–M4.5 at its own rev; the single-line items
+  that bundle two or more obligations were read against their normative text
+  by an auditor pass and an adversarial verifier pass, both read-only: one
+  obligation is unpinned (P4-48's startup WARN — observed live on X, asserted
+  by no test), five are pinned in part, seven are pinned by tests their close
+  texts do not name, and three structural defects stand (P4-1, P4-8 and P4-49
+  bundle but carry one line each; P4-8(b) records no run; one run id is cited
+  for two splices) — recorded in
+  [future/0140](../../future/0140-phase-4-close-texts-carry-sub-obligations-without-a-recorded-discrimination.md),
+  not re-pinned before the close. Differs from the spec: one close text under-named its pin —
+  P4-27's "upstream failures after a spend are unbudgeted" now names
+  `uncounted_upstream_refusals_still_obey_the_budget`, dated in place. Pinned
+  by the audit's output in the close's audit commit (an artifact check).
+- **P4-60d — the records, the demo, the READMEs, versioning.** Shipped:
+  `results/M4.6-real-fleet.md` and 145 transcripts (content root
+  `722bead9…`, over the partitioned payloads, the sidecars and the
+  witnesses); `results/M4.6.jsonl`, built at H1 and registered with the
+  `m46-evidence` suite in the panoptest `evidence` gate; the joint demo's
+  script and recording (`tools/gortyn-m46/demo.sh`,
+  `transcripts/M4.6-demo.cast` + typescript — the gortyn capstone, shared with
+  phases 2 and 3); the CLOSED status across CLAUDE.md, `docs/versioning.md`'s
+  `0.27.0` row and the three READMEs. Differs from the spec: nothing. Pinned by
+  `evidence.mjs validate` (the record against this block at its rev) and the
+  `m46-evidence` suite (the derivation against the transcripts).
+- **P4-60e — `main` moves once.** Shipped: #337 merges into `main` once, with
+  a MERGE COMMIT carrying the bump, and the three bundle producers must be
+  green on that merge before the close is claimed. Differs from the spec:
+  nothing. Pinned by `evidence.mjs validate` on `main`: a squash or a rebase
+  orphans every M4.x record's rev, which its self-test refuses ("not an
+  ancestor of HEAD").
+
+*Gate rulings (2026-09-23, gortyn/4.6 — brackets ratified or retained in
+place, no number moved):*
+
+- **G5 — p95 added sign latency, measured as overhead over one path round
+  trip.** **RETAINED at `p95(added − path RTT) ≤ 5 ms`, unmet on the real
+  fleet at 5,482 µs**, and the number is not moved. Measured at H0 between
+  thor (R, mac-dev's host door) and odin (K, odin-dev's tenant in front of a
+  stock `ssh-agent` at `off`) over the LAN, direct throughout, under
+  `fleet-lock.sh`: N = 40 WARM, `added` p50/p95/max 6,233 / 9,382 / 21,856 µs,
+  `net` 2,128 / 5,482 / 17,456 µs. The bracket was proposed at 4.3 from a
+  one-host loopback floor with no path to subtract (WARM p95 917 µs on thor,
+  1,255 µs on odin); this is its first measurement with one. The miss (482 µs)
+  is smaller than the path term's own accepted tolerance (1.0 ms), so this run
+  cannot separate the doors' own tail from a smoothed per-peer RTT that
+  under-subtracts it — which is why it is RETAINED rather than read either
+  way. Retained **qualified to the instrument**: one run, one host pair, N =
+  40, K's smoothed `path_report` as the path term (future/0138), R's own view
+  refused. The quoted gate text keeps `[target 150]` byte-identical — phase 3
+  never edited a quote either; the ruled number is in the dated amendment
+  under it and in §Open decisions.
+- **G6 — revocation takes effect before the next sign request.** **MET ON THE
+  REAL FLEET, both orderings, omission and detach.** In flight (the
+  discriminating ordering): a sign held past its verdict by an askpass-gated
+  upstream on K, the revocation installed (ceremony A's seq 6; ceremony B's
+  epoch 25), K closed the connection `mesh_closed` with no sign row, and the
+  dialer's log named the ATTRIBUTED close — `2/grant-revoked`, `2/revoked` —
+  before the upstream released, 15 s later. Revoke-then-request: the omitted
+  key withheld (publickey denied, one identity fewer), and the detached X
+  refused at K's transport (`peer_unreachable`). N = 1 per leg, qualified to
+  the askpass instrument; the rig's four legs and their splices (P4-24) stay
+  the mechanism's proof.
+
+For the `0.27.0` release notes: §Disclosure.
+
 ## Increments and gates
 
 **Increment 1 — the forwarding tenant.** Moved verbatim from the phase-3 PRD
@@ -3627,6 +3890,14 @@ trip** (see the evidence plan) and `150 ms` remains a bracketed placeholder
 until the baseline table exists. Gate numbers travel unchanged. Brackets are
 proposed from this phase's first baselines and ratified or retained at its
 close (the phase-2 house rule).
+
+*Ruled 2026-09-23 (gortyn/4.6).* G5's number is `p95(added − path RTT) ≤
+5 ms` over WARM samples on a direct path — proposed at 4.3 from the loopback
+baseline (`results/M4.3-baselines.md`) and **RETAINED** at 4.6: 5,482 µs over
+N = 40 between mac-dev's host door and odin-dev on the real fleet, qualified
+to the instrument (the gate rulings after the 4.6 close texts). The quote
+above keeps its `[target 150]`, retained as written; this paragraph, not the
+quote, carries the number.
 
 **Increment 2 — the joint demo.** Moved verbatim from the phase-2 PRD (its
 "Increment 2", deferred at the 2026-09-01 close):
@@ -4043,6 +4314,11 @@ seats are named under Increment 2 (§Increments and gates). The Bitwarden
 prompt's own timeout is ruled not a number this phase needs (decision 12's
 ruling of the same date); its value stays unmeasured by that ruling.
 
+*Amended 2026-09-23 (gortyn/4.6).* The last one is ruled: the G5 bracket is
+RETAINED at `p95(added − path RTT) ≤ 5 ms`, measured on the real fleet at
+5,482 µs (the gate rulings after the 4.6 close texts). No decision remains
+open.
+
 ## Checkpoint
 
 Keep/scale after G5/G6 on the real fleet: cross-seat sign ops, requesters,
@@ -4050,6 +4326,31 @@ deny counts by reason, latency distributions, path kinds. The phase-3 close
 proved this door is exercised by deliberate work and by nothing else, so the
 Checkpoint SCHEDULES its N (≥ 30 forwarded sign operations across both
 dialing tiers inside 4.6's window) rather than waiting for one to accumulate.
+
+*The ruling (2026-09-23, gortyn/4.6 — recorded, never gated; inputs in
+`results/M4.6.jsonl` `derivation.legs.checkpoint` and the record's §The
+Checkpoint).* **KEEP, do not scale yet.** The scheduled N is **40 forwarded
+sign operations** against the floor of 30, twenty per dialing tier, in window
+1 on 2026-09-23: the AVF tier (a sandbox on mac-dev, K = odin-dev in front of
+a stock `ssh-agent`) served 20 of 20 at the key holder's `duration_us`
+p50/p95 929 / 1,372 µs; the container tier (a sandbox on odin-dev, K′ =
+mac-dev through Bitwarden at `on`) served 20 of 20 at 7,622 / 11,466 µs — the
+upstream dominates, as phase 3 measured. **No denial in either tier.** Over
+both 4.6 windows the two key-holding seats served **131 forwarded signs** —
+odin-dev 110 for one requester (mac-dev), mac-dev 21 for one (odin-dev) —
+with two denials, both scheduled (X's `no_matching_grant`, P4-55b; the
+budget's `budget_exhausted`, P4-57a), and every one of the 131 belongs to a
+scheduled leg. Path kinds are not read per tier: the tiers dialed over the
+LAN, and `path_report` names no connection kind (future/0138). What that
+decides: forwarding works on both dialing tiers and both key-holding seats
+with no refusal the grants did not intend, and its latency is the upstream's,
+so the live-factor-channel phase can build on it as it stands. What it does
+NOT decide: whether forwarding should be a standing fleet capability —
+ceremony B omitted every forwarding record by plan, and nothing forwarded
+organically, so the phase-3 reading holds (this door is exercised by
+deliberate work and by nothing else); nor any rate, budget or prompt-policy
+question, for which forty scheduled signs over one key per record are no
+sample.
 
 ## Terminal artifacts
 
@@ -4065,6 +4366,30 @@ ceremony record (`results/M4-fleet-ops.md`, `transcripts/M4-ops-*`).
 4.5: `M4.5.jsonl`. 4.6: `M4.6.jsonl` + `M4.6-real-fleet.md`, the joint demo
 script and recording (the gortyn capstone, shared with phases 2 and 3), the
 invariants delta, the close text, `0.27.0`.
+
+*As built (2026-09-23, gortyn/4.6).* Every line above shipped, with these
+additions the plan did not name. **4.1:** `MeshStream::reset` (a wire
+violation is a transport RESET). **4.2:** the two-reviewer security round and
+its thirteen fix commits, SR-1's `AGENT_UPSTREAM_CONNECTION_LIMIT`, the
+measured refusal-row budget. **4.3:** the gate's desktop-app lane; **4.3a**,
+the referenced evidence schema — `tools/evidence/` (build · validate ·
+resolve), `results/evidence-registry.json`, the check in CI's `docs-tracker`
+job and the pre-push hook. **4.4:** the relay gate narrowed to 36 reasons, the
+host door moved beside the IPC socket (`agent_door_socket_path`) with N12's
+fourth hook and the runtime-directory startup refusal, `ListCapabilities`
+scope `"user:live"`. **4.5:** the restored refusal line-joins (#353). **The
+fleet-ops window:** `results/M4-fleet-ops.md` + `transcripts/M4-ops-*`
+(epoch 23 / seq 5). **The whole-branch review** (#359, 14 majors and 96
+minors) and `future/0133`–`0137`. **4.6:** the test-client's
+`presenting_endpoint_id` on both `agent.*` decoders; `tools/gortyn-m46/`
+(the drivers, the askpass hold instrument `hold-agent.sh` with its
+`hold-proxy.mjs` fallback, `run-m46.sh`, the validator with its 155-mutation
+self-test, the `m46-selftest` and `m46-evidence` suites); the joint demo's
+`demo.sh` + `demo-extract.mjs` and its asciinema recording; frigg's refresh
+onto the generation layout (`transcripts/M4.6-frigg-refresh-*`) and its
+reopened Checkpoint window (`M4.6-frigg-flip-*`); ceremonies A (epoch 24 /
+seq 6) and B (epoch 25 / seq 7) with X's identity tombstoned;
+`results/M4.6.jsonl` + `M4.6-real-fleet.md` + 145 transcripts; `future/0138`.
 
 ## References
 
