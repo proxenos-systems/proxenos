@@ -335,6 +335,7 @@ export const MUTATIONS = [
   ["g5 not the host door", (B) => { for (const r of rowsOf(B, "mac-dev-w1")) if (r.payload.correlation_id === "c-g5-4") r.payload.sandbox_id = SB_AVF; }, "g5: R: stream c-g5-4 did not come through the HOST door"],
   ["g5 an unmatched twin", (B) => { find(B, "odin-dev-w1", byCorr("c-g5-6", 13)).payload.correlation_id = "c-g5-6x"; }, "the sign join refused"],
   ["g5 K twin not R's host door", (B) => { for (const r of rowsOf(B, "odin-dev-w1")) if (r.payload.correlation_id === "c-g5-7") r.payload.peer_attested_sandbox_id = SB_AVF; }, "is not R's host door"],
+  ["g5 K refused a sign after its verdict", (B) => { const p = find(B, "odin-dev-w1", byCorr("c-g5-7", 13)).payload; p.outcome = "refused"; p.reason = "upstream_failed"; }, "expected served for the latency sample"],
   ["g5 K sign without its control verdict", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.allowed" && p.grant_id === CONTROL).payload.counted = true; }, "without its adjacent grant.allowed{…-control"],
   ["g5 a plane change on K mid-bracket", (B) => { find(B, "odin-dev-w1", (p, r) => r.event_kind === "grant.set_aging").event_kind = "grant.set_rejected"; }, "plane-change row(s) on K inside the bracket"],
   ["g5 a stream-open line dropped", (B) => { B.F["M4.6-g5-mesh-log-mac-dev.txt"] = B.F["M4.6-g5-mesh-log-mac-dev.txt"].split("\n").filter((l, i, a) => !(l.includes("stream accepted") && a.slice(0, i).filter((x) => x.includes("stream accepted")).length === 5)).join("\n"); }, "the open/stream join is off"],
@@ -473,9 +474,9 @@ export const RECORD_MUTATIONS = [
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-/// A LITERAL: 126 transcript mutations + 8 record mutations + the two-line
+/// A LITERAL: 127 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 136;
+export const EXPECTED_MUTATIONS = 137;
 
 // --- the runner ---------------------------------------------------------------
 
@@ -525,6 +526,20 @@ export function selfTest() {
     const demoFinding = derive(dir);
     if (demoFinding.problems.length) throw new Error(`the demo-finding set does not derive: ${JSON.stringify(demoFinding.problems)}`);
     assert.equal(demoFinding.verdict, "FINDINGS");
+    // A K-side refusal after grant.allowed is a failed survival read, even
+    // when R's twin says served. Keep the demo's FINDINGS policy and derive
+    // its served count from the outcome, not the serving-seat direction.
+    const refusedDemo = syntheticDemo();
+    for (const r of refusedDemo.kRows) if (r.event_kind === "agent.request" && r.payload.message_type === 13) {
+      r.payload.outcome = "refused";
+      r.payload.reason = "upstream_failed";
+    }
+    writeSet(dir, build({ demo: refusedDemo }));
+    const refusedDemoFinding = derive(dir);
+    assert.deepEqual(refusedDemoFinding.problems, []);
+    assert.equal(refusedDemoFinding.verdict, "FINDINGS");
+    assert.equal(refusedDemoFinding.derivation.legs.demo.k.served_signs, 0);
+    assert(refusedDemoFinding.derivation.legs.demo.findings_text.some((f) => f.includes("K: 0 served sign twins, expected 3")));
 
     // The committed record built from the clean derivation validates.
     writeSet(dir, build());

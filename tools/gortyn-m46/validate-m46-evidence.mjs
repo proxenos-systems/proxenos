@@ -228,6 +228,10 @@ function deriveG5(ctx) {
     if (ks.requests.some((r) => r.payload.peer_device_uuid !== R || r.payload.peer_attested_sandbox_id !== "")) { fail(`K: served stream ${ks.correlation_id} is not R's host door (peer ${ks.requests[0].payload.peer_device_uuid}, attested sandbox "${ks.requests[0].payload.peer_attested_sandbox_id}")`); return null; }
     const sign = streamShape(ks).sign[0];
     if (!sign) { fail(`K: served stream ${ks.correlation_id} has no sign row`); return null; }
+    // A verdict precedes upstream contact, so an allowed sign can still be
+    // refused by K. Its duration is not a served-sign latency sample, even
+    // if the dialing seat's twin claims success.
+    if (sign.payload.outcome !== "served") { fail(`K: sign ${sign.sequence} is ${sign.payload.outcome} ${sign.payload.reason}, expected served for the latency sample`); return null; }
     const p = allowProblem(kRows, sign, control, false);
     if (p) { fail(`K: ${p} (a K sign row without its adjacent grant.allowed{…-control, counted:false})`); return null; }
   }
