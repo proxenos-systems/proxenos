@@ -2958,8 +2958,9 @@ async fn an_open_time_refusal_is_never_advisory_at_any_posture() {
 /// request would bound nothing.
 #[tokio::test]
 async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_agent() {
-    // Four peers fill the daemon-wide bound between them — one peer alone is
-    // held to its share (F-19), pinned by its own test below.
+    // Four peers fill the daemon-wide bound between them, each within its
+    // share (F-19) — so the reserve does not stop them, and only the
+    // daemon-wide bound can refuse the fifth.
     let fillers: [(&str, u8); 4] = [(PEER, 2), (OTHER, 3), (THIRD, 4), (FOURTH, 5)];
     let mut members = vec![(SEAT, 1)];
     members.extend(fillers);
@@ -2968,7 +2969,7 @@ async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_a
     rig.install(1, rig.binding(&[PEER, OTHER, THIRD, FOURTH, FIFTH]));
     let sink = Sink::ok();
     assert_eq!(
-        fillers.len() * AGENT_PEER_UPSTREAM_CONNECTION_LIMIT,
+        fillers.len() * AGENT_PEER_UPSTREAM_SHARE,
         AGENT_UPSTREAM_CONNECTION_LIMIT,
         "the fixture fills the fleet bound exactly with whole shares"
     );
@@ -2977,7 +2978,7 @@ async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_a
     // still holds its upstream connection, and therefore its permit.
     let mut held: Vec<Box<dyn AgentSession>> = Vec::new();
     for (_, n) in fillers {
-        for _ in 0..AGENT_PEER_UPSTREAM_CONNECTION_LIMIT {
+        for _ in 0..AGENT_PEER_UPSTREAM_SHARE {
             let mut session = rig.accept(endpoint(n)).await;
             let outcome = session
                 .request(
@@ -3042,79 +3043,104 @@ async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_a
     );
 }
 
-/// **gortyn/4.6 review F-19.** ONE peer holds at most its share of the
-/// operator's upstream connections, so a single named requester's idle streams
-/// cannot starve every other member's first upstream contact.
-///
-/// Idle identities-only streams are the shape that needs this: they record no
-/// key (the sweep spares them) and send no further request (the naming gate
-/// never runs again), so nothing else would ever cut them.
-#[tokio::test]
-async fn one_peer_holds_at_most_its_share_of_the_upstream_connections() {
-    let rig = Rig::with_members(
-        EnforcePosture::On,
-        &[(SEAT, 1), (PEER, 2), (OTHER, 3)],
-        false,
-    )
-    .await;
-    rig.install(1, rig.binding(&[PEER, OTHER]));
-    let sink = Sink::ok();
-    async fn identities(
-        rig: &Rig,
-        sink: &Sink,
-        session: &mut Box<dyn AgentSession>,
-        n: u8,
-    ) -> AgentOutcome {
-        session
-            .request(
-                endpoint(n),
-                rig.snapshot(),
-                identities_request().into(),
-                sink,
-            )
-            .await
-    }
-
-    let mut held: Vec<Box<dyn AgentSession>> = Vec::new();
-    for _ in 0..AGENT_PEER_UPSTREAM_CONNECTION_LIMIT {
-        let mut session = rig.accept(endpoint(2)).await;
-        let outcome = identities(&rig, &sink, &mut session, 2).await;
+/// Open `count` streams from endpoint `n`, each served ONE identities request
+/// (so each holds an upstream connection), and keep them open.
+async fn idle_streams(rig: &Rig, n: u8, count: usize) -> Vec<Box<dyn AgentSession>> {
+    let mut held = Vec::new();
+    for i in 0..count {
+        let mut session = rig.accept(endpoint(n)).await;
+        let outcome = identities(rig, &mut session, n).await;
         assert!(
             matches!(outcome, AgentOutcome::Reply(_)),
-            "{}",
+            "endpoint {n}, stream {i}: {}",
             describe(&outcome)
         );
         held.push(session);
     }
-    // Its next stream is refused although the daemon-wide bound is far off.
-    let mut greedy = rig.accept(endpoint(2)).await;
-    let outcome = identities(&rig, &sink, &mut greedy, 2).await;
+    held
+}
+
+async fn identities(rig: &Rig, session: &mut Box<dyn AgentSession>, n: u8) -> AgentOutcome {
+    session
+        .request(
+            endpoint(n),
+            rig.snapshot(),
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await
+}
+
+fn is_upstream_unavailable(outcome: &AgentOutcome) -> bool {
+    matches!(outcome, AgentOutcome::RefusedThenEnd { reason } | AgentOutcome::Refused { reason }
+        if reason == "upstream_unavailable")
+}
+
+/// **gortyn/4.6 review F-19 (fair share with a reserve), guard 1.** A lone
+/// busy seat is NOT held to its share while the fleet is quiet: it can use
+/// the mesh layer's whole 64-stream per-peer bound, because none of its
+/// beyond-share takes eats into the reserve.
+#[tokio::test]
+async fn a_lone_peer_takes_past_its_share_while_the_fleet_is_quiet() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let streams = 2 * AGENT_PEER_UPSTREAM_SHARE;
     assert!(
-        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } | AgentOutcome::Refused { reason }
-            if reason == "upstream_unavailable"),
-        "one peer past its share is refused: {}",
-        describe(&outcome)
+        AGENT_UPSTREAM_CONNECTION_LIMIT - streams >= AGENT_UPSTREAM_RESERVE,
+        "the fixture stays clear of the reserve"
     );
-    // Another member is untouched by it.
-    let mut other = rig.accept(endpoint(3)).await;
-    let outcome = identities(&rig, &sink, &mut other, 3).await;
-    assert!(
-        matches!(outcome, AgentOutcome::Reply(_)),
-        "another peer's first upstream contact is served: {}",
-        describe(&outcome)
+    let _held = idle_streams(&rig, 2, streams).await;
+    assert_eq!(rig.upstream_connections.lock().unwrap().len(), streams);
+}
+
+/// **F-19 guards 2 and 3.** Once only the reserve is left, a peer past its
+/// share is refused — however many of its OWN streams are idle — while a peer
+/// still within its share gets a permit FROM the reserve. That pair is the
+/// starvation bound: one member's idle streams cannot lock the others out.
+///
+/// Every peer stays within the mesh layer's real 64-stream bound: PEER holds
+/// 64 (its share and 32 beyond), OTHER its 32, leaving exactly the reserve.
+#[tokio::test]
+async fn past_its_share_a_peer_is_refused_the_reserve_and_a_peer_within_its_share_is_not() {
+    let rig = Rig::with_members(
+        EnforcePosture::On,
+        &[(SEAT, 1), (PEER, 2), (OTHER, 3), (THIRD, 4)],
+        false,
+    )
+    .await;
+    rig.install(1, rig.binding(&[PEER, OTHER, THIRD]));
+    let _greedy = idle_streams(&rig, 2, 2 * AGENT_PEER_UPSTREAM_SHARE).await;
+    let _other = idle_streams(&rig, 3, AGENT_PEER_UPSTREAM_SHARE).await;
+    let used = 3 * AGENT_PEER_UPSTREAM_SHARE;
+    assert_eq!(
+        AGENT_UPSTREAM_CONNECTION_LIMIT - used,
+        AGENT_UPSTREAM_RESERVE,
+        "exactly the reserve is left"
     );
+
+    // Guard 2: OTHER, now AT its share, is refused the reserve — and so is
+    // PEER, past it.
+    for n in [3, 2] {
+        let mut over = rig.accept(endpoint(n)).await;
+        let outcome = identities(&rig, &mut over, n).await;
+        assert!(
+            is_upstream_unavailable(&outcome),
+            "endpoint {n} at or past its share is refused the reserve: {}",
+            describe(&outcome)
+        );
+    }
     assert_eq!(
         rig.upstream_connections.lock().unwrap().len(),
-        AGENT_PEER_UPSTREAM_CONNECTION_LIMIT + 1,
-        "the refused stream dialed nothing"
+        used,
+        "and the refused streams dialed nothing"
     );
-    // The share is a bound, not a budget: one closed stream returns a slot.
-    held.pop();
-    let mut again = rig.accept(endpoint(2)).await;
-    let outcome = identities(&rig, &sink, &mut again, 2).await;
+
+    // Guard 3: THIRD, within its share, is served from the reserve.
+    let mut within = rig.accept(endpoint(4)).await;
+    let outcome = identities(&rig, &mut within, 4).await;
     assert!(
         matches!(outcome, AgentOutcome::Reply(_)),
-        "a closed stream returns its peer's slot: {}",
+        "a peer within its share takes from the reserve: {}",
         describe(&outcome)
     );
 }
@@ -3125,29 +3151,29 @@ async fn one_peer_holds_at_most_its_share_of_the_upstream_connections() {
 /// counted use is still there once a slot frees.
 #[tokio::test]
 async fn a_sign_first_request_claims_its_upstream_slot_before_the_verdict_spends() {
-    let rig = Rig::new(EnforcePosture::On).await;
+    let fillers: [(&str, u8); 4] = [(OTHER, 3), (THIRD, 4), (FOURTH, 5), (FIFTH, 6)];
+    let mut members = vec![(SEAT, 1), (PEER, 2)];
+    members.extend(fillers);
+    let rig = Rig::with_members(EnforcePosture::On, &members, false).await;
     // ONE counted use: a spend-then-refuse would leave nothing for the retry.
-    rig.install_marked(1, rig.binding(&[PEER]), false, Some(1));
-    let sink = Sink::ok();
-    let mut held: Vec<Box<dyn AgentSession>> = Vec::new();
-    for _ in 0..AGENT_PEER_UPSTREAM_CONNECTION_LIMIT {
-        let mut session = rig.accept(endpoint(2)).await;
-        let outcome = session
-            .request(
-                endpoint(2),
-                rig.snapshot(),
-                identities_request().into(),
-                &sink,
-            )
-            .await;
-        assert!(
-            matches!(outcome, AgentOutcome::Reply(_)),
-            "{}",
-            describe(&outcome)
-        );
-        held.push(session);
+    rig.install_marked(
+        1,
+        rig.binding(&[PEER, OTHER, THIRD, FOURTH, FIFTH]),
+        false,
+        Some(1),
+    );
+    // Every slot held by other peers' idle identities streams (which spend
+    // nothing), each within its share.
+    let mut held = Vec::new();
+    for (_, n) in fillers {
+        held.extend(idle_streams(&rig, n, AGENT_PEER_UPSTREAM_SHARE).await);
     }
+    assert_eq!(
+        rig.upstream_connections.lock().unwrap().len(),
+        AGENT_UPSTREAM_CONNECTION_LIMIT
+    );
 
+    let sink = Sink::ok();
     let mut signer = rig.accept(endpoint(2)).await;
     let outcome = signer
         .request(

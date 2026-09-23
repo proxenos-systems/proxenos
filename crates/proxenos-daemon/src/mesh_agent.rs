@@ -182,39 +182,54 @@ pub(crate) const AGENT_REFUSAL_WINDOW_SECS: u64 = 60;
 /// the naming gate cuts a stream only at its next request, which an idle
 /// holder never sends. Two requesters × 64 idle streams held all 128, and
 /// every other member's first upstream contact was refused (gortyn/4.6 review
-/// F-19). [`AGENT_PEER_UPSTREAM_CONNECTION_LIMIT`] is the per-peer share.
+/// F-19). [`AGENT_PEER_UPSTREAM_SHARE`] and [`AGENT_UPSTREAM_RESERVE`] are the
+/// fair share that answers it.
 pub(crate) const AGENT_UPSTREAM_CONNECTION_LIMIT: usize = 128;
 
-/// Upstream agent CONNECTIONS one peer's streams may hold at once: its share
-/// of [`AGENT_UPSTREAM_CONNECTION_LIMIT`].
+/// One peer's FAIR SHARE of [`AGENT_UPSTREAM_CONNECTION_LIMIT`]: the upstream
+/// connections it may take whenever any is free.
 ///
-/// # The derivation (operator ruling, 2026-09-23)
+/// # The rule (operator ruling, 2026-09-23 — fair share with a reserve)
+///
+/// A peer holding FEWER than its share takes a permit whenever one is free. A
+/// peer at or past its share takes one ONLY IF at least
+/// [`AGENT_UPSTREAM_RESERVE`] stay free after the take. Past that it is
+/// refused `upstream_unavailable`, as at the daemon-wide bound.
+///
+/// # The derivation
 ///
 /// The most streams one HONEST forwarding door can present at once is the
 /// door's driven limit — `proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT` = 32;
-/// its queued connections have no task and therefore no stream — so 32 serves
-/// a busy door in full and the const-asserts below tie the two. The mesh
-/// layer's 64-stream per-peer bound is deliberately NOT the share: 64 lets two
-/// peers hold everything, which is the finding.
+/// its queued connections have no task and therefore no stream — so a busy
+/// door is always within its share, and the const-assert below ties the two.
 ///
-/// # The residual
+/// # What follows from it
 ///
-/// Four named requesters holding 32 idle streams each still fill the
-/// daemon-wide bound; the share turns "any one member" into "four colluding or
-/// broken members". And a seat running more than one busy door (several
-/// forwarding sandboxes plus its host door) is refused `upstream_unavailable`
-/// past 32 upstream connections here, although each door is within its own
-/// cap — the bound is the PEER's, not a door's, because this seat cannot tell
-/// a peer's doors apart.
-pub(crate) const AGENT_PEER_UPSTREAM_CONNECTION_LIMIT: usize = 32;
+/// - A lone busy seat — several doors at once — can use up to the mesh
+///   layer's 64-stream per-peer bound while the fleet is quiet: beyond-share
+///   takes are refused only when they would eat into the reserve.
+/// - The starvation bound: beyond-share takes never consume the last
+///   [`AGENT_UPSTREAM_RESERVE`] permits, so any peer still within its share
+///   can always get one while the reserve lasts — one member's idle streams
+///   cannot lock every other member out.
+/// - The residual, the same as a hard per-peer cap's: four or more named
+///   requesters EACH holding their full share still exhaust the 128, because
+///   takes within a share may use the reserve.
+pub(crate) const AGENT_PEER_UPSTREAM_SHARE: usize = 32;
+
+/// Permits a peer past its [`AGENT_PEER_UPSTREAM_SHARE`] may never take: the
+/// part of [`AGENT_UPSTREAM_CONNECTION_LIMIT`] held back for peers still
+/// within theirs. One share's worth, so a member arriving at a busy seat can
+/// still bring a full door's worth of streams.
+pub(crate) const AGENT_UPSTREAM_RESERVE: usize = 32;
 
 const _: () = assert!(
-    AGENT_PEER_UPSTREAM_CONNECTION_LIMIT == proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT,
+    AGENT_PEER_UPSTREAM_SHARE == proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT,
     "a peer's upstream share is one honest door's driven limit"
 );
 const _: () = assert!(
-    AGENT_PEER_UPSTREAM_CONNECTION_LIMIT < AGENT_UPSTREAM_CONNECTION_LIMIT,
-    "one peer's share must leave the others room"
+    AGENT_UPSTREAM_RESERVE <= AGENT_UPSTREAM_CONNECTION_LIMIT - AGENT_PEER_UPSTREAM_SHARE,
+    "the reserve must leave a full share takeable before it starts"
 );
 
 /// Pending signs this daemon holds at its upstream agent across ALL peers.
@@ -296,11 +311,12 @@ struct Inner {
     signs: Arc<tokio::sync::Semaphore>,
     /// The daemon-wide cap on OPEN upstream connections.
     upstreams: Arc<tokio::sync::Semaphore>,
-    /// Each peer's share of `upstreams`, keyed by the TLS-verified endpoint.
-    /// An entry nobody holds a permit on is pruned at the next take, so the
-    /// map is bounded by the peers holding upstream connections right now.
+    /// How many of `upstreams`' permits each peer holds, keyed by the
+    /// TLS-verified endpoint — the fair-share rule's input. An entry no slot
+    /// references any more is pruned at the next take, so the map is bounded
+    /// by the peers holding upstream connections right now.
     peer_upstreams:
-        std::sync::Mutex<std::collections::HashMap<MeshId, Arc<tokio::sync::Semaphore>>>,
+        std::sync::Mutex<std::collections::HashMap<MeshId, Arc<std::sync::atomic::AtomicUsize>>>,
     work: tokio_util::task::TaskTracker,
     /// Every handler/session reference is a possible producer. Keep the
     /// drain open until even aborted nested stream tasks have dropped their
@@ -384,37 +400,36 @@ impl Inner {
         set.sole_device_uuid_of(&self.local_id).map(str::to_owned)
     }
 
-    /// Claim one upstream connection's slot for `peer`: its share first, then
-    /// the fleet's, both or neither. `None` is answered
+    /// Claim one upstream connection's slot for `peer` under the fair-share
+    /// rule ([`AGENT_PEER_UPSTREAM_SHARE`]). `None` is answered
     /// `upstream_unavailable`, the WARN saying which bound was hit.
+    ///
+    /// The check and the take happen under ONE lock, which every take goes
+    /// through, so two takes cannot both see the last beyond-reserve permit
+    /// free. A release only ever frees permits, so racing one is safe.
     fn take_upstream_slot(&self, peer: MeshId) -> Option<UpstreamSlot> {
-        let share = {
-            let mut shares = self
-                .peer_upstreams
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            // An outstanding permit holds a reference to its semaphore, so a
-            // share only the map references has no holder left.
-            shares.retain(|_, share| Arc::strong_count(share) > 1);
-            shares
-                .entry(peer)
-                .or_insert_with(|| {
-                    Arc::new(tokio::sync::Semaphore::new(
-                        AGENT_PEER_UPSTREAM_CONNECTION_LIMIT,
-                    ))
-                })
-                .clone()
-        };
-        let Ok(peer_permit) = share.try_acquire_owned() else {
+        use std::sync::atomic::Ordering;
+        let mut holders = self
+            .peer_upstreams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A slot holds a reference to its peer's counter, so a counter only
+        // the map references has no holder left.
+        holders.retain(|_, held| Arc::strong_count(held) > 1);
+        let held = holders.entry(peer).or_default().clone();
+        let within_share = held.load(Ordering::SeqCst) < AGENT_PEER_UPSTREAM_SHARE;
+        if !within_share && self.upstreams.available_permits() <= AGENT_UPSTREAM_RESERVE {
             tracing::warn!(
                 target: "mesh",
                 peer = %hex(&peer),
-                limit = AGENT_PEER_UPSTREAM_CONNECTION_LIMIT,
-                "agent tenant: this peer holds its full share of upstream connections; \
-                 refusing rather than letting one peer take the fleet's"
+                share = AGENT_PEER_UPSTREAM_SHARE,
+                reserve = AGENT_UPSTREAM_RESERVE,
+                "agent tenant: this peer is past its share of upstream connections and \
+                 only the reserve is left; refusing rather than taking it from the peers \
+                 still within theirs"
             );
             return None;
-        };
+        }
         let Ok(fleet) = self.upstreams.clone().try_acquire_owned() else {
             tracing::warn!(
                 target: "mesh",
@@ -424,9 +439,10 @@ impl Inner {
             );
             return None;
         };
+        held.fetch_add(1, Ordering::SeqCst);
         Some(UpstreamSlot {
             _fleet: fleet,
-            _peer: peer_permit,
+            peer: held,
         })
     }
 
@@ -708,11 +724,17 @@ impl KeyHoldingSession {
     }
 }
 
-/// One upstream connection's claim: a slot of the daemon-wide bound AND of the
-/// peer's share of it, released together when the stream's socket closes.
+/// One upstream connection's claim: a permit of the daemon-wide bound, counted
+/// against its peer's share, both released when the stream's socket closes.
 struct UpstreamSlot {
     _fleet: tokio::sync::OwnedSemaphorePermit,
-    _peer: tokio::sync::OwnedSemaphorePermit,
+    peer: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Drop for UpstreamSlot {
+    fn drop(&mut self) {
+        self.peer.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Hand one row to a DETACHED writer and wait for it.
