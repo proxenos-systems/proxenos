@@ -3948,3 +3948,26 @@ async fn an_upstream_failure_crosses_typed_and_never_as_a_relayed_byte() {
          relayed byte could not carry"
     );
 }
+
+/// P4-28's Windows refusal is only as good as the platform `main` tells it.
+/// `serve_agent_refuses_startup_without_an_upstream_and_on_windows` drives both
+/// arms on every lane, but it takes `on_windows` as a parameter; hand the call
+/// a constant `false` and every Unix test stays green, while on Windows — where
+/// the tenant does not exist — the key would be accepted and silently do
+/// nothing. Nothing on the Windows lane starts proxd with the key set, so this
+/// scrape is the pin (the forward seat's twin is P4-48's).
+#[test]
+fn main_tells_the_serve_agent_refusal_the_real_platform() {
+    let main = crate::main_rs_code();
+    let call = main
+        .split_once("config::refuse_serve_agent_if_unsatisfiable(")
+        .expect("main.rs no longer calls the serve_agent startup refusal")
+        .1
+        .split_once(")?;")
+        .expect("the call is unterminated")
+        .0;
+    assert!(
+        call.contains("cfg!(target_os = \"windows\")") || call.contains("cfg!(windows)"),
+        "main.rs no longer hands the serve_agent refusal the compile-time platform: `{call}`"
+    );
+}
