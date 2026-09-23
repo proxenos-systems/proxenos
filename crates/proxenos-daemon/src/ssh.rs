@@ -220,6 +220,7 @@ impl SshHandler for KernelSshHandler {
             return self
                 .record_admission(
                     Verdict::Deny(DenyReason::PeerNotMember),
+                    false,
                     advisory,
                     String::new(),
                     peer,
@@ -237,9 +238,9 @@ impl SshHandler for KernelSshHandler {
         let target_service = open.target_service.clone();
         let dialer_owned = dialer.clone();
         let now = now_unix();
-        let verdict = match tokio::spawn(async move {
+        let (verdict, spent) = match tokio::spawn(async move {
             plane
-                .verify_against(
+                .verify_against_with_spend(
                     &ClassOperation::SshAdmission {
                         dialer: &dialer_owned,
                         target_service: &target_service,
@@ -251,17 +252,17 @@ impl SshHandler for KernelSshHandler {
         })
         .await
         {
-            Ok(v) => v,
+            Ok(answered) => answered,
             Err(e) => {
                 tracing::error!(
                     target: "grants",
                     error = %e,
                     "the ssh admission verdict task did not complete; refusing"
                 );
-                Verdict::Deny(DenyReason::LedgerUnavailable)
+                (Verdict::Deny(DenyReason::LedgerUnavailable), false)
             }
         };
-        self.record_admission(verdict, advisory, dialer, peer, &open.target_service)
+        self.record_admission(verdict, spent, advisory, dialer, peer, &open.target_service)
             .await
     }
 
@@ -314,9 +315,14 @@ impl KernelSshHandler {
     /// verdict is computed and any counted use already spent, so refusing on
     /// an audit-write failure would refuse a stream the seat authorized AND
     /// still have burned the budget.
+    ///
+    /// `spent` is the verdict's own spend report, from the set it judged —
+    /// never a re-read of the live set after the ledger await (gortyn/4.6
+    /// review F-38; `GrantEgressAuthorizer::record` has the scenario).
     async fn record_admission(
         &self,
         verdict: Verdict,
+        spent: bool,
         advisory: bool,
         dialer: String,
         peer: MeshId,
@@ -324,11 +330,6 @@ impl KernelSshHandler {
     ) -> SshAdmission {
         match verdict {
             Verdict::Allow { grant_id } => {
-                let counted = self.plane.installed().is_some_and(|set| {
-                    set.records()
-                        .iter()
-                        .any(|r| r.grant_id() == grant_id && r.use_count().is_some())
-                });
                 self.audit
                     .append_or_log(proxenos_audit::build_event(
                         audit_proto::GrantAllowedPayload {
@@ -337,7 +338,7 @@ impl KernelSshHandler {
                                 .as_str()
                                 .to_owned(),
                             enforcement_point: ADMISSION_POINT.to_owned(),
-                            counted,
+                            counted: spent,
                             advisory,
                             peer_device_uuid: dialer,
                         },
@@ -1118,6 +1119,10 @@ mod tests {
 
     impl Rig {
         fn new(posture: EnforcePosture) -> Self {
+            Self::with_ledger(posture, Arc::new(BudgetLedger::default()))
+        }
+
+        fn with_ledger(posture: EnforcePosture, ledger: Arc<dyn GrantLedger>) -> Self {
             let root = MeshRoot::generate();
             let certs: Vec<_> = [SEAT, DIALER]
                 .iter()
@@ -1149,7 +1154,7 @@ mod tests {
             )
             .expect("snapshot");
             let plane = Arc::new(GrantPlane::new(
-                Arc::new(BudgetLedger::default()),
+                ledger,
                 Arc::new(RwLock::new(set.clone())),
                 endpoint(1),
                 Some(proxenos_types::UserId(USER.parse().expect("fixture uuid"))),
@@ -1198,6 +1203,12 @@ mod tests {
 
         /// Install one `ssh-admission` grant admitting DIALER for SERVICE.
         fn grant(&self, use_count: Option<u32>) {
+            self.grant_at(1, use_count);
+        }
+
+        /// [`Self::grant`], in a set of sequence `seq` — the handle for
+        /// replacing the set while a verdict is in flight.
+        fn grant_at(&self, seq: u64, use_count: Option<u32>) {
             let binding = encode_binding(&Binding::SshAdmissionV1(SshAdmissionBindingV1 {
                 dialer_device_uuids: vec![DIALER.into()],
                 target_services: vec![SERVICE.into()],
@@ -1221,7 +1232,7 @@ mod tests {
                     },
                 )
                 .expect("mint record");
-            self.install(record);
+            self.install_at(seq, record);
         }
 
         /// Install one uncounted `ssh-signing` grant carrying `binding`.
@@ -1255,11 +1266,16 @@ mod tests {
 
         /// Sign `record` into a seq-1 set and install it.
         fn install(&self, record: GrantRecord) {
+            self.install_at(1, record);
+        }
+
+        /// Sign `record` into a seq-`seq` set and install it.
+        fn install_at(&self, seq: u64, record: GrantRecord) {
             let signed = self
                 .root
                 .sign_grant_set(
                     GRANT_SET_PROFILE_V1,
-                    1,
+                    seq,
                     now_unix(),
                     None,
                     None,
@@ -1531,6 +1547,55 @@ mod tests {
         let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
         assert_eq!(row.grant_id, "g-ssh");
         assert!(row.counted, "a count-of-1 grant is recorded as counted");
+    }
+
+    /// A ledger that parks every spend until released — the window in which
+    /// a newer grant set can land between a verdict and its row.
+    #[derive(Default)]
+    struct HeldLedger {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl GrantLedger for HeldLedger {
+        async fn try_spend(&self, _: &str, _: u32, _: u64, _: u64) -> Result<bool, LedgerError> {
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(true)
+        }
+    }
+
+    /// **gortyn/4.6 review F-38** (pre-existing on main). `counted` is the
+    /// VERDICT's spend, from the set it judged. A newer set landing during the
+    /// ledger await that re-uses the grant id UNCOUNTED must not turn a
+    /// consumed use into `counted: false` — the live-set re-read this replaced
+    /// did exactly that (the kernel's
+    /// `counted_verdict_keeps_spend_metadata_across_replacement_during_ledger_await`,
+    /// ported to the admission point).
+    #[tokio::test]
+    async fn a_counted_admission_stays_counted_when_a_newer_set_lands_mid_spend() {
+        let ledger = Arc::new(HeldLedger::default());
+        let rig = Rig::with_ledger(EnforcePosture::On, ledger.clone());
+        rig.grant(Some(1));
+        let replace = async {
+            ledger.entered.notified().await;
+            // The same grant id, now uncounted.
+            rig.grant_at(2, None);
+            ledger.release.notify_one();
+        };
+        let (admission, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(rig.admit(), replace)
+        })
+        .await
+        .expect("the held spend is released");
+        accepted(admission);
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert!(
+            row.counted,
+            "the use was spent under the counted record; a replacement set \
+             installed during the ledger await must not rewrite that"
+        );
     }
 
     /// The stale-denial window suppresses ONLY `grant_set_stale`: every other
