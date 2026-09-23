@@ -1,0 +1,22 @@
+# positive control on armed mac-dev after ceremony A — 2026-09-23T20:20:05Z — recipe m46-a-positive-control (9d3d51fb-5321-43f1-afc2-d9c7e15ac2e7; brokered, --agent-brokering --ssh github.com, separate-kernel)
+launch exit=0
+## the verdict rows (since set_installed seq-6 row 229374)
+{"sequence":230409,"timestamp":"2026-09-23T20:20:13.471671Z","event_kind":"agent.request","p":{"outcome":"served","reason":"","grant_id":"","advisory":null,"counted":null,"class":null,"message_type":11,"identities_answered":1,"identities_withheld":2,"key_covered":null,"bound_by":"","posture":"on","user":"","sign_kind":"","sandbox_id":"1a33c9d5-02ba-4e03-adcf-fc3e9d5d98e7"}}
+{"sequence":230415,"timestamp":"2026-09-23T20:20:14.031696Z","event_kind":"agent.request","p":{"outcome":"served","reason":"","grant_id":"","advisory":null,"counted":null,"class":null,"message_type":27,"identities_answered":null,"identities_withheld":null,"key_covered":null,"bound_by":"session_bind","posture":"on","user":"","sign_kind":"","sandbox_id":"1a33c9d5-02ba-4e03-adcf-fc3e9d5d98e7"}}
+{"sequence":230417,"timestamp":"2026-09-23T20:20:14.036262Z","event_kind":"agent.request","p":{"outcome":"served","reason":"","grant_id":"","advisory":null,"counted":null,"class":null,"message_type":11,"identities_answered":1,"identities_withheld":2,"key_covered":null,"bound_by":"","posture":"on","user":"","sign_kind":"","sandbox_id":"1a33c9d5-02ba-4e03-adcf-fc3e9d5d98e7"}}
+{"sequence":230419,"timestamp":"2026-09-23T20:20:14.122336Z","event_kind":"grant.allowed","p":{"outcome":null,"reason":null,"grant_id":"ssh-signing-mac-dev-github-2","advisory":false,"counted":false,"class":"ssh-signing","message_type":null,"identities_answered":null,"identities_withheld":null,"key_covered":null,"bound_by":null,"posture":null,"user":null,"sign_kind":null,"sandbox_id":null}}
+{"sequence":230420,"timestamp":"2026-09-23T20:20:14.13052Z","event_kind":"agent.request","p":{"outcome":"served","reason":"","grant_id":"ssh-signing-mac-dev-github-2","advisory":null,"counted":null,"class":null,"message_type":13,"identities_answered":null,"identities_withheld":null,"key_covered":true,"bound_by":"both","posture":"on","user":"git","sign_kind":"userauth","sandbox_id":"1a33c9d5-02ba-4e03-adcf-fc3e9d5d98e7"}}
+## step output (from the launch record)
+## grant.denied since the seq-6 install on mac-dev (expect 0)
+0
+## recipe removed
+{
+  "ok": true
+}
+## step 0 (decoded) — exit 0
+-- stdout
+256 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY (ED25519)
+ssh-add exit=0
+ssh -T exit=1 (1 is GitHub normal no-shell exit)
+-- stderr
+Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.

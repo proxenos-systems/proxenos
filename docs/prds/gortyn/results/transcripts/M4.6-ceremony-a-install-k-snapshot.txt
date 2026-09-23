@@ -1,0 +1,2 @@
+# install a — K (odin-dev) snapshot.bin — t_drop 2026-09-23T20:16:24.646225Z
+2cf8daa9743d25cbebe33d63ff02274be283a165747fbf6661ab1b48f532311b  .proxenos/selfhost/state/mesh/snapshot.bin

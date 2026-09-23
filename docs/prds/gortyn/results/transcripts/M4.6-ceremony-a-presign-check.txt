@@ -1,0 +1,18 @@
+# pre-sign check A — 2026-09-23T20:02:06Z: the ADDED card's fingerprints against FRESH reads
+## manifest (added record)
+key  SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk
+dest SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk
+dest SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA
+dest SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY
+requester 7498fc38-675a-44c5-855a-3bfe6c8f5291
+seat c41d6486-5f89-4b3e-9e51-357baef8e1da
+subject 6cf85aeb-3efc-4d99-abde-856d3fdbe4de
+## K's hold agent, fresh
+256 SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk agent-fwd-detach-2026-09 (ED25519)
+256 SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk agent-fwd-detach-2026-09 (ED25519)
+## frigg host keys, on-box read
+256 SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk no comment (ECDSA)
+256 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA no comment (ED25519)
+3072 SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY no comment (RSA)
+## X's uuid, fresh (tag 98 on X)
+{"device_uuid":"7498fc38-675a-44c5-855a-3bfe6c8f5291","installed_epoch":23}

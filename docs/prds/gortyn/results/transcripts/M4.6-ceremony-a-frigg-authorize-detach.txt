@@ -1,0 +1,15 @@
+# 2026-09-23T20:03:46Z append agent-fwd-detach-2026-09 (SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk) to frigg's proxenos-agent-forward
+## before
+1678da49a35be3a11518dee94953715fb493700592022c4f05773e2437f3e0ca  /var/home/core/.ssh/authorized_keys.d/ignition
+703e1fd4f50a1a7fb607ecf8c1e74b944226f74498f5c9e6092adda41d2b3122  /var/home/core/.ssh/authorized_keys.d/proxenos-agent-forward
+## after
+total 8
+drwx------. 2 core core unconfined_u:object_r:ssh_home_t:s0  52 Sep 21 18:19 .
+drwx------. 3 core core unconfined_u:object_r:ssh_home_t:s0  54 Sep  1 19:33 ..
+-rw-------. 1 core core unconfined_u:object_r:ssh_home_t:s0 101 Jun 27 00:00 ignition
+-rw-------. 1 core core unconfined_u:object_r:ssh_home_t:s0 700 Sep 23 20:03 proxenos-agent-forward
+1678da49a35be3a11518dee94953715fb493700592022c4f05773e2437f3e0ca  /var/home/core/.ssh/authorized_keys.d/ignition
+da480dd8229e2925ec2acb3c471b5978e6543d30c9f66fb821d5947a63bbf3e5  /var/home/core/.ssh/authorized_keys.d/proxenos-agent-forward
+## tail
+restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII21moGM/v2DJtrsGtXfoyKiOnBMN8go9ZBRfgPTQQED agent-door-scratch-thor-2026-09
+restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO0S1NVxeDT54YgYHcyWsx5p/ODKXM9ex6b5lIrNYvvJ agent-fwd-detach-2026-09

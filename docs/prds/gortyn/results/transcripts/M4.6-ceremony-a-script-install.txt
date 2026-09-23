@@ -1,0 +1,59 @@
+#!/bin/bash
+# gortyn/4.6 S7c — install a ceremony's artifacts per runbook §6 (copy beside + mv, no restarts).
+#   install.sh <which a|b> <snapshot.bin> <grant-set.bin> <step>
+# steps: k-snapshot | k-set | mac-dev | frigg | fulla | stopped | fsn1
+# Each step appends to install-<which>-<step>.txt beside this script.
+set -euo pipefail
+which="$1"; snap="$2"; set_="$3"; step="$4"
+D="$(cd "$(dirname "$0")" && pwd)"; OUT="$D/install-$which-$step.txt"
+now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ 2>/dev/null | sed 's/\.3NZ$/Z/'; }
+nowp() { python3 -c 'import datetime;print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))'; }
+# remote drop: copy beside the target as .new, then an atomic mv.
+drop_remote() { # host statedir file-local target-name
+  local host="$1" sd="$2" f="$3" name="$4"
+  scp -q "$f" "$host:$sd/mesh/$name.new"
+  ssh -o BatchMode=yes "$host" "mv -f $sd/mesh/$name.new $sd/mesh/$name && sha256sum $sd/mesh/$name 2>/dev/null || shasum -a 256 $sd/mesh/$name"
+}
+{
+case "$step" in
+  k-snapshot)
+    echo "# install $which — K (odin-dev) snapshot.bin — t_drop $(nowp)"
+    drop_remote odin-dev .proxenos/selfhost/state "$snap" snapshot.bin ;;
+  k-set)
+    echo "# install $which — K (odin-dev) grant-set.bin — t_drop $(nowp)"
+    drop_remote odin-dev .proxenos/selfhost/state "$set_" grant-set.bin ;;
+  mac-dev)
+    M=~/.proxenos/selfhost/state/mesh
+    echo "# install $which — mac-dev (compose host) snapshot then set — t_drop $(nowp)"
+    cp "$snap" "$M/snapshot.bin.new" && mv -f "$M/snapshot.bin.new" "$M/snapshot.bin"
+    cp "$set_" "$M/grant-set.bin.new" && mv -f "$M/grant-set.bin.new" "$M/grant-set.bin"
+    echo "dropped; $(nowp)"; shasum -a 256 "$M/snapshot.bin" "$M/grant-set.bin"
+    echo "## daemon pid (no restart)"; pgrep -f 'proxd-.*selfhost/state|selfhost/bin/current' | head -3 || true ;;
+  frigg)
+    echo "# install $which — frigg snapshot then set — t_drop $(nowp)"
+    drop_remote frigg-mesh .proxenos/selfhost/state "$snap" snapshot.bin
+    drop_remote frigg-mesh .proxenos/selfhost/state "$set_" grant-set.bin
+    echo "dropped; $(nowp)" ;;
+  fulla)
+    echo "# install $which — fulla snapshot then set — t_drop $(nowp)"
+    drop_remote fulla-mesh .proxenos/selfhost/state "$snap" snapshot.bin
+    drop_remote fulla-mesh .proxenos/selfhost/state "$set_" grant-set.bin
+    echo "dropped; $(nowp)" ;;
+  stopped)
+    echo "# install $which — stopped seats: files only, read-back deferred (no running proxd) — $(nowp)"
+    echo "## mac (thor, ~/m24-fleet/mac/state/mesh)"
+    M=~/m24-fleet/mac/state/mesh
+    cp "$snap" "$M/snapshot.bin" && cp "$set_" "$M/grant-set.bin"; shasum -a 256 "$M/snapshot.bin" "$M/grant-set.bin"
+    echo "## mjolnir (C:/Users/dustin/m74/state/mesh)"
+    scp -q "$snap" mjolnir:C:/Users/dustin/m74/state/mesh/snapshot.bin
+    scp -q "$set_" mjolnir:C:/Users/dustin/m74/state/mesh/grant-set.bin
+    ssh -o BatchMode=yes mjolnir 'powershell -NoProfile -Command "(Get-FileHash C:/Users/dustin/m74/state/mesh/snapshot.bin).Hash.ToLower(); (Get-FileHash C:/Users/dustin/m74/state/mesh/grant-set.bin).Hash.ToLower()"'
+    echo "done $(nowp)" ;;
+  fsn1)
+    e=$(basename "$snap")
+    echo "# install $which — fsn1 (agora) boot-file refresh — snapshot ONLY, no grant set by design — $(nowp)"
+    scp -q "$snap" "root@178.105.149.60:/root/$e"
+    ssh -o BatchMode=yes root@178.105.149.60 "set -e; sha256sum /root/$e; install -o proxenos -g proxenos -m 0600 /root/$e /etc/proxenos-agora/snapshot.bin; sha256sum /etc/proxenos-agora/snapshot.bin; ls -l /etc/proxenos-agora/snapshot.bin; systemctl reload proxenos-agora; sleep 2; systemctl is-active proxenos-agora; systemctl show -p NRestarts -p ActiveEnterTimestamp -p MainPID proxenos-agora; journalctl -u proxenos-agora --since '-15 min' --no-pager | grep -E 'snapshot_installed|SIGHUP|epoch' | tail -8" ;;
+  *) echo "unknown step $step" >&2; exit 2 ;;
+esac
+} 2>&1 | tee -a "$OUT"

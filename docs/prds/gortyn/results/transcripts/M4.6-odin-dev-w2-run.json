@@ -1,0 +1,27 @@
+{
+  "leg": "odin-dev-w2",
+  "seat": "odin-dev",
+  "window": "w2",
+  "host": "odin-dev",
+  "os": "Linux  Aurora (Version: latest-44.20260918.2)",
+  "kernel": "Linux 7.2.5-200.fc44.x86_64",
+  "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.8 25 Aug 2026",
+  "proxd_current": "66bacd6",
+  "head": "66bacd6b36ae1775c2684b2a2a880d94a65c7e5f",
+  "started": "2026-09-23T20:45:39Z",
+  "ended": "2026-09-23T20:45:40Z",
+  "sequence_range": [
+    26379,
+    26890
+  ],
+  "tools_head": "38505fa508d52b151da1a6949ce63a56c2837091",
+  "tools_tree_clean": true,
+  "tools_dirty": [],
+  "evidence_files": [
+    "M4.6-odin-dev-w2-audit.jsonl",
+    "M4.6-g6-omission-hold.json",
+    "M4.6-g6-detach-hold.json",
+    "M4.6-g6-hold-validate-omission.json",
+    "M4.6-g6-hold-validate-detach.json"
+  ]
+}

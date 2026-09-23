@@ -1,0 +1,18 @@
+{
+  "leg": "omission",
+  "role": "twin",
+  "dialer_seat": "mac-dev",
+  "kind": "ssh",
+  "t_start": "2026-09-23T20:14:30.969000Z",
+  "t_end": "2026-09-23T20:14:31.123252Z",
+  "exit": 255,
+  "stdout": "",
+  "stderr": "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\r\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\nPermissions 0644 for '/Users/dustin/m46/keys/agent-fwd-demo-2026-09.pub' are too open.\r\nIt is required that your private key files are NOT accessible by others.\r\nThis private key will be ignored.\r\nLoad key \"/Users/dustin/m46/keys/agent-fwd-demo-2026-09.pub\": bad permissions\r\ncore@6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).",
+  "control": {
+    "t_start": "2026-09-23T20:14:31.123287Z",
+    "t_end": "2026-09-23T20:14:31.520939Z",
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  }
+}

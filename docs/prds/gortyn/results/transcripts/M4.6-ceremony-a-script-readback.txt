@@ -1,0 +1,25 @@
+#!/bin/bash
+# gortyn/4.6 S7c — per-seat install read-back (runbook §6.3): the newest TWO rows of each
+# install kind (the prior + this ceremony's, so a revoked list is visibly a diff), and the
+# rejected count.   readback.sh <which> <seat>   seat: k | mac-dev | frigg | fulla | x
+set -euo pipefail
+which="$1"; seat="$2"; D="$(cd "$(dirname "$0")" && pwd)"; OUT="$D/readback-$which-$seat.txt"
+case "$seat" in
+  mac-dev) run() { bash -c "$1"; }; TC=~/.proxenos/selfhost/bin/proxenos-test-client-66bacd6; SD=~/.proxenos/selfhost/state ;;
+  k) run() { ssh -o BatchMode=yes odin-dev "$1"; }; TC=/home/dustin/.proxenos/selfhost/bin/proxenos-test-client-66bacd6; SD=/home/dustin/.proxenos/selfhost/state ;;
+  x) run() { ssh -o BatchMode=yes odin-dev "$1"; }; TC=/home/dustin/.proxenos/selfhost/bin/proxenos-test-client-66bacd6; SD=/home/dustin/m24/state ;;
+  frigg) run() { ssh -o BatchMode=yes frigg-mesh "$1"; }; TC=/var/home/core/.proxenos/selfhost/bin/proxenos-test-client-66bacd6; SD=/var/home/core/.proxenos/selfhost/state ;;
+  fulla) run() { ssh -o BatchMode=yes fulla-mesh "$1"; }; TC=/Users/proxenos/.proxenos/selfhost/bin/proxenos-test-client-ddd6922; SD=/Users/proxenos/.proxenos/selfhost/state ;;
+  *) echo "unknown seat" >&2; exit 2 ;;
+esac
+{
+  echo "## read-back $which $seat — $(date -u +%FT%TZ)"
+  for k in mesh.snapshot_installed grant.set_installed grant.set_aging; do
+    echo "-- $k (newest two)"
+    run "$TC --state-dir $SD query-audit --kind $k --limit 10000" | jq -c '.[-2:][] | {sequence, timestamp, payload: (.payload | del(.authority_key_hex))}'
+  done
+  echo "-- grant.set_rejected (total; expect 0)"
+  run "$TC --state-dir $SD query-audit --kind grant.set_rejected --limit 10000" | jq length
+  echo "-- tag 98"
+  run "$TC --state-dir $SD fleet status" | jq -c '{device_uuid, installed_epoch, members: ((.members // []) | length)}'
+} 2>&1 | tee -a "$OUT"
