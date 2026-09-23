@@ -126,6 +126,31 @@ Every one of these was hit or nearly hit on the first run.
   Parallel agents mean parallel gates; two on one devbox contend badly, and a
   mutation sweep beside them took odin to load 109.
 
+## Commit granularity inside a fork
+
+"One commit per logical unit" does not mean one commit per finding. The
+gortyn/4.6 minors batch (2026-09-23) made one commit per finding: 109 commits
+for 96 minor findings, which cost a 4,100-line message review before the merge
+and 30-odd dangling-sha repairs once forks rewrote their history. The same
+evidence fits in roughly a quarter of the commits:
+
+- **Its own commit:** a major, any production behaviour change, anything an
+  operator ruling shaped, and any normative or invariant change — the units
+  you would revert or bisect to.
+- **Grouped:** everything else, by subsystem AND kind — "mesh: test-only guard
+  hardening", "docs: PRD corrections", "daemon: perf cleanups". Split a group
+  past about five to eight findings, or when it would span two subsystems.
+- **The proof stays per finding.** A grouped commit's body carries one row per
+  finding: its id, the splice, the red run (or "doc"), and any deviation.
+  CLAUDE.md's "proved to discriminate" bar applies to each row unchanged; only
+  the packaging moves.
+- **Cite findings by id across forks, not by sha.** A fork that rewrites its
+  own unmerged history (an amend, a fixup) changes every later sha; a sibling
+  fork or a doc that cited one is left pointing at nothing.
+
+State the rule in every fork's brief: a fork that is not told defaults to one
+commit per finding.
+
 ## Evidence discipline (unchanged, but harder to hold at fan-out)
 
 - **Every fork asserts its measurement is about its own tree.** panoptest takes a
