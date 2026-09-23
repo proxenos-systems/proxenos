@@ -43,10 +43,18 @@
 //
 //   checkpoint-fleet.mjs --tier avf|container --test-client PATH
 //                        --state-dir DIR --forward-seat UUID
-//                        --frigg-lan HOST --workspace DIR --exec-key NAME
+//                        --frigg-lan HOST --workspace DIR --harness DIR
+//                        --exec-key NAME
 //                        [--frigg-user core] [--frigg-port 22] [--n 20]
 //                        [--recipe-name NAME] [--ssh-opt K=V ...] --out-dir DIR
 //   checkpoint-fleet.mjs --self-test
+//
+// `--harness` is the host path bound at the recipe's `harness` role: `recipe
+// register` builds the claude-code harness recipe, which declares one, and
+// `recipe launch` refuses `bad_request` ("no host path supplied for a mount
+// role the recipe uses") without it on both tiers here (only a Linux
+// VM-floor recipe refuses a supplied one). The exec steps never read it, so
+// an empty scratch directory serves (S7b's H1 pilot found the gap).
 //
 // Writes `M4.6-checkpoint-<tier>-driver.json` (stamps on the dialing seat's
 // clock, µs; the host-key read; the launch record). A launch that fails to
@@ -78,7 +86,7 @@ export function parseConfig(argv) {
   const options = parseOptions(argv, { repeatable: ["ssh-opt"] });
   requireOptions(
     options,
-    ["tier", "test-client", "state-dir", "forward-seat", "frigg-lan", "workspace", "exec-key", "out-dir"],
+    ["tier", "test-client", "state-dir", "forward-seat", "frigg-lan", "workspace", "harness", "exec-key", "out-dir"],
     ["frigg-user", "frigg-port", "n", "recipe-name", "ssh-opt"],
   );
   const sshOpts = options["ssh-opt"] ?? [];
@@ -97,6 +105,7 @@ export function parseConfig(argv) {
     friggUser: options["frigg-user"] ?? "core",
     friggPort: positiveInteger(options["frigg-port"] ?? "22", 1, "--frigg-port"),
     workspace: options.workspace,
+    harness: options.harness,
     execKey: options["exec-key"],
     n: positiveInteger(options.n ?? "20", 1, "--n"),
     recipeName: options["recipe-name"] ?? `m46-checkpoint-${options.tier}`,
@@ -171,7 +180,7 @@ export function execStep(cfg) {
 }
 
 export function launchArgv(cfg, recipeId) {
-  const argv = [cfg.testClient, "--state-dir", cfg.stateDir, "recipe", "launch", recipeId, "--workspace", cfg.workspace];
+  const argv = [cfg.testClient, "--state-dir", cfg.stateDir, "recipe", "launch", recipeId, "--workspace", cfg.workspace, "--harness", cfg.harness];
   const step = execStep(cfg);
   for (let i = 0; i < cfg.n; i++) argv.push("--exec", step);
   argv.push("--exec-wall-ms", "60000");
@@ -216,7 +225,7 @@ function run(cfg, { deps = {} } = {}) {
   const base = {
     leg: "checkpoint", tier: cfg.tier, kind_requested: recipe.kind_requested, dialer_seat: cfg.dialer, key_holder_seat: cfg.keyHolder,
     forward_seat: cfg.forwardSeat, frigg_destination: `${cfg.friggUser}@${cfg.friggLan}:${cfg.friggPort}`, host_keys: hostKeys,
-    ssh_opts: cfg.sshOpts, recipe_id: recipe.id, recipe_name: cfg.recipeName, n_scheduled: cfg.n, started,
+    ssh_opts: cfg.sshOpts, harness: cfg.harness, recipe_id: recipe.id, recipe_name: cfg.recipeName, n_scheduled: cfg.n, started,
   };
   writeFileSync(recordPath, `${JSON.stringify({ ...base, launch_error: "in progress — the launch did not return" }, null, 2)}\n`);
   const trap = deps.trap ?? trapSignals();
@@ -252,12 +261,13 @@ function selfTest() {
   let checks = 0;
   const K = SEAT_UUIDS["odin-dev"];
   const base = ["--tier", "avf", "--test-client", "tc", "--state-dir", "sd", "--forward-seat", K,
-    "--frigg-lan", "192.168.1.21", "--workspace", "/ws", "--exec-key", "agent-fwd-control-2026-09.pub", "--out-dir", "o"];
+    "--frigg-lan", "192.168.1.21", "--workspace", "/ws", "--harness", "/hs", "--exec-key", "agent-fwd-control-2026-09.pub", "--out-dir", "o"];
 
   const cfg = parseConfig([...base, "--n", "3"]);
   assert.equal(cfg.register, "separate-kernel"); checks++;
   assert.throws(() => parseConfig(["--tier", "container", ...base.slice(2)]), /must be mac-dev/, "the container tier forwards to mac-dev, not odin-dev"); checks++;
   assert.throws(() => parseConfig([...base.slice(0, 7), "nope", ...base.slice(8)]), /canonical uuid/); checks++;
+  assert.throws(() => parseConfig(base.filter((a, i) => a !== "--harness" && base[i - 1] !== "--harness")), /--harness is required/); checks++;
 
   // registerArgv: the forwarding recipe flags, the tier word on REGISTER.
   const ra = registerArgv(cfg);
@@ -308,6 +318,7 @@ function selfTest() {
     const rcfg = { ...cfg, outDir: root };
     const trap = { signal: null };
     let launchedWith = null;
+    let launchArgs = null;
     const order = [];
     const runShim = (a) => {
       order.push(a[0] === "tc" ? a[3] : a[0]);
@@ -317,12 +328,14 @@ function selfTest() {
       if (a.includes("register")) return { status: 0, stdout: JSON.stringify(good), stderr: "" };
       if (a.includes("launch")) {
         launchedWith = a[a.indexOf("launch") + 1];
+        launchArgs = a;
         return { status: 1, stdout: JSON.stringify({ launch: { sandbox_id: "sb-9" }, steps: [{ exit_code: 0 }, { exit_code: 255 }, { exit_code: 0 }], all_steps_ok: false }), stderr: "" };
       }
       throw new Error(`unexpected argv ${a.join(" ")}`);
     };
     const driver = run(rcfg, { deps: { run: runShim, home, trap } });
     assert.equal(launchedWith, ID, "recipe launch takes the server-side id, never the name"); checks++;
+    assert.deepEqual(launchArgs.slice(launchArgs.indexOf("--workspace"), launchArgs.indexOf("--workspace") + 4), ["--workspace", "/ws", "--harness", "/hs"], "both mount roles the recipe declares get a host path"); checks++;
     assert(order.indexOf("ssh-keyscan") < order.indexOf("recipe"), "the host keys are read before anything is registered"); checks++;
     assert.equal(driver.steps_exit_zero, 2); checks++;
     assert.equal(driver.sandbox_id, "sb-9"); checks++;
