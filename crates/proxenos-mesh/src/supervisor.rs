@@ -2246,7 +2246,6 @@ impl SupervisorCore {
         // `grant-revoked` is reserved for grant omission (ruling 2). The
         // expiry test is here rather than inside `retains_key`, so that seam
         // keeps its one question (is this key still covered?).
-        let now = now_unix();
         let agent_kill: Vec<(ConnKey, Input)> = match &self.agent_handler {
             // No handler means no ALPN means no SERVING `ConnKind::Agent`
             // entry can exist (an outbound dial-leg entry can — and is
@@ -2263,7 +2262,7 @@ impl SupervisorCore {
                     .iter()
                     .flat_map(|(peer, conns)| {
                         conns.iter().filter_map(|c| {
-                            agent_coverage_close(&**h, *peer, c, &set, now).map(|input| {
+                            agent_coverage_close(&**h, *peer, c, &set, now_unix).map(|input| {
                                 (
                                     ConnKey {
                                         peer: *peer,
@@ -3504,7 +3503,7 @@ impl SupervisorCore {
             } else {
                 self.agent_handler
                     .as_deref()
-                    .and_then(|h| agent_coverage_close(h, key.peer, c, &set, now_unix()))
+                    .and_then(|h| agent_coverage_close(h, key.peer, c, &set, now_unix))
             }
         };
         if let Some(input) = input {
@@ -4307,7 +4306,7 @@ fn agent_coverage_close(
     peer: MeshId,
     c: &SupervisedConn,
     set: &AuthorizedSet,
-    now: u64,
+    now: impl Fn() -> u64,
 ) -> Option<Input> {
     let lost = c.kind == ConnKind::Agent
         && c.direction == Direction::TheyDialed
@@ -4315,8 +4314,16 @@ fn agent_coverage_close(
     if !lost {
         return None;
     }
+    // The clock is read HERE, after `retains_key` has answered, never before
+    // it: the handler reads its own clock, and a `now` captured earlier
+    // could straddle the expiry second — the handler refusing a cert that
+    // has just lapsed while this judged it still in window, closing a
+    // lapse `grant-revoked`. Read after, `now` is no earlier than the
+    // handler's (a wall-clock step backwards aside).
+    //
     // Inclusive of the instant, as `verify_cert` and the handler's
     // resolution both read it. `None` (unbound) is not an expiry.
+    let now = now();
     let lapsed = set
         .sole_device_uuid_of(&peer)
         .and_then(|uuid| set.not_after_of(uuid))
@@ -10585,6 +10592,147 @@ mod tests {
             vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
             "an in-window requester's coverage loss stays grant-revoked"
         );
+    }
+
+    /// gortyn/4.6 review F-15, round 2: `agent_coverage_close`'s attribution
+    /// at its boundaries. The cert lapses at `not_after` exclusive (a
+    /// cert is in window AT its `not_after`, as `verify_cert` reads it); an
+    /// unbound peer is never "lapsed"; and the clock is read AFTER
+    /// `retains_key`, so a handler that crossed the expiry second while it
+    /// judged (its own clock) cannot leave the lapse attributed
+    /// `grant-revoked`. The clock is injected, so the straddle is exact.
+    #[tokio::test]
+    async fn the_lapse_attribution_holds_at_its_boundaries_and_across_the_expiry_second() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        /// Retains nothing; optionally moves the fake clock while judging,
+        /// the way a real handler's own clock read can land a second later.
+        struct Losing {
+            clock: Arc<AtomicU64>,
+            advance_to: Option<u64>,
+        }
+        #[async_trait::async_trait]
+        impl crate::agent::AgentHandler for Losing {
+            async fn open(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _open: crate::agent::AgentOpen,
+            ) -> crate::agent::AgentOpenVerdict {
+                crate::agent::AgentOpenVerdict::Refused {
+                    reason: "stub".into(),
+                }
+            }
+            fn retains_key(&self, _peer: MeshId, _set: &AuthorizedSet, _key_fp: &str) -> bool {
+                if let Some(t) = self.advance_to {
+                    self.clock.store(t, SeqCst);
+                }
+                false
+            }
+        }
+
+        const KEY: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[KEY]));
+        core.register(
+            Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+            Direction::TheyDialed,
+        );
+        let key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d][0].id,
+        };
+        assert_eq!(core.record_served_key(key, KEY.to_string()), Ok(()));
+        let conn = &core.registry[&id_d][0];
+
+        // D's cert has `not_after` = X; the set was built while it was in
+        // window.
+        let x = now_unix() - 60;
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| {
+                let mut payload = member_payload(*id, dev);
+                if *id == id_d {
+                    payload.not_after_unix = x;
+                }
+                root.mint(payload).unwrap()
+            })
+            .collect();
+        let set = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            x - 3600,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert_eq!(
+            set.not_after_of("00000000-0000-4000-8000-0000000000dd"),
+            Some(x)
+        );
+
+        // (row, the set, the clock before judging, a clock move while the
+        // handler judges, the expected close).
+        let unbound = AuthorizedSet::default();
+        let rows: [(&str, &AuthorizedSet, u64, Option<u64>, Input); 4] = [
+            (
+                "AT not_after: still in window",
+                &set,
+                x,
+                None,
+                Input::GrantRevoked,
+            ),
+            ("one second past", &set, x + 1, None, Input::Revoked),
+            (
+                "an unbound peer is never lapsed",
+                &unbound,
+                x + 1,
+                None,
+                Input::GrantRevoked,
+            ),
+            (
+                "the handler crossed the expiry second",
+                &set,
+                x,
+                Some(x + 1),
+                Input::Revoked,
+            ),
+        ];
+        for (row, set, start, advance_to, expected) in rows {
+            let clock = Arc::new(AtomicU64::new(start));
+            let handler = Losing {
+                clock: clock.clone(),
+                advance_to,
+            };
+            let got = agent_coverage_close(&handler, id_d, conn, set, || clock.load(SeqCst));
+            assert_eq!(got, Some(expected), "{row}");
+        }
     }
 
     /// gortyn/4.1 P4-10: the WRITE-SITE GUARD, discriminated separately.
