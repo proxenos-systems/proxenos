@@ -1779,8 +1779,14 @@ impl AgentClientStream {
         .await;
         match read {
             // A gap timeout ends the stream — and therefore the local
-            // connection. It is not a wire violation, so no reset.
-            Err(_) => Err(AgentClientError::Lost("gap timeout".into())),
+            // connection. It is a LOSS, not a wire violation, but it still
+            // RESETS: the key-holding seat must record `io` for it (PRD
+            // terminal table, "a gap timeout at the dialer" → `io`), and a
+            // FIN would read there as the dialer's clean end, `eof`.
+            Err(_) => {
+                self.wire.reset();
+                Err(AgentClientError::Lost("gap timeout".into()))
+            }
             Ok(Err(e)) if e.is_violation() => {
                 self.wire.reset();
                 Err(AgentClientError::Violation(e.to_string()))
@@ -1793,6 +1799,7 @@ impl AgentClientStream {
             Ok(Ok(frame))
                 if frame.body.is_none() && tokio::time::Instant::now() >= self.gap_deadline =>
             {
+                self.wire.reset();
                 Err(AgentClientError::Lost("gap timeout".into()))
             }
             Ok(Ok(frame)) => Ok(frame.body),
@@ -4157,12 +4164,18 @@ mod tests {
     /// frame is still unread.
     #[tokio::test(start_paused = true)]
     async fn an_ignored_frame_read_past_the_gap_is_the_gap_timeout() {
-        let mut stream = AgentClientStream::accepted(prebuffered(unknown_frame().repeat(2)));
+        let wrapped = PlainMeshStream::new(std::io::Cursor::new(unknown_frame().repeat(2)));
+        let reset = wrapped.reset_observer();
+        let mut stream = AgentClientStream::accepted(AgentWire::new(Box::new(wrapped)));
         tokio::time::advance(GAP_TIMEOUT + Duration::from_secs(1)).await;
         let got = stream.read_body().await;
         assert!(
             matches!(got, Err(AgentClientError::Lost(ref m)) if m.contains("gap timeout")),
             "got {got:?}"
+        );
+        assert!(
+            reset.load(std::sync::atomic::Ordering::SeqCst),
+            "this arm is the gap timeout too, and resets like it (F-28)"
         );
         let left: AgentFrame = stream.wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
         assert!(
@@ -4442,9 +4455,12 @@ mod tests {
             PROGRESS_INTERVAL * 18 + GAP_TIMEOUT,
             "the gap runs from the LAST progress frame"
         );
+        // A LOSS (the arm above), not a violation — and still a reset, so the
+        // key-holding seat records `io`, never the clean end `eof` a FIN
+        // would read as (PRD terminal table; gortyn/4.6 review F-28).
         assert!(
-            !reset.load(std::sync::atomic::Ordering::SeqCst),
-            "a gap timeout is not a wire violation"
+            reset.load(std::sync::atomic::Ordering::SeqCst),
+            "a gap timeout must RESET the stream"
         );
         far_end.abort();
     }
