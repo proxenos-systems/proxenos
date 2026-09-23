@@ -128,6 +128,14 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // gortyn/4.6 review F-20: a launchd-started proxd inherits a soft
+    // RLIMIT_NOFILE of 256, and a serving seat alone may hold 128 upstream
+    // agent sockets. Raised here, before the store opens and before any
+    // listener binds, so no descriptor-holding subsystem ever runs under 256.
+    // Linux raises its own limit beside the Firecracker tier.
+    #[cfg(target_os = "macos")]
+    raise_nofile_soft_limit_macos();
+
     // byzantion/1.3: `[mesh]` table presence = mesh on (file-only keys — no
     // flag, no env). A mesh-less (--no-default-features) build refuses a
     // mesh-enabled config LOUDLY: silently ignoring the table would betray
@@ -187,6 +195,10 @@ async fn main() -> anyhow::Result<()> {
             agent::host_door::verify_parent(runtime_dir, uid)?;
             config::refuse_runtime_dir_if_in_state_dir(runtime_dir, &state_dir)?;
         }
+        // And on the PATH itself, for the same reason: a file or a symlink
+        // there refuses at the bind, which is too late. A socket, stale or
+        // live, is the bind's to probe and replace.
+        agent::host_door::classify_door_path(&door)?;
     }
 
     // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
@@ -1379,7 +1391,14 @@ async fn main() -> anyhow::Result<()> {
     // bind over it, read-only included, exposes every sandbox's control
     // sockets; a writable bind also exposes the daemon's store to changes.
     // Advisory: unset only silences that one hook.
-    let _ = kernel.state_dir.set(state_dir.clone());
+    //
+    // ABSOLUTE, because N12's overlap rule is lexical and a bind path is
+    // absolute: a relative `--state-dir` would never overlap one, and the warn
+    // would silently never fire (review F-53). `..` is left for N12's own
+    // normalizer; this fails only on an unreadable working directory, where
+    // the hook keeps the spelling as given.
+    let n12_state_dir = std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone());
+    let _ = kernel.state_dir.set(n12_state_dir);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no
@@ -1427,8 +1446,11 @@ async fn main() -> anyhow::Result<()> {
     // keys instead of failing loudly. Never fails startup.
     #[cfg(unix)]
     //
-    // Only in a directory the door could have been BOUND in: what the set-key
-    // path refuses to bind in, the unset-key path does not unlink in either.
+    // Only in a directory whose SHAPE the door's bind would accept
+    // (`verify_parent`: a real directory, this uid's, private). The set-key
+    // path's other early refusal, PLACEMENT (the runtime directory at or under
+    // --state-dir), is not applied here: this clear judges the directory, not
+    // where it sits.
     if launch.ssh_agent_forward_seat.is_none()
         && let Some(door) = proxenos_ipc::agent_door_socket_path(listener.socket_path())
         && let Some(runtime_dir) = door.parent()
@@ -2132,6 +2154,74 @@ fn is_release_signed() -> bool {
         .unwrap_or(false)
 }
 
+/// XNU's `OPEN_MAX` (`<sys/syslimits.h>`), and the soft `RLIMIT_NOFILE` the
+/// macOS daemon asks for at startup.
+///
+/// Not "the hard limit": launchd's hard limit is `RLIM_INFINITY`, and the
+/// POSIX-conformant `setrlimit` refuses a soft limit above
+/// `kern.maxfilesperproc` with `EINVAL` rather than clamping it. `OPEN_MAX` is
+/// the documented ceiling a portable caller may ask for; reading
+/// `kern.maxfilesperproc` would need `sysctlbyname`, which is `unsafe` FFI this
+/// crate does not carry. It is 40x launchd's default of 256, far above the
+/// 128 upstream sockets a serving seat may hold (`mesh_agent`) plus egress's
+/// ~512.
+#[cfg(target_os = "macos")]
+const MACOS_NOFILE_TARGET: u64 = 10_240;
+
+/// The WHOLE `RLIMIT_NOFILE` the macOS daemon should set, given the one it
+/// has: `None` leaves it alone. A `None` limit means "unlimited" (rustix's
+/// representation). The soft limit rises toward `target`, bounded by the
+/// hard limit; nothing is ever lowered; and the hard limit is passed through
+/// UNCHANGED. Lowering it is irreversible for an unprivileged process. Pure,
+/// and it returns the exact struct handed to `setrlimit`, so the table judges
+/// every field the syscall receives.
+// `rustix::process` does not exist on Windows, so the test lanes that
+// table this are the Unix ones.
+#[cfg(any(all(test, unix), target_os = "macos"))]
+fn macos_nofile_rlimit_to_set(
+    before: rustix::process::Rlimit,
+    target: u64,
+) -> Option<rustix::process::Rlimit> {
+    let want = before.maximum.map_or(target, |hard| hard.min(target));
+    match before.current {
+        Some(soft) if soft < want => Some(rustix::process::Rlimit {
+            current: Some(want),
+            maximum: before.maximum,
+        }),
+        _ => None,
+    }
+}
+
+/// Raise this process's soft `RLIMIT_NOFILE` toward [`MACOS_NOFILE_TARGET`]:
+/// the macOS twin of `proxenos_sandbox::backend::raise_nofile_soft_limit`
+/// (gortyn/4.6 review F-20). Best effort: a refusal is a WARN naming the
+/// numbers, never a refusal to start.
+#[cfg(target_os = "macos")]
+fn raise_nofile_soft_limit_macos() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+
+    let before = getrlimit(Resource::Nofile);
+    let Some(new) = macos_nofile_rlimit_to_set(before, MACOS_NOFILE_TARGET) else {
+        return;
+    };
+    match setrlimit(Resource::Nofile, new) {
+        Ok(()) => tracing::info!(
+            soft_before = ?before.current,
+            soft_after = ?new.current,
+            hard = ?before.maximum,
+            "raised RLIMIT_NOFILE"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            soft = ?before.current,
+            hard = ?before.maximum,
+            wanted = ?new.current,
+            "could not raise RLIMIT_NOFILE; under load this daemon may fail with \
+             EMFILE (too many open files). Set NumberOfFiles in the launchd plist."
+        ),
+    }
+}
+
 /// Synthetic probe of the configured storage backend: write a fresh
 /// UUID-suffixed entry, read it back, delete it. Used at daemon
 /// boot to refuse-to-start when the backend is unreachable. The
@@ -2198,6 +2288,203 @@ fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
     }
     sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
     sources
+}
+
+/// `main.rs` with every `//` comment removed, for the source scrapes that pin
+/// main's startup order (gortyn/4.6 review round 2). A scrape matches CODE,
+/// so a commented-out call can never satisfy one. A `//` inside a string
+/// literal is kept (the literal state carries across `\`-continued lines);
+/// a line that held only a comment is dropped, and trailing whitespace is
+/// trimmed. main.rs has no raw strings and no quote char literal; the
+/// self-test below fails if the scan desynchronizes.
+#[cfg(test)]
+fn main_rs_code() -> String {
+    // Spelled as numbers: a quote or backslash literal here would be read by
+    // this very scanner when it scans its own file.
+    const QUOTE: u8 = 0x22;
+    const BACKSLASH: u8 = 0x5c;
+    const SLASH: u8 = 0x2f;
+    let mut code = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for line in include_str!("main.rs").lines() {
+        let bytes = line.as_bytes();
+        let mut cut = bytes.len();
+        for (i, &byte) in bytes.iter().enumerate() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if byte == BACKSLASH {
+                    escaped = true;
+                } else if byte == QUOTE {
+                    in_string = false;
+                }
+            } else if byte == QUOTE {
+                in_string = true;
+            } else if byte == SLASH && bytes.get(i + 1) == Some(&SLASH) {
+                cut = i;
+                break;
+            }
+        }
+        // A `\` at the end of a line inside a string escapes the newline.
+        escaped = false;
+        let kept = line[..cut].trim_end();
+        if kept.is_empty() && cut < bytes.len() {
+            continue;
+        }
+        code.push_str(kept);
+        code.push('\n');
+    }
+    code
+}
+
+/// The scrape helper itself (gortyn/4.6 review round 2): comments go,
+/// code and string literals stay.
+#[cfg(test)]
+mod main_rs_code_tests {
+    #[test]
+    fn main_rs_code_strips_comments_and_keeps_code() {
+        let code = super::main_rs_code();
+        assert!(
+            code.lines()
+                .all(|line| !line.trim_start().starts_with("//")),
+            "a comment line survived"
+        );
+        for kept in [
+            "async fn main() -> anyhow::Result<()> {",
+            "        \"ready\"",
+            "fn main_rs_code_strips_comments_and_keeps_code() {",
+        ] {
+            assert!(code.contains(kept), "code lost: {kept}");
+        }
+        assert!(
+            !code.contains(concat!("the macOS descriptor", " raise")),
+            "a doc comment survived"
+        );
+    }
+}
+
+/// gortyn/4.6 review F-20: the macOS descriptor raise.
+#[cfg(test)]
+mod nofile_tests {
+    #[cfg(unix)]
+    use super::macos_nofile_rlimit_to_set;
+    #[cfg(unix)]
+    use rustix::process::Rlimit;
+
+    /// Every arm of the pure policy, on every Unix lane: raise toward the target,
+    /// bounded by the hard limit, and never lower or touch an unlimited soft.
+    /// The struct compared is the one `setrlimit` receives, so a swapped field,
+    /// an unraised soft limit or a changed HARD limit reds here.
+    #[cfg(unix)]
+    #[test]
+    fn the_macos_nofile_target_raises_bounded_by_the_hard_limit_and_never_lowers() {
+        const TARGET: u64 = 10_240;
+        // (case, soft, hard, the soft limit to set)
+        type Row = (&'static str, Option<u64>, Option<u64>, Option<u64>);
+        let rows: &[Row] = &[
+            (
+                "launchd's default: 256, unlimited hard",
+                Some(256),
+                None,
+                Some(TARGET),
+            ),
+            (
+                "a hard limit above the target",
+                Some(256),
+                Some(1 << 20),
+                Some(TARGET),
+            ),
+            (
+                "a hard limit below the target",
+                Some(256),
+                Some(4096),
+                Some(4096),
+            ),
+            ("already at the target", Some(TARGET), None, None),
+            (
+                "already above the target (a shell ulimit)",
+                Some(1 << 20),
+                None,
+                None,
+            ),
+            ("already at a low hard limit", Some(4096), Some(4096), None),
+            ("an unlimited soft limit", None, None, None),
+        ];
+        for (case, soft, hard, expected) in rows {
+            let before = Rlimit {
+                current: *soft,
+                maximum: *hard,
+            };
+            let set = macos_nofile_rlimit_to_set(before, TARGET);
+            if let Some(set) = set {
+                // Irreversible if wrong: an unprivileged process cannot raise a
+                // hard limit back up.
+                assert_eq!(
+                    set.maximum, *hard,
+                    "{case}: the hard limit is never changed"
+                );
+            }
+            assert_eq!(set.map(|set| set.current), expected.map(Some), "{case}");
+        }
+    }
+
+    /// The raise runs before the store opens and before the IPC listener
+    /// binds, so every descriptor-holding subsystem starts under the raised
+    /// limit; and it stays gated to macOS rather than vanishing from it.
+    #[test]
+    fn main_raises_the_macos_nofile_limit_before_the_store_opens() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn main()").expect("main")..];
+        let raise = body
+            .find("\n    raise_nofile_soft_limit_macos();")
+            .expect("main must raise the macOS RLIMIT_NOFILE");
+        assert!(
+            body[..raise].ends_with("#[cfg(target_os = \"macos\")]"),
+            "the raise is gated to macOS"
+        );
+        let store = body.find("Store::open(").expect("main opens the store");
+        let bind = body
+            .find("Listener::bind(")
+            .expect("main binds the IPC listener");
+        assert!(raise < store && raise < bind);
+    }
+}
+
+/// gortyn/4.6 review F-53: the N12 state-dir hook.
+#[cfg(test)]
+mod n12_hook_tests {
+    /// The hook gets the ABSOLUTE state dir. The rule it feeds is lexical, so
+    /// the raw `--state-dir` string (relative when the operator typed one)
+    /// never overlaps an absolute bind and the warn never fires. `main` is not
+    /// callable from a test, so this is a scrape of the one setter: the
+    /// absolute binding must be the code line DIRECTLY before it, byte for
+    /// byte, so nothing (a shadowing rebind included) can come between.
+    #[test]
+    fn main_hands_n12_the_absolute_state_dir() {
+        let code = super::main_rs_code();
+        let lines: Vec<&str> = code.lines().collect();
+        // Spelled in two halves so this test's own text is not a match.
+        let setter = concat!("kernel.state_dir", ".set(");
+        let at: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].contains(setter))
+            .collect();
+        assert_eq!(at.len(), 1, "one setter: {at:?}");
+        assert_eq!(
+            lines[at[0]],
+            concat!("    let _ = kernel.state_dir", ".set(n12_state_dir);"),
+            "the setter's shape"
+        );
+        assert_eq!(
+            lines[at[0] - 1],
+            concat!(
+                "    let n12_state_dir = ",
+                "std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone());"
+            ),
+            "the hook's value is bound from the ABSOLUTE state dir on the line \
+             directly before the setter"
+        );
+    }
 }
 
 #[cfg(test)]

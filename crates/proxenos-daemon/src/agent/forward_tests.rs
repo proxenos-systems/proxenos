@@ -875,6 +875,26 @@ async fn revoking_either_capability_refuses_an_existing_connection_and_the_row_n
             rows[1].posture, "",
             "a forwarding door reports no enforcement mode"
         );
+        // F-67: tag 28 is judged BEFORE tag 29. A swap still names only the
+        // presence capability on the refused row, but it adds an engine
+        // `capability.checked` row passing the FORWARD capability for a request
+        // refused for presence. Only the served first request passes it.
+        let forward_checks = rig
+            .entries("capability.checked")
+            .await
+            .iter()
+            .filter(|entry| {
+                proxenos_proto::audit::CapabilityCheckedPayload::decode(entry.payload.as_slice())
+                    .unwrap()
+                    .capability_id
+                    == rig.forward.capability.0.to_string()
+            })
+            .count();
+        // (A revoked tag 29 writes `capability.denied`, not `checked`.)
+        assert_eq!(
+            forward_checks, 1,
+            "revoke_forward={revoke_forward}: tag 29 passed on a request tag 28 refused"
+        );
         let closes = rig.closes().await;
         assert_eq!(closes[0].reason, "capability_denied");
         assert_eq!(closes[0].direction, "dialed");
@@ -1236,6 +1256,13 @@ async fn the_crossing_set_crosses_in_order_as_raw_messages_with_the_slot() {
     assert!(rows.iter().all(|r| r.correlation_id == correlation));
     assert_eq!(rows[2].bound_by, "session_bind");
     assert_eq!(rows[3].bind_attempt, "verified");
+    // F-66: a sandbox forwarding door's rows name its SANDBOX and no user.
+    let entries = rig.entries("agent.request").await;
+    assert_eq!(entries.len(), 4);
+    for entry in &entries {
+        assert_eq!(entry.actor_sandbox, Some(rig.scope.sandbox), "the sandbox");
+        assert_eq!(entry.actor_user, None, "and no user");
+    }
 }
 
 /// P4-37's other half: for a bind the local driver VERIFIED and would have
@@ -1252,12 +1279,73 @@ async fn the_client_receives_the_key_holding_seats_answer_to_a_bind() {
     assert_eq!(exchange(&mut client, &rig.bind(0)).await, FAILURE_BYTES);
     // Refused per REQUEST: the stream and the connection stand.
     assert_eq!(exchange(&mut client, &IDENTITIES).await[4], 12);
+    // The local driver still holds the bind K refused. Two userauths under
+    // its session id: one host-bound, one plain.
+    let hostbound = sign_request(&rig.key, &userauth(&rig.key, &rig.host));
+    let mut plain = Writer::new();
+    plain
+        .put_string(&[8; 32])
+        .put_u8(50)
+        .put_string(b"git")
+        .put_string(b"ssh-connection")
+        .put_string(b"publickey")
+        .put_u8(1)
+        .put_string(b"ssh-ed25519")
+        .put_string(&rig.key.public_blob());
+    let plain = sign_request(&rig.key, &plain.into_bytes());
+    for sign in [hostbound, plain] {
+        assert_ne!(exchange(&mut client, &sign).await, FAILURE_BYTES);
+    }
+    // No later bind can reach K to be recorded, which is why the flag is
+    // never cleared: the local driver already holds a verified bind, so a
+    // second one is refused HERE (`already_bound`, EXTENSION_FAILURE) and
+    // puts nothing on the mesh.
+    assert_eq!(exchange(&mut client, &rig.bind(0)).await[4], 28);
+    assert_eq!(
+        rig.seen(|s| s.frames.len()),
+        4,
+        "bind, identities, two signs; the second bind never crossed"
+    );
     stop.cancel();
     ends(task).await;
     let rows = rig.rows().await;
     assert_eq!(rows[0].outcome, "refused");
     assert_eq!(rows[0].reason, "bind_signature_invalid");
     assert_eq!(rows[0].request_index, Some(0));
+    // F-23: every row states K's view — K recorded no bind — never the local
+    // driver's verified one.
+    assert_eq!(rows[0].bind_attempt, "refused", "the bind row");
+    assert_eq!(rows[0].bound_by, "", "the bind row proved nothing K kept");
+    assert_eq!(rows[0].destination_fingerprint, "");
+    assert_eq!(rows[1].bind_attempt, "refused", "a later row");
+    let host = Fingerprint::of_blob(&rig.host.public_blob()).to_string();
+    assert_eq!(
+        (
+            rows[2].bound_by.as_str(),
+            rows[2].destination_fingerprint.as_str()
+        ),
+        ("hostbound", host.as_str()),
+        "the host-bound blob alone names the destination, as it does at K"
+    );
+    assert_eq!(
+        (
+            rows[3].bound_by.as_str(),
+            rows[3].destination_fingerprint.as_str(),
+            rows[3].client_capability.as_str(),
+            rows[3].bind_attempt.as_str()
+        ),
+        ("none", "", "destination_unbound", "refused"),
+        "a plain userauth names no destination K never recorded"
+    );
+    assert_eq!(
+        (
+            rows[4].reason.as_str(),
+            rows[4].request_index,
+            rows[4].bind_attempt.as_str()
+        ),
+        ("already_bound", None, "refused"),
+        "the second bind is answered locally"
+    );
     rig.seen(|seen| {
         assert_eq!(seen.opens.len(), 1);
         assert_eq!(
@@ -1936,6 +2024,16 @@ async fn a_pair_for_another_seat_never_arms_this_door() {
     ends(task).await;
     assert!(rig.seen(|s| s.opens.is_empty()));
     assert_eq!(rig.rows().await[0].reason, "capability_denied");
+    // F-66: an UNARMED refusal still names the owner the selector read — it
+    // leaves the site before `row_actor`, so this is its only pin.
+    let requests = rig.entries("agent.request").await;
+    assert_eq!(
+        requests[0].actor_user,
+        Some(proxenos_types::UserId(USER.parse().unwrap())),
+        "an unarmed refusal names the owner"
+    );
+    assert_eq!(requests[0].actor_session, None);
+    assert_eq!(requests[0].actor_sandbox, None);
 }
 
 /// P4-49: revoking EITHER half refuses the next request on an ALREADY-OPEN

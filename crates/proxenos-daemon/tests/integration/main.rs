@@ -39,6 +39,9 @@ mod capabilities_e2e;
 mod credentials_e2e;
 #[cfg(unix)]
 mod e2e;
+// Writes a `[mesh]` table, which a mesh-less proxd refuses.
+#[cfg(all(unix, feature = "mesh"))]
+mod host_door_e2e;
 #[cfg(unix)]
 mod jobs_e2e;
 #[cfg(unix)]

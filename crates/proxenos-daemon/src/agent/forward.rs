@@ -54,7 +54,7 @@ use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Step};
 use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder, encode_frame};
 use proxenos_ssh_agent_broker::identities::Coverage;
 use proxenos_ssh_agent_broker::message::{failure, reply};
-use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
+use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal, BoundBy};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -453,6 +453,16 @@ impl AgentDoors {
         let mut driver = Connection::new();
         let mut bind_attempt = None;
         let mut tainted = false;
+        // The key-holding seat did NOT record the connection's crossing bind
+        // (it refused it, or the path failed first) while the local driver
+        // verified it and keeps it. From then on this seat's rows state K's
+        // view of the destination, never the driver's (review F-23).
+        //
+        // Set once and never cleared, because nothing can clear it: the local
+        // driver verifies at most ONE bind per connection (a second is refused
+        // `already_bound` here and never crosses), so no later bind can reach
+        // K to be recorded.
+        let mut bind_unrecorded = false;
         let mut buffer = Zeroizing::new([0u8; 8192]);
         loop {
             // Drain complete frames before reading again, one frame into the
@@ -515,7 +525,7 @@ impl AgentDoors {
                 };
                 let request_index = crossing.as_ref().and_then(|c| c.request_index);
                 let mut failed = None;
-                let (reply, record) = match (step, crossing.map(|c| c.outcome)) {
+                let (reply, mut record) = match (step, crossing.map(|c| c.outcome)) {
                     // Local answers: hygiene refusals, `query`, a refused bind.
                     (Step::Reply { frame, record }, None) => (frame, record),
                     // A bind the local driver served crosses, and the client
@@ -525,8 +535,11 @@ impl AgentDoors {
                             .expect("a reply that framed re-frames"),
                         record,
                     ),
-                    (Step::Reply { record, .. }, Some(Crossed::Failed { reason, close })) => {
+                    // K never recorded it, so its row names no destination.
+                    (Step::Reply { mut record, .. }, Some(Crossed::Failed { reason, close })) => {
                         failed = Some((reason, close));
+                        bind_unrecorded = true;
+                        record.bind_hostkey_fp = None;
                         (failure(), record)
                     }
                     (Step::Identities(pending), Some(Crossed::Reply(answer))) => {
@@ -558,6 +571,20 @@ impl AgentDoors {
                     }
                 };
                 let reply = Zeroizing::new(reply);
+                // K resolves a sign on a connection with no bind of its own:
+                // the hostbound blob's key alone, or nothing — exactly
+                // `resolve_destination`'s unbound arm.
+                if bind_unrecorded
+                    && let Some(context) = record.context.as_mut()
+                    && matches!(context.bound_by, Some(BoundBy::SessionBind | BoundBy::Both))
+                {
+                    context.dest_hostkey_fp = context.hostbound_fp.clone();
+                    context.bound_by = Some(if context.hostbound_fp.is_some() {
+                        BoundBy::Hostbound
+                    } else {
+                        BoundBy::None
+                    });
+                }
                 if let Some(bind) = record.bind {
                     bind_attempt = Some(bind);
                     tainted |= bind == BindOutcome::Refused(BindRefusal::Forwarding);
@@ -604,6 +631,7 @@ impl AgentDoors {
                 row.tainted |= tainted;
                 row.bind_attempt = match bind_attempt {
                     None => "",
+                    Some(BindOutcome::Verified) if bind_unrecorded => "refused",
                     Some(BindOutcome::Verified) => "verified",
                     Some(BindOutcome::Refused(_)) => "refused",
                 }
