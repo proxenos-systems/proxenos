@@ -19,7 +19,7 @@
 //! | membership set | the live handle | the request's own snapshot, threaded to the verdict, the identities filter and the naming gate |
 //! | posture | `off` serves unevaluated, `audit` serves advisory | ENFORCED at every posture |
 //! | refusals | a row each time | budgeted per (peer, reason) — a REMOTE party sets the rate |
-//! | the FAILURE byte | the client's answer to a refusal | only ever the UPSTREAM's own answer |
+//! | the FAILURE byte | the client's answer to a refusal | never on the wire: every refusal, the upstream's own FAILURE included (`upstream_failed`), crosses TYPED (P4-20) |
 //! | audit actors | the sandbox | ALL-`None`; a foreign principal rides in-payload |
 //!
 //! # The sole authority parser
@@ -1220,31 +1220,36 @@ impl AgentSession for KeyHoldingSession {
             }
         }
 
-        if let Some(reason) = refused {
-            // Every refusal this seat makes crosses as a TYPED refusal with
-            // its reason (P4-20). The core's FAILURE reply is discarded: a
-            // `reply` carrying the FAILURE byte must only ever mean the
-            // UPSTREAM said so.
-            if let Some(reason) = close_after_reply {
-                *local_close = Some(reason);
-                return AgentOutcome::RefusedThenEnd {
-                    reason: refused.unwrap_or(reason).to_owned(),
-                };
-            }
-            return AgentOutcome::Refused {
-                reason: reason.to_owned(),
+        if let Some(refusal) = refused {
+            // Every refusal crosses TYPED with its reason, and the core's
+            // FAILURE reply is discarded (P4-20) — the upstream's own FAILURE
+            // included, which the core has already made `upstream_failed`. So
+            // no reply on this door ever carries the FAILURE byte.
+            //
+            // The wire reason is the REFUSAL's, always. `close_after_reply` is
+            // the CLOSE row's reason (`io` / `framing`) and never crosses: it
+            // ends the stream after the refusal is sent.
+            let reason = refusal.to_owned();
+            return match close_after_reply {
+                Some(close) => {
+                    *local_close = Some(close);
+                    AgentOutcome::RefusedThenEnd { reason }
+                }
+                None => AgentOutcome::Refused { reason },
             };
         }
+        // A served reply. Every upstream fault above resolves its pending as
+        // a REFUSAL (`unavailable` / `failed` both record one), so a close
+        // reason cannot arrive here (gortyn/4.6 review F-100: the branch that
+        // once handled it here would have sent `io` as a wire reason).
+        debug_assert!(
+            close_after_reply.is_none(),
+            "an upstream fault resolved as a served reply"
+        );
         let Some(message) = inner_message(&reply) else {
             *local_close = Some("framing");
             return AgentOutcome::End;
         };
-        if let Some(reason) = close_after_reply {
-            *local_close = Some(reason);
-            return AgentOutcome::RefusedThenEnd {
-                reason: reason.to_owned(),
-            };
-        }
         AgentOutcome::Reply(message)
     }
 
