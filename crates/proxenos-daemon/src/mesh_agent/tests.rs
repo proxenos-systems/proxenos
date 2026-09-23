@@ -2553,6 +2553,60 @@ fn attested_slot_fixture() -> (
 
 // ---- P4-26: the daemon-wide pending-sign cap ----
 
+/// **Decision 3, "ONE snapshot per request" (gortyn/4.6 review F-65).** The
+/// identities coverage read and the verdict answer against the REQUEST's
+/// snapshot, never the live membership handle. The rig's snapshot is
+/// otherwise the live set itself, so a read of the live handle passed every
+/// other pin: here the live set drops the peer while the request carries the
+/// older snapshot that still binds it.
+#[tokio::test]
+async fn the_identities_read_and_the_verdict_judge_the_requests_own_snapshot() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let old = rig.snapshot();
+    // The LIVE membership no longer binds PEER.
+    rig.detach(&[(SEAT, 1)]);
+    assert!(rig.snapshot().sole_device_uuid_of(&endpoint(2)).is_none());
+
+    let outcome = session
+        .request(
+            endpoint(2),
+            old.clone(),
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await;
+    let AgentOutcome::Reply(message) = outcome else {
+        panic!(
+            "identities under the request's snapshot: {}",
+            describe(&outcome)
+        );
+    };
+    assert_eq!(
+        parse_identities_answer(&message[1..]).unwrap().len(),
+        1,
+        "the covered key, judged against the request's snapshot — a live-set \
+         read would find PEER no member and withhold it"
+    );
+
+    let outcome = session
+        .request(
+            endpoint(2),
+            old,
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "the verdict judges the request's snapshot — a live-set verdict would \
+         refuse peer_not_member: {}",
+        describe(&outcome)
+    );
+    assert_eq!(rig.allows().await.len(), 1);
+}
+
 /// **P4-26, the cap half.** The daemon-wide pending-sign cap holds ACROSS
 /// peers and refuses `sign_capacity` before any upstream contact, leaving the
 /// stream up.
@@ -2649,6 +2703,19 @@ async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact()
             .iter()
             .any(|row| row.reason == "sign_capacity" && row.peer_device_uuid == OTHER),
         "and it is recorded against the peer that was refused"
+    );
+    // BEFORE the verdict, not merely before the upstream (gortyn/4.6 review
+    // F-60): exactly the held signs were judged, and the refused one reached
+    // no verdict — a cap taken after the verdict would pass every assertion
+    // above while spending (or denying) the refused request.
+    assert_eq!(
+        rig.allows().await.len(),
+        AGENT_PENDING_SIGN_LIMIT,
+        "only the held signs reached a verdict"
+    );
+    assert!(
+        rig.denials().await.is_empty(),
+        "and the refused one wrote no verdict denial"
     );
 
     // Nothing else is driven here on purpose. Every upstream exchange on this
@@ -2800,22 +2867,31 @@ async fn a_non_renderable_context_is_refused_at_this_seats_parse() {
 /// itself is the supervisor's and is not re-measured here — G6 drives the real
 /// sweep for the omission and detach paths, and the expiry path reaches it
 /// through this same predicate.
+///
+/// The record is installed ONCE, live, and then only the clock moves: the
+/// first version of this pin installed an already-expired seq 2, so an
+/// answer cached per installed sequence passed it (gortyn/4.6 review F-62).
 #[tokio::test]
 async fn an_expired_record_retains_nothing_without_any_install() {
     let served =
         Fingerprint::of_blob(&TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]).public_blob())
             .to_string();
     let rig = Rig::new(EnforcePosture::On).await;
-    rig.install(1, rig.binding(&[PEER]));
+    let now = now_unix();
+    let expires = now + 1;
+    rig.install_window(1, rig.binding(&[PEER]), now - 60, expires);
     assert!(
         rig.handler
             .retains_key(endpoint(2), &rig.snapshot(), &served),
         "the live record retains, or the expiry below proves nothing"
     );
 
-    // The SAME record, expired. Nothing else changes: no omission, no detach,
-    // no membership edit — only the clock has moved past its TTL.
-    rig.install_expired(2, rig.binding(&[PEER]));
+    // Nothing else changes: no install, no omission, no detach, no membership
+    // edit — only the clock moves past the record's TTL (whole seconds, so
+    // this waits at most ~2 s).
+    while now_unix() < expires {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     assert!(
         !rig.handler
             .retains_key(endpoint(2), &rig.snapshot(), &served),
