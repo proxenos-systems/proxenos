@@ -1317,8 +1317,9 @@ verdict is CI run 35306588346 on PR #337.
   (`a_saturated_door_leaves_a_second_door_able_to_open`: 64 clients on one
   door give 32 live streams, a peak of 32 and 32 opens). The same false
   derivation is in `results/M4.1.jsonl`'s
-  `derived_numbers.AGENT_PEER_STREAM_LIMIT_derivation` and in the
-  constant's doc comment. The NUMBER stands, but it is not "one door's
+  `derived_numbers.AGENT_PEER_STREAM_LIMIT_derivation`, and was in the
+  constant's doc comment until this review corrected it (`baae6c2d`). The
+  NUMBER stands, but it is not "one door's
   entire ceiling": it admits two full doors, and the one constraint derived
   from the doors is P4-45's, strictly above one door's 32. `future/0122`
   records what a seat with several doors meets. The record is left as
