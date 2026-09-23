@@ -3330,6 +3330,13 @@ impl SupervisorCore {
                 // cold dial FAILED. Its parked dials then dial in parallel,
                 // unparked — a peer that cannot be reached must not make the
                 // n-th caller wait n dial timeouts.
+                //
+                // Residual, accepted by the operator (2026-09-23): if the
+                // peer recovers within that window, the parallel retries can
+                // recreate the very burst the flight exists to prevent (K
+                // refusing the extras `agent-connection-limit`). It needs a
+                // cold, concurrent burst AND a transient failure that
+                // recovers mid-retry, so it is left rather than serialized.
                 if self
                     .agent_dial_flights
                     .by_peer
@@ -9710,7 +9717,14 @@ mod tests {
             !core.agent_dial_flights.by_peer.contains_key(&id_d),
             "a registered canonical ends the flight and releases what parked"
         );
-        drop(replies);
+        // RELEASED means re-run, not dropped: every reply is still owed by a
+        // live dial leg (a dropped parked dial would read Closed here).
+        for mut rx in replies {
+            assert!(
+                matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+                "a parked dial's reply must be carried by a re-run leg, never dropped"
+            );
+        }
 
         // The flight fails: the parked dials go in parallel.
         let (mut core, id_d) = setup().await;
