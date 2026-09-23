@@ -119,8 +119,11 @@ seat** is the seat whose sandbox or host-side shell asks.
      allowance. Every bound refuses typed; none hangs. *Amended 2026-09-23
      (the gortyn/4.6 whole-branch review, F-19; the operator's ruling):* the
      key-holding seat's daemon-wide cap on UPSTREAM agent connections
-     (SR-1's 128) carries a per-peer share of 32, derived from the per-door
-     cap; the derivation and its cost are stated under SR-1.
+     (SR-1's 128) is shared FAIRLY WITH A RESERVE: a peer below its share of
+     32 (the per-door cap) takes a free permit; a peer at or past its share
+     takes one only if 32 permits stay free after the take, else
+     `upstream_unavailable`. The predicate, its bound and its residual are
+     stated under SR-1.
    - *No directory service string.* Publishing an `agent` flag would be a
      fleet-wide map of where the keys are, readable passively by every member
      and by a hosted coordinator, in an append-only registry, with zero
@@ -1923,25 +1926,34 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   `PROXENOS_LIVE_AGENT_FD_MEASUREMENT=1` (run
   `97cb6783-fcf6-439f-8028-81785caaf8d8`).
   Whole-branch review correction (gortyn/4.6, F-19; the operator's ruling of
-  2026-09-23): the bound had no per-PEER share, and that residual was stated
-  nowhere. Two named requesters, each holding 64 idle streams that were
-  served one identities request, take all 128 permits, and every other
+  2026-09-23, re-ruled the same day from a hard per-peer cap to a fair share
+  with a reserve): the bound had no per-PEER share, and that residual was
+  stated nowhere. Two named requesters, each holding 64 idle streams that
+  were served one identities request, take all 128 permits, and every other
   member's first upstream contact is then refused. Omitting the two from the
   grant set does not free the permits: an identities-only stream records no
   key, so the sweep spares it (decision 7), and the naming gate cuts it only
-  at its next request, which an idle holder never sends. Each peer's share of
-  the 128 is therefore capped at **32**, and the number is derived rather
-  than chosen: it is the most streams one honest forwarding door can present
-  at once (the per-door cap, `AGENT_DRIVEN_LIMIT`, P4-45), and a const
-  assertion ties the share to that cap. Four peers at their share fill the
-  daemon-wide bound, so one or two misbehaving requesters leave at least half
-  of it to the rest of the fleet. Past its share, a peer's next upstream
-  contact is refused as the daemon-wide bound's is (`upstream_unavailable`),
-  so no audit vocabulary is appended. The cost, stated: a dialing seat that
-  forwards through two or more busy doors at once (`future/0122`'s case)
-  reaches at most 32 upstream connections at this seat, although its stream
-  bound is 64. Its streams past 32 open, and are refused at their first
-  upstream contact.
+  at its next request, which an idle holder never sends.
+  **The predicate.** Each peer has a SHARE of **32**, derived rather than
+  chosen: it is the most streams one honest forwarding door can present at
+  once (the per-door cap, `AGENT_DRIVEN_LIMIT`, P4-45), and a const
+  assertion ties the share to that cap. A peer holding FEWER permits than its
+  share takes one whenever one is free. A peer AT or PAST its share takes one
+  only if at least a RESERVE of **32** permits stays free after the take.
+  Otherwise the contact is refused as the daemon-wide bound's is
+  (`upstream_unavailable`), so no audit vocabulary is appended.
+  **What it buys.** A lone busy seat keeps its full 64-stream bound while
+  the fleet is quiet: past its share it can still take permits until only
+  the reserve is left, so a dialing seat forwarding through two busy doors
+  is not refused. Starvation is bounded: a beyond-share take never consumes
+  the last 32 permits, so however many permits greedy peers hold, 32 stay
+  free for peers still below their share.
+  **The residual, stated.** The reserve protects peers BELOW their share
+  only from beyond-share takes. Four or more named requesters each holding
+  their full share (4 × 32 = 128) still exhaust the bound through
+  within-share takes alone, and then every other member's first upstream
+  contact is refused. Omission cuts them only at their next request, as
+  above.
 - **P4-31 — the local tiers are behaviour-unchanged.** Shipped: nothing, which
   is the point. VERIFIED rather than spliced, because the obligation is the
   absence of a change: `git diff gortyn/phase-4...HEAD --

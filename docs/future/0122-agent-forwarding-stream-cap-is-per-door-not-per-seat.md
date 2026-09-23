@@ -115,18 +115,20 @@ the DIALING seat. No coefficient is invented here for the host door either,
 and the revisit trigger is untouched — a first `peer_stream_limit` row on the
 fleet, from any door.
 
-## The upstream share is per PEER too (gortyn/4.6, 2026-09-23)
+## The upstream permits are shared fairly, with a reserve (gortyn/4.6, 2026-09-23)
 
 The gortyn/4.6 whole-branch review (F-19) gave the key-holding seat's
-daemon-wide cap on upstream agent connections (SR-1's 128) a per-peer share of
-32, which is one door's worth: the per-door cap above. A stream opens its
-upstream connection at its first request, so a seat whose doors together hold
-more than 32 streams that have each sent a request now meets that share
-before it meets `peer_stream_limit`. The streams past it are refused
-`upstream_unavailable` at their first upstream contact rather than at open.
-The diagnosis above is unchanged, and so is the direction of any fix: it is
-the dialing seat's per-door cap that would have to move, never a number the
-key-holding seat learns from the wire. A report now looks the same with
-`upstream_unavailable` in place of `peer_stream_limit`, and on the dialing seat
-that reason arrives as a per-REQUEST refusal, which the dialing door does not
-log.
+daemon-wide cap on upstream agent connections (SR-1's 128) a fair-share rule
+with a reserve. Each peer's share is 32, one door's worth (the per-door cap
+above). A peer below its share takes a permit whenever one is free. A peer at
+or past its share takes one only if at least 32 permits stay free after the
+take, and is otherwise refused `upstream_unavailable`.
+
+For this item that means a seat running several doors is NOT held to one
+door's worth while the fleet is quiet: it keeps its full 64-stream bound, and
+`peer_stream_limit` stays the refusal it meets first. It meets
+`upstream_unavailable` instead only when the key-holding seat's free permits
+are down to the reserve, which is other peers' load, not its own. On the
+dialing seat that reason arrives as a per-REQUEST refusal, which the dialing
+door does not log. The diagnosis above is unchanged, and so is the direction
+of any fix to the per-door cap.

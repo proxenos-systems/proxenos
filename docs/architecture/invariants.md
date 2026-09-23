@@ -4812,8 +4812,17 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   FIN, a reset or a second frame cancels the request and releases the turn
   while its DETACHED verdict runs on, so that verdict carries its
   pending-sign permit into the detached task and holds it until it finishes
-  (the gortyn/4.6 review's ruling on F-21). A daemon-wide pending-sign
-  semaphore (`AGENT_PENDING_SIGN_LIMIT`) is the fleet-wide multiplier and refuses
+  (the gortyn/4.6 review's ruling on F-21). The daemon-wide bound on
+  UPSTREAM agent connections (SR-1's 128) is shared FAIRLY WITH A RESERVE
+  (the ruling on F-19): a peer holding fewer than its share of 32 (one
+  door's worth, `AGENT_DRIVEN_LIMIT`) takes a free permit; a peer at or past
+  its share takes one only if at least 32 stay free after the take, else
+  `upstream_unavailable`. A lone busy seat therefore keeps its full
+  per-peer stream bound while the fleet is quiet, and a beyond-share take
+  never consumes the last 32. The residual is stated: four or more named
+  requesters each holding their full share still exhaust the 128. A
+  daemon-wide pending-sign semaphore (`AGENT_PENDING_SIGN_LIMIT`) is the
+  fleet-wide multiplier and refuses
   `sign_capacity` on the MESSAGE TYPE byte, before the core parses — a refusal
   discovered after the core produced a `Step::Sign` would have to drop the
   pending (`SignPending` resolves only with a `DenyReason`, and
