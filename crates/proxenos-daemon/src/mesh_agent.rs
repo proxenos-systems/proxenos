@@ -1108,8 +1108,10 @@ impl AgentSession for KeyHoldingSession {
                         kind: context.sign_kind(),
                         now,
                         // The REQUEST's snapshot, so the verdict's membership
-                        // is the one the requester was resolved from.
-                        set: Some(set.clone()),
+                        // is the one the requester was resolved from. Moved,
+                        // not cloned: nothing reads it after the verdict, and
+                        // a clone copies every member record (F-107).
+                        set: Some(set),
                         presenting_endpoint_id: hex(&peer),
                         budget: Some(gate.clone()),
                         denial_request: Some(crate::grants::signing::DenialRequest {
@@ -1160,7 +1162,7 @@ impl AgentSession for KeyHoldingSession {
                             reserved,
                             inner,
                             peer,
-                            &forward.upstream_frame.clone(),
+                            forward.upstream_frame.as_slice(),
                         )
                         .await
                         {
