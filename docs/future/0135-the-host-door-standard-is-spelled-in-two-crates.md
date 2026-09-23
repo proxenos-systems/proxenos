@@ -25,8 +25,11 @@ group or other bits. Both crates share only the PATH derivation
 - the daemon, at bind: `host_door::verify_parent` (the parent) and
   `chmod_and_verify` (the socket, against `DOOR_SOCKET_MODE`);
 - `proxenos-ssh`, before writing a live `IdentityAgent` line:
-  `enable::identity_agent_door_for`, both halves inline, with its own `0o600`
-  literal.
+  `enable::identity_agent_door_for`, which since the gortyn/4.6 review
+  (`fbcd12ca`, F-73) calls two pure predicates of its own,
+  `is_private_dir_of` (the parent) and `is_door_socket_of` (the socket, with
+  its own `0o600` literal), tabled arm by arm in
+  `door_standard_predicates_table`.
 
 ## Where they already differ (none of it harmful today)
 
@@ -46,9 +49,10 @@ Move the classification into ONE pure function in `proxenos_ipc`, beside
 `agent_door_socket_path`, taking the two `lstat` results and the expected
 uid and returning a typed verdict (ok, or which rule failed). Both crates
 then call it and keep only their own remedy text. `proxenos_ipc` is already a
-dependency of both, so this adds no dependency. A table test over the verdict
-covers every arm once, which also closes the untested socket-owner half the
-review found (F-73).
+dependency of both, so this adds no dependency. `enable`'s two predicates are
+the natural starting point: they already have that shape, and their table
+moves with them and then covers the daemon's side too, which today has no
+arm-by-arm table of its own.
 
 ## Triggers
 
