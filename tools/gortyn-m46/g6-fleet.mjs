@@ -25,7 +25,7 @@
 //         stamp when it is observed and when ssh exits, and commit the log
 //         WINDOWED to the dial as the validator's witness.
 //   twin  (revoke-then-request, after the release): omission — `ssh -i
-//         <key>.pub` exits 255 with `Permission denied (publickey)` (K
+//         <key>.pub` exits 255 with a publickey denial (K
 //         withholds the omitted key from the identities reply, so ssh never
 //         asks for a signature; a transport failure also exits 255 and is
 //         refused), optionally a control sign on a new connection right
@@ -75,7 +75,7 @@ import { basename, dirname, join } from "node:path";
 
 import { parseOptions, positiveInteger, requireOptions, runArgv, runMainAsync } from "../gortyn-m24/common.mjs";
 import {
-  ENDPOINT_HEX, FP_RE, HEX32_RE, SEAT_UUIDS, UUID_RE, attributedCloses, fileTail, isMain, isoUs, nowIsoUs, trapSignals, windowLines,
+  ENDPOINT_HEX, FP_RE, HEX32_RE, PUBLICKEY_DENIED_RE, SEAT_UUIDS, UUID_RE, attributedCloses, fileTail, isMain, isoUs, nowIsoUs, trapSignals, windowLines,
 } from "./m46-common.mjs";
 
 const NAME = "g6-fleet";
@@ -412,9 +412,9 @@ export function twin(options, { deps = {} } = {}) {
     writeRecord(options["out-dir"], `M4.6-g6-${leg}-twin.json`, record);
     assert.equal(record.exit, 255, `the omission twin ssh exited ${record.exit}${record.error ? ` (${record.error})` : ""}, expected 255 (the omitted key must be refused)`);
     // K withholds the omitted key from the identities reply, so ssh has no
-    // key to offer: "Permission denied (publickey)", never a sign refusal —
+    // key to offer: `Permission denied (…publickey…)`, never a sign refusal —
     // and never a transport failure, which also exits 255.
-    assert(/Permission denied \(publickey\)/.test(record.stderr), `the omission twin's stderr is not a publickey denial: ${JSON.stringify(record.stderr.slice(0, 200))}`);
+    assert(PUBLICKEY_DENIED_RE.test(record.stderr), `the omission twin's stderr is not a publickey denial: ${JSON.stringify(record.stderr.slice(0, 200))}`);
     assert(!/Timeout|banner|Connection closed by/i.test(record.stderr), `the omission twin's stderr names a transport failure: ${JSON.stringify(record.stderr.slice(0, 200))}`);
     if (record.control) assert.equal(record.control.exit, 0, `the control sign after the omission exited ${record.control.exit}${record.control.error ? ` (${record.control.error})` : ""}, expected 0`);
   } else {
@@ -610,6 +610,10 @@ async function selfTest() {
     assert.equal(r.control.exit, 0); checks++;
     assert.throws(() => twin(om, { deps: { run: () => ({ status: 255, stderr: denied }) } }), /control sign after the omission/); checks++;
     assert.throws(() => twin(om, { deps: { run: () => ({ status: 255, stderr: "ssh: connect to host x.mesh port 22: Connection refused" }) } }), /not a publickey denial/); checks++;
+    // The server's method list is the server's: frigg answers with four.
+    const fleetDenied = "core@x.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).";
+    assert.equal(twin(om, { deps: { run: (a) => (a.includes("control.pub") ? { status: 0, stderr: "" } : { status: 255, stderr: fleetDenied }) } }).exit, 255); checks++;
+    assert.throws(() => twin(om, { deps: { run: () => ({ status: 255, stderr: "core@x.mesh: Permission denied (gssapi-with-mic,password)." }) } }), /not a publickey denial/); checks++;
     assert.throws(() => twin(om, { deps: { run: () => ({ status: 255, stderr: `Connection closed by 127.0.0.1 port 22\n${denied}` }) } }), /transport failure/); checks++;
     assert.throws(() => twin(om, { deps: { run: () => { throw new Error("ssh: spawnSync ssh ETIMEDOUT"); } } }), /exited null \(ssh: spawnSync ssh ETIMEDOUT\)/); checks++;
     assert.equal(JSON.parse(readFileSync(join(root, "M4.6-g6-omission-twin.json"), "utf8")).error, "ssh: spawnSync ssh ETIMEDOUT", "the throw is the recorded outcome"); checks++;

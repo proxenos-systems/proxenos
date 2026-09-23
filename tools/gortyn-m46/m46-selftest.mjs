@@ -224,7 +224,7 @@ export function build(opts = {}) {
   F["M4.6-g6-omission-mesh-log-mac-dev.txt"] = `${pathLine(at(W2, 10))}\n${omClose}\n${pathLine(at(W2, 15))}\n`;
   F["M4.6-g6-omission-hold.json"] = { leg: "omission", role: "hold", reason: "grant-revoked", key_fp: DEMO_FP, staged: "/var/home/core/.proxenos/mesh/grant-set.new", target: "/var/home/core/.proxenos/mesh/grant-set.bin", gap_s: 10, t_hold_armed: iso(at(W2, 10)), entered_stamp: iso(at(W2, 12)), t_entered: iso(at(W2, 12.05)), askpass_pid: 4242, mechanism: "askpass", holder_args: "/bin/bash /var/home/core/proxenos/tools/gortyn-m46/hold-askpass.sh Allow use of key", prompt: `Allow use of key demo?\nKey fingerprint ${DEMO_FP}.`, prompt_names_key: true, t_install: iso(at(W2, 12.1)), askpass_alive_before_install: true, askpass_alive_after_install: true, t_release: iso(at(W2, 22.2)), reader_present_at_release: true, aborted: null };
   F["M4.6-g6-omission-dial.json"] = { leg: "omission", role: "dial", reason: "grant-revoked", dialer_seat: "mac-dev", peer_hex: K_HEX, t_ssh_start: iso(at(W2, 10.5)), t_close_observed: iso(at(W2, 13.7)), t_ssh_exit: iso(at(W2, 13.8)), close_line: omClose, ssh_exit: 255, ssh_signal: null, ssh_stderr: "sign_and_send_pubkey: signing failed for ED25519 \"demo.pub\" from agent: agent refused operation\ncore@x.mesh: Permission denied (publickey).", aborted: null };
-  F["M4.6-g6-omission-twin.json"] = { leg: "omission", role: "twin", dialer_seat: "mac-dev", kind: "ssh", t_start: iso(at(W2, 30)), t_end: iso(at(W2, 31)), exit: 255, stdout: "", stderr: "core@x.mesh: Permission denied (publickey).", control: { t_start: iso(at(W2, 32)), t_end: iso(at(W2, 33)), exit: 0, stdout: "", stderr: "" } };
+  F["M4.6-g6-omission-twin.json"] = { leg: "omission", role: "twin", dialer_seat: "mac-dev", kind: "ssh", t_start: iso(at(W2, 30)), t_end: iso(at(W2, 31)), exit: 255, stdout: "", stderr: "core@x.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).", control: { t_start: iso(at(W2, 32)), t_end: iso(at(W2, 33)), exit: 0, stdout: "", stderr: "" } };
 
   // G6 detach: X dials, K holds the detach sign, epoch 25 drops X, then seq 7.
   {
@@ -234,7 +234,10 @@ export function build(opts = {}) {
     k2.push(agentReq(at(W2, 111.0), { direction: "served", peer_device_uuid: X, correlation_id: corr, message_type: 27, request_index: 0, presenting_endpoint_id: X_HEX }));
     k2.push(agentReq(at(W2, 111.01), { direction: "served", peer_device_uuid: X, correlation_id: corr, message_type: 11, request_index: 1, presenting_endpoint_id: X_HEX, identities_withheld: 0 }));
     k2.push(allowed(at(W2, 111.95), DETACH_GRANT_ID, false, X));
-    if (opts.xSelfInstall) x2.push({ timestamp: iso(at(W2, 112.5)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "coordinator" } });
+    // X takes epoch 25 from agora after it has seen K's close (113.55) but
+    // before the dial driver's polled `t_close_observed` (113.7) — accepted;
+    // the mutation moves it before the close.
+    x2.push({ timestamp: iso(at(W2, opts.xSelfInstall ? 112.5 : 113.65)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "coordinator" } });
     k2.push({ timestamp: iso(at(W2, 113.0)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "file" } });
     const set7 = { timestamp: iso(at(W2, 114.0)), event_kind: "grant.set_installed", payload: { seq: 7, revoked_grant_ids: [COUNTED, CONTROL, DETACH_GRANT_ID, SECOND], records_verified: 6, source: "file", issued_at_unix: B_ISSUED } };
     if (opts.set7BeforeClose) k2.push(set7);

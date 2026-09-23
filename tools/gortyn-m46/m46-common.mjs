@@ -106,6 +106,12 @@ export const SSH_AGENTC_SIGN_REQUEST = 13;
 /// bind (index 0) → identities (1) → sign (2), closing with `requests: 3`
 /// (the M4-ops positive control's rows show the same order on the local door).
 export const SSH_AGENTC_EXTENSION = 27;
+/// OpenSSH's final userauth failure, `Permission denied (<methods>)`, with
+/// publickey among the methods. The list is the SERVER's: frigg's sshd
+/// answers `(publickey,gssapi-keyex,gssapi-with-mic,password)`, so a literal
+/// `(publickey)` matched only the self-tests' canned line (S7c, 2026-09-23 —
+/// the omission dial's own stderr showed the fleet form before the twin ran).
+export const PUBLICKEY_DENIED_RE = /Permission denied \((?:[\w-]+,)*publickey(?:,[\w-]+)*\)/;
 
 // --- time --------------------------------------------------------------------
 

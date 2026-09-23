@@ -48,7 +48,7 @@ import { SHA, readJson } from "../gortyn-evidence/g1-criteria.mjs";
 import { orderedRows, planeChangesBetween } from "../gortyn-m34/joins.mjs";
 import { DEMO_WITNESSES, judgeDemo, loadDemo } from "./demo-extract.mjs";
 import {
-  DETACH_GRANT_ID, ENDPOINT_HEX, FORWARDING_RECORDS, PATH_LOOKBACK_US, PREFIX, SEAT_UUIDS, SSH_AGENTC_SIGN_REQUEST,
+  DETACH_GRANT_ID, ENDPOINT_HEX, FORWARDING_RECORDS, PATH_LOOKBACK_US, PREFIX, PUBLICKEY_DENIED_RE, SEAT_UUIDS, SSH_AGENTC_SIGN_REQUEST,
   attributedCloses, checkLegSidecar46, checkPartition, checkSeatSidecar46, connEvents, evidenceContentRoot,
   icmpCrossCheck, isMain, isoUs, joinRK, labelFor, loadFleetFacts, nearestRank, pathReports, requireDecoded,
   streamOpens, streamShape, streamsOf, verdictFor,
@@ -670,8 +670,15 @@ function deriveG6(ctx, leg, nonReq) {
     const set7 = kRows.find((r) => r.event_kind === "grant.set_installed" && r.payload.seq === 7);
     if (!set7 || set7.sequence < ks.close.sequence) { fail(`the seq-7 set is ${set7 ? `at ${set7.sequence}, before the close ${ks.close.sequence}` : "absent"} — the membership clause must land first`); return null; }
     setAfter = set7.sequence;
-    const selfInstall = dRows.filter((r) => r.event_kind === "mesh.snapshot_installed" && r.payload.epoch === 25 && tsOf(r) <= isoUs(dial.t_close_observed));
-    if (selfInstall.length) { fail("X installed epoch 25 itself before the close — it tore itself down"); return null; }
+    // X takes epoch 25 itself soon after K's drop (agora carries it — K's own
+    // re-feed — within a second), so the question is only whether X had
+    // OBSERVED K's close first. Both stamps are X's clock (its log line, its
+    // rows: one process). Not the driver's `t_close_observed`: a 200 ms tail
+    // poll stamps that late, and would refuse an install that followed the
+    // close by milliseconds (S7c, 2026-09-23).
+    const observedUs = exact.find((c) => c.line === dial.close_line).tsUs;
+    const selfInstall = dRows.filter((r) => r.event_kind === "mesh.snapshot_installed" && r.payload.epoch === 25 && tsOf(r) <= observedUs);
+    if (selfInstall.length) { fail("X installed epoch 25 itself before its log shows K's close — it tore itself down"); return null; }
   }
 
   // The twin (after the release).
@@ -681,7 +688,7 @@ function deriveG6(ctx, leg, nonReq) {
     // client has nothing to sign with: publickey denied, never a transport
     // failure (which also exits 255).
     const tStderr = twin.stderr ?? "";
-    if (twin.exit !== 255 || !/Permission denied \(publickey\)/.test(tStderr) || /Timeout|banner|Connection closed by/i.test(tStderr)) { fail(`the omission twin exited ${twin.exit} saying ${JSON.stringify(tStderr.slice(0, 120))}, expected 255 with a publickey denial`); return null; }
+    if (twin.exit !== 255 || !PUBLICKEY_DENIED_RE.test(tStderr) || /Timeout|banner|Connection closed by/i.test(tStderr)) { fail(`the omission twin exited ${twin.exit} saying ${JSON.stringify(tStderr.slice(0, 120))}, expected 255 with a publickey denial`); return null; }
     const tStreams = dialedStreamsIn(dRows, K, isoUs(twin.t_start), isoUs(twin.t_end));
     let tw;
     try { tw = twinsOf(tStreams, kRows); } catch (e) { fail(`the twin's streams do not join: ${e.message}`); return null; }
