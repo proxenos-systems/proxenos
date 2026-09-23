@@ -5069,10 +5069,13 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `should_audit_stale_denial` property, so a restart lands in the SAME bucket
   instead of handing a flooder a fresh budget (the supervisor's
   `RejectionThrottle` gives the count and the roll-up but starts full on a
-  tick). The residual — a restart forgets that the current window already
-  fired, costing one window's rows rather than resetting the rate, and a clock
-  stepped backwards re-arms one window the same way — is stated rather than
-  defended: the alternative puts a write on the refusal path.
+  tick). The restart residual is stated rather than defended: a restart
+  forgets the current window's spend and grants a fresh allowance; persisting
+  it would put a write on the refusal path. Within one process, a backward
+  clock step cannot re-arm an older window: admissions are clamped to the
+  newest window the budget has observed. The gate also samples the clock at
+  admission, so the first delayed refusal after a boundary cannot spend the
+  previous window's allowance.
   **Never suppressed**: an ALLOW row, any row for a request whose verdict
   SPENT a use, a SERVED row (which reports `suppressed: None`, not `Some(0)` —
   no budget ran for it), and the CLOSE row of a stream that carried a request.
