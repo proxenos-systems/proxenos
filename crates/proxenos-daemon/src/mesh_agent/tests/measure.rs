@@ -32,9 +32,12 @@ use std::time::Duration;
 /// descriptors are bounded by accepted streams whether a sign is pending or
 /// not. Taking a permit costs no socket.
 ///
-/// It is not the per-requester bound either. The per-peer TURN already holds
-/// one requester seat to ONE in-flight request (P4-26 / decision 12), so a
-/// single peer can never hold two permits.
+/// It is not the per-requester bound either. The per-peer TURN holds one
+/// requester seat to ONE request at `served()` and the upstream (P4-26 /
+/// decision 12). It does not bound VERDICTS: a cancelled request's verdict
+/// finishes detached, holding the permit it took (gortyn/4.6 review F-21), so
+/// one peer's sign+FIN pairs can hold several permits at once — which is
+/// exactly why they are counted against this cap.
 ///
 /// # What it IS
 ///
@@ -254,8 +257,8 @@ async fn measure_the_upstream_agents_sign_latency_and_concurrency() {
 
     eprintln!(
         "\nAGENT_PENDING_SIGN_LIMIT is {AGENT_PENDING_SIGN_LIMIT}; the fleet is 9 members and \
-         the per-peer turn holds each to one in-flight sign, so {} of the cap is reachable \
-         today.\n",
+         the per-peer turn holds each to one sign at the upstream, so {} of the cap is reachable \
+         by signs in flight there today.\n",
         AGENT_PENDING_SIGN_LIMIT.min(9)
     );
 

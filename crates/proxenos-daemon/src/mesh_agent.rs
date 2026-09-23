@@ -96,7 +96,7 @@ use zeroize::Zeroizing;
 
 use crate::agent::{CoverageCheck, UpstreamError, micros, now_unix, read_frame, request_row};
 use crate::grants::refusal_budget::{PeerRefusalGate, RefusalBudget, RowVerdict};
-use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
+use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict_holding};
 use crate::mesh::hex;
 
 /// `direction` on every row this seat writes — the `ssh.stream_closed`
@@ -174,19 +174,68 @@ pub(crate) const AGENT_REFUSAL_WINDOW_SECS: u64 = 60;
 ///
 /// A stream refused here is answered `upstream_unavailable`, which is what it
 /// is from the requester's side, and costs no new audit vocabulary.
+///
+/// # One peer's share of it
+///
+/// A daemon-wide bound alone let ONE named requester take the whole fleet's
+/// share: identities-only streams record no key, so the sweep spares them, and
+/// the naming gate cuts a stream only at its next request, which an idle
+/// holder never sends. Two requesters × 64 idle streams held all 128, and
+/// every other member's first upstream contact was refused (gortyn/4.6 review
+/// F-19). [`AGENT_PEER_UPSTREAM_CONNECTION_LIMIT`] is the per-peer share.
 pub(crate) const AGENT_UPSTREAM_CONNECTION_LIMIT: usize = 128;
+
+/// Upstream agent CONNECTIONS one peer's streams may hold at once: its share
+/// of [`AGENT_UPSTREAM_CONNECTION_LIMIT`].
+///
+/// # The derivation (operator ruling, 2026-09-23)
+///
+/// The most streams one HONEST forwarding door can present at once is the
+/// door's driven limit — `proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT` = 32;
+/// its queued connections have no task and therefore no stream — so 32 serves
+/// a busy door in full and the const-asserts below tie the two. The mesh
+/// layer's 64-stream per-peer bound is deliberately NOT the share: 64 lets two
+/// peers hold everything, which is the finding.
+///
+/// # The residual
+///
+/// Four named requesters holding 32 idle streams each still fill the
+/// daemon-wide bound; the share turns "any one member" into "four colluding or
+/// broken members". And a seat running more than one busy door (several
+/// forwarding sandboxes plus its host door) is refused `upstream_unavailable`
+/// past 32 upstream connections here, although each door is within its own
+/// cap — the bound is the PEER's, not a door's, because this seat cannot tell
+/// a peer's doors apart.
+pub(crate) const AGENT_PEER_UPSTREAM_CONNECTION_LIMIT: usize = 32;
+
+const _: () = assert!(
+    AGENT_PEER_UPSTREAM_CONNECTION_LIMIT == proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT,
+    "a peer's upstream share is one honest door's driven limit"
+);
+const _: () = assert!(
+    AGENT_PEER_UPSTREAM_CONNECTION_LIMIT < AGENT_UPSTREAM_CONNECTION_LIMIT,
+    "one peer's share must leave the others room"
+);
 
 /// Pending signs this daemon holds at its upstream agent across ALL peers.
 ///
-/// The per-peer turn already bounds one requester seat to ONE pending sign, so
-/// this is the fleet-wide multiplier bound decision 2 asks for — "a per-peer
-/// bound cannot bound nine peers".
+/// The per-peer turn bounds one requester seat to ONE request that reaches
+/// `served()` and the upstream, so this is the fleet-wide multiplier bound
+/// decision 2 asks for — "a per-peer bound cannot bound nine peers".
+///
+/// The turn does NOT bound verdicts. A FIN, reset or second frame cancels the
+/// request and releases the turn while its detached verdict keeps running (a
+/// ledger await can last up to 10 s), so the seat's next request can reach a
+/// verdict concurrently with it. The permit therefore rides INTO the detached
+/// verdict task (`signing_verdict_holding`) and is released only when the
+/// verdict finishes, so detached verdicts stay inside this cap (gortyn/4.6
+/// review F-21).
 ///
 /// # What this is a bound ON (gortyn/4.2 OQ6, thor / macOS, 2026-09-18)
 ///
 /// Not descriptors: each STREAM carries its own upstream connection (P4-22),
 /// dialed lazily, so a permit costs no socket. Not the per-requester bound:
-/// the turn already holds each seat to one in-flight request. It is the
+/// the turn already holds each seat to one request at the upstream. It is the
 /// FLEET'S SHARE of one resource the operator also uses — the upstream agent,
 /// a single process behind a single socket — and the local door takes no
 /// permit from this semaphore, deliberately, so the operator's own request is
@@ -205,7 +254,7 @@ pub(crate) const AGENT_UPSTREAM_CONNECTION_LIMIT: usize = 128;
 ///
 /// The operator's worst-case wait is `cap × upstream_per_sign`, measured, not
 /// assumed. From BELOW, the cap must not refuse legitimate fleet traffic: the
-/// turn bounds the fleet to one sign per member, so a cap under the fleet size
+/// turn bounds the fleet to one sign per member at the upstream, so a cap under the fleet size
 /// (9) would refuse a lawful burst. From ABOVE, 16 holds the operator to 8 ms
 /// behind a saturated fleet at the measured ed25519 upstream, 112 ms at
 /// rsa-4096, and ~1.6 s at a 100 ms hardware-backed one.
@@ -247,6 +296,11 @@ struct Inner {
     signs: Arc<tokio::sync::Semaphore>,
     /// The daemon-wide cap on OPEN upstream connections.
     upstreams: Arc<tokio::sync::Semaphore>,
+    /// Each peer's share of `upstreams`, keyed by the TLS-verified endpoint.
+    /// An entry nobody holds a permit on is pruned at the next take, so the
+    /// map is bounded by the peers holding upstream connections right now.
+    peer_upstreams:
+        std::sync::Mutex<std::collections::HashMap<MeshId, Arc<tokio::sync::Semaphore>>>,
     work: tokio_util::task::TaskTracker,
     /// Every handler/session reference is a possible producer. Keep the
     /// drain open until even aborted nested stream tasks have dropped their
@@ -276,6 +330,7 @@ impl KernelAgentHandler {
                 )),
                 signs: Arc::new(tokio::sync::Semaphore::new(AGENT_PENDING_SIGN_LIMIT)),
                 upstreams: Arc::new(tokio::sync::Semaphore::new(AGENT_UPSTREAM_CONNECTION_LIMIT)),
+                peer_upstreams: std::sync::Mutex::default(),
                 _producer: work.token(),
                 work,
             }),
@@ -304,6 +359,52 @@ impl Inner {
     /// This seat's own name, per the SAME snapshot.
     fn local_seat(&self, set: &AuthorizedSet) -> Option<String> {
         set.sole_device_uuid_of(&self.local_id).map(str::to_owned)
+    }
+
+    /// Claim one upstream connection's slot for `peer`: its share first, then
+    /// the fleet's, both or neither. `None` is answered
+    /// `upstream_unavailable`, the WARN saying which bound was hit.
+    fn take_upstream_slot(&self, peer: MeshId) -> Option<UpstreamSlot> {
+        let share = {
+            let mut shares = self
+                .peer_upstreams
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // An outstanding permit holds a reference to its semaphore, so a
+            // share only the map references has no holder left.
+            shares.retain(|_, share| Arc::strong_count(share) > 1);
+            shares
+                .entry(peer)
+                .or_insert_with(|| {
+                    Arc::new(tokio::sync::Semaphore::new(
+                        AGENT_PEER_UPSTREAM_CONNECTION_LIMIT,
+                    ))
+                })
+                .clone()
+        };
+        let Ok(peer_permit) = share.try_acquire_owned() else {
+            tracing::warn!(
+                target: "mesh",
+                peer = %hex(&peer),
+                limit = AGENT_PEER_UPSTREAM_CONNECTION_LIMIT,
+                "agent tenant: this peer holds its full share of upstream connections; \
+                 refusing rather than letting one peer take the fleet's"
+            );
+            return None;
+        };
+        let Ok(fleet) = self.upstreams.clone().try_acquire_owned() else {
+            tracing::warn!(
+                target: "mesh",
+                limit = AGENT_UPSTREAM_CONNECTION_LIMIT,
+                "agent tenant is at its daemon-wide upstream connection bound; \
+                 refusing rather than spending the operator's agent descriptors"
+            );
+            return None;
+        };
+        Some(UpstreamSlot {
+            _fleet: fleet,
+            _peer: peer_permit,
+        })
     }
 
     fn gate(&self, peer: MeshId, now: u64) -> PeerRefusalGate {
@@ -551,9 +652,9 @@ struct KeyHoldingSession {
     /// the stream. Lazily dialed: an idle client holds no upstream connection.
     upstream: Option<UnixStream>,
     /// Held for as long as `upstream` is open, and dropped with the session.
-    /// The permit is the CONNECTION's, not a request's: an idle stream keeps
+    /// The slot is the CONNECTION's, not a request's: an idle stream keeps
     /// its socket, so it must keep its slot.
-    upstream_permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    upstream_permit: Option<UpstreamSlot>,
     /// Counted over RECEIVED requests, from 0, for the cross-seat join.
     request_index: u64,
     tainted: bool,
@@ -581,6 +682,13 @@ impl KeyHoldingSession {
             local_close: None,
         }
     }
+}
+
+/// One upstream connection's claim: a slot of the daemon-wide bound AND of the
+/// peer's share of it, released together when the stream's socket closes.
+struct UpstreamSlot {
+    _fleet: tokio::sync::OwnedSemaphorePermit,
+    _peer: tokio::sync::OwnedSemaphorePermit,
 }
 
 /// Hand one row to a DETACHED writer and wait for it.
@@ -619,11 +727,16 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
 /// connected any broken exchange is TERMINAL for this stream, because
 /// resetting would silently reopen it after a possibly successful signature
 /// write.
+///
+/// `reserved` is a slot the caller already took for this exchange — a SIGN's,
+/// claimed before its verdict spends (F-18) — and is used instead of taking
+/// another.
 async fn round_trip(
     upstream: &mut Option<UnixStream>,
-    permit: &mut Option<tokio::sync::OwnedSemaphorePermit>,
-    upstreams: &Arc<tokio::sync::Semaphore>,
-    path: &std::path::Path,
+    permit: &mut Option<UpstreamSlot>,
+    reserved: Option<UpstreamSlot>,
+    inner: &Inner,
+    peer: MeshId,
     request: &[u8],
 ) -> Result<proxenos_ssh_agent_broker::framing::Frame, UpstreamError> {
     if upstream.is_none() {
@@ -631,17 +744,14 @@ async fn round_trip(
         // whole life. The operator's agent has a finite descriptor budget and
         // the local door does not queue behind this semaphore, so the fleet's
         // share of it is bounded here or nowhere.
-        let Ok(slot) = upstreams.clone().try_acquire_owned() else {
-            tracing::warn!(
-                target: "mesh",
-                limit = AGENT_UPSTREAM_CONNECTION_LIMIT,
-                "agent tenant is at its daemon-wide upstream connection bound; \
-                 refusing rather than spending the operator's agent descriptors"
-            );
-            return Err(UpstreamError::Unavailable);
+        let slot = match reserved {
+            Some(slot) => slot,
+            None => inner
+                .take_upstream_slot(peer)
+                .ok_or(UpstreamError::Unavailable)?,
         };
         *upstream = Some(
-            UnixStream::connect(path)
+            UnixStream::connect(&inner.upstream)
                 .await
                 .map_err(|_| UpstreamError::Unavailable)?,
         );
@@ -780,7 +890,7 @@ impl AgentSession for KeyHoldingSession {
         // variant — so a refusal discovered after the core had parsed would
         // have to drop the pending, which poisons the connection. Taking it
         // here also satisfies "before upstream contact" with nothing to check.
-        let _sign_permit = if message.first() == Some(&kind::SIGN_REQUEST) {
+        let sign_permit = if message.first() == Some(&kind::SIGN_REQUEST) {
             match inner.signs.clone().try_acquire_owned() {
                 Ok(permit) => Some(permit),
                 Err(_) => {
@@ -799,6 +909,42 @@ impl AgentSession for KeyHoldingSession {
                     // The stream STAYS UP: teardown authority is the sweep's.
                     return AgentOutcome::Refused {
                         reason: "sign_capacity".into(),
+                    };
+                }
+            }
+        } else {
+            None
+        };
+
+        // A SIGN on a stream with no upstream connection yet claims its
+        // upstream slot HERE, beside the sign permit and before the verdict
+        // spends (gortyn/4.6 review F-18). Taken after, as it once was, a
+        // sign-first client arriving while every slot was held spent a
+        // counted use and wrote `grant.allowed{counted}` — then was refused
+        // `upstream_unavailable`, and a retry spent again. Stock OpenSSH lists
+        // identities first, which is why this was narrow, not why it was
+        // right: bounds come before the verdict. An identities request spends
+        // nothing, so it still claims its slot at the upstream exchange.
+        let reserved = if message.first() == Some(&kind::SIGN_REQUEST) && upstream.is_none() {
+            match inner.take_upstream_slot(peer) {
+                Some(slot) => Some(slot),
+                None => {
+                    refuse(
+                        inner,
+                        connection_id,
+                        open,
+                        peer,
+                        &requester,
+                        "upstream_unavailable",
+                        kind::SIGN_REQUEST,
+                        index,
+                        &gate,
+                    )
+                    .await;
+                    // The stream stays up, as it does for `sign_capacity`: a
+                    // transient bound is not teardown authority.
+                    return AgentOutcome::Refused {
+                        reason: "upstream_unavailable".into(),
                     };
                 }
             }
@@ -855,8 +1001,9 @@ impl AgentSession for KeyHoldingSession {
                 match round_trip(
                     upstream,
                     upstream_permit,
-                    &inner.upstreams,
-                    &inner.upstream,
+                    reserved,
+                    inner,
+                    peer,
                     &[0, 0, 0, 1, 11],
                 )
                 .await
@@ -925,7 +1072,7 @@ impl AgentSession for KeyHoldingSession {
                 .into();
                 stamp(&mut denial_row, peer, &requester, open);
                 denial_row.request_index = Some(index);
-                let decision = signing_verdict(
+                let (decision, returned) = signing_verdict_holding(
                     &inner.plane,
                     &inner.audit,
                     &inner.work,
@@ -945,8 +1092,14 @@ impl AgentSession for KeyHoldingSession {
                             pins: inner.pins.clone(),
                         }),
                     },
+                    // Into the detached verdict task and back (F-21): a
+                    // request cancelled mid-verdict leaves the permit with
+                    // the verdict, not with the cancelled future.
+                    sign_permit,
                 )
                 .await;
+                // Held across the upstream exchange below.
+                let _sign_permit = returned;
                 grant_id = decision.grant_id.clone();
                 spent = decision.spent;
                 verdict_denied = matches!(decision.verdict, SigningVerdict::Refuse { .. });
@@ -978,8 +1131,9 @@ impl AgentSession for KeyHoldingSession {
                         match round_trip(
                             upstream,
                             upstream_permit,
-                            &inner.upstreams,
-                            &inner.upstream,
+                            reserved,
+                            inner,
+                            peer,
                             &forward.upstream_frame.clone(),
                         )
                         .await

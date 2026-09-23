@@ -52,6 +52,9 @@ use tokio::net::UnixListener;
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
 const PEER: &str = "00000000-0000-4000-8000-00000000bee2";
 const OTHER: &str = "00000000-0000-4000-8000-0000000003d3";
+const THIRD: &str = "00000000-0000-4000-8000-0000000003d4";
+const FOURTH: &str = "00000000-0000-4000-8000-0000000003d5";
+const FIFTH: &str = "00000000-0000-4000-8000-0000000003d6";
 const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 
 fn endpoint(n: u8) -> MeshId {
@@ -107,6 +110,17 @@ impl Rig {
         members: &[(&str, u8)],
         hold_upstream: bool,
     ) -> Self {
+        Self::with_ledger(posture, members, hold_upstream, None).await
+    }
+
+    /// `ledger` replaces the real SQLite grant ledger — the handle for
+    /// parking a verdict at its ledger await.
+    async fn with_ledger(
+        posture: EnforcePosture,
+        members: &[(&str, u8)],
+        hold_upstream: bool,
+        ledger: Option<Arc<dyn proxenos_grants::GrantLedger>>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = proxenos_store::Store::open(dir.path()).await.unwrap();
         let audit = Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
@@ -134,10 +148,13 @@ impl Rig {
         )
         .unwrap();
         let membership = Arc::new(RwLock::new(set));
-        let plane = Arc::new(GrantPlane::new(
+        let ledger = ledger.unwrap_or_else(|| {
             Arc::new(proxenos_kernel::SqliteGrantLedger::new(
                 store.pool().clone(),
-            )),
+            ))
+        });
+        let plane = Arc::new(GrantPlane::new(
+            ledger,
             membership.clone(),
             endpoint(1),
             Some(proxenos_types::UserId(USER.parse().unwrap())),
@@ -2861,37 +2878,51 @@ async fn an_open_time_refusal_is_never_advisory_at_any_posture() {
 /// request would bound nothing.
 #[tokio::test]
 async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_agent() {
-    let rig = Rig::new(EnforcePosture::On).await;
-    rig.install(1, rig.binding(&[PEER]));
+    // Four peers fill the daemon-wide bound between them — one peer alone is
+    // held to its share (F-19), pinned by its own test below.
+    let fillers: [(&str, u8); 4] = [(PEER, 2), (OTHER, 3), (THIRD, 4), (FOURTH, 5)];
+    let mut members = vec![(SEAT, 1)];
+    members.extend(fillers);
+    members.push((FIFTH, 6));
+    let rig = Rig::with_members(EnforcePosture::On, &members, false).await;
+    rig.install(1, rig.binding(&[PEER, OTHER, THIRD, FOURTH, FIFTH]));
     let sink = Sink::ok();
+    assert_eq!(
+        fillers.len() * AGENT_PEER_UPSTREAM_CONNECTION_LIMIT,
+        AGENT_UPSTREAM_CONNECTION_LIMIT,
+        "the fixture fills the fleet bound exactly with whole shares"
+    );
 
     // Fill every slot. Each stream makes ONE request, then goes idle — it
     // still holds its upstream connection, and therefore its permit.
     let mut held: Vec<Box<dyn AgentSession>> = Vec::new();
-    for _ in 0..AGENT_UPSTREAM_CONNECTION_LIMIT {
-        let mut session = rig.accept(endpoint(2)).await;
-        let outcome = session
-            .request(
-                endpoint(2),
-                rig.snapshot(),
-                identities_request().into(),
-                &sink,
-            )
-            .await;
-        assert!(
-            matches!(outcome, AgentOutcome::Reply(_)),
-            "the first {AGENT_UPSTREAM_CONNECTION_LIMIT} streams are served: {}",
-            describe(&outcome)
-        );
-        held.push(session);
+    for (_, n) in fillers {
+        for _ in 0..AGENT_PEER_UPSTREAM_CONNECTION_LIMIT {
+            let mut session = rig.accept(endpoint(n)).await;
+            let outcome = session
+                .request(
+                    endpoint(n),
+                    rig.snapshot(),
+                    identities_request().into(),
+                    &sink,
+                )
+                .await;
+            assert!(
+                matches!(outcome, AgentOutcome::Reply(_)),
+                "the first {AGENT_UPSTREAM_CONNECTION_LIMIT} streams are served: {}",
+                describe(&outcome)
+            );
+            held.push(session);
+        }
     }
 
-    // One more. Every earlier stream is IDLE, so if the permit were a
+    // One more, from a peer holding NOTHING — so only the daemon-wide bound
+    // can refuse it. Every earlier stream is IDLE, so if the permit were a
     // request's rather than a connection's this would be served.
-    let mut over = rig.accept(endpoint(2)).await;
+    let mut over = rig.accept(endpoint(6)).await;
     let outcome = over
         .request(
-            endpoint(2),
+            endpoint(6),
             rig.snapshot(),
             identities_request().into(),
             &sink,
@@ -2904,14 +2935,21 @@ async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_a
          the operator's agent: {}",
         describe(&outcome)
     );
+    // Slot BEFORE socket (SR-1, F-63): the refused stream opened no upstream
+    // connection at all, so the operator's agent saw exactly the bound.
+    assert_eq!(
+        rig.upstream_connections.lock().unwrap().len(),
+        AGENT_UPSTREAM_CONNECTION_LIMIT,
+        "a refused stream must not have dialed the operator's agent"
+    );
 
     // Dropping a stream returns its slot: the bound is a bound, not a budget
     // that runs out for the life of the daemon.
     held.truncate(AGENT_UPSTREAM_CONNECTION_LIMIT - 1);
-    let mut after = rig.accept(endpoint(2)).await;
+    let mut after = rig.accept(endpoint(6)).await;
     let outcome = after
         .request(
-            endpoint(2),
+            endpoint(6),
             rig.snapshot(),
             identities_request().into(),
             &sink,
@@ -2920,6 +2958,278 @@ async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_a
     assert!(
         matches!(outcome, AgentOutcome::Reply(_)),
         "a closed stream returns its slot: {}",
+        describe(&outcome)
+    );
+}
+
+/// **gortyn/4.6 review F-19.** ONE peer holds at most its share of the
+/// operator's upstream connections, so a single named requester's idle streams
+/// cannot starve every other member's first upstream contact.
+///
+/// Idle identities-only streams are the shape that needs this: they record no
+/// key (the sweep spares them) and send no further request (the naming gate
+/// never runs again), so nothing else would ever cut them.
+#[tokio::test]
+async fn one_peer_holds_at_most_its_share_of_the_upstream_connections() {
+    let rig = Rig::with_members(
+        EnforcePosture::On,
+        &[(SEAT, 1), (PEER, 2), (OTHER, 3)],
+        false,
+    )
+    .await;
+    rig.install(1, rig.binding(&[PEER, OTHER]));
+    let sink = Sink::ok();
+    async fn identities(
+        rig: &Rig,
+        sink: &Sink,
+        session: &mut Box<dyn AgentSession>,
+        n: u8,
+    ) -> AgentOutcome {
+        session
+            .request(
+                endpoint(n),
+                rig.snapshot(),
+                identities_request().into(),
+                sink,
+            )
+            .await
+    }
+
+    let mut held: Vec<Box<dyn AgentSession>> = Vec::new();
+    for _ in 0..AGENT_PEER_UPSTREAM_CONNECTION_LIMIT {
+        let mut session = rig.accept(endpoint(2)).await;
+        let outcome = identities(&rig, &sink, &mut session, 2).await;
+        assert!(
+            matches!(outcome, AgentOutcome::Reply(_)),
+            "{}",
+            describe(&outcome)
+        );
+        held.push(session);
+    }
+    // Its next stream is refused although the daemon-wide bound is far off.
+    let mut greedy = rig.accept(endpoint(2)).await;
+    let outcome = identities(&rig, &sink, &mut greedy, 2).await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } | AgentOutcome::Refused { reason }
+            if reason == "upstream_unavailable"),
+        "one peer past its share is refused: {}",
+        describe(&outcome)
+    );
+    // Another member is untouched by it.
+    let mut other = rig.accept(endpoint(3)).await;
+    let outcome = identities(&rig, &sink, &mut other, 3).await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "another peer's first upstream contact is served: {}",
+        describe(&outcome)
+    );
+    assert_eq!(
+        rig.upstream_connections.lock().unwrap().len(),
+        AGENT_PEER_UPSTREAM_CONNECTION_LIMIT + 1,
+        "the refused stream dialed nothing"
+    );
+    // The share is a bound, not a budget: one closed stream returns a slot.
+    held.pop();
+    let mut again = rig.accept(endpoint(2)).await;
+    let outcome = identities(&rig, &sink, &mut again, 2).await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "a closed stream returns its peer's slot: {}",
+        describe(&outcome)
+    );
+}
+
+/// **gortyn/4.6 review F-18.** A SIGN on a stream with no upstream connection
+/// claims its upstream slot BEFORE its verdict spends: with every slot held,
+/// a sign-first client spends nothing and writes no `grant.allowed`, and the
+/// counted use is still there once a slot frees.
+#[tokio::test]
+async fn a_sign_first_request_claims_its_upstream_slot_before_the_verdict_spends() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    // ONE counted use: a spend-then-refuse would leave nothing for the retry.
+    rig.install_marked(1, rig.binding(&[PEER]), false, Some(1));
+    let sink = Sink::ok();
+    let mut held: Vec<Box<dyn AgentSession>> = Vec::new();
+    for _ in 0..AGENT_PEER_UPSTREAM_CONNECTION_LIMIT {
+        let mut session = rig.accept(endpoint(2)).await;
+        let outcome = session
+            .request(
+                endpoint(2),
+                rig.snapshot(),
+                identities_request().into(),
+                &sink,
+            )
+            .await;
+        assert!(
+            matches!(outcome, AgentOutcome::Reply(_)),
+            "{}",
+            describe(&outcome)
+        );
+        held.push(session);
+    }
+
+    let mut signer = rig.accept(endpoint(2)).await;
+    let outcome = signer
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "upstream_unavailable"),
+        "sign-first with every slot held: {}",
+        describe(&outcome)
+    );
+    assert!(
+        rig.allows().await.is_empty(),
+        "no verdict ran, so no use was spent and no grant.allowed was written"
+    );
+    assert!(sink.keys().is_empty(), "no key was recorded");
+
+    // A slot frees; the SAME stream (it stayed up) signs, and the one counted
+    // use is still there to spend.
+    held.pop();
+    let outcome = signer
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "the retry spends the use the refusal did not: {}",
+        describe(&outcome)
+    );
+    let allows = rig.allows().await;
+    assert_eq!(allows.len(), 1);
+    assert!(allows[0].counted);
+}
+
+/// A grant ledger that parks every spend while `hold` is set — the handle
+/// for a verdict still running after its request was cancelled.
+struct ParkedLedger {
+    hold: std::sync::atomic::AtomicBool,
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl proxenos_grants::GrantLedger for ParkedLedger {
+    async fn try_spend(
+        &self,
+        _: &str,
+        _: u32,
+        _: u64,
+        _: u64,
+    ) -> Result<bool, proxenos_grants::LedgerError> {
+        if self.hold.load(std::sync::atomic::Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        Ok(true)
+    }
+}
+
+/// **gortyn/4.6 review F-21.** A request cancelled mid-verdict (the
+/// requester's FIN, reset or second frame) leaves its pending-sign permit with
+/// the DETACHED verdict, so detached verdicts stay inside the daemon-wide sign
+/// cap. Before, the permit was dropped with the cancelled future and a peer
+/// could keep any number of verdicts running with sign+FIN pairs.
+#[tokio::test]
+async fn a_cancelled_requests_detached_verdict_keeps_its_sign_permit() {
+    let ledger = Arc::new(ParkedLedger {
+        hold: std::sync::atomic::AtomicBool::new(true),
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    let rig = Rig::with_ledger(
+        EnforcePosture::On,
+        &[(SEAT, 1), (PEER, 2)],
+        false,
+        Some(ledger.clone()),
+    )
+    .await;
+    // Counted, so every verdict reaches the (parked) ledger.
+    rig.install_marked(1, rig.binding(&[PEER]), false, Some(1_000));
+    let sink = Sink::ok();
+
+    // AGENT_PENDING_SIGN_LIMIT sign+cancel pairs, each cancelled only once
+    // its verdict is parked at the ledger.
+    let mut sessions = Vec::new();
+    for _ in 0..AGENT_PENDING_SIGN_LIMIT {
+        let mut session = rig.accept(endpoint(2)).await;
+        {
+            let request = session.request(
+                endpoint(2),
+                rig.snapshot(),
+                sign_request(&rig.key, &sshsig("git")).into(),
+                &sink,
+            );
+            let mut request = std::pin::pin!(request);
+            tokio::select! {
+                outcome = &mut request => {
+                    panic!("a parked verdict cannot answer: {}", describe(&outcome))
+                }
+                () = ledger.entered.notified() => {}
+            }
+            // The request future is dropped here: the cancellation.
+        }
+        sessions.push(session);
+    }
+
+    // Every permit is still held by a detached verdict, so the next sign is
+    // refused at the cap rather than starting verdict number 17.
+    let mut next = rig.accept(endpoint(2)).await;
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        next.request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        ),
+    )
+    .await
+    .expect(
+        "the cap must refuse at once; a request that parked here reached a \
+         verdict, so the cancelled requests' permits were released early",
+    );
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "sign_capacity"),
+        "{}",
+        describe(&outcome)
+    );
+
+    // Control: once the detached verdicts finish, their permits come back.
+    ledger
+        .hold
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    ledger.release.notify_waiters();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let outcome = next
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.key, &sshsig("git")).into(),
+                    &sink,
+                )
+                .await;
+            if !matches!(&outcome, AgentOutcome::Refused { reason } if reason == "sign_capacity") {
+                return outcome;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the permits return once the detached verdicts finish");
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "{}",
         describe(&outcome)
     );
 }

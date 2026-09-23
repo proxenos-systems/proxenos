@@ -246,18 +246,47 @@ pub(crate) async fn signing_verdict(
     work: &tokio_util::task::TaskTracker,
     request: SigningRequest<'_>,
 ) -> SigningDecision {
+    signing_verdict_holding(plane, audit, work, request, None)
+        .await
+        .0
+}
+
+/// [`signing_verdict`], with a pending-sign `permit` that rides INTO the
+/// detached verdict task and comes back out with its answer.
+///
+/// The mesh tenant's daemon-wide sign cap is what this is for (gortyn/4.6
+/// review F-21). A FIN, reset or second frame cancels the tenant's `request()`
+/// while the detached verdict keeps running — its ledger await can last up to
+/// 10 s — and a permit held by the CANCELLED future was dropped with it, so
+/// detached verdicts were bounded by neither the per-peer turn nor the cap.
+/// Moved into the task, the permit is released only once the verdict has
+/// finished, whether or not anyone is still waiting for it; a caller that is
+/// still there gets it back and holds it across its upstream exchange.
+///
+/// A verdict task that did not complete returns no permit: its refusal
+/// contacts no upstream, so there is nothing left for it to bound.
+pub(crate) async fn signing_verdict_holding(
+    plane: &Arc<GrantPlane>,
+    audit: &Arc<dyn AuditLog>,
+    work: &tokio_util::task::TaskTracker,
+    request: SigningRequest<'_>,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+) -> (SigningDecision, Option<tokio::sync::OwnedSemaphorePermit>) {
     // Decision 4, at its two sites. `enforced` is a property of the requester
     // TYPE: a peer's verdict is computed and honoured at every posture, and
     // for it the two short-circuits below do not exist. Restoring either
     // `!enforced &&` is the splice P4-16 has to turn red.
     let enforced = matches!(request.requester, Requester::Peer(_));
     if !enforced && !plane.posture().evaluates() {
-        return SigningDecision {
-            verdict: SigningVerdict::Sign,
-            grant_id: None,
-            advisory_denial: None,
-            spent: false,
-        };
+        return (
+            SigningDecision {
+                verdict: SigningVerdict::Sign,
+                grant_id: None,
+                advisory_denial: None,
+                spent: false,
+            },
+            permit,
+        );
     }
     let advisory = !enforced && plane.posture() == EnforcePosture::Audit;
     // Attribution is per-point: a peer's resolved uuid, or empty for the seat
@@ -317,28 +346,34 @@ pub(crate) async fn signing_verdict(
                 }
                 None => spawned.verify_with_spend(&op.as_op(), now).await,
             };
-            record_signing(
+            let decision = record_signing(
                 &spawned,
                 &spawned_audit,
                 verdict,
                 spent,
                 spawned_attribution,
             )
-            .await
+            .await;
+            // Returned rather than dropped here: a caller still waiting holds
+            // it across its upstream exchange, and a caller that is gone
+            // drops the task's output — and the permit with it — the moment
+            // the task finishes.
+            (decision, permit)
         })
         .await
     {
-        Ok(decision) => decision,
+        Ok(answered) => answered,
         Err(e) => {
             tracing::error!(target: "grants", error = %e, "the ssh signing verdict task did not complete; refusing");
-            record_signing(
+            let decision = record_signing(
                 plane,
                 audit,
                 Verdict::Deny(DenyReason::LedgerUnavailable),
                 false,
                 attribution,
             )
-            .await
+            .await;
+            (decision, None)
         }
     }
 }
