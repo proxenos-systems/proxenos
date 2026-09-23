@@ -3024,6 +3024,28 @@ async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_a
         "a refused stream must not have dialed the operator's agent"
     );
 
+    // A SIGN on a stream that ALREADY holds its upstream connection needs no
+    // new slot, so a full bound does not refuse it (the F-18 reservation is
+    // for a stream with no upstream yet — round 2).
+    let outcome = held[0]
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "a connected stream signs at a full bound: {}",
+        describe(&outcome)
+    );
+    assert_eq!(
+        rig.upstream_connections.lock().unwrap().len(),
+        AGENT_UPSTREAM_CONNECTION_LIMIT,
+        "on its existing upstream connection"
+    );
+
     // Dropping a stream returns its slot: the bound is a bound, not a budget
     // that runs out for the life of the daemon.
     held.truncate(AGENT_UPSTREAM_CONNECTION_LIMIT - 1);
@@ -3110,7 +3132,7 @@ async fn past_its_share_a_peer_is_refused_the_reserve_and_a_peer_within_its_shar
     .await;
     rig.install(1, rig.binding(&[PEER, OTHER, THIRD]));
     let _greedy = idle_streams(&rig, 2, 2 * AGENT_PEER_UPSTREAM_SHARE).await;
-    let _other = idle_streams(&rig, 3, AGENT_PEER_UPSTREAM_SHARE).await;
+    let mut other = idle_streams(&rig, 3, AGENT_PEER_UPSTREAM_SHARE).await;
     let used = 3 * AGENT_PEER_UPSTREAM_SHARE;
     assert_eq!(
         AGENT_UPSTREAM_CONNECTION_LIMIT - used,
@@ -3141,6 +3163,21 @@ async fn past_its_share_a_peer_is_refused_the_reserve_and_a_peer_within_its_shar
     assert!(
         matches!(outcome, AgentOutcome::Reply(_)),
         "a peer within its share takes from the reserve: {}",
+        describe(&outcome)
+    );
+
+    // A closed stream gives its PEER's count back, not only the fleet's
+    // permit (round 2). OTHER closes one stream: exactly the reserve is free
+    // again, and OTHER is back under its share, so it is served from the
+    // reserve. A slot that did not decrement its peer's count would leave
+    // OTHER counted at its share and refused — a phantom count that turns
+    // the starvation bound against the peer it protects.
+    drop(other.pop());
+    let mut again = rig.accept(endpoint(3)).await;
+    let outcome = identities(&rig, &mut again, 3).await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "a peer whose stream closed is back within its share: {}",
         describe(&outcome)
     );
 }
