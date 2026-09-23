@@ -2373,6 +2373,16 @@ and records the plan's own mid-flight amendment:*
   updated `the_dialer_separates_a_refusal_from_a_wire_violation`.
   DISCRIMINATED: filing the request-at-the-dialer arm under `Lost` reds both
   (run `20260919-015419Z-42300-000000`, 2 failed).
+  *Amended 2026-09-23 (the gortyn/4.6 whole-branch review, F-28; the
+  operator's ruling).* "EXACTLY the set of endings this side resets" no
+  longer holds. The gap timeout now RESETS too (`d4e1946b`: both of
+  `read_body`'s gap arms, the deadline and an ignored frame read past it),
+  so that a live-but-silent key-holding seat records `io`, as the terminal
+  table's row says, rather than `eof`. It still answers `Lost`, so the door
+  closes the local connection `mesh_closed` and the row stays
+  `stream_lost`. `Violation` is therefore the set of endings that reset AND
+  close the local connection `framing`; the gap timeout is the one `Lost`
+  that also resets.
 - **`AgentClientStream::idle()` (ruled Q-A: the DOOR owns accepted-idle
   liveness).** Shipped: reads under the same struct-held deadline; progress
   moves it and continues; absent/unknown continues and moves nothing; a
