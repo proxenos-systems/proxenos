@@ -601,7 +601,10 @@ pub fn refuse_upstream_if_door(
 #[cfg_attr(windows, allow(dead_code))]
 fn socket_spellings(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut spellings = vec![lexical_absolute(path)?];
-    let mut current = spellings[0].clone();
+    // Keep the filesystem walk distinct from the lexical comparison: in
+    // `link/../agent.sock`, `..` applies AFTER following `link`. Folding it
+    // first can miss this door even when every parent already exists.
+    let mut current = path.to_path_buf();
     for _ in 0..8 {
         if let (Some(parent), Some(name)) = (current.parent(), current.file_name())
             && let Ok(parent) = std::fs::canonicalize(parent)
@@ -619,8 +622,8 @@ fn socket_spellings(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
             Some(parent) if target.is_relative() => parent.join(target),
             _ => target,
         };
-        current = lexical_absolute(&target)?;
-        spellings.push(current.clone());
+        spellings.push(lexical_absolute(&target)?);
+        current = target;
     }
     Ok(spellings)
 }
@@ -1955,6 +1958,13 @@ mod tests {
         std::os::unix::fs::symlink(&door, &link).unwrap();
         let chain = root.join("chain.sock");
         std::os::unix::fs::symlink("link.sock", &chain).unwrap();
+        // Resolve the symlink BEFORE its following `..`, as connect(2) does.
+        // The door itself need not exist yet: this check runs before bind.
+        std::fs::create_dir(runtime.join("child")).unwrap();
+        let via_child = root.join("via-child");
+        std::os::unix::fs::symlink(runtime.join("child"), &via_child).unwrap();
+        let link_with_parent = root.join("link-with-parent.sock");
+        std::os::unix::fs::symlink("via-child/../proxd-agent.sock", &link_with_parent).unwrap();
         let other = runtime.join("operator-agent.sock");
         let to_other = root.join("to-other.sock");
         std::os::unix::fs::symlink(&other, &to_other).unwrap();
@@ -1976,6 +1986,16 @@ mod tests {
             (
                 "a relative symlink chain to the door",
                 Some(chain.clone()),
+                true,
+            ),
+            (
+                "a symlinked parent followed by dot-dot",
+                Some(via_child.join("../proxd-agent.sock")),
+                true,
+            ),
+            (
+                "a final symlink whose target traverses dot-dot",
+                Some(link_with_parent),
                 true,
             ),
             ("the operator's own agent", Some(other.clone()), false),
