@@ -974,7 +974,9 @@ impl Drop for AgentStreamSlot {
 /// - A slot was free: the task serves.
 /// - The peer is at its bound: the task's only job is to read the open under
 ///   the first-frame timeout and answer the typed refusal
-///   `peer_stream_limit`. It holds no slot, because it will never serve.
+///   `peer_stream_limit` (an open that breaks the wire or the grammar is
+///   judged first, as anywhere else — see `refuse_open`). It holds no
+///   slot, because it will never serve.
 ///   That refusal population is bounded by the transport itself — at most
 ///   100 concurrent incoming bidirectional streams per connection (noq's
 ///   default) times [`AGENT_PEER_CONNECTION_LIMIT`] registered connections —
@@ -1054,28 +1056,40 @@ pub(crate) async fn serve_agent_conn(
 /// refusal, with no handler consulted and no slot held.
 ///
 /// The open still has to be READ: the client speaks first, so there is
-/// nowhere to write a decision until it has. A read fault at this point ends
-/// the stream and nothing else — an unaccepted stream leaves no close row,
-/// its refusal row (which the daemon writes at 4.2) being its whole record.
+/// nowhere to write a decision until it has. It is read and judged exactly
+/// as an accepted stream's open is, in the same order: a wire violation
+/// (an over-cap claim, a partial frame, bytes that do not decode) RESETS
+/// with no decision frame; any other read fault or the timeout ends the
+/// stream silently; an open that decodes but fails the grammar is refused
+/// `malformed`; only a well-formed open earns `reason`. This seat writes
+/// no row for a stream refused here — the handler never sees it — so the
+/// mesh log line at the call site is its only record on this side.
 async fn refuse_open(mut wire: AgentWire, peer: MeshId, reason: &str) {
-    if tokio::time::timeout(
+    let open: AgentOpenFrame = match tokio::time::timeout(
         FIRST_FRAME_TIMEOUT,
-        wire.read_frame_bytes(AGENT_OPEN_MAX_LEN),
+        wire.read_frame(AGENT_OPEN_MAX_LEN),
     )
     .await
-    .is_err()
     {
-        tracing::debug!(target: "mesh", peer = %hex(&peer), "agent open frame timed out");
-        return;
-    }
-    let frame = AgentDecision {
-        body: Some(agent_decision::Body::Refused(AgentRefused {
-            reason: reason.to_owned(),
-        })),
+        Ok(Ok(f)) => f,
+        Ok(Err(e)) => {
+            if e.is_violation() {
+                wire.reset();
+            }
+            tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "agent open frame error");
+            return;
+        }
+        Err(_) => {
+            tracing::debug!(target: "mesh", peer = %hex(&peer), "agent open frame timed out");
+            return;
+        }
     };
-    if let Err(e) = wire.write_frame(&frame).await {
-        tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "agent refusal write error");
-    }
+    let reason = if decode_open(open).is_some() {
+        reason
+    } else {
+        "malformed"
+    };
+    refuse_decided(&mut wire, peer, reason).await;
 }
 
 /// Decode and grammar-check an open frame. `None` = refuse `malformed`.
@@ -3727,6 +3741,98 @@ mod tests {
             "got {decision:?}"
         );
         task.await.unwrap();
+    }
+
+    /// gortyn/4.6 review F-16: a stream refused at the per-peer bound has
+    /// its open judged exactly as an accepted stream's is (P4-6, and the
+    /// PRD's open-time order: the wire, then the grammar, then the bound).
+    /// A violation RESETS with no decision frame; a decodable open that
+    /// fails the grammar is refused `malformed`, never the bound's reason;
+    /// a well-formed open gets the bound's reason and no reset.
+    #[tokio::test]
+    async fn an_open_refused_at_the_bound_is_judged_like_any_open() {
+        let mut malformed = open_frame();
+        malformed.correlation_id = "not-a-uuid".into();
+        // (row, bytes the dialer sends, FIN after them, the decision reason
+        // expected, or None for "reset, no decision").
+        let cases: Vec<(&str, Vec<u8>, bool, Option<&str>)> = vec![
+            (
+                "an over-cap open claim",
+                framed_claim(AGENT_OPEN_MAX_LEN + 1, b"x"),
+                false,
+                None,
+            ),
+            (
+                "an open that does not decode",
+                framed_claim(3, &[(1u8 << 3) | 2, 5, 0xFF]),
+                false,
+                None,
+            ),
+            (
+                "a partial open frame, then FIN",
+                framed_claim(10, b"abc"),
+                true,
+                None,
+            ),
+            (
+                "an open that fails the grammar",
+                framed(&malformed),
+                false,
+                Some("malformed"),
+            ),
+            (
+                "a well-formed open",
+                framed(&open_frame()),
+                false,
+                Some("peer_stream_limit"),
+            ),
+        ];
+        for (row, bytes, fin, expected) in cases {
+            let (mut client, server) = tokio::io::duplex(1 << 16);
+            let wrapped = PlainMeshStream::new(server);
+            let observer = wrapped.reset_observer();
+            let task = tokio::spawn(async move {
+                refuse_open(
+                    AgentWire::new(Box::new(wrapped)),
+                    [1u8; 32],
+                    "peer_stream_limit",
+                )
+                .await;
+            });
+            client.write_all(&bytes).await.unwrap();
+            if fin {
+                client.shutdown().await.unwrap();
+            }
+            client.flush().await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .unwrap_or_else(|_| panic!("{row}: refuse_open must finish"))
+                .unwrap();
+            let mut answered = Vec::new();
+            client.read_to_end(&mut answered).await.unwrap();
+            let reset = observer.load(std::sync::atomic::Ordering::SeqCst);
+            match expected {
+                None => {
+                    assert!(reset, "{row}: a violation must RESET, never FIN");
+                    assert!(
+                        answered.is_empty(),
+                        "{row}: a violation earns no decision frame, got {answered:?}"
+                    );
+                }
+                Some(reason) => {
+                    assert!(!reset, "{row}: a decided refusal must not reset");
+                    let decision = AgentDecision::decode(&answered[4..]).unwrap();
+                    assert!(
+                        matches!(
+                            decision.body,
+                            Some(agent_decision::Body::Refused(AgentRefused { reason: ref got }))
+                                if got == reason
+                        ),
+                        "{row}: expected refused {reason}, got {decision:?}"
+                    );
+                }
+            }
+        }
     }
 
     /// A served connection whose incoming streams are handed in by the test.
