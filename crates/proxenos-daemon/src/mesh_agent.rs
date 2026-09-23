@@ -94,7 +94,9 @@ use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
-use crate::agent::{CoverageCheck, UpstreamError, micros, now_unix, read_frame, request_row};
+use crate::agent::{
+    CoverageCheck, UpstreamError, micros, now_unix, read_frame, request_row, stamp_connection,
+};
 use crate::grants::refusal_budget::{PeerRefusalGate, RefusalBudget, RowVerdict};
 use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict_holding};
 use crate::mesh::hex;
@@ -1112,13 +1114,7 @@ impl AgentSession for KeyHoldingSession {
                     None,
                     0,
                 );
-                denial_row.tainted |= *tainted;
-                denial_row.bind_attempt = match *bind_attempt {
-                    None => "",
-                    Some(BindOutcome::Verified) => "verified",
-                    Some(BindOutcome::Refused(_)) => "refused",
-                }
-                .into();
+                stamp_connection(&mut denial_row, *bind_attempt, *tainted);
                 stamp(&mut denial_row, peer, &requester, open);
                 denial_row.request_index = Some(index);
                 let (decision, returned) = signing_verdict_holding(
@@ -1229,13 +1225,7 @@ impl AgentSession for KeyHoldingSession {
             None,
             micros(started),
         );
-        row.tainted |= *tainted;
-        row.bind_attempt = match *bind_attempt {
-            None => "",
-            Some(BindOutcome::Verified) => "verified",
-            Some(BindOutcome::Refused(_)) => "refused",
-        }
-        .into();
+        stamp_connection(&mut row, *bind_attempt, *tainted);
         stamp(&mut row, peer, &requester, open);
         row.request_index = Some(index);
 

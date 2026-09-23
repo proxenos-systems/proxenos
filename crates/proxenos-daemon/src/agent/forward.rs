@@ -59,7 +59,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use super::{AgentBroker, Ask, CoverageCheck, micros, open_door, request_row};
+use super::{AgentBroker, Ask, CoverageCheck, micros, open_door, request_row, stamp_connection};
 
 /// `direction` on every row this door writes (the `ssh.stream_closed`
 /// vocabulary); `peer_device_uuid` then names the KEY-HOLDING seat.
@@ -628,14 +628,12 @@ impl AgentDoors {
                     .map(|id| id.0.to_string())
                     .unwrap_or_default();
                 row.request_index = request_index;
-                row.tainted |= tainted;
-                row.bind_attempt = match bind_attempt {
-                    None => "",
-                    Some(BindOutcome::Verified) if bind_unrecorded => "refused",
-                    Some(BindOutcome::Verified) => "verified",
-                    Some(BindOutcome::Refused(_)) => "refused",
+                stamp_connection(&mut row, bind_attempt, tainted);
+                if bind_unrecorded && bind_attempt == Some(BindOutcome::Verified) {
+                    // The key-holding seat refused the bind this driver
+                    // verified; the row reports what K holds (F-23).
+                    row.bind_attempt = "refused".into();
                 }
-                .into();
                 self.broker
                     .record_request(ask.row_actor(link.owner), row, started)
                     .await;

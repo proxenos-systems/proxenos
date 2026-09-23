@@ -437,13 +437,7 @@ impl AgentBroker {
                     micros(started),
                 );
                 row.presence_capability = scope.capability.0.to_string();
-                row.tainted |= tainted;
-                row.bind_attempt = match bind_attempt {
-                    None => "",
-                    Some(BindOutcome::Verified) => "verified",
-                    Some(BindOutcome::Refused(_)) => "refused",
-                }
-                .into();
+                stamp_connection(&mut row, bind_attempt, tainted);
                 self.record_request(RowActor::Sandbox(sandbox), row, started)
                     .await;
                 if socket.write_all(&reply).await.is_err() {
@@ -970,6 +964,26 @@ pub(crate) fn request_row(
         row.tainted |= context.tainted;
     }
     row
+}
+
+/// What a CONNECTION carries into each of its request rows: the bind it
+/// attempted and whether it is tainted. The ONE mapping for the four doors'
+/// rows (the local door, the forwarding door, and the key-holding seat's
+/// request and denial rows), so the `bind_attempt` vocabulary cannot drift
+/// between them (gortyn/4.6 review F-97). The forwarding door overrides only
+/// its own case — a verified bind the key-holding seat refused to record.
+pub(crate) fn stamp_connection(
+    row: &mut AgentRequestPayload,
+    bind_attempt: Option<BindOutcome>,
+    tainted: bool,
+) {
+    row.tainted |= tainted;
+    row.bind_attempt = match bind_attempt {
+        None => "",
+        Some(BindOutcome::Verified) => "verified",
+        Some(BindOutcome::Refused(_)) => "refused",
+    }
+    .into();
 }
 
 pub(crate) fn now_unix() -> u64 {
