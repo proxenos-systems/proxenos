@@ -851,6 +851,20 @@ request is and whether or not a key was ever recorded on the connection
 (the round-2 follow-up: an identities-only stream has no key record for the
 sweep to act on, so without this rule it would keep being served, empty,
 until detach).
+*Amended 2026-09-23 (the gortyn/4.6 whole-branch review, F-37 with F-52;
+the operator's ruling).* `grant_expired` joins this vocabulary, beside
+`no_matching_grant`: a requester whom `ssh-signing` records DO name, but only
+records whose window has CLOSED, is refused `grant_expired` rather than
+`no_matching_grant`, at open and per request (`RefusedThenEnd{grant_expired}`
+on an already-open stream). That is what this seat's local door already says
+for the same lapse, and it is what the fleet will show at the 2026-12-20
+grant lapse. The reason was already registered and is not one the dialing
+door authors, so the dialing seat's relay gate records it verbatim (the 36
+are unchanged). A record whose window has not OPENED yet (a scheduled grant)
+is never `grant_expired`. The verdict first splits not-yet-valid from
+expired (F-52, a `proxenos-grants` defect older than this phase), so a
+requester named only by scheduled records names nobody at this instant and
+is refused `no_matching_grant` until its window opens.
 
 **Timers.** `FIRST_FRAME_TIMEOUT` 30 s on the open and decision frames (both
 ends; ends the stream only); `AgentProgress` every 10 s from ACCEPTANCE until
