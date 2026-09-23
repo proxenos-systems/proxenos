@@ -1493,53 +1493,23 @@ async fn serve_one_request(
         key,
         tx: tx.clone(),
     };
-    let request = session.request(peer, set, message, &sink);
-    tokio::pin!(request);
-
-    let outcome = loop {
-        let step = tokio::select! {
-            out = &mut request => PendingStep::Done(out),
-            read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN) => PendingStep::Read(read),
-            _ = ticker.tick() => PendingStep::Progress,
-            () = closing.cancelled() => PendingStep::Closing,
-        };
-        match step {
-            PendingStep::Done(out) => break out,
-            // Dropping `request` here CANCELS it. A use spent at the verdict
-            // stands, and so does its `grant.allowed` row — the local door's
-            // documented contract, inherited unchanged.
-            PendingStep::Closing => return Pending::End(AgentStreamEnd::MeshClosed),
-            PendingStep::Progress => {
-                if write_progress(wire).await.is_err() {
-                    return Pending::End(AgentStreamEnd::Io);
-                }
-            }
-            PendingStep::Read(Err(e)) => {
-                // A FIN or reset while a request is pending CANCELS the
-                // request: no reply is written, the session's upstream
-                // connection closes with the stream, and a use spent at the
-                // verdict stands.
-                let end = e.stream_end();
-                if e.is_violation() {
-                    wire.reset();
-                }
-                return Pending::End(end);
-            }
-            PendingStep::Read(Ok(frame)) => match frame.body {
-                // A SECOND request while one is pending ends the stream
-                // before any verdict, upstream contact or spend FOR THE
-                // SECOND REQUEST. The first request's spend, if it made one,
-                // stands.
-                Some(agent_frame::Body::Request(_))
-                | Some(agent_frame::Body::Reply(_))
-                | Some(agent_frame::Body::Refused(_))
-                | Some(agent_frame::Body::Progress(_)) => {
-                    wire.reset();
-                    return Pending::End(AgentStreamEnd::Framing);
-                }
-                None => {}
-            },
-        }
+    // Every way the stream ends while the handler works — the seat's close,
+    // a FIN or reset, a violation (a SECOND request included, which ends the
+    // stream before any verdict, upstream contact or spend FOR IT) — drops
+    // the request future, which CANCELS it: no reply is written, the
+    // session's upstream connection closes with the stream, and a use spent
+    // at the verdict stands, as does its `grant.allowed` row (the local
+    // door's documented contract, inherited unchanged).
+    let outcome = match while_pending(
+        wire,
+        ticker,
+        closing,
+        session.request(peer, set, message, &sink),
+    )
+    .await
+    {
+        Waited::Done(outcome) => outcome,
+        Waited::End(end) => return Pending::End(end),
     };
 
     match outcome {
@@ -1590,7 +1560,7 @@ async fn serve_one_request(
 /// Wait for this peer's TURN while the stream stays alive.
 ///
 /// Three things must keep running while a request is queued, and each is why
-/// this is a select loop rather than a bare await:
+/// this is [`while_pending`]'s select loop rather than a bare await:
 ///
 /// - the progress cadence, because the dialer's 60 s gap timeout does not stop
 ///   for a queue and a queued request is exactly the long silence it would
@@ -1599,54 +1569,84 @@ async fn serve_one_request(
 ///   WHILE it waits rather than only when its turn comes;
 /// - the connection's own teardown.
 ///
-/// The acquire future is created ONCE and polled by reference. Re-creating it
-/// each iteration would drop the queue position and lose the semaphore's FIFO
-/// fairness, so a peer whose stream ticks often could starve one that does
-/// not.
+/// The acquire future is created ONCE, here, and `while_pending` polls it by
+/// reference. Re-creating it each iteration would drop the queue position and
+/// lose the semaphore's FIFO fairness, so a peer whose stream ticks often
+/// could starve one that does not.
 async fn await_turn(
     wire: &mut AgentWire,
     gates: &Arc<AgentPeerSlots>,
     ticker: &mut tokio::time::Interval,
     closing: &CancellationToken,
 ) -> Turn {
-    let waiting = gates.turn();
-    tokio::pin!(waiting);
+    match while_pending(wire, ticker, closing, gates.turn()).await {
+        Waited::Done(Some(permit)) => Turn::Held(permit),
+        // Only reachable if the semaphore were closed, which nothing does.
+        Waited::Done(None) => Turn::End(AgentStreamEnd::MeshClosed),
+        Waited::End(end) => Turn::End(end),
+    }
+}
+
+/// Drive `work` to completion while the stream stays alive: the QUEUED and
+/// the PENDING states share this loop, because a request is pending for its
+/// stream from the moment its frame was read, whether it waits for the
+/// peer's turn or for the handler (gortyn/4.6 review F-96: it was written
+/// out once per state, so any change to the arms needed coordinated edits).
+///
+/// `work` is created ONCE by the caller and polled by reference, so a
+/// cancel-sensitive future keeps its place: re-creating the turn's acquire
+/// future each iteration would drop its queue position and lose the
+/// semaphore's FIFO fairness.
+///
+/// The arms, and why each ends the stream as it does:
+/// - the seat closing the connection → `MeshClosed`;
+/// - the progress cadence, which must keep running in both states (the
+///   dialer's gap timeout does not stop for a queue or a slow upstream) — a
+///   failed write → `Io`;
+/// - the inbound read, so a FIN, a reset or a violation ends the stream
+///   WHILE it waits: a read fault ends it by its own classification
+///   (resetting on a violation), and EVERY recognized arm is illegal here —
+///   a second `request` included, because the broker's bind and taint state
+///   is order-dependent — so it resets and ends `Framing`. An absent or
+///   unrecognized body is ignored and resets no timer.
+async fn while_pending<F: std::future::Future>(
+    wire: &mut AgentWire,
+    ticker: &mut tokio::time::Interval,
+    closing: &CancellationToken,
+    work: F,
+) -> Waited<F::Output> {
+    tokio::pin!(work);
     loop {
+        // `select!` as an EXPRESSION: the read borrows `wire`, which the
+        // arms' handling below needs too.
         let step = tokio::select! {
-            held = &mut waiting => TurnStep::Held(held),
-            read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN) => TurnStep::Read(read),
-            _ = ticker.tick() => TurnStep::Progress,
-            () = closing.cancelled() => TurnStep::Closing,
+            out = &mut work => PendingStep::Done(out),
+            read = wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN) => PendingStep::Read(read),
+            _ = ticker.tick() => PendingStep::Progress,
+            () = closing.cancelled() => PendingStep::Closing,
         };
         match step {
-            TurnStep::Held(Some(permit)) => return Turn::Held(permit),
-            // Only reachable if the semaphore were closed, which nothing does.
-            TurnStep::Held(None) => return Turn::End(AgentStreamEnd::MeshClosed),
-            TurnStep::Closing => return Turn::End(AgentStreamEnd::MeshClosed),
-            TurnStep::Progress => {
+            PendingStep::Done(out) => return Waited::Done(out),
+            PendingStep::Closing => return Waited::End(AgentStreamEnd::MeshClosed),
+            PendingStep::Progress => {
                 if write_progress(wire).await.is_err() {
-                    return Turn::End(AgentStreamEnd::Io);
+                    return Waited::End(AgentStreamEnd::Io);
                 }
             }
-            TurnStep::Read(Err(e)) => {
+            PendingStep::Read(Err(e)) => {
                 let end = e.stream_end();
                 if e.is_violation() {
                     wire.reset();
                 }
-                return Turn::End(end);
+                return Waited::End(end);
             }
-            // A request is PENDING for this stream from the moment its frame
-            // was read, so every one of these is illegal exactly as it is
-            // while the handler runs — a second `request` included, and for
-            // the same reason: the broker's bind and taint state is
-            // order-dependent.
-            TurnStep::Read(Ok(frame)) => match frame.body {
+            PendingStep::Read(Ok(frame)) => match frame.body {
                 Some(agent_frame::Body::Request(_))
                 | Some(agent_frame::Body::Reply(_))
                 | Some(agent_frame::Body::Refused(_))
                 | Some(agent_frame::Body::Progress(_)) => {
                     wire.reset();
-                    return Turn::End(AgentStreamEnd::Framing);
+                    return Waited::End(AgentStreamEnd::Framing);
                 }
                 None => {}
             },
@@ -1654,20 +1654,17 @@ async fn await_turn(
     }
 }
 
-/// One step of the QUEUED loop, carried out of the `select!` expression so the
-/// wire's borrow ends with it.
-enum TurnStep {
-    Held(Option<tokio::sync::OwnedSemaphorePermit>),
-    Read(Result<AgentFrame, AgentFrameError>),
-    Progress,
-    Closing,
-}
-
 /// The queued request's outcome.
 enum Turn {
     /// The turn is held for as long as the permit lives.
     Held(tokio::sync::OwnedSemaphorePermit),
     /// The stream ended before its turn came.
+    End(AgentStreamEnd),
+}
+
+/// How [`while_pending`] ended: its work finished, or the stream did.
+enum Waited<T> {
+    Done(T),
     End(AgentStreamEnd),
 }
 
@@ -1703,9 +1700,9 @@ enum Idle {
     Closing,
 }
 
-/// One step of the request-pending loop, same reason.
-enum PendingStep {
-    Done(AgentOutcome),
+/// One step of [`while_pending`]'s loop, same reason.
+enum PendingStep<T> {
+    Done(T),
     Read(Result<AgentFrame, AgentFrameError>),
     Progress,
     Closing,
