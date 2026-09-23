@@ -2903,6 +2903,57 @@ mod tests {
         );
     }
 
+    /// gortyn/4.6 review F-58: every frame cap ADMITS a frame of exactly its
+    /// size — on the read side for both caps (the open's and the stream's),
+    /// on the write side for the one the writer enforces. The maximal-frame
+    /// test above sits below the cap, so a `>=` in place of `>` survived it.
+    #[tokio::test]
+    async fn every_frame_cap_admits_a_frame_of_exactly_its_size() {
+        for cap in [AGENT_OPEN_MAX_LEN, AGENT_MAX_FRAME_LEN] {
+            let mut bytes = framed_claim(cap, &vec![0u8; cap as usize]);
+            bytes.extend_from_slice(&framed_claim(cap + 1, b""));
+            let mut wire = prebuffered(bytes);
+            assert_eq!(
+                wire.read_frame_bytes(cap).await.unwrap(),
+                cap as usize,
+                "a claim of exactly {cap} is admitted"
+            );
+            assert!(
+                matches!(
+                    wire.read_frame_bytes(cap).await,
+                    Err(AgentFrameError::TooLarge { .. })
+                ),
+                "and one byte more is not"
+            );
+        }
+
+        // The writer: a request whose encoding is exactly the cap.
+        let exact = (0..=AGENT_MAX_FRAME_LEN as usize)
+            .rev()
+            .map(|n| request_frame(vec![1u8; n]))
+            .find(|frame| frame.encoded_len() == AGENT_MAX_FRAME_LEN as usize)
+            .expect("some message length encodes to exactly the cap");
+        let (mut far, near) = tokio::io::duplex(1 << 20);
+        let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(near)));
+        let reader = tokio::spawn(async move {
+            let mut got = vec![0u8; 4 + AGENT_MAX_FRAME_LEN as usize];
+            far.read_exact(&mut got).await.unwrap();
+            got
+        });
+        wire.write_frame(&exact)
+            .await
+            .expect("a frame of exactly the cap is written");
+        assert_eq!(reader.await.unwrap(), framed(&exact));
+        let mut over = exact.clone();
+        if let Some(agent_frame::Body::Request(req)) = &mut over.body {
+            req.message.push(1);
+        }
+        assert!(matches!(
+            wire.write_frame(&over).await,
+            Err(AgentFrameError::TooLarge { .. })
+        ));
+    }
+
     /// The inner-message bounds, and that they are the TENANT's check rather
     /// than a relayed core verdict: an empty or over-cap `message` ends the
     /// stream `framing` with the session never seeing a request at all.
