@@ -324,6 +324,10 @@ mod proptests {
     use proptest::prelude::*;
 
     proptest! {
+        // The case count in code (CLAUDE.md): proptest's default, pinned, so
+        // the run is the same whatever the library's default becomes.
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
         /// The twin of `the_door_path_is_the_ipc_sockets_sibling_table`: for any
         /// IPC socket path built of normal components (optionally written
         /// with a trailing `/` or `/.`, which must yield NO door) and any
