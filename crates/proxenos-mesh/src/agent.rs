@@ -3594,7 +3594,24 @@ mod tests {
         tokio::task::JoinHandle<()>,
         mpsc::Receiver<Event>,
     ) {
+        let (client, task, events, _reset) = parked_stream_observed(gates, handler, id).await;
+        (client, task, events)
+    }
+
+    /// [`parked_stream`], plus the serving side's reset observer.
+    async fn parked_stream_observed(
+        gates: &Arc<AgentPeerSlots>,
+        handler: Arc<ParkingHandler>,
+        id: u64,
+    ) -> (
+        tokio::io::DuplexStream,
+        tokio::task::JoinHandle<()>,
+        mpsc::Receiver<Event>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
         let (mut client, server) = tokio::io::duplex(1 << 16);
+        let wrapped = PlainMeshStream::new(server);
+        let reset = wrapped.reset_observer();
         // The receiver is handed BACK rather than dropped: these streams emit
         // no events, but a dropped receiver would make any future send fail
         // and end the stream for a reason the test did not intend.
@@ -3602,7 +3619,7 @@ mod tests {
         let slot = gates.try_acquire().expect("a free stream slot");
         let task = tokio::spawn(async move {
             serve_one_agent_stream(
-                AgentWire::new(Box::new(PlainMeshStream::new(server))),
+                AgentWire::new(Box::new(wrapped)),
                 [3u8; 32],
                 ConnKey {
                     peer: [3u8; 32],
@@ -3622,7 +3639,95 @@ mod tests {
         client.read_exact(&mut header).await.unwrap();
         let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
         client.read_exact(&mut body).await.unwrap();
-        (client, task, events)
+        (client, task, events, reset)
+    }
+
+    /// gortyn/4.6 review F-55: P4-6's violation rows, in the two states
+    /// `every_violation_row_asks_for_a_reset` (idle only) never reaches —
+    /// QUEUED (another stream of the peer holds the turn) and PENDING (the
+    /// handler is working on this stream's request). Every row must reset
+    /// the stream and close it `framing`, and a queued stream's request
+    /// must never reach the handler.
+    #[tokio::test]
+    async fn every_violation_row_resets_while_queued_and_while_pending() {
+        let violations: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "an over-cap length claim",
+                framed_claim(AGENT_MAX_FRAME_LEN + 1, b"x"),
+            ),
+            (
+                "a frame that does not decode",
+                framed_claim(3, &[(1u8 << 3) | 2, 5, 0xFF]),
+            ),
+            (
+                "a server-only arm",
+                framed(&AgentFrame {
+                    body: Some(agent_frame::Body::Progress(AgentProgress {})),
+                }),
+            ),
+            ("a second request", framed(&request_frame(b"C".to_vec()))),
+        ];
+        for queued in [false, true] {
+            for (name, violation) in &violations {
+                let state = if queued { "queued" } else { "pending" };
+                let observed = Arc::new(Mutex::new(Observed::default()));
+                let release = Arc::new(tokio::sync::Notify::new());
+                let handler = Arc::new(ParkingHandler {
+                    observed: observed.clone(),
+                    release: release.clone(),
+                });
+                let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+
+                // A's request reaches the handler and parks there, holding
+                // the peer's turn.
+                let (mut a, task_a, _events_a, reset_a) =
+                    parked_stream_observed(&gates, handler.clone(), 1).await;
+                a.write_all(&framed(&request_frame(b"A".to_vec())))
+                    .await
+                    .unwrap();
+                a.flush().await.unwrap();
+                assert!(until(|| !observed.lock().unwrap().requests.is_empty()).await);
+
+                // The stream under test: A itself (pending), or B queued
+                // behind A's turn.
+                let (mut target, task, _events, reset, _b) = if queued {
+                    let (mut b, task_b, events_b, reset_b) =
+                        parked_stream_observed(&gates, handler.clone(), 2).await;
+                    b.write_all(&framed(&request_frame(b"B".to_vec())))
+                        .await
+                        .unwrap();
+                    b.flush().await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    (b, task_b, events_b, reset_b, Some((a, task_a, reset_a)))
+                } else {
+                    (a, task_a, _events_a, reset_a, None)
+                };
+                target.write_all(violation).await.unwrap();
+                target.flush().await.unwrap();
+                tokio::time::timeout(Duration::from_secs(5), task)
+                    .await
+                    .unwrap_or_else(|_| panic!("{state}, {name}: the stream must end"))
+                    .unwrap();
+                assert!(
+                    reset.load(std::sync::atomic::Ordering::SeqCst),
+                    "{state}, {name}: a violation must RESET, never FIN"
+                );
+                {
+                    let obs = observed.lock().unwrap();
+                    assert_eq!(
+                        obs.requests,
+                        vec![b"A".to_vec()],
+                        "{state}, {name}: nothing but A's request reached the handler"
+                    );
+                    assert!(
+                        obs.ended.contains(&(AgentStreamEnd::Framing, 1)),
+                        "{state}, {name}: closed `framing`, got {:?}",
+                        obs.ended
+                    );
+                }
+                release.notify_waiters();
+            }
+        }
     }
 
     /// Poll until `f` holds, or give up — the rig's one wait primitive.
