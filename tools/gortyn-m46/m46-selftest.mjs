@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 
 import { CRITERIA, derive, validate } from "./validate-m46-evidence.mjs";
 import { DEMO_PAYLOADS, judgeDemo, syntheticDemo } from "./demo-extract.mjs";
-import { DETACH_GRANT_ID, ENDPOINT_HEX, FORWARDING_RECORDS, SEAT_UUIDS, isMain, loadFleetFacts } from "./m46-common.mjs";
+import { DETACH_GRANT_ID, ENDPOINT_HEX, FORWARDING_RECORDS, SEAT_UUIDS, isMain, isoUs, loadFleetFacts } from "./m46-common.mjs";
 
 const REAL_TRANSCRIPTS = fileURLToPath(new URL("../../docs/prds/gortyn/results/transcripts", import.meta.url));
 const FACTS = loadFleetFacts(REAL_TRANSCRIPTS);
@@ -323,6 +323,35 @@ const byCorr = (c, mt) => (p) => p.correlation_id === c && (mt == null || p.mess
 const closeOf = (c) => (p, r) => r.event_kind === "agent.connection_closed" && p.correlation_id === c;
 const opt = (o) => ({ opts: o });
 
+// Exchange the last counted success with the first control, preserving
+// each stream, verdict and twin. Sorting and writeSet's numbering leave a
+// coherent chain: control, exhaustion, then the last counted success. The
+// single-seat forms leave the other seat's evidence alone, so neither
+// order guard can mask the other's pin.
+function swapBudgetSuccessAndControl(B, only = null) {
+  const d = B.F["M4.6-budget-driver.json"];
+  const counted = d.counted.at(-2);
+  const control = d.control[0];
+  const cLo = isoUs(counted.t_start), cHi = isoUs(counted.t_end);
+  const uLo = isoUs(control.t_start), uHi = isoUs(control.t_end);
+  const delta = uLo - cLo;
+  const move = (stamp) => {
+    const t = isoUs(stamp);
+    return t >= cLo && t <= cHi ? iso(t + delta) : t >= uLo && t <= uHi ? iso(t - delta) : stamp;
+  };
+  for (const seat of only === "K" ? ["odin-dev-w1"] : only === "R" ? ["mac-dev-w1"] : ["mac-dev-w1", "odin-dev-w1"]) {
+    for (const row of B.H[seat]) row.timestamp = move(row.timestamp);
+    B.H[seat].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  }
+  if (only === "K") return;
+  for (const inv of [counted, control]) { inv.t_start = move(inv.t_start); inv.t_end = move(inv.t_end); }
+  const log = "M4.6-budget-mesh-log-mac-dev.txt";
+  B.F[log] = B.F[log].trimEnd().split("\n").map((line) => {
+    const split = line.indexOf(" ");
+    return move(line.slice(0, split)) + line.slice(split);
+  }).sort((a, b) => a.localeCompare(b)).join("\n") + "\n";
+}
+
 /** `[label, edit | {opts}, needle]` — each refused by the assertion that prints `needle`. */
 export const MUTATIONS = [
   // The context: facts, harvests.
@@ -380,7 +409,10 @@ export const MUTATIONS = [
     B.F["M4.6-budget-mesh-log-mac-dev.txt"] = B.F["M4.6-budget-mesh-log-mac-dev.txt"].split("\n").filter((l) => !l || l.split(" ", 1)[0] <= d.ended).join("\n");
   }, "at least one uncounted control after exhaustion is required"],
   ["budget a series short", (B) => { B.F["M4.6-budget-driver.json"].control.pop(); }, "not the planned lengths"],
-  ["budget an invocation maps to no stream", (B) => { const c = B.F["M4.6-budget-driver.json"].counted[7]; c.t_start = iso(at(W1, 900)); c.t_end = iso(at(W1, 901)); }, "invocations map to"],
+  ["budget a counted success after exhaustion", (B) => { swapBudgetSuccessAndControl(B); }, "the brackets must be valid with increasing starts"],
+  ["budget R's counted success after exhaustion", (B) => { swapBudgetSuccessAndControl(B, "R"); }, "the brackets must be valid with increasing starts"],
+  ["budget K's counted success after exhaustion", (B) => { swapBudgetSuccessAndControl(B, "K"); }, "K: sign twin 20 is not after its predecessor"],
+  ["budget an invocation maps to no stream", (B) => { const c = B.F["M4.6-budget-driver.json"].counted[7]; c.t_start = iso(at(W1, 210.25)); c.t_end = iso(at(W1, 210.3)); }, "invocations map to"],
   ["budget a stream no invocation made", opt({ extraBudgetStream: true }), "streams in the leg but 46 invocations"],
   ["budget not the host door", (B) => { for (const r of rowsOf(B, "mac-dev-w1")) if (r.payload.correlation_id === "c-b-3") r.payload.sandbox_id = SB_AVF; }, "budget: stream 3 did not come through the HOST door"],
   ["budget a counted stream unclean", (B) => { find(B, "mac-dev-w1", byCorr("c-b-3", 13)).payload.outcome = "refused"; }, "budget: R: stream c-b-3"],
@@ -501,9 +533,9 @@ export const RECORD_MUTATIONS = [
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-/// A LITERAL: 138 transcript mutations + 8 record mutations + the two-line
+/// A LITERAL: 141 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 148;
+export const EXPECTED_MUTATIONS = 151;
 
 // --- the runner ---------------------------------------------------------------
 
@@ -567,6 +599,18 @@ export function selfTest() {
     assert.equal(refusedDemoFinding.verdict, "FINDINGS");
     assert.equal(refusedDemoFinding.derivation.legs.demo.k.served_signs, 0);
     assert(refusedDemoFinding.derivation.legs.demo.findings_text.some((f) => f.includes("K: 0 served sign twins, expected 3")));
+
+    // nowIsoUs may re-anchor backwards by a millisecond between an exit
+    // and the next start. The commands still have increasing starts and K
+    // records their signs in order; the shared boundary may overlap.
+    const reanchored = build();
+    const budgetDriver = reanchored.F["M4.6-budget-driver.json"];
+    budgetDriver.counted[6].t_end = iso(isoUs(budgetDriver.counted[7].t_start) + 1000);
+    writeSet(dir, reanchored);
+    const reanchoredResult = derive(dir);
+    assert.deepEqual(reanchoredResult.problems, []);
+    assert.equal(reanchoredResult.verdict, "PASS");
+    assert.equal(reanchoredResult.derivation.legs.budget.control_served, 25);
 
     // The last AVF stream opens inside the run, but its sign finishes
     // outside. Its earlier identities row cannot pull that sign into N.

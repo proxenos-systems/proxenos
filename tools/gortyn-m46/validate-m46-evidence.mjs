@@ -361,6 +361,19 @@ function deriveBudget(ctx, g5) {
   const invs = [...(driver.counted ?? []), ...(driver.control ?? [])];
   if ((driver.counted ?? []).length !== driver.counted_n || (driver.control ?? []).length !== driver.control_n) { fail("the driver's series are not the planned lengths"); return null; }
 
+  // The driver finishes each command before starting the next. Array
+  // position cannot stand in for that order: a counted success after the
+  // exhaustion can otherwise replace an earlier control in the open count.
+  // nowIsoUs can re-anchor backwards between one exit and the next start;
+  // allow that boundary overlap, while requiring starts to advance.
+  let previousStart = null;
+  for (const [i, inv] of invs.entries()) {
+    const lo = isoUs(inv.t_start);
+    const hi = isoUs(inv.t_end);
+    if (lo == null || hi == null || hi < lo || (previousStart != null && lo <= previousStart)) { fail(`invocation ${i}: the brackets must be valid with increasing starts in counted, exhaustion, control order`); return null; }
+    previousStart = lo;
+  }
+
   // One stream per invocation, identified by the invocation's own stamps
   // (R's clock), in order.
   const all = dialedStreamsIn(rRows, K, isoUs(driver.started), isoUs(driver.ended));
@@ -385,9 +398,15 @@ function deriveBudget(ctx, g5) {
   let twins;
   try { twins = twinsOf(streams, kRows); } catch (e) { fail(`the join refused: ${e.message}`); return null; }
   const kSignOf = (s) => streamShape(twins.kStreams.find((k) => k.correlation_id === s.correlation_id) ?? { requests: [] }).sign[0];
+  let previousSignSequence = null;
   for (const [i, s] of streams.entries()) {
     const ks = kSignOf(s);
     if (!ks) { fail(`K: stream ${i} has no sign twin`); return null; }
+    // A completed reply has awaited its request row before the driver can
+    // issue the next command. Judge K by its chain, never R's clock, and do
+    // not order close rows: their detached append can lag the next stream.
+    if (previousSignSequence != null && ks.sequence <= previousSignSequence) { fail(`K: sign twin ${i} is not after its predecessor in counted, exhaustion, control order`); return null; }
+    previousSignSequence = ks.sequence;
     if (i < budget || i > budget) {
       const p = allowProblem(kRows, ks, i < budget ? counted : control, i < budget);
       if (p) { fail(`K: ${p}`); return null; }
