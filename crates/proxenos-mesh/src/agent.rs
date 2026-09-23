@@ -2213,8 +2213,9 @@ mod tests {
         let read: AgentFrame = wire.read_frame(AGENT_MAX_FRAME_LEN).await.unwrap();
         assert_eq!(read, big);
         assert!(
-            wire.buf.len() <= WIRE_BUF_RETAIN,
-            "a {}-byte buffer outlived its frame",
+            wire.buf.capacity() <= WIRE_BUF_RETAIN,
+            "a {}-byte allocation outlived its frame (length {})",
+            wire.buf.capacity(),
             wire.buf.len()
         );
         assert!(wire.buf.iter().all(|b| *b == 0));
