@@ -11020,6 +11020,100 @@ mod tests {
         assert!(conns[0].closes().is_empty());
     }
 
+    /// gortyn/4.6 review F-104, round 2: the one-connection record-time
+    /// re-check runs the sweep's MEMBERSHIP and RELAY-CEILING clauses too,
+    /// not only key coverage. Each row changes that one fact with NO wake
+    /// and no sweep, then records a covered key: the record must be refused
+    /// and the connection closed with that clause's own reason.
+    #[tokio::test]
+    async fn the_record_time_recheck_runs_the_membership_and_ceiling_clauses() {
+        const KEY: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        for clause in ["membership", "ceiling"] {
+            let sk = random_secret();
+            let (id_self, id_d) = (
+                *sk.public().as_bytes(),
+                *random_secret().public().as_bytes(),
+            );
+            let root = MeshRoot::generate();
+            let me = (id_self, "00000000-0000-4000-8000-00000000d5e1");
+            let snap1 = snapshot_bytes(
+                &root,
+                1,
+                &[me, (id_d, "00000000-0000-4000-8000-0000000000dd")],
+                &[],
+            );
+            let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+            let transport = Arc::new(
+                IrohTransport::bind_local(
+                    sk,
+                    vec![PRESENCE_ALPN.to_vec()],
+                    AdmissionHook::new(authorized.clone()),
+                )
+                .await
+                .unwrap(),
+            );
+            let mut core = det_core(
+                transport,
+                authorized.clone(),
+                root.root_public_sec1(),
+                id_self,
+                None,
+            );
+            assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+            core.agent_handler = Some(StubAgent::retaining(&[KEY]));
+            // The ceiling row's connection rides a relay; the membership
+            // row's does not, so the ceiling clause cannot be what closes it
+            // (the install already activated a ceiling with no relays).
+            let path = if clause == "ceiling" {
+                PathMetrics {
+                    path_kind: PathKind::Relay,
+                    rtt_ms: Some(1.0),
+                    relay_url: Some("https://127.0.0.1:9777".into()),
+                    path_changes: 0,
+                }
+            } else {
+                PathMetrics::default()
+            };
+            let conn = StubConn {
+                alpn: crate::AGENT_ALPN.to_vec(),
+                ..StubConn::with_metrics(id_d, path)
+            };
+            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            let key = ConnKey {
+                peer: id_d,
+                id: core.registry[&id_d][0].id,
+            };
+            let expected = match clause {
+                "membership" => {
+                    // D omitted, with no install event and no sweep.
+                    *authorized.write().unwrap() = set_from(
+                        &snapshot_bytes(&root, 2, &[me], &[]),
+                        &root.root_public_sec1(),
+                    );
+                    (CLOSE_REVOKED, b"revoked".to_vec())
+                }
+                _ => {
+                    // A ceiling that admits no relay, set with no sweep (the
+                    // install's own is the same; set explicitly so the row
+                    // does not depend on that).
+                    *core.ceiling.write().unwrap() = RelayCeiling {
+                        epoch: 1,
+                        effective: vec![],
+                        bootstrap_self: None,
+                    };
+                    (5, b"relay-deauthorized".to_vec())
+                }
+            };
+            assert!(conn.closes().is_empty(), "{clause}: nothing swept yet");
+            assert_eq!(
+                core.record_served_key(key, KEY.to_string()),
+                Err(crate::agent::AgentKeySinkError::ConnectionGone),
+                "{clause}: the record-time re-check must refuse"
+            );
+            assert_eq!(conn.closes(), vec![expected], "{clause}");
+        }
+    }
+
     /// gortyn/4.1: an install wake sweeps an agent connection IMMEDIATELY,
     /// without waiting for a poll tick (the `GrantSetInstalled` parity the
     /// ssh clause already has).
