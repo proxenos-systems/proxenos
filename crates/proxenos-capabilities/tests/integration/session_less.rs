@@ -250,11 +250,16 @@ fn exactly_one_production_check_site_has_no_calling_session() {
                 .1
                 .trim_start();
             if !is_some_of_a_binding(value) {
+                // Joined with `/` on every platform: `display()` spells the
+                // path with `\` on Windows, and the expected site below is
+                // written once, portably.
                 session_less.push(
                     file.strip_prefix(&root)
                         .unwrap_or(file)
-                        .display()
-                        .to_string(),
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/"),
                 );
             }
         }
