@@ -248,7 +248,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
 - Egress is the only off-box BYTE STREAM — the one exception is the
-  recipe-declared, tag-29-gated, message-typed agent-forward door (gortyn/4.3)
+  spec-declared, tag-29-gated, message-typed agent-forward door (gortyn/4.3)
   — **CONNECT-passthrough only** for every declared protocol (the label is a
   declaration; host+port enforced — ADR 0037); MITM refused (`future/0013`).
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
