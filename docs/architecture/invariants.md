@@ -2440,9 +2440,15 @@ Capabilities above; this section covers the app + the distribution build.)
   connect: the socket must exist and be a socket (a dangling `IdentityAgent`
   would hide the operator's own agent keys from every `.mesh` host), owned by
   this uid at exactly mode 0600, inside a real, non-symlink directory owned by
-  this uid with no group or other bits. The owner check is what stops another
-  uid's socket planted in a shared fallback directory from receiving this
-  user's `.mesh` signs. A socket file a crashed daemon left behind passes,
+  this uid with no group or other bits. The DIRECTORY check, judged first, is
+  what stops another uid's socket planted in a shared fallback directory from
+  receiving this user's `.mesh` signs: no other uid can place anything in a
+  private directory of this user's. The socket's own owner-and-mode check is
+  belt-and-braces behind it, and its mode half is what refuses a socket the
+  daemon has bound but not yet chmodded. Both halves are pure predicates
+  (`is_private_dir_of`, `is_door_socket_of`), tabled arm by arm in
+  `door_standard_predicates_table` (gortyn/4.6 review, F-73). A socket file a
+  crashed daemon left behind passes,
   since detecting it would mean connecting. The flag refuses on Windows. The
   config file is NOT on the app's write surface, and any same-uid
   process that can edit this file is inside the door's trust domain by
