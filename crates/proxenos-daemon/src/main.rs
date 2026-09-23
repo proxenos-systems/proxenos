@@ -128,6 +128,14 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // gortyn/4.6 review F-20: a launchd-started proxd inherits a soft
+    // RLIMIT_NOFILE of 256, and a serving seat alone may hold 128 upstream
+    // agent sockets. Raised here, before the store opens and before any
+    // listener binds, so no descriptor-holding subsystem ever runs under 256.
+    // Linux raises its own limit beside the Firecracker tier.
+    #[cfg(target_os = "macos")]
+    raise_nofile_soft_limit_macos();
+
     // byzantion/1.3: `[mesh]` table presence = mesh on (file-only keys — no
     // flag, no env). A mesh-less (--no-default-features) build refuses a
     // mesh-enabled config LOUDLY: silently ignoring the table would betray
@@ -2132,6 +2140,71 @@ fn is_release_signed() -> bool {
         .unwrap_or(false)
 }
 
+/// XNU's `OPEN_MAX` (`<sys/syslimits.h>`), and the soft `RLIMIT_NOFILE` the
+/// macOS daemon asks for at startup.
+///
+/// Not "the hard limit": launchd's hard limit is `RLIM_INFINITY`, and the
+/// POSIX-conformant `setrlimit` refuses a soft limit above
+/// `kern.maxfilesperproc` with `EINVAL` rather than clamping it. `OPEN_MAX` is
+/// the documented ceiling a portable caller may ask for; reading
+/// `kern.maxfilesperproc` would need `sysctlbyname`, which is `unsafe` FFI this
+/// crate does not carry. It is 40x launchd's default of 256, far above the
+/// 128 upstream sockets a serving seat may hold (`mesh_agent`) plus egress's
+/// ~512.
+#[cfg(target_os = "macos")]
+const MACOS_NOFILE_TARGET: u64 = 10_240;
+
+/// What soft `RLIMIT_NOFILE` the macOS daemon should set, given the current
+/// `(soft, hard)`: `None` leaves it alone. `None` for either input means
+/// "unlimited" (rustix's representation). Never lowers anything and never
+/// asks for more than the hard limit. Pure, so every arm has a table row.
+#[cfg(any(test, target_os = "macos"))]
+fn macos_nofile_soft_target(soft: Option<u64>, hard: Option<u64>, target: u64) -> Option<u64> {
+    let want = hard.map_or(target, |hard| hard.min(target));
+    match soft {
+        None => None,
+        Some(soft) if soft >= want => None,
+        Some(_) => Some(want),
+    }
+}
+
+/// Raise this process's soft `RLIMIT_NOFILE` toward [`MACOS_NOFILE_TARGET`]:
+/// the macOS twin of `proxenos_sandbox::backend::raise_nofile_soft_limit`
+/// (gortyn/4.6 review F-20). Best effort: a refusal is a WARN naming the
+/// numbers, never a refusal to start.
+#[cfg(target_os = "macos")]
+fn raise_nofile_soft_limit_macos() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let before = getrlimit(Resource::Nofile);
+    let Some(want) = macos_nofile_soft_target(before.current, before.maximum, MACOS_NOFILE_TARGET)
+    else {
+        return;
+    };
+    match setrlimit(
+        Resource::Nofile,
+        Rlimit {
+            current: Some(want),
+            maximum: before.maximum,
+        },
+    ) {
+        Ok(()) => tracing::info!(
+            soft_before = ?before.current,
+            soft_after = want,
+            hard = ?before.maximum,
+            "raised RLIMIT_NOFILE"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            soft = ?before.current,
+            hard = ?before.maximum,
+            wanted = want,
+            "could not raise RLIMIT_NOFILE; under load this daemon may fail with \
+             EMFILE (too many open files). Set NumberOfFiles in the launchd plist."
+        ),
+    }
+}
+
 /// Synthetic probe of the configured storage backend: write a fresh
 /// UUID-suffixed entry, read it back, delete it. Used at daemon
 /// boot to refuse-to-start when the backend is unreachable. The
@@ -2198,6 +2271,78 @@ fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
     }
     sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
     sources
+}
+
+/// gortyn/4.6 review F-20: the macOS descriptor raise.
+#[cfg(test)]
+mod nofile_tests {
+    use super::macos_nofile_soft_target;
+
+    /// Every arm of the pure policy, on every lane: raise toward the target,
+    /// bounded by the hard limit, and never lower or touch an unlimited soft.
+    #[test]
+    fn the_macos_nofile_target_raises_bounded_by_the_hard_limit_and_never_lowers() {
+        const TARGET: u64 = 10_240;
+        // (case, soft, hard, the soft limit to set)
+        type Row = (&'static str, Option<u64>, Option<u64>, Option<u64>);
+        let rows: &[Row] = &[
+            (
+                "launchd's default: 256, unlimited hard",
+                Some(256),
+                None,
+                Some(TARGET),
+            ),
+            (
+                "a hard limit above the target",
+                Some(256),
+                Some(1 << 20),
+                Some(TARGET),
+            ),
+            (
+                "a hard limit below the target",
+                Some(256),
+                Some(4096),
+                Some(4096),
+            ),
+            ("already at the target", Some(TARGET), None, None),
+            (
+                "already above the target (a shell ulimit)",
+                Some(1 << 20),
+                None,
+                None,
+            ),
+            ("already at a low hard limit", Some(4096), Some(4096), None),
+            ("an unlimited soft limit", None, None, None),
+        ];
+        for (case, soft, hard, expected) in rows {
+            assert_eq!(
+                macos_nofile_soft_target(*soft, *hard, TARGET),
+                *expected,
+                "{case}"
+            );
+        }
+    }
+
+    /// The raise runs before the store opens and before the IPC listener
+    /// binds, so every descriptor-holding subsystem starts under the raised
+    /// limit; and it stays gated to macOS rather than vanishing from it.
+    #[test]
+    fn main_raises_the_macos_nofile_limit_before_the_store_opens() {
+        let main = include_str!("main.rs");
+        let body = &main[main.find("async fn main()").expect("main")..];
+        let raise = body
+            .find("\n    raise_nofile_soft_limit_macos();")
+            .expect("main must raise the macOS RLIMIT_NOFILE");
+        assert!(
+            body[..raise].ends_with("#[cfg(target_os = \"macos\")]"),
+            "the raise is gated to macOS"
+        );
+        let store = body.find("Store::open(").expect("main opens the store");
+        let bind = body
+            .find("Listener::bind(")
+            .expect("main binds the IPC listener");
+        assert!(raise < store && raise < bind);
+    }
 }
 
 #[cfg(test)]
