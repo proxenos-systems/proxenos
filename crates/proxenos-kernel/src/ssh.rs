@@ -615,6 +615,20 @@ mod pin_tests {
             Some(SEAT),
             "the index is rebuilt from the restored text"
         );
+        // An EQUAL-LENGTH edit (one seat's uuid swapped for another's, the
+        // file size unchanged) must change the answer too: the index is keyed
+        // on the text itself, never on a length or an mtime (round 2).
+        assert_eq!(SEAT.len(), OTHER.len(), "the swap keeps the length");
+        let swapped = String::from_utf8(before.clone())
+            .unwrap()
+            .replace(SEAT, OTHER);
+        assert_eq!(swapped.len(), before.len());
+        std::fs::write(store.path(), &swapped).unwrap();
+        assert_eq!(
+            store.device_for_hostkey(&fp).unwrap().as_deref(),
+            Some(OTHER),
+            "the swapped owner is seen at once"
+        );
         std::fs::remove_file(store.path()).unwrap();
         assert_eq!(store.device_for_hostkey(&fp).unwrap(), None);
     }

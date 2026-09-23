@@ -757,6 +757,30 @@ async fn a_lapsed_requester_is_refused_per_request_and_retains_nothing() {
         !rig.handler.retains_key(endpoint(2), &lapsed, &key),
         "a lapsed requester's served key retains nothing"
     );
+
+    // The same refusal for an IDENTITIES request records its own type byte
+    // (F-54, round 2): the row names what was refused, not a constant.
+    let mut fresh = rig.accept(endpoint(2)).await;
+    let outcome = fresh
+        .request(
+            endpoint(2),
+            lapsed,
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "peer_not_member"),
+        "{}",
+        describe(&outcome)
+    );
+    let refusal = rig.rows().await.pop().expect("the identities refusal row");
+    assert_eq!(refusal.reason, "peer_not_member");
+    assert_eq!(
+        refusal.message_type,
+        u32::from(kind::REQUEST_IDENTITIES),
+        "an identities request's refusal row records type 11"
+    );
 }
 
 /// **P4-14.** A resolved peer equal to the LOCAL seat is refused `self_dial`
@@ -2932,7 +2956,9 @@ async fn an_expired_record_retains_nothing_without_any_install() {
             .to_string();
     let rig = Rig::new(EnforcePosture::On).await;
     let now = now_unix();
-    let expires = now + 1;
+    // Two seconds, not one: the whole-second clock can tick between `now`
+    // and the positive control below, and `now + 1` then lapses before it.
+    let expires = now + 2;
     rig.install_window(1, rig.binding(&[PEER]), now - 60, expires);
     assert!(
         rig.handler
@@ -2942,7 +2968,7 @@ async fn an_expired_record_retains_nothing_without_any_install() {
 
     // Nothing else changes: no install, no omission, no detach, no membership
     // edit — only the clock moves past the record's TTL (whole seconds, so
-    // this waits at most ~2 s).
+    // this waits at most ~3 s).
     while now_unix() < expires {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
