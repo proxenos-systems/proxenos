@@ -57,3 +57,13 @@ For 4: one assertion in that test that each `REASONS` entry is in
 reads `invariants.md` from disk and asserts each registered reason appears in
 the `agent.*` bullet (the cross-tree `read_to_string` mould the proto guard
 already uses).
+
+## Half closed at gortyn/4.6 (2026-09-23)
+
+The serving seat's test-local list is now held to the registered vocabulary:
+`every_stream_end_maps_to_its_own_close_reason` scrapes `AGENT_CLOSED_REASONS`
+and refuses a seat-side reason the vocabulary lacks (red under list drift,
+`20260923-230544Z-90970-000000`; the pre-guard test stayed green on the same
+drift, `20260923-230539Z-90872-000000`). The `invariants.md` copy is still
+unguarded; this item stays open for it.
+

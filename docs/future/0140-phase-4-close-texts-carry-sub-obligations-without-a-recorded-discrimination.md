@@ -1,6 +1,6 @@
 # future/0140 — phase-4 close texts carry sub-obligations without a recorded discrimination
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** Not blocking; nothing here is a known behavioural defect. The
 > gortyn/4.6 all-sixty audit (2026-09-23) found every P4-1 … P4-60 with a
@@ -13,6 +13,11 @@
 > which CLAUDE.md's close-text rule requires. The phase closed with this
 > recorded rather than re-pinned (the P4-60c close text; the audit's output is
 > in the body of the close's audit commit).
+> **Resolved:** gortyn/4.6 (2026-09-23) — pinned before the close at the
+> operator's ruling: 142 sub-obligations each with a reverted production
+> splice and a recorded red (107 on existing tests, 35 on new or strengthened
+> ones), the three structural defects fixed in the close texts, test code only
+> (`docs/prds/gortyn/results/M4.6-pins.md`).
 > **Trigger:** the next change to the code any listed obligation governs; or
 > the live-factor-channel phase, which builds its prompt surface on this
 > tenant — its build pins what it relies on.
@@ -84,3 +89,21 @@ Per obligation: the smallest compiling splice, its predicted red assertion,
 the run id — added to the item as a dated line, the way the P4-27
 correction was (a record resolves at its own rev, so a HEAD edit cannot turn
 M4.1–M4.5 red). The unpinned half gets its test first.
+
+## Resolved at the gortyn/4.6 close (2026-09-23)
+
+The operator ruled to fix these before the Codex round rather than carry
+them. Four parallel forks, one per code area, gave every listed obligation a
+discrimination proof: the smallest production splice that violates it, the
+red assertion it produced, the run id, the splice reverted. Nothing listed
+above was a behavioural defect: every new or strengthened test passed on
+unspliced code, and no obligation needed a production change to be testable.
+The unpinned and partial six are now pinned — P4-48's WARN by an e2e that
+captures proxd's output, P4-49 across a real restart, P4-28's default by two
+real proxds, P4-26 by the prescribed parked-write pin, P4-5 and P4-11 by new
+tests. The structural three are fixed in the close texts (P4-1, P4-8 and
+P4-49 each gained one line per sub-obligation; `2e782e78` resolved into two
+splices with fresh ids). The per-obligation table, the findings the batch
+surfaced and the contamination checks are
+[`results/M4.6-pins.md`](../prds/gortyn/results/M4.6-pins.md).
+
