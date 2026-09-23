@@ -1192,8 +1192,10 @@ pub(crate) struct SupervisorCore {
     /// ACROSS connections: `register()` pushes connections uncapped and a
     /// serve loop sees only its own, so nothing below this level can count
     /// them. Created at the first agent registration for a peer and dropped
-    /// when its last agent connection deregisters, so the map is bounded by
-    /// membership rather than by traffic.
+    /// once its last agent connection has deregistered AND no serve task
+    /// still holds the counter (`prune_agent_slots`), so the map is bounded
+    /// by membership rather than by traffic, and a reconnecting peer finds
+    /// the counter — and the TURN — its old connection's streams still hold.
     agent_slots: HashMap<MeshId, Arc<crate::agent::AgentPeerSlots>>,
     /// The embedded coordinator's serving state (byzantion/5.4, ADR 0020).
     /// `Some` iff the coord ALPN is bound — the same fail-closed
@@ -2273,6 +2275,7 @@ impl SupervisorCore {
         for (key, input) in agent_kill {
             self.terminate(key, input, None);
         }
+        self.prune_agent_slots();
     }
 
     /// Every coordinator's directory slice, unioned by peer. Sources are
@@ -3926,15 +3929,45 @@ impl SupervisorCore {
             self.registry.remove(&key.peer);
         }
         // Prune the peer's agent slot counter once its last agent connection
-        // is gone (gortyn/4.1). The map is bounded by membership rather than
-        // by traffic because of this line; the live serve tasks each hold
-        // their own `Arc`, so a removal here cannot lose a slot a running
-        // stream still holds — it only stops NEW connections from joining an
-        // orphaned counter.
+        // is gone (gortyn/4.1) — but only if no serve task still holds it.
+        // This runs BEFORE the connection is closed, so its streams are
+        // usually still alive, each holding the counter and possibly the
+        // peer's TURN. Pruning then would hand a reconnecting peer a FRESH
+        // counter: a second turn and a second stream budget beside the old
+        // ones, transiently doubling the P4-26 bound (gortyn/4.6 review
+        // F-29). A counter still held is left for the sweep's
+        // `prune_agent_slots` to drop once its last holder ends.
         if entry.kind == ConnKind::Agent && !agent_left {
-            self.agent_slots.remove(&key.peer);
+            self.prune_agent_slots_of(key.peer);
         }
         Some(entry)
+    }
+
+    /// Drop `peer`'s agent slot counter iff no agent connection of it is
+    /// registered and nothing but this map holds the counter.
+    fn prune_agent_slots_of(&mut self, peer: MeshId) {
+        let registered = self
+            .registry
+            .get(&peer)
+            .is_some_and(|conns| conns.iter().any(|c| c.kind == ConnKind::Agent));
+        if !registered
+            && self
+                .agent_slots
+                .get(&peer)
+                .is_some_and(|slots| Arc::strong_count(slots) == 1)
+        {
+            self.agent_slots.remove(&peer);
+        }
+    }
+
+    /// The lazy half of the prune: every counter whose peer has no agent
+    /// connection left and whose last serve task has ended. Tick-driven
+    /// (from `sweep`), so a counter outlives its holders by at most a tick.
+    fn prune_agent_slots(&mut self) {
+        let peers: Vec<MeshId> = self.agent_slots.keys().copied().collect();
+        for peer in peers {
+            self.prune_agent_slots_of(peer);
+        }
     }
 
     /// The periodic `path_report` telemetry (byzantion/1.4): one per
@@ -9401,6 +9434,74 @@ mod tests {
         );
     }
 
+    /// gortyn/4.6 review F-29: a peer that reconnects while its OLD
+    /// connection's streams are still alive — they hold the counter, and
+    /// perhaps the TURN — must find that SAME counter. `remove_entry` runs
+    /// before the old connection is even closed, so pruning there handed
+    /// the new connection a fresh counter: a second turn and a second
+    /// stream budget beside the old ones (P4-26's bound, transiently
+    /// doubled). The held clone below stands in for a live stream.
+    #[tokio::test]
+    async fn a_reconnecting_peer_shares_the_counter_its_old_streams_hold() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+
+        let old = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(old.clone()), Direction::TheyDialed);
+        let old_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.kind == ConnKind::Agent)
+                .unwrap()
+                .id,
+        };
+        let held = core.agent_slots[&id_d].clone();
+        core.terminate(old_key, Input::TransportError("gone".into()), None);
+        assert!(
+            !core.registry.contains_key(&id_d),
+            "the old connection is deregistered"
+        );
+
+        core.register(
+            Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+            Direction::TheyDialed,
+        );
+        assert!(
+            Arc::ptr_eq(&core.agent_slots[&id_d], &held),
+            "the reconnect must join the counter the old streams still hold, \
+             never a fresh one with a free turn"
+        );
+    }
+
     /// The per-peer stream bound is per PEER: every serving agent connection a
     /// peer registers shares ONE `AgentPeerSlots` — the stream cap and the
     /// requester's TURN (P4-26) — or a peer with four connections would hold
@@ -10045,10 +10146,20 @@ mod tests {
                 "{kind:?} on the same peer is still REGISTERED after the sweep"
             );
         }
-        // The peer's slot counter is pruned with its last agent connection.
+        // The peer's slot counter is pruned with its last agent connection —
+        // once its serve task no longer holds it (F-29). A stub connection's
+        // accept never fails, so its serve task is ended here by hand; in
+        // production the close fails the accept and the task drains.
+        assert!(
+            core.agent_slots.contains_key(&id_d),
+            "a counter a serve task still holds survives its connection's removal"
+        );
+        core.tasks.abort_all();
+        while core.tasks.join_next().await.is_some() {}
+        core.sweep();
         assert!(
             !core.agent_slots.contains_key(&id_d),
-            "the slot counter is dropped with the peer's last agent connection"
+            "the slot counter is dropped once its last holder has ended"
         );
     }
 
