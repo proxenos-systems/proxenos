@@ -6427,7 +6427,16 @@ mod tests {
             .await
             .expect("the leg must answer: a wedged cached open is bounded")
             .unwrap();
-        assert!(answer.is_err(), "the peer is unreachable");
+        // The FRESH dial's error (the transport's `mesh dial:` failure: no
+        // address for the peer), not the cached open's timeout — a leg that
+        // answered the timeout instead of falling through would say
+        // "timed out" here.
+        assert!(
+            matches!(&answer, Err(A2aCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+            "the wedged cached connection must be treated as stale and the leg fall \
+             through to a fresh dial, got {:?}",
+            answer.map(|_| ())
+        );
         leg.abort();
     }
 
