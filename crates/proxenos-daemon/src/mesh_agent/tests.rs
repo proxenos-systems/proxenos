@@ -52,6 +52,9 @@ use tokio::net::UnixListener;
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
 const PEER: &str = "00000000-0000-4000-8000-00000000bee2";
 const OTHER: &str = "00000000-0000-4000-8000-0000000003d3";
+const THIRD: &str = "00000000-0000-4000-8000-0000000003d4";
+const FOURTH: &str = "00000000-0000-4000-8000-0000000003d5";
+const FIFTH: &str = "00000000-0000-4000-8000-0000000003d6";
 const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 
 fn endpoint(n: u8) -> MeshId {
@@ -79,9 +82,7 @@ struct Rig {
     /// Released to let a HELD upstream answer, and signalled once it has been
     /// asked. The G6 instrument: "contacted" and "answered" have to be
     /// separable to observe a release that did not happen.
-    #[allow(dead_code, reason = "the G6 rig lands next")]
     release: Arc<tokio::sync::Notify>,
-    #[allow(dead_code, reason = "the G6 rig lands next")]
     entered: Arc<tokio::sync::Notify>,
     upstream_task: tokio::task::JoinHandle<()>,
     _dir: tempfile::TempDir,
@@ -106,6 +107,17 @@ impl Rig {
         posture: EnforcePosture,
         members: &[(&str, u8)],
         hold_upstream: bool,
+    ) -> Self {
+        Self::with_ledger(posture, members, hold_upstream, None).await
+    }
+
+    /// `ledger` replaces the real SQLite grant ledger — the handle for
+    /// parking a verdict at its ledger await.
+    async fn with_ledger(
+        posture: EnforcePosture,
+        members: &[(&str, u8)],
+        hold_upstream: bool,
+        ledger: Option<Arc<dyn proxenos_grants::GrantLedger>>,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = proxenos_store::Store::open(dir.path()).await.unwrap();
@@ -134,10 +146,13 @@ impl Rig {
         )
         .unwrap();
         let membership = Arc::new(RwLock::new(set));
-        let plane = Arc::new(GrantPlane::new(
+        let ledger = ledger.unwrap_or_else(|| {
             Arc::new(proxenos_kernel::SqliteGrantLedger::new(
                 store.pool().clone(),
-            )),
+            ))
+        });
+        let plane = Arc::new(GrantPlane::new(
+            ledger,
             membership.clone(),
             endpoint(1),
             Some(proxenos_types::UserId(USER.parse().unwrap())),
@@ -323,6 +338,19 @@ impl Rig {
     /// an omission, a detach or any membership edit.
     fn install_expired(&self, seq: u64, binding: SshSigningBindingV1) {
         let now = now_unix();
+        self.install_window(seq, binding, now - 120, now - 60);
+    }
+
+    /// Install one plain record with the given validity window — an EXPIRED
+    /// one, or a SCHEDULED one whose window has not begun.
+    fn install_window(
+        &self,
+        seq: u64,
+        binding: SshSigningBindingV1,
+        not_before_unix: u64,
+        expires_at_unix: u64,
+    ) {
+        let now = now_unix();
         let record = self
             .root
             .mint_grant_record(
@@ -334,8 +362,8 @@ impl Rig {
                     seat_device_uuid: SEAT.into(),
                     class: GRANT_SSH_SIGNING_PROFILE_V1.class(),
                     binding: encode_binding(&Binding::SshSigningV1(binding)).unwrap(),
-                    not_before_unix: now - 120,
-                    expires_at_unix: now - 60,
+                    not_before_unix,
+                    expires_at_unix,
                     use_count: None,
                     human_in_loop: false,
                 },
@@ -519,7 +547,6 @@ fn sshsig(namespace: &str) -> Vec<u8> {
     w.into_bytes()
 }
 
-#[allow(dead_code, reason = "the P4-19 destination pins land next")]
 fn userauth(key: &TestKey, host: Option<&TestKey>, user: &str) -> Vec<u8> {
     let mut w = Writer::new();
     w.put_string(&[8; 32])
@@ -719,9 +746,40 @@ async fn a_lapsed_requester_is_refused_per_request_and_retains_nothing() {
         rig.seen.lock().unwrap().is_empty(),
         "a lapsed requester's request never reaches the upstream"
     );
+    let refusal = rig.rows().await.pop().expect("the refusal row");
+    assert_eq!(refusal.reason, "peer_not_member");
+    assert_eq!(
+        refusal.message_type,
+        u32::from(kind::SIGN_REQUEST),
+        "the row records the refused request's type byte, as its siblings do"
+    );
     assert!(
         !rig.handler.retains_key(endpoint(2), &lapsed, &key),
         "a lapsed requester's served key retains nothing"
+    );
+
+    // The same refusal for an IDENTITIES request records its own type byte
+    // (F-54, round 2): the row names what was refused, not a constant.
+    let mut fresh = rig.accept(endpoint(2)).await;
+    let outcome = fresh
+        .request(
+            endpoint(2),
+            lapsed,
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "peer_not_member"),
+        "{}",
+        describe(&outcome)
+    );
+    let refusal = rig.rows().await.pop().expect("the identities refusal row");
+    assert_eq!(refusal.reason, "peer_not_member");
+    assert_eq!(
+        refusal.message_type,
+        u32::from(kind::REQUEST_IDENTITIES),
+        "an identities request's refusal row records type 11"
     );
 }
 
@@ -776,6 +834,84 @@ async fn the_open_gate_refuses_an_unnamed_requester_and_admits_a_prompt_only_one
         matches!(rig.open(endpoint(2)).await, AgentOpenVerdict::Accepted(_)),
         "a prompt-marked record still NAMES its requester, so the stream opens"
     );
+}
+
+/// **gortyn/4.6 review F-37 + F-52.** A requester named ONLY by records whose
+/// window has ENDED is refused `grant_expired` — at open and per request —
+/// the reason the local door gives for the same lapse, not `no_matching_grant`
+/// ("you never had one"). A SCHEDULED record is not an expired one and stays
+/// `no_matching_grant`; so does a lapsed record naming somebody else.
+#[tokio::test]
+async fn a_requester_named_only_by_lapsed_records_is_refused_grant_expired() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let served = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(served, AgentOutcome::Reply(_)),
+        "{}",
+        describe(&served)
+    );
+    rig.seen.lock().unwrap().clear();
+
+    // The record lapses under the open stream: the next request is refused.
+    rig.install_expired(2, rig.binding(&[PEER]));
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::RefusedThenEnd { reason } if reason == "grant_expired"),
+        "per request: {}",
+        describe(&outcome)
+    );
+    let rows = rig.rows().await;
+    assert_eq!(rows.len(), 2, "the served identities row, then the refusal");
+    assert_eq!(rows[1].reason, "grant_expired");
+    assert_eq!(rows[1].peer_device_uuid, PEER);
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "the upstream is never asked"
+    );
+
+    // And a fresh open says the same.
+    let verdict = rig.open(endpoint(2)).await;
+    assert!(
+        matches!(&verdict, AgentOpenVerdict::Refused { reason } if reason == "grant_expired"),
+        "at open: a requester whose only records lapsed"
+    );
+    let denials = rig.denials().await;
+    assert_eq!(
+        denials.last().map(|d| d.reason.as_str()),
+        Some("grant_expired")
+    );
+
+    // A lapsed record naming somebody ELSE: this requester never had one.
+    rig.install_expired(3, rig.binding(&[OTHER]));
+    assert!(matches!(
+        rig.open(endpoint(2)).await,
+        AgentOpenVerdict::Refused { reason } if reason == "no_matching_grant"
+    ));
+
+    // A SCHEDULED record naming this requester (F-52): not started is not
+    // expired.
+    let now = now_unix();
+    rig.install_window(4, rig.binding(&[PEER]), now + 3600, now + 7200);
+    assert!(matches!(
+        rig.open(endpoint(2)).await,
+        AgentOpenVerdict::Refused { reason } if reason == "no_matching_grant"
+    ));
 }
 
 /// The seat's OWN faults refuse under their own reasons, never as
@@ -2438,6 +2574,60 @@ fn attested_slot_fixture() -> (
 
 // ---- P4-26: the daemon-wide pending-sign cap ----
 
+/// **Decision 3, "ONE snapshot per request" (gortyn/4.6 review F-65).** The
+/// identities coverage read and the verdict answer against the REQUEST's
+/// snapshot, never the live membership handle. The rig's snapshot is
+/// otherwise the live set itself, so a read of the live handle passed every
+/// other pin: here the live set drops the peer while the request carries the
+/// older snapshot that still binds it.
+#[tokio::test]
+async fn the_identities_read_and_the_verdict_judge_the_requests_own_snapshot() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let mut session = rig.accept(endpoint(2)).await;
+    let old = rig.snapshot();
+    // The LIVE membership no longer binds PEER.
+    rig.detach(&[(SEAT, 1)]);
+    assert!(rig.snapshot().sole_device_uuid_of(&endpoint(2)).is_none());
+
+    let outcome = session
+        .request(
+            endpoint(2),
+            old.clone(),
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await;
+    let AgentOutcome::Reply(message) = outcome else {
+        panic!(
+            "identities under the request's snapshot: {}",
+            describe(&outcome)
+        );
+    };
+    assert_eq!(
+        parse_identities_answer(&message[1..]).unwrap().len(),
+        1,
+        "the covered key, judged against the request's snapshot — a live-set \
+         read would find PEER no member and withhold it"
+    );
+
+    let outcome = session
+        .request(
+            endpoint(2),
+            old,
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &Sink::ok(),
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "the verdict judges the request's snapshot — a live-set verdict would \
+         refuse peer_not_member: {}",
+        describe(&outcome)
+    );
+    assert_eq!(rig.allows().await.len(), 1);
+}
+
 /// **P4-26, the cap half.** The daemon-wide pending-sign cap holds ACROSS
 /// peers and refuses `sign_capacity` before any upstream contact, leaving the
 /// stream up.
@@ -2535,6 +2725,19 @@ async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact()
             .any(|row| row.reason == "sign_capacity" && row.peer_device_uuid == OTHER),
         "and it is recorded against the peer that was refused"
     );
+    // BEFORE the verdict, not merely before the upstream (gortyn/4.6 review
+    // F-60): exactly the held signs were judged, and the refused one reached
+    // no verdict — a cap taken after the verdict would pass every assertion
+    // above while spending (or denying) the refused request.
+    assert_eq!(
+        rig.allows().await.len(),
+        AGENT_PENDING_SIGN_LIMIT,
+        "only the held signs reached a verdict"
+    );
+    assert!(
+        rig.denials().await.is_empty(),
+        "and the refused one wrote no verdict denial"
+    );
 
     // Nothing else is driven here on purpose. Every upstream exchange on this
     // rig is PARKED, so a follow-up request would block rather than observe
@@ -2544,6 +2747,63 @@ async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact()
     // leaves the session live, the latter ends it, and the assertion above
     // discriminates between them.
     rig.release.notify_waiters();
+}
+
+/// **F-100 (round 2).** The reply tail's arms: a wire refusal always carries
+/// the REFUSAL's reason and a close reason never crosses.
+#[test]
+fn the_reply_tail_never_sends_a_close_reason_as_a_wire_refusal() {
+    let mut close = None;
+    assert!(matches!(
+        reply_outcome(Some("upstream_failed"), Some("io"), &[], &mut close),
+        AgentOutcome::RefusedThenEnd { reason } if reason == "upstream_failed"
+    ));
+    assert_eq!(close, Some("io"), "the io close is the ROW's reason");
+
+    let mut close = None;
+    assert!(matches!(
+        reply_outcome(Some("key_not_covered"), None, &[], &mut close),
+        AgentOutcome::Refused { reason } if reason == "key_not_covered"
+    ));
+    assert_eq!(close, None, "a refusal alone leaves the stream up");
+
+    let mut close = None;
+    assert!(matches!(
+        reply_outcome(None, None, &[0, 0, 0, 1, 6], &mut close),
+        AgentOutcome::Reply(message) if message.as_slice() == [6]
+    ));
+    assert_eq!(close, None);
+
+    let mut close = None;
+    assert!(matches!(
+        reply_outcome(None, None, &[0, 0, 0, 0], &mut close),
+        AgentOutcome::End
+    ));
+    assert_eq!(close, Some("framing"), "an empty reply is a framing fault");
+}
+
+/// **F-100 (round 2), the fail-closed arm.** A close reason arriving with a
+/// SERVED reply — unreachable while the broker resolves every upstream fault
+/// as a refusal — ends the stream under that close reason and sends nothing.
+/// Debug builds (the gate's) assert first; release builds fail closed.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "an upstream fault resolved as a served reply")
+)]
+fn a_close_reason_on_a_served_reply_fails_closed() {
+    let mut close = None;
+    let outcome = reply_outcome(None, Some("io"), &[0, 0, 0, 1, 14], &mut close);
+    assert!(
+        matches!(outcome, AgentOutcome::End),
+        "the reply is not sent: {}",
+        describe(&outcome)
+    );
+    assert_eq!(
+        close,
+        Some("io"),
+        "the stream ends under the fault's reason"
+    );
 }
 
 /// A `session-bind@openssh.com` marked FORWARDING, as it crosses the mesh.
@@ -2685,22 +2945,33 @@ async fn a_non_renderable_context_is_refused_at_this_seats_parse() {
 /// itself is the supervisor's and is not re-measured here — G6 drives the real
 /// sweep for the omission and detach paths, and the expiry path reaches it
 /// through this same predicate.
+///
+/// The record is installed ONCE, live, and then only the clock moves: the
+/// first version of this pin installed an already-expired seq 2, so an
+/// answer cached per installed sequence passed it (gortyn/4.6 review F-62).
 #[tokio::test]
 async fn an_expired_record_retains_nothing_without_any_install() {
     let served =
         Fingerprint::of_blob(&TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]).public_blob())
             .to_string();
     let rig = Rig::new(EnforcePosture::On).await;
-    rig.install(1, rig.binding(&[PEER]));
+    let now = now_unix();
+    // Two seconds, not one: the whole-second clock can tick between `now`
+    // and the positive control below, and `now + 1` then lapses before it.
+    let expires = now + 2;
+    rig.install_window(1, rig.binding(&[PEER]), now - 60, expires);
     assert!(
         rig.handler
             .retains_key(endpoint(2), &rig.snapshot(), &served),
         "the live record retains, or the expiry below proves nothing"
     );
 
-    // The SAME record, expired. Nothing else changes: no omission, no detach,
-    // no membership edit — only the clock has moved past its TTL.
-    rig.install_expired(2, rig.binding(&[PEER]));
+    // Nothing else changes: no install, no omission, no detach, no membership
+    // edit — only the clock moves past the record's TTL (whole seconds, so
+    // this waits at most ~3 s).
+    while now_unix() < expires {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     assert!(
         !rig.handler
             .retains_key(endpoint(2), &rig.snapshot(), &served),
@@ -2770,37 +3041,52 @@ async fn an_open_time_refusal_is_never_advisory_at_any_posture() {
 /// request would bound nothing.
 #[tokio::test]
 async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_agent() {
-    let rig = Rig::new(EnforcePosture::On).await;
-    rig.install(1, rig.binding(&[PEER]));
+    // Four peers fill the daemon-wide bound between them, each within its
+    // share (F-19) — so the reserve does not stop them, and only the
+    // daemon-wide bound can refuse the fifth.
+    let fillers: [(&str, u8); 4] = [(PEER, 2), (OTHER, 3), (THIRD, 4), (FOURTH, 5)];
+    let mut members = vec![(SEAT, 1)];
+    members.extend(fillers);
+    members.push((FIFTH, 6));
+    let rig = Rig::with_members(EnforcePosture::On, &members, false).await;
+    rig.install(1, rig.binding(&[PEER, OTHER, THIRD, FOURTH, FIFTH]));
     let sink = Sink::ok();
+    assert_eq!(
+        fillers.len() * AGENT_PEER_UPSTREAM_SHARE,
+        AGENT_UPSTREAM_CONNECTION_LIMIT,
+        "the fixture fills the fleet bound exactly with whole shares"
+    );
 
     // Fill every slot. Each stream makes ONE request, then goes idle — it
     // still holds its upstream connection, and therefore its permit.
     let mut held: Vec<Box<dyn AgentSession>> = Vec::new();
-    for _ in 0..AGENT_UPSTREAM_CONNECTION_LIMIT {
-        let mut session = rig.accept(endpoint(2)).await;
-        let outcome = session
-            .request(
-                endpoint(2),
-                rig.snapshot(),
-                identities_request().into(),
-                &sink,
-            )
-            .await;
-        assert!(
-            matches!(outcome, AgentOutcome::Reply(_)),
-            "the first {AGENT_UPSTREAM_CONNECTION_LIMIT} streams are served: {}",
-            describe(&outcome)
-        );
-        held.push(session);
+    for (_, n) in fillers {
+        for _ in 0..AGENT_PEER_UPSTREAM_SHARE {
+            let mut session = rig.accept(endpoint(n)).await;
+            let outcome = session
+                .request(
+                    endpoint(n),
+                    rig.snapshot(),
+                    identities_request().into(),
+                    &sink,
+                )
+                .await;
+            assert!(
+                matches!(outcome, AgentOutcome::Reply(_)),
+                "the first {AGENT_UPSTREAM_CONNECTION_LIMIT} streams are served: {}",
+                describe(&outcome)
+            );
+            held.push(session);
+        }
     }
 
-    // One more. Every earlier stream is IDLE, so if the permit were a
+    // One more, from a peer holding NOTHING — so only the daemon-wide bound
+    // can refuse it. Every earlier stream is IDLE, so if the permit were a
     // request's rather than a connection's this would be served.
-    let mut over = rig.accept(endpoint(2)).await;
+    let mut over = rig.accept(endpoint(6)).await;
     let outcome = over
         .request(
-            endpoint(2),
+            endpoint(6),
             rig.snapshot(),
             identities_request().into(),
             &sink,
@@ -2813,14 +3099,43 @@ async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_a
          the operator's agent: {}",
         describe(&outcome)
     );
+    // Slot BEFORE socket (SR-1, F-63): the refused stream opened no upstream
+    // connection at all, so the operator's agent saw exactly the bound.
+    assert_eq!(
+        rig.upstream_connections.lock().unwrap().len(),
+        AGENT_UPSTREAM_CONNECTION_LIMIT,
+        "a refused stream must not have dialed the operator's agent"
+    );
+
+    // A SIGN on a stream that ALREADY holds its upstream connection needs no
+    // new slot, so a full bound does not refuse it (the F-18 reservation is
+    // for a stream with no upstream yet — round 2).
+    let outcome = held[0]
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "a connected stream signs at a full bound: {}",
+        describe(&outcome)
+    );
+    assert_eq!(
+        rig.upstream_connections.lock().unwrap().len(),
+        AGENT_UPSTREAM_CONNECTION_LIMIT,
+        "on its existing upstream connection"
+    );
 
     // Dropping a stream returns its slot: the bound is a bound, not a budget
     // that runs out for the life of the daemon.
     held.truncate(AGENT_UPSTREAM_CONNECTION_LIMIT - 1);
-    let mut after = rig.accept(endpoint(2)).await;
+    let mut after = rig.accept(endpoint(6)).await;
     let outcome = after
         .request(
-            endpoint(2),
+            endpoint(6),
             rig.snapshot(),
             identities_request().into(),
             &sink,
@@ -2829,6 +3144,318 @@ async fn the_upstream_connection_bound_refuses_before_exhausting_the_operators_a
     assert!(
         matches!(outcome, AgentOutcome::Reply(_)),
         "a closed stream returns its slot: {}",
+        describe(&outcome)
+    );
+}
+
+/// Open `count` streams from endpoint `n`, each served ONE identities request
+/// (so each holds an upstream connection), and keep them open.
+async fn idle_streams(rig: &Rig, n: u8, count: usize) -> Vec<Box<dyn AgentSession>> {
+    let mut held = Vec::new();
+    for i in 0..count {
+        let mut session = rig.accept(endpoint(n)).await;
+        let outcome = identities(rig, &mut session, n).await;
+        assert!(
+            matches!(outcome, AgentOutcome::Reply(_)),
+            "endpoint {n}, stream {i}: {}",
+            describe(&outcome)
+        );
+        held.push(session);
+    }
+    held
+}
+
+async fn identities(rig: &Rig, session: &mut Box<dyn AgentSession>, n: u8) -> AgentOutcome {
+    session
+        .request(
+            endpoint(n),
+            rig.snapshot(),
+            identities_request().into(),
+            &Sink::ok(),
+        )
+        .await
+}
+
+fn is_upstream_unavailable(outcome: &AgentOutcome) -> bool {
+    matches!(outcome, AgentOutcome::RefusedThenEnd { reason } | AgentOutcome::Refused { reason }
+        if reason == "upstream_unavailable")
+}
+
+/// **gortyn/4.6 review F-19 (fair share with a reserve), guard 1.** A lone
+/// busy seat is NOT held to its share while the fleet is quiet: it can use
+/// the mesh layer's whole 64-stream per-peer bound, because none of its
+/// beyond-share takes eats into the reserve.
+#[tokio::test]
+async fn a_lone_peer_takes_past_its_share_while_the_fleet_is_quiet() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    rig.install(1, rig.binding(&[PEER]));
+    let streams = 2 * AGENT_PEER_UPSTREAM_SHARE;
+    assert!(
+        AGENT_UPSTREAM_CONNECTION_LIMIT - streams >= AGENT_UPSTREAM_RESERVE,
+        "the fixture stays clear of the reserve"
+    );
+    let _held = idle_streams(&rig, 2, streams).await;
+    assert_eq!(rig.upstream_connections.lock().unwrap().len(), streams);
+}
+
+/// **F-19 guards 2 and 3.** Once only the reserve is left, a peer past its
+/// share is refused — however many of its OWN streams are idle — while a peer
+/// still within its share gets a permit FROM the reserve. That pair is the
+/// starvation bound: one member's idle streams cannot lock the others out.
+///
+/// Every peer stays within the mesh layer's real 64-stream bound: PEER holds
+/// 64 (its share and 32 beyond), OTHER its 32, leaving exactly the reserve.
+#[tokio::test]
+async fn past_its_share_a_peer_is_refused_the_reserve_and_a_peer_within_its_share_is_not() {
+    let rig = Rig::with_members(
+        EnforcePosture::On,
+        &[(SEAT, 1), (PEER, 2), (OTHER, 3), (THIRD, 4)],
+        false,
+    )
+    .await;
+    rig.install(1, rig.binding(&[PEER, OTHER, THIRD]));
+    let _greedy = idle_streams(&rig, 2, 2 * AGENT_PEER_UPSTREAM_SHARE).await;
+    let mut other = idle_streams(&rig, 3, AGENT_PEER_UPSTREAM_SHARE).await;
+    let used = 3 * AGENT_PEER_UPSTREAM_SHARE;
+    assert_eq!(
+        AGENT_UPSTREAM_CONNECTION_LIMIT - used,
+        AGENT_UPSTREAM_RESERVE,
+        "exactly the reserve is left"
+    );
+
+    // Guard 2: OTHER, now AT its share, is refused the reserve — and so is
+    // PEER, past it.
+    for n in [3, 2] {
+        let mut over = rig.accept(endpoint(n)).await;
+        let outcome = identities(&rig, &mut over, n).await;
+        assert!(
+            is_upstream_unavailable(&outcome),
+            "endpoint {n} at or past its share is refused the reserve: {}",
+            describe(&outcome)
+        );
+    }
+    assert_eq!(
+        rig.upstream_connections.lock().unwrap().len(),
+        used,
+        "and the refused streams dialed nothing"
+    );
+
+    // Guard 3: THIRD, within its share, is served from the reserve.
+    let mut within = rig.accept(endpoint(4)).await;
+    let outcome = identities(&rig, &mut within, 4).await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "a peer within its share takes from the reserve: {}",
+        describe(&outcome)
+    );
+
+    // A closed stream gives its PEER's count back, not only the fleet's
+    // permit (round 2). OTHER closes one stream: exactly the reserve is free
+    // again, and OTHER is back under its share, so it is served from the
+    // reserve. A slot that did not decrement its peer's count would leave
+    // OTHER counted at its share and refused — a phantom count that turns
+    // the starvation bound against the peer it protects.
+    drop(other.pop());
+    let mut again = rig.accept(endpoint(3)).await;
+    let outcome = identities(&rig, &mut again, 3).await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "a peer whose stream closed is back within its share: {}",
+        describe(&outcome)
+    );
+}
+
+/// **gortyn/4.6 review F-18.** A SIGN on a stream with no upstream connection
+/// claims its upstream slot BEFORE its verdict spends: with every slot held,
+/// a sign-first client spends nothing and writes no `grant.allowed`, and the
+/// counted use is still there once a slot frees.
+#[tokio::test]
+async fn a_sign_first_request_claims_its_upstream_slot_before_the_verdict_spends() {
+    let fillers: [(&str, u8); 4] = [(OTHER, 3), (THIRD, 4), (FOURTH, 5), (FIFTH, 6)];
+    let mut members = vec![(SEAT, 1), (PEER, 2)];
+    members.extend(fillers);
+    let rig = Rig::with_members(EnforcePosture::On, &members, false).await;
+    // ONE counted use: a spend-then-refuse would leave nothing for the retry.
+    rig.install_marked(
+        1,
+        rig.binding(&[PEER, OTHER, THIRD, FOURTH, FIFTH]),
+        false,
+        Some(1),
+    );
+    // Every slot held by other peers' idle identities streams (which spend
+    // nothing), each within its share.
+    let mut held = Vec::new();
+    for (_, n) in fillers {
+        held.extend(idle_streams(&rig, n, AGENT_PEER_UPSTREAM_SHARE).await);
+    }
+    assert_eq!(
+        rig.upstream_connections.lock().unwrap().len(),
+        AGENT_UPSTREAM_CONNECTION_LIMIT
+    );
+
+    let sink = Sink::ok();
+    let mut signer = rig.accept(endpoint(2)).await;
+    let outcome = signer
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "upstream_unavailable"),
+        "sign-first with every slot held: {}",
+        describe(&outcome)
+    );
+    assert!(
+        rig.allows().await.is_empty(),
+        "no verdict ran, so no use was spent and no grant.allowed was written"
+    );
+    assert!(sink.keys().is_empty(), "no key was recorded");
+
+    // A slot frees; the SAME stream (it stayed up) signs, and the one counted
+    // use is still there to spend.
+    held.pop();
+    let outcome = signer
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "the retry spends the use the refusal did not: {}",
+        describe(&outcome)
+    );
+    let allows = rig.allows().await;
+    assert_eq!(allows.len(), 1);
+    assert!(allows[0].counted);
+}
+
+/// A grant ledger that parks every spend while `hold` is set — the handle
+/// for a verdict still running after its request was cancelled.
+struct ParkedLedger {
+    hold: std::sync::atomic::AtomicBool,
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl proxenos_grants::GrantLedger for ParkedLedger {
+    async fn try_spend(
+        &self,
+        _: &str,
+        _: u32,
+        _: u64,
+        _: u64,
+    ) -> Result<bool, proxenos_grants::LedgerError> {
+        if self.hold.load(std::sync::atomic::Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        Ok(true)
+    }
+}
+
+/// **gortyn/4.6 review F-21.** A request cancelled mid-verdict (the
+/// requester's FIN, reset or second frame) leaves its pending-sign permit with
+/// the DETACHED verdict, so detached verdicts stay inside the daemon-wide sign
+/// cap. Before, the permit was dropped with the cancelled future and a peer
+/// could keep any number of verdicts running with sign+FIN pairs.
+#[tokio::test]
+async fn a_cancelled_requests_detached_verdict_keeps_its_sign_permit() {
+    let ledger = Arc::new(ParkedLedger {
+        hold: std::sync::atomic::AtomicBool::new(true),
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    let rig = Rig::with_ledger(
+        EnforcePosture::On,
+        &[(SEAT, 1), (PEER, 2)],
+        false,
+        Some(ledger.clone()),
+    )
+    .await;
+    // Counted, so every verdict reaches the (parked) ledger.
+    rig.install_marked(1, rig.binding(&[PEER]), false, Some(1_000));
+    let sink = Sink::ok();
+
+    // AGENT_PENDING_SIGN_LIMIT sign+cancel pairs, each cancelled only once
+    // its verdict is parked at the ledger.
+    let mut sessions = Vec::new();
+    for _ in 0..AGENT_PENDING_SIGN_LIMIT {
+        let mut session = rig.accept(endpoint(2)).await;
+        {
+            let request = session.request(
+                endpoint(2),
+                rig.snapshot(),
+                sign_request(&rig.key, &sshsig("git")).into(),
+                &sink,
+            );
+            let mut request = std::pin::pin!(request);
+            tokio::select! {
+                outcome = &mut request => {
+                    panic!("a parked verdict cannot answer: {}", describe(&outcome))
+                }
+                () = ledger.entered.notified() => {}
+            }
+            // The request future is dropped here: the cancellation.
+        }
+        sessions.push(session);
+    }
+
+    // Every permit is still held by a detached verdict, so the next sign is
+    // refused at the cap rather than starting verdict number 17.
+    let mut next = rig.accept(endpoint(2)).await;
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        next.request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        ),
+    )
+    .await
+    .expect(
+        "the cap must refuse at once; a request that parked here reached a \
+         verdict, so the cancelled requests' permits were released early",
+    );
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "sign_capacity"),
+        "{}",
+        describe(&outcome)
+    );
+
+    // Control: once the detached verdicts finish, their permits come back.
+    ledger
+        .hold
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    ledger.release.notify_waiters();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let outcome = next
+                .request(
+                    endpoint(2),
+                    rig.snapshot(),
+                    sign_request(&rig.key, &sshsig("git")).into(),
+                    &sink,
+                )
+                .await;
+            if !matches!(&outcome, AgentOutcome::Refused { reason } if reason == "sign_capacity") {
+                return outcome;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the permits return once the detached verdicts finish");
+    assert!(
+        matches!(outcome, AgentOutcome::Reply(_)),
+        "{}",
         describe(&outcome)
     );
 }

@@ -456,16 +456,27 @@ fn standing_eligibility(
     Ok(())
 }
 
+/// What [`candidates`] found: the in-window records with their bindings, and
+/// the bindings of the records whose window has CLOSED.
+struct Candidates<'s> {
+    current: Vec<(CurrentGrantRecord<'s>, Binding)>,
+    /// Bindings of records past `expires_at` — never of a SCHEDULED record
+    /// (`now < not_before`). "Your grant expired" is the right answer only for
+    /// a window that has ended; one that has not begun yet is, today, simply
+    /// no grant (gortyn/4.6 review F-52).
+    expired: Vec<Binding>,
+}
+
 fn candidates<'s>(
     op: &ClassOperation<'_>,
     ctx: &VerifyCtx<'s>,
     local_device_uuid: &str,
-) -> Result<(Vec<(CurrentGrantRecord<'s>, Binding)>, bool), DenyReason> {
+) -> Result<Candidates<'s>, DenyReason> {
     let Some(set) = ctx.set else {
         return Err(DenyReason::NoGrantSet);
     };
     let class = op.class();
-    let mut expired_covering = false;
+    let mut expired = Vec::new();
     let mut out = Vec::new();
     for record in set.records() {
         let profile = record.profile();
@@ -482,16 +493,21 @@ fn candidates<'s>(
         let Some(current) = record.valid_at(ctx.now_unix) else {
             // Re-open the clock gate at `not_before` (inclusive) purely to read
             // the binding: "your grant expired" is only the right answer when
-            // the expired grant would actually have covered this operation.
-            // Flagging every out-of-window record of the same class would
-            // report expiry for operations no grant ever authorized, and — far
-            // worse — the old `out.is_empty()` guard SUPPRESSED it whenever any
-            // unrelated grant was live.
-            if let Some(at_start) = record.valid_at(record.not_before_unix())
+            // the expired grant would actually have covered this operation,
+            // which each caller judges against its own operation. Flagging
+            // every out-of-window record of the same class would report expiry
+            // for operations no grant ever authorized, and — far worse — the
+            // old `out.is_empty()` guard SUPPRESSED it whenever any unrelated
+            // grant was live.
+            //
+            // Only a window that has ENDED is kept. `valid_at` fails on both
+            // sides of the window, and a scheduled record read as expired
+            // told an operator to renew a grant that had not started yet.
+            if ctx.now_unix >= record.expires_at_unix()
+                && let Some(at_start) = record.valid_at(record.not_before_unix())
                 && let Ok(b) = decode_binding(profile, at_start.binding())
-                && binding_covers(&b, op, local_device_uuid)
             {
-                expired_covering = true;
+                expired.push(b);
             }
             continue;
         };
@@ -500,7 +516,10 @@ fn candidates<'s>(
         };
         out.push((current, binding));
     }
-    Ok((out, expired_covering))
+    Ok(Candidates {
+        current: out,
+        expired,
+    })
 }
 
 /// How fresh an installed grant set is, at one instant.
@@ -619,10 +638,16 @@ pub async fn verify(
     if !peer_is_member(op, ctx, local_device_uuid) {
         return Verdict::Deny(DenyReason::PeerNotMember);
     }
-    let (mut matched, expired_covering) = match candidates(op, ctx, local_device_uuid) {
+    let Candidates {
+        current: mut matched,
+        expired,
+    } = match candidates(op, ctx, local_device_uuid) {
         Ok(c) => c,
         Err(reason) => return Verdict::Deny(reason),
     };
+    let expired_covering = expired
+        .iter()
+        .any(|binding| binding_covers(binding, op, local_device_uuid));
     let mut worst = if expired_covering {
         DenyReason::GrantExpired
     } else {
@@ -715,7 +740,7 @@ pub fn covered(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
         return false;
     }
     match candidates(op, ctx, local_device_uuid) {
-        Ok((matched, _)) => matched.iter().any(|(record, binding)| {
+        Ok(found) => found.current.iter().any(|(record, binding)| {
             standing_eligibility(record, op.class()).is_ok()
                 && binding_covers(binding, op, local_device_uuid)
         }),
@@ -743,6 +768,13 @@ pub struct SigningRecordsNaming {
     pub named: bool,
     /// The union of those records' key fingerprints, sorted and deduplicated.
     pub keys: Vec<String>,
+    /// At least one `ssh-signing` record whose window has ENDED names this
+    /// requester — a scheduled record (not yet valid) never sets it. Read
+    /// together with `!named`: a requester named ONLY by lapsed records is
+    /// refused `grant_expired`, the reason the seat's local door gives for the
+    /// same lapse, rather than `no_matching_grant` ("you never had one"), which
+    /// calls for a different operator action (gortyn/4.6 review F-37).
+    pub named_by_expired: bool,
 }
 
 /// Every `ssh-signing` record that NAMES this requester — the key-holding
@@ -808,8 +840,17 @@ fn signing_records_for(
     if !peer_is_member(&op, ctx, local) {
         return Err(DenyReason::PeerNotMember);
     }
-    let (matched, _) = candidates(&op, ctx, local)?;
-    let mut found = SigningRecordsNaming::default();
+    let Candidates {
+        current: matched,
+        expired,
+    } = candidates(&op, ctx, local)?;
+    let mut found = SigningRecordsNaming {
+        named_by_expired: expired.iter().any(|binding| {
+            matches!(binding, Binding::SshSigningV1(binding)
+                if signing_requester_covered(binding, requester, local))
+        }),
+        ..SigningRecordsNaming::default()
+    };
     let mut keys = std::collections::BTreeSet::new();
     for (record, binding) in matched {
         let Binding::SshSigningV1(binding) = binding else {

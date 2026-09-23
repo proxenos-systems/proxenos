@@ -119,14 +119,16 @@ async fn spent_requests_keep_outcomes_when_upstream_is_unavailable() {
 #[tokio::test]
 async fn every_verdict_refusal_warns_even_after_audit_budget_exhaustion() {
     let log = tempfile::NamedTempFile::new().unwrap();
-    tracing::subscriber::set_global_default(
+    // Thread-local, never global: a second global install panics under a
+    // shared-process runner (plain `cargo test`, `gate.sh`'s fallback), and a
+    // global sink would count other tests' lines (gortyn/4.6 review F-51).
+    let _subscriber = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
             .without_time()
             .with_ansi(false)
             .with_writer(log.reopen().unwrap())
             .finish(),
-    )
-    .unwrap();
+    );
     let rig = Rig::new(EnforcePosture::On).await;
     rig.install(1, rig.binding(&[PEER]));
     let mut session = rig.accept(endpoint(2)).await;

@@ -19,7 +19,7 @@
 //! | membership set | the live handle | the request's own snapshot, threaded to the verdict, the identities filter and the naming gate |
 //! | posture | `off` serves unevaluated, `audit` serves advisory | ENFORCED at every posture |
 //! | refusals | a row each time | budgeted per (peer, reason) — a REMOTE party sets the rate |
-//! | the FAILURE byte | the client's answer to a refusal | only ever the UPSTREAM's own answer |
+//! | the FAILURE byte | the client's answer to a refusal | never on the wire: every refusal, the upstream's own FAILURE included (`upstream_failed`), crosses TYPED (P4-20) |
 //! | audit actors | the sandbox | ALL-`None`; a foreign principal rides in-payload |
 //!
 //! # The sole authority parser
@@ -96,7 +96,7 @@ use zeroize::Zeroizing;
 
 use crate::agent::{CoverageCheck, UpstreamError, micros, now_unix, read_frame, request_row};
 use crate::grants::refusal_budget::{PeerRefusalGate, RefusalBudget, RowVerdict};
-use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
+use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict_holding};
 use crate::mesh::hex;
 
 /// `direction` on every row this seat writes — the `ssh.stream_closed`
@@ -174,19 +174,83 @@ pub(crate) const AGENT_REFUSAL_WINDOW_SECS: u64 = 60;
 ///
 /// A stream refused here is answered `upstream_unavailable`, which is what it
 /// is from the requester's side, and costs no new audit vocabulary.
+///
+/// # One peer's share of it
+///
+/// A daemon-wide bound alone let ONE named requester take the whole fleet's
+/// share: identities-only streams record no key, so the sweep spares them, and
+/// the naming gate cuts a stream only at its next request, which an idle
+/// holder never sends. Two requesters × 64 idle streams held all 128, and
+/// every other member's first upstream contact was refused (gortyn/4.6 review
+/// F-19). [`AGENT_PEER_UPSTREAM_SHARE`] and [`AGENT_UPSTREAM_RESERVE`] are the
+/// fair share that answers it.
 pub(crate) const AGENT_UPSTREAM_CONNECTION_LIMIT: usize = 128;
+
+/// One peer's FAIR SHARE of [`AGENT_UPSTREAM_CONNECTION_LIMIT`]: the upstream
+/// connections it may take whenever any is free.
+///
+/// # The rule (operator ruling, 2026-09-23 — fair share with a reserve)
+///
+/// A peer holding FEWER than its share takes a permit whenever one is free. A
+/// peer at or past its share takes one ONLY IF at least
+/// [`AGENT_UPSTREAM_RESERVE`] stay free after the take. Past that it is
+/// refused `upstream_unavailable`, as at the daemon-wide bound.
+///
+/// # The derivation
+///
+/// The most streams one HONEST forwarding door can present at once is the
+/// door's driven limit — `proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT` = 32;
+/// its queued connections have no task and therefore no stream — so a busy
+/// door is always within its share, and the const-assert below ties the two.
+///
+/// # What follows from it
+///
+/// - A lone busy seat — several doors at once — can use up to the mesh
+///   layer's 64-stream per-peer bound while the fleet is quiet: beyond-share
+///   takes are refused only when they would eat into the reserve.
+/// - The starvation bound: beyond-share takes never consume the last
+///   [`AGENT_UPSTREAM_RESERVE`] permits, so any peer still within its share
+///   can always get one while the reserve lasts — one member's idle streams
+///   cannot lock every other member out.
+/// - The residual, the same as a hard per-peer cap's: four or more named
+///   requesters EACH holding their full share still exhaust the 128, because
+///   takes within a share may use the reserve.
+pub(crate) const AGENT_PEER_UPSTREAM_SHARE: usize = 32;
+
+/// Permits a peer past its [`AGENT_PEER_UPSTREAM_SHARE`] may never take: the
+/// part of [`AGENT_UPSTREAM_CONNECTION_LIMIT`] held back for peers still
+/// within theirs. One share's worth, so a member arriving at a busy seat can
+/// still bring a full door's worth of streams.
+pub(crate) const AGENT_UPSTREAM_RESERVE: usize = 32;
+
+const _: () = assert!(
+    AGENT_PEER_UPSTREAM_SHARE == proxenos_sandbox::agent::AGENT_DRIVEN_LIMIT,
+    "a peer's upstream share is one honest door's driven limit"
+);
+const _: () = assert!(
+    AGENT_UPSTREAM_RESERVE <= AGENT_UPSTREAM_CONNECTION_LIMIT - AGENT_PEER_UPSTREAM_SHARE,
+    "the reserve must leave a full share takeable before it starts"
+);
 
 /// Pending signs this daemon holds at its upstream agent across ALL peers.
 ///
-/// The per-peer turn already bounds one requester seat to ONE pending sign, so
-/// this is the fleet-wide multiplier bound decision 2 asks for — "a per-peer
-/// bound cannot bound nine peers".
+/// The per-peer turn bounds one requester seat to ONE request that reaches
+/// `served()` and the upstream, so this is the fleet-wide multiplier bound
+/// decision 2 asks for — "a per-peer bound cannot bound nine peers".
+///
+/// The turn does NOT bound verdicts. A FIN, reset or second frame cancels the
+/// request and releases the turn while its detached verdict keeps running (a
+/// ledger await can last up to 10 s), so the seat's next request can reach a
+/// verdict concurrently with it. The permit therefore rides INTO the detached
+/// verdict task (`signing_verdict_holding`) and is released only when the
+/// verdict finishes, so detached verdicts stay inside this cap (gortyn/4.6
+/// review F-21).
 ///
 /// # What this is a bound ON (gortyn/4.2 OQ6, thor / macOS, 2026-09-18)
 ///
 /// Not descriptors: each STREAM carries its own upstream connection (P4-22),
 /// dialed lazily, so a permit costs no socket. Not the per-requester bound:
-/// the turn already holds each seat to one in-flight request. It is the
+/// the turn already holds each seat to one request at the upstream. It is the
 /// FLEET'S SHARE of one resource the operator also uses — the upstream agent,
 /// a single process behind a single socket — and the local door takes no
 /// permit from this semaphore, deliberately, so the operator's own request is
@@ -205,7 +269,7 @@ pub(crate) const AGENT_UPSTREAM_CONNECTION_LIMIT: usize = 128;
 ///
 /// The operator's worst-case wait is `cap × upstream_per_sign`, measured, not
 /// assumed. From BELOW, the cap must not refuse legitimate fleet traffic: the
-/// turn bounds the fleet to one sign per member, so a cap under the fleet size
+/// turn bounds the fleet to one sign per member at the upstream, so a cap under the fleet size
 /// (9) would refuse a lawful burst. From ABOVE, 16 holds the operator to 8 ms
 /// behind a saturated fleet at the measured ed25519 upstream, 112 ms at
 /// rsa-4096, and ~1.6 s at a 100 ms hardware-backed one.
@@ -247,6 +311,12 @@ struct Inner {
     signs: Arc<tokio::sync::Semaphore>,
     /// The daemon-wide cap on OPEN upstream connections.
     upstreams: Arc<tokio::sync::Semaphore>,
+    /// How many of `upstreams`' permits each peer holds, keyed by the
+    /// TLS-verified endpoint — the fair-share rule's input. An entry no slot
+    /// references any more is pruned at the next take, so the map is bounded
+    /// by the peers holding upstream connections right now.
+    peer_upstreams:
+        std::sync::Mutex<std::collections::HashMap<MeshId, Arc<std::sync::atomic::AtomicUsize>>>,
     work: tokio_util::task::TaskTracker,
     /// Every handler/session reference is a possible producer. Keep the
     /// drain open until even aborted nested stream tasks have dropped their
@@ -263,6 +333,17 @@ impl KernelAgentHandler {
         local_id: MeshId,
         work: tokio_util::task::TaskTracker,
     ) -> Self {
+        // P4-28 on a seat whose first grant install precedes its first local
+        // client (gortyn/4.6 review F-30): the install-time WARN found no
+        // subject and said only that, and nothing re-ran it once the subject
+        // latched — so the peer authority went live silently. The latch now
+        // restates the installed peer rows. Nothing when no set is installed:
+        // the startup WARN already said so, and the first install will speak.
+        plane.on_first_subject(|plane| {
+            if let Some(set) = plane.installed() {
+                warn_changed_requester_rows(plane, &set, None);
+            }
+        });
         Self {
             inner: Arc::new(Inner {
                 plane,
@@ -276,6 +357,7 @@ impl KernelAgentHandler {
                 )),
                 signs: Arc::new(tokio::sync::Semaphore::new(AGENT_PENDING_SIGN_LIMIT)),
                 upstreams: Arc::new(tokio::sync::Semaphore::new(AGENT_UPSTREAM_CONNECTION_LIMIT)),
+                peer_upstreams: std::sync::Mutex::default(),
                 _producer: work.token(),
                 work,
             }),
@@ -292,6 +374,19 @@ impl Inner {
     /// snapshot installs (`future/0120`), and a path attacker can delay the
     /// snapshot that would detach a seat.
     ///
+    /// Retention resolves through here too ([`AgentHandler::retains_key`]),
+    /// so the expiry is re-checked by the SWEEP as well as at open and per
+    /// request: a lapsed requester's connection that served a key retains
+    /// nothing, and the supervisor's next sweep closes it — recorded
+    /// `revoked`, a membership loss (ruling 3: an expired cert is a
+    /// membership fact, not a grant omission; the supervisor classifies the
+    /// agent clause's close that way since G1's gortyn/4.6 fix, 72c44090),
+    /// never `grant-revoked`, which ruling 2 reserves for omission
+    /// (gortyn/4.6 review F-15). Completion of an in-flight request is
+    /// therefore bounded by the cert's expiry plus at most one sweep tick; a
+    /// connection that never served a key is cut at its next request
+    /// instead.
+    ///
     /// `not_after_of` answering `None` means "not a member", which the first
     /// arm has already caught; it must never read as "expired".
     fn resolve(&self, peer: MeshId, set: &AuthorizedSet, now: u64) -> Option<String> {
@@ -304,6 +399,52 @@ impl Inner {
     /// This seat's own name, per the SAME snapshot.
     fn local_seat(&self, set: &AuthorizedSet) -> Option<String> {
         set.sole_device_uuid_of(&self.local_id).map(str::to_owned)
+    }
+
+    /// Claim one upstream connection's slot for `peer` under the fair-share
+    /// rule ([`AGENT_PEER_UPSTREAM_SHARE`]). `None` is answered
+    /// `upstream_unavailable`, the WARN saying which bound was hit.
+    ///
+    /// The check and the take happen under ONE lock, which every take goes
+    /// through, so two takes cannot both see the last beyond-reserve permit
+    /// free. A release only ever frees permits, so racing one is safe.
+    fn take_upstream_slot(&self, peer: MeshId) -> Option<UpstreamSlot> {
+        use std::sync::atomic::Ordering;
+        let mut holders = self
+            .peer_upstreams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A slot holds a reference to its peer's counter, so a counter only
+        // the map references has no holder left.
+        holders.retain(|_, held| Arc::strong_count(held) > 1);
+        let held = holders.entry(peer).or_default().clone();
+        let within_share = held.load(Ordering::SeqCst) < AGENT_PEER_UPSTREAM_SHARE;
+        if !within_share && self.upstreams.available_permits() <= AGENT_UPSTREAM_RESERVE {
+            tracing::warn!(
+                target: "mesh",
+                peer = %hex(&peer),
+                share = AGENT_PEER_UPSTREAM_SHARE,
+                reserve = AGENT_UPSTREAM_RESERVE,
+                "agent tenant: this peer is past its share of upstream connections and \
+                 only the reserve is left; refusing rather than taking it from the peers \
+                 still within theirs"
+            );
+            return None;
+        }
+        let Ok(fleet) = self.upstreams.clone().try_acquire_owned() else {
+            tracing::warn!(
+                target: "mesh",
+                limit = AGENT_UPSTREAM_CONNECTION_LIMIT,
+                "agent tenant is at its daemon-wide upstream connection bound; \
+                 refusing rather than spending the operator's agent descriptors"
+            );
+            return None;
+        };
+        held.fetch_add(1, Ordering::SeqCst);
+        Some(UpstreamSlot {
+            _fleet: fleet,
+            peer: held,
+        })
     }
 
     fn gate(&self, peer: MeshId, now: u64) -> PeerRefusalGate {
@@ -458,11 +599,10 @@ impl AgentHandler for KernelAgentHandler {
                 }
             }
             Ok(found) if !found.named => {
-                inner
-                    .deny_open(peer, &requester, DenyReason::NoMatchingGrant, &gate)
-                    .await;
+                let reason = unnamed_reason(&found);
+                inner.deny_open(peer, &requester, reason, &gate).await;
                 AgentOpenVerdict::Refused {
-                    reason: DenyReason::NoMatchingGrant.as_str().to_owned(),
+                    reason: reason.as_str().to_owned(),
                 }
             }
             Ok(_) => AgentOpenVerdict::Accepted(Box::new(KeyHoldingSession::new(
@@ -496,6 +636,23 @@ impl AgentHandler for KernelAgentHandler {
     }
 }
 
+/// Why a member that no CURRENT record names is refused, at open and per
+/// request alike (gortyn/4.6 review F-37).
+///
+/// A requester named only by records whose window has ENDED is told
+/// `grant_expired` — the reason this seat's local door gives for the same
+/// lapse, and the one that sends an operator to renew rather than to mint.
+/// `grant_expired` is already registered and the dialing seat's relay gate
+/// passes it. A scheduled record never counts as expired (F-52), so a grant
+/// that has not started yet stays `no_matching_grant`.
+fn unnamed_reason(found: &proxenos_grants::SigningRecordsNaming) -> DenyReason {
+    if found.named_by_expired {
+        DenyReason::GrantExpired
+    } else {
+        DenyReason::NoMatchingGrant
+    }
+}
+
 /// The mesh appends every row this seat writes carries.
 fn stamp(row: &mut AgentRequestPayload, peer: MeshId, requester: &str, open: &AgentOpen) {
     row.peer_device_uuid = requester.to_owned();
@@ -520,7 +677,8 @@ struct KeyHoldingSession {
     /// a newer set may re-bind an endpoint to another device. The endpoint
     /// itself cannot be re-bound — it is what the TLS layer authenticated for
     /// this connection — and nothing reads this field to decide anything.
-    /// `the_stored_endpoint_is_never_an_authorization_input` is the pin.
+    /// `a_close_row_names_its_peer_by_endpoint_and_that_endpoint_decides_nothing`
+    /// is the pin.
     peer: MeshId,
     /// This STREAM's identity on the chain. A fresh uuid rather than the
     /// dialer's `correlation_id`, which is an unverified assertion and not
@@ -535,9 +693,9 @@ struct KeyHoldingSession {
     /// the stream. Lazily dialed: an idle client holds no upstream connection.
     upstream: Option<UnixStream>,
     /// Held for as long as `upstream` is open, and dropped with the session.
-    /// The permit is the CONNECTION's, not a request's: an idle stream keeps
+    /// The slot is the CONNECTION's, not a request's: an idle stream keeps
     /// its socket, so it must keep its slot.
-    upstream_permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    upstream_permit: Option<UpstreamSlot>,
     /// Counted over RECEIVED requests, from 0, for the cross-seat join.
     request_index: u64,
     tainted: bool,
@@ -564,6 +722,19 @@ impl KeyHoldingSession {
             started: Instant::now(),
             local_close: None,
         }
+    }
+}
+
+/// One upstream connection's claim: a permit of the daemon-wide bound, counted
+/// against its peer's share, both released when the stream's socket closes.
+struct UpstreamSlot {
+    _fleet: tokio::sync::OwnedSemaphorePermit,
+    peer: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Drop for UpstreamSlot {
+    fn drop(&mut self) {
+        self.peer.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -603,11 +774,16 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
 /// connected any broken exchange is TERMINAL for this stream, because
 /// resetting would silently reopen it after a possibly successful signature
 /// write.
+///
+/// `reserved` is a slot the caller already took for this exchange — a SIGN's,
+/// claimed before its verdict spends (F-18) — and is used instead of taking
+/// another.
 async fn round_trip(
     upstream: &mut Option<UnixStream>,
-    permit: &mut Option<tokio::sync::OwnedSemaphorePermit>,
-    upstreams: &Arc<tokio::sync::Semaphore>,
-    path: &std::path::Path,
+    permit: &mut Option<UpstreamSlot>,
+    reserved: Option<UpstreamSlot>,
+    inner: &Inner,
+    peer: MeshId,
     request: &[u8],
 ) -> Result<proxenos_ssh_agent_broker::framing::Frame, UpstreamError> {
     if upstream.is_none() {
@@ -615,17 +791,14 @@ async fn round_trip(
         // whole life. The operator's agent has a finite descriptor budget and
         // the local door does not queue behind this semaphore, so the fleet's
         // share of it is bounded here or nowhere.
-        let Ok(slot) = upstreams.clone().try_acquire_owned() else {
-            tracing::warn!(
-                target: "mesh",
-                limit = AGENT_UPSTREAM_CONNECTION_LIMIT,
-                "agent tenant is at its daemon-wide upstream connection bound; \
-                 refusing rather than spending the operator's agent descriptors"
-            );
-            return Err(UpstreamError::Unavailable);
+        let slot = match reserved {
+            Some(slot) => slot,
+            None => inner
+                .take_upstream_slot(peer)
+                .ok_or(UpstreamError::Unavailable)?,
         };
         *upstream = Some(
-            UnixStream::connect(path)
+            UnixStream::connect(&inner.upstream)
                 .await
                 .map_err(|_| UpstreamError::Unavailable)?,
         );
@@ -697,7 +870,9 @@ impl AgentSession for KeyHoldingSession {
                 peer,
                 "",
                 DenyReason::PeerNotMember.as_str(),
-                0,
+                // The real type byte, as its sibling refusals record it
+                // (gortyn/4.6 review F-54).
+                message.first().copied().unwrap_or_default(),
                 index,
                 &gate,
             )
@@ -718,14 +893,15 @@ impl AgentSession for KeyHoldingSession {
                 .signing_records_naming_against(Requester::Peer(&requester), &set, now)
             {
                 Ok(found) if found.named => found.keys,
-                Ok(_) => {
+                Ok(found) => {
+                    let reason = unnamed_reason(&found);
                     refuse(
                         inner,
                         connection_id,
                         open,
                         peer,
                         &requester,
-                        DenyReason::NoMatchingGrant.as_str(),
+                        reason.as_str(),
                         message.first().copied().unwrap_or_default(),
                         index,
                         &gate,
@@ -733,7 +909,7 @@ impl AgentSession for KeyHoldingSession {
                     .await;
                     *local_close = Some("mesh_closed");
                     return AgentOutcome::RefusedThenEnd {
-                        reason: DenyReason::NoMatchingGrant.as_str().to_owned(),
+                        reason: reason.as_str().to_owned(),
                     };
                 }
                 Err(reason) => {
@@ -763,7 +939,7 @@ impl AgentSession for KeyHoldingSession {
         // variant — so a refusal discovered after the core had parsed would
         // have to drop the pending, which poisons the connection. Taking it
         // here also satisfies "before upstream contact" with nothing to check.
-        let _sign_permit = if message.first() == Some(&kind::SIGN_REQUEST) {
+        let sign_permit = if message.first() == Some(&kind::SIGN_REQUEST) {
             match inner.signs.clone().try_acquire_owned() {
                 Ok(permit) => Some(permit),
                 Err(_) => {
@@ -782,6 +958,42 @@ impl AgentSession for KeyHoldingSession {
                     // The stream STAYS UP: teardown authority is the sweep's.
                     return AgentOutcome::Refused {
                         reason: "sign_capacity".into(),
+                    };
+                }
+            }
+        } else {
+            None
+        };
+
+        // A SIGN on a stream with no upstream connection yet claims its
+        // upstream slot HERE, beside the sign permit and before the verdict
+        // spends (gortyn/4.6 review F-18). Taken after, as it once was, a
+        // sign-first client arriving while every slot was held spent a
+        // counted use and wrote `grant.allowed{counted}` — then was refused
+        // `upstream_unavailable`, and a retry spent again. Stock OpenSSH lists
+        // identities first, which is why this was narrow, not why it was
+        // right: bounds come before the verdict. An identities request spends
+        // nothing, so it still claims its slot at the upstream exchange.
+        let reserved = if message.first() == Some(&kind::SIGN_REQUEST) && upstream.is_none() {
+            match inner.take_upstream_slot(peer) {
+                Some(slot) => Some(slot),
+                None => {
+                    refuse(
+                        inner,
+                        connection_id,
+                        open,
+                        peer,
+                        &requester,
+                        "upstream_unavailable",
+                        kind::SIGN_REQUEST,
+                        index,
+                        &gate,
+                    )
+                    .await;
+                    // The stream stays up, as it does for `sign_capacity`: a
+                    // transient bound is not teardown authority.
+                    return AgentOutcome::Refused {
+                        reason: "upstream_unavailable".into(),
                     };
                 }
             }
@@ -838,8 +1050,9 @@ impl AgentSession for KeyHoldingSession {
                 match round_trip(
                     upstream,
                     upstream_permit,
-                    &inner.upstreams,
-                    &inner.upstream,
+                    reserved,
+                    inner,
+                    peer,
                     &[0, 0, 0, 1, 11],
                 )
                 .await
@@ -908,7 +1121,7 @@ impl AgentSession for KeyHoldingSession {
                 .into();
                 stamp(&mut denial_row, peer, &requester, open);
                 denial_row.request_index = Some(index);
-                let decision = signing_verdict(
+                let (decision, returned) = signing_verdict_holding(
                     &inner.plane,
                     &inner.audit,
                     &inner.work,
@@ -918,8 +1131,10 @@ impl AgentSession for KeyHoldingSession {
                         kind: context.sign_kind(),
                         now,
                         // The REQUEST's snapshot, so the verdict's membership
-                        // is the one the requester was resolved from.
-                        set: Some(set.clone()),
+                        // is the one the requester was resolved from. Moved,
+                        // not cloned: nothing reads it after the verdict, and
+                        // a clone copies every member record (F-107).
+                        set: Some(set),
                         presenting_endpoint_id: hex(&peer),
                         budget: Some(gate.clone()),
                         denial_request: Some(crate::grants::signing::DenialRequest {
@@ -928,8 +1143,14 @@ impl AgentSession for KeyHoldingSession {
                             pins: inner.pins.clone(),
                         }),
                     },
+                    // Into the detached verdict task and back (F-21): a
+                    // request cancelled mid-verdict leaves the permit with
+                    // the verdict, not with the cancelled future.
+                    sign_permit,
                 )
                 .await;
+                // Held across the upstream exchange below.
+                let _sign_permit = returned;
                 grant_id = decision.grant_id.clone();
                 spent = decision.spent;
                 verdict_denied = matches!(decision.verdict, SigningVerdict::Refuse { .. });
@@ -961,9 +1182,10 @@ impl AgentSession for KeyHoldingSession {
                         match round_trip(
                             upstream,
                             upstream_permit,
-                            &inner.upstreams,
-                            &inner.upstream,
-                            &forward.upstream_frame.clone(),
+                            reserved,
+                            inner,
+                            peer,
+                            forward.upstream_frame.as_slice(),
                         )
                         .await
                         {
@@ -1036,32 +1258,7 @@ impl AgentSession for KeyHoldingSession {
             }
         }
 
-        if let Some(reason) = refused {
-            // Every refusal this seat makes crosses as a TYPED refusal with
-            // its reason (P4-20). The core's FAILURE reply is discarded: a
-            // `reply` carrying the FAILURE byte must only ever mean the
-            // UPSTREAM said so.
-            if let Some(reason) = close_after_reply {
-                *local_close = Some(reason);
-                return AgentOutcome::RefusedThenEnd {
-                    reason: refused.unwrap_or(reason).to_owned(),
-                };
-            }
-            return AgentOutcome::Refused {
-                reason: reason.to_owned(),
-            };
-        }
-        let Some(message) = inner_message(&reply) else {
-            *local_close = Some("framing");
-            return AgentOutcome::End;
-        };
-        if let Some(reason) = close_after_reply {
-            *local_close = Some(reason);
-            return AgentOutcome::RefusedThenEnd {
-                reason: reason.to_owned(),
-            };
-        }
-        AgentOutcome::Reply(message)
+        reply_outcome(refused, close_after_reply, &reply, local_close)
     }
 
     /// Exactly once per accepted stream. `requests = 0` writes NOTHING: a
@@ -1121,6 +1318,53 @@ impl AgentSession for KeyHoldingSession {
             tracing::error!(%error, "agent tenant close audit task failed");
         }
     }
+}
+
+/// What crosses the wire for one judged request, and how its close row will
+/// read. A free function over the request's final facts, so every arm is
+/// reachable from a unit test.
+///
+/// `refused` is the record's refusal reason, if any; `close_after_reply` is
+/// the CLOSE row's reason (`io` / `framing`) for an upstream fault that ends
+/// the stream. The two are never confused: a wire refusal always carries the
+/// REFUSAL's reason, and a close reason never crosses.
+fn reply_outcome(
+    refused: Option<&'static str>,
+    close_after_reply: Option<&'static str>,
+    reply: &[u8],
+    local_close: &mut Option<&'static str>,
+) -> AgentOutcome {
+    if let Some(refusal) = refused {
+        // Every refusal crosses TYPED with its reason, and the core's FAILURE
+        // reply is discarded (P4-20) — the upstream's own FAILURE included,
+        // which the core has already made `upstream_failed`. So no reply on
+        // this door ever carries the FAILURE byte.
+        let reason = refusal.to_owned();
+        return match close_after_reply {
+            Some(close) => {
+                *local_close = Some(close);
+                AgentOutcome::RefusedThenEnd { reason }
+            }
+            None => AgentOutcome::Refused { reason },
+        };
+    }
+    // A served reply. Every upstream fault resolves its pending as a REFUSAL
+    // (`unavailable` / `failed` both record one), so a close reason cannot
+    // arrive here today (gortyn/4.6 review F-100). If a broker change ever
+    // made it arrive, a release build FAILS CLOSED: the stream ends under
+    // that close reason and the reply is not sent — the fault is not
+    // silently dropped, and the close reason is not turned into a wire
+    // refusal (round 2). Debug builds say so loudly first.
+    if let Some(close) = close_after_reply {
+        debug_assert!(false, "an upstream fault resolved as a served reply");
+        *local_close = Some(close);
+        return AgentOutcome::End;
+    }
+    let Some(message) = inner_message(reply) else {
+        *local_close = Some("framing");
+        return AgentOutcome::End;
+    };
+    AgentOutcome::Reply(message)
 }
 
 /// One budgeted refusal row for a request refused before the core saw it.
@@ -1242,7 +1486,18 @@ pub(crate) fn warn_changed_requester_rows(
         else {
             continue;
         };
-        if binding.requester_device_uuids.is_empty() {
+        // The PEER requesters only. This seat's own uuid in the list is
+        // served via `allow_self_requester`'s rule, never as a peer, so a
+        // record naming only this seat names no peer — WARNing it as one
+        // over-disclosed and suppressed the "no peer can be served" INFO
+        // (gortyn/4.6 review F-31).
+        let peers: Vec<&str> = binding
+            .requester_device_uuids
+            .iter()
+            .map(String::as_str)
+            .filter(|requester| *requester != seat)
+            .collect();
+        if peers.is_empty() {
             continue;
         }
         named += 1;
@@ -1267,7 +1522,7 @@ pub(crate) fn warn_changed_requester_rows(
         tracing::warn!(
             target: "grants",
             grant_id = %current.grant_id(),
-            requesters = %binding.requester_device_uuids.join(","),
+            requesters = %peers.join(","),
             keys = %binding.key_fingerprints.join(","),
             kinds = %binding.kinds.join(","),
             any_user = binding.any_user,
