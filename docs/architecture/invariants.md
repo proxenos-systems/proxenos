@@ -4819,14 +4819,22 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   while its DETACHED verdict runs on, so that verdict carries its
   pending-sign permit into the detached task and holds it until it finishes
   (the gortyn/4.6 review's ruling on F-21). The daemon-wide bound on
-  UPSTREAM agent connections (SR-1's 128) is shared FAIRLY WITH A RESERVE
-  (the ruling on F-19): a peer holding fewer than its share of 32 (one
-  door's worth, `AGENT_DRIVEN_LIMIT`) takes a free permit; a peer at or past
-  its share takes one only if at least 32 stay free after the take, else
+  UPSTREAM agent connections (SR-1's 128, `AGENT_UPSTREAM_CONNECTION_LIMIT`)
+  is shared FAIRLY WITH A RESERVE (the ruling on F-19): a peer holding
+  fewer than its share (`AGENT_PEER_UPSTREAM_SHARE`, 32, const-asserted
+  equal to one door's worth, `AGENT_DRIVEN_LIMIT`) takes a free permit; a
+  peer at or past its share takes one only if at least the reserve
+  (`AGENT_UPSTREAM_RESERVE`, 32) stays free after the take, else
   `upstream_unavailable`. A lone busy seat therefore keeps its full
   per-peer stream bound while the fleet is quiet, and a beyond-share take
   never consumes the last 32. The residual is stated: four or more named
-  requesters each holding their full share still exhaust the 128. A
+  requesters each holding their full share still exhaust the 128. The
+  upstream slot is a bound BEFORE the verdict too (the ruling on F-18): a
+  SIGN on a stream that has no upstream connection yet claims its upstream
+  slot beside its pending-sign permit, before the verdict can spend. A
+  refusal there is `upstream_unavailable`, written as a budgeted refusal
+  row: the stream stays up, nothing is spent and no key is recorded, so a
+  retry once a slot frees spends the use exactly once. A
   daemon-wide pending-sign semaphore (`AGENT_PENDING_SIGN_LIMIT`) is the
   fleet-wide multiplier and refuses
   `sign_capacity` on the MESSAGE TYPE byte, before the core parses — a refusal

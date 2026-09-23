@@ -1943,7 +1943,8 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   grant set does not free the permits: an identities-only stream records no
   key, so the sweep spares it (decision 7), and the naming gate cuts it only
   at its next request, which an idle holder never sends.
-  **The predicate.** Each peer has a SHARE of **32**, derived rather than
+  **The predicate** (`AGENT_PEER_UPSTREAM_SHARE` and
+  `AGENT_UPSTREAM_RESERVE` in `mesh_agent.rs`). Each peer has a SHARE of **32**, derived rather than
   chosen: it is the most streams one honest forwarding door can present at
   once (the per-door cap, `AGENT_DRIVEN_LIMIT`, P4-45), and a const
   assertion ties the share to that cap. A peer holding FEWER permits than its
