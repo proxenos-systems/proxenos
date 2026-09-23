@@ -2860,6 +2860,45 @@ mod tests {
         );
     }
 
+    /// The same rule over the SERVING path, which the test above never
+    /// reaches: it decodes with prost directly, so a frame reader that
+    /// refused bytes outrunning the fields it knows left it green
+    /// (future/0140). Here the open arrives on the wire with an unknown
+    /// field, and the stream is ACCEPTED with the handler seeing the open.
+    #[tokio::test]
+    async fn an_open_with_an_unknown_field_is_accepted_over_the_serving_path() {
+        let mut body = open_frame().encode_to_vec();
+        body.extend_from_slice(&[(9 << 3) | 2, 3, b'a', b'b', b'c']);
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let mut rig = StreamRig::start(handler, observed);
+        rig.write(&framed_claim(u32::try_from(body.len()).unwrap(), &body))
+            .await;
+        let mut header = [0u8; 4];
+        let answered = tokio::time::timeout(PATIENCE, rig.client.read_exact(&mut header))
+            .await
+            .expect("the open must be answered");
+        assert!(
+            answered.is_ok(),
+            "an open carrying an unknown field must be ANSWERED, not reset as a \
+             violation: {answered:?}"
+        );
+        let mut decision = vec![0u8; u32::from_be_bytes(header) as usize];
+        rig.client.read_exact(&mut decision).await.unwrap();
+        assert!(
+            matches!(
+                AgentDecision::decode(decision.as_slice()).unwrap().body,
+                Some(agent_decision::Body::Accepted(_))
+            ),
+            "an unknown field must not make an otherwise-valid open malformed"
+        );
+        assert_eq!(
+            rig.observed.lock().unwrap().opens.len(),
+            1,
+            "the handler judged the open"
+        );
+        let _ = rig.finish().await;
+    }
+
     // -------------------------------------------------------------------
     // P4-3 — the caps, on the LENGTH CLAIM, before allocation
     // -------------------------------------------------------------------
@@ -2936,10 +2975,18 @@ mod tests {
             .await
             .unwrap();
         client.flush().await.unwrap();
-        let err = wire
-            .read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN)
-            .await
-            .expect_err("one byte over the cap must be refused");
+        // Bounded, like the open cap's test: an admitted claim PARKS on a body
+        // that never comes, and this turns that into an assertion.
+        let err = tokio::time::timeout(
+            Duration::from_secs(2),
+            wire.read_frame::<AgentFrame>(AGENT_MAX_FRAME_LEN),
+        )
+        .await
+        .expect(
+            "one byte over the cap must be refused on the HEADER — a read that parks here \
+             means the claim was admitted",
+        )
+        .expect_err("one byte over the cap must be refused");
         assert!(
             matches!(err, AgentFrameError::TooLarge { .. }),
             "got {err:?}"
@@ -3144,12 +3191,21 @@ mod tests {
 
         rig.write(&unknown).await;
         tokio::time::sleep(PROGRESS_INTERVAL / 2).await;
+        assert!(
+            !rig.task.is_finished(),
+            "an absent or unrecognized body after acceptance is IGNORED: the stream stays up"
+        );
         rig.write(&unknown).await;
         // Past one interval from ACCEPTANCE: the cadence must have fired
-        // once, from acceptance, not from the last ignored frame.
-        let progress: AgentFrame = tokio::time::timeout(PROGRESS_INTERVAL, rig.read())
-            .await
-            .unwrap();
+        // once, from acceptance, not from the last ignored frame. The window
+        // closes BEFORE a cadence re-armed by that frame would fire (one
+        // interval after it), so that bug cannot tie with the deadline.
+        let progress: AgentFrame = tokio::time::timeout(
+            PROGRESS_INTERVAL - Duration::from_secs(1),
+            rig.read(),
+        )
+        .await
+        .expect("the cadence must fire one interval after ACCEPTANCE, not after an ignored frame");
         assert!(
             matches!(progress.body, Some(agent_frame::Body::Progress(_))),
             "the cadence must not be pushed out by ignored frames"
@@ -3192,6 +3248,109 @@ mod tests {
             ended.is_empty(),
             "an unaccepted stream must not report through `ended`: {ended:?}"
         );
+    }
+
+    /// The next frame off a dialer-side duplex that is not progress, or
+    /// `None` once the stream has ended.
+    async fn next_non_progress(client: &mut tokio::io::DuplexStream) -> Option<AgentFrame> {
+        loop {
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).await.ok()?;
+            let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+            client.read_exact(&mut body).await.ok()?;
+            let frame = AgentFrame::decode(body.as_slice()).unwrap();
+            if !matches!(frame.body, Some(agent_frame::Body::Progress(_))) {
+                return Some(frame);
+            }
+        }
+    }
+
+    /// Hand a fresh stream to a [`QueuedConn`]'s accept loop, write `open`,
+    /// and read the decision back.
+    async fn queue_stream(
+        incoming: &mpsc::UnboundedSender<Box<dyn MeshStream>>,
+        open: &AgentOpenFrame,
+    ) -> (tokio::io::DuplexStream, AgentDecision) {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        incoming
+            .send(Box::new(PlainMeshStream::new(server)))
+            .unwrap();
+        client.write_all(&framed(open)).await.unwrap();
+        client.flush().await.unwrap();
+        let mut header = [0u8; 4];
+        client.read_exact(&mut header).await.unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        client.read_exact(&mut body).await.unwrap();
+        (client, AgentDecision::decode(body.as_slice()).unwrap())
+    }
+
+    /// P4-5's "THAT stream only", at the SERVER (future/0140): the test above
+    /// runs one stream, so nothing in it could see a timeout that ended more.
+    /// Here an ACCEPTED stream shares the connection — the real accept loop —
+    /// with one whose opener stays silent, and it must still be served after
+    /// the silent one's first-frame timeout ends it.
+    #[tokio::test(start_paused = true)]
+    async fn a_first_frame_timeout_leaves_the_connections_other_streams_up() {
+        let (handler, observed) =
+            StubHandler::accepting(vec![AgentOutcome::Reply(b"sig".to_vec().into())]);
+        let (streams, incoming) = mpsc::unbounded_channel();
+        let conn = Arc::new(QueuedConn {
+            incoming: tokio::sync::Mutex::new(incoming),
+        });
+        let (tx, _events) = mpsc::channel(16);
+        let serve = tokio::spawn(serve_agent_conn(
+            conn,
+            handler,
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            ConnKey {
+                peer: [7u8; 32],
+                id: 1,
+            },
+            Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT)),
+            tx,
+            CancellationToken::new(),
+        ));
+        let (mut live, decision) = queue_stream(&streams, &open_frame()).await;
+        assert!(matches!(
+            decision.body,
+            Some(agent_decision::Body::Accepted(_))
+        ));
+        let (mut silent, server) = tokio::io::duplex(1 << 16);
+        streams
+            .send(Box::new(PlainMeshStream::new(server)))
+            .unwrap();
+        tokio::time::sleep(FIRST_FRAME_TIMEOUT + Duration::from_secs(1)).await;
+        let mut rest = Vec::new();
+        tokio::time::timeout(Duration::from_secs(1), silent.read_to_end(&mut rest))
+            .await
+            .expect("the silent stream ended at its first-frame timeout")
+            .unwrap();
+
+        live.write_all(&framed(&request_frame(b"sign".to_vec())))
+            .await
+            .unwrap_or_else(|e| {
+                panic!(
+                    "a first-frame timeout ends THAT stream only: the connection's \
+                     accepted stream is gone ({e})"
+                )
+            });
+        live.flush().await.unwrap();
+        let reply = tokio::time::timeout(PATIENCE, next_non_progress(&mut live))
+            .await
+            .expect("the live stream answers");
+        assert_eq!(
+            reply,
+            Some(reply_frame(b"sig".to_vec())),
+            "a first-frame timeout ends THAT stream only: the connection's accepted \
+             stream must still be served"
+        );
+        assert!(
+            observed.lock().unwrap().ended.is_empty(),
+            "the live stream has not ended"
+        );
+        drop(live);
+        drop(streams);
+        let _ = tokio::time::timeout(PATIENCE, serve).await;
     }
 
     // -------------------------------------------------------------------
@@ -3654,6 +3813,234 @@ mod tests {
         assert_eq!(slots.held(), 0, "the slot must come back on every path");
     }
 
+    /// Accepts an open iff it carries the attestation slot; its sessions
+    /// refuse a request whose message is `refuse` and answer `sig` to any
+    /// other, recording every `ended`.
+    struct GateBySlot {
+        ended: Arc<Mutex<Vec<(AgentStreamEnd, u64)>>>,
+    }
+
+    struct AnswerOrRefuse {
+        ended: Arc<Mutex<Vec<(AgentStreamEnd, u64)>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentHandler for GateBySlot {
+        async fn open(&self, _p: MeshId, _s: AuthorizedSet, open: AgentOpen) -> AgentOpenVerdict {
+            if open.principal.is_none() {
+                return AgentOpenVerdict::Refused {
+                    reason: "no_matching_grant".into(),
+                };
+            }
+            AgentOpenVerdict::Accepted(Box::new(AnswerOrRefuse {
+                ended: self.ended.clone(),
+            }))
+        }
+        fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+            true
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AgentSession for AnswerOrRefuse {
+        async fn request(
+            &mut self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            message: Zeroizing<Vec<u8>>,
+            _keys: &dyn AgentKeySink,
+        ) -> AgentOutcome {
+            if message.as_slice() == b"refuse" {
+                AgentOutcome::Refused {
+                    reason: "key_not_covered".into(),
+                }
+            } else {
+                AgentOutcome::Reply(b"sig".to_vec().into())
+            }
+        }
+        async fn ended(self: Box<Self>, end: AgentStreamEnd, requests: u64) {
+            self.ended.lock().unwrap().push((end, requests));
+        }
+    }
+
+    /// P4-6, "the connection stands, and a peer cannot drop its own live
+    /// streams by opening one it knows will refuse" (future/0140): every
+    /// refusal test above runs ONE stream, so a refusal that tore down the
+    /// whole connection was invisible to them. Here stream A is accepted on a
+    /// connection served by the real accept loop; B is refused by the handler
+    /// at open, C is refused `malformed` by the mesh layer at open, and one of
+    /// A's own requests is refused — and after EACH, A still answers.
+    #[tokio::test]
+    async fn a_refusal_ends_at_most_its_stream_and_the_connection_stands() {
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let (streams, incoming) = mpsc::unbounded_channel();
+        let conn = Arc::new(QueuedConn {
+            incoming: tokio::sync::Mutex::new(incoming),
+        });
+        let (tx, _events) = mpsc::channel(16);
+        let serve = tokio::spawn(serve_agent_conn(
+            conn,
+            Arc::new(GateBySlot {
+                ended: ended.clone(),
+            }),
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            ConnKey {
+                peer: [7u8; 32],
+                id: 1,
+            },
+            Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT)),
+            tx,
+            CancellationToken::new(),
+        ));
+        async fn a_still_answers(a: &mut tokio::io::DuplexStream, after: &str) {
+            a.write_all(&framed(&request_frame(b"sign".to_vec())))
+                .await
+                .unwrap_or_else(|e| panic!("after {after}: A's stream is gone ({e})"));
+            a.flush().await.unwrap();
+            let reply = tokio::time::timeout(PATIENCE, next_non_progress(a))
+                .await
+                .unwrap_or_else(|_| panic!("after {after}: A must answer"));
+            assert_eq!(
+                reply,
+                Some(reply_frame(b"sig".to_vec())),
+                "after {after}: a refusal ends at most ITS stream — the connection's \
+                 accepted stream A must still be served"
+            );
+        }
+
+        let (mut a, decision) = queue_stream(&streams, &open_frame()).await;
+        assert!(matches!(
+            decision.body,
+            Some(agent_decision::Body::Accepted(_))
+        ));
+
+        let unattributed = AgentOpenFrame {
+            correlation_id: CORRELATION.into(),
+            principal: None,
+        };
+        let (_b, decision) = queue_stream(&streams, &unattributed).await;
+        assert!(
+            matches!(
+                decision.body,
+                Some(agent_decision::Body::Refused(AgentRefused { ref reason }))
+                    if reason == "no_matching_grant"
+            ),
+            "the fixture refuses B at open: {decision:?}"
+        );
+        a_still_answers(&mut a, "B's open was refused by the handler").await;
+
+        let mut malformed = open_frame();
+        malformed.correlation_id = "not-a-uuid".into();
+        let (_c, decision) = queue_stream(&streams, &malformed).await;
+        assert!(
+            matches!(
+                decision.body,
+                Some(agent_decision::Body::Refused(AgentRefused { ref reason }))
+                    if reason == "malformed"
+            ),
+            "the mesh layer refuses C at open: {decision:?}"
+        );
+        a_still_answers(&mut a, "C's open was refused malformed").await;
+
+        a.write_all(&framed(&request_frame(b"refuse".to_vec())))
+            .await
+            .unwrap();
+        a.flush().await.unwrap();
+        let refused = tokio::time::timeout(PATIENCE, next_non_progress(&mut a))
+            .await
+            .expect("A answers its refused request");
+        assert!(
+            matches!(
+                refused,
+                Some(AgentFrame {
+                    body: Some(agent_frame::Body::Refused(AgentRefused { ref reason }))
+                }) if reason == "key_not_covered"
+            ),
+            "the fixture refuses A's request: {refused:?}"
+        );
+        a_still_answers(&mut a, "A's own request was refused").await;
+
+        assert!(
+            ended.lock().unwrap().is_empty(),
+            "no accepted stream has ended: {:?}",
+            ended.lock().unwrap()
+        );
+        drop(a);
+        assert!(
+            until(|| ended.lock().unwrap().clone() == vec![(AgentStreamEnd::Fin, 4)]).await,
+            "A ends once, at its own FIN, having carried four requests: {:?}",
+            ended.lock().unwrap()
+        );
+        drop(streams);
+        let _ = tokio::time::timeout(PATIENCE, serve).await;
+    }
+
+    /// P4-6, "`ended` ... never for an unaccepted one" (future/0140). Every
+    /// other unaccepted path has no session to report through; this one does:
+    /// the handler ACCEPTED, but the acceptance frame could not be written,
+    /// so the stream was never accepted as far as either seat's record goes.
+    #[tokio::test]
+    async fn an_acceptance_that_cannot_be_written_never_reports_ended() {
+        struct BrokenPipe;
+        impl tokio::io::AsyncWrite for BrokenPipe {
+            fn poll_write(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                _buf: &[u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+        let stream = tokio::io::join(std::io::Cursor::new(framed(&open_frame())), BrokenPipe);
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+        let slot = slots.try_acquire().unwrap();
+        let (tx, _events) = mpsc::channel(16);
+        tokio::time::timeout(
+            PATIENCE,
+            serve_one_agent_stream(
+                AgentWire::new(Box::new(PlainMeshStream::new(stream))),
+                [8u8; 32],
+                ConnKey {
+                    peer: [8u8; 32],
+                    id: 1,
+                },
+                handler,
+                Arc::new(RwLock::new(AuthorizedSet::default())),
+                tx,
+                slot,
+                CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("an unwritable acceptance ends the stream");
+        let obs = observed.lock().unwrap();
+        assert_eq!(
+            obs.opens.len(),
+            1,
+            "the handler accepted: the fixture reaches the one unaccepted path that holds a session"
+        );
+        assert!(
+            obs.ended.is_empty(),
+            "an acceptance that was never written leaves the stream unaccepted, so \
+             `ended` must not be called: {:?}",
+            obs.ended
+        );
+        assert_eq!(slots.held(), 0, "the slot comes back");
+    }
+
     /// A session that parks in `request` until released, and reports what it
     /// saw. The instrument behind every turn test below: "B's `request` has
     /// not been called" is only observable if A can be held.
@@ -4015,6 +4402,221 @@ mod tests {
         drop(b);
         let _ = tokio::time::timeout(Duration::from_secs(5), task_a).await;
         let _ = tokio::time::timeout(Duration::from_secs(5), task_b).await;
+    }
+
+    /// Each request's message and the size of the set it was handed.
+    type Seen = Arc<Mutex<Vec<(Vec<u8>, usize)>>>;
+
+    /// The turn pins' session: records each request into `seen`, parks until
+    /// `release` when the message is `park_on`, then answers a reply of
+    /// `reply_len` bytes.
+    #[derive(Clone)]
+    struct TurnSession {
+        seen: Seen,
+        release: Arc<tokio::sync::Notify>,
+        park_on: Option<Vec<u8>>,
+        reply_len: usize,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentSession for TurnSession {
+        async fn request(
+            &mut self,
+            _peer: MeshId,
+            set: AuthorizedSet,
+            message: Zeroizing<Vec<u8>>,
+            _keys: &dyn AgentKeySink,
+        ) -> AgentOutcome {
+            let parks = self.park_on.as_deref() == Some(message.as_slice());
+            self.seen
+                .lock()
+                .unwrap()
+                .push((message.to_vec(), set.len()));
+            if parks {
+                self.release.notified().await;
+            }
+            AgentOutcome::Reply(Zeroizing::new(vec![0x0e; self.reply_len]))
+        }
+        async fn ended(self: Box<Self>, _end: AgentStreamEnd, _requests: u64) {}
+    }
+
+    #[async_trait::async_trait]
+    impl AgentHandler for TurnSession {
+        async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
+            AgentOpenVerdict::Accepted(Box::new(self.clone()))
+        }
+        fn retains_key(&self, _p: MeshId, _s: &AuthorizedSet, _k: &str) -> bool {
+            true
+        }
+    }
+
+    /// One serving stream on `gates`, reading `authorized` per request, over a
+    /// pipe of `capacity` bytes; the open is driven and the acceptance read.
+    async fn turn_stream(
+        gates: &Arc<AgentPeerSlots>,
+        handler: &TurnSession,
+        id: u64,
+        authorized: &Arc<RwLock<AuthorizedSet>>,
+        capacity: usize,
+    ) -> (
+        tokio::io::DuplexStream,
+        tokio::task::JoinHandle<()>,
+        mpsc::Receiver<Event>,
+    ) {
+        let (mut client, server) = tokio::io::duplex(capacity);
+        let (tx, events) = mpsc::channel(16);
+        let task = tokio::spawn(serve_one_agent_stream(
+            AgentWire::new(Box::new(PlainMeshStream::new(server))),
+            [3u8; 32],
+            ConnKey {
+                peer: [3u8; 32],
+                id,
+            },
+            Arc::new(handler.clone()),
+            authorized.clone(),
+            tx,
+            gates.try_acquire().expect("a free stream slot"),
+            CancellationToken::new(),
+        ));
+        client.write_all(&framed(&open_frame())).await.unwrap();
+        client.flush().await.unwrap();
+        let mut header = [0u8; 4];
+        client.read_exact(&mut header).await.unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+        client.read_exact(&mut body).await.unwrap();
+        (client, task, events)
+    }
+
+    /// **gortyn/4.2 P4-26, the pin its normative text prescribes**: "holding
+    /// A's reply WRITE and asserting B's `request` has not been called". The
+    /// test above holds A inside `request()`, and a 3-byte reply never parks
+    /// its pipe, so a turn released between `request()` and the write passed
+    /// it (future/0140). Here A's `request()` returns at once with a reply
+    /// larger than A's 64-byte pipe, and the test does not read it: A's reply
+    /// write PARKS, and the turn must still be held.
+    #[tokio::test]
+    async fn the_turn_is_released_only_after_the_reply_write() {
+        let session = TurnSession {
+            seen: Arc::new(Mutex::new(Vec::new())),
+            release: Arc::new(tokio::sync::Notify::new()),
+            park_on: None,
+            reply_len: 16 * 1024,
+        };
+        let messages = || -> Vec<Vec<u8>> {
+            session
+                .seen
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(m, _)| m.clone())
+                .collect()
+        };
+        let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let (mut a, task_a, _events_a) = turn_stream(&gates, &session, 1, &authorized, 64).await;
+        let (mut b, task_b, _events_b) =
+            turn_stream(&gates, &session, 2, &authorized, 1 << 20).await;
+
+        a.write_all(&framed(&request_frame(b"A".to_vec())))
+            .await
+            .unwrap();
+        a.flush().await.unwrap();
+        assert!(
+            until(|| messages() == vec![b"A".to_vec()]).await,
+            "A's request reaches the handler"
+        );
+        b.write_all(&framed(&request_frame(b"B".to_vec())))
+            .await
+            .unwrap();
+        b.flush().await.unwrap();
+        // Long enough for B to have been served had the turn been free.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(
+            messages(),
+            vec![b"A".to_vec()],
+            "B's `request` must NOT be called while A's reply WRITE is parked: the turn \
+             is released only after the reply is written"
+        );
+        assert!(
+            gates.turn_is_held(),
+            "A's parked write still holds the turn"
+        );
+
+        // Reading A's reply lets its write finish, and the turn passes to B.
+        let reply = tokio::time::timeout(PATIENCE, next_non_progress(&mut a))
+            .await
+            .expect("A's reply arrives once it is read");
+        assert!(matches!(
+            reply,
+            Some(AgentFrame {
+                body: Some(agent_frame::Body::Reply(AgentReply { ref message }))
+            }) if message.len() == 16 * 1024
+        ));
+        assert!(
+            until(|| messages().len() == 2).await,
+            "B is served once A's write completes"
+        );
+        drop(a);
+        drop(b);
+        let _ = tokio::time::timeout(PATIENCE, task_a).await;
+        let _ = tokio::time::timeout(PATIENCE, task_b).await;
+    }
+
+    /// P4-26, "the turn is taken BEFORE the snapshot" (future/0140): a request
+    /// that waited for the turn is judged against the set current when its
+    /// turn COMES, never the one it queued under — "a narrowing installed
+    /// meanwhile is judged by B's verdict". The set's size is the marker: B
+    /// queues under the empty set, a two-member set is installed while it
+    /// waits, and B's `request` must be handed the two-member set.
+    #[tokio::test]
+    async fn a_queued_request_is_judged_against_the_set_current_when_its_turn_comes() {
+        let session = TurnSession {
+            seen: Arc::new(Mutex::new(Vec::new())),
+            release: Arc::new(tokio::sync::Notify::new()),
+            park_on: Some(b"A".to_vec()),
+            reply_len: 3,
+        };
+        let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let (mut a, task_a, _events_a) =
+            turn_stream(&gates, &session, 1, &authorized, 1 << 16).await;
+        let (mut b, task_b, _events_b) =
+            turn_stream(&gates, &session, 2, &authorized, 1 << 16).await;
+
+        a.write_all(&framed(&request_frame(b"A".to_vec())))
+            .await
+            .unwrap();
+        a.flush().await.unwrap();
+        assert!(
+            until(|| session.seen.lock().unwrap().len() == 1).await,
+            "A parks at the handler, holding the turn"
+        );
+        b.write_all(&framed(&request_frame(b"B".to_vec())))
+            .await
+            .unwrap();
+        b.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(session.seen.lock().unwrap().len(), 1, "B is queued");
+
+        *authorized.write().unwrap() = two_member_set(
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        session.release.notify_waiters();
+        assert!(
+            until(|| session.seen.lock().unwrap().len() == 2).await,
+            "B is served once A releases the turn"
+        );
+        assert_eq!(
+            session.seen.lock().unwrap().clone(),
+            vec![(b"A".to_vec(), 0), (b"B".to_vec(), 2)],
+            "B's request must be handed the set installed while it was QUEUED: the \
+             snapshot is taken after the turn, never before it"
+        );
+        drop(a);
+        drop(b);
+        let _ = tokio::time::timeout(PATIENCE, task_a).await;
+        let _ = tokio::time::timeout(PATIENCE, task_b).await;
     }
 
     /// A stream that ends while QUEUED leaves the queue: its session's
@@ -4525,7 +5127,14 @@ mod tests {
                 .unwrap();
             client.write_all(&framed(&open_frame())).await.unwrap();
             let mut header = [0u8; 4];
-            client.read_exact(&mut header).await.unwrap();
+            // Bounded: "never a hang" is half the obligation, and an unbounded
+            // read would turn a parked over-bound stream into a harness timeout.
+            tokio::time::timeout(Duration::from_secs(5), client.read_exact(&mut header))
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("stream {i}: every stream is ANSWERED, the over-bound one included — never left hanging")
+                })
+                .unwrap();
             let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
             client.read_exact(&mut body).await.unwrap();
             let decision = AgentDecision::decode(body.as_slice()).unwrap();
@@ -6491,7 +7100,7 @@ mod tests {
                 }
                 std::future::pending::<()>().await;
             });
-            let (conn, _closes) = DialerConn::new(vec![]);
+            let (conn, closes) = DialerConn::new(vec![]);
             let started = tokio::time::Instant::now();
             // The outer bound only turns a missing deadline into a failure
             // rather than a hang.
@@ -6512,6 +7121,14 @@ mod tests {
                 result.map(|_| ())
             );
             assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
+            // P4-5, "ends that stream ONLY" (future/0140): the timeout is not
+            // authority to close the connection the stream rode.
+            assert!(
+                closes.lock().unwrap().is_empty(),
+                "reads_the_open={reads_the_open}: a first-frame timeout ends THAT stream \
+                 only — the connection must not be closed: {:?}",
+                closes.lock().unwrap()
+            );
             far.abort();
         }
     }
