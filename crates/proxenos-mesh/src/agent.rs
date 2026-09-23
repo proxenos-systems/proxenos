@@ -6294,6 +6294,45 @@ mod tests {
         leg.abort();
     }
 
+    /// gortyn/4.6 review F-57: the agent dial leg's twin of the ssh leg's
+    /// `supervisor_shutdown_while_registration_is_queued_closes_without_opening`.
+    /// Supervisor shutdown can win with `AgentOutbound` still queued. Closing
+    /// the receiver must wake the acknowledgment wait, explicitly close the
+    /// unregistered connection, and leave its first stream unopened.
+    #[tokio::test]
+    async fn supervisor_shutdown_while_agent_registration_is_queued_closes_without_opening() {
+        let (_theirs, ours) = tokio::io::duplex(64);
+        let (conn, closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
+        let (loop_tx, mut loop_rx) = mpsc::channel(1);
+        let conn_for_open: Arc<dyn MeshConn> = conn.clone();
+        let open =
+            tokio::spawn(
+                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
+            );
+        let queued = loop_rx.recv().await.unwrap();
+        let Event::AgentOutbound { registered, .. } = queued else {
+            panic!("expected AgentOutbound");
+        };
+
+        loop_rx.close();
+        let outcome = tokio::time::timeout(PATIENCE, open)
+            .await
+            .expect("loop closure wakes the registration wait within the bound")
+            .unwrap();
+        assert!(
+            matches!(outcome, Err(A2aCallError::SupervisorStopped)),
+            "shutdown preserves the supervisor-stopped error"
+        );
+        assert_eq!(
+            closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"shutdown".to_vec())]
+        );
+        assert_eq!(conn.streams.lock().unwrap().len(), 1);
+        drop(registered);
+    }
+
     /// The far end of one accepted stream: read the open, accept it, answer
     /// one request with `sig`. Returns the open it saw.
     async fn accept_and_answer_one(stream: Box<dyn MeshStream>) -> AgentOpenFrame {

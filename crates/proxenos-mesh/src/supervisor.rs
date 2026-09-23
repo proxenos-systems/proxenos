@@ -12002,6 +12002,175 @@ mod tests {
         assert!(Arc::ptr_eq(&outbound[0].conn, &candidate_conn));
     }
 
+    /// gortyn/4.6 review F-57: the AGENT dial leg's twin of
+    /// `a_fresh_candidate_replaces_the_exact_canonical_that_fails_to_open` —
+    /// the agent leg carries its own copy of the ssh leg's logic
+    /// (`crate::agent::open_registered_stream`, `select_dialed_agent`), which
+    /// only liveness tests reached. The ssh test's doc, verbatim:
+    ///
+    /// A canonical can die after it is selected but before `open_stream`.
+    /// Keep the fresh candidate alive until that open succeeds; on failure,
+    /// re-submit it with the exact failed Arc. The loop then removes only
+    /// that stale entry and registers the candidate before opening it. A
+    /// mutant that closes the candidate at first selection, or that ignores
+    /// the stale token and keeps reselecting the dead entry, fails this pin.
+    /// The second half sends the OLD stale token after replacement and proves
+    /// pointer identity protects the newer canonical from a late retry.
+    #[tokio::test]
+    async fn a_fresh_agent_candidate_replaces_the_exact_canonical_that_fails_to_open() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snapshot, SnapshotSource::File)
+                .installed()
+        );
+
+        let stale = SeededConn::with_alpn(id_d, crate::AGENT_ALPN, vec![]);
+        let stale_conn: Arc<dyn MeshConn> = Arc::new(stale.clone());
+        assert!(core.register(stale_conn.clone(), Direction::WeDialed));
+        let (_far_one, near_one) = tokio::io::duplex(64);
+        let (_far_two, near_two) = tokio::io::duplex(64);
+        let candidate = SeededConn::with_alpn(
+            id_d,
+            crate::AGENT_ALPN,
+            vec![
+                Box::new(PlainMeshStream::new(near_one)) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(near_two)) as Box<dyn MeshStream>,
+            ],
+        );
+        let candidate_conn: Arc<dyn MeshConn> = Arc::new(candidate.clone());
+        let (loop_tx, mut loop_rx) = mpsc::channel(2);
+        let open = {
+            let conn = candidate_conn.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::agent::open_registered_stream(conn, None, &tx).await })
+        };
+
+        let first = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("the fresh candidate reaches its first selection")
+            .expect("the synthetic supervisor channel stays open");
+        assert!(
+            matches!(&first, Event::AgentOutbound { stale: None, .. }),
+            "the candidate has not sampled the current canonical yet"
+        );
+        core.on_event(first);
+
+        let retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("failed canonical open re-submits the candidate")
+            .expect("the synthetic supervisor channel stays open");
+        match &retry {
+            Event::AgentOutbound { conn, stale, .. } => {
+                assert!(Arc::ptr_eq(conn, &candidate_conn));
+                assert!(
+                    stale
+                        .as_ref()
+                        .is_some_and(|failed| Arc::ptr_eq(failed, &stale_conn)),
+                    "replacement evidence names the exact failed canonical"
+                );
+            }
+            _ => panic!("expected the retried AgentOutbound"),
+        }
+        assert_eq!(
+            candidate.streams.lock().unwrap().len(),
+            2,
+            "the fallback remains unused until replacement registration"
+        );
+        core.on_event(retry);
+
+        let (selected, stream) = tokio::time::timeout(Duration::from_secs(5), open)
+            .await
+            .expect("the registered fallback opens within the bound")
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&selected, &candidate_conn));
+        drop(stream);
+        assert_eq!(
+            stale.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"agent-cache-stale".to_vec())]
+        );
+        assert!(candidate.closes.lock().unwrap().is_empty());
+
+        // A second leg was already carrying evidence that stale_conn failed,
+        // but its retry arrives only after candidate_conn replaced it. Exact
+        // Arc identity must select the newer canonical, never evict it merely
+        // because the event carries SOME stale token.
+        let (_late_far, late_near) = tokio::io::duplex(64);
+        let late_candidate = SeededConn::with_alpn(
+            id_d,
+            crate::AGENT_ALPN,
+            vec![Box::new(PlainMeshStream::new(late_near)) as Box<dyn MeshStream>],
+        );
+        let late_conn: Arc<dyn MeshConn> = Arc::new(late_candidate.clone());
+        let late_open = {
+            let conn = late_conn.clone();
+            let stale = stale_conn.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move {
+                crate::agent::open_registered_stream(conn, Some(stale), &tx).await
+            })
+        };
+        let late_retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("the late retry reaches canonical selection")
+            .expect("the synthetic supervisor channel stays open");
+        core.on_event(late_retry);
+        let (late_selected, late_stream) = tokio::time::timeout(Duration::from_secs(5), late_open)
+            .await
+            .expect("the late retry joins the newer canonical")
+            .unwrap()
+            .unwrap();
+        assert!(
+            Arc::ptr_eq(&late_selected, &candidate_conn),
+            "an old stale token cannot replace the newer canonical"
+        );
+        drop(late_stream);
+        assert!(candidate.streams.lock().unwrap().is_empty());
+        assert_eq!(
+            late_candidate.streams.lock().unwrap().len(),
+            1,
+            "the late physical candidate is never used"
+        );
+        assert_eq!(
+            late_candidate.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"agent-cache-coalesced".to_vec())]
+        );
+        assert!(candidate.closes.lock().unwrap().is_empty());
+        let outbound: Vec<_> = core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Agent && c.direction == Direction::WeDialed)
+            .collect();
+        assert_eq!(outbound.len(), 1);
+        assert!(Arc::ptr_eq(&outbound[0].conn, &candidate_conn));
+    }
+
     /// **The dial arm's cache hit (gortyn/2.1 P2-2): a live `WeDialed` ssh
     /// registry entry is handed to the leg, and no fresh dial happens.** The
     /// injected entry's conn carries a seeded stream whose far end runs the
