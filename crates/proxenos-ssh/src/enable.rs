@@ -1267,6 +1267,46 @@ mod tests {
         );
     }
 
+    /// gortyn/4.6 review F-73, round 2: the tables below pin the predicates,
+    /// but only the CALL decides what they are handed. The socket's owner
+    /// arm cannot be reached through the real function without a second real
+    /// uid (a foreign uid fails the directory first), so a call passing `uid`
+    /// as the owner would stay green everywhere else — pin the calls' text.
+    #[cfg(unix)]
+    #[test]
+    fn the_door_check_hands_the_predicates_the_lstat_facts() {
+        let source = include_str!("enable.rs");
+        let production = &source[..source
+            .find(concat!("#[cfg(test)]\n", "mod tests {"))
+            .expect("the test module moved")];
+        let squashed: String = production
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .replace(",)", ")");
+        for (predicate, call) in [
+            (
+                concat!("is_door_socket", "_of("),
+                concat!("is_door_socket", "_of(uid,door_meta.uid(),door_mode)"),
+            ),
+            (
+                concat!("is_private_dir", "_of("),
+                concat!(
+                    "is_private_dir",
+                    "_of(uid,dir_meta.file_type().is_symlink(),dir_meta.is_dir(),dir_meta.uid(),dir_mode)"
+                ),
+            ),
+        ] {
+            let calls = squashed.matches(predicate).count() - 1; // minus the `fn`
+            assert_eq!(calls, 1, "exactly one production call of {predicate}");
+            assert!(
+                squashed.contains(call),
+                "the production call must hand {predicate} the lstat's OWNER (`*_meta.uid()`), \
+                 never `uid` twice: expected `{call}`"
+            );
+        }
+    }
+
     /// gortyn/4.6 review F-73: one row per arm of each half of the door
     /// standard, the socket's OWNER arm included — the one the filesystem test
     /// above cannot isolate.
