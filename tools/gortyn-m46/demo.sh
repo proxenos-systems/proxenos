@@ -300,14 +300,34 @@ require("fs").writeFileSync(file, JSON.stringify(ctx, null, 2) + "\n");
 cmd_session() {
   while (($#)); do case "$1" in --out-dir) OUT="${2:?}"; shift 2 ;; *) die "_session: unknown argument $1" ;; esac; done
   require_fresh_context
-  local door demo_key ssh_config tc sd wifi interval duration flip_at restore_at
+  local door demo_key ssh_config tc sd wifi tether log interval duration flip_at restore_at
   door="$(ctx door)"; demo_key="$(ctx demo_key)"; ssh_config="$(ctx ssh_config)"; tc="$(ctx r.test_client)"; sd="$(ctx r.state_dir)"
-  wifi="$(ctx wifi_if)"; interval="$(ctx probe.interval_ms)"; duration="$(ctx probe.duration_s)"; flip_at="$(ctx probe.flip_at_s)"; restore_at="$(ctx probe.restore_at_s)"
+  wifi="$(ctx wifi_if)"; tether="$(ctx tether_if)"; log="$(ctx r.log)"
+  interval="$(ctx probe.interval_ms)"; duration="$(ctx probe.duration_s)"; flip_at="$(ctx probe.flip_at_s)"; restore_at="$(ctx probe.restore_at_s)"
   local opts; opts="$(ssh_opts "$door" "$demo_key" "$ssh_config")"
   banner "$door"
   printf '\n-- the door serves these keys --\n'
   SSH_AUTH_SOCK="$door" ssh-add -l || true
+  # What a technical viewer should watch for (take 1's cast showed none of it).
+  cat <<CARD
+
+-- what to watch --
+R (this Mac) holds NO private key. Every ssh signature it needs is asked of K
+over the mesh (proxenos/agent/1); K runs its OWN grant verdict (requester = R,
+the counted demo record) and its agent signs. T sees an ordinary pubkey login.
+R holds two independent mesh connections: the ssh BRIDGE to T (the session's
+bytes) and the agent TENANT to K (the signing requests).
+  +${flip_at}s   Wi-Fi ($wifi) goes OFF. Both connections must MIGRATE to the tether ($tether)
+         without a reconnect: no conn_closed / conn_registered line may appear below.
+  +$((flip_at + 30))s   a FRESH login to T while on the tether: a new signature crosses the
+         tenant connection on whatever path it now rides.
+  +${restore_at}s  Wi-Fi comes back; the paths should return to direct.
+The live lines: '+NNNs' is a status tick (interfaces; each peer's path + smoothed
+RTT from R's path_report); '>>>' is an event (a probe phase, a path change, an
+agent stream to K, a bridge session to T closing).
+CARD
   mark session_start
+  local session_iso; session_iso="$(iso_now)"
 
   printf '\n-- sign 1: the rtt-probe drives a live session across the flip (mechanism A) --\n'
   node "$rtt_probe" \
@@ -318,19 +338,26 @@ cmd_session() {
     --restore-cmd "networksetup -setairportpower $wifi on && until ifconfig $wifi | grep -q 'status: active'; do sleep 0.1; done" --restore-at "$restore_at" \
     --relay managed > "$OUT/M4.6-demo-probe.json" &
   local probe_pid=$!
+  node "$demo_extract" ticker --log "$log" --phases "$OUT/M4.6-demo-phases.jsonl" --k-hex "$K_HEX" --t-hex "$T_HEX" \
+    --wifi-if "$wifi" --tether-if "$tether" --until-pid "$probe_pid" &
+  local ticker_pid=$!
 
   sleep "$((flip_at + 30))"
-  printf '\n-- sign 2 (on the tether) --\n'
+  printf '\n-- sign 2: a fresh ssh login to T while Wi-Fi is off (the signature is asked of K) --\n'
   local rc=0
   ssh $opts "core@$T_UUID.mesh" true || rc=$?
-  mark sign2 "$rc"; echo "sign2 exit $rc"
+  mark sign2 "$rc"; echo "sign2: ssh core@T.mesh true -> exit $rc"
 
   wait "$probe_pid" || true
-  printf '\n-- sign 3 (after the restore) --\n'
+  wait "$ticker_pid" || true
+  printf '\n-- sign 3: a fresh login after Wi-Fi is back --\n'
   rc=0; ssh $opts "core@$T_UUID.mesh" true || rc=$?
-  mark sign3 "$rc"; echo "sign3 exit $rc"
+  mark sign3 "$rc"; echo "sign3: ssh core@T.mesh true -> exit $rc"
 
-  printf '\n-- tag 98 after the roam: both peers --\n'
+  node "$demo_extract" story --probe "$OUT/M4.6-demo-probe.json" --phases "$OUT/M4.6-demo-phases.jsonl" --log "$log" \
+    --k-hex "$K_HEX" --t-hex "$T_HEX" --since-iso "$session_iso" || echo "(the closing card could not be rendered)"
+
+  printf '\n-- tag 98 now (after the restore): both peers --\n'
   "$tc" --state-dir "$sd" fleet status 2>/dev/null | node -e '
 const s = JSON.parse(require("fs").readFileSync(0, "utf8"));
 for (const [name, uuid] of [["K", process.argv[1]], ["T", process.argv[2]]]) {
