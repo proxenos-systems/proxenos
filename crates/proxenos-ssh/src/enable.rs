@@ -13,7 +13,8 @@
 //! makes ssh re-read the config after resolving an operator's later
 //! `Host odin` / `HostName <uuid>.mesh` alias, which the first pass sees
 //! only as `odin` and silently skips. The `Include` must sit BEFORE the
-//! first `Host`/`Match` block of `config`: that placement buys the
+//! first `Host`/`Match` block of `config`, and before any top-level
+//! directive (a top-level `IdentityAgent` would win first): that placement buys the
 //! first-pass block its precedence AND the final-pass block its scope — an
 //! Include inside a block applies only to that block, which is the other
 //! silent failure `repair_include` exists to fix.
@@ -572,20 +573,34 @@ Match host "*.mesh,!*$*,!*`*,!*\"*"
 
 /// The repaired `config` text (or `None` when already covered globally) and
 /// whether an existing exact Proxenos line was moved. Absent → the one line;
-/// no covering `Include` → prepend it; a covering line after the first
-/// `Host`/`Match` moves only when it has one exact pattern. A glob or mixed
-/// line stays scoped and gets a separate exact global Include, so no
-/// operator-owned pattern changes scope.
+/// no covering `Include` → prepend it; a covering line BURIED below any
+/// directive other than an `Include` — a `Host`/`Match` block start, or a
+/// top-level setting — moves only when it has one exact pattern. A glob or
+/// mixed line stays where it is and gets a separate exact Include on top, so
+/// no operator-owned pattern changes scope.
+///
+/// A top-level directive buries it too (gortyn/4.6 review F-40): ssh keeps
+/// the FIRST value it obtains, so a top-level `IdentityAgent` above
+/// `Include config.d/*` wins every `.mesh` host, and `enable --identity-agent`
+/// would have printed a success that was false. Any non-`Include` directive
+/// counts, not only the keywords this file sets today — a later template
+/// line must not reopen the hole. A preceding `Include` of ANOTHER file is not
+/// read (what it sets is outside this file's view).
 fn repair_include(existing: Option<&str>) -> (Option<String>, bool) {
     let Some(text) = existing else {
         return (Some(format!("{INCLUDE_LINE}\n")), false);
     };
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let first_block = lines.iter().position(|l| is_block_start(l));
     let include = lines.iter().position(|l| is_covering_include(l));
-    match (include, first_block) {
-        (None, _) => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
-        (Some(i), Some(b)) if i > b && is_movable_include(lines[i]) => {
+    let buried = |i: usize| {
+        lines[..i].iter().any(|l| {
+            matches!(keyword_and_value(l), Some((keyword, _))
+                if !keyword.eq_ignore_ascii_case("Include"))
+        })
+    };
+    match include {
+        None => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
+        Some(i) if buried(i) && is_movable_include(lines[i]) => {
             let mut out = String::with_capacity(text.len() + 1);
             out.push_str(lines[i]);
             if !lines[i].ends_with('\n') {
@@ -598,8 +613,8 @@ fn repair_include(existing: Option<&str>) -> (Option<String>, bool) {
             }
             (Some(out), true)
         }
-        (Some(i), Some(b)) if i > b => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
-        (Some(_), _) => (None, false),
+        Some(i) if buried(i) => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
+        Some(_) => (None, false),
     }
 }
 
@@ -658,6 +673,10 @@ fn keyword_and_value(line: &str) -> Option<(&str, &str)> {
     Some((keyword, rest[..end].trim_end()))
 }
 
+/// Test-only since F-40: `repair_include` now treats ANY non-`Include`
+/// directive as burying the Include, a block start included; this stays as
+/// the pin that a quoted `"Host"` still reads as the keyword.
+#[cfg(test)]
 fn is_block_start(line: &str) -> bool {
     matches!(keyword_and_value(line), Some((k, _))
         if k.eq_ignore_ascii_case("Host") || k.eq_ignore_ascii_case("Match"))
@@ -1882,7 +1901,7 @@ mod tests {
         let alias = format!("Host odin\n    HostName {SEAT}\n");
         let alias_with_line = format!("{alias}    IdentityAgent \"{DOOR}\"\n");
         // (row, the config, the host asked for, what ssh resolves)
-        let rows: [(&str, String, &str, Option<&str>); 9] = [
+        let rows: [(&str, String, &str, Option<&str>); 10] = [
             (
                 "1 direct name, Include above Host *",
                 format!("{include_line}{operator}"),
@@ -1937,6 +1956,14 @@ mod tests {
                 "example.com",
                 None,
             ),
+            // gortyn/4.6 review F-40: OpenSSH's rule that makes a TOP-LEVEL
+            // directive bury the Include (`repair_include` now moves it up).
+            (
+                "10 a top-level IdentityAgent above the Include",
+                format!("IdentityAgent {OPERATOR}\n{include_line}"),
+                SEAT,
+                Some(OPERATOR),
+            ),
         ];
         for (row, text, host, expected) in rows {
             let config = dir.path().join("config");
@@ -1947,6 +1974,54 @@ mod tests {
                 "row {row}"
             );
         }
+    }
+
+    /// gortyn/4.6 review F-40, end to end through real OpenSSH: a top-level
+    /// `IdentityAgent` above a covering glob Include wins every `.mesh` host
+    /// (row 10 above) — until `enable` puts its exact Include on top.
+    #[cfg(unix)]
+    #[test]
+    fn openssh_enable_takes_the_door_back_from_a_top_level_identity_agent() {
+        if !openssh_can_parse_the_include() {
+            return;
+        }
+        const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh";
+        const DOOR: &str = "/run/user/1000/proxenos-1000-agent.sock";
+        const OPERATOR: &str = "/tmp/operator-agent.sock";
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        let config = ssh.join("config");
+        std::fs::write(
+            &config,
+            format!("IdentityAgent {OPERATOR}\nInclude config.d/*\n"),
+        )
+        .unwrap();
+        enable(
+            &ssh,
+            Path::new("/bin/echo"),
+            &DaemonFlags::default(),
+            Some(Path::new(DOOR)),
+            false,
+        )
+        .unwrap();
+        // ssh resolves a relative Include against the REAL `~/.ssh`, so read
+        // what `enable` wrote through a copy whose Includes are absolute.
+        let absolute = dir.path().join("config-absolute");
+        std::fs::write(
+            &absolute,
+            std::fs::read_to_string(&config).unwrap().replace(
+                "Include config.d/",
+                &format!("Include {}/config.d/", ssh.display()),
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved_identity_agent(&absolute, SEAT).as_deref(),
+            Some(DOOR),
+            "the operator's top-level IdentityAgent still wins: {}",
+            std::fs::read_to_string(&config).unwrap()
+        );
     }
 
     #[cfg(unix)]
@@ -2447,7 +2522,7 @@ mod tests {
         let host_first = "Host *\n    ServerAliveInterval 30\nInclude config.d/proxenos\n";
         let match_first = "Match all\n  Include ~/.ssh/config.d/*\nHost x\n  User y\n";
         let mixed = "Host work\n  Include work.conf config.d/proxenos\n";
-        let rows: [(Option<&str>, Option<&str>); 11] = [
+        let rows: [(Option<&str>, Option<&str>); 15] = [
             (None, Some("Include config.d/proxenos\n")),
             (Some(""), Some("Include config.d/proxenos\n")),
             (
@@ -2485,6 +2560,30 @@ mod tests {
             (
                 Some("Include config.d/work\nHost a\n"),
                 Some("Include config.d/proxenos\nInclude config.d/work\nHost a\n"),
+            ),
+            // gortyn/4.6 review F-40: a TOP-LEVEL directive above the covering
+            // Include buries it too (first value wins): a glob gets the exact
+            // line on top, an exact line moves.
+            (
+                Some("IdentityAgent /tmp/mine.sock\nInclude config.d/*\n"),
+                Some(
+                    "Include config.d/proxenos\nIdentityAgent /tmp/mine.sock\nInclude config.d/*\n",
+                ),
+            ),
+            (
+                Some("ServerAliveInterval 30\nInclude config.d/proxenos\nHost a\n"),
+                Some("Include config.d/proxenos\nServerAliveInterval 30\nHost a\n"),
+            ),
+            (
+                Some("\"IdentityAgent\" /tmp/mine.sock\nInclude ~/.ssh/config.d/*\n"),
+                Some(
+                    "Include config.d/proxenos\n\"IdentityAgent\" /tmp/mine.sock\nInclude ~/.ssh/config.d/*\n",
+                ),
+            ),
+            // Only comments, blank lines and other Includes above it: global.
+            (
+                Some("# mine\nInclude config.d/work\n\nInclude config.d/*\nIdentityAgent /x\n"),
+                None,
             ),
         ];
         for (existing, want) in rows {

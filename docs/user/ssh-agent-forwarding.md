@@ -255,8 +255,8 @@ where a `Host *` of yours is read.
 MEASURED 2026-09-19 with `ssh -G` on Apple OpenSSH_10.3p1 (LibreSSL 3.3.6),
 and pinned as a regression by
 `openssh_identity_agent_precedence_direct_name_versus_short_alias`
-(`crates/proxenos-ssh/src/enable.rs`), which re-runs these nine rows against
-the ssh on the machine running the test suite:
+(`crates/proxenos-ssh/src/enable.rs`), which re-runs these rows against
+the ssh on the machine running the test suite (row 10 was added 2026-09-23):
 
 | # | You ask ssh for | Your `~/.ssh/config` | ssh uses |
 |---|---|---|---|
@@ -269,11 +269,13 @@ the ssh on the machine running the test suite:
 | 7 | a host that is not `*.mesh` | the Include and your `Host * IdentityAgent` | your agent |
 | 8 | a short alias | the Include, and no `IdentityAgent` of your own anywhere | **the door** |
 | 9 | a host that is not `*.mesh` | the Include, and no `IdentityAgent` of your own | no `IdentityAgent` at all |
+| 10 | `<uuid>.mesh` | a top-level `IdentityAgent` of yours above the Include | your agent |
 
 Rows 1, 3, 6, 7, 8 and 9 are about what `enable` writes — the include's body
 goes into BOTH blocks (row 6 is the variant that would lose), and `enable`
-hoists the `Include` line above your first `Host`/`Match` block (which is what
-wins row 1 and prevents row 5). Rows 2, 4 and 5 are OpenSSH's own rule.
+hoists the `Include` line above your first `Host`/`Match` block and above any
+top-level directive (which is what wins row 1 and prevents rows 5 and 10).
+Rows 2, 4, 5 and 10 are OpenSSH's own rule.
 
 **The alias workaround (row 3).** If you reach K's targets through a short
 alias and you have a `Host *  IdentityAgent` of your own, put the door's line
