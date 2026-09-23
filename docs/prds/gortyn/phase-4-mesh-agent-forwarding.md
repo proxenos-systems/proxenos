@@ -637,9 +637,12 @@ seat** is the seat whose sandbox or host-side shell asks.
     `operation_summary` names the host door; the denied payload has no
     summary field and gains none); the entry's actor columns are the owner
     user with NO session — the same owner-user, no-session shape P4-50
-    gives the door's own `agent.*` rows, and the shape the threaded
-    `Requestor::Kernel { reason:
-    "ssh_agent_forward_door" }` renders to. No live pair ⇒ `capability_denied`
+    gives the door's own `agent.*` rows. *Amended 2026-09-23 (the gortyn/4.6
+    whole-branch review, F-86):* this sentence went on "and the shape the
+    threaded `Requestor::Kernel { reason: "ssh_agent_forward_door" }` renders
+    to". No `Requestor` is threaded here, and nothing in the tree renders one
+    into actor columns: the row shape is the record (P4-49's close text
+    dropped the clause at 4.4). No live pair ⇒ `capability_denied`
     and a startup or first-connection WARN naming the arm step. *The door's
     authority is the SET of the owner's live qualifying capabilities:*
     revocation is the ordinary `capability revoke`; the door refuses once no
@@ -2173,7 +2176,9 @@ with what this contributes and what it does not.
   holds a LIVE User-bound `agent_brokering` and a LIVE User-bound
   `AgentForward` covering exactly `{the configured seat}`, both checked per
   request at the door's single site with `calling_session = None` (the row
-  attributed `Requestor::Kernel`; a session-bound capability of the right
+  attributed to the owner user with no session, not to a `Requestor` — the
+  spec read `Requestor::Kernel` until the gortyn/4.6 review, F-86; a
+  session-bound capability of the right
   kind answers `binding_mismatch`); with the one pair the arm step issues,
   revoking EITHER half refuses the next request `capability_denied` and
   existing connections, across a restart, until the owner re-arms (the arm
@@ -3980,7 +3985,9 @@ in `invariants.md` change alongside those headlines:
 - The `agent.*` paragraph gains the two reason sets' appends and the registered
   reason array; the capability-check rule records the ONE check site with
   no calling session (the host door, `CheckContext.calling_session = None`,
-  attributed `Requestor::Kernel`) and that no issuance path exists without an
+  its rows naming the owner user with no session — this line read
+  "attributed `Requestor::Kernel`" until the gortyn/4.6 review, F-86) and that
+  no issuance path exists without an
   issuing session (P4-49); the accept-loop rule gains the host door.
 
 Counts unchanged: audit kinds 60, owner set 8, issued 7.
