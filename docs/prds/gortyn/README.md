@@ -3,13 +3,14 @@
 > **Status:** OPEN — track opened 2026-08-08. Phases 1–3 authored, vetted
 > against the tree, and landed (recast from the 2026-07-29 / 2026-08-06
 > drafts); phases 1–3 CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on
-> 2026-09-01, `0.26.0` on 2026-09-15), phase 4 PLANNED (re-partitioned out of
+> 2026-09-01, `0.26.0` on 2026-09-15), phase 4 OPEN (re-partitioned out of
 > phase 3 on 2026-09-04: phase 3 is the sandbox door, phase 4 is mesh agent
 > forwarding + the joint demo). `gortyn/phase-1` is the producer both SSH
 > phases consume; both consumed it on the real fleet — phase 2's admission
 > class and phase 3's signing class, the latter under the seq-4 ceremony that
-> first carried `ssh-signing` grants; phase 4 is next, its entry gate is MET,
-> and its decisions were locked at its planning session (2026-09-17).
+> first carried `ssh-signing` grants; phase 4 is building (4.1–4.5 closed,
+> 4.6 open; its entry gate MET and its decisions locked at its planning
+> session, 2026-09-17).
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
 > to ten) — phase-3 is NOT the generation close. Stated intent: gortyn stays
@@ -113,7 +114,7 @@ PR #299 before the merge that freezes the reason/detail vocabularies and the
 driver API): forty adjudicated clusters over the crate and its fuzz package,
 thirty-two addressed across seven commits, three handed to gortyn/3.2.
 
-### gortyn/phase-4 — mesh agent forwarding — **PLANNED** ([PRD](phase-4-mesh-agent-forwarding.md))
+### gortyn/phase-4 — mesh agent forwarding — **OPEN** ([PRD](phase-4-mesh-agent-forwarding.md))
 
 Phase 3's former Increment 2, carved out on 2026-09-04: the agent endpoint
 as the iroh ALPN tenant `proxenos/agent/1`, so any seat's sandboxes and
