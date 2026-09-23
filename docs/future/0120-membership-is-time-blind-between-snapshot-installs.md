@@ -30,9 +30,24 @@ requester whose cert, per the request's own membership snapshot, has expired
 (`peer_not_member`), at open and per request — an offline check on the seat's
 own clock that no path attacker can influence. That makes a member cert's
 expiry a hard upper bound on admitting NEW requests while a detach is
-delayed. It does not bound completion of a request admitted before expiry:
-a pending sign has no deadline, and key-granular retention does not re-check
-the requester's cert expiry. The PRD's in-flight residuals still apply.
+delayed. It also bounds, one sweep tick late, the COMPLETION of a request
+admitted before expiry. The tenant's retention predicate resolves the
+requester through the same expiry check (`KernelAgentHandler::retains_key`
+calls `resolve`, which compares `not_after_of` with the clock), so once the
+cert lapses a connection that recorded a key retains nothing, and the
+every-tick sweep closes it. A pending sign always has a recorded key, because
+the key is recorded before any upstream contact (decision 7). The bound is
+expiry plus at most one poll tick: nothing wakes the sweep at the expiry
+instant, which is decision 7's residual (iii). A connection with no recorded
+key (identities only) is not swept for this reason, and its next request is
+refused `peer_not_member`. The PRD's other in-flight residuals still apply.
+*Corrected 2026-09-23 (the gortyn/4.6 whole-branch review, F-15).* This
+paragraph said retention "does not re-check the requester's cert expiry", so
+completion was unbounded. That was wrong in the safe direction. What the
+review did find is the close's LABEL. The agent clause closed such a
+connection `grant-revoked`, which ruling 2 reserves for omission, whereas
+ruling 3 classes an expiry as membership (`revoked`). The code fix is the
+review's F-15.
 
 Every OTHER consumer of membership keeps the time-blind behaviour:
 the membership gate at connection accept (and its symmetric dial-side twin),
