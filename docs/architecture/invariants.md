@@ -4814,7 +4814,9 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   row scopes it by `peer_device_uuid` and no join crosses seats.
   **The protocol core is untouched** (P4-31): the seat re-frames received
   bytes with the core's own encoder and runs its own connection state, and the
-  crate's diff over the phase is empty — phase 3's door tests pass unmodified.
+  crate's diff over gortyn/phase-4 is empty. gortyn/phase-3's door tests pass
+  with their assertions unmodified; only the Rig's `AgentBroker` literal
+  changed, gaining one field at gortyn/4.3 and one at gortyn/4.6.
 - **The three verdict kinds are append-only and carry ALL-None actors**
   (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
   in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`

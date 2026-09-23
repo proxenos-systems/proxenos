@@ -1947,6 +1947,16 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   unmodified. Differs from the spec: nothing. This shaped two other items:
   P4-19's re-framing (the core's encoder, no new constructor) and P4-29's
   source-scrape lockstep both exist because this crate could not be touched.
+  Whole-branch review correction (gortyn/4.6, F-85): the `agent/tests.rs`
+  half held at 4.2's close (`96526595`) and not over the phase. `de663cb0`
+  (4.3, S4a) added one field to the Rig's `AgentBroker` literal
+  (`mesh_configured: false`), and `bb5a7333` (the 4.6 Codex round) added
+  another (`work: TaskTracker::new()`) and two new tests. No existing test's
+  body or assertion changed: over the phase the file's diff is 108 lines
+  added and none removed. The protocol-core crate's diff over the phase is
+  still EMPTY. What holds is therefore "phase 3's door tests pass with their
+  assertions unmodified", and the Rig's literal is the one place a new
+  `AgentBroker` field still has to touch them.
 
 *The OQ6 measurement — the pending-sign cap (2026-09-18, thor / macOS, a REAL
 OpenSSH `ssh-agent`, ed25519 and rsa-4096 keys, each sign on its own
