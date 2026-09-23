@@ -102,3 +102,19 @@ no authority crosses, and the sound inversion is still a lower per-door cap on
 the DIALING seat. No coefficient is invented here for the host door either,
 and the revisit trigger is untouched — a first `peer_stream_limit` row on the
 fleet, from any door.
+
+## The upstream share is per PEER too (gortyn/4.6, 2026-09-23)
+
+The gortyn/4.6 whole-branch review (F-19) gave the key-holding seat's
+daemon-wide cap on upstream agent connections (SR-1's 128) a per-peer share of
+32, which is one door's worth: the per-door cap above. A stream opens its
+upstream connection at its first request, so a seat whose doors together hold
+more than 32 streams that have each sent a request now meets that share
+before it meets `peer_stream_limit`. The streams past it are refused
+`upstream_unavailable` at their first upstream contact rather than at open.
+The diagnosis above is unchanged, and so is the direction of any fix: it is
+the dialing seat's per-door cap that would have to move, never a number the
+key-holding seat learns from the wire. A report now looks the same with
+`upstream_unavailable` in place of `peer_stream_limit`, and on the dialing seat
+that reason arrives as a per-REQUEST refusal, which the dialing door does not
+log.
