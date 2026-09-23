@@ -647,30 +647,11 @@ async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
     if classify_door_path(path)? == DoorPath::Absent {
         return Ok(());
     }
-    match probe_stale_socket(path).await {
-        StaleProbe::Listening => tracing::warn!(
-            target: "agent",
-            path = %path.display(),
-            "something is LISTENING at the host agent door's path before this daemon \
-             bound it — a second proxd, or a process impersonating the door. Replacing \
-             it; any client that was talking to it is now talking to this daemon"
-        ),
-        StaleProbe::Refused => tracing::info!(
-            target: "agent",
-            path = %path.display(),
-            "removing a stale host agent door socket that nothing was listening on"
-        ),
-        // State the fact, at WARN: the case this line exists for is a second
-        // proxd or an impersonator, and the probe could not rule it out.
-        StaleProbe::Undetermined => tracing::warn!(
-            target: "agent",
-            path = %path.display(),
-            "could not determine whether anything was listening at the host agent \
-             door's path: on macOS a full accept backlog refuses a connect exactly as \
-             a dead socket does, and the probe may have timed out. Replacing the \
-             socket; if another proxd or another process holds it, its clients are \
-             now talking to this daemon"
-        ),
+    let probe = probe_stale_socket(path).await;
+    if probe.level() == tracing::Level::WARN {
+        tracing::warn!(target: "agent", path = %path.display(), "{}", probe.message());
+    } else {
+        tracing::info!(target: "agent", path = %path.display(), "{}", probe.message());
     }
     unlink_stale_socket(path)
 }
@@ -711,8 +692,54 @@ pub(super) enum StaleProbe {
     Listening,
     /// Nothing is listening.
     Refused,
-    /// Either, and the probe cannot tell which.
+    /// XNU's `ECONNREFUSED`: a dead leftover socket, OR a live listener whose
+    /// backlog is full. XNU answers both identically.
+    Ambiguous,
+    /// The probe did not finish within its deadline.
     Undetermined,
+}
+
+#[cfg(unix)]
+impl StaleProbe {
+    /// The level the pre-bind clear logs this outcome at. WARN only where
+    /// something is, or may be, holding the door's name: a live listener,
+    /// or a probe that timed out. XNU's ambiguous refusal is INFO. Its
+    /// likely cause is an unclean exit's leftover, the replacement goes ahead
+    /// regardless, and the line names both possibilities (operator ruling
+    /// 2026-09-23 on review F-34).
+    pub(super) fn level(&self) -> tracing::Level {
+        match self {
+            Self::Listening | Self::Undetermined => tracing::Level::WARN,
+            Self::Refused | Self::Ambiguous => tracing::Level::INFO,
+        }
+    }
+
+    /// The pre-bind clear's line for this outcome.
+    pub(super) fn message(&self) -> &'static str {
+        match self {
+            Self::Listening => {
+                "something is LISTENING at the host agent door's path before this \
+                 daemon bound it — a second proxd, or a process impersonating the door. \
+                 Replacing it; any client that was talking to it is now talking to \
+                 this daemon"
+            }
+            Self::Refused => {
+                "removing a stale host agent door socket that nothing was listening on"
+            }
+            Self::Ambiguous => {
+                "replacing the socket at the host agent door's path: its connect was \
+                 refused, which on macOS means EITHER a stale socket left by an earlier \
+                 run OR a live listener whose accept backlog is full (a second proxd, \
+                 or a process holding the name). macOS cannot tell the two apart"
+            }
+            Self::Undetermined => {
+                "could not determine whether anything was listening at the host agent \
+                 door's path: the probe did not connect within its deadline. Replacing \
+                 the socket; if another proxd or another process holds it, its clients \
+                 are now talking to this daemon"
+            }
+        }
+    }
 }
 
 /// Classify the probe: `Err` is the deadline elapsing, `Ok` is `connect(2)`'s
@@ -726,9 +753,9 @@ pub(super) enum StaleProbe {
 ///   produce: [`StaleProbe::Listening`]. Its `ECONNREFUSED` means nothing is
 ///   listening.
 /// - XNU answers `ECONNREFUSED`, exactly as it does for a dead socket, so
-///   there that answer is [`StaleProbe::Undetermined`], never a quiet INFO: a
-///   same-uid impersonator that never accepts would otherwise be replaced
-///   with no WARN.
+///   there that answer is [`StaleProbe::Ambiguous`], never `Refused`. Its
+///   log line names both possibilities ([`StaleProbe::message`]); it is at
+///   INFO by ruling ([`StaleProbe::level`]).
 #[cfg(unix)]
 pub(super) fn stale_probe<E>(probe: Result<std::io::Result<()>, E>, xnu: bool) -> StaleProbe {
     use std::io::ErrorKind;
@@ -737,7 +764,7 @@ pub(super) fn stale_probe<E>(probe: Result<std::io::Result<()>, E>, xnu: bool) -
         Ok(Ok(())) => StaleProbe::Listening,
         Ok(Err(error)) if error.kind() == ErrorKind::WouldBlock => StaleProbe::Listening,
         Ok(Err(error)) if xnu && error.kind() == ErrorKind::ConnectionRefused => {
-            StaleProbe::Undetermined
+            StaleProbe::Ambiguous
         }
         Ok(Err(_)) => StaleProbe::Refused,
     }

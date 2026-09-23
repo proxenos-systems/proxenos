@@ -1167,7 +1167,7 @@ mod socket {
                 "refused, xnu: dead OR a full backlog",
                 Ok(Err(Error::from(ErrorKind::ConnectionRefused))),
                 true,
-                StaleProbe::Undetermined,
+                StaleProbe::Ambiguous,
             ),
             (
                 "another error",
@@ -1190,6 +1190,30 @@ mod socket {
             };
             assert_eq!(stale_probe(probe, *xnu), *expected, "{case}");
         }
+    }
+
+    /// The level each probe outcome logs at, and what XNU's ambiguous refusal
+    /// says (operator ruling 2026-09-23 on review F-34). WARN where a listener
+    /// is live, or a timeout leaves it possible. XNU's refusal is INFO, because
+    /// a dead leftover and a full backlog look the same there, and its line
+    /// names both. Linux's `EAGAIN` stays `Listening`, at WARN.
+    #[test]
+    fn the_stale_probe_log_level_table() {
+        use super::super::host_door::StaleProbe;
+        use tracing::Level;
+        for (probe, level) in [
+            (StaleProbe::Listening, Level::WARN),
+            (StaleProbe::Refused, Level::INFO),
+            (StaleProbe::Ambiguous, Level::INFO),
+            (StaleProbe::Undetermined, Level::WARN),
+        ] {
+            assert_eq!(probe.level(), level, "{probe:?}");
+        }
+        let ambiguous = StaleProbe::Ambiguous.message();
+        assert!(
+            ambiguous.contains("stale socket") && ambiguous.contains("live listener"),
+            "the ambiguous line names both possibilities: {ambiguous}"
+        );
     }
 
     /// F-34 against a REAL listener: one at backlog 1 whose queue this test
@@ -1222,7 +1246,7 @@ mod socket {
             }
         };
         let expected = if cfg!(target_os = "macos") {
-            StaleProbe::Undetermined
+            StaleProbe::Ambiguous
         } else {
             StaleProbe::Listening
         };
