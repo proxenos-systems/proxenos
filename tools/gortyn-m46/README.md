@@ -263,6 +263,12 @@ measures. The pilot dials nothing, so it spends no sign.
   writer. So the close is placed against the hold's rename on K's clock
   (`t_install ≤` the close row's timestamp) instead.
 - **`CRITERIA`** holds 14 ids; the plan says 15.
+- **R's dialed bridge `clean`** is recorded, not read. The plan listed it
+  among R's survival reads, but OpenSSH tears its ProxyCommand down when a
+  session ends, so a real session's dialed row reads `clean = false` —
+  recorded at gortyn/2.3 (`M2.3-baselines.md`, "recorded, required
+  nowhere"). T's served twin is the read (`clean`, and a duration spanning
+  the flip).
 - **X** is a member at epoch 23 whose uuid is a recorded input (the P4-55b
   record), checked against the dump.
 
