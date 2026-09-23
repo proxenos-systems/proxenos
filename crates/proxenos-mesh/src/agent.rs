@@ -501,6 +501,15 @@ pub struct AgentWire {
     /// The high-water mark of the buffer a read was handed since the last
     /// scrub: everything past it is zero, so the scrub stops here.
     dirty: usize,
+    /// The frame being written, header and body in ONE buffer so a frame
+    /// is one `write_all`. Kept (zeroed) across frames up to
+    /// [`WIRE_BUF_RETAIN`], like `buf`.
+    out: Zeroizing<Vec<u8>>,
+    /// A frame write has started and not finished. Set across the
+    /// `write_all`, so it is still set iff that future was DROPPED part-way
+    /// — the peer may hold a partial frame, and only a reset says so. A FIN
+    /// after it would read as a framing fault on an honest stream.
+    writing: bool,
 }
 
 /// The largest buffer a wire keeps between frames. It trades a reallocation
@@ -516,6 +525,8 @@ impl AgentWire {
             buf: Zeroizing::new(Vec::new()),
             filled: 0,
             dirty: 0,
+            out: Zeroizing::new(Vec::new()),
+            writing: false,
         }
     }
 
@@ -601,7 +612,20 @@ impl AgentWire {
     /// [`AGENT_MAX_FRAME_LEN`] is a LOCAL bug, not a wire condition — the
     /// inner-message checks upstream of here make it unreachable — and is
     /// refused rather than truncated.
+    ///
+    /// **Not cancel-safe, and made safe to cancel:** a dropped call can
+    /// leave part of a frame on the wire. `writing` records that; the wire
+    /// then RESETS rather than FINishing when it is dropped, and refuses
+    /// (resetting) any later write, which could only follow the fragment.
     pub async fn write_frame<M: Message>(&mut self, msg: &M) -> Result<(), AgentFrameError> {
+        if self.writing {
+            self.out.zeroize();
+            self.reset();
+            return Err(AgentFrameError::Io(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "an earlier frame write was cancelled part-way",
+            )));
+        }
         let len = u32::try_from(msg.encoded_len()).unwrap_or(u32::MAX);
         if len > AGENT_MAX_FRAME_LEN {
             return Err(AgentFrameError::TooLarge {
@@ -609,10 +633,17 @@ impl AgentWire {
                 cap: AGENT_MAX_FRAME_LEN,
             });
         }
-        let mut bytes = Zeroizing::new(Vec::with_capacity(len as usize));
-        msg.encode_raw(&mut *bytes);
-        self.stream.write_all(&len.to_be_bytes()).await?;
-        self.stream.write_all(&bytes).await?;
+        self.out.reserve(4 + len as usize);
+        self.out.extend_from_slice(&len.to_be_bytes());
+        msg.encode_raw(&mut *self.out);
+        self.writing = true;
+        let written = self.stream.write_all(&self.out).await;
+        self.writing = false;
+        self.out.zeroize();
+        if self.out.capacity() > WIRE_BUF_RETAIN {
+            self.out.shrink_to(WIRE_BUF_RETAIN);
+        }
+        written?;
         self.stream.flush().await?;
         Ok(())
     }
@@ -623,6 +654,16 @@ impl AgentWire {
     pub fn reset(&mut self) {
         self.scrub();
         self.stream.reset();
+    }
+}
+
+impl Drop for AgentWire {
+    fn drop(&mut self) {
+        // A frame write dropped part-way: the peer must see a reset, not a
+        // FIN after a fragment (which it would record as `framing`).
+        if self.writing {
+            self.stream.reset();
+        }
     }
 }
 
@@ -2238,6 +2279,71 @@ mod tests {
     /// (which does spend it) would hide.
     fn prebuffered(bytes: Vec<u8>) -> AgentWire {
         AgentWire::new(Box::new(PlainMeshStream::new(std::io::Cursor::new(bytes))))
+    }
+
+    /// gortyn/4.6 review F-27: a frame write cancelled part-way (a door stop
+    /// while the send window is exhausted) leaves a fragment on the wire.
+    /// Dropping the stream then RESETS — a FIN after a fragment would make
+    /// the key-holding seat record `framing` for an honest shutdown — and
+    /// any later write on it refuses, resetting. The control: a write that
+    /// completed, then a drop, does not reset.
+    #[tokio::test(start_paused = true)]
+    async fn a_frame_write_cancelled_part_way_resets_instead_of_finishing() {
+        // Cancelled mid-frame, then dropped.
+        let (_far, near) = tokio::io::duplex(8);
+        let wrapped = PlainMeshStream::new(near);
+        let reset = wrapped.reset_observer();
+        let mut stream = AgentClientStream::accepted(AgentWire::new(Box::new(wrapped)));
+        let cancelled =
+            tokio::time::timeout(Duration::from_secs(1), stream.request(vec![7u8; 1000])).await;
+        assert!(
+            cancelled.is_err(),
+            "the far end never reads: the write parks"
+        );
+        assert!(!reset.load(std::sync::atomic::Ordering::SeqCst));
+        drop(stream);
+        assert!(
+            reset.load(std::sync::atomic::Ordering::SeqCst),
+            "a stream dropped with a fragment on the wire must RESET"
+        );
+
+        // Cancelled mid-frame, then written again.
+        let (_far, near) = tokio::io::duplex(8);
+        let wrapped = PlainMeshStream::new(near);
+        let reset = wrapped.reset_observer();
+        let mut wire = AgentWire::new(Box::new(wrapped));
+        let frame = request_frame(vec![7u8; 1000]);
+        let cancelled =
+            tokio::time::timeout(Duration::from_secs(1), wire.write_frame(&frame)).await;
+        assert!(cancelled.is_err());
+        let again = tokio::time::timeout(
+            Duration::from_secs(1),
+            wire.write_frame(&request_frame(b"sign".to_vec())),
+        )
+        .await;
+        assert!(
+            matches!(again, Ok(Err(AgentFrameError::Io(_)))),
+            "nothing can be framed after a fragment, got {again:?}"
+        );
+        assert!(reset.load(std::sync::atomic::Ordering::SeqCst));
+
+        // The control: a completed write, then a drop, FINishes.
+        let (mut far, near) = tokio::io::duplex(1 << 16);
+        let wrapped = PlainMeshStream::new(near);
+        let reset = wrapped.reset_observer();
+        let mut wire = AgentWire::new(Box::new(wrapped));
+        wire.write_frame(&request_frame(vec![7u8; 40_000]))
+            .await
+            .unwrap();
+        assert!(
+            wire.out.is_empty() && wire.out.capacity() <= WIRE_BUF_RETAIN,
+            "the write buffer is emptied and released past the retain bound"
+        );
+        drop(wire);
+        let mut got = Vec::new();
+        far.read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, framed(&request_frame(vec![7u8; 40_000])));
+        assert!(!reset.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// One maximal frame must not tax every frame after it: the buffer it
