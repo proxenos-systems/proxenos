@@ -8,8 +8,9 @@
 //! literal in the workspace and requires exactly one whose `calling_session`
 //! is not a `Some(<binding>)`: the host agent door's, in the daemon's
 //! `agent.rs`. Review round 2 widened both readers: `Self { .. }` inside an
-//! `impl` for `CheckContext` is a literal too, and a `Some(..)` around a
-//! constructor or literal is a fabricated session, not a caller's.
+//! `impl` for `CheckContext` is a literal too, as is an import or type alias;
+//! a `Some(..)` around a constructor or literal is a fabricated session, not
+//! a caller's.
 
 use std::path::{Path, PathBuf};
 
@@ -108,11 +109,33 @@ fn literals_named<'a>(text: &'a str, needle: &str) -> Vec<&'a str> {
 }
 
 /// Every `CheckContext` literal in `text`: `CheckContext { .. }` anywhere,
-/// plus `Self { .. }` inside an `impl` block for `CheckContext` (review
-/// round 2: a helper constructor is the natural first place a session-less
-/// context would hide).
+/// the names brought in by `use CheckContext as Name` or `type Name =
+/// CheckContext`, plus `Self { .. }` inside an `impl` block for
+/// `CheckContext`. An alias in an otherwise ordinary check site must not
+/// make that site's session disappear from the scrape.
 fn check_context_literals(text: &str) -> Vec<&str> {
     let mut bodies = literals_named(text, "CheckContext {");
+    for statement in text.split(';') {
+        let alias = if let Some((_, tail)) = statement.split_once("CheckContext as") {
+            tail.trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect::<String>()
+        } else if let Some((left, right)) = statement.rsplit_once('=') {
+            if right.trim().ends_with("CheckContext") {
+                left.rsplit_once("type ")
+                    .map(|(_, name)| name.trim().to_owned())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+        if !alias.is_empty() {
+            bodies.extend(literals_named(text, &format!("{alias} {{")));
+        }
+    }
     for (at, _) in text.match_indices("impl") {
         let after = &text[at..];
         let Some(open) = after.find('{') else {
@@ -182,6 +205,19 @@ fn the_session_less_scrape_reads_every_spelling() {
     // A signature is not a literal; another type's `Self {` is not one either.
     assert!(check_context_literals("fn f() -> CheckContext {\n    make()\n}\n").is_empty());
     assert!(check_context_literals("impl From<X> for CheckContext {\n}\n").is_empty());
+    let alias = "use proxenos_capabilities::CheckContext as Ctx;\n\
+        fn another_site() { let _ = Ctx { calling_session: None, calling_task: None, \
+        calling_sandbox: None, operation_summary: String::new() }; }\n";
+    let aliased = check_context_literals(alias);
+    assert_eq!(
+        aliased.len(),
+        1,
+        "a CheckContext import alias is still a site"
+    );
+    assert!(aliased[0].contains("calling_session: None"));
+    let type_alias = "type Context = CheckContext;\n\
+        fn another_site() { let _ = Context { calling_session: None }; }\n";
+    assert_eq!(check_context_literals(type_alias).len(), 1);
     assert!(
         check_context_literals("impl Other {\n fn f() -> Self { Self { a: 1 } } }\n").is_empty()
     );
