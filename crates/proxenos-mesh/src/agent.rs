@@ -1263,11 +1263,11 @@ async fn serve_accepted(
     let (end, requests, session) =
         serve_requests(wire, peer, key, authorized, tx, session, gates, closing).await;
     // The ONE place the seat's own close is attributed. The supervisor
-    // cancels `closing` before it closes the connection, so an I/O fault the
-    // close itself caused — a read, a progress write, a reply write — is
-    // seen here with the token already cancelled: the seat's close wins the
-    // tie, whichever `select!` arm noticed first.
-    let end = if end == AgentStreamEnd::Io && closing.is_cancelled() {
+    // cancels `closing` before it closes the connection. A buffered FIN or
+    // partial frame can still finish a read after that close, and a handler
+    // can finish concurrently too. The seat's close wins every such tie,
+    // whichever `select!` arm noticed first.
+    let end = if closing.is_cancelled() {
         AgentStreamEnd::MeshClosed
     } else {
         end
@@ -2936,6 +2936,98 @@ mod tests {
     // -------------------------------------------------------------------
     // P4-6 — the terminal table
     // -------------------------------------------------------------------
+
+    /// noq may return a buffered FIN even after the carrying connection has
+    /// closed: `RecvStream::poll_read_generic` consults stream data/FIN before
+    /// `conn.error`. The seat's token must therefore win against EOF and a
+    /// partial frame, as well as against an I/O error.
+    ///
+    /// Cancel immediately before returning the scripted EOF to force the read
+    /// arm to notice first, without relying on select's random polling order.
+    /// The held turn keeps this stream queued after its first valid request;
+    /// it has a close row to write but has contacted no handler or upstream.
+    #[tokio::test]
+    async fn the_seats_close_wins_a_buffered_fin_or_partial_frame() {
+        struct ClosingReader {
+            bytes: std::io::Cursor<Vec<u8>>,
+            closing: Option<CancellationToken>,
+        }
+
+        impl tokio::io::AsyncRead for ClosingReader {
+            fn poll_read(
+                mut self: std::pin::Pin<&mut Self>,
+                cx: &mut std::task::Context<'_>,
+                buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                let before = buf.filled().len();
+                let polled = std::pin::Pin::new(&mut self.bytes).poll_read(cx, buf);
+                if matches!(polled, std::task::Poll::Ready(Ok(())))
+                    && buf.filled().len() == before
+                    && let Some(closing) = self.closing.take()
+                {
+                    closing.cancel();
+                }
+                polled
+            }
+        }
+
+        for partial in [false, true] {
+            for seat_closes in [false, true] {
+                let closing = CancellationToken::new();
+                let mut bytes = framed(&request_frame(vec![11]));
+                if partial {
+                    bytes.extend_from_slice(&[0, 0]);
+                }
+                let reader = ClosingReader {
+                    bytes: std::io::Cursor::new(bytes),
+                    closing: seat_closes.then(|| closing.clone()),
+                };
+                let stream = tokio::io::join(reader, tokio::io::sink());
+                let mut wire = AgentWire::new(Box::new(PlainMeshStream::new(stream)));
+                let (handler, observed) = StubHandler::accepting(vec![]);
+                let set = AuthorizedSet::default();
+                let AgentOpenVerdict::Accepted(session) = handler
+                    .open([7u8; 32], set.clone(), decode_open(open_frame()).unwrap())
+                    .await
+                else {
+                    panic!("the fixture accepts the stream");
+                };
+                let gates = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+                let held = gates.turn().await.unwrap();
+                let authorized = Arc::new(RwLock::new(set));
+                let (tx, _events) = mpsc::channel(1);
+                let end = serve_accepted(
+                    &mut wire,
+                    [7u8; 32],
+                    ConnKey {
+                        peer: [7u8; 32],
+                        id: 1,
+                    },
+                    &authorized,
+                    &tx,
+                    session,
+                    &gates,
+                    &closing,
+                )
+                .await;
+                drop(held);
+                let expected = if seat_closes {
+                    AgentStreamEnd::MeshClosed
+                } else if partial {
+                    AgentStreamEnd::Framing
+                } else {
+                    AgentStreamEnd::Fin
+                };
+                assert_eq!(
+                    end, expected,
+                    "partial={partial}, seat_closes={seat_closes}"
+                );
+                let observed = observed.lock().unwrap();
+                assert_eq!(observed.ended, vec![(expected, 1)]);
+                assert!(observed.requests.is_empty(), "the request stayed queued");
+            }
+        }
+    }
 
     /// An open-time refusal: the decision frame carries the handler's reason
     /// VERBATIM, the stream ends, and NO close row is written — an
@@ -4828,20 +4920,12 @@ mod tests {
     // P4-6 — a violation is a RESET, over the REAL adapter
     // -------------------------------------------------------------------
 
-    /// Every in-module test above runs over [`PlainMeshStream`], whose
-    /// `reset()` is a recorded flag — so **none of them can discriminate
-    /// the reset**: neutering `AgentWire::reset` leaves them all green.
-    /// That is precisely why P4-6 forbids a fake stream here and the pin
-    /// below runs two REAL iroh endpoints.
-    ///
-    /// The claim: a wire violation on an accepted stream makes the peer
-    /// observe a transport RESET (`ConnectionReset`), never an orderly
-    /// `eof`. An over-cap length claim is the violation, because it is the
-    /// one a peer can commit without the serving side having to decode
-    /// anything.
-    #[tokio::test]
-    async fn a_violation_resets_the_stream_over_the_real_adapter() {
-        use proxenos_ipc::{AdmissionHook, IrohTransport, MeshTransport as _};
+    async fn agent_endpoint_pair() -> (
+        proxenos_ipc::IrohTransport,
+        proxenos_ipc::IrohTransport,
+        Arc<RwLock<AuthorizedSet>>,
+    ) {
+        use proxenos_ipc::{AdmissionHook, IrohTransport};
         use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
 
         fn member(id: [u8; 32], device: &str) -> CertPayload {
@@ -4900,6 +4984,68 @@ mod tests {
         )
         .await
         .unwrap();
+        (server, client, authorized)
+    }
+
+    /// A FIN the real adapter has received remains EOF after this seat closes
+    /// the connection. Local close does not turn every readable ending into an
+    /// I/O error; the attribution pin above deliberately covers that result.
+    #[tokio::test]
+    async fn a_received_fin_remains_eof_after_local_close_over_the_real_adapter() {
+        use proxenos_ipc::MeshTransport as _;
+
+        let (server, client, _authorized) = agent_endpoint_pair().await;
+        let peer = server.local_id();
+        let hints = server.bound_sockets();
+        let (accepted, dialed) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                server.accept(),
+                client.dial(peer, &hints, crate::AGENT_ALPN)
+            )
+        })
+        .await
+        .expect("the endpoint pair connects");
+        let accepted = accepted.unwrap();
+        let dialed = dialed.unwrap();
+        let mut sender = dialed.open_stream().await.unwrap();
+        sender.write_all(b"x").await.unwrap();
+        sender.shutdown().await.unwrap();
+        let mut receiver = tokio::time::timeout(Duration::from_secs(10), accepted.accept_stream())
+            .await
+            .expect("the primed stream arrives")
+            .unwrap();
+        let mut bytes = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), receiver.read_to_end(&mut bytes))
+            .await
+            .expect("the peer's FIN arrives")
+            .unwrap();
+        assert_eq!(bytes, b"x");
+        accepted.close(crate::CLOSE_SHUTDOWN, b"shutdown");
+        let mut one = [0u8; 1];
+        assert_eq!(
+            receiver.read(&mut one).await.unwrap(),
+            0,
+            "noq preserves the received FIN across a local connection close"
+        );
+    }
+
+    /// Every in-module test above runs over [`PlainMeshStream`], whose
+    /// `reset()` is a recorded flag — so **none of them can discriminate
+    /// the reset**: neutering `AgentWire::reset` leaves them all green.
+    /// That is precisely why P4-6 forbids a fake stream here and the pin
+    /// below runs two REAL iroh endpoints.
+    ///
+    /// The claim: a wire violation on an accepted stream makes the peer
+    /// observe a transport RESET (`ConnectionReset`), never an orderly
+    /// `eof`. An over-cap length claim is the violation, because it is the
+    /// one a peer can commit without the serving side having to decode
+    /// anything.
+    #[tokio::test]
+    async fn a_violation_resets_the_stream_over_the_real_adapter() {
+        use proxenos_ipc::MeshTransport as _;
+
+        let (server, client, authorized) = agent_endpoint_pair().await;
+        let id_s = server.local_id();
         let hints = server.bound_sockets();
 
         // The serving side: one real accepted stream through the module's
