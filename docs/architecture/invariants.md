@@ -4778,9 +4778,13 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   list. One naming read feeds both the P4-15 gate and the P4-18 pre-check, so
   they cannot disagree by construction.
   **Bounds before any verdict.** A per-peer TURN (the mesh layer's permit,
-  taken before the snapshot) holds one requester seat to ONE in-flight
-  request; a daemon-wide pending-sign semaphore
-  (`AGENT_PENDING_SIGN_LIMIT`) is the fleet-wide multiplier and refuses
+  taken before the snapshot) lets at most ONE request per requester seat
+  reach `served()` or the upstream at a time. It does not bound verdicts: a
+  FIN, a reset or a second frame cancels the request and releases the turn
+  while its DETACHED verdict runs on, so that verdict carries its
+  pending-sign permit into the detached task and holds it until it finishes
+  (the gortyn/4.6 review's ruling on F-21). A daemon-wide pending-sign
+  semaphore (`AGENT_PENDING_SIGN_LIMIT`) is the fleet-wide multiplier and refuses
   `sign_capacity` on the MESSAGE TYPE byte, before the core parses — a refusal
   discovered after the core produced a `Step::Sign` would have to drop the
   pending (`SignPending` resolves only with a `DenyReason`, and

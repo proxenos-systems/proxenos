@@ -511,8 +511,37 @@ seat** is the seat whose sandbox or host-side shell asks.
     for the turn is bounded by the holder's own bounds — the acknowledgment
     wait (decision 7), the upstream's answer, the dialer's gap timeout on
     the holder's stream — never by a timer of its own. So at most one
-    VERDICT per requester seat is in flight past any install, which is what
-    makes decision 7's residual (iv) "at most one signature". Stated
+    request per requester seat reaches `served()` or the upstream at a time,
+    which is what makes decision 7's residual (iv) "at most one signature".
+    *Amended 2026-09-23 (the gortyn/4.6 whole-branch review, F-21; the
+    operator's ruling).* It read "at most one VERDICT per requester seat is
+    in flight past any install", which the build does not deliver. The
+    verdict runs in a DETACHED task, so that a cancelled request cannot lose
+    the record of a use it spent (P4-25), and a FIN, a reset or a second
+    frame cancels `request` and releases the turn while that task runs on;
+    the next request's verdict can then run beside it. The turn still
+    orders everything AFTER the verdict: a cancelled request has nobody left
+    to call `served()` or to reach the upstream, and its detached verdict
+    writes only its own spend and `grant.allowed`, so the one-signature
+    claim stands. The resource side is bounded by moving the pending-sign
+    permit INTO the detached verdict task. It is released when the verdict
+    finishes, not when its request is cancelled, so detached verdicts stay
+    inside the daemon-wide `AGENT_PENDING_SIGN_LIMIT` of 16 however many
+    cancellations precede them.
+    *Stated residual (the same review, F-22; ruled a residual, not a fix):*
+    a LOCAL client that closes while its request is forwarded does not
+    cancel the remote request. The dialing door awaits the crossing inline
+    and does not watch its local socket meanwhile (`cross` in
+    `agent/forward.rs`; the local door has the same shape). Until K's
+    upstream answers, which may mean a human prompt, the door keeps its
+    driven slot on R, and K keeps the pending request, the requester seat's
+    turn, one of the 16 pending-sign permits and the stream's upstream
+    connection. An orphaned prompt that is then approved is recorded
+    `served` on both seats, for a signature written to a closed socket. A
+    plain EOF watch is not the fix: a client may half-close its write side
+    and still read the reply, so the watch has to tell a peer that left from
+    one that half-closed (`docs/future/0133`). The turn bounds the residual:
+    at most one such orphan per requester seat at a time. Stated
     residual: the bound is on proxd's pending requests — dropping the
     upstream connection does not prove an arbitrary upstream cancelled a
     human prompt it had raised. In place of

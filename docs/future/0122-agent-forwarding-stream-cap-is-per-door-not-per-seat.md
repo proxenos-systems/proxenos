@@ -20,10 +20,12 @@
 
 It is not a security boundary failure. The refusal is graceful and typed, the
 key-holding seat's own bound holds exactly as specified, and no authority
-crosses. The per-peer **turn** semaphore separately holds each requester seat
-to ONE request in flight past the membership snapshot, so 96 streams are 96
+crosses. The per-peer **turn** semaphore separately lets at most ONE request
+per requester seat reach the upstream at a time, so 96 streams are 96
 mostly-idle slots rather than 96 concurrent signatures — what contends is
-stream slots, not signing work.
+stream slots, not signing work. (A cancelled request's detached verdict can
+outlive its turn, holding a pending-sign permit until it finishes: the PRD's
+decision 12 as amended by the gortyn/4.6 review.)
 
 ## Why the obvious fix is the wrong direction
 
