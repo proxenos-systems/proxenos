@@ -1252,12 +1252,54 @@ async fn the_client_receives_the_key_holding_seats_answer_to_a_bind() {
     assert_eq!(exchange(&mut client, &rig.bind(0)).await, FAILURE_BYTES);
     // Refused per REQUEST: the stream and the connection stand.
     assert_eq!(exchange(&mut client, &IDENTITIES).await[4], 12);
+    // The local driver still holds the bind K refused. Two userauths under
+    // its session id: one host-bound, one plain.
+    let hostbound = sign_request(&rig.key, &userauth(&rig.key, &rig.host));
+    let mut plain = Writer::new();
+    plain
+        .put_string(&[8; 32])
+        .put_u8(50)
+        .put_string(b"git")
+        .put_string(b"ssh-connection")
+        .put_string(b"publickey")
+        .put_u8(1)
+        .put_string(b"ssh-ed25519")
+        .put_string(&rig.key.public_blob());
+    let plain = sign_request(&rig.key, &plain.into_bytes());
+    for sign in [hostbound, plain] {
+        assert_ne!(exchange(&mut client, &sign).await, FAILURE_BYTES);
+    }
     stop.cancel();
     ends(task).await;
     let rows = rig.rows().await;
     assert_eq!(rows[0].outcome, "refused");
     assert_eq!(rows[0].reason, "bind_signature_invalid");
     assert_eq!(rows[0].request_index, Some(0));
+    // F-23: every row states K's view — K recorded no bind — never the local
+    // driver's verified one.
+    assert_eq!(rows[0].bind_attempt, "refused", "the bind row");
+    assert_eq!(rows[0].bound_by, "", "the bind row proved nothing K kept");
+    assert_eq!(rows[0].destination_fingerprint, "");
+    assert_eq!(rows[1].bind_attempt, "refused", "a later row");
+    let host = Fingerprint::of_blob(&rig.host.public_blob()).to_string();
+    assert_eq!(
+        (
+            rows[2].bound_by.as_str(),
+            rows[2].destination_fingerprint.as_str()
+        ),
+        ("hostbound", host.as_str()),
+        "the host-bound blob alone names the destination, as it does at K"
+    );
+    assert_eq!(
+        (
+            rows[3].bound_by.as_str(),
+            rows[3].destination_fingerprint.as_str(),
+            rows[3].client_capability.as_str(),
+            rows[3].bind_attempt.as_str()
+        ),
+        ("none", "", "destination_unbound", "refused"),
+        "a plain userauth names no destination K never recorded"
+    );
     rig.seen(|seen| {
         assert_eq!(seen.opens.len(), 1);
         assert_eq!(
