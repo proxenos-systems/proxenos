@@ -41,3 +41,24 @@ cards in one scroll took eleven screenshots to record.
 because "a quiet edit here changes what a human believes they are signing" —
 that is the reason to make this edit deliberately and reviewed, not a reason
 to leave it.
+
+## Seen again at gortyn/4.6 (2026-09-23): ceremonies A and B
+
+Two more ceremonies (A: one omission, one addition; B: a member dropped, four
+omissions; screenshots `docs/prds/gortyn/results/transcripts/M4.6-ceremony-{a,b}-phone-approval-*.png`).
+The soft-wrap dash inside a fingerprint recurred on both. Three renderings are
+new:
+
+- **A window that is not a whole number of days renders as raw seconds.** A's
+  added record ran 20:01 UTC → 2026-12-20 18:14 UTC, and the screen printed
+  `(7596786 s)` where the whole-day records print `(90 days)`.
+- **A removed member's petname truncates** — B's one membership row read
+  `…3bfe6c8f5291 · bull…` — in the row that names who is leaving the fleet.
+- **A membership change shows no relay line**, so B's approval never says the
+  relay set was carried unchanged.
+
+The Grants pane's footer and its 8-character ids (the fleet-ops record's
+finding 7) are unchanged. The run compensated as before: the composer-side
+manifest, and the fingerprints read against the Mac's
+`M4.6-ceremony-{a,b}-fingerprints.txt`.
+

@@ -1,10 +1,60 @@
 # PRD: gortyn/phase-4 — mesh agent forwarding
 
-> **Status: OPEN** — decisions **LOCKED 2026-09-17** (this phase's planning
+> **Status: CLOSED (2026-09-23 — gortyn/4.6, the real-fleet close; workspace
+> `0.27.0`).** Decisions **LOCKED 2026-09-17** (this phase's planning
 > session; each discussed and greenlit one at a time, reasoning recorded
-> below); build opened 2026-09-17 with gortyn/4.1 on the `gortyn/phase-4`
-> feature branch. Per-item close texts P4-1 … P4-10: the dated
-> "Close texts (gortyn/4.1)" list under §Numbered normative items. Carved out of
+> below). Built on the `gortyn/phase-4` feature branch (#337) as gortyn/4.1
+> (the wire, inert — #336), 4.2 (the key-holding seat and its two-reviewer
+> security round — #338), 4.3 (tag 29 and the forwarding door — #342, #343,
+> #344), 4.3a (the referenced evidence schema — #345), 4.4 (the host door —
+> #346, #347, #348, #357), a fleet-ops window that is not a milestone (the
+> early ceremony of 2026-09-21, epoch 23 / grant seq 5, the first forwarding
+> and counted records — #352), 4.5 (Windows unchanged on mjolnir — #353,
+> #355), a whole-branch review (#359), then 4.6 (evaluate + close on the real
+> fleet — #358, #361 and the close). Phase-closed at `0.27.0` on the real
+> fleet: fourteen criteria, the eight hard ones all met, the one proposed
+> bracket unmet — **G5 RETAINED** at `p95(added − path RTT) ≤ 5 ms`, measured
+> 5,482 µs — **G6 MET** in both orderings for omission and detach, and the
+> Checkpoint recorded (KEEP); verdict **FINDINGS** (`results/M4.6.jsonl`,
+> `results/M4.6-real-fleet.md`, `results/transcripts/M4.6-*` — 145 files,
+> content root `722bead9…`, re-derived by the `m46-evidence` suite in the
+> panoptest `evidence` gate). Per-item close texts P4-1 … P4-54 and SR-1: the
+> dated "Close texts" block of each milestone, 4.1 through 4.5, under
+> §Numbered normative items; P4-55 … P4-60: the "Close texts (gortyn/4.6)"
+> block, which also carries the G5–G6 rulings.
+> Deferred, named (honest-close). **The certs lapse at ceremony B + 30 days —
+> 2026-10-23T20:41:00Z** — because member-cert validity is a 30-day constant
+> in the signer (`future/0130`); a certs-only ceremony is owed by 2026-10-16
+> (B + 23 d), every ceremony re-mints every cert for another 30 days, and at
+> `on` (mac-dev) a lapse is a silent git outage in sandboxes. **No forwarding
+> record is installed and `serve_agent` is unset on every seat**: ceremony B
+> omitted all four forwarding records by plan, so forwarding is a capability
+> the fleet can turn on, not one it runs. **G5 is instrument-qualified**: one
+> run, one host pair, and a path term that is the presence connection's
+> smoothed RTT — `path_report` names no connection kind (`future/0138`).
+> **The relayed-idle residual is answered, not open**: the demo's flipped
+> phase read `relay` on both of R's connections and both survived. **The
+> Checkpoint's N was scheduled, never organic**: all 131 forwarded signs of
+> 4.6 belong to a scheduled leg. **Firecracker was not exercised for
+> forwarding** (decision 13): the fleet legs cover the AVF and container
+> dialing tiers and the host door. **Windows has no tier**: the tenant is not
+> offered and both keys refuse startup (P4-54, observed on mjolnir). **The
+> demo's literal-name rule stands**: the host door wins for a literal
+> `<uuid>.mesh` name and loses to an operator's earlier `IdentityAgent` for a
+> short alias (P4-52). **X's identity is tombstoned** (ADR 0030): the scratch
+> seat `odin` (`7498fc38…`) cannot rejoin; `mac` stays the spare.
+> **`future/0111` stays open** — the budget leg avoided it by sequencing (no
+> set installed mid-leg), which is not a fix — and so does **`future/0084`**,
+> the supervisor's own refusal-row budget. **The close texts are audited, not
+> re-pinned**: the all-sixty audit found one sub-obligation unpinned (P4-48's
+> startup WARN), five pinned in part, and close lines that name a test
+> without its splice (`future/0140`). Tracked, each with its
+> own doc: `future/0122` (the per-door stream cap), `0125`–`0129`, `0131` (the
+> approval surface, extended at this close), `0132` (a pre-R39 Windows store
+> refuses its owner — mjolnir's re-seat needs it), `0133`–`0137` (the
+> whole-branch review's), and the three filed at this close: `0138`, `0139`
+> (`enable`'s relative `Include`) and `0140`. Owner: DD.
+> *Opened 2026-09-17 with gortyn/4.1.* Carved out of
 > [gortyn/phase-3](phase-3-ssh-agent-brokering.md) on 2026-09-04: phase 3's
 > Increment 2 (mesh agent forwarding, gates G5–G6) moved here verbatim,
 > together with the joint demo
@@ -18,7 +68,7 @@
 > below: `Requester::Peer` inert (decision 3), the presence grant a
 > `UnitGrant` (decision 5), counted budgets unexercised (decision 11), the
 > prompt verdict refuses (decision 12), Firecracker without a fleet line and
-> Windows/HCS without a tier (decision 13). Owner: DD. Consumes phase 3's
+> Windows/HCS without a tier (decision 13). Consumes phase 3's
 > protocol core crate UNTOUCHED and its daemon door BEHAVIOUR-UNCHANGED for
 > the local tiers, the `ssh-signing` class's `requester_device_uuids`
 > dimension (a phase-1 v1 field), and phase 2's tenant, sweep and pin
