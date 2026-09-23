@@ -1897,7 +1897,10 @@ impl AgentClientStream {
 ///
 /// Every refusal outcome leaves the CONNECTION standing (the serving side's
 /// own doctrine — teardown authority is the sweep's). An absent decision body
-/// is FATAL: this message's shape is closed.
+/// is FATAL: this message's shape is closed. It and every other wire
+/// violation on the decision frame reset the stream and answer
+/// [`A2aCallError::Protocol`]; a path fault answers
+/// [`A2aCallError::Unreachable`].
 async fn handshake(
     conn: &dyn MeshConn,
     stream: Box<dyn MeshStream>,
@@ -1922,12 +1925,16 @@ async fn handshake(
     .await
     {
         Ok(Ok(d)) => d,
-        Ok(Err(e)) => {
-            if e.is_violation() {
-                wire.reset();
-            }
-            return Err(A2aCallError::Unreachable(e.to_string()));
+        // A wire violation on the decision frame is the key-holding seat's
+        // fault, not the path's: `Protocol`, after the reset, so the door
+        // closes its local connection `framing` (PRD: "a wire violation
+        // closes under the existing `framing`"). A plain read fault is the
+        // path's.
+        Ok(Err(e)) if e.is_violation() => {
+            wire.reset();
+            return Err(A2aCallError::Protocol(e.to_string()));
         }
+        Ok(Err(e)) => return Err(A2aCallError::Unreachable(e.to_string())),
         Err(_) => return Err(A2aCallError::Unreachable("agent decision timed out".into())),
     };
     match decision.body {
@@ -5700,6 +5707,70 @@ mod tests {
                 sandbox_id: SANDBOX.into(),
                 recipe_content_hash: HASH.into(),
             }),
+        }
+    }
+
+    /// gortyn/4.6 review F-17: a wire violation on the DECISION frame is the
+    /// key-holding seat's fault, not the path's. The dialer resets and
+    /// answers `Protocol` — which the forwarding door closes `framing` —
+    /// while a plain FIN before any decision stays `Unreachable`, unreset.
+    #[tokio::test]
+    async fn a_violating_decision_is_a_protocol_error_and_resets() {
+        // (row, what K writes after reading the open; None = FIN).
+        let cases: Vec<(&str, Option<Vec<u8>>)> = vec![
+            (
+                "an empty decision",
+                Some(framed(&AgentDecision { body: None })),
+            ),
+            (
+                "an over-cap decision claim",
+                Some(framed_claim(AGENT_OPEN_MAX_LEN + 1, b"x")),
+            ),
+            (
+                "a decision that does not decode",
+                Some(framed_claim(3, &[(1u8 << 3) | 2, 5, 0xFF])),
+            ),
+            ("a FIN before any decision", None),
+        ];
+        for (row, answer) in cases {
+            let (theirs, ours) = tokio::io::duplex(1 << 16);
+            let wrapped = PlainMeshStream::new(ours);
+            let observer = wrapped.reset_observer();
+            let (conn, _closes) = DialerConn::new(vec![]);
+            let far = tokio::spawn(async move {
+                let mut theirs = theirs;
+                let mut header = [0u8; 4];
+                theirs.read_exact(&mut header).await.unwrap();
+                let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+                theirs.read_exact(&mut body).await.unwrap();
+                if let Some(bytes) = answer {
+                    theirs.write_all(&bytes).await.unwrap();
+                }
+                theirs.shutdown().await.unwrap();
+                theirs
+            });
+            let result = tokio::time::timeout(
+                PATIENCE,
+                handshake(&*conn, Box::new(wrapped), &agent_open(), true),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{row}: the handshake must finish"));
+            let reset = observer.load(std::sync::atomic::Ordering::SeqCst);
+            if row == "a FIN before any decision" {
+                assert!(
+                    matches!(result, Err(A2aCallError::Unreachable(_))),
+                    "{row}: a path fault stays Unreachable"
+                );
+                assert!(!reset, "{row}: a clean end is not reset");
+            } else {
+                assert!(
+                    matches!(result, Err(A2aCallError::Protocol(_))),
+                    "{row}: a violating decision is Protocol, got {:?}",
+                    result.map(|_| ())
+                );
+                assert!(reset, "{row}: a violating decision resets");
+            }
+            drop(far.await.unwrap());
         }
     }
 

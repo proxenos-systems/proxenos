@@ -1517,28 +1517,46 @@ async fn a_refusal_is_final_relayed_through_the_gate_and_never_falls_back() {
 
 /// Ruled Q-B: a refused or failed OPEN answers FAILURE, writes the request
 /// row without an index — nothing was forwarded — and closes the local
-/// connection `mesh_closed`; it is never retried. P4-42: a PATH failure is
-/// `peer_unreachable`, never an `upstream_*` fault of the key-holding seat's
-/// agent, although the core terminal the pending is resolved through says so.
+/// connection; it is never retried. The close is `mesh_closed`, except a
+/// wire violation on the key-holding seat's decision frame, which closes
+/// `framing` (PRD: a wire violation closes under `framing`; its row reason
+/// stays the path's — ruled 2026-09-23, gortyn/4.6 review F-17). P4-42: a
+/// PATH failure is `peer_unreachable`, never an `upstream_*` fault of the
+/// key-holding seat's agent, although the core terminal the pending is
+/// resolved through says so.
 #[tokio::test]
 async fn a_failed_open_is_final_and_a_path_failure_is_never_an_upstream_fault() {
-    for (name, refusal, reason) in [
+    for (name, refusal, reason, close) in [
         (
             "refused at open, registered",
             Some(ForwardOpenError::Refused("no_matching_grant".into())),
             "no_matching_grant",
+            "mesh_closed",
         ),
         (
             "refused at open, unregistered",
             Some(ForwardOpenError::Refused("made up".into())),
             "unregistered_refusal_reason",
+            "mesh_closed",
         ),
         (
             "unreachable",
             Some(ForwardOpenError::Unreachable("dial timed out".into())),
             "peer_unreachable",
+            "mesh_closed",
         ),
-        ("no mesh seam landed", None, "peer_unreachable"),
+        (
+            "a violation on the decision frame",
+            Some(ForwardOpenError::Violation("empty agent decision".into())),
+            "peer_unreachable",
+            "framing",
+        ),
+        (
+            "no mesh seam landed",
+            None,
+            "peer_unreachable",
+            "mesh_closed",
+        ),
     ] {
         let mut rig = DoorRig::forwarding(EnforcePosture::Off).await;
         match refusal {
@@ -1566,11 +1584,51 @@ async fn a_failed_open_is_final_and_a_path_failure_is_never_an_upstream_fault() 
             !rows[0].key_fingerprint.is_empty(),
             "{name}: the parsed context stays"
         );
-        assert_eq!(rig.closes().await[0].reason, "mesh_closed", "{name}");
+        assert_eq!(rig.closes().await[0].reason, close, "{name}");
         assert!(rig.seen(|s| s.opens.len()) <= 1, "{name}: never retried");
         assert!(rig.seen(|s| s.frames.is_empty()), "{name}");
         assert!(rig.local_upstream.lock().unwrap().is_empty(), "{name}");
     }
+}
+
+/// gortyn/4.6 review F-24: an open failure's detail can carry a peer's QUIC
+/// close-reason bytes (noq's `ApplicationClose` Display writes them lossily,
+/// unescaped), so the WARN logs it escaped: a newline in it cannot forge a
+/// second log line, nor an escape byte reach the terminal.
+#[tokio::test]
+async fn an_open_failures_detail_cannot_forge_a_log_line() {
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(log.reopen().unwrap())
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    for refusal in [
+        ForwardOpenError::Unreachable("x\nFAKE line\x1b[31m".into()),
+        ForwardOpenError::Violation("x\nFAKE line\x1b[31m".into()),
+    ] {
+        let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+        *rig.fake.refuse_open.lock().unwrap() = Some(refusal);
+        let (mut client, _stop, task) = rig.connect();
+        assert_eq!(exchange(&mut client, &rig.sign()).await, FAILURE_BYTES);
+        ends(task).await;
+    }
+    let output = std::fs::read_to_string(log.path()).unwrap();
+    let warns: Vec<&str> = output.lines().filter(|l| l.contains("WARN")).collect();
+    assert_eq!(warns.len(), 2, "one WARN per failed open: {output:?}");
+    assert!(
+        !output.lines().any(|l| l.starts_with("FAKE")),
+        "the detail forged a log line: {output:?}"
+    );
+    assert!(
+        !output.contains('\x1b'),
+        "the detail reached the terminal raw"
+    );
+    assert!(
+        warns.iter().all(|l| l.contains(r"x\nFAKE")),
+        "the detail is still logged, escaped: {output:?}"
+    );
 }
 
 /// P4-41 as amended at gortyn/4.4, the table: every ACCEPTED registered reason
