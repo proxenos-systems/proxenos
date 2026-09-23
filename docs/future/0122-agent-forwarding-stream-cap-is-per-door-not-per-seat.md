@@ -66,16 +66,28 @@ to a report is to look for stuck clients, not to raise the cap.
 Fixed 2026-09-19 as part of raising this, because the failure was previously
 invisible on the machine the operator is sitting at: a remote open refusal now
 emits a WARN at the DIALING seat naming the sandbox, the target seat and the
-relayed reason (`the key-holding seat refused this sandbox's agent stream`).
-Before that, only the key-holding seat logged — on a different machine — and
-the dialing seat left just an `agent.request` row. Per-REQUEST refusals stay
-unlogged there deliberately: a client walking its keys produces them normally
-and they would drown the terminal case.
+relayed reason. Its message today reads `the key-holding seat refused this
+seat's agent stream; the connection is closed and will not be re-opened`
+(fields `sandbox_id`, `peer_device_uuid`, `reason`; `agent/forward.rs`, the
+`ForwardOpenError::Refused` arm of `cross`). Before that, only the key-holding
+seat logged — on a different machine — and the dialing seat left just an
+`agent.request` row. Per-REQUEST refusals stay unlogged there deliberately: a
+client walking its keys produces them normally and they would drown the
+terminal case.
 
 So a report of this looks like: a sandbox's `git` or `ssh` failing to sign
 with no local explanation, and that WARN on the dialing seat carrying
-`reason = peer_stream_limit`. The audit rows carry the same reason on both
-seats, joinable on the correlation id.
+`reason = peer_stream_limit`. The DIALING seat's `agent.request` row records
+the same reason. The key-holding seat writes NO audit row for this refusal:
+the over-bound stream is refused in the mesh layer's accept loop before any
+handler exists for it (`crates/proxenos-mesh/src/agent.rs`, `refuse_open`), so
+its only trace there is a `mesh` WARN, `agent stream over the per-peer bound;
+refusing peer_stream_limit`, naming the peer's endpoint (hex) and the cap.
+There is therefore no row to join on the correlation id. Join the dialing
+seat's row to that WARN by time and endpoint.
+*Corrected 2026-09-23 (the gortyn/4.6 whole-branch review, F-77).* This
+paragraph said the audit rows carry the same reason on both seats, joinable on
+the correlation id, and quoted an earlier wording of the dialing seat's WARN.
 
 ## Revisit trigger
 
