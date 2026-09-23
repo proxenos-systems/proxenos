@@ -4893,9 +4893,9 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   row scopes it by `peer_device_uuid` and no join crosses seats.
   **The protocol core is untouched** (P4-31): the seat re-frames received
   bytes with the core's own encoder and runs its own connection state, and the
-  crate's diff over gortyn/phase-4 is empty. gortyn/phase-3's door tests pass
-  with their assertions unmodified; only the Rig's `AgentBroker` literal
-  changed, gaining one field at gortyn/4.3 and one at gortyn/4.6.
+  crate's diff over gortyn/phase-4 is empty. No existing gortyn/phase-3
+  door test changed: the Rig's `AgentBroker` literal gained a field at
+  gortyn/4.3 and another at gortyn/4.6, which also added two tests.
 - **The `proxenos/agent/1` DIALING seat forwards; it never judges, and it
   never re-opens** (gortyn/4.3, `proxenos-daemon/src/agent/forward.rs`; the
   HOST agent door of gortyn/4.4 is a forwarding door too and inherits every

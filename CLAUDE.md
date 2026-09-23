@@ -28,9 +28,10 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: gortyn phase 4** (Γ — mesh agent forwarding; `docs/prds/gortyn/`),
-OPEN per its PRD header: 4.1–4.5 closed, 4.6 open. Fleet at epoch 23 / grant seq 5 / 9 members, proxd seats
-loopback-only behind the mesh (the Windows seats still answer on :22);
+**Open: gortyn phase 4** (Γ — mesh agent forwarding; `docs/prds/gortyn/`;
+per its PRD header, 4.1–4.5 closed and 4.6 in progress). Fleet at epoch 23 /
+grant seq 5 / 9 members, proxd seats loopback-only behind the mesh (the
+Windows seats still answer on :22);
 enforcement `on` at mac-dev — STANDING — off elsewhere, so the re-mint before
 the certs lapse 2026-10-21 (every grant 2026-12-20) is load-bearing: under
 `on` a lapse is a silent git outage in sandboxes.
