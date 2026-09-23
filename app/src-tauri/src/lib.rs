@@ -187,35 +187,100 @@ mod frontend_tests {
             .collect()
     }
 
-    /// Every "the <Capitalized Words> pane" in `text`, as the words.
-    fn named_panes(text: &str) -> Vec<String> {
-        let mut named = Vec::new();
-        for (at, _) in text.match_indices(" pane") {
-            let after = text[at + " pane".len()..].chars().next();
-            if after.is_some_and(char::is_alphanumeric) {
-                continue; // "panel", "panes"
+    /// `text` with element tags (`<strong>`, `</span>`, `<a href=..>`) removed
+    /// in place, so markup inside a phrase does not hide it. A `<` followed
+    /// by anything else (`a < b`, `<!-- comment -->`) is kept.
+    fn without_tags(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '<'
+                && chars
+                    .peek()
+                    .is_some_and(|n| n.is_ascii_alphabetic() || *n == '/')
+            {
+                for skipped in chars.by_ref() {
+                    if skipped == '>' {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
             }
-            let mut words = Vec::new();
+        }
+        out
+    }
+
+    /// Every "the <Capitalized Words> pane" in `text`, as the words. Markup
+    /// and quoting inside the phrase are transparent (`the "Mesh" pane`,
+    /// `the <strong>Mesh</strong> pane`, `the Mesh Pane`), and "the"/"pane"
+    /// match in any case. The pane NAME must be capitalized, as every pane
+    /// name is: lower-case prose ("the active pane", "the recipes pane" in a
+    /// header comment) is not read as a name.
+    fn named_panes(text: &str) -> Vec<String> {
+        let text = without_tags(text);
+        // Words only: quotes, backticks, punctuation and entities split.
+        let words: Vec<&str> = text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let mut named = Vec::new();
+        for (at, word) in words.iter().enumerate() {
+            if !word.eq_ignore_ascii_case("pane") {
+                continue; // "panel", "panes" are other words
+            }
+            let mut name = Vec::new();
             let mut led_by_the = false;
-            for word in text[..at].split_whitespace().rev() {
-                if word == "the" || word == "The" {
+            for word in words[..at].iter().rev() {
+                if word.eq_ignore_ascii_case("the") {
                     led_by_the = true;
                     break;
                 }
                 if word.chars().next().is_some_and(char::is_uppercase)
                     && word.chars().all(char::is_alphabetic)
                 {
-                    words.push(word);
+                    name.push(*word);
                 } else {
                     break;
                 }
             }
-            if led_by_the && !words.is_empty() {
-                words.reverse();
-                named.push(words.join(" "));
+            if led_by_the && !name.is_empty() {
+                name.reverse();
+                named.push(name.join(" "));
             }
         }
         named
+    }
+
+    /// gortyn/4.6 review F-44, round 2: the recipe hint sends the operator to
+    /// the Fleet pane for a device's FULL id — a prefix is refused at save —
+    /// so each peer row must render the whole uuid, selectable in one click.
+    #[test]
+    fn fleet_peer_rows_render_the_full_selectable_device_id() {
+        let fleet =
+            std::fs::read_to_string(frontend_src().join("lib/panes/FleetPane.svelte")).unwrap();
+        let peers = &fleet[fleet
+            .find("{#each status.peers as p")
+            .expect("the peer rows moved")..];
+        let peers = &peers[..peers.find("{/each}").expect("the peer rows moved")];
+        assert!(
+            !peers.contains("shortId(p.device_uuid)"),
+            "a peer row shows a PREFIX of the device id again: {peers}"
+        );
+        let span = peers
+            .find("class=\"mono device-id\"")
+            .expect("the peer row's device-id element is gone");
+        let element = &peers[span..peers[span..]
+            .find("</span>")
+            .map_or(peers.len(), |e| span + e)];
+        assert!(
+            element.contains("{p.device_uuid}"),
+            "the device-id element must render the full uuid: {element}"
+        );
+        let style = &fleet[fleet.find("<style").expect("no style block")..];
+        let rule = &style[style.find(".device-id {").expect("no .device-id rule")..];
+        let rule = &rule[..rule.find('}').unwrap()];
+        assert!(rule.contains("user-select: all"), "{rule}");
     }
 
     /// gortyn/4.6 review F-44: a hint that sends the operator to a pane names
@@ -229,6 +294,21 @@ mod frontend_tests {
             named_panes("from the Sandbox Recipes pane. The Critic pane, this pane, panels"),
             ["Sandbox Recipes", "Critic"]
         );
+        // Review round 2: the spellings the first reader missed.
+        for (spelling, name) in [
+            ("see the Mesh Pane", "Mesh"),
+            ("see the \"Mesh\" pane", "Mesh"),
+            ("see the <strong>Mesh</strong> pane", "Mesh"),
+            ("see THE Mesh PANE", "Mesh"),
+            ("see the `Mesh` pane's list", "Mesh"),
+            (
+                "see the <em class=\"x\">Sandbox</em> Recipes pane",
+                "Sandbox Recipes",
+            ),
+        ] {
+            assert_eq!(named_panes(spelling), [name], "{spelling}");
+        }
+        assert!(named_panes("the active pane, the recipes pane, if a < b the pane").is_empty());
         let mut files = Vec::new();
         sources(&frontend_src(), &mut files);
         assert!(
