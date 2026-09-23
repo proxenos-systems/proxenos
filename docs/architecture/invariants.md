@@ -1473,9 +1473,23 @@ See also `docs/architecture/sandboxing.md`,
   simultaneous streams), `peer_attested_sandbox_id` 30 and
   `peer_attested_recipe_content_hash` 31 (recorded, never an authorization
   input), `forward_capability` 32 (gortyn/4.3's), `optional uint64
-  request_index` 33 (per STREAM, from zero) and `optional uint32 suppressed`
-  34; the closed payload gained 6–8 (the same peer/direction/correlation
-  three); `GrantDeniedPayload` gained `suppressed` 7. Both `suppressed`
+  request_index` 33 (per STREAM, from zero), `optional uint32 suppressed`
+  34 and `presenting_endpoint_id` 35 (the TLS-verified connection peer, hex;
+  empty off the mesh); the closed payload gained 6–8 (the same
+  peer/direction/correlation three) and `presenting_endpoint_id` 9, which is
+  the close row's ONLY authenticated attribution, since its `connection_id`
+  join fails exactly when cancellation or the refusal budget removed the
+  request rows; `GrantDeniedPayload` gained `suppressed` 7. **The stored
+  endpoint decides nothing.** The session keeps the endpoint for the close
+  row, and that is a TRANSPORT fact rather than an authorization one:
+  decision 3 forbids caching a resolved requester because a newer set may
+  re-bind an endpoint to another device, while the endpoint itself is what
+  TLS authenticated and cannot be re-bound. That holds only while nothing
+  reads it to decide, which is pinned by
+  `a_close_row_names_its_peer_by_endpoint_and_that_endpoint_decides_nothing`
+  (it re-binds the endpoint to a device no record names and requires the
+  very next request to be refused). A close row's `peer_device_uuid` stays
+  empty: guessing one is the cached-requester bug. Both `suppressed`
   scalars carry EXPLICIT presence, because zero is meaningful — `Some(0)`
   means a budget ran and withheld nothing, `None` means none ran, and a served
   row must say `None`. The mesh tenant's rows carry ALL-`None` actors with
