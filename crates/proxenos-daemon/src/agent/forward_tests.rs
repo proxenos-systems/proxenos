@@ -875,6 +875,26 @@ async fn revoking_either_capability_refuses_an_existing_connection_and_the_row_n
             rows[1].posture, "",
             "a forwarding door reports no enforcement mode"
         );
+        // F-67: tag 28 is judged BEFORE tag 29. A swap still names only the
+        // presence capability on the refused row, but it adds an engine
+        // `capability.checked` row passing the FORWARD capability for a request
+        // refused for presence. Only the served first request passes it.
+        let forward_checks = rig
+            .entries("capability.checked")
+            .await
+            .iter()
+            .filter(|entry| {
+                proxenos_proto::audit::CapabilityCheckedPayload::decode(entry.payload.as_slice())
+                    .unwrap()
+                    .capability_id
+                    == rig.forward.capability.0.to_string()
+            })
+            .count();
+        // (A revoked tag 29 writes `capability.denied`, not `checked`.)
+        assert_eq!(
+            forward_checks, 1,
+            "revoke_forward={revoke_forward}: tag 29 passed on a request tag 28 refused"
+        );
         let closes = rig.closes().await;
         assert_eq!(closes[0].reason, "capability_denied");
         assert_eq!(closes[0].direction, "dialed");
@@ -1236,6 +1256,13 @@ async fn the_crossing_set_crosses_in_order_as_raw_messages_with_the_slot() {
     assert!(rows.iter().all(|r| r.correlation_id == correlation));
     assert_eq!(rows[2].bound_by, "session_bind");
     assert_eq!(rows[3].bind_attempt, "verified");
+    // F-66: a sandbox forwarding door's rows name its SANDBOX and no user.
+    let entries = rig.entries("agent.request").await;
+    assert_eq!(entries.len(), 4);
+    for entry in &entries {
+        assert_eq!(entry.actor_sandbox, Some(rig.scope.sandbox), "the sandbox");
+        assert_eq!(entry.actor_user, None, "and no user");
+    }
 }
 
 /// P4-37's other half: for a bind the local driver VERIFIED and would have
@@ -1920,6 +1947,16 @@ async fn a_pair_for_another_seat_never_arms_this_door() {
     ends(task).await;
     assert!(rig.seen(|s| s.opens.is_empty()));
     assert_eq!(rig.rows().await[0].reason, "capability_denied");
+    // F-66: an UNARMED refusal still names the owner the selector read — it
+    // leaves the site before `row_actor`, so this is its only pin.
+    let requests = rig.entries("agent.request").await;
+    assert_eq!(
+        requests[0].actor_user,
+        Some(proxenos_types::UserId(USER.parse().unwrap())),
+        "an unarmed refusal names the owner"
+    );
+    assert_eq!(requests[0].actor_session, None);
+    assert_eq!(requests[0].actor_sandbox, None);
 }
 
 /// P4-49: revoking EITHER half refuses the next request on an ALREADY-OPEN
