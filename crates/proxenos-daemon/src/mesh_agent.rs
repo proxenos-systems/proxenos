@@ -377,14 +377,15 @@ impl Inner {
     /// Retention resolves through here too ([`AgentHandler::retains_key`]),
     /// so the expiry is re-checked by the SWEEP as well as at open and per
     /// request: a lapsed requester's connection that served a key retains
-    /// nothing, and the supervisor's next sweep closes it. It closes it under
-    /// the AGENT clause — recorded `grant-revoked` — not as a membership
-    /// close, because the supervisor's own membership test is time-blind
-    /// (gortyn/4.6 review F-15; the supervisor's text and `future/0120`'s "does
-    /// not re-check the requester's cert expiry" are corrected by their
-    /// owners). Completion of an in-flight request is therefore bounded by the
-    /// cert's expiry plus at most one sweep tick; a connection that never
-    /// served a key is cut at its next request instead.
+    /// nothing, and the supervisor's next sweep closes it — recorded
+    /// `revoked`, a membership loss (ruling 3: an expired cert is a
+    /// membership fact, not a grant omission; the supervisor classifies the
+    /// agent clause's close that way since G1's gortyn/4.6 fix, 72c44090),
+    /// never `grant-revoked`, which ruling 2 reserves for omission
+    /// (gortyn/4.6 review F-15). Completion of an in-flight request is
+    /// therefore bounded by the cert's expiry plus at most one sweep tick; a
+    /// connection that never served a key is cut at its next request
+    /// instead.
     ///
     /// `not_after_of` answering `None` means "not a member", which the first
     /// arm has already caught; it must never read as "expired".
