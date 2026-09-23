@@ -3376,7 +3376,8 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   mode (bind-then-chmod; `20260920-060332Z-10341-000000` the chmod,
   `20260920-060326Z-10123-000000` the classification). *The path is
   classified BEFORE the bind*, because `bind(2)` FOLLOWS a symlink
-  (`20260920-060319Z-9904-000000`). *Every accept checks the peer's uid*, and
+  (`20260920-060319Z-9904-000000`) — on XNU; Linux refuses with
+  `EADDRINUSE` instead (a 2026-09-23 note from the gortyn/4.6 review, F-34). *Every accept checks the peer's uid*, and
   an unreadable credential is not a pass (`20260920-060501Z-11906-000000`,
   `20260920-060512Z-12132-000000`, `20260920-060523Z-12342-000000` root
   admitted); since S5d C3 EVERY refusal is WARNed with its uid and counted
