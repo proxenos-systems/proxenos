@@ -4328,8 +4328,9 @@ mod tests {
     }
 
     /// gortyn/4.6 review F-16: a stream refused at the per-peer bound has
-    /// its open judged exactly as an accepted stream's is (P4-6, and the
-    /// PRD's open-time order: the wire, then the grammar, then the bound).
+    /// its open's WIRE and GRAMMAR judged as an accepted stream's are, and
+    /// before the bound (P4-6). The handler's policy refusals are not
+    /// reached on this path — a noted residual, `future/0122`.
     /// A violation RESETS with no decision frame; a decodable open that
     /// fails the grammar is refused `malformed`, never the bound's reason;
     /// a well-formed open gets the bound's reason and no reset.
