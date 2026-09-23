@@ -445,14 +445,16 @@ pub(crate) fn door_path_beside(socket_path: &Path) -> anyhow::Result<PathBuf> {
 ///    (the `/tmp` fallback is both) is not a boundary the door can stand on,
 ///    and it is left byte-unchanged.
 /// 3. The path is classified BEFORE the bind, whenever anything is already
-///    there — and that ordering is load-bearing, not tidiness. `bind(2)`
-///    FOLLOWS a symlink: a dangling link at this path does NOT raise
-///    `AddrInUse`, it silently creates the socket at the link's target. So a
-///    bind-first design would have bound a live door at a path of somebody
-///    else's choosing and only then noticed. Anything that is not a socket
-///    refuses; a socket is probed, and one that ANSWERS is WARNed about
-///    before it is unlinked, because a live peer there is either a second
-///    daemon or something impersonating this door.
+///    there — and that ordering is load-bearing, not tidiness. On XNU,
+///    `bind(2)` FOLLOWS a symlink: a dangling link at this path does NOT
+///    raise `AddrInUse`, it silently creates the socket at the link's target
+///    (Linux refuses with `EADDRINUSE` instead). So a bind-first design would,
+///    on macOS, have bound a live door at a path of somebody else's choosing
+///    and only then noticed. Anything that is not a socket refuses
+///    ([`classify_door_path`], which `main` also runs before any state is
+///    touched); a socket is probed, and one with a LIVE listener is WARNed
+///    about before it is unlinked, because a live peer there is either a
+///    second daemon or something impersonating this door.
 /// 4. The bind. `AddrInUse` now means a genuine race — another process took
 ///    the name between the classification and the bind — and it REFUSES
 ///    rather than looping to fight for it.
@@ -577,26 +579,41 @@ pub(crate) fn verify_parent(parent: &Path, daemon_uid: u32) -> anyhow::Result<()
     Ok(())
 }
 
-/// The pre-bind classification, and the ONE unlink site on this path.
-/// Deliberately NOT
-/// `config::clear_leftover_door_socket`: that one runs at startup with an
-/// UNSET key and leaves a symlink alone with a WARN, which is right there and
-/// wrong here — a symlink at a path this daemon is about to BIND must refuse.
+/// What is at the door's path before the bind: nothing, or a socket.
+/// Anything else has already been refused by [`classify_door_path`].
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DoorPath {
+    Absent,
+    Socket,
+}
+
+/// The pre-bind classification: absent, or a socket, and NEVER a symlink or
+/// anything else. Deliberately NOT `config::clear_leftover_door_socket`: that
+/// one runs at startup with an UNSET key and leaves a symlink alone with a
+/// WARN, which is right there and wrong here — a symlink at a path this
+/// daemon is about to BIND must refuse.
 ///
 /// Not because the unlink would follow it. `unlink(2)` removes the LINK, never
 /// its target (MEASURED 2026-09-20), so replacing a link here would be safe.
-/// It refuses because `bind(2)` does follow one: a link at this name means
-/// something has already aimed the door somewhere, and the door deletes an
-/// operator's link no more than it deletes their file (the arm below).
+/// It refuses because XNU's `bind(2)` does follow one: a link at this name
+/// means something has already aimed the door somewhere, and the door deletes
+/// an operator's link no more than it deletes their file (the arm below).
+///
+/// Pure over the filesystem (one `lstat`), so `main` ALSO runs it early,
+/// beside [`verify_parent`] and before any state is touched: at the bind alone
+/// a file left at this path would refuse only after `reconcile_at_startup` had
+/// orphaned every live sandbox (review F-33). The bind's call stays the
+/// authoritative one.
 #[cfg(unix)]
-async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn classify_door_path(path: &Path) -> anyhow::Result<DoorPath> {
     use std::os::unix::fs::FileTypeExt as _;
 
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         // Nothing there: the ordinary case, and the only one that binds a
         // fresh name.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(DoorPath::Absent),
         Err(error) => {
             return Err(anyhow::anyhow!(
                 "the host agent door's path {} exists but cannot be inspected: {error}",
@@ -606,9 +623,9 @@ async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
     };
     if meta.file_type().is_symlink() {
         anyhow::bail!(
-            "the host agent door's path {} is a SYMLINK. `bind(2)` follows one, so \
-             the door would open at a path of someone else's choosing. Refused \
-             rather than replaced: the door does not delete an operator's link.",
+            "the host agent door's path {} is a SYMLINK. On macOS `bind(2)` follows \
+             one, so the door would open at a path of someone else's choosing. \
+             Refused rather than replaced: the door does not delete an operator's link.",
             path.display()
         );
     }
@@ -619,59 +636,109 @@ async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
             path.display()
         );
     }
-    match stale_probe(
-        tokio::time::timeout(STALE_PROBE_DEADLINE, tokio::net::UnixStream::connect(path))
-            .await
-            .map(|connect| connect.is_ok()),
-    ) {
-        StaleProbe::Answered => tracing::warn!(
+    Ok(DoorPath::Socket)
+}
+
+/// The pre-bind clear, and the ONE unlink site on this path besides the
+/// identity-checked Drop.
+#[cfg(unix)]
+async fn clear_stale_socket(path: &Path) -> anyhow::Result<()> {
+    if classify_door_path(path)? == DoorPath::Absent {
+        return Ok(());
+    }
+    match probe_stale_socket(path).await {
+        StaleProbe::Listening => tracing::warn!(
             target: "agent",
             path = %path.display(),
-            "something ANSWERED at the host agent door's path before this daemon bound \
-             it — a second proxd, or a process impersonating the door. Replacing it; \
-             any client that was talking to it is now talking to this daemon"
+            "something is LISTENING at the host agent door's path before this daemon \
+             bound it — a second proxd, or a process impersonating the door. Replacing \
+             it; any client that was talking to it is now talking to this daemon"
         ),
         StaleProbe::Refused => tracing::info!(
             target: "agent",
             path = %path.display(),
-            "removing a stale host agent door socket that nothing was answering on"
+            "removing a stale host agent door socket that nothing was listening on"
         ),
-        // A live listener whose accept backlog is full makes connect(2) BLOCK,
-        // so a timeout is not "nothing answered". State the fact, at WARN: the
-        // case this line exists for is a second proxd or an impersonator.
+        // State the fact, at WARN: the case this line exists for is a second
+        // proxd or an impersonator, and the probe could not rule it out.
         StaleProbe::Undetermined => tracing::warn!(
             target: "agent",
             path = %path.display(),
-            deadline_secs = STALE_PROBE_DEADLINE.as_secs(),
-            "could not determine whether anything was answering at the host agent \
-             door's path: the probe did not connect within its deadline. Replacing \
-             the socket; if another proxd or another process holds it, its clients \
-             are now talking to this daemon"
+            "could not determine whether anything was listening at the host agent \
+             door's path: on macOS a full accept backlog refuses a connect exactly as \
+             a dead socket does, and the probe may have timed out. Replacing the \
+             socket; if another proxd or another process holds it, its clients are \
+             now talking to this daemon"
         ),
     }
-    std::fs::remove_file(path)
-        .map_err(|error| anyhow::anyhow!("remove the stale socket {}: {error}", path.display()))
+    unlink_stale_socket(path)
 }
 
-/// What the pre-bind probe established. Three outcomes, because a TIMEOUT is
-/// not a refusal: a listener with a full backlog blocks `connect(2)`.
+/// The unlink, where a socket that VANISHED since the classification is done,
+/// not a fault: a lingering predecessor's identity-checked Drop can unlink it
+/// in between, and the name being free is all this wanted (review F-50).
+/// `config::clear_leftover_door_socket` treats `NotFound` the same way.
+#[cfg(unix)]
+pub(super) fn unlink_stale_socket(path: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(anyhow::anyhow!(
+            "remove the stale socket {}: {error}",
+            path.display()
+        )),
+    }
+}
+
+/// One real `connect(2)` to the socket at `path`, classified by
+/// [`stale_probe`] for THIS platform.
+#[cfg(unix)]
+pub(super) async fn probe_stale_socket(path: &Path) -> StaleProbe {
+    stale_probe(
+        tokio::time::timeout(STALE_PROBE_DEADLINE, tokio::net::UnixStream::connect(path))
+            .await
+            .map(|connect| connect.map(drop)),
+        cfg!(any(target_os = "macos", target_os = "ios")),
+    )
+}
+
+/// What the pre-bind probe established.
 #[cfg(unix)]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum StaleProbe {
-    Answered,
+    /// A listener exists: it accepted, or its backlog is full.
+    Listening,
+    /// Nothing is listening.
     Refused,
+    /// Either, and the probe cannot tell which.
     Undetermined,
 }
 
-/// Classify the probe: `Err` is the deadline elapsing, `Ok(connected)` is
-/// `connect(2)`'s own answer. Pure, so the timeout arm has a table row without
-/// a test having to fill a real backlog.
+/// Classify the probe: `Err` is the deadline elapsing, `Ok` is `connect(2)`'s
+/// own answer. Pure, and `xnu` is a parameter, so both platforms' rows run on
+/// every lane.
+///
+/// The connect is NON-blocking (tokio, over mio, swallows only `EINPROGRESS`),
+/// so a live listener whose accept backlog is full does not block it — it
+/// fails AT ONCE, and differently per kernel (review F-34):
+/// - Linux answers `EAGAIN` (`WouldBlock`), which only a live listener can
+///   produce: [`StaleProbe::Listening`]. Its `ECONNREFUSED` means nothing is
+///   listening.
+/// - XNU answers `ECONNREFUSED`, exactly as it does for a dead socket, so
+///   there that answer is [`StaleProbe::Undetermined`], never a quiet INFO: a
+///   same-uid impersonator that never accepts would otherwise be replaced
+///   with no WARN.
 #[cfg(unix)]
-pub(super) fn stale_probe<E>(probe: Result<bool, E>) -> StaleProbe {
+pub(super) fn stale_probe<E>(probe: Result<std::io::Result<()>, E>, xnu: bool) -> StaleProbe {
+    use std::io::ErrorKind;
     match probe {
-        Ok(true) => StaleProbe::Answered,
-        Ok(false) => StaleProbe::Refused,
         Err(_) => StaleProbe::Undetermined,
+        Ok(Ok(())) => StaleProbe::Listening,
+        Ok(Err(error)) if error.kind() == ErrorKind::WouldBlock => StaleProbe::Listening,
+        Ok(Err(error)) if xnu && error.kind() == ErrorKind::ConnectionRefused => {
+            StaleProbe::Undetermined
+        }
+        Ok(Err(_)) => StaleProbe::Refused,
     }
 }
 

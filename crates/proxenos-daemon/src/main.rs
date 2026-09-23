@@ -195,6 +195,10 @@ async fn main() -> anyhow::Result<()> {
             agent::host_door::verify_parent(runtime_dir, uid)?;
             config::refuse_runtime_dir_if_in_state_dir(runtime_dir, &state_dir)?;
         }
+        // And on the PATH itself, for the same reason: a file or a symlink
+        // there refuses at the bind, which is too late. A socket, stale or
+        // live, is the bind's to probe and replace.
+        agent::host_door::classify_door_path(&door)?;
     }
 
     // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot

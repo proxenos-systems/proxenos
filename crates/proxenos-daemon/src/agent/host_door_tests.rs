@@ -664,7 +664,7 @@ mod socket {
 
     /// A DEAD socket left by an earlier run is unlinked and replaced; a LIVE
     /// one is replaced too, but only after the probe establishes that
-    /// something ANSWERED there. Both end with this daemon owning the name.
+    /// something is LISTENING there. Both end with this daemon owning the name.
     #[tokio::test]
     async fn a_stale_socket_is_replaced_whether_or_not_anything_answers() {
         for answering in [false, true] {
@@ -992,6 +992,14 @@ mod socket {
             early < placement && placement < at("Store::open("),
             "the state/runtime placement refusal must follow verify_parent before state opens"
         );
+        // The PATH is judged early as well (review F-33): a file or symlink
+        // left there refuses at the bind, after the orphaning.
+        let path = at("agent::host_door::classify_door_path(&door)?;");
+        assert!(
+            path < at("Store::open(") && path < at(".reconcile_at_startup()"),
+            "a door path the bind will refuse must fail startup before any state is \
+             touched and before any sandbox is orphaned"
+        );
         // And the unset-key leftover clear unlinks only where the door could
         // have been bound.
         assert!(
@@ -1067,8 +1075,8 @@ mod socket {
              identity-checked Drop and the PRE-BIND stale-socket clear"
         );
         assert!(
-            src.contains("fn clear_stale_socket"),
-            "the stale-socket clear is the second"
+            src.contains("fn unlink_stale_socket"),
+            "the stale-socket clear's unlink is the second"
         );
     }
 
@@ -1103,15 +1111,169 @@ mod socket {
         );
     }
 
-    /// A probe TIMEOUT is not "nothing answered": a live listener whose accept
-    /// backlog is full blocks `connect(2)`. Pure, so the timeout arm has a row
-    /// without filling a real backlog.
+    /// A probe TIMEOUT is not "nothing answered", and neither is every
+    /// refusal: the connect is non-blocking, so a live listener with a full
+    /// backlog fails it AT ONCE — `EAGAIN` on Linux, `ECONNREFUSED` on XNU,
+    /// where a dead socket says the same (review F-34). Both kernels' rows run
+    /// on every lane.
     #[test]
     fn a_stale_probe_timeout_is_undetermined_not_refused() {
         use super::super::host_door::{StaleProbe, stale_probe};
-        assert_eq!(stale_probe::<()>(Ok(true)), StaleProbe::Answered);
-        assert_eq!(stale_probe::<()>(Ok(false)), StaleProbe::Refused);
-        assert_eq!(stale_probe(Err(())), StaleProbe::Undetermined);
+        use std::io::{Error, ErrorKind};
+        // (case, the probe, xnu, the verdict)
+        type Row = (
+            &'static str,
+            Result<std::io::Result<()>, ()>,
+            bool,
+            StaleProbe,
+        );
+        let rows: &[Row] = &[
+            ("connected, linux", Ok(Ok(())), false, StaleProbe::Listening),
+            ("connected, xnu", Ok(Ok(())), true, StaleProbe::Listening),
+            (
+                "a full backlog, linux (EAGAIN)",
+                Ok(Err(Error::from(ErrorKind::WouldBlock))),
+                false,
+                StaleProbe::Listening,
+            ),
+            (
+                "refused, linux: nothing listens",
+                Ok(Err(Error::from(ErrorKind::ConnectionRefused))),
+                false,
+                StaleProbe::Refused,
+            ),
+            (
+                "refused, xnu: dead OR a full backlog",
+                Ok(Err(Error::from(ErrorKind::ConnectionRefused))),
+                true,
+                StaleProbe::Undetermined,
+            ),
+            (
+                "another error",
+                Ok(Err(Error::from(ErrorKind::PermissionDenied))),
+                true,
+                StaleProbe::Refused,
+            ),
+            (
+                "the deadline elapsed",
+                Err(()),
+                false,
+                StaleProbe::Undetermined,
+            ),
+        ];
+        for (case, probe, xnu, expected) in rows {
+            let probe = match probe {
+                Ok(Ok(())) => Ok(Ok(())),
+                Ok(Err(error)) => Ok(Err(Error::from(error.kind()))),
+                Err(()) => Err(()),
+            };
+            assert_eq!(stale_probe(probe, *xnu), *expected, "{case}");
+        }
+    }
+
+    /// F-34 against a REAL listener: one at backlog 1 whose queue this test
+    /// fills with parked connects, never accepting — the same-uid impersonator
+    /// the WARN exists for. The probe must not call it "nothing listening".
+    #[tokio::test]
+    async fn a_listener_with_a_full_backlog_is_never_probed_as_stale() {
+        use super::super::host_door::{StaleProbe, probe_stale_socket};
+        let dir = TempDir::new().unwrap();
+        let path = door_path_in_a_private_runtime_dir(dir.path());
+        let listener = rustix::net::socket(
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::STREAM,
+            None,
+        )
+        .unwrap();
+        rustix::net::bind(
+            &listener,
+            &rustix::net::SocketAddrUnix::new(path.as_path()).unwrap(),
+        )
+        .unwrap();
+        // Backlog 1, not 0: XNU reads a zero backlog as `somaxconn`.
+        rustix::net::listen(&listener, 1).unwrap();
+        let mut parked = Vec::new();
+        let full = loop {
+            match tokio::net::UnixStream::connect(&path).await {
+                Ok(stream) if parked.len() < 64 => parked.push(stream),
+                Ok(_) => panic!("64 connects never filled a backlog-1 queue"),
+                Err(error) => break error,
+            }
+        };
+        let expected = if cfg!(target_os = "macos") {
+            StaleProbe::Undetermined
+        } else {
+            StaleProbe::Listening
+        };
+        assert_eq!(
+            probe_stale_socket(&path).await,
+            expected,
+            "a full backlog ({full}) was probed as a stale socket"
+        );
+        drop((parked, listener));
+    }
+
+    /// F-50: a stale socket that VANISHED between the classification and the
+    /// unlink — a lingering predecessor's identity-checked Drop, say — is done,
+    /// not a startup refusal. Any other unlink fault still refuses.
+    #[test]
+    fn an_already_vanished_stale_socket_is_not_a_startup_refusal() {
+        use super::super::host_door::unlink_stale_socket;
+        let dir = TempDir::new().unwrap();
+        unlink_stale_socket(&dir.path().join("gone.sock")).expect("vanished is done");
+        let nonempty = dir.path().join("a-directory");
+        std::fs::create_dir(&nonempty).unwrap();
+        unlink_stale_socket(&nonempty).expect_err("a real fault still refuses");
+    }
+
+    /// F-33: the ONE classification the bind and `main`'s early block share.
+    /// Absent and a socket pass; a symlink (dangling, or to a live socket), a
+    /// file and a directory refuse, and each is left where it was.
+    #[tokio::test]
+    async fn the_door_path_classification_admits_only_absent_or_a_socket() {
+        use super::super::host_door::{DoorPath, classify_door_path};
+        let dir = TempDir::new().unwrap();
+        let elsewhere = dir.path().join("elsewhere.sock");
+        let _live = tokio::net::UnixListener::bind(&elsewhere).unwrap();
+        for shape in [
+            "absent",
+            "socket",
+            "dangling symlink",
+            "symlink to a socket",
+            "file",
+            "directory",
+        ] {
+            let path = dir.path().join(format!("{}.sock", shape.replace(' ', "-")));
+            let _held = match shape {
+                "socket" => Some(tokio::net::UnixListener::bind(&path).unwrap()),
+                "dangling symlink" => {
+                    std::os::unix::fs::symlink(dir.path().join("nowhere"), &path).unwrap();
+                    None
+                }
+                "symlink to a socket" => {
+                    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+                    None
+                }
+                "file" => {
+                    std::fs::write(&path, b"mine").unwrap();
+                    None
+                }
+                "directory" => {
+                    std::fs::create_dir(&path).unwrap();
+                    None
+                }
+                _ => None,
+            };
+            let verdict = classify_door_path(&path);
+            match shape {
+                "absent" => assert_eq!(verdict.unwrap(), DoorPath::Absent),
+                "socket" => assert_eq!(verdict.unwrap(), DoorPath::Socket),
+                _ => {
+                    verdict.expect_err(&format!("{shape} must refuse"));
+                    assert!(path.symlink_metadata().is_ok(), "{shape}: left in place");
+                }
+            }
+        }
     }
 
     /// Every refused peer is COUNTED, and the count is the loop's own — not
