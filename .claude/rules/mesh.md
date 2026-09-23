@@ -111,65 +111,44 @@ only cross-cutting rules.
   order, never a verdict; `GrantObserve` is the recorded split with two
   triggers, one of which (an a2a grant-read op) fails open.
 
-### The `proxenos/agent/1` tenant (gortyn/4.1–4.3)
-- The tenant is BORN GATED: the key-holding seat's `ssh-signing` verdict is
-  enforced at EVERY posture for a peer (a property of the requester TYPE,
-  never a posture read); the requester is resolved per REQUEST from the
-  connection through the same membership snapshot the verdict uses, an expired
-  requester cert refuses, and nothing on the wire names it; a seat dialing
-  itself refuses; only raw agent-protocol messages cross and the key-holding
-  seat is the sole authority parser.
-- Agent connections sweep at KEY granularity (the key is recorded AND
-  acknowledged before upstream contact; the write-site guard is the control);
-  one local connection ↔ one stream for life; `/1` is framed, never 0-RTT,
-  publishes no directory string, and its attestation slot is must-ignore,
-  seat-attested, never authority; refusal rows are budgeted per (peer, reason)
-  and the budget's numbers are MEASURED, not chosen.
+### The `proxenos/agent/1` tenant (gortyn/4.1–4.4)
+- BORN GATED: the key-holding seat's `ssh-signing` verdict is enforced at
+  EVERY posture for a peer (the requester TYPE, not a posture read); the
+  requester resolves per REQUEST from the connection via ONE snapshot, never
+  the wire; an expired cert or a self-dial refuses; it is the sole parser.
+- Agent connections sweep at KEY granularity (recorded AND acknowledged before
+  upstream contact; the write-site guard is the control); framed, never 0-RTT,
+  no directory string; the slot is recorded, never authority; refusal rows are
+  budgeted per (peer, reason) with MEASURED numbers.
 
-**The DIALING seat (gortyn/4.3).**
-- A forwarding door runs NO grant verdict and never reads its own seat's
-  posture — grants are scoped to the ENFORCING seat. It drives phase 3's pure
-  driver under one constant pass-through coverage, and its rows leave
-  `posture`, `key_covered` and `advisory_denial` EMPTY.
-- Its filter is the two engine-plane capabilities, tag 28 then
-  `AgentForward{[its target]}`, re-checked per request at the ONE capability
-  site both doors share; the required value is always the exact one-element
-  set, never empty (the lattice bottom). Protocol hygiene stays LOCAL: a
-  forbidden type, a malformed blob or a tainted connection puts zero frames on
-  the wire.
+**The DIALING seat (gortyn/4.3; full text: invariants.md §grant plane).**
+- A forwarding door runs NO grant verdict and never reads its seat's posture;
+  its filter is tag 28 then `AgentForward{[its target]}` per request at the ONE
+  shared capability site (required value exactly `{target}`, never empty);
+  hygiene stays LOCAL — a refused message puts zero frames on the wire.
 - One local connection ↔ one stream, opened at the first CROSSING message and
-  never re-opened: a failed open, a lost stream or a wire violation answers
-  FAILURE and closes the local connection, and nothing ever falls back to this
-  seat's own agent. A refusal is final for its request; a dialer-detected wire
-  violation RESETS rather than FINs.
-- A remote reason is recorded only if it is in this seat's OWN registered
-  vocabulary AND is not one this door itself authors (the 36 = the broker's 34
-  + the key holder's 2; the excluded 5 are declared ONCE beside the gate and
-  scraped against the door's sources), else the one fixed
+  never re-opened; a failed open, lost stream or wire violation closes the
+  local connection (a dialer-seen violation RESETS); a refusal is final for
+  its request; nothing ever falls back to this seat's own agent.
+- The relay gate records a remote reason only if registered here AND not one
+  the door authors (the 36; the 5 `DOOR_AUTHORED_REASONS`, scraped), else
   `unregistered_refusal_reason`; a PATH failure is `peer_unreachable` /
-  `stream_lost`, never `upstream_*`. A target equal to the local seat never
-  dials. Each door's concurrent streams are capped below
-  the key-holding seat's per-peer bound, structurally.
+  `stream_lost`, never `upstream_*`.
+- A target equal to the local seat never dials (`self_dial`); each door's
+  streams are capped below the key-holding seat's per-peer bound by a const
+  assertion — per DOOR, not per seat (`docs/future/0122`).
 
-**The HOST agent door (gortyn/4.4).**
-- `ssh_agent_forward_seat` DECLARES a socket and grants nothing: the door's
-  authority is the OWNER's live User-bound pair (tag 28 + `AgentForward`
-  covering exactly that seat), selected per REQUEST and checked at the ONE
-  capability site with no calling session — the only session-less check in
-  the tree; no daemon code path mints. Its rows name the owner with no
-  session and an EMPTY `sandbox_id`, and its open frame carries no slot.
+**The HOST agent door (gortyn/4.4; full text: invariants.md's `agent.*` and
+launch-defaults config bullets).**
+- `ssh_agent_forward_seat` DECLARES a socket and grants nothing: authority is
+  the OWNER's live User-bound pair (tag 28 + `AgentForward{[seat]}`), checked
+  per REQUEST with no calling session, the only session-less check; nothing
+  mints; rows name the owner, an EMPTY `sandbox_id`, and send no slot.
 - The door is the IPC socket's SIBLING in the runtime directory (ONE
-  derivation, `proxenos_ipc::agent_door_socket_path`); configuring the door
-  refuses a runtime directory lexically at or under the state dir, early:
-  its only gate is uid equality, which a container-tier sandbox passes,
-  so its reach must never exceed the IPC listener's. The parent is verified,
-  never created or chmodded; a runtime directory that is not private refuses
-  STARTUP, early. Only that directory is verified; its ancestors must stay
-  protected from replacement by other users (sticky protection where writable).
-  `enable --identity-agent` holds the socket to the same
-  standard before pointing ssh at it (an `lstat`, never a connect). An explicit
-  bind exposing runtime still reaches the door after N12 warns; its absent
-  attestation slot does not prove an unsandboxed caller (`docs/future/0125`).
-- A seat equal to the local seat refuses after the boot snapshot installs and
-  before the bind (a scrape pins the order); the door's close reason is
-  `door_closed`; the relay gate is the dialing seat's (the 36).
+  derivation); a runtime dir at/under the state dir, or not private, refuses
+  STARTUP early, so its reach never exceeds the IPC listener's; ancestors are
+  assumed protected (`docs/future/0127`).
+- `enable --identity-agent` holds the socket to the same standard (`lstat`,
+  never a connect); a bind exposing runtime still reaches the door after N12
+  warns (`docs/future/0125`); a self-targeted seat refuses before the bind;
+  close reason `door_closed`; the relay gate is the dialing seat's.

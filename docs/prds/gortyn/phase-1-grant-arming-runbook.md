@@ -222,10 +222,16 @@ hand is not either. Compare `seq` in the JSON with the newest
 `grant.set_installed` row:
 
 ```sh
-proxenos-test-client query-audit --kind grant.set_installed --limit 200 | tail
+proxenos-test-client query-audit --kind grant.set_installed --limit 10000 \
+  | jq '.[-1] | {sequence, timestamp, seq: .payload.seq}'
 ```
 
-(`query-audit` prints oldest rows first; take the tail.) If the two disagree,
+`query-audit` returns the OLDEST matching rows first and stops at `--limit`,
+so a small limit shows the oldest installs, not the newest. Ask for the
+server's cap (10,000) and take the LAST element. A seat past 10,000 installs
+pages with `--since <the last row's sequence>` until a page comes back
+shorter than the limit. (This step read `--limit 200 | tail` until the
+gortyn/4.6 review, F-81, which was stale past 200 installs.) If the two disagree,
 resolve that before touching `serve_agent` — the read-back below describes the
 daemon's set, not the file's.
 

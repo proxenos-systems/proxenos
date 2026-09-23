@@ -1,0 +1,84 @@
+# future/0134 — the agent dial leg is a copy of the ssh dial leg
+
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Blocking:** Not blocking. The two legs share one discipline (register
+> before first use, reuse, stale fall-through, revoked-at-register: P4-44 for
+> the agent leg) and each now pins its own copy of it. They no longer behave
+> identically: the gortyn/4.6 review gave the AGENT leg alone a per-peer
+> single-flight for cold dials (F-25). The cost is maintenance: a fix to one
+> leg that misses the other leaves two dial disciplines that claim to be
+> one. Raised by the gortyn/4.6
+> whole-branch review (F-95, cleanup, verified) and filed rather than done
+> in that fix batch by the operator's ruling of 2026-09-23.
+> **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
+> (decision 2, P4-44), [gortyn/phase-2 PRD](../prds/gortyn/phase-2-ssh-stream-bridge.md)
+> (the dial-leg discipline), `crates/proxenos-mesh/src/agent.rs`,
+> `crates/proxenos-mesh/src/ssh.rs`, `crates/proxenos-mesh/src/supervisor.rs`.
+
+## What is duplicated
+
+gortyn/4.3 built the `proxenos/agent/1` dial leg by copying the
+`proxenos/ssh/1` one. Its own comments say so ("the `proxenos/ssh/1`
+discipline, verbatim"; "the `SshDial` discipline verbatim, minus the mint").
+Five pairs of sites mirror each other:
+
+| agent (`agent.rs`) | ssh (`ssh.rs`) |
+|---|---|
+| `handshake` | `handshake` |
+| `dial` (cache reuse, stale fall-through, fresh dial) | `dial` |
+| `open_registered_stream` (register before first use, coalescing) | `open_registered_stream` |
+| `AgentClient` / `EnqueuedAgentDial` | `SshClient` / `EnqueuedSshDial` |
+| supervisor `Event::AgentDial` / `Event::AgentOutbound` arms | `Event::SshDial` / `Event::SshOutbound` arms |
+
+They differ in the ALPN, the `ConnKind`, the open frame and its reply type,
+and the agent arm's lack of a mint. Since the gortyn/4.6 review (`1e36bed3`,
+F-25) they also differ in BEHAVIOUR: the agent arm is single-flight per peer
+for COLD dials. The supervisor keeps `AgentDialFlights` (the one in-flight
+cold dial per peer and the dials parked behind it), releases the parked dials
+when an `AgentOutbound` registers a canonical, and on `AgentDialSettled` for
+a flight that never registered one lets them dial in parallel. The ssh arm
+has no such rule: each `SshDial` without a cached connection dials its own.
+
+**A residual the operator accepted with F-25.** After a FAILED cold flight,
+the parked dials retry IN PARALLEL, unparked, so an unreachable peer costs
+the n-th caller one dial timeout rather than n. If the peer recovers inside
+that window, those parallel dials can recreate the burst the single-flight
+exists to prevent: several connections at the key-holding seat, the ones
+past its per-peer bound refused `agent-connection-limit`. It is rare,
+because it needs a cold dial, concurrent first crossings, and a transient
+failure that recovers within one dial timeout.
+
+## Why it matters
+
+The review found two defects in exactly this code, and fixing them took
+edits the copy made necessary. The agent leg's own copies of the ssh leg's
+registration logic had only liveness tests, so the gortyn/4.6 review
+(`7147ba07`, F-57) added agent twins of the ssh pins
+(`supervisor_shutdown_while_agent_registration_is_queued_closes_without_opening`,
+`a_fresh_agent_candidate_replaces_the_exact_canonical_that_fails_to_open`).
+The single-flight (F-25) went into the agent arm only. A future change to
+the dial discipline (a relay-selection rule, a new close reason, a
+registration-order fix) still has to be made twice, and nothing fails if it
+is made once.
+
+## Shape of a fix
+
+Parametrize the leg by `ConnKind` (and the per-kind open/handshake) rather
+than by copy: one `dial` / `open_registered_stream` generic over a small
+per-tenant trait or enum carrying the ALPN, the handshake and the reply
+type. The supervisor's two event pairs collapse into one pair that carries
+the kind. The house rule against premature abstraction is met: this is the
+second implementer. The existing pins for both legs, and their twins, must
+stay green unchanged. The single-flight is the one asymmetry a
+parametrization must decide explicitly: keep it PER KIND (agent only, as
+today), or give it to ssh too, with its own pins
+(`cold_agent_dials_are_single_flight_per_peer` is the agent one) and the same
+stated residual. Folding it in silently in either direction changes a
+behaviour.
+
+## Triggers
+
+- The next change to either dial leg's discipline, including a change to
+  the agent leg's single-flight or a report of its residual burst.
+- A third ALPN tenant that needs a dial leg.

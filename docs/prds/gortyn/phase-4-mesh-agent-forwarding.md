@@ -116,7 +116,14 @@ seat** is the seat whose sandbox or host-side shell asks.
      daemon-wide cap on pending signs (the `MAX_INFLIGHT_EGRESS` precedent —
      a per-peer bound cannot bound nine peers); on the dialing seat a per-door
      cap below the per-peer bound, so one sandbox cannot exhaust its seat's
-     allowance. Every bound refuses typed; none hangs.
+     allowance. Every bound refuses typed; none hangs. *Amended 2026-09-23
+     (the gortyn/4.6 whole-branch review, F-19; the operator's ruling):* the
+     key-holding seat's daemon-wide cap on UPSTREAM agent connections
+     (SR-1's 128) is shared FAIRLY WITH A RESERVE: a peer below its share of
+     32 (the per-door cap) takes a free permit; a peer at or past its share
+     takes one only if 32 permits stay free after the take, else
+     `upstream_unavailable`. The predicate, its bound and its residual are
+     stated under SR-1.
    - *No directory service string.* Publishing an `agent` flag would be a
      fleet-wide map of where the keys are, readable passively by every member
      and by a hosted coordinator, in an append-only registry, with zero
@@ -511,8 +518,37 @@ seat** is the seat whose sandbox or host-side shell asks.
     for the turn is bounded by the holder's own bounds — the acknowledgment
     wait (decision 7), the upstream's answer, the dialer's gap timeout on
     the holder's stream — never by a timer of its own. So at most one
-    VERDICT per requester seat is in flight past any install, which is what
-    makes decision 7's residual (iv) "at most one signature". Stated
+    request per requester seat reaches `served()` or the upstream at a time,
+    which is what makes decision 7's residual (iv) "at most one signature".
+    *Amended 2026-09-23 (the gortyn/4.6 whole-branch review, F-21; the
+    operator's ruling).* It read "at most one VERDICT per requester seat is
+    in flight past any install", which the build does not deliver. The
+    verdict runs in a DETACHED task, so that a cancelled request cannot lose
+    the record of a use it spent (P4-25), and a FIN, a reset or a second
+    frame cancels `request` and releases the turn while that task runs on;
+    the next request's verdict can then run beside it. The turn still
+    orders everything AFTER the verdict: a cancelled request has nobody left
+    to call `served()` or to reach the upstream, and its detached verdict
+    writes only its own spend and `grant.allowed`, so the one-signature
+    claim stands. The resource side is bounded by moving the pending-sign
+    permit INTO the detached verdict task. It is released when the verdict
+    finishes, not when its request is cancelled, so detached verdicts stay
+    inside the daemon-wide `AGENT_PENDING_SIGN_LIMIT` of 16 however many
+    cancellations precede them.
+    *Stated residual (the same review, F-22; ruled a residual, not a fix):*
+    a LOCAL client that closes while its request is forwarded does not
+    cancel the remote request. The dialing door awaits the crossing inline
+    and does not watch its local socket meanwhile (`cross` in
+    `agent/forward.rs`; the local door has the same shape). Until K's
+    upstream answers, which may mean a human prompt, the door keeps its
+    driven slot on R, and K keeps the pending request, the requester seat's
+    turn, one of the 16 pending-sign permits and the stream's upstream
+    connection. An orphaned prompt that is then approved is recorded
+    `served` on both seats, for a signature written to a closed socket. A
+    plain EOF watch is not the fix: a client may half-close its write side
+    and still read the reply, so the watch has to tell a peer that left from
+    one that half-closed (`docs/future/0133`). The turn bounds the residual:
+    at most one such orphan per requester seat at a time. Stated
     residual: the bound is on proxd's pending requests — dropping the
     upstream connection does not prove an arbitrary upstream cancelled a
     human prompt it had raised. In place of
@@ -604,9 +640,12 @@ seat** is the seat whose sandbox or host-side shell asks.
     `operation_summary` names the host door; the denied payload has no
     summary field and gains none); the entry's actor columns are the owner
     user with NO session — the same owner-user, no-session shape P4-50
-    gives the door's own `agent.*` rows, and the shape the threaded
-    `Requestor::Kernel { reason:
-    "ssh_agent_forward_door" }` renders to. No live pair ⇒ `capability_denied`
+    gives the door's own `agent.*` rows. *Amended 2026-09-23 (the gortyn/4.6
+    whole-branch review, F-86):* this sentence went on "and the shape the
+    threaded `Requestor::Kernel { reason: "ssh_agent_forward_door" }` renders
+    to". No `Requestor` is threaded here, and nothing in the tree renders one
+    into actor columns: the row shape is the record (P4-49's close text
+    dropped the clause at 4.4). No live pair ⇒ `capability_denied`
     and a startup or first-connection WARN naming the arm step. *The door's
     authority is the SET of the owner's live qualifying capabilities:*
     revocation is the ordinary `capability revoke`; the door refuses once no
@@ -792,6 +831,14 @@ ending the stream and its local connection — the pending request gets the
 FAILURE byte and its row records `stream_lost` (whose definition includes
 "or the reply violated the wire"), and the local `agent.connection_closed`
 row records `framing`; the key-holding seat observes only a reset (`io`).
+*Amended 2026-09-23 (the gortyn/4.6 whole-branch review, F-17; the
+operator's ruling).* The same holds for a violation on the key-holding seat's
+DECISION frame at open (an empty decision, an over-cap claim, bytes that do
+not decode). The dialer's handshake RESETS the stream, the door records the
+request row `peer_unreachable` (the row reason stays the path's), and it
+closes the local connection `framing`, not `mesh_closed`. Before the fix the
+handshake reported such a violation as an unreachable path, and the door
+closed `mesh_closed`.
 
 An unaccepted stream (refused at open, or timed out before its open) writes
 no close row — its open-time refusal row is its whole record — and neither
@@ -818,6 +865,20 @@ request is and whether or not a key was ever recorded on the connection
 (the round-2 follow-up: an identities-only stream has no key record for the
 sweep to act on, so without this rule it would keep being served, empty,
 until detach).
+*Amended 2026-09-23 (the gortyn/4.6 whole-branch review, F-37 with F-52;
+the operator's ruling).* `grant_expired` joins this vocabulary, beside
+`no_matching_grant`: a requester whom `ssh-signing` records DO name, but only
+records whose window has CLOSED, is refused `grant_expired` rather than
+`no_matching_grant`, at open and per request (`RefusedThenEnd{grant_expired}`
+on an already-open stream). That is what this seat's local door already says
+for the same lapse, and it is what the fleet will show at the 2026-12-20
+grant lapse. The reason was already registered and is not one the dialing
+door authors, so the dialing seat's relay gate records it verbatim (the 36
+are unchanged). A record whose window has not OPENED yet (a scheduled grant)
+is never `grant_expired`. The verdict first splits not-yet-valid from
+expired (F-52, a `proxenos-grants` defect older than this phase), so a
+requester named only by scheduled records names nobody at this instant and
+is refused `no_matching_grant` until its window opens.
 
 **Timers.** `FIRST_FRAME_TIMEOUT` 30 s on the open and decision frames (both
 ends; ends the stream only); `AgentProgress` every 10 s from ACCEPTANCE until
@@ -1256,6 +1317,22 @@ verdict is CI run 35306588346 on PR #337.
   disabling the connection-bound check turns it red at "an over-bound
   connection is never registered" (run
   `1213e609-a0b6-42a5-8dbb-cd75ec49feda`).
+  Whole-branch review correction (gortyn/4.6, F-74): the derivation of 64
+  above is false. A door's QUEUED connections hold no stream, because only a
+  DRIVEN connection can have sent a first crossing message, so one door
+  presents at most `AGENT_DRIVEN_LIMIT` = 32 streams, not 64. The same
+  record says so in `derived_numbers.handed_to_4_3`, and P4-45 pins it
+  (`a_saturated_door_leaves_a_second_door_able_to_open`: 64 clients on one
+  door give 32 live streams, a peak of 32 and 32 opens). The same false
+  derivation is in `results/M4.1.jsonl`'s
+  `derived_numbers.AGENT_PEER_STREAM_LIMIT_derivation`, and was in the
+  constant's doc comment until this review corrected it (`baae6c2d`). The
+  NUMBER stands, but it is not "one door's
+  entire ceiling": it admits two full doors, and the one constraint derived
+  from the doors is P4-45's, strictly above one door's 32. `future/0122`
+  records what a seat with several doors meets. The record is left as
+  committed: its author-sourced fields are historical statements about a
+  run (`tools/evidence/README.md`), so the correction lives here.
 - **P4-8 — the progress cadence, the gap timeout, and the MEASUREMENT.**
   (a) Shipped: `AgentProgress` every 10 s from ACCEPTANCE until the stream
   ends, idle streams included; the first tick is suppressed so the cadence
@@ -1273,6 +1350,25 @@ verdict is CI run 35306588346 on PR #337.
   `the_dialer_separates_a_refusal_from_a_wire_violation`.
   (c) MEASUREMENT: see the paragraph below; the tree comment it corrects is
   named there.
+  Whole-branch review correction (gortyn/4.6, F-80): (b) was NOT true at its
+  pinned revision, `7c961290`, the tree `results/M4.1.jsonl` indexes. There
+  the dialer wrapped each READ inside `request()` in a fresh
+  `timeout(GAP_TIMEOUT, …)`, so every frame restarted the 60 s, an
+  unrecognized one included. Nothing read an accepted stream while no
+  request was pending, so the gap ran only inside a request, never "for the
+  stream's whole life". Neither pin could see this: half one drives
+  progress frames and half two drives silence, never a run of unrecognized
+  frames or an idle accepted stream. (b) also records no discriminating
+  run, unlike (a). The property became true at gortyn/4.3, with the
+  inherited gap-timeout defect (Codex Q3) in the 4.3 close texts: one
+  struct-held `gap_deadline` moved only by a recognized arm, and
+  `AgentClientStream::idle()` for accepted-idle liveness. The gortyn/4.6
+  review's F-05 (`623cd062`) completed it. `timeout_at` polls its read
+  first, so a flood of unrecognized frames never let a passed deadline be
+  checked; an ignored frame read past the deadline is now the gap timeout.
+  `evidence.mjs resolve M4.1 P4-8` still prints this item as it read at
+  `7c961290`, without this paragraph. That is by design: a record resolves
+  at its own rev, and this paragraph is where the correction lives.
 - **P4-9 — no 0-RTT.** Shipped: nothing, which is the point — the mechanism
   lives in `proxenos-ipc`'s dial, shared by every ALPN, so there is no
   agent-specific dial to assert about. Pinned by
@@ -1838,6 +1934,36 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   `measure_the_upstream_agents_concurrent_connection_ceiling`, opt-in behind
   `PROXENOS_LIVE_AGENT_FD_MEASUREMENT=1` (run
   `97cb6783-fcf6-439f-8028-81785caaf8d8`).
+  Whole-branch review correction (gortyn/4.6, F-19; the operator's ruling of
+  2026-09-23, re-ruled the same day from a hard per-peer cap to a fair share
+  with a reserve): the bound had no per-PEER share, and that residual was
+  stated nowhere. Two named requesters, each holding 64 idle streams that
+  were served one identities request, take all 128 permits, and every other
+  member's first upstream contact is then refused. Omitting the two from the
+  grant set does not free the permits: an identities-only stream records no
+  key, so the sweep spares it (decision 7), and the naming gate cuts it only
+  at its next request, which an idle holder never sends.
+  **The predicate** (`AGENT_PEER_UPSTREAM_SHARE` and
+  `AGENT_UPSTREAM_RESERVE` in `mesh_agent.rs`). Each peer has a SHARE of **32**, derived rather than
+  chosen: it is the most streams one honest forwarding door can present at
+  once (the per-door cap, `AGENT_DRIVEN_LIMIT`, P4-45), and a const
+  assertion ties the share to that cap. A peer holding FEWER permits than its
+  share takes one whenever one is free. A peer AT or PAST its share takes one
+  only if at least a RESERVE of **32** permits stays free after the take.
+  Otherwise the contact is refused as the daemon-wide bound's is
+  (`upstream_unavailable`), so no audit vocabulary is appended.
+  **What it buys.** A lone busy seat keeps its full 64-stream bound while
+  the fleet is quiet: past its share it can still take permits until only
+  the reserve is left, so a dialing seat forwarding through two busy doors
+  is not refused. Starvation is bounded: a beyond-share take never consumes
+  the last 32 permits, so however many permits greedy peers hold, 32 stay
+  free for peers still below their share.
+  **The residual, stated.** The reserve protects peers BELOW their share
+  only from beyond-share takes. Four or more named requesters each holding
+  their full share (4 × 32 = 128) still exhaust the bound through
+  within-share takes alone, and then every other member's first upstream
+  contact is refused. Omission cuts them only at their next request, as
+  above.
 - **P4-31 — the local tiers are behaviour-unchanged.** Shipped: nothing, which
   is the point. VERIFIED rather than spliced, because the obligation is the
   absence of a change: `git diff gortyn/phase-4...HEAD --
@@ -1846,6 +1972,16 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   unmodified. Differs from the spec: nothing. This shaped two other items:
   P4-19's re-framing (the core's encoder, no new constructor) and P4-29's
   source-scrape lockstep both exist because this crate could not be touched.
+  Whole-branch review correction (gortyn/4.6, F-85): the `agent/tests.rs`
+  half held at 4.2's close (`96526595`) and not over the phase. `de663cb0`
+  (4.3, S4a) added one field to the Rig's `AgentBroker` literal
+  (`mesh_configured: false`), and `bb5a7333` (the 4.6 Codex round) added
+  another (`work: TaskTracker::new()`) and two new tests. No existing test's
+  body or assertion changed: over the phase the file's diff is 108 lines
+  added and none removed. The protocol-core crate's diff over the phase is
+  still EMPTY. What holds is therefore "phase 3's door tests pass with their
+  assertions unmodified", and the Rig's literal is the one place a new
+  `AgentBroker` field still has to touch them.
 
 *The OQ6 measurement — the pending-sign cap (2026-09-18, thor / macOS, a REAL
 OpenSSH `ssh-agent`, ed25519 and rsa-4096 keys, each sign on its own
@@ -2062,7 +2198,9 @@ with what this contributes and what it does not.
   holds a LIVE User-bound `agent_brokering` and a LIVE User-bound
   `AgentForward` covering exactly `{the configured seat}`, both checked per
   request at the door's single site with `calling_session = None` (the row
-  attributed `Requestor::Kernel`; a session-bound capability of the right
+  attributed to the owner user with no session, not to a `Requestor` — the
+  spec read `Requestor::Kernel` until the gortyn/4.6 review, F-86; a
+  session-bound capability of the right
   kind answers `binding_mismatch`); with the one pair the arm step issues,
   revoking EITHER half refuses the next request `capability_denied` and
   existing connections, across a restart, until the owner re-arms (the arm
@@ -2126,6 +2264,18 @@ with what this contributes and what it does not.
 - **P4-55** G5 is ratified or retained against its baseline table; the leg
   whose key-holding seat is at `off` also asserts, in the same run, that a
   member NOT named as a requester is refused.
+  *Disclosed for the ruling (2026-09-23, the gortyn/4.6 whole-branch review,
+  F-61).* `added` subtracts K's served-row `duration_us` for the SAME request
+  (the evidence plan's method; `g5.rs`'s join on correlation id and
+  `request_index`). K's duration runs from `request()`'s entry to the row's
+  append, so it contains K's verdict, its `grant.allowed` append and the
+  `served()` acknowledgment, and `added` therefore excludes all three BY
+  CONSTRUCTION. That is the subtraction working: the upstream-delay
+  instrument proof depends on it. But it means a slow supervisor loop or a
+  slow audit store on K moves both durations equally and is invisible to
+  G5. The ruling ratifies or retains a bound on the two doors' own work and
+  the path. The end-to-end sign latency, and K's share of it, are read from
+  K's served-row durations, not from G5.
 - **P4-56** G6 on the real fleet, both orderings.
 - **P4-57** The counted budget: N forwarded signs served with `counted =
   true`, the next refused `budget_exhausted` and relayed, the connection
@@ -2232,6 +2382,16 @@ and records the plan's own mid-flight amendment:*
   updated `the_dialer_separates_a_refusal_from_a_wire_violation`.
   DISCRIMINATED: filing the request-at-the-dialer arm under `Lost` reds both
   (run `20260919-015419Z-42300-000000`, 2 failed).
+  *Amended 2026-09-23 (the gortyn/4.6 whole-branch review, F-28; the
+  operator's ruling).* "EXACTLY the set of endings this side resets" no
+  longer holds. The gap timeout now RESETS too (`d4e1946b`: both of
+  `read_body`'s gap arms, the deadline and an ignored frame read past it),
+  so that a live-but-silent key-holding seat records `io`, as the terminal
+  table's row says, rather than `eof`. It still answers `Lost`, so the door
+  closes the local connection `mesh_closed` and the row stays
+  `stream_lost`. `Violation` is therefore the set of endings that reset AND
+  close the local connection `framing`; the gap timeout is the one `Lost`
+  that also resets.
 - **`AgentClientStream::idle()` (ruled Q-A: the DOOR owns accepted-idle
   liveness).** Shipped: reads under the same struct-held deadline; progress
   moves it and continues; absent/unknown continues and moves nothing; a
@@ -3225,7 +3385,8 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   mode (bind-then-chmod; `20260920-060332Z-10341-000000` the chmod,
   `20260920-060326Z-10123-000000` the classification). *The path is
   classified BEFORE the bind*, because `bind(2)` FOLLOWS a symlink
-  (`20260920-060319Z-9904-000000`). *Every accept checks the peer's uid*, and
+  (`20260920-060319Z-9904-000000`) — on XNU; Linux refuses with
+  `EADDRINUSE` instead (a 2026-09-23 note from the gortyn/4.6 review, F-34). *Every accept checks the peer's uid*, and
   an unreadable credential is not a pass (`20260920-060501Z-11906-000000`,
   `20260920-060512Z-12132-000000`, `20260920-060523Z-12342-000000` root
   admitted); since S5d C3 EVERY refusal is WARNed with its uid and counted
@@ -3857,7 +4018,9 @@ in `invariants.md` change alongside those headlines:
 - The `agent.*` paragraph gains the two reason sets' appends and the registered
   reason array; the capability-check rule records the ONE check site with
   no calling session (the host door, `CheckContext.calling_session = None`,
-  attributed `Requestor::Kernel`) and that no issuance path exists without an
+  its rows naming the owner user with no session — this line read
+  "attributed `Requestor::Kernel`" until the gortyn/4.6 review, F-86) and that
+  no issuance path exists without an
   issuing session (P4-49); the accept-loop rule gains the host door.
 
 Counts unchanged: audit kinds 60, owner set 8, issued 7.
