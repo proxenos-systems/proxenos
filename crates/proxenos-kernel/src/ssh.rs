@@ -233,6 +233,19 @@ struct PinFile {
 pub struct SshPinStore {
     path: PathBuf,
     lock: std::sync::Mutex<()>,
+    /// [`Self::device_for_hostkey`]'s fingerprint index, keyed by the exact
+    /// pin-file TEXT it was built from. See that method for why.
+    hostkey_index: std::sync::Mutex<Option<HostkeyIndex>>,
+}
+
+/// A fingerprint -> unique owning seat map, built from one pin-file text.
+/// `None` marks a fingerprint more than one seat pins (ambiguous: no owner).
+struct HostkeyIndex {
+    text: String,
+    owners: std::collections::HashMap<
+        proxenos_ssh_agent_broker::fingerprint::Fingerprint,
+        Option<String>,
+    >,
 }
 
 impl SshPinStore {
@@ -242,6 +255,7 @@ impl SshPinStore {
         Self {
             path: state_dir.join(SSH_STATE_SUBDIR).join(SSH_PIN_FILE),
             lock: std::sync::Mutex::new(()),
+            hostkey_index: std::sync::Mutex::new(None),
         }
     }
 
@@ -303,6 +317,14 @@ impl SshPinStore {
     /// Optional audit decoration: identify a unique seat whose pinned public
     /// key has this fingerprint. Ambiguous keys name no seat. This read never
     /// creates or updates a pin and must never authorize a signing request.
+    ///
+    /// Called for every decorated agent row, on BOTH seats of a crossing and
+    /// ahead of the reply, so it must not re-decode and re-hash every pinned
+    /// key each time (gortyn/4.6 review F-106). The file is still read on
+    /// every call — a pin written or edited by anyone is seen at once — but
+    /// the fingerprint index is rebuilt only when the TEXT differs from the
+    /// one it was built from. Keyed on content rather than mtime, so the
+    /// answer is exactly what a fresh walk of the same text would give.
     pub fn device_for_hostkey(
         &self,
         fingerprint: &proxenos_ssh_agent_broker::fingerprint::Fingerprint,
@@ -311,25 +333,49 @@ impl SshPinStore {
         use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let file = self.read_file()?;
-        let mut found = None;
-        for (device, entry) in file.entries {
-            let matches = entry.keys.iter().any(|line| {
-                let Some((_, encoded)) = line.split_once(' ') else {
-                    return false;
-                };
-                base64::engine::general_purpose::STANDARD
-                    .decode(encoded)
-                    .is_ok_and(|blob| Fingerprint::of_blob(&blob) == *fingerprint)
-            });
-            if matches {
-                if found.is_some() {
-                    return Ok(None);
-                }
-                found = Some(device);
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            // No pin file is no pins: nothing to own the key.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => {
+                return Err(PinError::Io {
+                    path: self.path.clone(),
+                    source,
+                });
             }
+        };
+        let mut index = self.hostkey_index.lock().unwrap_or_else(|e| e.into_inner());
+        if index.as_ref().is_none_or(|built| built.text != text) {
+            let file = parse_pin_file(&text).map_err(|line| PinError::Malformed {
+                path: self.path.clone(),
+                line,
+            })?;
+            let mut owners = std::collections::HashMap::new();
+            for (device, entry) in file.entries {
+                for line in &entry.keys {
+                    let Some((_, encoded)) = line.split_once(' ') else {
+                        continue;
+                    };
+                    let Ok(blob) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+                        continue;
+                    };
+                    owners
+                        .entry(Fingerprint::of_blob(&blob))
+                        .and_modify(|owner: &mut Option<String>| {
+                            // A second seat pinning the same key: no owner.
+                            if owner.as_deref() != Some(device.as_str()) {
+                                *owner = None;
+                            }
+                        })
+                        .or_insert_with(|| Some(device.clone()));
+                }
+            }
+            *index = Some(HostkeyIndex { text, owners });
         }
-        Ok(found)
+        Ok(index
+            .as_ref()
+            .and_then(|built| built.owners.get(fingerprint).cloned())
+            .flatten())
     }
 
     fn read_file(&self) -> Result<PinFile, PinError> {
@@ -561,6 +607,16 @@ mod pin_tests {
         );
         std::fs::write(store.path(), "malformed pin line\n").unwrap();
         assert!(store.device_for_hostkey(&fp).is_err());
+        // An edit from OUTSIDE the store is seen at once, whatever was indexed
+        // before (gortyn/4.6 review F-106: the index is keyed on the text).
+        std::fs::write(store.path(), &before).unwrap();
+        assert_eq!(
+            store.device_for_hostkey(&fp).unwrap().as_deref(),
+            Some(SEAT),
+            "the index is rebuilt from the restored text"
+        );
+        std::fs::remove_file(store.path()).unwrap();
+        assert_eq!(store.device_for_hostkey(&fp).unwrap(), None);
     }
 
     #[test]
