@@ -447,10 +447,15 @@ impl AgentDoors {
         let mut driver = Connection::new();
         let mut bind_attempt = None;
         let mut tainted = false;
-        // The key-holding seat did NOT record the connection's latest crossing
-        // bind — it refused it, or the path failed first — while the local
-        // driver verified it and keeps it. From then on this seat's rows state
-        // K's view of the destination, never the driver's (review F-23).
+        // The key-holding seat did NOT record the connection's crossing bind
+        // (it refused it, or the path failed first) while the local driver
+        // verified it and keeps it. From then on this seat's rows state K's
+        // view of the destination, never the driver's (review F-23).
+        //
+        // Set once and never cleared, because nothing can clear it: the local
+        // driver verifies at most ONE bind per connection (a second is refused
+        // `already_bound` here and never crosses), so no later bind can reach
+        // K to be recorded.
         let mut bind_unrecorded = false;
         let mut buffer = Zeroizing::new([0u8; 8192]);
         loop {
@@ -519,15 +524,11 @@ impl AgentDoors {
                     (Step::Reply { frame, record }, None) => (frame, record),
                     // A bind the local driver served crosses, and the client
                     // receives the KEY-HOLDING seat's answer to it.
-                    // Its type was checked: a SUCCESS, so K recorded this bind.
-                    (Step::Reply { record, .. }, Some(Crossed::Reply(answer))) => {
-                        bind_unrecorded = false;
-                        (
-                            encode_frame(answer.kind(), answer.payload())
-                                .expect("a reply that framed re-frames"),
-                            record,
-                        )
-                    }
+                    (Step::Reply { record, .. }, Some(Crossed::Reply(answer))) => (
+                        encode_frame(answer.kind(), answer.payload())
+                            .expect("a reply that framed re-frames"),
+                        record,
+                    ),
                     // K never recorded it, so its row names no destination.
                     (Step::Reply { mut record, .. }, Some(Crossed::Failed { reason, close })) => {
                         failed = Some((reason, close));

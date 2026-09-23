@@ -1296,6 +1296,16 @@ async fn the_client_receives_the_key_holding_seats_answer_to_a_bind() {
     for sign in [hostbound, plain] {
         assert_ne!(exchange(&mut client, &sign).await, FAILURE_BYTES);
     }
+    // No later bind can reach K to be recorded, which is why the flag is
+    // never cleared: the local driver already holds a verified bind, so a
+    // second one is refused HERE (`already_bound`, EXTENSION_FAILURE) and
+    // puts nothing on the mesh.
+    assert_eq!(exchange(&mut client, &rig.bind(0)).await[4], 28);
+    assert_eq!(
+        rig.seen(|s| s.frames.len()),
+        4,
+        "bind, identities, two signs; the second bind never crossed"
+    );
     stop.cancel();
     ends(task).await;
     let rows = rig.rows().await;
@@ -1326,6 +1336,15 @@ async fn the_client_receives_the_key_holding_seats_answer_to_a_bind() {
         ),
         ("none", "", "destination_unbound", "refused"),
         "a plain userauth names no destination K never recorded"
+    );
+    assert_eq!(
+        (
+            rows[4].reason.as_str(),
+            rows[4].request_index,
+            rows[4].bind_attempt.as_str()
+        ),
+        ("already_bound", None, "refused"),
+        "the second bind is answered locally"
     );
     rig.seen(|seen| {
         assert_eq!(seen.opens.len(), 1);
