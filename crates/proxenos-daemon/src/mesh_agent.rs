@@ -834,7 +834,9 @@ impl AgentSession for KeyHoldingSession {
                 peer,
                 "",
                 DenyReason::PeerNotMember.as_str(),
-                0,
+                // The real type byte, as its sibling refusals record it
+                // (gortyn/4.6 review F-54).
+                message.first().copied().unwrap_or_default(),
                 index,
                 &gate,
             )

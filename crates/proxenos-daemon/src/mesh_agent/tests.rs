@@ -749,6 +749,13 @@ async fn a_lapsed_requester_is_refused_per_request_and_retains_nothing() {
         rig.seen.lock().unwrap().is_empty(),
         "a lapsed requester's request never reaches the upstream"
     );
+    let refusal = rig.rows().await.pop().expect("the refusal row");
+    assert_eq!(refusal.reason, "peer_not_member");
+    assert_eq!(
+        refusal.message_type,
+        u32::from(kind::SIGN_REQUEST),
+        "the row records the refused request's type byte, as its siblings do"
+    );
     assert!(
         !rig.handler.retains_key(endpoint(2), &lapsed, &key),
         "a lapsed requester's served key retains nothing"
