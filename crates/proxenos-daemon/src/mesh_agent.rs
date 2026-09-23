@@ -1062,6 +1062,15 @@ impl AgentSession for KeyHoldingSession {
                     Ok(frame) => {
                         // Coverage read #2, from the SAME snapshot: the STANDING
                         // union only, so a prompt-only key is withheld.
+                        //
+                        // Deliberately a second walk, AFTER the upstream round
+                        // trip, not merged with the naming read before it: the
+                        // grant PLANE's installed set is read here, so a
+                        // revocation that lands during the round trip is
+                        // reflected in this answer. Merging the two would move
+                        // this read before the round trip to save one walk over
+                        // a handful of records (gortyn/4.6 review F-108, ruled
+                        // won't-fix 2026-09-23).
                         let standing: Vec<Fingerprint> = inner
                             .plane
                             .covered_signing_keys_against(Requester::Peer(&requester), &set, now)
