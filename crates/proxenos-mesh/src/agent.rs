@@ -2,8 +2,9 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The `proxenos/agent/1` mesh agent-forwarding tenant (gortyn/4.1) — the
-//! WIRE only, and **INERT**: no daemon handler exists yet, so no
-//! configuration of this milestone can serve a request.
+//! WIRE only. The daemon's `KernelAgentHandler` (gortyn/4.2) serves it when
+//! `[mesh].serve_agent` is set, and the daemon's forwarding door
+//! (gortyn/4.3) dials it through [`AgentClient`].
 //!
 //! Like the a2a, inference and ssh modules this crate carries the wire and
 //! stays audit-free and grant-blind: the daemon-injected [`AgentHandler`]
@@ -152,7 +153,7 @@ pub const AGENT_OPEN_MAX_LEN: u32 = 1_024;
 ///
 /// Deliberately NOT the shared 4 MiB `coord` cap, and deliberately not a
 /// dependency on the broker crate — this crate stays a leaf of the mesh
-/// stack. `agent_frame_cap_tracks_the_broker_frame_len` keeps the two in
+/// stack. `the_agent_caps_track_the_brokers_frame_len` keeps the two in
 /// lockstep by reading the broker's source, the
 /// `grant_denial_reasons_match_the_deny_reason_source` mould.
 pub const AGENT_MAX_FRAME_LEN: u32 = 262_144 + 64;
@@ -191,12 +192,16 @@ const GAP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Concurrent agent streams one PEER may hold, counted across ALL that peer's
 /// agent connections.
 ///
-/// Derived, not chosen. One dialing door's own ceiling is
-/// `AGENT_DRIVEN_LIMIT + AGENT_QUEUE_DEPTH` = 32 + 32 = 64 local agent
-/// connections (`proxenos-sandbox`'s agent module), and one local agent
-/// connection maps 1:1 to one stream here for life — so 64 is exactly what a
-/// single honest door can present, and a smaller number would refuse honest
-/// work. It also sits below the transport's own limit of 100 concurrent
+/// Why 64. One dialing door presents at most `AGENT_DRIVEN_LIMIT` = 32
+/// streams here (`proxenos-sandbox`'s agent module): a stream opens only
+/// when a DRIVEN local connection forwards its first message, a queued
+/// connection holds none, and the map is 1:1 for life — P4-45's structural
+/// per-door cap, which `a_saturated_door_leaves_a_second_door_able_to_open`
+/// pins at 32 per door. 64 is twice that, so one saturated door leaves the
+/// seat room for another. (The gortyn/4.1 derivation read 64 as one door's
+/// `AGENT_DRIVEN_LIMIT + AGENT_QUEUE_DEPTH`, counting queued connections as
+/// streams; they are not, as M4.1's own `handed_to_4_3` records.) It also
+/// sits below the transport's own limit of 100 concurrent
 /// incoming bidirectional streams per CONNECTION (noq's `TransportConfig`
 /// default, which iroh does not override), which is why this bound is
 /// load-bearing rather than decorative: the transport bounds one connection,
@@ -3606,8 +3611,6 @@ mod tests {
         assert_eq!(slots.held(), 0, "the slot must come back on every path");
     }
 
-    /// A SECOND request while one is pending ends the stream before any
-    /// verdict for it — the session sees exactly ONE request, not two.
     /// A session that parks in `request` until released, and reports what it
     /// saw. The instrument behind every turn test below: "B's `request` has
     /// not been called" is only observable if A can be held.
@@ -3981,6 +3984,8 @@ mod tests {
         let _ = tokio::time::timeout(Duration::from_secs(5), task_b).await;
     }
 
+    /// A SECOND request while one is pending ends the stream before any
+    /// verdict for it — the session sees exactly ONE request, not two.
     #[tokio::test]
     async fn a_second_request_while_one_is_pending_ends_the_stream() {
         struct Parked {

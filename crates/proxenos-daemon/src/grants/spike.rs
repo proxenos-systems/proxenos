@@ -293,8 +293,7 @@ impl LiveLeg {
                 host_keys_dir,
                 sshd_port,
             ))),
-            // gortyn/4.1: `None` IS the inertness claim — no daemon
-            // handler exists, so no configuration here can serve.
+            // This spike exercises the ssh tenant only.
             agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
@@ -725,8 +724,7 @@ impl TwoSeatRig {
                 host_keys_dir,
                 sshd_port,
             ))),
-            // gortyn/4.1: `None` IS the inertness claim — no daemon
-            // handler exists, so no configuration here can serve.
+            // This spike exercises the ssh tenant only.
             agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
@@ -773,7 +771,7 @@ impl TwoSeatRig {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            // gortyn/4.1: `None` IS the inertness claim.
+            // This spike exercises the ssh tenant only.
             agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,

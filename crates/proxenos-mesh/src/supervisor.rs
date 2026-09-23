@@ -301,9 +301,8 @@ pub struct MeshConfig {
     /// the sweep's agent clause unreachable rather than merely unused on a
     /// seat that does not serve.
     ///
-    /// **`None` at every construction site as of gortyn/4.1**, and that IS
-    /// the milestone's inertness claim: the daemon handler does not exist
-    /// yet, so no configuration of this tree can serve a request.
+    /// Config resolution leaves it `None`; the daemon's `main` wires its
+    /// `KernelAgentHandler` (gortyn/4.2) iff `[mesh].serve_agent` is set.
     ///
     /// Deliberately NOT paired with a directory-service publish — see
     /// [`AGENT_ALPN`](crate::AGENT_ALPN) on why an `agent` flag is refused
@@ -4704,11 +4703,6 @@ impl MeshSupervisor {
         }
     }
 
-    /// The outbound ssh handle (gortyn/2.1 P2-2): the daemon's `SshDialer`
-    /// seam wires it into the kernel's OnceLock, obtained like
-    /// [`a2a_client`](Self::a2a_client). The loop owns membership + address
-    /// resolution and the dial (NO mint — admission authority is the
-    /// target's); the byte pump runs on the caller's task.
     /// The daemon-facing outbound agent handle (gortyn/4.1 — the
     /// [`ssh_client`](Self::ssh_client) pattern), obtained between `start`
     /// and `run`. Available on every seat, handler or not: dialing needs no
@@ -4720,6 +4714,11 @@ impl MeshSupervisor {
         }
     }
 
+    /// The outbound ssh handle (gortyn/2.1 P2-2): the daemon's `SshDialer`
+    /// seam wires it into the kernel's OnceLock, obtained like
+    /// [`a2a_client`](Self::a2a_client). The loop owns membership + address
+    /// resolution and the dial (NO mint — admission authority is the
+    /// target's); the byte pump runs on the caller's task.
     pub fn ssh_client(&self) -> crate::ssh::SshClient {
         crate::ssh::SshClient {
             tx: self.core.tx.clone(),
@@ -5114,7 +5113,6 @@ mod tests {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            // gortyn/4.1: `None` IS the inertness claim.
             agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
