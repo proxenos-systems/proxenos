@@ -2428,8 +2428,17 @@ Capabilities above; this section covers the app + the distribution build.)
   The directory check verifies the runtime directory itself,
   not its ancestor chain: the contract assumes ancestors remain protected
   against replacement by other users, with sticky-bit protection where an
-  ancestor permits group/other writes (`docs/future/0127`). It is NOT on the
-  app's write surface, and any same-uid
+  ancestor permits group/other writes (`docs/future/0127`).
+  `proxenos-ssh enable --identity-agent` holds the door to the same standard
+  before it points ssh at it, judged from outside by `lstat` and never by a
+  connect: the socket must exist and be a socket (a dangling `IdentityAgent`
+  would hide the operator's own agent keys from every `.mesh` host), owned by
+  this uid at exactly mode 0600, inside a real, non-symlink directory owned by
+  this uid with no group or other bits. The owner check is what stops another
+  uid's socket planted in a shared fallback directory from receiving this
+  user's `.mesh` signs. A socket file a crashed daemon left behind passes,
+  since detecting it would mean connecting. The flag refuses on Windows. The
+  config file is NOT on the app's write surface, and any same-uid
   process that can edit this file is inside the door's trust domain by
   construction. App UI preferences stay
   client-side in the app's localStorage (the state-dir override can't live in a
@@ -4841,6 +4850,133 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   crate's diff over gortyn/phase-4 is empty. gortyn/phase-3's door tests pass
   with their assertions unmodified; only the Rig's `AgentBroker` literal
   changed, gaining one field at gortyn/4.3 and one at gortyn/4.6.
+- **The `proxenos/agent/1` DIALING seat forwards; it never judges, and it
+  never re-opens** (gortyn/4.3, `proxenos-daemon/src/agent/forward.rs`; the
+  HOST agent door of gortyn/4.4 is a forwarding door too and inherits every
+  rule below). A forwarding door is a sandbox's (or the host's) agent socket
+  whose keys are ANOTHER seat's; the key-holding seat above is the only
+  authority over what it asks.
+  **No grant verdict, and the seat's posture is never read.** Grants are
+  scoped to the ENFORCING seat, so the door drives gortyn/phase-3's pure
+  driver under ONE constant pass-through coverage (`PASS_THROUGH`: no keys,
+  `advisory`), at the sign pre-check and at the identities answer alike. A
+  forwarded sign is therefore never refused `key_not_covered` locally, and
+  the remote identities answer is relayed without a local-coverage filter
+  (the driver's hygiene still withholds certificates and rewrites comments).
+  Its rows are built with `CoverageCheck::NotRun` and stamped with EMPTY
+  `posture`, `key_covered` and `advisory_denial`, because no local verdict
+  ran. Pinned by
+  `a_door_at_on_with_no_grants_forwards_a_sign_and_relays_identities_unfiltered`
+  and by the source scrape
+  `the_forwarding_door_never_reads_the_seats_grants_or_its_own_agent`.
+  **The filter is the two engine-plane capabilities, per REQUEST, at the ONE
+  site both doors share** (`AgentBroker::check_request_capabilities`): tag
+  28, then `AgentForward{[its target]}`. Tag 29 is checked only for a
+  forwarding scope and only after tag 28 passes, and the REQUIRED value is
+  always exactly the one-element set `{target}`. An empty requested set is
+  the lattice bottom and would pass against any held forward capability.
+  The check re-validates kind, holder and target coverage every time, before
+  any mesh contact, whatever the posture; revoking either capability refuses
+  an existing connection's next request. The site returns the refusal row
+  and the close reason together and holds the only `capability_denied`
+  literal in the door's sources. Pinned by
+  `a_forward_capability_that_does_not_cover_the_doors_target_refuses_before_any_dial`,
+  `revoking_either_capability_refuses_an_existing_connection_and_the_row_names_which`
+  and `the_capability_denial_has_exactly_one_producer`.
+  **Protocol hygiene stays LOCAL, and only raw agent messages cross.** The
+  door runs its own frame decoder ahead of the driver and keeps each raw
+  frame. What crosses is `[type] ++ payload`, one length on the wire, and
+  only three kinds of message cross: an identities request, a sign request,
+  and a session-bind the local driver SERVED (the key-holding seat must see
+  it to prove destinations on its own state; the client receives that
+  seat's answer to it). A forbidden type, a malformed to-be-signed blob or a
+  tainted connection is refused here and puts ZERO frames on the wire. A
+  local taint ends the stream and leaves the local connection answering
+  `tainted`, exactly as gortyn/phase-3's door does. Pinned by
+  `hygiene_refusals_put_nothing_on_the_mesh_and_a_taint_closes_an_open_stream`,
+  `the_crossing_set_crosses_in_order_as_raw_messages_with_the_slot`,
+  `the_client_receives_the_key_holding_seats_answer_to_a_bind` and the twins
+  `the_crossing_predicate_table` + `only_the_three_crossing_types_ever_cross`.
+  **One local connection ↔ one stream, for life, NEVER re-opened.** The
+  stream opens at the connection's first CROSSING message. A fresh stream
+  would reach the key-holding seat without this connection's verified bind,
+  and a request bound to a refused destination would be judged unbound. So a
+  failed open, a lost stream (gap timeout, dead connection, write failure)
+  and a wire violation each answer the pending request with the FAILURE
+  byte and CLOSE the local connection. An idle stream that dies closes it
+  too. A violation only the door can see (a reply of the wrong type) RESETS
+  the stream rather than FINning it. A per-request refusal is final for THAT
+  request and leaves the stream and the connection up: no retry, no rewrite,
+  and nothing EVER falls back to this seat's own agent. Pinned by
+  `a_lost_stream_fails_the_request_closes_the_connection_and_is_never_re_streamed`,
+  `a_stream_that_dies_while_idle_closes_the_local_connection` and
+  `a_refusal_is_final_relayed_through_the_gate_and_never_falls_back`.
+  **The relay gate: a remote reason is recorded only if this seat registered
+  it AND this door does not author it** (P4-41 as amended at gortyn/4.4;
+  `relayed_reason`). The gate matches the remote string EXACTLY against
+  `AGENT_REQUEST_REASONS` and then excludes `DOOR_AUTHORED_REASONS`, the ONE
+  list of the five this door authors: `capability_denied` (its own verdict),
+  `peer_unreachable`, `self_dial` and `stream_lost` (its own account of the
+  path) and `unregistered_refusal_reason` (the gate's own fallback). Anything
+  else becomes that fixed fallback string. The accepted set is therefore 36
+  of the 41 registered: the broker crate's 34 plus the two only the
+  key-holding seat's serve loop authors (`peer_stream_limit`,
+  `sign_capacity`). The gate returns the LOCAL `&'static str` and runs
+  before the door's WARN, so a remote refusal reason never reaches this
+  seat's chain or a log line. A remote could otherwise write this seat's own
+  verdict into its chain, and on the host door that would read as a verdict
+  about the owner user's own capability. The client receives only the
+  FAILURE byte, whatever the reason. Pinned by
+  `the_relay_gate_excludes_exactly_the_reasons_this_door_authors` (the five
+  scraped against the door's sources, so a sixth producer cannot land
+  unclassified), `the_two_key_holding_reasons_are_authored_by_the_serving_seat`,
+  and the twins `the_relay_gate_table` + `the_relay_gate_never_records_remote_text`.
+  **A PATH failure is recorded as the path's, never as the upstream's.** An
+  unset forwarder, a failed dial and a failed handshake are
+  `peer_unreachable`. A stream that died, whose reply violated the wire,
+  whose gap timed out after a request was sent, or that was already over is
+  `stream_lost`. Neither is ever `upstream_*`: the pendings resolve through
+  the core's own terminals and the door then overrides the row's
+  outcome/reason/detail. Pinned by
+  `a_failed_open_is_final_and_a_path_failure_is_never_an_upstream_fault`.
+  **A target equal to this seat never dials.** The door names its own seat
+  by the key-holding seat's own rule, the SOLE binding of this endpoint in
+  the installed membership (`GrantPlane::seat_device_uuid`), so the two ends
+  agree. Per request, a match refuses `self_dial` with zero opens, no
+  `request_index`, no correlation id and close `mesh_closed`. It runs after
+  the capability site, so a self-target whose tag-29 capability does not
+  cover it refuses `capability_denied` first; neither dials. The HOST door
+  is also refused at startup, after the boot snapshot installs and before
+  the bind. The per-request check is the one that holds for the daemon's
+  life, because a later install can change the seat's uuid. Residual: an
+  endpoint bound to TWO uuids names no seat on either end, so neither
+  refuses `self_dial`, and the dial meets the key-holding seat's ordinary
+  gates. Pinned by `a_target_equal_to_this_seat_never_dials`,
+  `g5_a_self_targeted_door_never_dials`,
+  `forward_seat_refuses_startup_when_it_names_the_local_seat` and the order
+  scrape `the_local_seat_check_precedes_the_bind_in_main`.
+  **Each door's concurrent streams are capped below the key-holding seat's
+  per-peer bound, structurally** (P4-45). Both doors share one accept loop
+  (`agent::open_door`), which DRIVES at most `AGENT_DRIVEN_LIMIT = 32`
+  connections. A queued connection holds no stream and the map is 1:1, so
+  one door presents at most 32 streams. The const assertion
+  `AGENT_DRIVEN_LIMIT < AGENT_PEER_STREAM_LIMIT` in `agent/mesh_forward.rs`
+  fails the BUILD if the door's bound is raised past the peer's
+  (`AGENT_PEER_STREAM_LIMIT = 64`). The cap is per DOOR, not per seat. A
+  seat running several doors can present more than 64 streams and its
+  doors then refuse each other `peer_stream_limit` (`docs/future/0122`).
+  Pinned by `a_saturated_door_leaves_a_second_door_able_to_open`.
+  **Rows.** Every row a forwarding door writes, the close row included, is
+  `direction = dialed` with `peer_device_uuid` = the TARGET from the first
+  request, including a request refused before anything crossed.
+  `correlation_id` stays empty until an open is ATTEMPTED; `request_index` is
+  present only on a request that crossed; `forward_capability` is set
+  whenever tag 29 was checked. A sandbox door ALWAYS sends the attestation
+  slot and the host door never does, so on an honest seat an absent slot
+  means the request came through the host door. That is "host-side" only in
+  the qualified sense of the `agent.*` bullet: a bind can expose the runtime
+  directory (`docs/future/0125`). The slot is recorded and never authorizes
+  (P4-30).
 - **The three verdict kinds are append-only and carry ALL-None actors**
   (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
   in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`
