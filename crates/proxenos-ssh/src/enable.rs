@@ -267,8 +267,11 @@ pub fn refuse_identity_agent_on_windows(on_windows: bool) -> Result<()> {
 /// binds there unverified) ANOTHER local uid could plant the sibling socket,
 /// and `enable` would point this user's ssh at that uid's agent: every
 /// `.mesh` sign request, and the identity list, handed to someone else. The
-/// owner check alone closes it; the parent check is what makes the refusal
-/// name the real problem.
+/// DIRECTORY check is what closes it — no other uid can place anything in a
+/// private directory of this user's — and, judged first, it is also what makes
+/// the refusal name the real problem. The socket's own owner and mode check is
+/// belt-and-braces behind it (and the mode half is what refuses a socket the
+/// daemon has bound but not yet chmodded).
 ///
 /// What it CANNOT see is a socket file a crashed daemon left behind: that is
 /// documented, not detected — detecting it means connecting.
@@ -305,11 +308,13 @@ fn identity_agent_door_for(socket_path: &Path, uid: u32) -> Result<PathBuf> {
     let dir_meta = std::fs::symlink_metadata(runtime_dir)
         .with_context(|| format!("inspect {}", runtime_dir.display()))?;
     let dir_mode = dir_meta.permissions().mode() & 0o7777;
-    if dir_meta.file_type().is_symlink()
-        || !dir_meta.is_dir()
-        || dir_meta.uid() != uid
-        || dir_mode & 0o077 != 0
-    {
+    if !is_private_dir_of(
+        uid,
+        dir_meta.file_type().is_symlink(),
+        dir_meta.is_dir(),
+        dir_meta.uid(),
+        dir_mode,
+    ) {
         bail!(
             "the directory holding the host agent door, {}, is not a private directory of \
              this user (it is {}, owned by uid {}, mode {dir_mode:o}). proxd refuses to open \
@@ -329,7 +334,7 @@ fn identity_agent_door_for(socket_path: &Path, uid: u32) -> Result<PathBuf> {
         );
     }
     let door_mode = door_meta.permissions().mode() & 0o777;
-    if door_meta.uid() != uid || door_mode != 0o600 {
+    if !is_door_socket_of(uid, door_meta.uid(), door_mode) {
         bail!(
             "the socket at {} is owned by uid {} at mode {door_mode:o}; proxd's host agent \
              door is this user's (uid {uid}) at exactly 600. Refusing to point ssh at a \
@@ -339,6 +344,23 @@ fn identity_agent_door_for(socket_path: &Path, uid: u32) -> Result<PathBuf> {
         );
     }
     Ok(door)
+}
+
+/// The door's DIRECTORY standard (the daemon's `verify_parent`): a real,
+/// non-symlink directory owned by `uid` with no group or other bits. Pure, so
+/// each arm has its own table row — a real foreign uid is not needed.
+#[cfg(unix)]
+fn is_private_dir_of(uid: u32, is_symlink: bool, is_dir: bool, owner: u32, mode: u32) -> bool {
+    !is_symlink && is_dir && owner == uid && mode & 0o077 == 0
+}
+
+/// The door SOCKET's standard (the daemon's `chmod_and_verify`): owned by
+/// `uid` at exactly 0600. Pure for the same reason: through the filesystem a
+/// foreign-owned socket can only be reached behind a foreign directory, which
+/// [`is_private_dir_of`] refuses first, so this arm is untestable end to end.
+#[cfg(unix)]
+fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
+    owner == uid && mode == 0o600
 }
 
 /// Recognize the directive in OpenSSH's keyword syntax, including an
@@ -1166,10 +1188,10 @@ mod tests {
             assert!(refused.contains("exactly 600"), "{mode:o}: {refused}");
         }
 
-        // The owner check on the SOCKET itself, in a directory that passes:
-        // judged as a different user, the directory refuses first (covered
-        // above) — so give that user the directory's ownership question by
-        // splitting the two: a symlinked runtime directory refuses too.
+        // A symlinked runtime directory refuses too, even though the door's
+        // own lstat resolves through it. (The socket's OWNER arm cannot be
+        // reached here — a foreign uid fails the directory first — so it is
+        // pinned on the pure predicates: `door_standard_predicates_table`.)
         std::fs::set_permissions(&door, std::fs::Permissions::from_mode(0o600)).unwrap();
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(dir.path(), &link).unwrap();
@@ -1182,6 +1204,45 @@ mod tests {
                 .to_string()
                 .contains("a symlink")
         );
+    }
+
+    /// gortyn/4.6 review F-73: one row per arm of each half of the door
+    /// standard, the socket's OWNER arm included — the one the filesystem test
+    /// above cannot isolate.
+    #[cfg(unix)]
+    #[test]
+    fn door_standard_predicates_table() {
+        const ME: u32 = 501;
+        // (label, is_symlink, is_dir, owner, mode, private)
+        let dirs = [
+            ("the control", false, true, ME, 0o700, true),
+            ("a symlink", true, true, ME, 0o700, false),
+            ("not a directory", false, false, ME, 0o700, false),
+            ("another uid's", false, true, ME + 1, 0o700, false),
+            ("group-readable", false, true, ME, 0o740, false),
+            ("other-executable", false, true, ME, 0o701, false),
+            ("sticky, world-writable", false, true, ME, 0o1777, false),
+            ("setgid, private", false, true, ME, 0o2700, true),
+        ];
+        for (label, is_symlink, is_dir, owner, mode, private) in dirs {
+            assert_eq!(
+                is_private_dir_of(ME, is_symlink, is_dir, owner, mode),
+                private,
+                "directory: {label}"
+            );
+        }
+        // (label, owner, mode, proxd's)
+        let sockets = [
+            ("the control", ME, 0o600, true),
+            ("another uid's, at 0600", ME + 1, 0o600, false),
+            ("root's, at 0600", 0, 0o600, false),
+            ("the umask's mode", ME, 0o755, false),
+            ("owner-only but executable", ME, 0o700, false),
+            ("owner read-only", ME, 0o400, false),
+        ];
+        for (label, owner, mode, ours) in sockets {
+            assert_eq!(is_door_socket_of(ME, owner, mode), ours, "socket: {label}");
+        }
     }
 
     /// A forced regenerate's warnings are printed only once the file is
