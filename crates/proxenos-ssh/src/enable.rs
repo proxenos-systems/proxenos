@@ -407,12 +407,24 @@ fn embedded_identity_agent(include: &str) -> Option<String> {
 /// and live→comment is what the documented bare `enable --force` upgrade step
 /// would otherwise do in silence. A moved door is the third: the hooks re-read
 /// the daemon's socket path on every dial, but this value is frozen at
-/// `enable` time.
-fn identity_agent_flip(before: Option<&str>, after: Option<&str>) -> Option<String> {
+/// `enable` time. `on_windows` is passed IN (the
+/// `refuse_identity_agent_on_windows` idiom) so a table runs both arms on
+/// every lane: Windows refuses `--identity-agent`, so the notice never
+/// advises it there (gortyn/4.6 review F-42).
+fn identity_agent_flip(
+    before: Option<&str>,
+    after: Option<&str>,
+    on_windows: bool,
+) -> Option<String> {
     match (before, after) {
         (None, Some(door)) => Some(format!(
             "now points OpenSSH at the Proxenos host agent door for hosts named `*.mesh` \
              (IdentityAgent {door:?}): your own ssh-agent no longer serves those hosts"
+        )),
+        (Some(was), None) if on_windows => Some(format!(
+            "regenerated WITHOUT an IdentityAgent line: the line ({was:?}) is gone and \
+             your own ssh-agent serves `*.mesh` hosts again (the host agent door is \
+             Unix-only, so Windows has no `--identity-agent`)"
         )),
         (Some(was), None) => Some(format!(
             "regenerated WITHOUT --identity-agent: the IdentityAgent line ({was:?}) is gone \
@@ -424,6 +436,63 @@ fn identity_agent_flip(before: Option<&str>, after: Option<&str>) -> Option<Stri
         )),
         _ => None,
     }
+}
+
+/// The notice for a forced regenerate over an include that does NOT
+/// reproduce from its own contents: a hand edit, a foreign file, a spelling
+/// this build cannot read — or an include an EARLIER build wrote, whose
+/// template differs. Four review rounds found four directive forms OpenSSH
+/// accepts and this tool did not, each one a live setting it would have
+/// replaced in silence — so the notice does not depend on recognizing them. It
+/// states what this call wrote and leaves the rest to `ssh -G`.
+///
+/// What it DID recognize it names, hedged: the live `IdentityAgent` lines, and
+/// (gortyn/4.6 review F-41) the daemon flags an older build's hook line
+/// carried — the documented upgrade step is a bare `enable --force`, and main's
+/// include never reproduces under this template, so without this a dropped
+/// `--state-dir` would go unnamed. `on_windows` drops the `--identity-agent`
+/// advice, which Windows refuses (F-42).
+fn replaced_notice(
+    existing: &str,
+    wrote_flags: &str,
+    wrote_door: Option<&str>,
+    on_windows: bool,
+) -> String {
+    let wrote_line = match wrote_door {
+        Some(door) => format!("IdentityAgent {door:?}"),
+        None => "no IdentityAgent line".to_owned(),
+    };
+    let flags_were = match embedded_flags(existing) {
+        Some(before) if before != wrote_flags => {
+            format!(" Its hook line carried DIFFERENT daemon flags: {before:?}.")
+        }
+        Some(_) => " Its hook line carried the same daemon flags.".to_owned(),
+        None => String::new(),
+    };
+    let seen: Vec<&str> = existing
+        .lines()
+        .map(str::trim)
+        .filter(|line| identity_agent_value(line).is_some())
+        .collect();
+    let carried = match seen.as_slice() {
+        [] => String::new(),
+        lines => format!(
+            " It carried, among anything this tool could not recognize: `{}`.",
+            lines.join("`, `")
+        ),
+    };
+    let rerun = if on_windows {
+        "Re-run with the flags this seat needs if they were not intended"
+    } else {
+        "Re-run with the flags this seat needs, and with --identity-agent, if either was \
+         not intended"
+    };
+    format!(
+        "replaced content this tool did not write, or could not read back exactly. What \
+         this call wrote: daemon flags {wrote_flags:?}, and {wrote_line}. The previous \
+         contents were replaced, whatever they were.{flags_were}{carried} `ssh -G \
+         <host>.mesh` shows what ssh uses now. {rerun}"
+    )
 }
 
 /// The two lines `enable --identity-agent` says on success, for stderr.
@@ -781,43 +850,16 @@ pub fn enable(
                 if let Some(flip) = identity_agent_flip(
                     embedded_identity_agent(existing).as_deref(),
                     wrote_door.as_deref(),
+                    cfg!(windows),
                 ) {
                     changes.push(flip);
                 }
             } else {
-                // Anything else: a hand edit, a foreign file, or a spelling
-                // this build cannot read. Four review rounds found four
-                // directive forms OpenSSH accepts and this tool did not, each
-                // one a live setting it would have replaced in silence — so
-                // the notice STOPS depending on recognizing them. It states
-                // what this call wrote and leaves the rest to `ssh -G`.
-                let wrote_line = match wrote_door.as_deref() {
-                    Some(door) => format!("IdentityAgent {door:?}"),
-                    None => "no IdentityAgent line".to_owned(),
-                };
-                // Naming what we DID recognize is useful; the hedge is what
-                // keeps it honest, because the recognizer is exactly the thing
-                // that has been wrong four times. Nothing here is load-bearing:
-                // the sentence above fires whether or not this finds anything.
-                let seen: Vec<&str> = existing
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| identity_agent_value(line).is_some())
-                    .collect();
-                let carried = match seen.as_slice() {
-                    [] => String::new(),
-                    lines => format!(
-                        " It carried, among anything this tool could not recognize: `{}`.",
-                        lines.join("`, `")
-                    ),
-                };
-                changes.push(format!(
-                    "replaced content this tool did not write, or could not read back \
-                     exactly. What this call wrote: daemon flags {wrote_flags:?}, and \
-                     {wrote_line}. The previous contents were replaced, whatever they \
-                     were.{carried} `ssh -G <host>.mesh` shows what ssh uses now. Re-run \
-                     with the flags this seat needs, and with --identity-agent, if either \
-                     was not intended"
+                changes.push(replaced_notice(
+                    existing,
+                    &wrote_flags,
+                    wrote_door.as_deref(),
+                    cfg!(windows),
                 ));
             }
             (Outcome::Wrote, true)
@@ -1361,21 +1403,22 @@ mod tests {
         assert!(!is_unedited_generated("nothing like a hook line"));
 
         let door = door.to_str().unwrap();
-        let on = identity_agent_flip(None, Some(door)).expect("-> live");
+        let on = identity_agent_flip(None, Some(door), false).expect("-> live");
         assert!(on.contains("no longer serves") && on.contains(door), "{on}");
-        let off = identity_agent_flip(Some(door), None).expect("live -> comment");
+        let off = identity_agent_flip(Some(door), None, false).expect("live -> comment");
         assert!(
             off.contains("WITHOUT --identity-agent") && off.contains(door),
             "{off}"
         );
-        let moved = identity_agent_flip(Some(door), Some("/tmp/x-agent.sock")).expect("moved");
+        let moved =
+            identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"), false).expect("moved");
         assert!(
             moved.contains("DIFFERENT") && moved.contains("/tmp/x-agent.sock"),
             "{moved}"
         );
         // No cry-wolf.
-        assert_eq!(identity_agent_flip(None, None), None);
-        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
+        assert_eq!(identity_agent_flip(None, None, false), None);
+        assert_eq!(identity_agent_flip(Some(door), Some(door), false), None);
 
         // And the writer: switching variants is a content change to a managed
         // file, so it needs `--force` — in BOTH directions.
@@ -1413,14 +1456,33 @@ mod tests {
     #[test]
     fn the_identity_agent_flip_names_each_direction_and_never_cries_wolf() {
         let door = "/run/user/1000/proxenos-1000-agent.sock";
-        assert!(identity_agent_flip(None, Some(door)).is_some_and(|f| f.contains(door)));
-        assert!(identity_agent_flip(Some(door), None).is_some_and(|f| f.contains("WITHOUT")));
+        for on_windows in [false, true] {
+            assert!(
+                identity_agent_flip(None, Some(door), on_windows).is_some_and(|f| f.contains(door))
+            );
+            assert!(
+                identity_agent_flip(Some(door), None, on_windows)
+                    .is_some_and(|f| f.contains("WITHOUT") && f.contains(door))
+            );
+            assert!(
+                identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"), on_windows)
+                    .is_some_and(|f| f.contains("DIFFERENT"))
+            );
+            assert_eq!(identity_agent_flip(None, None, on_windows), None);
+            assert_eq!(
+                identity_agent_flip(Some(door), Some(door), on_windows),
+                None
+            );
+        }
+        // gortyn/4.6 review F-42: Windows refuses `--identity-agent`, so the
+        // live -> none flip never advises re-running with it there.
+        let off = |on_windows| identity_agent_flip(Some(door), None, on_windows).unwrap();
         assert!(
-            identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"))
-                .is_some_and(|f| f.contains("DIFFERENT"))
+            off(false).contains("Re-run with --identity-agent"),
+            "{}",
+            off(false)
         );
-        assert_eq!(identity_agent_flip(None, None), None);
-        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
+        assert!(!off(true).contains("Re-run"), "{}", off(true));
         // Only a LIVE line counts.
         let hook = "    ProxyCommand \"/x\" dial \"%h\"\n";
         assert_eq!(
@@ -1431,6 +1493,69 @@ mod tests {
             embedded_identity_agent(&format!("{hook}    # IdentityAgent: not set.\n")),
             None
         );
+    }
+
+    /// gortyn/4.6 review F-41 + F-42: the neutral notice names the daemon flags
+    /// a non-reproducing include's hook line carried (main's include never
+    /// reproduces under this template, so a dropped `--state-dir` must be named
+    /// here), and never advises `--identity-agent` on Windows. Pure, so both
+    /// platform arms run on every lane.
+    #[test]
+    fn the_replaced_notice_names_the_old_flags_and_fits_the_platform() {
+        let old =
+            "    ProxyCommand \"/opt/px/proxenos-ssh\" --state-dir \"/srv/proxd\" dial \"%h\"\n";
+        // (existing, wrote_flags, on_windows, must contain, must not contain)
+        type Row<'a> = (&'a str, &'a str, bool, &'a [&'a str], &'a [&'a str]);
+        let rows: [Row; 5] = [
+            (
+                old,
+                "",
+                false,
+                &[
+                    "DIFFERENT daemon flags: \"--state-dir \\\"/srv/proxd\\\"\"",
+                    "--identity-agent",
+                ],
+                &[],
+            ),
+            (
+                old,
+                "",
+                true,
+                &["DIFFERENT daemon flags"],
+                &["--identity-agent"],
+            ),
+            (
+                old,
+                "--state-dir \"/srv/proxd\"",
+                false,
+                &["the same daemon flags"],
+                &["DIFFERENT"],
+            ),
+            // A hook line this build cannot parse names no flags at all.
+            (
+                "Match host *.mesh\n    ProxyCommand custom %h\n",
+                "",
+                false,
+                &["replaced content"],
+                &["daemon flags: ", "same daemon flags"],
+            ),
+            (
+                "Match host *.mesh\n    ProxyCommand custom %h\n",
+                "",
+                true,
+                &["Re-run with the flags this seat needs if they were not intended"],
+                &["--identity-agent"],
+            ),
+        ];
+        for (existing, wrote_flags, on_windows, want, never) in rows {
+            let notice = replaced_notice(existing, wrote_flags, None, on_windows);
+            for needle in want {
+                assert!(notice.contains(needle), "want {needle:?}: {notice}");
+            }
+            for needle in never {
+                assert!(!notice.contains(needle), "never {needle:?}: {notice}");
+            }
+        }
     }
 
     /// The recognition test, which is what decides whether the operator is
@@ -2312,14 +2437,14 @@ mod tests {
             // …and in this tool's OWN spelling those bytes are exactly what it
             // vouches for, so a door differing by one of them is announced.
             assert!(
-                identity_agent_flip(Some(&old), Some(door))
+                identity_agent_flip(Some(&old), Some(door), false)
                     .is_some_and(|flip| flip.contains("DIFFERENT host agent door")),
                 "{old:?} -> {door:?} is a moved door and must be announced"
             );
         }
         // And the door that did NOT move still never cries wolf, including
         // when the operator left a trailing comment ssh itself discards.
-        assert_eq!(identity_agent_flip(Some(door), Some(door)), None);
+        assert_eq!(identity_agent_flip(Some(door), Some(door), false), None);
         assert_eq!(
             identity_agent_value(&format!("IdentityAgent {door} # mine")),
             Some(door)
