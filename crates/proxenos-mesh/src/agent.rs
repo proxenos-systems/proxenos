@@ -5689,6 +5689,80 @@ mod tests {
         drop(serving.await.unwrap());
     }
 
+    /// gortyn/4.6 review F-59: the DIALER-side twin of the test above. When
+    /// the forwarding door detects a violation (a reply of the wrong type)
+    /// it resets through `AgentClientStream::reset`; over two REAL
+    /// endpoints the key-holding seat must then record `io` — never the
+    /// `eof` a neutered reset (the stream merely dropped, which FINishes)
+    /// would give it. The control stream is dropped without a reset and
+    /// records `eof`.
+    #[tokio::test]
+    async fn a_dialer_reset_reaches_the_key_holding_seat_as_io_over_the_real_adapter() {
+        use proxenos_ipc::MeshTransport as _;
+
+        let (server, client, authorized) = agent_endpoint_pair().await;
+        let id_s = server.local_id();
+        let hints = server.bound_sockets();
+        let (handler, observed) = StubHandler::accepting(vec![]);
+        let serving = tokio::spawn(async move {
+            let conn = server.accept().await.expect("accept");
+            let slots = Arc::new(AgentPeerSlots::new(AGENT_PEER_STREAM_LIMIT));
+            let (tx, _rx) = mpsc::channel(16);
+            for id in 1..=2 {
+                let stream = conn.accept_stream().await.expect("accept_stream");
+                serve_one_agent_stream(
+                    AgentWire::new(stream),
+                    conn.peer_id(),
+                    ConnKey {
+                        peer: conn.peer_id(),
+                        id,
+                    },
+                    handler.clone(),
+                    authorized.clone(),
+                    tx.clone(),
+                    slots.try_acquire().unwrap(),
+                    CancellationToken::new(),
+                )
+                .await;
+            }
+            // Hold the endpoint until the dialer is done, so an endpoint
+            // drop cannot stand in for either ending.
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            conn
+        });
+
+        let conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial(id_s, &hints, crate::AGENT_ALPN),
+        )
+        .await
+        .expect("dial must not hang")
+        .expect("a member reaches the configured tenant");
+        for reset in [true, false] {
+            let stream = conn.open_stream().await.expect("open_stream");
+            let mut dialed = handshake(&*conn, stream, &agent_open(), false)
+                .await
+                .expect("the stream is accepted");
+            if reset {
+                dialed.stream.reset();
+            }
+            drop(dialed);
+            let expected = if reset {
+                AgentStreamEnd::Io
+            } else {
+                AgentStreamEnd::Fin
+            };
+            let seen =
+                until(|| observed.lock().unwrap().ended.last() == Some(&(expected, 0))).await;
+            assert!(
+                seen,
+                "reset={reset}: the key-holding seat must record {expected:?}, saw {:?}",
+                observed.lock().unwrap().ended
+            );
+        }
+        drop(serving.await.unwrap());
+    }
+
     /// The in-module companion, so a neutered `reset()` cannot pass the
     /// whole module: every violation ROW is asserted to have ASKED for a
     /// reset. This is the cheap, exhaustive half — it says nothing about

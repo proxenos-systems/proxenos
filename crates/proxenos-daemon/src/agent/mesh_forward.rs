@@ -153,4 +153,34 @@ mod tests {
             assert!(matches!(open_error(path), ForwardOpenError::Unreachable(_)));
         }
     }
+
+    /// gortyn/4.6 review F-59, the adapter hop. When the door detects a
+    /// violation it resets through `ForwardStream::reset`; if this adapter
+    /// dropped that call the stream would merely be dropped, which FINishes
+    /// it, and the key-holding seat would record `eof` for a violation.
+    /// What the seat records for a real reset is pinned over real endpoints
+    /// by the mesh crate's
+    /// `a_dialer_reset_reaches_the_key_holding_seat_as_io_over_the_real_adapter`;
+    /// this hop's `AgentClientStream` has no constructor outside that crate
+    /// (it exists only as an accepted dial's result), so the delegation is
+    /// pinned on the source instead.
+    #[test]
+    fn the_adapters_reset_delegates_to_the_client_stream() {
+        let source = include_str!("mesh_forward.rs");
+        let adapter = source
+            .split("impl ForwardStream for MeshForwardStream {")
+            .nth(1)
+            .expect("the adapter's ForwardStream impl");
+        let adapter = &adapter[..adapter.find("\n}\n").expect("the impl's end")];
+        let reset = adapter
+            .split("fn reset(&mut self) {")
+            .nth(1)
+            .expect("the adapter implements reset");
+        let body = &reset[..reset.find("\n    }").expect("reset's end")];
+        assert_eq!(
+            body.trim(),
+            "self.0.reset();",
+            "the adapter's reset must delegate to the client stream, and only that"
+        );
+    }
 }
