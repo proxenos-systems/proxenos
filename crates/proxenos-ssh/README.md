@@ -8,7 +8,7 @@ per hook:
 |---|---|---|
 | `dial <host>` | `ProxyCommand … dial "%h"` | Opens a session on the local `proxd`, mints a per-dial `SshDial` capability for that one seat, asks the daemon to dial the fleet-SSH bridge (IPC tag 102), then relays ssh's **own** transport bytes over stdin/stdout until the target closes. `proxd` never terminates SSH. |
 | `known-hosts <host>` | `KnownHostsCommand … known-hosts "%h"` | Prints the seat's pinned host keys (tag 103) as invocation-local wildcard `known_hosts` lines. The daemon query is still bound to this one UUID. `%h` rather than `%H` is a FUNCTIONAL choice: `%h` is always the resolved `<uuid>.mesh`, while `%H` is the lookup key — a `HostKeyAlias` or `[host]:port` — the client cannot map to a uuid, so `StrictHostKeyChecking yes` failed. The `*` pattern is safe because OpenSSH feeds the command's stdout only into the in-memory key list for the host currently being verified — nothing is written to any `known_hosts` file. |
-| `enable [--force] [--identity-agent]` | — | Writes `~/.ssh/config.d/proxenos` — two blocks with one body, a first-pass ``Match host "*.mesh,!*$*,!*`*,!*\"*"`` and the same pattern as `Match final host`, each naming this executable in both hooks plus `StrictHostKeyChecking yes` / `UpdateHostKeys no` — and makes sure `~/.ssh/config` reaches it with a global `Include`, moving a buried one above the first `Host`/`Match` block, every other byte preserved. The first-pass block wins the transport for a direct `<uuid>.mesh` target; the final pass lets the block see `HostName` from aliases declared after the Include. `--identity-agent` adds the live `IdentityAgent` line (below). Never connects: filesystem work on `~/.ssh`, plus — under `--identity-agent` — a read of the daemon's discovery file and an `lstat` each of the door's socket and its directory. |
+| `enable [--force] [--identity-agent]` | — | Writes `~/.ssh/config.d/proxenos` — two blocks with one body, a first-pass ``Match host "*.mesh,!*$*,!*`*,!*\"*"`` and the same pattern as `Match final host`, each naming this executable in both hooks plus `StrictHostKeyChecking yes` / `UpdateHostKeys no` — and makes sure `~/.ssh/config` reaches it with a global `Include`, moving a buried one — below a `Host`/`Match` block or ANY top-level directive, since ssh keeps the first value it obtains — to the top, every other byte preserved (a glob or multi-pattern Include stays put and gets the exact line on top instead). The first-pass block wins the transport for a direct `<uuid>.mesh` target; the final pass lets the block see `HostName` from aliases declared after the Include. `--identity-agent` adds the live `IdentityAgent` line (below). Never connects: filesystem work on `~/.ssh`, plus — under `--identity-agent` — a read of the daemon's discovery file and an `lstat` each of the door's socket and its directory. |
 
 **Requirements:** OpenSSH ≥ 8.5 on the client (`KnownHostsCommand` landed in
 8.5, `Match final` in 8.0). An older ssh treats an unknown keyword as a
@@ -99,7 +99,10 @@ What `enable` itself does and does not do:
   direct `<uuid>.mesh` name gets the door; a short alias under a `Host *`
   `IdentityAgent` of yours keeps your agent unless the alias's own block
   carries the line above that `Host *`. Pinned against real OpenSSH by
-  `openssh_identity_agent_precedence_direct_name_versus_short_alias`.
+  `openssh_identity_agent_precedence_direct_name_versus_short_alias`. A
+  TOP-LEVEL `IdentityAgent` in `~/.ssh/config` does not win: `enable` puts its
+  Include above every directive (`openssh_enable_takes_the_door_back_from_a_top_level_identity_agent`);
+  one set inside another file you `Include` first is outside its view.
 - The value takes the same refusals as the flag paths — absolute, no leading
   `~`, none of `% $ " \` or a newline — because `IdentityAgent` expands
   `%h`-style tokens, `${VAR}` and `~` (measured).

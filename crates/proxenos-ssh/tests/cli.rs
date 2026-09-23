@@ -252,8 +252,15 @@ fn force_reports_live_identity_agent_lines_in_openssh_syntax() {
             assert_eq!(code, 0, "{line:?}, unreadable={unreadable_hook}: {stderr}");
             assert_eq!(std::fs::read_to_string(&include).unwrap(), golden);
             assert!(
-                stderr.contains("/old/agent.sock") && stderr.contains("--identity-agent"),
+                stderr.contains("/old/agent.sock"),
                 "the removed live line must be named: {line:?}, unreadable={unreadable_hook}: {stderr}"
+            );
+            // gortyn/4.6 review F-42: the re-run advice names `--identity-agent`
+            // only where the flag exists — Windows refuses it.
+            assert_eq!(
+                stderr.contains("--identity-agent"),
+                !cfg!(windows),
+                "{line:?}, unreadable={unreadable_hook}: {stderr}"
             );
         }
     }
@@ -511,4 +518,101 @@ fn a_door_path_the_renderer_accepts_is_never_announced_as_a_removal() {
         !stderr.contains("this tool did not write"),
         "this tool DID write it: {stderr}"
     );
+}
+
+/// gortyn/4.6 review F-41: the include MAIN wrote (the gortyn/2.2 template,
+/// frozen here verbatim with its `--state-dir`) never reproduces under this
+/// build's template, so the documented upgrade step — a bare `enable --force`
+/// — takes the neutral arm. That arm must still NAME the `--state-dir` it is
+/// dropping: without it every later dial looks for proxd at the default state
+/// dir and refuses `unavailable`. The old include is only read as TEXT, so
+/// this runs on every lane.
+#[test]
+fn a_forced_upgrade_over_mains_include_names_the_dropped_state_dir() {
+    let home = tempfile::tempdir().unwrap();
+    let include = home.path().join(".ssh/config.d/proxenos");
+    std::fs::create_dir_all(include.parent().unwrap()).unwrap();
+    std::fs::write(
+        &include,
+        mains_include(
+            "/opt/proxenos/bin/proxenos-ssh",
+            " --state-dir \"/srv/proxd-state\"",
+        ),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_with_home(home.path(), &["enable", "--force"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("replaced content this tool did not write"),
+        "main's include takes the neutral arm: {stderr}"
+    );
+    assert!(
+        stderr.contains("DIFFERENT daemon flags") && stderr.contains("/srv/proxd-state"),
+        "the dropped --state-dir must be named: {stderr}"
+    );
+}
+
+/// `render_include` as main shipped it (gortyn/2.2 .. gortyn/4.3), for `exe`
+/// and the rendered `flags` (leading space included).
+fn mains_include(exe: &str, flags: &str) -> String {
+    let body = format!(
+        "    ProxyCommand \"{exe}\"{flags} dial \"%h\"\n\
+         \x20   KnownHostsCommand \"{exe}\"{flags} known-hosts \"%h\"\n\
+         \x20   StrictHostKeyChecking yes\n\
+         \x20   UpdateHostKeys no\n"
+    );
+    format!(
+        r#"# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
+# Regenerate with `proxenos-ssh enable --force`; keep your own aliases in
+# ~/.ssh/config, never in this file. The daemon flags `enable` was run
+# with (--state-dir / --socket / --pipe) are written into both hooks, so
+# regenerate with the SAME flags.
+#
+# Requires OpenSSH >= 8.5 on this client (KnownHostsCommand landed in 8.5,
+# `Match final` in 8.0). An older ssh treats an unknown keyword as a FATAL
+# error for the WHOLE config -- every host, not only `.mesh` -- so do not
+# run `proxenos-ssh enable` on such a box (`ssh -V` tells).
+#
+# Every host ending in `.mesh` is dialed through the local proxd, over the
+# encrypted fleet mesh, to a seat the local grant set admits. proxd
+# resolves ONLY device uuids: name a seat `<device-uuid>.mesh`, or alias
+# it (template at the bottom). `*.mesh` is a glob -- any hostname ending
+# in `.mesh`, a real DNS name included, takes this route. OpenSSH runs
+# ProxyCommand through `$SHELL -c` (KnownHostsCommand is exec'd directly,
+# no shell), so the negative patterns exclude the characters that stay
+# active inside ProxyCommand's double-quoted "%h" below.
+#
+# Two blocks, one body. ssh keeps the FIRST value it obtains for a keyword
+# and evaluates `Match final` blocks only on a second pass, so the first
+# block wins the transport for a direct `<uuid>.mesh` target even when a
+# later `Host *` sets ProxyCommand, and the `final` block reaches an alias
+# whose HostName resolves to `.mesh` only after the first pass. Measured
+# limits (OpenSSH 10.3): a `Host *` ProxyCommand still wins pass one for a
+# SHORT alias -- nothing beats `Host *` on a pass-1 name, and the final
+# block cannot take it back -- and a globally included `Match final` makes
+# ssh run a second config pass for EVERY host, so a `Match exec` body of
+# yours runs twice per ssh.
+#
+# Host keys: proxd is the authority. It pins a seat's key on first connect
+# and refuses a mismatch BEFORE any bytes cross; `known-hosts` answers from
+# that pin. ssh's own trust-on-first-use prompt (`ask`) has nothing to add,
+# and UpdateHostKeys would copy mesh keys into your real known_hosts.
+Match host "*.mesh,!*$*,!*`*,!*\"*"
+{body}Match final host "*.mesh,!*$*,!*`*,!*\"*"
+{body}    # IdentityAgent: reserved. gortyn/phase-3 (ssh-agent brokering) will
+    # broker the agent through proxd; until then ssh's own agent applies.
+    #
+    # Recommended: multiplex, so one mesh dial serves later sessions to
+    # the same seat. Multiplexed sessions never spawn the ProxyCommand, so
+    # a refused dial shows only on the MASTER's terminal.
+    #ControlMaster auto
+    #ControlPath ~/.ssh/proxenos-%C
+    #ControlPersist 10m
+
+# Alias template (goes in ~/.ssh/config, not here):
+#Host odin
+#    HostName 00000000-0000-4000-8000-000000000000.mesh
+#    User operator
+"#
+    )
 }

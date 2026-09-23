@@ -757,24 +757,28 @@
       Works on every Unix tier (container and VM) and needs a configured upstream agent.
     </p>
 
-    {#if editing.agent_brokering}
-      <label>
-        Forward signing to another device <span class="optional">(optional)</span>
-        <input
-          class="mono"
-          placeholder="leave empty to use this computer's own agent"
-          value={editing.agent_forward_target ?? ''}
-          oninput={onForwardTargetInput}
-        />
-      </label>
-      <p class="hint tight">
-        Forward SSH signing to another of your devices. With this set, the
-        sandbox's signing requests travel over your mesh to that device, which
-        holds the keys and decides each request for itself — nothing signs
-        here. Paste the device's ID from the Mesh pane; leave it empty to sign
-        with this computer's own agent.
-      </p>
-    {/if}
+    <!-- no-CLS (app-distribution.md; invariants.md): state never mounts or
+         unmounts a control — this field is ALWAYS rendered and only
+         `disabled` until brokering is on; turning brokering off clears the
+         target (onBrokeringChange). Do not wrap it in an {#if}. -->
+    <label>
+      Forward signing to another device <span class="optional">(optional)</span>
+      <input
+        class="mono"
+        placeholder="leave empty to use this computer's own agent"
+        disabled={!editing.agent_brokering}
+        value={editing.agent_forward_target ?? ''}
+        oninput={onForwardTargetInput}
+      />
+    </label>
+    <p class="hint tight">
+      Forward SSH signing to another of your devices (needs SSH-agent
+      brokering). With this set, the sandbox's signing requests travel over
+      your mesh to that device, which holds the keys and decides each request
+      for itself — nothing signs here. Copy the device's full ID from its row
+      in the Fleet pane's peer list; leave it empty to sign with this
+      computer's own agent.
+    </p>
 
     <h4>Inference endpoint</h4>
     <p class="hint tight">

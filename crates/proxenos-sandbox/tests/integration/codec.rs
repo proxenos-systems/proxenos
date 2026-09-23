@@ -347,8 +347,9 @@ fn agent_socket_mount_round_trips_its_forwarding_fields() {
 }
 
 /// A non-uuid in either new field is refused at decode, each under its own
-/// message, so a malformed target is never reported as a malformed id. Both
-/// cases are spliced on the WIRE: the domain types cannot express either.
+/// message, so a malformed target is never reported as a malformed id; a
+/// parseable but non-canonical target is refused too. The non-uuid cases are
+/// spliced on the WIRE: the domain types cannot express them.
 #[test]
 fn agent_socket_mount_refuses_a_non_uuid_in_either_new_field() {
     let mut spec = populated_spec();
@@ -368,6 +369,26 @@ fn agent_socket_mount_refuses_a_non_uuid_in_either_new_field() {
         (
             "forward capability id is not a UUID",
             splice_agent_socket(&good, None, Some("not-a-uuid")),
+        ),
+        // gortyn/4.6 review F-43: every parseable NON-canonical spelling is
+        // refused, not rewritten (P4-33b; `sandbox.proto`'s "a canonical
+        // device uuid") — the create gate compares against exactly this
+        // string, so a rewrite would silently widen what it admits.
+        (
+            "forward target is not a canonical UUID",
+            splice_agent_socket(&good, Some(&FORWARD_TARGET.to_uppercase()), None),
+        ),
+        (
+            "forward target is not a canonical UUID",
+            splice_agent_socket(&good, Some(&format!("{{{FORWARD_TARGET}}}")), None),
+        ),
+        (
+            "forward target is not a canonical UUID",
+            splice_agent_socket(&good, Some(&format!("urn:uuid:{FORWARD_TARGET}")), None),
+        ),
+        (
+            "forward target is not a canonical UUID",
+            splice_agent_socket(&good, Some(&FORWARD_TARGET.replace('-', "")), None),
         ),
     ] {
         let err = decode_spec(&splice).expect_err("expected a decode refusal");

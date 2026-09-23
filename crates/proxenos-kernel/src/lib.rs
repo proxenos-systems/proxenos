@@ -218,6 +218,14 @@ pub struct Kernel {
     /// not detected — resolving it would be a filesystem probe per create,
     /// which this advisory deliberately is not.
     pub runtime_dir: std::sync::OnceLock<Vec<std::path::PathBuf>>,
+    /// The IPC socket's FILE NAME inside [`Self::runtime_dir`] (gortyn/4.6
+    /// review F-35), set ONCE by the daemon beside it from the same listener
+    /// path. With it the N12 runtime hook names the two listeners exactly —
+    /// the IPC socket and the host agent door derived from it — so a bind
+    /// BELOW the runtime dir that names neither is not warned about. Unset
+    /// (kernel-level rigs), the hook matches the directory and its ancestors
+    /// only.
+    pub ipc_socket_name: std::sync::OnceLock<std::ffi::OsString>,
 }
 
 impl Kernel {
@@ -269,6 +277,7 @@ impl Kernel {
             ssh_pins: std::sync::OnceLock::new(),
             state_dir: std::sync::OnceLock::new(),
             runtime_dir: std::sync::OnceLock::new(),
+            ipc_socket_name: std::sync::OnceLock::new(),
         }
     }
 }

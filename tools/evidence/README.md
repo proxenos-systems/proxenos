@@ -117,7 +117,9 @@ directory is the change that would grow this format).
 
 ## What `validate` refuses
 
-An unregistered record · a registered record that is missing · more than one
+A missing, non-JSON or incomplete `evidence-registry.json` (a failed check,
+exit 1 — never the instrument gap) · an unregistered record · a registered
+record that is missing · more than one
 JSON line · a missing key · `hypothesis` ≠ filename · `criteria_count` ≠ the
 array · an `actual` key, or any criterion key set but the five · a duplicate
 id · `pass` ≠ true · a `file` that is not the registry's · a `rev` that is

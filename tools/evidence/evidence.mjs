@@ -25,8 +25,9 @@
 // verbatim, in order, from `--base` — the existing record when re-emitting
 // one, an author-written stub for a new one.
 //
-// Exit 0 on success, 1 on a failed check, 2 on a usage error or an instrument
-// gap (a shallow clone cannot resolve a rev — that is never a pass).
+// Exit 0 on success, 1 on a failed check (a missing or incomplete registry
+// included), 2 on a usage error or an instrument gap (a shallow clone cannot
+// resolve a rev — that is never a pass).
 // Zero-dependency; node >= 18 and git.
 
 import { spawnSync } from "node:child_process";
@@ -71,12 +72,17 @@ function readAtRev(repo, rev, file) {
   return r.stdout;
 }
 
+// A missing or incomplete registry is a FAILED CHECK (exit 1), never an
+// instrument gap: the pre-push lane lets exit 2 through, and only a shallow
+// clone earns that (README "What `validate` refuses"). Deleting the registry
+// must not be a way past the hook.
 function loadRegistry(repo, scope) {
   const path = join(repo, scope, REGISTRY);
-  if (!existsSync(path)) throw new InstrumentError(`scope ${scope} has no ${REGISTRY}`);
-  const reg = JSON.parse(readFileSync(path, "utf8"));
+  if (!existsSync(path)) throw new Error(`scope ${scope} has no ${REGISTRY}`);
+  let reg;
+  try { reg = JSON.parse(readFileSync(path, "utf8")); } catch (e) { throw new Error(`${scope}/${REGISTRY} is not JSON: ${e.message}`); }
   for (const k of ["file", "id_pattern", "require_registered", "records"]) {
-    if (!(k in reg)) throw new InstrumentError(`${scope}/${REGISTRY} lacks ${k}`);
+    if (reg === null || typeof reg !== "object" || !(k in reg)) throw new Error(`${scope}/${REGISTRY} lacks ${k}`);
   }
   return reg;
 }
@@ -274,7 +280,8 @@ export function validate({ repo = REPO, scopes = SCOPES } = {}) {
   }
   const problems = [];
   for (const scope of scopes) {
-    const reg = loadRegistry(repo, scope);
+    let reg;
+    try { reg = loadRegistry(repo, scope); } catch (e) { problems.push(e.message); continue; }
     const must = new RegExp(reg.require_registered);
     // A record nobody registered is a record nothing checks.
     for (const f of readdirSync(join(repo, scope)).sort()) {
@@ -448,7 +455,10 @@ function selfTest() {
   const save = (name, rec) => w(`${SCOPE}/${name}.jsonl`, JSON.stringify(rec) + "\n");
   let refused = 0;
   const expectFail = (label, needle) => {
-    const p = validate(opts);
+    // A throw is NOT a refusal: an InstrumentError exits 2, which the pre-push
+    // lane lets through.
+    let p;
+    try { p = validate(opts); } catch (e) { throw new Error(`self-test: ${label} threw instead of failing a check: ${e.message}`); }
     if (!p.some((m) => m.includes(needle))) throw new Error(`self-test: ${label} was not refused (problems: ${JSON.stringify(p)})`);
     refused += 1;
   };
@@ -509,6 +519,12 @@ function selfTest() {
     base(); w(`${SCOPE}/T1.1.jsonl`, built["T1.1"] + built["T1.1"]); expectFail("two JSON lines", "exactly one JSON line");
     base(); rmSync(join(root, SCOPE, "T1.2.jsonl")); expectFail("a registered record that is gone", "record missing");
     base(); w(`${SCOPE}/T1.3.jsonl`, built["T1.1"]); expectFail("an unregistered record", "T1.3.jsonl: not in");
+    // A missing or incomplete registry is a failed check, not an instrument gap.
+    base(); rmSync(join(root, SCOPE, REGISTRY)); expectFail("a deleted registry", `has no ${REGISTRY}`);
+    const { records: _dropped, ...noRecords } = reg;
+    base(); w(`${SCOPE}/${REGISTRY}`, JSON.stringify(noRecords)); expectFail("an incomplete registry", `${REGISTRY} lacks records`);
+    base(); w(`${SCOPE}/${REGISTRY}`, "{"); expectFail("a registry that is not JSON", `${REGISTRY} is not JSON`);
+    w(`${SCOPE}/${REGISTRY}`, JSON.stringify(reg));
 
     // A rev that exists but that HEAD does not descend from.
     g("checkout", "-q", "--orphan", "side"); g("commit", "-qm", "unreachable from main");

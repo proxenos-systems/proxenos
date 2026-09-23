@@ -997,6 +997,13 @@ mod socket {
                 && main.contains("kernel.runtime_dir.set(spellings)"),
             "main.rs no longer hands the runtime directory to the N12 warn"
         );
+        // gortyn/4.6 review F-35: the hook is one-way, so a bind naming the
+        // IPC socket or the door itself is caught only through this name.
+        assert!(
+            main.contains("kernel.ipc_socket_name.set(name.to_owned())"),
+            "main.rs no longer hands the IPC socket's name to the N12 warn: a bind of \
+             the door socket itself would pass unwarned"
+        );
         assert!(
             main.contains("std::fs::canonicalize(runtime_dir)"),
             "the N12 hook lost its canonical spelling: on macOS the daemon's string is \
