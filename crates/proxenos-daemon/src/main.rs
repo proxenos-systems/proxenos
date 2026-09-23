@@ -2168,17 +2168,27 @@ fn is_release_signed() -> bool {
 #[cfg(target_os = "macos")]
 const MACOS_NOFILE_TARGET: u64 = 10_240;
 
-/// What soft `RLIMIT_NOFILE` the macOS daemon should set, given the current
-/// `(soft, hard)`: `None` leaves it alone. `None` for either input means
-/// "unlimited" (rustix's representation). Never lowers anything and never
-/// asks for more than the hard limit. Pure, so every arm has a table row.
-#[cfg(any(test, target_os = "macos"))]
-fn macos_nofile_soft_target(soft: Option<u64>, hard: Option<u64>, target: u64) -> Option<u64> {
-    let want = hard.map_or(target, |hard| hard.min(target));
-    match soft {
-        None => None,
-        Some(soft) if soft >= want => None,
-        Some(_) => Some(want),
+/// The WHOLE `RLIMIT_NOFILE` the macOS daemon should set, given the one it
+/// has: `None` leaves it alone. A `None` limit means "unlimited" (rustix's
+/// representation). The soft limit rises toward `target`, bounded by the
+/// hard limit; nothing is ever lowered; and the hard limit is passed through
+/// UNCHANGED. Lowering it is irreversible for an unprivileged process. Pure,
+/// and it returns the exact struct handed to `setrlimit`, so the table judges
+/// every field the syscall receives.
+// `rustix::process` does not exist on Windows, so the test lanes that
+// table this are the Unix ones.
+#[cfg(any(all(test, unix), target_os = "macos"))]
+fn macos_nofile_rlimit_to_set(
+    before: rustix::process::Rlimit,
+    target: u64,
+) -> Option<rustix::process::Rlimit> {
+    let want = before.maximum.map_or(target, |hard| hard.min(target));
+    match before.current {
+        Some(soft) if soft < want => Some(rustix::process::Rlimit {
+            current: Some(want),
+            maximum: before.maximum,
+        }),
+        _ => None,
     }
 }
 
@@ -2188,23 +2198,16 @@ fn macos_nofile_soft_target(soft: Option<u64>, hard: Option<u64>, target: u64) -
 /// numbers, never a refusal to start.
 #[cfg(target_os = "macos")]
 fn raise_nofile_soft_limit_macos() {
-    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    use rustix::process::{Resource, getrlimit, setrlimit};
 
     let before = getrlimit(Resource::Nofile);
-    let Some(want) = macos_nofile_soft_target(before.current, before.maximum, MACOS_NOFILE_TARGET)
-    else {
+    let Some(new) = macos_nofile_rlimit_to_set(before, MACOS_NOFILE_TARGET) else {
         return;
     };
-    match setrlimit(
-        Resource::Nofile,
-        Rlimit {
-            current: Some(want),
-            maximum: before.maximum,
-        },
-    ) {
+    match setrlimit(Resource::Nofile, new) {
         Ok(()) => tracing::info!(
             soft_before = ?before.current,
-            soft_after = want,
+            soft_after = ?new.current,
             hard = ?before.maximum,
             "raised RLIMIT_NOFILE"
         ),
@@ -2212,7 +2215,7 @@ fn raise_nofile_soft_limit_macos() {
             %error,
             soft = ?before.current,
             hard = ?before.maximum,
-            wanted = want,
+            wanted = ?new.current,
             "could not raise RLIMIT_NOFILE; under load this daemon may fail with \
              EMFILE (too many open files). Set NumberOfFiles in the launchd plist."
         ),
@@ -2290,10 +2293,16 @@ fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
 /// gortyn/4.6 review F-20: the macOS descriptor raise.
 #[cfg(test)]
 mod nofile_tests {
-    use super::macos_nofile_soft_target;
+    #[cfg(unix)]
+    use super::macos_nofile_rlimit_to_set;
+    #[cfg(unix)]
+    use rustix::process::Rlimit;
 
-    /// Every arm of the pure policy, on every lane: raise toward the target,
+    /// Every arm of the pure policy, on every Unix lane: raise toward the target,
     /// bounded by the hard limit, and never lower or touch an unlimited soft.
+    /// The struct compared is the one `setrlimit` receives, so a swapped field,
+    /// an unraised soft limit or a changed HARD limit reds here.
+    #[cfg(unix)]
     #[test]
     fn the_macos_nofile_target_raises_bounded_by_the_hard_limit_and_never_lowers() {
         const TARGET: u64 = 10_240;
@@ -2329,11 +2338,20 @@ mod nofile_tests {
             ("an unlimited soft limit", None, None, None),
         ];
         for (case, soft, hard, expected) in rows {
-            assert_eq!(
-                macos_nofile_soft_target(*soft, *hard, TARGET),
-                *expected,
-                "{case}"
-            );
+            let before = Rlimit {
+                current: *soft,
+                maximum: *hard,
+            };
+            let set = macos_nofile_rlimit_to_set(before, TARGET);
+            if let Some(set) = set {
+                // Irreversible if wrong: an unprivileged process cannot raise a
+                // hard limit back up.
+                assert_eq!(
+                    set.maximum, *hard,
+                    "{case}: the hard limit is never changed"
+                );
+            }
+            assert_eq!(set.map(|set| set.current), expected.map(Some), "{case}");
         }
     }
 
