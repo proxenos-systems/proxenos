@@ -622,6 +622,28 @@ pub(crate) enum Event {
         /// this fires.
         registered: oneshot::Sender<Option<Arc<dyn MeshConn>>>,
     },
+    /// A COLD agent dial leg (one the loop tracked as its peer's single
+    /// flight) has finished, whatever its outcome (gortyn/4.6 review F-25).
+    AgentDialSettled { peer: MeshId, flight: u64 },
+}
+
+/// The agent dials parked behind a peer's one in-flight COLD dial
+/// (gortyn/4.6 review F-25). Without it, N simultaneous first crossings to
+/// a peer with no cached connection dial N connections, and the key-holding
+/// seat refuses those past its per-peer connection bound
+/// (`agent-connection-limit`) — WARNing about an honest peer, and failing
+/// a step whenever the canonical this seat kept is one it refused.
+#[derive(Default)]
+struct AgentDialFlights {
+    next: u64,
+    /// Per peer: the in-flight cold dial's id, and the dials parked behind it.
+    by_peer: HashMap<MeshId, (u64, Vec<ParkedAgentDial>)>,
+}
+
+struct ParkedAgentDial {
+    peer_device_uuid: String,
+    open: crate::agent::AgentOpen,
+    reply: oneshot::Sender<crate::agent::AgentDialReply>,
 }
 
 /// One peer's advisory status snapshot (byzantion/4.2): everything the fleet
@@ -1197,6 +1219,8 @@ pub(crate) struct SupervisorCore {
     /// by membership rather than by traffic, and a reconnecting peer finds
     /// the counter — and the TURN — its old connection's streams still hold.
     agent_slots: HashMap<MeshId, Arc<crate::agent::AgentPeerSlots>>,
+    /// Cold agent dials: one in flight per peer, the rest parked behind it.
+    agent_dial_flights: AgentDialFlights,
     /// The embedded coordinator's serving state (byzantion/5.4, ADR 0020).
     /// `Some` iff the coord ALPN is bound — the same fail-closed
     /// construction, built in `start()` over the supervisor's own Arcs
@@ -3245,6 +3269,48 @@ impl SupervisorCore {
                     }
                     Some(audience) => {
                         let cached = self.live_dialed_agent(audience).map(|(_, conn)| conn);
+                        if cached.is_none() {
+                            // A COLD dial: single-flight per peer. A dial
+                            // already in flight will register the canonical
+                            // this one should reuse, so park behind it.
+                            if let Some((_, parked)) =
+                                self.agent_dial_flights.by_peer.get_mut(&audience)
+                            {
+                                parked.push(ParkedAgentDial {
+                                    peer_device_uuid,
+                                    open,
+                                    reply,
+                                });
+                                return;
+                            }
+                            let flight = self.agent_dial_flights.next;
+                            self.agent_dial_flights.next += 1;
+                            self.agent_dial_flights
+                                .by_peer
+                                .insert(audience, (flight, Vec::new()));
+                            let (relay_url, hints) = self.address_for_peer(audience);
+                            let leg = crate::agent::dial(
+                                self.transport.clone(),
+                                audience,
+                                relay_url,
+                                hints,
+                                None,
+                                open,
+                                self.tx.clone(),
+                                reply,
+                            );
+                            let tx = self.tx.clone();
+                            self.tasks.spawn(async move {
+                                leg.await;
+                                let _ = tx
+                                    .send(Event::AgentDialSettled {
+                                        peer: audience,
+                                        flight,
+                                    })
+                                    .await;
+                            });
+                            return;
+                        }
                         let (relay_url, hints) = self.address_for_peer(audience);
                         self.tasks.spawn(crate::agent::dial(
                             self.transport.clone(),
@@ -3259,13 +3325,44 @@ impl SupervisorCore {
                     }
                 }
             }
+            Event::AgentDialSettled { peer, flight } => {
+                // Still in flight means the leg never registered a canonical
+                // (AgentOutbound releases the parked dials when it does): the
+                // cold dial FAILED. Its parked dials then dial in parallel,
+                // unparked — a peer that cannot be reached must not make the
+                // n-th caller wait n dial timeouts.
+                if self
+                    .agent_dial_flights
+                    .by_peer
+                    .get(&peer)
+                    .is_some_and(|(current, _)| *current == flight)
+                    && let Some((_, parked)) = self.agent_dial_flights.by_peer.remove(&peer)
+                {
+                    for dial in parked {
+                        let (relay_url, hints) = self.address_for_peer(peer);
+                        let cached = self.live_dialed_agent(peer).map(|(_, conn)| conn);
+                        self.tasks.spawn(crate::agent::dial(
+                            self.transport.clone(),
+                            peer,
+                            relay_url,
+                            hints,
+                            cached,
+                            dial.open,
+                            self.tx.clone(),
+                            dial.reply,
+                        ));
+                    }
+                }
+            }
             Event::AgentOutbound {
                 conn,
                 stale,
                 registered,
             } => {
                 let candidate = conn.clone();
+                let peer = candidate.peer_id();
                 let selected = self.select_dialed_agent(conn, stale);
+                let canonical = selected.is_some();
                 // A failed send means the dial leg was torn down after this
                 // event was queued. A retained candidate belongs to the
                 // registry, and a rejected one was already closed; only a
@@ -3274,6 +3371,19 @@ impl SupervisorCore {
                     && !Arc::ptr_eq(&selected, &candidate)
                 {
                     candidate.close(CLOSE_SHUTDOWN, b"agent-cache-coalesced");
+                }
+                // The peer has a canonical now: the dials parked behind its
+                // cold flight re-run through `AgentDial`, and find it cached.
+                if canonical
+                    && let Some((_, parked)) = self.agent_dial_flights.by_peer.remove(&peer)
+                {
+                    for dial in parked {
+                        self.on_event(Event::AgentDial {
+                            peer_device_uuid: dial.peer_device_uuid,
+                            open: dial.open,
+                            reply: dial.reply,
+                        });
+                    }
                 }
             }
         }
@@ -4467,6 +4577,7 @@ impl MeshSupervisor {
             ssh_handler: cfg.ssh_handler,
             agent_handler: cfg.agent_handler,
             agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             coord,
             coord_clients: HashMap::new(),
             static_coordinator_ids: cfg.coordinators.iter().map(|c| c.id).collect(),
@@ -6334,6 +6445,7 @@ mod tests {
             ssh_handler: None,
             agent_handler: None,
             agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -6466,6 +6578,7 @@ mod tests {
             ssh_handler: None,
             agent_handler: None,
             agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -7635,6 +7748,7 @@ mod tests {
             ssh_handler: None,
             agent_handler: None,
             agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: Some(proxenos_mesh_cert::CapabilityKey::from_seed(&[7u8; 32])),
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -7775,6 +7889,7 @@ mod tests {
             ssh_handler: None,
             agent_handler: None,
             agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -8023,6 +8138,7 @@ mod tests {
             ssh_handler: None,
             agent_handler: None,
             agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -9108,6 +9224,7 @@ mod tests {
             ssh_handler: None,
             agent_handler: None,
             agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -9490,6 +9607,98 @@ mod tests {
             dial_again.closes().is_empty(),
             "the connection bound is serving-direction only"
         );
+    }
+
+    /// gortyn/4.6 review F-25: cold agent dials are single-flight per peer.
+    /// Three simultaneous first crossings to a peer with no cached
+    /// connection spawn ONE dial leg; the other two park. When the leg's
+    /// candidate registers, the parked dials re-run and find it cached. When
+    /// a cold leg settles WITHOUT registering (it failed), its parked dials
+    /// dial in parallel, unparked. Without the flight, three legs would dial
+    /// three connections and the key-holding seat would refuse the extras.
+    #[tokio::test]
+    async fn cold_agent_dials_are_single_flight_per_peer() {
+        const D: &str = "00000000-0000-4000-8000-0000000000dd";
+        let setup = async || {
+            let sk = random_secret();
+            let (id_self, id_d) = (
+                *sk.public().as_bytes(),
+                *random_secret().public().as_bytes(),
+            );
+            let root = MeshRoot::generate();
+            let members = [(id_self, "00000000-0000-4000-8000-00000000d5e1"), (id_d, D)];
+            let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+            let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+            let transport = Arc::new(
+                IrohTransport::bind_local(
+                    sk,
+                    vec![PRESENCE_ALPN.to_vec()],
+                    AdmissionHook::new(authorized.clone()),
+                )
+                .await
+                .unwrap(),
+            );
+            let mut core = det_core(
+                transport,
+                authorized.clone(),
+                root.root_public_sec1(),
+                id_self,
+                None,
+            );
+            assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+            (core, id_d)
+        };
+        let dial = |core: &mut SupervisorCore| {
+            let (reply, rx) = oneshot::channel();
+            core.on_event(Event::AgentDial {
+                peer_device_uuid: D.into(),
+                open: crate::agent::AgentOpen {
+                    correlation_id: "11111111-1111-4111-8111-111111111111".into(),
+                    principal: None,
+                },
+                reply,
+            });
+            rx
+        };
+
+        // The flight registers: the parked dials are released onto it.
+        let (mut core, id_d) = setup().await;
+        let before = core.tasks.len();
+        let replies: Vec<_> = (0..3).map(|_| dial(&mut core)).collect();
+        assert_eq!(core.tasks.len(), before + 1, "ONE cold dial leg for three");
+        assert_eq!(core.agent_dial_flights.by_peer[&id_d].1.len(), 2);
+        let (registered, selected) = oneshot::channel();
+        core.on_event(Event::AgentOutbound {
+            conn: Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+            stale: None,
+            registered,
+        });
+        assert!(selected.await.unwrap().is_some(), "the candidate registers");
+        assert!(
+            !core.agent_dial_flights.by_peer.contains_key(&id_d),
+            "a registered canonical ends the flight and releases what parked"
+        );
+        drop(replies);
+
+        // The flight fails: the parked dials go in parallel.
+        let (mut core, id_d) = setup().await;
+        let replies: Vec<_> = (0..3).map(|_| dial(&mut core)).collect();
+        let flight = core.agent_dial_flights.by_peer[&id_d].0;
+        let before = core.tasks.len();
+        core.on_event(Event::AgentDialSettled { peer: id_d, flight });
+        assert!(!core.agent_dial_flights.by_peer.contains_key(&id_d));
+        assert_eq!(
+            core.tasks.len(),
+            before + 2,
+            "each parked dial gets its own leg once the flight has failed"
+        );
+        // A stale settle (an older flight) must not release a newer one.
+        let _more: Vec<_> = (0..2).map(|_| dial(&mut core)).collect();
+        let newer = core.agent_dial_flights.by_peer[&id_d].0;
+        core.on_event(Event::AgentDialSettled { peer: id_d, flight });
+        assert_eq!(core.agent_dial_flights.by_peer[&id_d].0, newer);
+        assert_eq!(core.agent_dial_flights.by_peer[&id_d].1.len(), 1);
+        drop(replies);
     }
 
     /// gortyn/4.6 review F-29: a peer that reconnects while its OLD
@@ -13403,6 +13612,7 @@ mod tests {
                 ssh_handler: None,
                 agent_handler: None,
                 agent_slots: HashMap::new(),
+                agent_dial_flights: AgentDialFlights::default(),
                 capability_key: None,
                 capability_key_path: PathBuf::new(),
                 last_snapshot_bytes: None,
