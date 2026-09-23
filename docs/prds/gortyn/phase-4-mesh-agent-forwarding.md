@@ -2193,6 +2193,18 @@ with what this contributes and what it does not.
 - **P4-55** G5 is ratified or retained against its baseline table; the leg
   whose key-holding seat is at `off` also asserts, in the same run, that a
   member NOT named as a requester is refused.
+  *Disclosed for the ruling (2026-09-23, the gortyn/4.6 whole-branch review,
+  F-61).* `added` subtracts K's served-row `duration_us` for the SAME request
+  (the evidence plan's method; `g5.rs`'s join on correlation id and
+  `request_index`). K's duration runs from `request()`'s entry to the row's
+  append, so it contains K's verdict, its `grant.allowed` append and the
+  `served()` acknowledgment, and `added` therefore excludes all three BY
+  CONSTRUCTION. That is the subtraction working: the upstream-delay
+  instrument proof depends on it. But it means a slow supervisor loop or a
+  slow audit store on K moves both durations equally and is invisible to
+  G5. The ruling ratifies or retains a bound on the two doors' own work and
+  the path. The end-to-end sign latency, and K's share of it, are read from
+  K's served-row durations, not from G5.
 - **P4-56** G6 on the real fleet, both orderings.
 - **P4-57** The counted budget: N forwarded signs served with `counted =
   true`, the next refused `budget_exhausted` and relayed, the connection
