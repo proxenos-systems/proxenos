@@ -45,7 +45,7 @@
 //! | `proxenos/a2a/1` | **bound** (byzantion/3.2, `A2A_ALPN` — envelope-gated agent-to-agent dispatch; offered IFF an `A2aHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/inference/1` | **bound** (byzantion/4.3, `INFERENCE_ALPN` — the envelope-gated fleet inference data plane, ADR 0017; offered IFF an `InferenceHandler` is configured, fail-closed; chunked-symmetric framed streams with progress heartbeats; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/ssh/1` | **bound** (gortyn/1.1 admission + gortyn/2.1 splice, `SSH_ALPN`, ADR 0029 — the fleet-SSH stream bridge). Offered IFF an `SshHandler` is configured (`[mesh].serve_ssh`, fail-closed — the a2a idiom; the outbound dial leg registers handler-free, the inference `WeDialed` exemption's twin); membership gates the connection at accept, the `ssh-admission` grant gates each STREAM at its open frame, an admitted stream splices to the seat-local destination, and the grant-coverage sweep clause is scoped to `ConnKind::Ssh` + `Direction::TheyDialed` — obligations whose discriminating tests are NOT the obvious ones (see the `ssh` module docs) |
-//! | `proxenos/agent/1` | **bound** (gortyn/4.1, `AGENT_ALPN`, ADR 0029 — mesh agent forwarding: the key-holding seat's upstream ssh-agent reached per signature through its own `ssh-signing` verdict). Offered IFF an `AgentHandler` is configured (`[mesh].serve_agent`, fail-closed — the a2a idiom; the outbound dial leg registers handler-free, the ssh `WeDialed` exemption's twin); membership gates the connection at accept; framed throughout with its OWN caps, never the shared 4 MiB; ONE bidi stream per dialing agent connection FOR LIFE; bounds are per PEER across that peer's connections; retention is KEY-granular through the `Event::AgentKeyServed` write-site guard, and the grant-coverage sweep clause is scoped to `ConnKind::Agent` + `Direction::TheyDialed` — the same not-the-obvious-one discriminating-test shape as ssh (see the `agent` module docs). **INERT at gortyn/4.1**: no daemon handler exists, so no configuration can serve |
+//! | `proxenos/agent/1` | **bound** (gortyn/4.1, `AGENT_ALPN`, ADR 0029 — mesh agent forwarding: the key-holding seat's upstream ssh-agent reached per signature through its own `ssh-signing` verdict). Offered IFF an `AgentHandler` is configured (`[mesh].serve_agent`, fail-closed — the a2a idiom; the outbound dial leg registers handler-free, the ssh `WeDialed` exemption's twin); membership gates the connection at accept; framed throughout with its OWN caps, never the shared 4 MiB; ONE bidi stream per dialing agent connection FOR LIFE; bounds are per PEER across that peer's connections; retention is KEY-granular through the `Event::AgentKeyServed` write-site guard, and the grant-coverage sweep clause is scoped to `ConnKind::Agent` + `Direction::TheyDialed` — the same not-the-obvious-one discriminating-test shape as ssh (see the `agent` module docs). Served by the daemon's `KernelAgentHandler` (gortyn/4.2) when `[mesh].serve_agent` is set; dialed by the forwarding door (gortyn/4.3) |
 //!
 //! # Close-code table (documented consts; informational, never trust-bearing)
 //!
@@ -228,10 +228,10 @@ pub const INFERENCE_ALPN: &[u8] = b"proxenos/inference/1";
 pub const SSH_ALPN: &[u8] = b"proxenos/ssh/1";
 
 /// The mesh agent-forwarding ALPN (gortyn/4.1; see the crate-level registry
-/// table) — **BOUND, and INERT at gortyn/4.1**: no daemon handler exists
-/// yet, so nothing can configure a seat to serve it. Offered by
-/// `MeshSupervisor::start` IFF [`MeshConfig::agent_handler`] is configured
-/// (`[mesh].serve_agent` at gortyn/4.2, fail-closed — the a2a idiom);
+/// table) — **BOUND**, and served by the daemon's `KernelAgentHandler`
+/// (gortyn/4.2). Offered by `MeshSupervisor::start` IFF
+/// [`MeshConfig::agent_handler`] is configured (`[mesh].serve_agent`,
+/// fail-closed — the a2a idiom);
 /// `register()`'s no-handler leg closes it `agent-not-served`, which is
 /// unreachable through the transport and kept as the refusal a missing
 /// handler must produce rather than a panic.

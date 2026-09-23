@@ -98,8 +98,14 @@ pub(crate) enum ForwardOpenError {
     /// The key-holding seat refused the open, with ITS reason — remote text,
     /// to be passed through [`relayed_reason`] before it is recorded or logged.
     Refused(String),
-    /// The dial or the handshake failed; the detail is locally authored.
+    /// The dial or the handshake failed on the PATH. The detail is NOT
+    /// wholly locally authored: a transport error's text can carry the
+    /// bytes of a peer's QUIC close reason, unescaped. It is never recorded,
+    /// and it is logged with `?` (escaped, one line), never `%`.
     Unreachable(String),
+    /// The key-holding seat violated the wire on its decision frame; the
+    /// stream is already RESET. The detail is locally authored.
+    Violation(String),
 }
 
 /// Why a forwarded request produced no reply.
@@ -689,7 +695,7 @@ impl AgentDoors {
                 Err(error) => {
                     // A refusal is final: this connection never opens again.
                     link.stream = Stream::Closed;
-                    let reason = match error {
+                    let (reason, close) = match error {
                         ForwardOpenError::Refused(remote) => {
                             let reason = relayed_reason(&remote);
                             // An open refusal is TERMINAL for this connection
@@ -712,20 +718,37 @@ impl AgentDoors {
                                 "the key-holding seat refused this seat's agent stream; \
                                  the connection is closed and will not be re-opened"
                             );
-                            reason
+                            (reason, "mesh_closed")
                         }
+                        // `?detail`, never `%`: the text may carry a peer's
+                        // QUIC close-reason bytes, and escaped they cannot
+                        // forge a line or reach a terminal (the precedent is
+                        // presence.rs's `{reason:?}`).
                         ForwardOpenError::Unreachable(detail) => {
                             tracing::warn!(
                                 target: "mesh",
                                 sandbox_id = %ask.sandbox_id(),
                                 peer_device_uuid = %target,
-                                %detail,
+                                ?detail,
                                 "agent forwarding stream could not be opened"
                             );
-                            "peer_unreachable"
+                            ("peer_unreachable", "mesh_closed")
+                        }
+                        // The row reason stays the path's; the close says
+                        // what happened to the wire (ruled 2026-09-23).
+                        ForwardOpenError::Violation(detail) => {
+                            tracing::warn!(
+                                target: "mesh",
+                                sandbox_id = %ask.sandbox_id(),
+                                peer_device_uuid = %target,
+                                ?detail,
+                                "the key-holding seat violated the wire on its agent \
+                                 decision; the connection is closed"
+                            );
+                            ("peer_unreachable", "framing")
                         }
                     };
-                    return refused(reason, Some("mesh_closed"));
+                    return refused(reason, Some(close));
                 }
             }
         }
