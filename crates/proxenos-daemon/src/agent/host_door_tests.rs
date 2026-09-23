@@ -273,9 +273,29 @@ fn the_door_path_is_the_ipc_sockets_sibling_table() {
 /// engine entirely, the kernel's `pub` `recipe_launch` (which issues), and raw
 /// SQL that inserts or updates a capabilities row. The source is case-folded
 /// and whitespace-collapsed before matching, and SQL quoting and the `main.`
-/// schema are folded away.
+/// schema are folded away. SQL block comments between `INTO` / `UPDATE` and
+/// the table name are skipped too: SQLite accepts that spelling, and a source
+/// scrape that looks only for adjacent words silently misses the write.
 #[test]
 fn no_daemon_code_path_mints_a_capability() {
+    fn names_capabilities_after(source: &str, verb: &str) -> bool {
+        source.match_indices(verb).any(|(at, _)| {
+            let mut tail = &source[at + verb.len()..];
+            loop {
+                tail = tail.trim_start();
+                if let Some(comment) = tail.strip_prefix("/*") {
+                    let Some(end) = comment.find("*/") else {
+                        return false;
+                    };
+                    tail = &comment[end + 2..];
+                } else {
+                    break;
+                }
+            }
+            tail.starts_with("capabilities")
+        })
+    }
+
     fn production_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
@@ -327,14 +347,23 @@ fn no_daemon_code_path_mints_a_capability() {
             "into capabilities",
             "update capabilities",
         ] {
+            let found = match mint {
+                "into capabilities" => names_capabilities_after(&normalized, "into"),
+                "update capabilities" => names_capabilities_after(&normalized, "update"),
+                _ => normalized.contains(mint),
+            };
             assert!(
-                !normalized.contains(mint),
+                !found,
                 "{} calls `{mint}`: the daemon mints no capability — the host door's pair \
                  is the owner's, issued from an owner session through the kernel's door",
                 source.display()
             );
         }
     }
+    assert!(
+        names_capabilities_after("insert into /* audit */ capabilities", "into"),
+        "a SQL block comment cannot hide the capabilities table"
+    );
 }
 
 mod proptests {
