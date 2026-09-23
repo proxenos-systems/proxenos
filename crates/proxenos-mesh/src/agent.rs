@@ -1301,12 +1301,17 @@ async fn refuse_decided(wire: &mut AgentWire, peer: MeshId, reason: &str) {
 /// the serve loop DRAINS them rather than aborting them; see
 /// `serve_agent_conn`.
 ///
-/// The stream and its per-peer slot are released BEFORE `ended` is awaited,
-/// as every other door drops its resources before its close row: `ended`
-/// appends that row, and a slow audit store must not keep a finished
-/// stream's QUIC stream open or its slot held. What still bounds the
-/// streams sitting in `ended` is the append latency every one of them met
-/// on its way in, under a slot.
+/// The STREAM is released before `ended` is awaited: `ended` appends the
+/// close row, and a slow audit store must not keep a finished stream's QUIC
+/// stream open or its dialer waiting for the end. The per-peer SLOT is
+/// released only AFTER `ended` returns, deliberately: it is the one bound
+/// on how many of a peer's streams can sit in the close-row append. Not
+/// every stream touches the store under its slot on the way in — an
+/// accepted open writes nothing, and a stream that FINs while queued
+/// reaches no verdict — so a slot released early would let a churning peer
+/// grow that population without limit (memory, the audit queue every
+/// writer shares, the connection drain, shutdown's wait). Held, it
+/// throttles only the churning peer.
 #[allow(clippy::too_many_arguments)]
 async fn serve_accepted(
     mut wire: AgentWire,
@@ -1341,8 +1346,8 @@ async fn serve_accepted(
     };
     // A violation already reset the stream; any other end FINishes it here.
     drop(wire);
-    drop(slot);
     session.ended(end, requests).await;
+    drop(slot);
     end
 }
 
@@ -3251,13 +3256,13 @@ mod tests {
     }
 
     /// gortyn/4.6 review F-26 (the mesh half): a finished stream's QUIC
-    /// stream and its per-peer slot are released BEFORE `ended` — which
-    /// appends the close row — is awaited, so a slow audit store holds
-    /// neither. The session's `ended` parks until the test releases it;
-    /// meanwhile the dialer must already see the stream end and the slot
-    /// must already be free.
+    /// stream is released BEFORE `ended` — which appends the close row — is
+    /// awaited, so the dialer sees the end promptly; its per-peer SLOT is
+    /// held until `ended` returns, because the slot is the one bound on how
+    /// many of a peer's streams can sit in that append. The session's
+    /// `ended` parks until the test releases it.
     #[tokio::test]
-    async fn a_finished_stream_releases_its_wire_and_slot_before_ended() {
+    async fn a_finished_stream_releases_its_wire_before_ended_and_its_slot_after() {
         struct ParkedEnd {
             entered: Arc<tokio::sync::Notify>,
             release: Arc<tokio::sync::Notify>,
@@ -3337,7 +3342,11 @@ mod tests {
             .await
             .expect("the dialer sees the stream end while `ended` is still parked")
             .unwrap();
-        assert_eq!(slots.held(), 0, "the slot is free while `ended` is parked");
+        assert_eq!(
+            slots.held(),
+            1,
+            "the slot stays held while `ended` is parked: it bounds the parked population"
+        );
         assert!(!task.is_finished(), "`ended` is genuinely still parked");
 
         release.notify_one();
@@ -3345,6 +3354,7 @@ mod tests {
             .await
             .expect("the stream task ends once `ended` returns")
             .unwrap();
+        assert_eq!(slots.held(), 0, "and it is released once `ended` returns");
     }
 
     /// An open-time refusal: the decision frame carries the handler's reason
