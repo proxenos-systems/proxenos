@@ -45,12 +45,13 @@
 //! the refusal path.
 //!
 //! An OLDER window never refills a bucket (gortyn/4.6 review F-32). A gate's
-//! `now` is captured when its request starts, so late admits arrive stamped
-//! with a window the bucket has already left — concurrent opens from one
-//! peer, a detached verdict after a ledger await of up to 10 s — and a refill
-//! on any mismatch rewound the bucket and handed out a second budget. A clock
-//! stepped backwards is the same case: it debits the newest window's budget
-//! until the clock passes it again, rather than re-arming one.
+//! `now` is captured when its request starts, so a detached verdict may
+//! finish after the clock has entered a new window. The gate reads the clock
+//! again at admission and takes the later of those two readings. Otherwise
+//! the first late admit after a boundary can spend the old window before any
+//! other admit advances `swept_window`, then a current request refills it in
+//! the same real window. The budget also clamps to the newest window it has
+//! seen, so a clock step backwards cannot re-arm an older one.
 //!
 //! # What is never suppressed
 //!
@@ -254,9 +255,16 @@ impl PeerRefusalGate {
         }
     }
 
-    /// Debit one event for `reason`.
+    /// Debit one event for `reason`, in no earlier a window than the one at
+    /// the decision. Keep the request's time as a floor if the wall clock
+    /// stepped backwards while a detached verdict was in flight.
     pub(crate) fn admit(&self, reason: &'static str) -> RowVerdict {
-        self.budget.admit(self.peer, reason, self.now_unix)
+        self.admit_at(reason, super::now_unix())
+    }
+
+    fn admit_at(&self, reason: &'static str, decision_now_unix: u64) -> RowVerdict {
+        self.budget
+            .admit(self.peer, reason, self.now_unix.max(decision_now_unix))
     }
 }
 
@@ -444,6 +452,24 @@ mod tests {
         assert_eq!(
             budget.admit(PEER, "self_dial", 180),
             RowVerdict::Write { suppressed: 2 }
+        );
+    }
+
+    /// A delayed verdict can be the FIRST admission after a clock boundary.
+    /// The request's old timestamp must not spend the previous window and
+    /// then let the next request refill during the same current window.
+    #[test]
+    fn a_delayed_first_admit_uses_the_decision_window() {
+        let budget = Arc::new(RefusalBudget::new(1, 60));
+        let delayed = PeerRefusalGate::new(budget.clone(), PEER, 60);
+        assert_eq!(
+            delayed.admit_at("self_dial", 120),
+            RowVerdict::Write { suppressed: 0 }
+        );
+        assert_eq!(
+            budget.admit(PEER, "self_dial", 120),
+            RowVerdict::Withhold,
+            "the delayed row used the current window's sole allowance"
         );
     }
 
