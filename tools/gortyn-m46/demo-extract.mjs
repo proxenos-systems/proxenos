@@ -336,9 +336,12 @@ export function judgeDemo(inp) {
   if (inp.probe?.survived !== true) findings.push(`the rtt-probe reports survived=${JSON.stringify(inp.probe?.survived)}`);
 
   // sign2's key-holding-seat stamp, recorded BESIDE the flip interval (two
-  // clocks — never differenced).
+  // clocks — never differenced). demo.sh writes the sign2 mark AFTER the ssh
+  // exits, so sign2's stream is the LAST one opened between the flip and the
+  // mark. "The first opened at or after the mark less 1 s" picked sign3's
+  // stream at S7b: over the relay sign2's login took 2.2 s.
   const sign2Us = markUs(inp.marks, "sign2");
-  const sign2Stream = signStreams.find((s) => isoUs(s.requests[0].timestamp) >= sign2Us - 1_000_000) ?? null;
+  const sign2Stream = signStreams.filter((s) => { const u = isoUs(s.requests[0].timestamp); return u >= flipUs && u <= sign2Us; }).at(-1) ?? null;
   const sign2K = sign2Stream ? kStreams.find((s) => s.correlation_id === sign2Stream.correlation_id) : null;
   const judgment = {
     r: { sign_streams: signStreams.length, list_streams: listStreams.length, requests_per_stream: signStreams.map((s) => s.requests.length), bridge_streams: bridge.length },
@@ -459,6 +462,15 @@ async function selfTest() {
   assert.equal(clean.judgment.r.list_streams, 1, "the banner's key list is its own stream"); checks++;
   assert.deepEqual(clean.judgment.r.requests_per_stream, [3, 3, 3], "bind → identities → sign"); checks++;
   assert(clean.judgment.t.any_mixed); checks++;
+  {
+    // The sign2 mark lands after the ssh exits — 2.2 s after its stream
+    // opened over the relay at S7b. The K stamp is still sign2's sign row,
+    // never sign3's.
+    const late = syntheticDemo();
+    late.marks.find((m) => m.mark === "sign2").iso = "2026-09-21T20:01:32.500000Z";
+    const sign2Row = late.kRows.filter((r) => r.payload.correlation_id === "c-sign-1" && r.payload.message_type === 13)[0];
+    assert.equal(judgeDemo(late).judgment.stamps.sign2_k, sign2Row.timestamp, "sign2's K stamp is sign2's own sign row"); checks++;
+  }
   // The preflight's reads stay out: R's bridge row before session_start is
   // not counted; T's first row (the bookmark read) is dropped by order.
   assert.deepEqual([clean.judgment.r.bridge_streams, clean.judgment.t.served_streams, clean.judgment.t.preflight_sessions_dropped], [3, 3, 1]); checks++;
