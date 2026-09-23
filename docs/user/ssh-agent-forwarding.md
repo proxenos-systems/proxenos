@@ -215,8 +215,10 @@ reply from an empty identities reply. They do not identify a unique cause.
 proxenos-ssh enable --identity-agent
 ```
 
-This adds one line, `IdentityAgent "<door>"`, to `~/.ssh/config.d/proxenos`, so
-that for hosts named `*.mesh` ssh asks the door instead of your own agent. If
+This adds the line `IdentityAgent "<door>"` to BOTH `Match` blocks of
+`~/.ssh/config.d/proxenos` (and swaps the "not set" comment for one saying the
+line is live), so that for hosts named `*.mesh` ssh asks the door instead of
+your own agent. If
 you already have that include, add `--force`; a forced regenerate says out loud
 which way the `IdentityAgent` line flipped, in both directions.
 
