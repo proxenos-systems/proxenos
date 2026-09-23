@@ -178,11 +178,17 @@ impl RefusalBudget {
     /// vocabulary entry, so the key cannot be remote-authored text and the map
     /// cannot be grown by a peer inventing reasons.
     pub(crate) fn admit(&self, peer: PeerKey, reason: &'static str, now_unix: u64) -> RowVerdict {
-        let window = now_unix / self.window_secs;
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Never OLDER than the newest window this budget has seen. A late
+        // admit stamped with an older window debits the newest one's budget:
+        // judged at its own stale window it would find its bucket already
+        // swept away and be handed a FRESH one — the F-32 overrun again,
+        // arriving through the sweep rather than the refill (gortyn/4.6
+        // review, round 2). A clock stepped back lands here too.
+        let window = (now_unix / self.window_secs).max(state.swept_window);
         // Drop the buckets the clock has left behind that have nothing left
         // to say. A stale bucket with a non-zero tally is KEPT: its withheld
         // count belongs to the next row written for that (peer, reason),
@@ -382,6 +388,40 @@ mod tests {
             RowVerdict::Write { suppressed: 0 }
         );
         assert_eq!(budget.bucket_count(), 2, "PEER's owed tally is kept");
+    }
+
+    /// **F-32, the sweep's half (round 2).** A late admit whose own window's
+    /// bucket has already been SWEPT (it had nothing left to report) is not
+    /// handed a fresh bucket for that stale window: it debits the newest
+    /// window's budget. Two keys, so the sweep runs between the two PEER
+    /// admits.
+    #[test]
+    fn a_late_admit_is_not_refilled_by_its_swept_bucket() {
+        let budget = RefusalBudget::new(1, 60);
+        assert_eq!(
+            budget.admit(PEER, "self_dial", 60),
+            RowVerdict::Write { suppressed: 0 }
+        );
+        // OTHER opens window 2, which sweeps PEER's reported-out window-1
+        // bucket.
+        assert_eq!(
+            budget.admit(OTHER, "no_matching_grant", 120),
+            RowVerdict::Write { suppressed: 0 }
+        );
+        // The late admit spends WINDOW 2's budget (PEER's first event there)...
+        assert_eq!(
+            budget.admit(PEER, "self_dial", 60),
+            RowVerdict::Write { suppressed: 0 },
+            "window 2's budget is PEER's own, untouched so far"
+        );
+        // ...so a current admit finds it spent. Judged at its stale window,
+        // the late admit would have been handed a fresh window-1 bucket, and
+        // this admit would refill it for window 2: two events in window 1.
+        assert_eq!(
+            budget.admit(PEER, "self_dial", 120),
+            RowVerdict::Withhold,
+            "a late admit must not have opened a second budget for window 1"
+        );
     }
 
     /// **gortyn/4.6 review F-32.** Only a NEWER window refills a bucket. A
