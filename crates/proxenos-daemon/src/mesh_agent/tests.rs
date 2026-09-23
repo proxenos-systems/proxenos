@@ -243,6 +243,7 @@ impl Rig {
                 Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
                 socket_path,
                 endpoint(1),
+                tokio_util::task::TaskTracker::new(),
             ),
             upstream_fails,
             root,
@@ -1812,6 +1813,7 @@ async fn an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails() {
             Arc::new(proxenos_kernel::ssh::SshPinStore::new(rig._dir.path())),
             rig._dir.path().join("absent.sock"),
             endpoint(1),
+            tokio_util::task::TaskTracker::new(),
         );
         let AgentOpenVerdict::Accepted(mut session) = handler
             .open(endpoint(2), rig.snapshot(), open_frame())

@@ -1294,6 +1294,7 @@ mod tests {
             signing_verdict(
                 &self.plane,
                 &audit,
+                &tokio_util::task::TaskTracker::new(),
                 SigningRequest {
                     key_fp: KEY_FP,
                     requester,
@@ -1323,6 +1324,7 @@ mod tests {
             signing_verdict(
                 &self.plane,
                 &audit,
+                &tokio_util::task::TaskTracker::new(),
                 SigningRequest {
                     key_fp: KEY_FP,
                     requester,

@@ -247,6 +247,11 @@ struct Inner {
     signs: Arc<tokio::sync::Semaphore>,
     /// The daemon-wide cap on OPEN upstream connections.
     upstreams: Arc<tokio::sync::Semaphore>,
+    work: tokio_util::task::TaskTracker,
+    /// Every handler/session reference is a possible producer. Keep the
+    /// drain open until even aborted nested stream tasks have dropped their
+    /// references, before relying on an empty set of detached writers.
+    _producer: tokio_util::task::task_tracker::TaskTrackerToken,
 }
 
 impl KernelAgentHandler {
@@ -256,6 +261,7 @@ impl KernelAgentHandler {
         pins: Arc<proxenos_kernel::ssh::SshPinStore>,
         upstream: PathBuf,
         local_id: MeshId,
+        work: tokio_util::task::TaskTracker,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -270,6 +276,8 @@ impl KernelAgentHandler {
                 )),
                 signs: Arc::new(tokio::sync::Semaphore::new(AGENT_PENDING_SIGN_LIMIT)),
                 upstreams: Arc::new(tokio::sync::Semaphore::new(AGENT_UPSTREAM_CONNECTION_LIMIT)),
+                _producer: work.token(),
+                work,
             }),
         }
     }
@@ -316,12 +324,14 @@ impl Inner {
     /// written nor withheld.
     async fn append(&self, row: AgentRequestPayload) {
         let audit = self.audit.clone();
-        if let Err(error) = tokio::spawn(async move {
-            audit
-                .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
-                .await;
-        })
-        .await
+        if let Err(error) = self
+            .work
+            .spawn(async move {
+                audit
+                    .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
+                    .await;
+            })
+            .await
         {
             tracing::error!(%error, "agent tenant refusal audit task failed");
         }
@@ -350,25 +360,33 @@ impl Inner {
         let RowVerdict::Write { suppressed } = gate.admit(reason.as_str()) else {
             return;
         };
-        self.audit
-            .append_or_log(proxenos_audit::build_event(
-                proxenos_proto::audit::GrantDeniedPayload {
-                    reason: reason.as_str().to_owned(),
-                    class: proxenos_grants::GrantClass::SshSigning.as_str().to_owned(),
-                    enforcement_point: SIGNING_POINT.to_owned(),
-                    // Never advisory: a peer's verdict is enforced at every
-                    // posture (decision 4).
-                    advisory: false,
-                    peer_device_uuid: requester.to_owned(),
-                    presenting_endpoint_id: hex(&peer),
-                    suppressed: Some(suppressed),
-                },
-                None,
-                None,
-                None,
-                None,
-            ))
-            .await;
+        let event = proxenos_audit::build_event(
+            proxenos_proto::audit::GrantDeniedPayload {
+                reason: reason.as_str().to_owned(),
+                class: proxenos_grants::GrantClass::SshSigning.as_str().to_owned(),
+                enforcement_point: SIGNING_POINT.to_owned(),
+                // Never advisory: a peer's verdict is enforced at every
+                // posture (decision 4).
+                advisory: false,
+                peer_device_uuid: requester.to_owned(),
+                presenting_endpoint_id: hex(&peer),
+                suppressed: Some(suppressed),
+            },
+            None,
+            None,
+            None,
+            None,
+        );
+        let audit = self.audit.clone();
+        if let Err(error) = self
+            .work
+            .spawn(async move {
+                audit.append_or_log(event).await;
+            })
+            .await
+        {
+            tracing::error!(%error, "agent tenant open-denial audit task failed");
+        }
     }
 }
 
@@ -558,14 +576,16 @@ impl KeyHoldingSession {
 async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, started: Instant) {
     let audit = inner.audit.clone();
     let pins = inner.pins.clone();
-    if let Err(error) = tokio::spawn(async move {
-        crate::grants::signing::decorate_request(&pins, &mut row).await;
-        row.duration_us = micros(started);
-        audit
-            .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
-            .await;
-    })
-    .await
+    if let Err(error) = inner
+        .work
+        .spawn(async move {
+            crate::grants::signing::decorate_request(&pins, &mut row).await;
+            row.duration_us = micros(started);
+            audit
+                .append_or_log(proxenos_audit::build_event(row, None, None, None, None))
+                .await;
+        })
+        .await
     {
         tracing::error!(%error, "agent tenant request audit task failed");
     }
@@ -891,6 +911,7 @@ impl AgentSession for KeyHoldingSession {
                 let decision = signing_verdict(
                     &inner.plane,
                     &inner.audit,
+                    &inner.work,
                     SigningRequest {
                         key_fp: &key_fp,
                         requester: Requester::Peer(&requester),
@@ -1063,33 +1084,42 @@ impl AgentSession for KeyHoldingSession {
         // A close row is never budgeted, and decision 8 says so explicitly:
         // budgeting it would not close the named requester's append path, and
         // a truncated close record is worse than a bounded one.
-        self.inner
-            .audit
-            .append_or_log(proxenos_audit::build_event(
-                AgentConnectionClosedPayload {
-                    sandbox_id: String::new(),
-                    connection_id: self.connection_id.clone(),
-                    reason: reason.to_owned(),
-                    requests,
-                    duration_us: micros(self.started),
-                    // Resolving the peer again here would need a snapshot the
-                    // close path does not have; the row's correlation is the
-                    // `connection_id` its request rows carry.
-                    peer_device_uuid: String::new(),
-                    // The close path holds no snapshot to resolve a requester
-                    // from, but the ENDPOINT is authenticated and always
-                    // present — so a close row is attributable even when its
-                    // request rows were cancelled or withheld.
-                    presenting_endpoint_id: hex(&self.peer),
-                    direction: DIRECTION_SERVED.to_owned(),
-                    correlation_id: self.open.correlation_id.clone(),
-                },
-                None,
-                None,
-                None,
-                None,
-            ))
-            .await;
+        let event = proxenos_audit::build_event(
+            AgentConnectionClosedPayload {
+                sandbox_id: String::new(),
+                connection_id: self.connection_id.clone(),
+                reason: reason.to_owned(),
+                requests,
+                duration_us: micros(self.started),
+                // Resolving the peer again here would need a snapshot the
+                // close path does not have; the row's correlation is the
+                // `connection_id` its request rows carry.
+                peer_device_uuid: String::new(),
+                // The close path holds no snapshot to resolve a requester
+                // from, but the ENDPOINT is authenticated and always
+                // present — so a close row is attributable even when its
+                // request rows were cancelled or withheld.
+                presenting_endpoint_id: hex(&self.peer),
+                direction: DIRECTION_SERVED.to_owned(),
+                correlation_id: self.open.correlation_id.clone(),
+            },
+            None,
+            None,
+            None,
+            None,
+        );
+        let audit = self.inner.audit.clone();
+        // The supervisor bounds its stream drain. Once this close has been
+        // judged, aborting that drain must not cancel the append. Register
+        // the worker BEFORE releasing the session's producer guard, or a
+        // concurrent shutdown drain could observe a false empty interval.
+        let write = self.inner.work.spawn(async move {
+            audit.append_or_log(event).await;
+        });
+        drop(self);
+        if let Err(error) = write.await {
+            tracing::error!(%error, "agent tenant close audit task failed");
+        }
     }
 }
 

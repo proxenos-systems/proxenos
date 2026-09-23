@@ -721,6 +721,8 @@ async fn main() -> anyhow::Result<()> {
     // comes up) a forwarded request is refused `peer_unreachable`.
     #[cfg(unix)]
     let agent_forwarder = agent::forward::ForwarderSlot::default();
+    #[cfg(unix)]
+    let agent_work = tokio_util::task::TaskTracker::new();
     // gortyn/4.4: the HOST door serves through this same value, so it is built
     // concretely and then erased into the sink. `AgentDoors` gains no field for
     // it — the host door is an ASKER the caller supplies per connection, not a
@@ -738,6 +740,7 @@ async fn main() -> anyhow::Result<()> {
             audit: audit.clone(),
             capabilities: capabilities.clone(),
             shutdown: shutdown.clone(),
+            work: agent_work.clone(),
             pins: ssh_pins.clone(),
         },
         forwarder: agent_forwarder.clone(),
@@ -1697,6 +1700,7 @@ async fn main() -> anyhow::Result<()> {
                 ssh_pins.clone(),
                 upstream,
                 local_id,
+                agent_work.clone(),
             )));
             mesh_agent::warn_live_requester_rows(&grant_plane);
         }
@@ -1905,7 +1909,7 @@ async fn main() -> anyhow::Result<()> {
         let door = std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
         let doors = agent_doors.clone();
         let arm = door.clone();
-        let handle = agent::open_door(&shutdown, move |stream, stop| {
+        let handle = agent::open_door(&shutdown, &agent_work, move |stream, stop| {
             let doors = doors.clone();
             let arm = arm.clone();
             async move { doors.serve_host(&arm, stream, stop).await }
@@ -2005,6 +2009,15 @@ async fn main() -> anyhow::Result<()> {
     }
 
     drop(kernel);
+    // A cancelled agent request may leave a spent verdict or judged row in
+    // a detached worker. Door tasks and the serving handler's lifetime guard
+    // also count here, so a producer cannot spawn a writer after this drain.
+    // Do not close the pool merely because the connection drain completed.
+    #[cfg(unix)]
+    {
+        agent_work.close();
+        agent_work.wait().await;
+    }
     #[cfg(feature = "mesh")]
     ssh::drain_flow_audit(ssh_flow_audit, ssh_flow_audit_task).await;
     store.close().await;

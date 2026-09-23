@@ -243,6 +243,7 @@ impl OwnedSignOp {
 pub(crate) async fn signing_verdict(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
+    work: &tokio_util::task::TaskTracker,
     request: SigningRequest<'_>,
 ) -> SigningDecision {
     // Decision 4, at its two sites. `enforced` is a property of the requester
@@ -304,25 +305,28 @@ pub(crate) async fn signing_verdict(
     // the strings do — and the budget must reach this task, because the reason
     // it debits under is only known once the verdict has answered.
     let spawned_attribution = attribution.clone();
-    match tokio::spawn(async move {
-        let (verdict, spent) = match &set {
-            Some(set) => {
-                spawned
-                    .verify_against_with_spend(&op.as_op(), set, now)
-                    .await
-            }
-            None => spawned.verify_with_spend(&op.as_op(), now).await,
-        };
-        record_signing(
-            &spawned,
-            &spawned_audit,
-            verdict,
-            spent,
-            spawned_attribution,
-        )
+    // The daemon drains this worker before closing the shared pool, even if
+    // its request has already ended and dropped the join handle.
+    match work
+        .spawn(async move {
+            let (verdict, spent) = match &set {
+                Some(set) => {
+                    spawned
+                        .verify_against_with_spend(&op.as_op(), set, now)
+                        .await
+                }
+                None => spawned.verify_with_spend(&op.as_op(), now).await,
+            };
+            record_signing(
+                &spawned,
+                &spawned_audit,
+                verdict,
+                spent,
+                spawned_attribution,
+            )
+            .await
+        })
         .await
-    })
-    .await
     {
         Ok(decision) => decision,
         Err(e) => {

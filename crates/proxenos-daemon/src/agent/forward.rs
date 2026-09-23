@@ -265,11 +265,15 @@ impl AgentConnectionSink for AgentDoors {
     /// (P4-45), structurally.
     fn open_forward(&self, scope: AgentScope, forward: AgentForwardScope) -> AgentChannelHandle {
         let doors = self.clone();
-        open_door(&self.broker.shutdown, move |socket, stop| {
-            let doors = doors.clone();
-            let forward = forward.clone();
-            async move { doors.serve_forward(scope, &forward, socket, stop).await }
-        })
+        open_door(
+            &self.broker.shutdown,
+            &self.broker.work,
+            move |socket, stop| {
+                let doors = doors.clone();
+                let forward = forward.clone();
+                async move { doors.serve_forward(scope, &forward, socket, stop).await }
+            },
+        )
     }
 }
 

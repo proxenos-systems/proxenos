@@ -58,6 +58,7 @@ async fn broker(upstream: bool, mesh_configured: bool) -> (TempDir, AgentBroker)
     let broker = AgentBroker {
         capabilities: Arc::new(CapabilityEngineImpl::new(pool, audit.clone())),
         shutdown: CancellationToken::new(),
+        work: TaskTracker::new(),
         upstream: upstream.then(|| dir.path().join("upstream.sock")),
         mesh_configured,
         plane,

@@ -220,6 +220,7 @@ impl G6 {
                 Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
                 socket_path,
                 seat_ep,
+                tokio_util::task::TaskTracker::new(),
             ))),
             advertise_inference: false,
             serve_coordinator: false,

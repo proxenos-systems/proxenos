@@ -66,6 +66,7 @@ use proxenos_types::{CapabilityId, SandboxId, UserId};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::UnixStream;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
 
 use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
@@ -85,6 +86,8 @@ pub(crate) mod mesh_forward;
 pub(crate) struct AgentBroker {
     pub capabilities: Arc<dyn CapabilityEngine>,
     pub shutdown: CancellationToken,
+    /// Doors and their detached durable work drain before the store closes.
+    pub work: TaskTracker,
     pub upstream: Option<PathBuf>,
     /// gortyn/4.3: whether this seat has a mesh at all — the create-time
     /// answer for a FORWARDING mount, as `upstream` is for a local one.
@@ -371,6 +374,7 @@ impl AgentBroker {
                         let decision = signing_verdict(
                             &self.plane,
                             &self.audit,
+                            &self.work,
                             SigningRequest {
                                 key_fp: context.key_fp.as_str(),
                                 requester: Requester::SelfSeat,
@@ -613,24 +617,26 @@ impl AgentBroker {
     ) {
         let audit = self.audit.clone();
         let pins = self.pins.clone();
-        if let Err(error) = tokio::spawn(async move {
-            // Optional pin decoration must share the audit's lifetime too:
-            // waiting for the pin file must not make a judged row cancellable.
-            if let Ok(fingerprint) = Fingerprint::parse(&row.destination_fingerprint) {
-                row.derived_device_uuid =
-                    tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .flatten()
-                        .unwrap_or_default();
-            }
-            row.duration_us = micros(started);
-            let (user, session, task, sandbox) = actor.actors();
-            let event = proxenos_audit::build_event(row, user, session, task, sandbox);
-            audit.append_or_log(event).await;
-        })
-        .await
+        if let Err(error) = self
+            .work
+            .spawn(async move {
+                // Optional pin decoration must share the audit's lifetime too:
+                // waiting for the pin file must not make a judged row cancellable.
+                if let Ok(fingerprint) = Fingerprint::parse(&row.destination_fingerprint) {
+                    row.derived_device_uuid =
+                        tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .flatten()
+                            .unwrap_or_default();
+                }
+                row.duration_us = micros(started);
+                let (user, session, task, sandbox) = actor.actors();
+                let event = proxenos_audit::build_event(row, user, session, task, sandbox);
+                audit.append_or_log(event).await;
+            })
+            .await
         {
             tracing::error!(%error, "agent request audit task failed");
         }
@@ -749,7 +755,7 @@ impl AgentBroker {
     /// is also the sink the daemon installs.
     pub(crate) fn open(&self, scope: AgentScope) -> AgentChannelHandle {
         let broker = self.clone();
-        open_door(&self.shutdown, move |socket, stop| {
+        open_door(&self.shutdown, &self.work, move |socket, stop| {
             let broker = broker.clone();
             async move { broker.serve(scope, socket, stop).await }
         })
@@ -762,7 +768,11 @@ impl AgentBroker {
 /// [`AGENT_QUEUE_DEPTH`] more wait unserved. For a forwarding door that bound
 /// is also its cap on concurrent mesh streams (P4-45): a stream exists only
 /// for a DRIVEN connection, one each.
-pub(crate) fn open_door<F, Fut>(shutdown: &CancellationToken, serve_one: F) -> AgentChannelHandle
+pub(crate) fn open_door<F, Fut>(
+    shutdown: &CancellationToken,
+    work: &TaskTracker,
+    serve_one: F,
+) -> AgentChannelHandle
 where
     F: Fn(BoxedAgentStream, CancellationToken) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -770,7 +780,10 @@ where
     let (sender, mut receiver) = tokio::sync::mpsc::channel::<BoxedAgentStream>(AGENT_QUEUE_DEPTH);
     let stop = shutdown.child_token();
     let serving_stop = stop.clone();
-    tokio::spawn(async move {
+    // Track the producer itself, not only the append it may spawn later.
+    // Otherwise shutdown can observe no writers just before a door starts
+    // its final close-row append. This task drains every connection below.
+    work.spawn(async move {
         let mut tasks = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
