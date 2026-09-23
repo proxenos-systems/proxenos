@@ -270,7 +270,10 @@ fn the_door_path_is_the_ipc_sockets_sibling_table() {
 /// The needles cover every spelling that reaches a new `capabilities` row, not
 /// only the method-call one (review F-68): a UFCS call (`Engine::issue(`), the
 /// engine's session instantiation, the store's `pub` insert that bypasses the
-/// engine entirely, and raw SQL. The SQL needle is matched case-insensitively.
+/// engine entirely, the kernel's `pub` `recipe_launch` (which issues), and raw
+/// SQL that inserts or updates a capabilities row. The source is case-folded
+/// and whitespace-collapsed before matching, and SQL quoting and the `main.`
+/// schema are folded away.
 #[test]
 fn no_daemon_code_path_mints_a_capability() {
     fn production_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -298,7 +301,18 @@ fn no_daemon_code_path_mints_a_capability() {
     );
     for source in sources {
         let text = std::fs::read_to_string(&source).unwrap();
-        let lowered = text.to_ascii_lowercase();
+        // Case-folded, every whitespace run collapsed to one space, quoting
+        // (`"` `` ` `` `[` `]`, and the `\` that escapes a quote inside a Rust
+        // string) removed and the `main.` schema folded away, so
+        // `INSERT INTO\n  \"capabilities\"` and `INTO main.capabilities`
+        // meet the same needle as `into capabilities`.
+        let normalized = text
+            .to_ascii_lowercase()
+            .replace(['"', '`', '[', ']', '\\'], "")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace("main.capabilities", "capabilities");
         for mint in [
             ".issue(",
             ".issue_from_template(",
@@ -308,10 +322,13 @@ fn no_daemon_code_path_mints_a_capability() {
             "::attenuate(",
             "instantiate_session_capabilities",
             "insert_capability",
+            // `pub` in proxenos-kernel, and it ISSUES the recipe's grants.
+            "recipe_launch(",
             "into capabilities",
+            "update capabilities",
         ] {
             assert!(
-                !lowered.contains(&mint.to_ascii_lowercase()),
+                !normalized.contains(mint),
                 "{} calls `{mint}`: the daemon mints no capability — the host door's pair \
                  is the owner's, issued from an owner session through the kernel's door",
                 source.display()
