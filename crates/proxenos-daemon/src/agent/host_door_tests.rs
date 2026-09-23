@@ -1192,6 +1192,109 @@ mod socket {
         }
     }
 
+    /// Every captured event, as `(level, message)`.
+    type Events = std::sync::Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>;
+
+    /// Every event emitted on THIS thread while the guard it returns lives,
+    /// as `(level, message)`. A thread-local default (`set_default`), never
+    /// the global subscriber: nextest isolates processes, but nothing here may
+    /// leak into another test's logging.
+    fn capture_events() -> (Events, tracing::subscriber::DefaultGuard) {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        struct Capture(Events);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                struct Message(String);
+                impl tracing::field::Visit for Message {
+                    fn record_debug(
+                        &mut self,
+                        field: &tracing::field::Field,
+                        value: &dyn std::fmt::Debug,
+                    ) {
+                        if field.name() == "message" {
+                            self.0 = format!("{value:?}");
+                        }
+                    }
+                }
+                let mut message = Message(String::new());
+                event.record(&mut message);
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((*event.metadata().level(), message.0));
+            }
+        }
+        let events = std::sync::Arc::default();
+        let subscriber =
+            tracing_subscriber::registry().with(Capture(std::sync::Arc::clone(&events)));
+        (events, tracing::subscriber::set_default(subscriber))
+    }
+
+    /// The pre-bind clear's DISPATCH, observed through a real bind (round-2
+    /// review of F-34): the level table above is only worth something if
+    /// `clear_stale_socket` logs at the level it returns. A LIVE squatter that
+    /// accepts is the impersonator the WARN exists for: exactly one WARN,
+    /// carrying the Listening line. A DEAD leftover logs no WARN at all and
+    /// exactly one INFO: XNU's Ambiguous line on macOS, the Refused line
+    /// elsewhere. Current-thread runtime, so every event lands on the guarded
+    /// thread.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_pre_bind_clear_logs_each_probe_at_its_level() {
+        use super::super::host_door::StaleProbe;
+
+        for live in [true, false] {
+            let dir = TempDir::new().unwrap();
+            let path = door_path_in_a_private_runtime_dir(dir.path());
+            let squatter = tokio::net::UnixListener::bind(&path).unwrap();
+            let task = if live {
+                Some(tokio::spawn(async move {
+                    while squatter.accept().await.is_ok() {}
+                }))
+            } else {
+                drop(squatter);
+                None
+            };
+            let (events, guard) = capture_events();
+            let socket = bind_door_socket(&path, uid()).await.unwrap();
+            drop(guard);
+            let events = events.lock().unwrap().clone();
+            let warns: Vec<&String> = events
+                .iter()
+                .filter(|(level, _)| *level == tracing::Level::WARN)
+                .map(|(_, message)| message)
+                .collect();
+            let infos: Vec<&String> = events
+                .iter()
+                .filter(|(level, _)| *level == tracing::Level::INFO)
+                .map(|(_, message)| message)
+                .collect();
+            if live {
+                assert_eq!(
+                    warns,
+                    [StaleProbe::Listening.message()],
+                    "a live squatter: exactly one WARN, the Listening line ({events:?})"
+                );
+            } else {
+                let expected = if cfg!(target_os = "macos") {
+                    StaleProbe::Ambiguous.message()
+                } else {
+                    StaleProbe::Refused.message()
+                };
+                assert!(warns.is_empty(), "a dead leftover never WARNs: {events:?}");
+                assert_eq!(infos, [expected], "a dead leftover: one INFO ({events:?})");
+            }
+            drop(socket);
+            if let Some(task) = task {
+                task.abort();
+            }
+        }
+    }
+
     /// The level each probe outcome logs at, and what XNU's ambiguous refusal
     /// says (operator ruling 2026-09-23 on review F-34). WARN where a listener
     /// is live, or a timeout leaves it possible. XNU's refusal is INFO, because
