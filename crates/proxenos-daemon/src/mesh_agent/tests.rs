@@ -3966,8 +3966,19 @@ fn main_tells_the_serve_agent_refusal_the_real_platform() {
         .split_once(")?;")
         .expect("the call is unterminated")
         .0;
+    // Pin the argument itself: a substring also admits `!cfg!(windows)`
+    // or `cfg!(windows) && false`, both of which defeat the startup check.
+    let platform: String = call
+        .trim()
+        .trim_end_matches(',')
+        .rsplit_once(',')
+        .expect("the refusal needs its platform argument")
+        .1
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     assert!(
-        call.contains("cfg!(target_os = \"windows\")") || call.contains("cfg!(windows)"),
+        platform == "cfg!(target_os=\"windows\")" || platform == "cfg!(windows)",
         "main.rs no longer hands the serve_agent refusal the compile-time platform: `{call}`"
     );
 }

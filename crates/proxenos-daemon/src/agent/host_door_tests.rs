@@ -1165,8 +1165,19 @@ mod socket {
             .split_once(")?;")
             .expect("the call is unterminated")
             .0;
+        // Pin the argument itself, including its polarity. Merely finding
+        // the macro also accepts a negation or an always-false conjunction.
+        let platform: String = call
+            .trim()
+            .trim_end_matches(',')
+            .rsplit_once(',')
+            .expect("the refusal needs its platform argument")
+            .1
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
         assert!(
-            call.contains("cfg!(target_os = \"windows\")") || call.contains("cfg!(windows)"),
+            platform == "cfg!(target_os=\"windows\")" || platform == "cfg!(windows)",
             "main.rs no longer hands the forward-seat refusal the compile-time platform: \
              `{call}`"
         );
