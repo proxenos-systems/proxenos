@@ -757,8 +757,10 @@
       Works on every Unix tier (container and VM) and needs a configured upstream agent.
     </p>
 
-    <!-- Always rendered (no-CLS), disabled until brokering is on; turning
-         brokering off clears the target (onBrokeringChange). -->
+    <!-- no-CLS (app-distribution.md; invariants.md): state never mounts or
+         unmounts a control — this field is ALWAYS rendered and only
+         `disabled` until brokering is on; turning brokering off clears the
+         target (onBrokeringChange). Do not wrap it in an {#if}. -->
     <label>
       Forward signing to another device <span class="optional">(optional)</span>
       <input
