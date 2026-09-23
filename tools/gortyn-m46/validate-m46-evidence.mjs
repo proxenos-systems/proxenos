@@ -447,9 +447,10 @@ function deriveBudget(ctx, g5) {
 function deriveCheckpoint(ctx) {
   const fail = (m) => ctx.fail(`checkpoint: ${m}`);
   const tiers = {};
+  let scheduled = 0;
   const want = {
-    avf: { dialer: "mac-dev", holder: "odin-dev", grant: FORWARDING_RECORDS.control.grant_id, counted: false },
-    container: { dialer: "odin-dev", holder: "mac-dev", grant: FORWARDING_RECORDS.second_tier.grant_id, counted: true },
+    avf: { dialer: "mac-dev", holder: "odin-dev", grant: FORWARDING_RECORDS.control.grant_id, counted: false, requested: "native_vm", actual: "native_macos_vm" },
+    container: { dialer: "odin-dev", holder: "mac-dev", grant: FORWARDING_RECORDS.second_tier.grant_id, counted: true, requested: "native", actual: "native_linux" },
   };
   for (const [tier, w] of Object.entries(want)) {
     const d = ctx.json(`${PREFIX}-checkpoint-${tier}-driver.json`);
@@ -458,9 +459,28 @@ function deriveCheckpoint(ctx) {
     if (!d || !dRows || !hRows) return null;
     const sb = d.sandbox_id;
     if (typeof sb !== "string" || sb === "") { fail(`${tier}: the driver recorded no sandbox id`); return null; }
+    // A count accumulated on a named sandbox is not the scheduled run. The
+    // driver keeps the launch and every requested step, including failures.
+    if (!Number.isSafeInteger(d.n_scheduled) || d.n_scheduled < 1) { fail(`${tier}: n_scheduled must be a positive safe integer`); return null; }
+    scheduled += d.n_scheduled;
+    if (d.kind_requested !== w.requested) { fail(`${tier}: requested ${d.kind_requested}, expected ${w.requested}`); return null; }
+    const launch = d.launch_record;
+    if (launch?.launch?.sandbox_id !== sb || launch?.launch?.kind !== w.actual) { fail(`${tier}: the launch must name sandbox ${sb} with actual kind ${w.actual}`); return null; }
+    if (!Array.isArray(launch.steps) || launch.steps.length !== d.n_scheduled) { fail(`${tier}: the launch records ${launch.steps?.length} steps for ${d.n_scheduled} scheduled`); return null; }
+    const stepsExitZero = launch.steps.filter((s) => s.exit_code === 0).length;
+    if (d.steps_exit_zero !== stepsExitZero) { fail(`${tier}: steps_exit_zero ${d.steps_exit_zero} disagrees with the launch's ${stepsExitZero}`); return null; }
+    const loUs = isoUs(d.started);
+    const hiUs = isoUs(d.ended);
+    if (loUs == null || hiUs == null || hiUs < loUs) { fail(`${tier}: the driver's bracket is not two ordered stamps`); return null; }
+    const inRun = (row) => within(tsOf(row), loUs, hiUs);
+    // The backend's own row proves the actual tier independently of the
+    // driver's descriptor and reply. Its append precedes the exec steps.
+    const created = dRows.filter((r) => r.event_kind === "sandbox.created" && r.payload.sandbox_id === sb);
+    if (created.length !== 1 || created[0].payload.kind !== w.actual || !inRun(created[0])) { fail(`${tier}: expected one sandbox.created for ${sb} with kind ${w.actual} inside the driver's bracket`); return null; }
     // The tier's forwarded streams: the dialer's rows from THIS sandbox, the
     // key holder's served rows the dialer attested to this sandbox.
-    const dStreams = streamsOf(dRows, "dialed").filter((s) => s.requests.length && s.requests.every((r) => r.payload.sandbox_id === sb && r.payload.peer_device_uuid === SEAT_UUIDS[w.holder]));
+    const dStreams = streamsOf(dRows, "dialed").filter((s) => s.requests.length && s.requests.every((r) => inRun(r) && r.payload.sandbox_id === sb && r.payload.peer_device_uuid === SEAT_UUIDS[w.holder]));
+    if (dStreams.some((s) => s.requests[0].sequence <= created[0].sequence)) { fail(`${tier}: a forwarded stream precedes its sandbox.created row`); return null; }
     let twins;
     try { twins = twinsOf(dStreams, hRows); } catch (e) { fail(`${tier}: the join refused: ${e.message}`); return null; }
     if (twins.kStreams.some((s) => s.requests.some((r) => r.payload.peer_attested_sandbox_id !== sb || r.payload.peer_device_uuid !== SEAT_UUIDS[w.dialer]))) { fail(`${tier}: a served twin is not attested to sandbox ${sb} from ${w.dialer}`); return null; }
@@ -475,11 +495,12 @@ function deriveCheckpoint(ctx) {
     for (const r of hRows) if (r.event_kind === "grant.denied" && r.payload.peer_device_uuid === SEAT_UUIDS[w.dialer] && r.sequence >= lo && r.sequence <= hi) denials[r.payload.reason] = (denials[r.payload.reason] ?? 0) + 1;
     tiers[tier] = {
       sandbox_id: sb, kind_requested: d.kind_requested, dialer: w.dialer, key_holder: w.holder, grant_id: w.grant,
-      n_scheduled: d.n_scheduled, steps_exit_zero: d.steps_exit_zero, forwarded_signs_served: served.length,
+      n_scheduled: d.n_scheduled, steps_exit_zero: stepsExitZero, forwarded_signs_served: served.length,
       twins_joined: twins.pairs.length, denials_by_reason: denials,
       latency_us: { served: statsInt(served.map((r) => r.payload.duration_us)) },
     };
   }
+  if (scheduled < CHECKPOINT_N_REQUIRED) { fail(`${scheduled} scheduled operations across both tiers, fewer than ${CHECKPOINT_N_REQUIRED}`); return null; }
   const total = tiers.avf.forwarded_signs_served + tiers.container.forwarded_signs_served;
   if (tiers.avf.forwarded_signs_served === 0 || tiers.container.forwarded_signs_served === 0) { fail("a dialing tier contributed no forwarded sign — the N must span both tiers"); return null; }
   if (total < CHECKPOINT_N_REQUIRED) { fail(`${total} forwarded signs across both tiers, fewer than the scheduled ${CHECKPOINT_N_REQUIRED}`); return null; }

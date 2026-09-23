@@ -169,17 +169,20 @@ export function build(opts = {}) {
 
   // The Checkpoint — AVF (mac-dev → K, control) and container (odin-dev → mac-dev, second tier).
   const cpN = opts.checkpointN ?? 20;
+  const cpScheduledN = opts.checkpointScheduledN ?? cpN;
+  r1.push({ timestamp: iso(at(W1, 399.5)), event_kind: "sandbox.created", payload: { sandbox_id: SB_AVF, kind: "native_macos_vm" } });
   for (let i = 0; i < cpN; i++) {
     const t0 = at(W1, 400 + i * 2);
     dialed(r1, t0, { corr: `c-avf-${i}`, peer: K, sandbox: SB_AVF });
     served(k1, t0, { corr: `c-avf-${i}`, peer: R, peerHex: R_HEX, attested: SB_AVF, grant: CONTROL, verdict: (t) => allowed(t, CONTROL, false, R) });
   }
+  k1.push({ timestamp: iso(at(W1, 499.5)), event_kind: "sandbox.created", payload: { sandbox_id: SB_CTR, kind: "native_linux" } });
   for (let i = 0; i < cpN; i++) {
     const t0 = at(W1, 500 + i * 2);
     dialed(k1, t0, { corr: `c-ctr-${i}`, peer: R, sandbox: SB_CTR });
     served(r1, t0, { corr: `c-ctr-${i}`, peer: K, peerHex: K_HEX, attested: SB_CTR, grant: SECOND, verdict: (t) => allowed(t, SECOND, true, K) });
   }
-  const cpDriver = (tier, sb, dialer, holder, kind) => ({ leg: "checkpoint", tier, kind_requested: kind, dialer_seat: dialer, key_holder_seat: holder, forward_seat: SEAT_UUIDS[holder], frigg_destination: "core@192.168.1.21:22", recipe_id: "3b0b8f1e-6d1a-4c3e-9a57-0d7e2f6b9c11", recipe_name: `m46-checkpoint-${tier}`, n_scheduled: cpN, steps_exit_zero: cpN, sandbox_id: sb, launch_exit: 0, started: iso(at(W1, tier === "avf" ? 399 : 499)), ended: iso(at(W1, tier === "avf" ? 450 : 550)), launch_record: { launch: { sandbox_id: sb }, steps: Array.from({ length: cpN }, () => ({ exit_code: 0 })) } });
+  const cpDriver = (tier, sb, dialer, holder, kind) => ({ leg: "checkpoint", tier, kind_requested: kind, dialer_seat: dialer, key_holder_seat: holder, forward_seat: SEAT_UUIDS[holder], frigg_destination: "core@192.168.1.21:22", recipe_id: "3b0b8f1e-6d1a-4c3e-9a57-0d7e2f6b9c11", recipe_name: `m46-checkpoint-${tier}`, n_scheduled: cpScheduledN, steps_exit_zero: cpN, sandbox_id: sb, launch_exit: cpN < cpScheduledN ? 1 : 0, started: iso(at(W1, tier === "avf" ? 399 : 499)), ended: iso(at(W1, tier === "avf" ? 450 : 550)), launch_record: { launch: { sandbox_id: sb, kind: tier === "avf" ? "native_macos_vm" : "native_linux" }, steps: Array.from({ length: cpScheduledN }, (_, i) => ({ exit_code: i < cpN ? 0 : 255 })) } });
   F["M4.6-checkpoint-avf-driver.json"] = cpDriver("avf", SB_AVF, "mac-dev", "odin-dev", "native_vm");
   F["M4.6-checkpoint-container-driver.json"] = cpDriver("container", SB_CTR, "odin-dev", "mac-dev", "native");
 
@@ -397,11 +400,21 @@ export const MUTATIONS = [
   ["budget a set installed mid-leg", (B) => { const f = rowsOf(B, "odin-dev-w1").filter((r) => r.event_kind === "grant.set_aging"); f.at(-2).event_kind = "grant.set_installed"; }, "future/0111"],
   // The Checkpoint.
   ["checkpoint a driver without its sandbox", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].sandbox_id = null; }, "avf: the driver recorded no sandbox id"],
+  ["checkpoint an unscheduled accumulation", (B) => { for (const tier of ["avf", "container"]) { const d = B.F[`M4.6-checkpoint-${tier}-driver.json`]; d.n_scheduled = 0; d.steps_exit_zero = 0; d.launch_record.steps = []; } }, "n_scheduled must be a positive safe integer"],
+  ["checkpoint the scheduled N below the floor", (B) => { for (const tier of ["avf", "container"]) { const d = B.F[`M4.6-checkpoint-${tier}-driver.json`]; d.n_scheduled = 10; d.steps_exit_zero = 10; d.launch_record.steps = d.launch_record.steps.slice(0, 10); } }, "20 scheduled operations across both tiers, fewer than 30"],
+  ["checkpoint an incomplete launch record", (B) => { const d = B.F["M4.6-checkpoint-avf-driver.json"]; d.launch_record.steps.pop(); d.steps_exit_zero--; }, "the launch records 19 steps for 20 scheduled"],
+  ["checkpoint both tiers swapped", (B) => { for (const [tier, seat, requested, actual] of [["avf", "mac-dev-w1", "native", "native_linux"], ["container", "odin-dev-w1", "native_vm", "native_macos_vm"]]) { const d = B.F[`M4.6-checkpoint-${tier}-driver.json`]; d.kind_requested = requested; d.launch_record.launch.kind = actual; find(B, seat, (p, r) => r.event_kind === "sandbox.created" && p.sandbox_id === d.sandbox_id).payload.kind = actual; } }, "avf: requested native, expected native_vm"],
+  ["checkpoint the backend created another tier", (B) => { find(B, "mac-dev-w1", (p, r) => r.event_kind === "sandbox.created" && p.sandbox_id === SB_AVF).payload.kind = "native_linux"; }, "with kind native_macos_vm inside the driver's bracket"],
+  ["checkpoint the launch returned another tier", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].launch_record.launch.kind = "native_linux"; }, "with actual kind native_macos_vm"],
+  ["checkpoint the created row absent", (B) => { B.H["mac-dev-w1"] = B.H["mac-dev-w1"].filter((r) => !(r.event_kind === "sandbox.created" && r.payload.sandbox_id === SB_AVF)); }, "expected one sandbox.created"],
+  ["checkpoint the launch names another sandbox", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].launch_record.launch.sandbox_id = SB_CTR; }, "the launch must name sandbox"],
+  ["checkpoint the rows precede the run's bracket", (B) => { const d = B.F["M4.6-checkpoint-avf-driver.json"]; d.started = iso(at(W1, 600)); d.ended = iso(at(W1, 650)); }, "inside the driver's bracket"],
+  ["checkpoint the streams start after the run", (B) => { B.F["M4.6-checkpoint-avf-driver.json"].ended = iso(at(W1, 399.8)); }, "a dialing tier contributed no forwarded sign"],
   ["checkpoint an unmatched twin", (B) => { find(B, "odin-dev-w1", byCorr("c-avf-3", 11)).payload.correlation_id = "c-avf-3x"; }, "avf: the join refused"],
   ["checkpoint a twin attested elsewhere", (B) => { for (const r of rowsOf(B, "odin-dev-w1")) if (r.payload.correlation_id === "c-avf-5") r.payload.peer_attested_sandbox_id = SB_CTR; }, "is not attested to sandbox"],
   ["checkpoint the container verdict uncounted", (B) => { const s = find(B, "mac-dev-w1", byCorr("c-ctr-2", 13)); const rows = rowsOf(B, "mac-dev-w1"); rows[rows.indexOf(s) - 1].payload.counted = false; }, "container: served sign"],
   ["checkpoint a tier with no forwarded sign", (B) => { for (const r of rowsOf(B, "mac-dev-w1")) if (r.payload.correlation_id?.startsWith("c-ctr-") && r.payload.message_type === 13) r.payload.outcome = "refused"; }, "contributed no forwarded sign"],
-  ["checkpoint under the scheduled N", opt({ checkpointN: 10 }), "fewer than the scheduled 30"],
+  ["checkpoint under the scheduled N", opt({ checkpointN: 10, checkpointScheduledN: 20 }), "fewer than the scheduled 30"],
   // G6 omission.
   ["g6 omission the wrong key held", (B) => { B.F["M4.6-g6-omission-hold.json"].key_fp = DETACH_FP; }, "g6 omission: the hold did not hold the leg key"],
   ["g6 omission held by an unknown process", (B) => { B.F["M4.6-g6-omission-hold.json"].mechanism = "unknown"; }, "is neither hold-askpass.sh nor hold-proxy.mjs"],
@@ -488,9 +501,9 @@ export const RECORD_MUTATIONS = [
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-/// A LITERAL: 128 transcript mutations + 8 record mutations + the two-line
+/// A LITERAL: 138 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 138;
+export const EXPECTED_MUTATIONS = 148;
 
 // --- the runner ---------------------------------------------------------------
 
@@ -554,6 +567,33 @@ export function selfTest() {
     assert.equal(refusedDemoFinding.verdict, "FINDINGS");
     assert.equal(refusedDemoFinding.derivation.legs.demo.k.served_signs, 0);
     assert(refusedDemoFinding.derivation.legs.demo.findings_text.some((f) => f.includes("K: 0 served sign twins, expected 3")));
+
+    // The last AVF stream opens inside the run, but its sign finishes
+    // outside. Its earlier identities row cannot pull that sign into N.
+    const lateSign = build();
+    lateSign.F["M4.6-checkpoint-avf-driver.json"].ended = iso(at(W1, 438.01));
+    writeSet(dir, lateSign);
+    const lateSignResult = derive(dir);
+    assert.deepEqual(lateSignResult.problems, []);
+    assert.equal(lateSignResult.verdict, "PASS");
+    assert.equal(lateSignResult.derivation.legs.checkpoint.tiers.avf.forwarded_signs_served, 19);
+    assert.equal(lateSignResult.derivation.legs.checkpoint.total_forwarded_signs, 39);
+
+    // Signing may succeed before the remote command fails. Those completed
+    // signs still count, while the scheduled steps remain an honest record.
+    const failedSteps = build();
+    for (const tier of ["avf", "container"]) {
+      const d = failedSteps.F[`M4.6-checkpoint-${tier}-driver.json`];
+      d.launch_record.steps[0].exit_code = 255;
+      d.steps_exit_zero--;
+      d.launch_exit = 1;
+    }
+    writeSet(dir, failedSteps);
+    const failedStepsResult = derive(dir);
+    assert.deepEqual(failedStepsResult.problems, []);
+    assert.equal(failedStepsResult.verdict, "PASS");
+    assert.equal(failedStepsResult.derivation.legs.checkpoint.total_forwarded_signs, 40);
+    assert.equal(failedStepsResult.derivation.legs.checkpoint.tiers.avf.steps_exit_zero, 19);
 
     // The committed record built from the clean derivation validates.
     writeSet(dir, build());
