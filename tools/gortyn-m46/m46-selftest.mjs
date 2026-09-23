@@ -362,6 +362,20 @@ export const MUTATIONS = [
   ["budget an aborted driver", (B) => { B.F["M4.6-budget-driver.json"].aborted = "counted #5 exited 255"; }, "the driver aborted"],
   ["budget a smaller budget than the record's", (B) => { B.F["M4.6-budget-driver.json"].budget = 19; }, "the driver ran a budget of 19, but the counted record allows 20"],
   ["budget more than one sign past the budget", (B) => { B.F["M4.6-budget-driver.json"].counted_n = 22; }, "exactly one past the budget is the exhaustion"],
+  ["budget no uncounted control after exhaustion", (B) => {
+    const d = B.F["M4.6-budget-driver.json"];
+    const first = d.control[0].t_start;
+    const last = d.control.at(-1).t_end;
+    d.control = [];
+    d.control_n = 0;
+    d.ended = d.counted.at(-1).t_end;
+    for (const seat of ["mac-dev-w1", "odin-dev-w1"]) B.H[seat] = B.H[seat].filter((r) => {
+      const c = /^c-b-(\d+)$/.exec(r.payload.correlation_id ?? "");
+      return !(c && Number(c[1]) >= d.counted_n)
+        && !(r.event_kind === "grant.allowed" && r.payload.grant_id === CONTROL && r.timestamp >= first && r.timestamp <= last);
+    });
+    B.F["M4.6-budget-mesh-log-mac-dev.txt"] = B.F["M4.6-budget-mesh-log-mac-dev.txt"].split("\n").filter((l) => !l || l.split(" ", 1)[0] <= d.ended).join("\n");
+  }, "at least one uncounted control after exhaustion is required"],
   ["budget a series short", (B) => { B.F["M4.6-budget-driver.json"].control.pop(); }, "not the planned lengths"],
   ["budget an invocation maps to no stream", (B) => { const c = B.F["M4.6-budget-driver.json"].counted[7]; c.t_start = iso(at(W1, 900)); c.t_end = iso(at(W1, 901)); }, "invocations map to"],
   ["budget a stream no invocation made", opt({ extraBudgetStream: true }), "streams in the leg but 46 invocations"],
@@ -474,9 +488,9 @@ export const RECORD_MUTATIONS = [
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-/// A LITERAL: 127 transcript mutations + 8 record mutations + the two-line
+/// A LITERAL: 128 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 137;
+export const EXPECTED_MUTATIONS = 138;
 
 // --- the runner ---------------------------------------------------------------
 

@@ -355,6 +355,9 @@ function deriveBudget(ctx, g5) {
   // harvest proves the ledger was virgin from the harvest alone.
   if (budget !== ctx.facts?.keys.counted.use_count) { fail(`the driver ran a budget of ${budget}, but the counted record allows ${ctx.facts?.keys.counted.use_count}`); return null; }
   if (driver.counted_n !== budget + 1) { fail(`the driver ran ${driver.counted_n} counted signs for a budget of ${budget} — exactly one past the budget is the exhaustion`); return null; }
+  // The exhausting request alone cannot witness survival afterwards. P4-57
+  // needs a served uncounted control on that same connection after it.
+  if (!Number.isSafeInteger(driver.control_n) || driver.control_n < 1) { fail(`the driver planned ${driver.control_n} controls — at least one uncounted control after exhaustion is required`); return null; }
   const invs = [...(driver.counted ?? []), ...(driver.control ?? [])];
   if ((driver.counted ?? []).length !== driver.counted_n || (driver.control ?? []).length !== driver.control_n) { fail("the driver's series are not the planned lengths"); return null; }
 
