@@ -2208,6 +2208,60 @@ async fn a_second_deliberate_pair_keeps_the_door_open() {
     ends(task).await;
 }
 
+/// The same set, UNDER an open connection: the first pair serves, is revoked,
+/// and the next request on that connection is served by the second — until it
+/// too loses a half. The two tests above cannot see a door that latches the
+/// pair it first picked and keeps asking the engine about it: the revoked
+/// latched pair is refused exactly as they require, and the test above
+/// revokes before the door has picked anything.
+#[tokio::test]
+async fn a_second_pair_serves_an_open_connection_after_the_first_is_revoked_until_it_too_is() {
+    let (rig, door, presence, forward) = host_rig().await;
+    let (presence_2, forward_2) = rig.arm_host_door(FORWARD_TARGET).await;
+    let (mut client, _stop, task) = rig.connect_host(door);
+    assert_ne!(
+        exchange(&mut client, &IDENTITIES).await,
+        FAILURE_BYTES,
+        "armed twice"
+    );
+    rig.revoke(presence).await;
+    rig.revoke(forward).await;
+    assert_ne!(
+        exchange(&mut client, &IDENTITIES).await,
+        FAILURE_BYTES,
+        "the second pair serves the SAME connection after the first is revoked"
+    );
+    rig.revoke(forward_2).await;
+    assert_eq!(
+        exchange(&mut client, &IDENTITIES).await,
+        FAILURE_BYTES,
+        "until it too is revoked"
+    );
+    ends(task).await;
+    let rows = rig.rows().await;
+    let judged: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.reason.as_str(),
+                row.presence_capability.as_str(),
+                row.forward_capability.as_str(),
+            )
+        })
+        .collect();
+    let (presence, forward) = (presence.0.to_string(), forward.0.to_string());
+    let (presence_2, forward_2) = (presence_2.0.to_string(), forward_2.0.to_string());
+    assert_eq!(
+        judged,
+        [
+            ("", presence.as_str(), forward.as_str()),
+            ("", presence_2.as_str(), forward_2.as_str()),
+            ("capability_denied", "", ""),
+        ],
+        "the oldest live pair, then the survivor, then nothing"
+    );
+}
+
 /// The check rows carry an EMPTY `calling_session` and the host door's own
 /// `operation_summary`; the entry's actor columns are the owner with no
 /// session. This is the one check site in the tree with no session.

@@ -1148,6 +1148,30 @@ mod socket {
         );
     }
 
+    /// P4-48's Windows refusal is only as good as the platform `main` tells it.
+    /// `forward_seat_refuses_startup_when_unsatisfiable` drives both arms on
+    /// every lane, but it takes `on_windows` as a parameter; hand the call a
+    /// constant `false` and every Unix test stays green, while on Windows —
+    /// where the door block is compiled out — the key would be accepted and
+    /// silently do nothing. Nothing on the Windows lane starts proxd with the
+    /// key set, so this scrape is the pin.
+    #[test]
+    fn main_tells_the_forward_seat_refusal_the_real_platform() {
+        let main = crate::main_rs_code();
+        let call = main
+            .split_once("config::refuse_forward_seat_if_unsatisfiable(")
+            .expect("main.rs no longer calls the forward-seat startup refusal")
+            .1
+            .split_once(")?;")
+            .expect("the call is unterminated")
+            .0;
+        assert!(
+            call.contains("cfg!(target_os = \"windows\")") || call.contains("cfg!(windows)"),
+            "main.rs no longer hands the forward-seat refusal the compile-time platform: \
+             `{call}`"
+        );
+    }
+
     /// `DoorSocket` is the only thing that unlinks the door's path, and it is
     /// identity-checked. A second unlink site would be a way to lose a
     /// successor's socket without this file's tests noticing.
