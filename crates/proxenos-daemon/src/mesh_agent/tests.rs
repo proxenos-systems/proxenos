@@ -2725,6 +2725,63 @@ async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact()
     rig.release.notify_waiters();
 }
 
+/// **F-100 (round 2).** The reply tail's arms: a wire refusal always carries
+/// the REFUSAL's reason and a close reason never crosses.
+#[test]
+fn the_reply_tail_never_sends_a_close_reason_as_a_wire_refusal() {
+    let mut close = None;
+    assert!(matches!(
+        reply_outcome(Some("upstream_failed"), Some("io"), &[], &mut close),
+        AgentOutcome::RefusedThenEnd { reason } if reason == "upstream_failed"
+    ));
+    assert_eq!(close, Some("io"), "the io close is the ROW's reason");
+
+    let mut close = None;
+    assert!(matches!(
+        reply_outcome(Some("key_not_covered"), None, &[], &mut close),
+        AgentOutcome::Refused { reason } if reason == "key_not_covered"
+    ));
+    assert_eq!(close, None, "a refusal alone leaves the stream up");
+
+    let mut close = None;
+    assert!(matches!(
+        reply_outcome(None, None, &[0, 0, 0, 1, 6], &mut close),
+        AgentOutcome::Reply(message) if message.as_slice() == [6]
+    ));
+    assert_eq!(close, None);
+
+    let mut close = None;
+    assert!(matches!(
+        reply_outcome(None, None, &[0, 0, 0, 0], &mut close),
+        AgentOutcome::End
+    ));
+    assert_eq!(close, Some("framing"), "an empty reply is a framing fault");
+}
+
+/// **F-100 (round 2), the fail-closed arm.** A close reason arriving with a
+/// SERVED reply — unreachable while the broker resolves every upstream fault
+/// as a refusal — ends the stream under that close reason and sends nothing.
+/// Debug builds (the gate's) assert first; release builds fail closed.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "an upstream fault resolved as a served reply")
+)]
+fn a_close_reason_on_a_served_reply_fails_closed() {
+    let mut close = None;
+    let outcome = reply_outcome(None, Some("io"), &[0, 0, 0, 1, 14], &mut close);
+    assert!(
+        matches!(outcome, AgentOutcome::End),
+        "the reply is not sent: {}",
+        describe(&outcome)
+    );
+    assert_eq!(
+        close,
+        Some("io"),
+        "the stream ends under the fault's reason"
+    );
+}
+
 /// A `session-bind@openssh.com` marked FORWARDING, as it crosses the mesh.
 fn forwarding_bind(host: &TestKey) -> Vec<u8> {
     let mut message = vec![kind::EXTENSION];

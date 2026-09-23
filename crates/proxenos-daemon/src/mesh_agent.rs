@@ -1257,37 +1257,7 @@ impl AgentSession for KeyHoldingSession {
             }
         }
 
-        if let Some(refusal) = refused {
-            // Every refusal crosses TYPED with its reason, and the core's
-            // FAILURE reply is discarded (P4-20) — the upstream's own FAILURE
-            // included, which the core has already made `upstream_failed`. So
-            // no reply on this door ever carries the FAILURE byte.
-            //
-            // The wire reason is the REFUSAL's, always. `close_after_reply` is
-            // the CLOSE row's reason (`io` / `framing`) and never crosses: it
-            // ends the stream after the refusal is sent.
-            let reason = refusal.to_owned();
-            return match close_after_reply {
-                Some(close) => {
-                    *local_close = Some(close);
-                    AgentOutcome::RefusedThenEnd { reason }
-                }
-                None => AgentOutcome::Refused { reason },
-            };
-        }
-        // A served reply. Every upstream fault above resolves its pending as
-        // a REFUSAL (`unavailable` / `failed` both record one), so a close
-        // reason cannot arrive here (gortyn/4.6 review F-100: the branch that
-        // once handled it here would have sent `io` as a wire reason).
-        debug_assert!(
-            close_after_reply.is_none(),
-            "an upstream fault resolved as a served reply"
-        );
-        let Some(message) = inner_message(&reply) else {
-            *local_close = Some("framing");
-            return AgentOutcome::End;
-        };
-        AgentOutcome::Reply(message)
+        reply_outcome(refused, close_after_reply, &reply, local_close)
     }
 
     /// Exactly once per accepted stream. `requests = 0` writes NOTHING: a
@@ -1347,6 +1317,53 @@ impl AgentSession for KeyHoldingSession {
             tracing::error!(%error, "agent tenant close audit task failed");
         }
     }
+}
+
+/// What crosses the wire for one judged request, and how its close row will
+/// read. A free function over the request's final facts, so every arm is
+/// reachable from a unit test.
+///
+/// `refused` is the record's refusal reason, if any; `close_after_reply` is
+/// the CLOSE row's reason (`io` / `framing`) for an upstream fault that ends
+/// the stream. The two are never confused: a wire refusal always carries the
+/// REFUSAL's reason, and a close reason never crosses.
+fn reply_outcome(
+    refused: Option<&'static str>,
+    close_after_reply: Option<&'static str>,
+    reply: &[u8],
+    local_close: &mut Option<&'static str>,
+) -> AgentOutcome {
+    if let Some(refusal) = refused {
+        // Every refusal crosses TYPED with its reason, and the core's FAILURE
+        // reply is discarded (P4-20) — the upstream's own FAILURE included,
+        // which the core has already made `upstream_failed`. So no reply on
+        // this door ever carries the FAILURE byte.
+        let reason = refusal.to_owned();
+        return match close_after_reply {
+            Some(close) => {
+                *local_close = Some(close);
+                AgentOutcome::RefusedThenEnd { reason }
+            }
+            None => AgentOutcome::Refused { reason },
+        };
+    }
+    // A served reply. Every upstream fault resolves its pending as a REFUSAL
+    // (`unavailable` / `failed` both record one), so a close reason cannot
+    // arrive here today (gortyn/4.6 review F-100). If a broker change ever
+    // made it arrive, a release build FAILS CLOSED: the stream ends under
+    // that close reason and the reply is not sent — the fault is not
+    // silently dropped, and the close reason is not turned into a wire
+    // refusal (round 2). Debug builds say so loudly first.
+    if let Some(close) = close_after_reply {
+        debug_assert!(false, "an upstream fault resolved as a served reply");
+        *local_close = Some(close);
+        return AgentOutcome::End;
+    }
+    let Some(message) = inner_message(reply) else {
+        *local_close = Some("framing");
+        return AgentOutcome::End;
+    };
+    AgentOutcome::Reply(message)
 }
 
 /// One budgeted refusal row for a request refused before the core saw it.
