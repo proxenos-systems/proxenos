@@ -89,6 +89,21 @@ seat's row to that WARN by time and endpoint.
 paragraph said the audit rows carry the same reason on both seats, joinable on
 the correlation id, and quoted an earlier wording of the dialing seat's WARN.
 
+**A residual the operator accepted (the same review, F-16).** The over-bound
+refusal is judged in the mesh layer and never reaches the handler.
+`refuse_open` checks the wire (a violation resets), then the open's grammar
+(`malformed`), then gives the bound's reason. Since F-16 it judges an open
+at the bound in that order, like any other open. It never asks the policy
+questions a handler would ask first: whether the peer is a member whose
+cert has lapsed (the mesh layer's membership `contains` is time-blind,
+`docs/future/0120`), and whether the target is this seat. So a lapsed
+member, or a self-dial, that reaches the 64-stream bound is told
+`peer_stream_limit` rather than `peer_not_member` or `self_dial`, and no row
+is written for it on the key-holding seat. This predates the review and is
+accepted as a residual. The refusal is still typed and final, nothing is
+served, and the member's other refusals and the sweep carry the membership
+fact.
+
 ## Revisit trigger
 
 The first `peer_stream_limit` refusal observed on the fleet. gortyn/4.6
