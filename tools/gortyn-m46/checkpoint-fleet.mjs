@@ -10,7 +10,7 @@
 // that tier's DIALING seat:
 //
 //   --tier avf        on mac-dev → K = odin-dev, the control (uncounted)
-//                     key, an AVF (`separate-kernel`) sandbox reaching
+//                     key, an AVF (`virtualized`) sandbox reaching
 //                     frigg's LAN sshd through egress CONNECT.
 //   --tier container  on odin-dev → K′ = mac-dev, the Bitwarden key, a
 //                     container sandbox.
@@ -78,7 +78,7 @@ const SSH_OPT_RE = /^[A-Za-z][A-Za-z0-9]*=[A-Za-z0-9._/:@,+-]+$/;
 /// `kind_requested` its descriptor renders back, the dialing seat, and the
 /// key-holding seat the recipe must forward to.
 export const TIERS = {
-  avf: { register: "separate-kernel", kindRequested: "native_vm", dialer: "mac-dev", keyHolder: "odin-dev" },
+  avf: { register: "virtualized", kindRequested: "native_vm", dialer: "mac-dev", keyHolder: "odin-dev" },
   container: { register: "container", kindRequested: "native", dialer: "odin-dev", keyHolder: "mac-dev" },
 };
 
@@ -264,14 +264,14 @@ function selfTest() {
     "--frigg-lan", "192.168.1.21", "--workspace", "/ws", "--harness", "/hs", "--exec-key", "agent-fwd-control-2026-09.pub", "--out-dir", "o"];
 
   const cfg = parseConfig([...base, "--n", "3"]);
-  assert.equal(cfg.register, "separate-kernel"); checks++;
+  assert.equal(cfg.register, "virtualized"); checks++;
   assert.throws(() => parseConfig(["--tier", "container", ...base.slice(2)]), /must be mac-dev/, "the container tier forwards to mac-dev, not odin-dev"); checks++;
   assert.throws(() => parseConfig([...base.slice(0, 7), "nope", ...base.slice(8)]), /canonical uuid/); checks++;
   assert.throws(() => parseConfig(base.filter((a, i) => a !== "--harness" && base[i - 1] !== "--harness")), /--harness is required/); checks++;
 
   // registerArgv: the forwarding recipe flags, the tier word on REGISTER.
   const ra = registerArgv(cfg);
-  assert.deepEqual(ra.slice(ra.indexOf("--tier"), ra.indexOf("--tier") + 2), ["--tier", "separate-kernel"]); checks++;
+  assert.deepEqual(ra.slice(ra.indexOf("--tier"), ra.indexOf("--tier") + 2), ["--tier", "virtualized"]); checks++;
   assert.equal(ra[ra.indexOf("--agent-forward") + 1], K); checks++;
   assert.equal(ra[ra.indexOf("--ssh") + 1], "192.168.1.21:22"); checks++;
 

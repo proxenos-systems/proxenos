@@ -272,7 +272,7 @@ pub fn claude_code_variant(
     // the cloned base requests the VM floor (the seeds' posture), but an
     // operator-registered recipe is an explicit choice and `--tier
     // container` re-registration is ledger 12's recorded remedy on
-    // VM-less hosts. The CLI's `--tier separate-kernel` opts back in by
+    // VM-less hosts. The CLI's `--tier virtualized` opts back in by
     // setting this field after the build.
     r.kind_requested = SandboxKindRequest::Native;
     // The endpoint defaults to the broker (the cloned base); an explicit

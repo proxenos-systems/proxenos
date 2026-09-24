@@ -129,9 +129,9 @@ impl SandboxRegistryImpl {
     fn vm_absent_message(&self) -> String {
         match &self.vm_absent_reason {
             Some(r) => {
-                format!("the separate-kernel (micro-VM) tier is not offered by this daemon: {r}")
+                format!("the virtualized (micro-VM) tier is not offered by this daemon: {r}")
             }
-            None => "the separate-kernel (micro-VM) tier is not offered by this daemon; \
+            None => "the virtualized (micro-VM) tier is not offered by this daemon; \
                      see `proxenos-doctor virtualization` for the prerequisites"
                 .to_string(),
         }

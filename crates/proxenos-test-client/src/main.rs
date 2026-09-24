@@ -3142,7 +3142,7 @@ async fn recipe_register(
             "--interactive is container-tier only (its config-dir Bind-mount \
              runbook is recorded container-only — see the \
              claude-code-subscription runbook in harness-recipes.md); drop \
-             --tier separate-kernel"
+             --tier virtualized"
         ));
     }
     let kind_for_tier = match tier {
@@ -3231,7 +3231,7 @@ async fn recipe_register(
     } else {
         let mut r = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
             .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?;
-        // The builder pins the container tier; `--tier separate-kernel`
+        // The builder pins the container tier; `--tier virtualized`
         // opts a registered claude-code copy back onto the VM floor.
         r.kind_requested = kind_for_tier;
         r.validate()

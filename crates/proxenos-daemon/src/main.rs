@@ -1274,7 +1274,7 @@ async fn main() -> anyhow::Result<()> {
                             "vm-floor reseed skipped an operator-modified default recipe; \
                              if the VM floor is wanted, `recipe remove <id>` the modified \
                              row and re-register it with `recipe register --tier \
-                             separate-kernel` (or register the copy under a new name)"
+                             virtualized` (or register the copy under a new name)"
                         );
                     }
                 }
