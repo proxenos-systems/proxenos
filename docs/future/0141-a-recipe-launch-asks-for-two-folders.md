@@ -1,0 +1,102 @@
+# future/0141 — A recipe launch asks for two folders
+
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Blocking:** Not blocking. Launching a seeded Claude Code recipe on the
+> container tier or on macOS AVF takes TWO host folders every time — the
+> `workspace` the harness works on and the `harness` folder that becomes its
+> `HOME` — and the app's Recipes pane forgets both between launches
+> (`launchPaths` resets per launch dialog). The two usually sit next to each
+> other, so picking both is repetitive, and the operator has already tried
+> to remove the second one once. The earlier single-folder change
+> (byzantion/9.5 and 9.10) covered only the Linux Firecracker and Windows HCS
+> tiers, which is why the container tier looked like a regression when the
+> gortyn/4.6 Checkpoint driver hit the refusal (fixed in the tool,
+> `e63e1df6`). This item is the input for PLANNING the single-folder launch;
+> it chooses nothing.
+> **Trigger:** the next app-side work on the Recipes pane or on
+> `recipe launch`; or a plan whose operator flow launches recipes often (the
+> dogfood loop, a new seeded harness).
+> **Related:** [ADR 0026](../decisions/0026-writable-host-mounts-across-vm-tiers.md)
+> (decision 6: the per-role realization seam),
+> [future/0015](0015-recipe-base-image-layering.md) (a pre-baked harness layer
+> removes the per-launch reinstall),
+> [future/0049](0049-firecracker-host-shares.md),
+> `docs/architecture/harness-recipes.md` §Mount realization.
+
+## What the operator meets today
+
+The kernel decides each role's realization in ONE place,
+`launch_realization` (`crates/proxenos-kernel/src/recipe_launch.rs`):
+
+| Tier | `workspace` | `harness` |
+|---|---|---|
+| Linux Firecracker (`NativeVm`) | optional — shared if given, VM scratch if not | always VM scratch; a supplied path is REFUSED |
+| Windows HCS (`NativeVm`) | same as Firecracker (byzantion/9.10) | same as Firecracker |
+| Linux container (`Native`) | required | required |
+| macOS AVF (any kind) | required | required |
+
+A missing required path is refused as `bad_request` "no host path supplied
+for a mount role the recipe uses" (`crates/proxenos-recipes/src/launch.rs`).
+The rule is stated as deliberate policy in `harness-recipes.md`: off the VM
+floor "the supply is all-or-nothing … which keeps 'I forgot the second
+folder' from silently becoming a half-scratch sandbox."
+
+The harness folder is not idle weight: the seeds set `HOME=/harness`, so npm's
+cache, the installed CLI (`/harness/.npm-global`) and the harness's own
+config land there and PERSIST between launches on the binding tiers. The
+subscription mount pattern depends on that persistence — Claude Code's own
+login state lives in its `HOME` (`harness-recipes.md`
+§`claude-code-subscription`).
+
+## Drift found while tracing (fix with whichever option lands)
+
+The app and the CLI each restate the realization rule instead of asking for
+it, and neither caught up with byzantion/9.10:
+
+- The Recipes pane's `vmTier` (`app/src/lib/panes/RecipesPane.svelte`) is
+  `hostPlatform === "linux" && kind_requested === "native_vm"`. On Windows it
+  is false, so the pane requires a harness folder that the daemon then
+  refuses for a VM-floor recipe ("host path supplied for a mount role
+  realized as guest tmpfs scratch"). Read from the code, NOT reproduced on
+  mjolnir.
+- `recipe launch`'s help (`crates/proxenos-test-client/src/cli.rs`) names
+  only the Linux exception.
+
+A plan should make the surfaces derive the rule rather than mirror it (for
+example, have the daemon report each role's realization for a given recipe
+and tier before the launch), so a later tier change cannot leave them behind
+again.
+
+## Options to plan, smallest first
+
+- **A. Remember the folders.** The pane pre-fills the last workspace and
+  harness folders per recipe. It is app-local state only: the recipe row never
+  stores host paths (the concept model's rule), and the daemon's `config.toml`
+  write surface is key-scoped and enumerated, so this cannot live there. It
+  removes the repetition but still shows two pickers on first use.
+- **B. A managed harness home.** An omitted `harness` on a binding tier gets
+  a Proxenos-created per-recipe folder that persists — one folder to pick and
+  persistence kept. To settle: where it lives on each platform (NOT under the
+  state or runtime directory, whose binds warn under N12); what `recipe
+  delete` does with it; two concurrent launches of one recipe sharing a
+  `HOME`; per-user placement.
+- **C. Omitted means scratch, everywhere.** Extend the Firecracker/HCS shape to
+  the container tier (an OCI tmpfs) and AVF (its guest-tmpfs tokens). One
+  folder and one rule across tiers, but the harness state is per-launch:
+  the few-second reinstall returns (future/0015 removes it), and a
+  subscription login would need the folder supplied explicitly. It revises
+  the all-or-nothing rule, so it amends ADR 0026 decision 6.
+- **D. Derive it from the workspace.** Default the harness folder to a
+  sibling of, or a directory inside, the workspace. A child directory puts
+  `HOME` — caches, config, a login — inside the project tree, where git and
+  the workspace mount both see it; a sibling needs naming rules and
+  permission to create next to the project.
+
+## Decisions the plan needs from the operator
+
+1. The default for an omitted harness folder: persistent (B) or per-launch
+   (C).
+2. If persistent, where Proxenos keeps it and when it is removed.
+3. Whether the "all-or-nothing" rule in `harness-recipes.md` and ADR 0026
+   decision 6 is revised (B and C both revise it; A and D do not).
