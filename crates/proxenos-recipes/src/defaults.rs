@@ -55,6 +55,11 @@
 //! pattern only; the broker never stores subscription OAuth tokens). Runbooks:
 //! `docs/architecture/harness-recipes.md`.
 //!
+//! **`hermes`** ([`hermes_broker_recipe`], the 2026-09 Hermes demo) is the same
+//! brokered OpenAI-compatible shape as Pi and OpenCode, registerable with
+//! `recipe register --harness hermes` but unseeded until its live validation is
+//! recorded (OpenCode's precedent).
+//!
 //! Seeding is **idempotent and operator-removable**: the daemon gates the seed
 //! on a per-generation state-dir sentinel (the silent insert is
 //! [`SqliteRecipeRegistry::seed_recipes`]), so a recipe the operator deletes
@@ -746,6 +751,224 @@ pub fn opencode_broker_recipe() -> HarnessRecipe {
     )
 }
 
+// =============================================================================
+// Hermes Agent — a registerable brokered harness (the Hermes demo, 2026-09)
+// =============================================================================
+//
+// Hermes Agent (Nous Research) is the THIRD config-file-driven harness, the
+// trigger the phase-11 provisioning decision names for a `config_files`
+// descriptor field. That field does not fit it: Hermes's `config.yaml` comes
+// from its installer, the recipe owns a handful of keys inside it, and the rest
+// is the operator's. A whole-file template would clobber the operator's
+// settings on every launch, and the edit has to run AFTER the install that
+// creates the file. So `setup_command` stays the mechanism
+// (`docs/architecture/harness-recipes.md` §Hermes).
+
+/// The stable id of the **brokered** `hermes` recipe. NOT seeded — it is
+/// registered with `recipe register --harness hermes` (OpenCode's precedent:
+/// seed only after live validation; the decision is recorded at the demo's
+/// close). The stable id is reserved so seeding is a one-line addition.
+const HERMES_BROKER_RECIPE_ID: u128 = 0x4845_C0DE_0000_4000_8000_0000_0000_0001;
+
+/// The pinned Hermes Agent release: tag `v2026.9.21` is Hermes Agent v0.21.4
+/// (commit `d337b736`); the tags are dated releases. The setup clones this tag
+/// and runs the tag's OWN `scripts/install.sh`, so the install logic is pinned
+/// with the code. The website's `install.sh` is mutable, and it already
+/// differed from the tag's copy on the day this was pinned.
+const HERMES_GIT_TAG: &str = "v2026.9.21";
+
+/// The program the `hermes` setup runs, with the install's own venv Python, on
+/// EVERY launch to point Hermes at the broker. It edits
+/// `$HERMES_HOME/config.yaml` in place.
+///
+/// - **Recipe-owned keys are rewritten:** `model.{provider, default, base_url,
+///   api_key, context_length}` and `terminal.cwd`. A missing key is appended to
+///   its block, and a missing block to the file. Every other line is the
+///   operator's, so settings made through `hermes config set` or `hermes model`
+///   survive a relaunch. That is why OpenCode's whole-file heredoc is the wrong
+///   tool here.
+/// - **Values come from the injected env at runtime** (`os.environ`), Pi's
+///   `node -e` mechanism: `$OPENAI_MODEL` / `$OPENAI_BASE_URL` stay the single
+///   source of truth, and the broker sentinel's launch-time translation never
+///   becomes a literal in the recipe row. Strings are quoted with `json.dumps`,
+///   which yields a valid YAML double-quoted scalar for any value.
+/// - `provider: custom` with `api_key: ""` is Hermes's keyless
+///   OpenAI-compatible endpoint (the broker strips client auth at ingress
+///   anyway).
+/// - **`context_length: 131072` is explicit** because the broker's `/v1/models`
+///   carries ids only (`docs/future/0115`), and Hermes's own fallback for an
+///   unknown custom endpoint is 256K. 131072 is the demo model's window (odin's
+///   `qwen3.8-27b-vllm`). Hermes refuses a window under 64K.
+/// - **`terminal.cwd: /workspace`:** otherwise Hermes's local tools work in
+///   `/harness`, not the project (seen in the 2026-09-24 probe).
+///
+/// Shape rules, each load-bearing:
+/// - **No `'` anywhere.** The program is embedded as `python -c '<py>'`
+///   (pinned by `hermes_config_py_is_single_quote_free`).
+/// - **Write a temp file, then `os.replace` it**, so a crash never leaves a
+///   truncated config.
+/// - **A missing `config.yaml` is re-seeded** from the install's template, as
+///   the installer's `config` stage does.
+/// - **The file stays `0600`**, Hermes's own policy for it.
+const HERMES_CONFIG_PY: &str = r#"import json, os, re
+path = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+src = path if os.path.exists(path) else "/harness/hermes-agent/cli-config.yaml.example"
+text = open(src, encoding="utf-8").read() if os.path.exists(src) else ""
+want = {
+    "model": {
+        "provider": json.dumps("custom"),
+        "default": json.dumps(os.environ["OPENAI_MODEL"]),
+        "base_url": json.dumps(os.environ["OPENAI_BASE_URL"]),
+        "api_key": json.dumps(""),
+        "context_length": "131072",
+    },
+    "terminal": {"cwd": json.dumps("/workspace")},
+}
+out, block, seen, found = [], None, set(), set()
+def close():
+    if block:
+        out.extend("  %s: %s" % (k, v) for k, v in want[block].items() if k not in seen)
+for line in text.splitlines():
+    top = re.match(r"([A-Za-z_][A-Za-z0-9_-]*):", line)
+    if top:
+        close()
+        block, seen = None, set()
+        if top.group(1) in want:
+            block = top.group(1)
+            found.add(block)
+            line = block + ":"
+    elif block:
+        key = re.match(r"  ([A-Za-z_][A-Za-z0-9_]*):", line)
+        if key and key.group(1) in want[block]:
+            if key.group(1) in seen:
+                continue
+            seen.add(key.group(1))
+            line = "  %s: %s" % (key.group(1), want[block][key.group(1)])
+    out.append(line)
+close()
+for name in want:
+    if name not in found:
+        out.append(name + ":")
+        out.extend("  %s: %s" % kv for kv in want[name].items())
+tmp = path + ".proxenos-tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write("\n".join(out) + "\n")
+os.chmod(tmp, 0o600)
+os.replace(tmp, path)
+"#;
+
+/// The brokered **`hermes`** recipe — Hermes Agent (Nous Research) against
+/// `proxenos://broker`. Registerable with `recipe register --harness hermes`,
+/// NOT seeded. It is the `openai_broker_recipe` shape Pi and OpenCode share
+/// (brokered, keyless, OpenAI-compatible, the VM floor), with its own egress
+/// allow-list and env.
+///
+/// The setup installs once, then configures on every launch:
+///
+/// 1. **Install, guarded on the launcher** `/harness/.local/bin/hermes`. The
+///    pinned tag is cloned directly, into a `.partial` directory renamed on
+///    success, so an interrupted clone never passes for a checkout. Then the
+///    tag's own `scripts/install.sh` runs four stages of its `--stage`
+///    protocol (the surface Hermes's desktop app drives): `venv`,
+///    `python-deps`, `config`, `path`.
+///    - `config` runs before `path`, the reverse of upstream's order, so the
+///      launcher is written last and the guard means "install completed".
+///    - `--dir` is load-bearing: as root the installer defaults to an FHS
+///      layout under `/usr/local/lib`, on the guest's read-only rootfs.
+///    - Skipped on purpose: `prerequisites` (its C++-compiler check aborts the
+///      stage under `set -e` in a compiler-less guest, an upstream bug; `venv`
+///      and `python-deps` install uv and Python themselves), `repository`
+///      (cloned above) and `node-deps` (browser tools: it needs a compiler and
+///      a Hermes-managed Node from `nodejs.org`, which stays denied).
+/// 2. **Configure:** `HERMES_CONFIG_PY` rewrites the recipe-owned keys of
+///    `config.yaml` from the injected env. It runs after the install because
+///    the file comes from the installer's `config` stage.
+///
+/// A tag bump reaches an existing harness folder only through `hermes update`
+/// or a fresh folder: the guard still sees the old launcher.
+///
+/// Non-interactive operator use: `hermes -z '<prompt>' --yolo` (one-shot;
+/// `--yolo` skips the tool-approval prompts). Runbook in
+/// `docs/architecture/harness-recipes.md` §Hermes.
+pub fn hermes_broker_recipe() -> HarnessRecipe {
+    let setup = format!(
+        r#"set -e
+if [ ! -x /harness/.local/bin/hermes ]; then
+  if [ ! -d /harness/hermes-agent ]; then
+    rm -rf /harness/hermes-agent.partial
+    git clone --depth 1 --branch {HERMES_GIT_TAG} https://github.com/NousResearch/hermes-agent.git /harness/hermes-agent.partial
+    mv /harness/hermes-agent.partial /harness/hermes-agent
+  fi
+  for stage in venv python-deps config path; do
+    bash /harness/hermes-agent/scripts/install.sh --dir /harness/hermes-agent --hermes-home "$HERMES_HOME" --non-interactive --stage "$stage"
+  done
+fi
+/harness/hermes-agent/venv/bin/python -c '{HERMES_CONFIG_PY}'
+"#
+    );
+    let mut r = openai_broker_recipe(
+        HERMES_BROKER_RECIPE_ID,
+        "hermes",
+        vec!["sh".into(), "-c".into(), setup],
+        vec!["hermes".into()],
+    );
+    // Exactly the hosts the install used in the 2026-09-24 probe (its allowed
+    // `network.*` rows), all HTTPS:443:
+    // - `astral.sh` and `releases.astral.sh`: the uv installer, the uv binary,
+    //   and uv's managed CPython;
+    // - `github.com`: the clone; `*.github.com`: `api.github.com`;
+    // - `pypi.org` and `files.pythonhosted.org`: the locked Python deps.
+    // Not the brokered base's `registry.npmjs.org` (no Node step), nor
+    // `*.githubusercontent.com` (never used), nor the installer's website (the
+    // tag's own copy runs). `nodejs.org` (the skipped node-deps stage) and
+    // `duckduckgo.com` (Hermes's web search) stay denied on purpose.
+    let dests = [
+        "astral.sh",
+        "releases.astral.sh",
+        "github.com",
+        "*.github.com",
+        "pypi.org",
+        "files.pythonhosted.org",
+    ]
+    .into_iter()
+    .map(|host| {
+        AllowedDestination::new(
+            DnsHostPattern::parse(host).expect("valid host"),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .expect("valid destination")
+    })
+    .collect();
+    r.network_policy = NetworkPolicy::new(dests, false, false, None).expect("valid hermes policy");
+    // The brokered base's env minus npm's global prefix (no Node step), plus
+    // `HERMES_HOME` (Hermes's config, memory, skills and sessions, on the
+    // persistent harness mount) and the installer's launcher dir on PATH.
+    // Every entry rides the guest kernel's command line, so nothing else goes
+    // here.
+    r.extra_env = vec![
+        RecipeEnvEntry {
+            name: "HOME".into(),
+            value: "/harness".into(),
+        },
+        RecipeEnvEntry {
+            name: "TMPDIR".into(),
+            value: "/harness".into(),
+        },
+        RecipeEnvEntry {
+            name: "HERMES_HOME".into(),
+            value: "/harness/.hermes".into(),
+        },
+        RecipeEnvEntry {
+            name: "PATH".into(),
+            value:
+                "/harness/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                    .into(),
+        },
+    ];
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1333,6 +1556,311 @@ mod tests {
         assert!(
             !script.contains("--ignore-scripts"),
             "OpenCode's postinstall stages its native binary — must NOT ignore scripts: {script}"
+        );
+    }
+
+    /// The `hermes` recipe: the OpenAI-compatible brokered shape Pi and
+    /// OpenCode share — brokered, keyless, the alias model, the VM floor,
+    /// both mounts read-write, a stable id, and round-trippable.
+    #[test]
+    fn hermes_broker_recipe_is_valid_and_brokered() {
+        let r = hermes_broker_recipe();
+        r.validate().expect("the hermes recipe must validate");
+        assert_eq!(r.name, "hermes");
+        assert_eq!(r.entrypoint, vec!["hermes".to_string()]);
+        assert_eq!(r.endpoint_config.base_url, crate::types::BROKER_BASE_URL);
+        assert_eq!(r.endpoint_config.api_flavor, ApiFlavor::OpenAiCompatible);
+        assert_eq!(
+            r.endpoint_config.model_override.as_deref(),
+            Some("proxenos/default")
+        );
+        assert!(
+            r.credential_handles.is_empty(),
+            "brokered inference is keyless in-guest"
+        );
+        assert_eq!(
+            r.kind_requested,
+            SandboxKindRequest::NativeVm,
+            "the builder requests the VM floor (a registered copy takes --tier)"
+        );
+        assert_eq!(
+            r.id,
+            RecipeId(Uuid::from_u128(HERMES_BROKER_RECIPE_ID)),
+            "the hermes recipe carries its stable id"
+        );
+        for role in [MountRole::Workspace, MountRole::Harness] {
+            assert!(
+                r.mount_spec.iter().any(|m| m.role == role && m.read_write),
+                "{role:?} must be mounted read-write"
+            );
+        }
+        let bytes = encode_recipe(&r).expect("encode");
+        assert_eq!(decode_recipe(&bytes).expect("decode"), r);
+    }
+
+    /// The egress list is EXACTLY the hosts the install used in the
+    /// 2026-09-24 probe — the brokered base's npm row is gone, and neither the
+    /// hosts the probe never used nor the ones it denied on purpose are
+    /// reachable. Brokered inference is not egress, so no cloud inference host
+    /// is either.
+    #[test]
+    fn hermes_egress_is_exactly_the_install_hosts() {
+        let dests = hermes_broker_recipe().network_policy.allowed_destinations;
+        let expected: Vec<AllowedDestination> = [
+            "astral.sh",
+            "releases.astral.sh",
+            "github.com",
+            "*.github.com",
+            "pypi.org",
+            "files.pythonhosted.org",
+        ]
+        .into_iter()
+        .map(|host| {
+            AllowedDestination::new(
+                DnsHostPattern::parse(host).expect("valid host"),
+                vec![443],
+                vec![Protocol::Https],
+            )
+            .expect("valid destination")
+        })
+        .collect();
+        assert_eq!(dests, expected);
+        for host in [
+            "registry.npmjs.org",
+            "objects.githubusercontent.com",
+            "hermes-agent.nousresearch.com",
+            "nodejs.org",
+            "duckduckgo.com",
+            "api.openai.com",
+            "api.anthropic.com",
+            "openrouter.ai",
+            "inference-api.nousresearch.com",
+        ] {
+            assert!(
+                !dests.iter().any(|d| d.host_pattern.matches(host)),
+                "{host} must NOT be in the hermes egress allow-list"
+            );
+        }
+    }
+
+    /// The setup installs ONCE — guarded on the launcher, which the `path`
+    /// stage writes last — from the pinned tag's own installer, and rewrites
+    /// the config on EVERY launch, after the install. Pins the shell shape and
+    /// each load-bearing token: a refactor that moved the config step inside
+    /// the guard would stop repointing an installed Hermes at the broker, and
+    /// one that dropped `--dir` would install onto the read-only rootfs.
+    #[test]
+    fn hermes_setup_installs_once_then_rewrites_the_config_every_launch() {
+        let setup = hermes_broker_recipe()
+            .setup_command
+            .expect("hermes has a setup command");
+        assert_eq!(setup[..2], ["sh", "-c"]);
+        let script = &setup[2];
+        assert!(script.starts_with("set -e\n"), "fail loudly: {script}");
+        assert!(
+            script.contains("if [ ! -x /harness/.local/bin/hermes ]; then\n"),
+            "the install is guarded on the launcher: {script}"
+        );
+        // A clone lands under its final name only once complete.
+        assert!(
+            script.contains(&format!(
+                "git clone --depth 1 --branch {HERMES_GIT_TAG} \
+                 https://github.com/NousResearch/hermes-agent.git /harness/hermes-agent.partial\n"
+            )),
+            "the pinned tag is cloned into a scratch dir: {script}"
+        );
+        assert!(
+            script.contains("mv /harness/hermes-agent.partial /harness/hermes-agent\n"),
+            "the clone is renamed into place on success: {script}"
+        );
+        // The installer is the tag's own copy, never a fetched script.
+        assert!(
+            script.contains(
+                "bash /harness/hermes-agent/scripts/install.sh --dir /harness/hermes-agent \
+                 --hermes-home \"$HERMES_HOME\" --non-interactive --stage \"$stage\"\n"
+            ),
+            "the checkout's installer runs with --dir (the root-layout override): {script}"
+        );
+        assert!(
+            !script.contains("curl") && !script.contains("nousresearch.com"),
+            "no installer is fetched: {script}"
+        );
+        // Four stages, `path` last so the guard means "install completed".
+        assert!(
+            script.contains("for stage in venv python-deps config path; do\n"),
+            "the stage sequence: {script}"
+        );
+        for skipped in ["prerequisites", "repository", "node-deps"] {
+            assert!(
+                !script.contains(skipped),
+                "the {skipped} stage must not run: {script}"
+            );
+        }
+        // The config step runs AFTER the guard closes, on every launch, with
+        // the install's own venv Python.
+        let guard_end = script.find("\nfi\n").expect("the install guard closes");
+        let config = script
+            .find("/harness/hermes-agent/venv/bin/python -c '")
+            .expect("the config step runs the venv's Python");
+        assert!(
+            guard_end < config,
+            "config runs outside the guard: {script}"
+        );
+        assert!(
+            script.ends_with(&format!("-c '{HERMES_CONFIG_PY}'\n")),
+            "the config program is the last step: {script}"
+        );
+    }
+
+    /// `HERMES_CONFIG_PY` reads the endpoint from the injected env at RUNTIME
+    /// and rewrites only the recipe-owned keys, atomically. Pins the tokens a
+    /// well-meaning edit could break: a baked literal instead of `os.environ`
+    /// (the file and the env diverge), a lost `json.dumps` (a model id with a
+    /// quote corrupts the YAML), or a direct write (a crash truncates the
+    /// operator's config).
+    #[test]
+    fn hermes_config_py_rewrites_the_recipe_owned_keys_from_env() {
+        let py = HERMES_CONFIG_PY;
+        for token in [
+            "os.environ[\"HERMES_HOME\"]",
+            "\"default\": json.dumps(os.environ[\"OPENAI_MODEL\"])",
+            "\"base_url\": json.dumps(os.environ[\"OPENAI_BASE_URL\"])",
+            "\"provider\": json.dumps(\"custom\")",
+            "\"api_key\": json.dumps(\"\")",
+            "\"context_length\": \"131072\"",
+            "\"terminal\": {\"cwd\": json.dumps(\"/workspace\")}",
+            "/harness/hermes-agent/cli-config.yaml.example",
+            "os.chmod(tmp, 0o600)",
+            "os.replace(tmp, path)",
+        ] {
+            assert!(py.contains(token), "missing {token}: {py}");
+        }
+        assert!(
+            !py.contains("OPENAI_API_KEY"),
+            "keyless: the placeholder key is not written into the config: {py}"
+        );
+    }
+
+    /// `HERMES_CONFIG_PY` is embedded as `python -c '<py>'`, so one single
+    /// quote would end the shell string — and the failure would surface at
+    /// LAUNCH on an operator's machine, not in CI. Pi's rule, pinned the same
+    /// way.
+    #[test]
+    fn hermes_config_py_is_single_quote_free() {
+        assert!(
+            !HERMES_CONFIG_PY.contains('\''),
+            "HERMES_CONFIG_PY must contain no single quote: {HERMES_CONFIG_PY}"
+        );
+        let setup = hermes_broker_recipe().setup_command.expect("setup");
+        assert!(setup[2].contains(&format!("-c '{HERMES_CONFIG_PY}'")));
+    }
+
+    /// The script's hard-coded guest paths must sit on the recipe's own
+    /// mounts: the install and `HERMES_HOME` on the harness mount (persistent,
+    /// writable), `terminal.cwd` on the workspace mount. A mount rename (the
+    /// v1.0/8.6 `/work` → `/harness` precedent) must break this test, not the
+    /// launch.
+    #[test]
+    fn hermes_paths_sit_on_the_recipe_mounts() {
+        let r = hermes_broker_recipe();
+        let guest = |role: MountRole| {
+            r.mount_spec
+                .iter()
+                .find(|m| m.role == role)
+                .map(|m| m.guest_path.to_string_lossy().into_owned())
+                .expect("mounted")
+        };
+        let (harness, workspace) = (guest(MountRole::Harness), guest(MountRole::Workspace));
+        let script = &r.setup_command.clone().expect("setup")[2];
+        for path in [
+            "/.local/bin/hermes",
+            "/hermes-agent.partial",
+            "/hermes-agent/scripts/install.sh",
+            "/hermes-agent/venv/bin/python",
+        ] {
+            assert!(
+                script.contains(&format!("{harness}{path}")),
+                "{path} must be under the harness mount ({harness}): {script}"
+            );
+        }
+        assert!(HERMES_CONFIG_PY.contains(&format!("\"{harness}/hermes-agent/")));
+        assert!(HERMES_CONFIG_PY.contains(&format!("json.dumps(\"{workspace}\")")));
+        let env = |name: &str| {
+            r.extra_env
+                .iter()
+                .find(|e| e.name == name)
+                .map(|e| e.value.clone())
+                .unwrap_or_else(|| panic!("{name} is set"))
+        };
+        assert_eq!(env("HOME"), harness);
+        assert!(env("HERMES_HOME").starts_with(&format!("{harness}/")));
+        assert!(env("PATH").starts_with(&format!("{harness}/.local/bin:")));
+    }
+
+    /// The real `hermes_broker_recipe` resolves to the OpenAI env trio with the
+    /// broker sentinel translated to the in-guest pump's `/v1` base, the
+    /// keyless placeholder, `HERMES_HOME`, and the per-sandbox inference
+    /// channel — and no `ANTHROPIC_*` var at all (Hermes speaks the OpenAI
+    /// flavor only).
+    #[test]
+    fn hermes_recipe_resolves_to_brokered_openai_env() {
+        use crate::{KEYLESS_LOCAL_API_KEY, LaunchParams, MountRealization, resolve_launch};
+        use proxenos_sandbox::inference::INFERENCE_GUEST_ADDR;
+        use proxenos_sandbox::{EnvValue, Mount};
+
+        // Platform-absolute host paths (a unix-style "/h" is not absolute on
+        // Windows, and resolve_launch validates it).
+        let abs = |p: &str| {
+            if cfg!(windows) {
+                PathBuf::from(format!("C:{}", p.replace('/', "\\")))
+            } else {
+                PathBuf::from(p)
+            }
+        };
+        let params = LaunchParams {
+            host_paths: vec![
+                (MountRole::Workspace, abs("/h/proj")),
+                (MountRole::Harness, abs("/h/harness")),
+            ],
+        };
+        let resolved = resolve_launch(&hermes_broker_recipe(), &params, |_| {
+            MountRealization::HostBind
+        })
+        .expect("hermes resolves");
+        let env = |name: &str| {
+            resolved.spec.env.iter().find(|e| e.name == name).map(|e| {
+                let EnvValue::Literal(v) = &e.value else {
+                    panic!("recipe env is Literal")
+                };
+                v.clone()
+            })
+        };
+        assert_eq!(
+            env("OPENAI_BASE_URL").as_deref(),
+            Some(format!("http://{INFERENCE_GUEST_ADDR}/v1").as_str())
+        );
+        assert_eq!(
+            env("OPENAI_API_KEY").as_deref(),
+            Some(KEYLESS_LOCAL_API_KEY)
+        );
+        assert_eq!(env("OPENAI_MODEL").as_deref(), Some("proxenos/default"));
+        assert_eq!(env("HERMES_HOME").as_deref(), Some("/harness/.hermes"));
+        assert!(
+            !resolved
+                .spec
+                .env
+                .iter()
+                .any(|e| e.name.starts_with("ANTHROPIC_")),
+            "no Anthropic var reaches a Hermes guest"
+        );
+        assert_eq!(
+            env("npm_config_prefix"),
+            None,
+            "no Node step, no npm prefix"
+        );
+        assert!(
+            resolved.spec.mounts.contains(&Mount::InferenceSocket),
+            "a broker-targeted recipe gets the per-sandbox inference channel"
         );
     }
 }
