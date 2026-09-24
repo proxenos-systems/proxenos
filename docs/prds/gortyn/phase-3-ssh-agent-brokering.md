@@ -1800,6 +1800,9 @@ both), the base-image rebuilds, the invariants data-plane-port entry,
 ceremony record. 3.4: `results/M3.4.jsonl` + `M3.4-real-fleet.md`, the
 dogfood transcript, the close text, `0.26.0`. The FaceID-when-CI-signs demo
 script travels with increment 3; the joint demo script is phase 4's.
+*Landed at gortyn/4.6 (2026-09-23):* `tools/gortyn-m46/demo.sh` and its
+recording, `results/transcripts/M4.6-demo.cast`
+([`results/M4.6-real-fleet.md`](results/M4.6-real-fleet.md) §The joint demo).
 
 *As built (2026-09-15, gortyn/3.4).* Every line above shipped, with these
 additions the plan did not name. **3.1:** `proxenos-ssh-agent-broker` with

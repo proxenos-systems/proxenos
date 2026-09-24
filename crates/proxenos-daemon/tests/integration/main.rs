@@ -56,6 +56,9 @@ mod recipes_e2e;
 mod routing_e2e;
 #[cfg(unix)]
 mod sandbox_e2e;
+// Writes a `[mesh]` table, which a mesh-less proxd refuses.
+#[cfg(all(unix, feature = "mesh"))]
+mod serve_agent_e2e;
 #[cfg(unix)]
 mod ssh_e2e;
 

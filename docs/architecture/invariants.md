@@ -4649,10 +4649,18 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   serving seat (`serve_ssh = true`) evaluates and enforces admission at `off`
   and `on` alike (gortyn/2.4 recorded its real-fleet posture at `off`), and
   `audit` WIDENS it (an uncovered member dial is admitted advisory; the
-  revocation sweep's retention clause collapses to keep). `audit` computes the
-  whole verdict, records it, and serves anyway — it is not a nicety but the
-  instrument that finds a string-matching defect on a live seat without an
-  outage, and the arming runbook
+  revocation sweep's retention clause collapses to keep). Peer SIGNING is the
+  second exception (gortyn/4.2, decision 4): a `Requester::Peer` verdict — a
+  sign asked over `proxenos/agent/1` — is computed and enforced at `off`,
+  `audit` and `on` alike, and its retention never collapses to advisory keep;
+  the exception is a property of the requester TYPE, never a posture read, so
+  the local door's `off`/`audit` behaviour is untouched — pinned by
+  `a_peer_requesters_verdict_is_enforced_at_every_posture`,
+  `a_covered_peer_request_signs_at_every_posture` and
+  `retention_never_spends_has_no_advisory_collapse_and_fails_closed`. `audit`
+  computes the whole verdict, records it, and serves anyway — it is not a
+  nicety but the instrument that finds a string-matching defect on a live seat
+  without an outage, and the arming runbook
   (`docs/prds/gortyn/phase-1-grant-arming-runbook.md`) makes it a REQUIRED
   step for a seat with a non-local-sovereignty backend; an all-local,
   ssh-only seat arms directly with a positive control at `on` (a mis-composed

@@ -906,6 +906,44 @@ async fn revoking_either_capability_refuses_an_existing_connection_and_the_row_n
     }
 }
 
+/// P4-35: the capability site is POSTURE-BLIND. Both refusals — a tag-29
+/// capability minted for another seat, and a revoked tag 28 — hold at `off`,
+/// `audit` and `on` alike, before any mesh contact, and the row reports no
+/// mode. Every other P4-35 pin runs at `off`, where a site that skipped its
+/// checks at an EVALUATING mode stays green.
+#[tokio::test]
+async fn the_capability_site_refuses_at_every_posture() {
+    for posture in [
+        EnforcePosture::Off,
+        EnforcePosture::Audit,
+        EnforcePosture::On,
+    ] {
+        let mode = posture.as_str();
+        let forward_refused = DoorRig::new(posture, FORWARD_TARGET, OTHER_TARGET).await;
+        let presence_refused = DoorRig::forwarding(posture).await;
+        presence_refused
+            .revoke(presence_refused.scope.capability)
+            .await;
+        for (which, rig) in [("tag 29", &forward_refused), ("tag 28", &presence_refused)] {
+            let (mut client, _stop, task) = rig.connect();
+            assert_eq!(
+                exchange(&mut client, &IDENTITIES).await,
+                FAILURE_BYTES,
+                "{mode}: {which} must refuse at every posture"
+            );
+            ends(task).await;
+            assert!(
+                rig.seen(|s| s.opens.is_empty()),
+                "{mode}: {which} refused before any mesh contact"
+            );
+            let rows = rig.rows().await;
+            assert_eq!(rows.len(), 1, "{mode}: {which}");
+            assert_eq!(rows[0].reason, "capability_denied", "{mode}: {which}");
+            assert_eq!(rows[0].posture, "", "{mode}: {which} reports no mode");
+        }
+    }
+}
+
 /// The denial is single-sited: ONE literal in the door's sources, in the one
 /// capability site both doors call. A second producer would let one door's
 /// refusal drift from the other's, and collapses the G1 rig's discrimination.
@@ -1265,6 +1303,66 @@ async fn the_crossing_set_crosses_in_order_as_raw_messages_with_the_slot() {
     }
 }
 
+/// P4-37: the crossing set crosses IN ORDER. The client PIPELINES identities,
+/// a session-bind and a bound sign in ONE write, so the door holds all three
+/// frames at once: they reach the mesh in the order the client sent them, and
+/// the replies come back in that order. The sequential pin above cannot see
+/// an order fault — each exchange waits for its reply before the next frame
+/// exists — so a door that reordered a held batch stays green there.
+#[tokio::test]
+async fn a_pipelined_crossing_set_crosses_in_the_clients_order() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    let (mut client, stop, task) = rig.connect();
+    let bind = rig.bind(0);
+    let sign = sign_request(&rig.key, &userauth(&rig.key, &rig.host));
+    let mut pipelined = IDENTITIES.to_vec();
+    pipelined.extend_from_slice(&bind);
+    pipelined.extend_from_slice(&sign);
+    let replies = tokio::time::timeout(Duration::from_secs(5), async {
+        client.write_all(&pipelined).await.unwrap();
+        let mut replies = Vec::new();
+        for _ in 0..3 {
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).await.unwrap();
+            let mut reply = vec![0u8; u32::from_be_bytes(header) as usize];
+            client.read_exact(&mut reply).await.unwrap();
+            replies.push(reply);
+        }
+        replies
+    })
+    .await
+    .expect("the door answers all three pipelined requests");
+    stop.cancel();
+    ends(task).await;
+
+    rig.seen(|seen| {
+        assert_eq!(
+            seen.frames,
+            [
+                IDENTITIES[4..].to_vec(),
+                bind[4..].to_vec(),
+                sign[4..].to_vec()
+            ],
+            "the crossing set reaches the mesh in the client's order"
+        );
+        assert_eq!(seen.opens.len(), 1, "on one stream");
+    });
+    assert_eq!(
+        replies.iter().map(|reply| reply[0]).collect::<Vec<_>>(),
+        [12, 6, 14],
+        "and each reply comes back in that order"
+    );
+    assert_eq!(replies[2], Fake::sign_message(), "K's answer to the sign");
+    assert_eq!(
+        rig.rows()
+            .await
+            .iter()
+            .map(|r| r.request_index)
+            .collect::<Vec<_>>(),
+        [Some(0), Some(1), Some(2)]
+    );
+}
+
 /// P4-37's other half: for a bind the local driver VERIFIED and would have
 /// answered SUCCESS itself, the client receives the KEY-HOLDING seat's answer
 /// — here a refusal. And a raw create's slot is still sent, with an empty hash.
@@ -1525,6 +1623,19 @@ async fn a_stream_that_dies_while_idle_closes_the_local_connection() {
             "no row for a loss nobody was waiting on"
         );
         assert_eq!(rig.closes().await[0].reason, close);
+
+        // P4-39: an idle loss ends THAT connection, never the door. The kill
+        // is lifted first, so the fresh stream is not born dead.
+        rig.fake.kill.send_replace(None);
+        let (mut fresh, stop, task) = rig.connect();
+        assert_eq!(
+            exchange(&mut fresh, &rig.sign()).await[4],
+            14,
+            "{close}: the door keeps serving NEW connections after an idle loss"
+        );
+        assert_eq!(rig.seen(|s| s.opens.len()), 2, "{close}: on a new stream");
+        stop.cancel();
+        ends(task).await;
     }
 }
 
@@ -1912,7 +2023,12 @@ async fn the_owner_armed_pair_serves_and_its_rows_name_the_owner_with_no_sandbox
     let closes = rig.entries("agent.connection_closed").await;
     assert_eq!(closes[0].actor_user, Some(owner), "the close row agrees");
     assert_eq!(closes[0].actor_sandbox, None);
-    assert_eq!(rig.closes().await[0].sandbox_id, "");
+    let close = &rig.closes().await[0];
+    assert_eq!(close.sandbox_id, "");
+    // P4-50 names EVERY row the host door writes: the close row is `dialed`
+    // and names the key-holding seat, as its request rows do.
+    assert_eq!(close.direction, "dialed", "P4-50: the close row too");
+    assert_eq!(close.peer_device_uuid, FORWARD_TARGET);
 }
 
 /// The escape this milestone exists to close: the engine passes a User-bound
@@ -2090,6 +2206,60 @@ async fn a_second_deliberate_pair_keeps_the_door_open() {
     );
     drop(client);
     ends(task).await;
+}
+
+/// The same set, UNDER an open connection: the first pair serves, is revoked,
+/// and the next request on that connection is served by the second — until it
+/// too loses a half. The two tests above cannot see a door that latches the
+/// pair it first picked and keeps asking the engine about it: the revoked
+/// latched pair is refused exactly as they require, and the test above
+/// revokes before the door has picked anything.
+#[tokio::test]
+async fn a_second_pair_serves_an_open_connection_after_the_first_is_revoked_until_it_too_is() {
+    let (rig, door, presence, forward) = host_rig().await;
+    let (presence_2, forward_2) = rig.arm_host_door(FORWARD_TARGET).await;
+    let (mut client, _stop, task) = rig.connect_host(door);
+    assert_ne!(
+        exchange(&mut client, &IDENTITIES).await,
+        FAILURE_BYTES,
+        "armed twice"
+    );
+    rig.revoke(presence).await;
+    rig.revoke(forward).await;
+    assert_ne!(
+        exchange(&mut client, &IDENTITIES).await,
+        FAILURE_BYTES,
+        "the second pair serves the SAME connection after the first is revoked"
+    );
+    rig.revoke(forward_2).await;
+    assert_eq!(
+        exchange(&mut client, &IDENTITIES).await,
+        FAILURE_BYTES,
+        "until it too is revoked"
+    );
+    ends(task).await;
+    let rows = rig.rows().await;
+    let judged: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.reason.as_str(),
+                row.presence_capability.as_str(),
+                row.forward_capability.as_str(),
+            )
+        })
+        .collect();
+    let (presence, forward) = (presence.0.to_string(), forward.0.to_string());
+    let (presence_2, forward_2) = (presence_2.0.to_string(), forward_2.0.to_string());
+    assert_eq!(
+        judged,
+        [
+            ("", presence.as_str(), forward.as_str()),
+            ("", presence_2.as_str(), forward_2.as_str()),
+            ("capability_denied", "", ""),
+        ],
+        "the oldest live pair, then the survivor, then nothing"
+    );
 }
 
 /// The check rows carry an EMPTY `calling_session` and the host door's own

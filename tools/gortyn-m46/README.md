@@ -40,7 +40,7 @@ still ends the leg. (A demo take is recoverable by a retake, 4 uses each.)
 | `hold-proxy.mjs` | The fallback held upstream if H2 fails on K: a relay in front of the stock agent that parks only a `SIGN_REQUEST` for the leg key, only while `release.fifo` exists, and disarms after the release (the fifo AND its own pid file). Same stamp/fifo contract, so `g6-fleet.mjs hold` is unchanged. | — |
 | `run-m46.sh` | The collection runner: `bookmark` (a seat's paged chain tail), `harvest --seat --window w1\|w2` (one per seat per window, `harvest-m34.mjs` verbatim, the tools revision observed, refuses to overwrite), `frigg-flip` (the operator's tmux capture + exit, or `-- CMD` which it runs, tees and stamps), `ceremonies`. | `M4.6-<seat>-<window>-audit.jsonl` + `-run.json`; `M4.6-frigg-flip-<phase>.txt`; `M4.6-ceremony-<which>-*` + `M4.6-ceremonies-<which>-run.json` |
 | `demo.sh` + `demo-extract.mjs` | The joint demo (P4-58): `preflight` → `record` → `extract` (below); `demo-extract.mjs judge` renders the three survival reads, `render-typescript` turns the cast into text without `asciinema cat`. | the demo files (below) |
-| `validate-m46-evidence.mjs` + `m46-selftest.mjs` | Default: `results/M4.6.jsonl`'s `derivation` re-derives from the transcripts, `JSON.stringify`-equal per key. `--assemble` prints `{derivation, verdict}` for the stub. `--self-test`: a synthetic set in the real row shapes derives PASS and FINDINGS, then 153 mutations are refused, each by the assertion it aims at (the count is a literal). | — |
+| `validate-m46-evidence.mjs` + `m46-selftest.mjs` | Default: `results/M4.6.jsonl`'s `derivation` re-derives from the transcripts, `JSON.stringify`-equal per key. `--assemble` prints `{derivation, verdict}` for the stub. `--self-test`: a synthetic set in the real row shapes derives PASS and FINDINGS, then 164 mutations are refused, each by the assertion it aims at (the count is a literal). | — |
 
 ## The layout the validator reads
 
@@ -252,9 +252,23 @@ measures. The pilot dials nothing, so it spends no sign.
   median check alone would have let a late jump through.
 - **`path_report` cadence** is `keepalive_interval_secs` (default 10 s),
   not ~5 s. The pilot measures it.
-- **K's held-sign close** may be `io` as well as `mesh_closed` (H3 names
-  only `mesh_closed`).
+- **K's held-sign close** is `mesh_closed` (F-03): the supervisor cancels
+  the connection's token before it closes, so the held stream cannot read
+  `io`; the validator refuses any other reason.
+- **K's install row and close row are not ordered by sequence.** The plan
+  asserted verdict < install < close on K's chain. H0 guarantees only the
+  first two orderings (verdict < install, verdict < close — both causal):
+  the grant poller wakes the sweep before it appends the install row, the
+  snapshot row goes through the audit pump, and the close row has its own
+  writer. So the close is placed against the hold's rename on K's clock
+  (`t_install ≤` the close row's timestamp) instead.
 - **`CRITERIA`** holds 14 ids; the plan says 15.
+- **R's dialed bridge `clean`** is recorded, not read. The plan listed it
+  among R's survival reads, but OpenSSH tears its ProxyCommand down when a
+  session ends, so a real session's dialed row reads `clean = false` —
+  recorded at gortyn/2.3 (`M2.3-baselines.md`, "recorded, required
+  nowhere"). T's served twin is the read (`clean`, and a duration spanning
+  the flip).
 - **X** is a member at epoch 23 whose uuid is a recorded input (the P4-55b
   record), checked against the dump.
 

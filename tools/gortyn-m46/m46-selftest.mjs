@@ -209,8 +209,10 @@ export function build(opts = {}) {
     k2.push(allowed(at(W2, 11.95), DEMO, true, R));
     if (opts.g6KSignRow) k2.push(agentReq(at(W2, 12.5), { direction: "served", peer_device_uuid: R, correlation_id: corr, message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
     if (opts.g6Boot) k2.push(boot(at(W2, 12.8)));
+    const kClose = agentClose(at(W2, 13.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: R_HEX });
+    if (opts.g6CloseFirst) k2.push(kClose);
     if (!opts.g6InstallEarly) k2.push(install);
-    k2.push(agentClose(at(W2, 13.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: R_HEX }));
+    if (!opts.g6CloseFirst) k2.push(kClose);
     r2.push(agentReq(at(W2, 13.6), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, message_type: 13, request_index: 2, outcome: "refused", reason: "stream_lost", key_fingerprint: DEMO_FP }));
     r2.push(agentClose(at(W2, 13.61), { direction: "dialed", peer_device_uuid: K, correlation_id: corr, reason: "mesh_closed", requests: 3 }));
     if (opts.g6Leak) k2.push(agentReq(at(W2, 20), { direction: "served", peer_device_uuid: R, correlation_id: "c-leak", message_type: 13, request_index: 2, grant_id: DEMO, presenting_endpoint_id: R_HEX }));
@@ -238,10 +240,13 @@ export function build(opts = {}) {
     // before the dial driver's polled `t_close_observed` (113.7) — accepted;
     // the mutation moves it before the close.
     x2.push({ timestamp: iso(at(W2, opts.xSelfInstall ? 112.5 : 113.65)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "coordinator" } });
-    k2.push({ timestamp: iso(at(W2, 113.0)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "file" } });
+    const snap25 = { timestamp: iso(at(W2, 113.0)), event_kind: "mesh.snapshot_installed", payload: { epoch: 25, members: 8, source: "file" } };
+    const kClose = agentClose(at(W2, 113.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: X_HEX });
+    if (opts.g6CloseFirst) k2.push(kClose);
+    k2.push(snap25);
     const set7 = { timestamp: iso(at(W2, 114.0)), event_kind: "grant.set_installed", payload: { seq: 7, revoked_grant_ids: [COUNTED, CONTROL, DETACH_GRANT_ID, SECOND], records_verified: 6, source: "file", issued_at_unix: B_ISSUED } };
     if (opts.set7BeforeClose) k2.push(set7);
-    k2.push(agentClose(at(W2, 113.5), { direction: "served", correlation_id: corr, reason: "mesh_closed", requests: 3, presenting_endpoint_id: X_HEX }));
+    if (!opts.g6CloseFirst) k2.push(kClose);
     if (!opts.set7BeforeClose) k2.push(set7);
     // The install tick judges the new set and, with 30-day certs, reports it
     // aging at once — carrying B's re-minted cert deadline.
@@ -488,7 +493,8 @@ export const MUTATIONS = [
   ["g6 omission no seq-6 install", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_installed" && p.seq === 6).payload.seq = 66; }, "grant.set_installed{seq 6} row(s) on K, expected one"],
   ["g6 omission the wrong record revoked", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.set_installed" && p.seq === 6).payload.revoked_grant_ids = [CONTROL]; }, "seq 6 revokes"],
   ["g6 omission the verdict uncounted", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "grant.allowed" && p.grant_id === DEMO).payload.counted = false; }, `expected one grant.allowed{${DEMO}, counted:true}`],
-  ["g6 omission the install before the verdict", opt({ g6InstallEarly: true }), "expected verdict < install < close"],
+  ["g6 omission the install before the verdict", opt({ g6InstallEarly: true }), "expected verdict < install"],
+  ["g6 omission the close before the rename", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).timestamp = iso(at(W2, 12.08)); }, "g6 omission: the close predates the hold's rename"],
   ["g6 omission K's close counts every request", (B) => { find(B, "odin-dev-w2", closeOf("c-om")).payload.requests = 2; }, "one received request with no row"],
   ["g6 omission a restart between", opt({ g6Boot: true }), "the close came from a restart"],
   ["g6 omission a sign released after the install", opt({ g6Leak: true }), "a signature was released"],
@@ -496,16 +502,38 @@ export const MUTATIONS = [
   ["g6 omission the twin signed", (B) => { B.F["M4.6-g6-omission-twin.json"].exit = 0; }, "the omission twin exited 0"],
   ["g6 omission the twin was offered the key", (B) => { find(B, "odin-dev-w2", byCorr("c-om-twin", 11)).payload.identities_withheld = 0; }, "expected exactly one key fewer"],
   ["g6 omission the control sign failed", (B) => { B.F["M4.6-g6-omission-twin.json"].control.exit = 255; }, "the control sign after the omission exited 255"],
+  ["g6 omission no control run", (B) => { delete B.F["M4.6-g6-omission-twin.json"].control; }, "the control sign after the omission is missing"],
+  ["g6 omission control exit without rows", (B) => {
+    for (const seat of ["mac-dev-w2", "odin-dev-w2"]) B.H[seat] = B.H[seat].filter((r) => r.payload.correlation_id !== "c-om-ctrl");
+  }, "control has 0 dialed streams"],
+  ["g6 omission control before the twin", (B) => { B.F["M4.6-g6-omission-twin.json"].control.t_start = iso(at(W2, 29)); }, "control brackets must follow the omission twin"],
+  ["g6 omission control refused on R", (B) => { find(B, "mac-dev-w2", byCorr("c-om-ctrl", 13)).payload.outcome = "refused"; }, "control on R: stream c-om-ctrl has a request not served"],
+  ["g6 omission control without K's twin", (B) => { B.H["odin-dev-w2"] = B.H["odin-dev-w2"].filter((r) => r.payload.correlation_id !== "c-om-ctrl"); }, "control streams do not join"],
+  ["g6 omission control for another requester", (B) => { find(B, "odin-dev-w2", byCorr("c-om-ctrl", 11)).payload.peer_device_uuid = X; }, "control is not R's post-release stream on K"],
+  ["g6 omission control before the install", (B) => {
+    const rows = B.H["odin-dev-w2"], control = rows.filter((r) => r.payload.correlation_id === "c-om-ctrl");
+    B.H["odin-dev-w2"] = [...control, ...rows.filter((r) => r.payload.correlation_id !== "c-om-ctrl")];
+  }, "control is not R's post-release stream on K"],
+  ["g6 omission control counted", (B) => {
+    const rows = B.H["odin-dev-w2"], sign = find(B, "odin-dev-w2", byCorr("c-om-ctrl", 13));
+    rows[rows.indexOf(sign) - 1].payload.counted = true;
+  }, "control on K: served sign"],
   // G6 detach.
   ["g6 detach no close this seat dialed", (B) => { B.F["M4.6-g6-detach-mesh-log-x.txt"] = B.F["M4.6-g6-detach-mesh-log-x.txt"].replace("direction=we_dialed", "direction=they_dialed"); B.F["M4.6-g6-detach-dial.json"].close_line = B.F["M4.6-g6-detach-mesh-log-x.txt"].split("\n")[0]; }, "no attributed close of a connection this seat dialed"],
   ["g6 detach X tore itself down", (B) => { B.F["M4.6-g6-detach-mesh-log-x.txt"] = B.F["M4.6-g6-detach-mesh-log-x.txt"].replaceAll('reason=peer_closed(code=2, reason="revoked")', "reason=revoked"); }, "shows no peer_closed(code=2, reason=\"revoked\")"],
   ["g6 detach X's teardown beside the attributed close", (B) => { B.F["M4.6-g6-detach-mesh-log-x.txt"] += `${logTs(at(W2, 113.57))}  INFO mesh: conn_closed peer=${K_HEX} direction=we_dialed reason=revoked\n`; }, "tore its own connection to K down"],
   ["g6 detach the snapshot keeps X", (B) => { find(B, "odin-dev-w2", (p, r) => r.event_kind === "mesh.snapshot_installed").payload.members = 9; }, "epoch 25 carries 9 members"],
   ["g6 detach the set before the close", opt({ set7BeforeClose: true }), "the membership clause must land first"],
+  ["g6 detach the close before the rename", (B) => { find(B, "odin-dev-w2", closeOf("c-de")).timestamp = iso(at(W2, 112.08)); }, "g6 detach: the close predates the hold's rename"],
   ["g6 detach X installed epoch 25 itself", opt({ xSelfInstall: true }), "tore itself down"],
   ["g6 detach the twin listed nothing", (B) => { B.F["M4.6-g6-detach-twin.json"].stderr = ""; }, "g6 detach: the detach twin exited 1"],
   ["g6 detach X's twin reason", (B) => { find(B, "x-w2", byCorr("c-de-twin", 11)).payload.reason = "no_matching_grant"; }, "expected one refused peer_unreachable"],
   ["g6 detach K still answers X", opt({ kRowForXAfter25: true }), "K row(s) for X after epoch 25"],
+  ["checkpoint conflicting overlapping harvest", (B) => {
+    const ix = B.H["odin-dev-w1"].findIndex((r) => r.event_kind === "agent.request" && r.payload.message_type === 13);
+    const row = B.H["odin-dev-w1"][ix];
+    B.F["M4.6-demo-audit-odin-dev.jsonl"].push({ sequence: 24_200 + ix, ...row, payload: { ...row.payload, duration_us: 0 } });
+  }, "two harvests disagree at sequence"],
   // The demo.
   ["demo a witness missing", (B) => { B.F["M4.6-demo.cast"] = undefined; }, "demo: missing witness file"],
   ["demo the typescript empty", (B) => { B.F["M4.6-demo-typescript.txt"] = "  \n"; }, "the typescript is empty"],
@@ -547,9 +575,9 @@ export const RECORD_MUTATIONS = [
   ["the verdict reworded", (r) => { r.verdict = "FAIL"; }, "verdict"],
 ];
 
-/// A LITERAL: 143 transcript mutations + 8 record mutations + the two-line
+/// A LITERAL: 145 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 153;
+export const EXPECTED_MUTATIONS = 164;
 
 // --- the runner ---------------------------------------------------------------
 
@@ -579,6 +607,22 @@ export function selfTest() {
     assert.equal(rJumped.derivation.legs.g5.net_us.p95, 1000 - 1400, "the path term is K's, untouched by R's jump");
     assert.equal(L.budget.control_signs_incl_g5, 32 + 25 + 20, "window 1's control signs on K: G5's, the budget's, the Checkpoint's AVF tier");
     assert.equal(L.checkpoint.total_forwarded_signs, 40);
+    assert.equal(L.checkpoint.cross_seat_sign_ops["odin-dev"].served_signs, 101,
+      "the whole-window count includes the demo's three signs in its separate harvest");
+    {
+      // A separate harvest may overlap the window's chain; the shared sign
+      // must contribute exactly once, including to its latency distribution.
+      const rows = readFileSync(join(dir, "M4.6-odin-dev-w1-audit.jsonl"), "utf8").trim().split("\n").map((s) => JSON.parse(s));
+      const shared = rows.find((r) => r.event_kind === "agent.request" && r.payload.message_type === 13);
+      const path = join(dir, "M4.6-demo-audit-odin-dev.jsonl");
+      const original = readFileSync(path, "utf8");
+      writeFileSync(path, original + JSON.stringify(shared) + "\n");
+      const overlap = derive(dir);
+      assert.deepEqual(overlap.problems, []);
+      assert.deepEqual(overlap.derivation.legs.checkpoint.cross_seat_sign_ops, L.checkpoint.cross_seat_sign_ops,
+        "overlapping harvests count each chain row once");
+      writeFileSync(path, original);
+    }
     assert.equal(L.g6_omission.k.close_requests, 3, "two rows + the cancelled sign");
     assert.equal(L.g6_omission.k.close_reason, "mesh_closed");
     assert.deepEqual(L.g6_omission.twin.identities_after, { answered: 2, withheld: 2 }, "exactly one key fewer than the held stream's 3/1");
@@ -594,6 +638,18 @@ export function selfTest() {
     if (ka.problems.length) throw new Error(`an unattributed close refused the leg: ${JSON.stringify(ka.problems)}`);
     assert.deepEqual(ka.derivation.legs.g6_omission.other_closes_any_kind, ["keepalive_timeout"]);
     assert.equal(clean.derivation.head, HEAD);
+
+    // K's close row may be SEQUENCED before the install row (the install row
+    // and the close row are appended by different tasks; H0 does not order
+    // them). The discriminating content does not depend on that order, so
+    // the set still derives PASS, with the order recorded as it happened.
+    writeSet(dir, build({ g6CloseFirst: true }));
+    const closeFirst = derive(dir);
+    if (closeFirst.problems.length || closeFirst.verdict !== "PASS") throw new Error(`a close sequenced before the install refused the leg: ${JSON.stringify(closeFirst.problems)}`);
+    for (const leg of ["g6_omission", "g6_detach"]) {
+      const [, inst, close] = closeFirst.derivation.legs[leg].k.order;
+      assert(close < inst, `${leg}: the fixture sequences the close first`);
+    }
 
     // A RETAINED G5 and a failing demo read are honest outcomes: FINDINGS, never FAIL.
     writeSet(dir, build({ retainedG5: true }));

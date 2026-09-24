@@ -180,6 +180,18 @@ N additions with nothing pairing them (`future/0131`) — hand the approver an
 old → new table whose only deltas are the id and the window, and diff the
 renewed bindings against the PREVIOUS set's signed bindings at §5.
 
+**A member drop.** `--existing` lists the members who STAY; the leaving uuid
+is simply absent, and the new snapshot tombstones it (ADR 0030). Before
+composing, check that the leaving seat does not serve an embedded coordinator
+(`[mesh] serve_coordinator`): at gortyn/4.6 the scratch seat X did, and at
+the ceremony before its drop the key-holding seat re-fed the new epoch into
+X's coordinator 4 ms after its own file install, and three members took that
+epoch from X before agora — left on, X would have received the dropping
+epoch within milliseconds. Set `serve_coordinator = false` on the leaving
+seat and restart it first
+(`results/transcripts/M4.6-x-coordinator-off.txt`), so agora is the only
+coordinator the drop can travel through.
+
 ## 4. Phone: approve + sign
 
 EXPECT at import, in screen order — Membership (every continuing member
@@ -193,7 +205,16 @@ badges, the dynamic-pointer row for any class-bounded `any_model` scope),
 CHANGED with field-level old → new rows, the unchanged count. The approve
 button carries the counts.
 
-**ABORT:** any REVOKED row not intended; any CHANGED row whose field
+*As rendered at gortyn/4.6 (2026-09-23, two ceremonies — `future/0131`):* a
+member drop shows as ONE removal row by petname, and that petname TRUNCATES
+(`…3bfe6c8f5291 · bull…`) in the row naming who leaves — read the uuid suffix
+it does show against the leaving uuid in the manifest; a membership change
+shows no relay line, so nothing on screen says the relay set was carried; a
+window that is not a whole number of days renders as raw seconds
+(`(7596786 s)` where whole-day records read `(90 days)`).
+
+**ABORT:** any REVOKED row not intended; a membership removal whose uuid
+suffix is not the leaving member's; any CHANGED row whose field
 deltas read wider than intended (a hostile composer's widening renders
 here — that is what the rows are for); a NEW-user badge on a subject that
 should already be known; a revoke-everything toggle appearing at all when

@@ -28,13 +28,14 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: gortyn phase 4** (Γ — mesh agent forwarding; `docs/prds/gortyn/`;
-per its PRD header, 4.1–4.5 closed and 4.6 in progress). Fleet at epoch 23 /
-grant seq 5 / 9 members, proxd seats loopback-only behind the mesh (the
-Windows seats still answer on :22);
-enforcement `on` at mac-dev — STANDING — off elsewhere, so the re-mint before
-the certs lapse 2026-10-21 (every grant 2026-12-20) is load-bearing: under
-`on` a lapse is a silent git outage in sandboxes.
+**Open: none** — gortyn phases 1–4 CLOSED (`0.24.0`–`0.27.0`;
+`docs/prds/gortyn/`); the live factor channel (ADR 0034) is the next
+candidate, unplanned. Fleet at epoch 25 / grant seq 7 / 8 members, proxd seats
+loopback-only behind the mesh (the Windows seats still answer on :22);
+enforcement `on` at mac-dev — STANDING — off elsewhere, so the certs-only
+re-mint before the certs lapse 2026-10-23 (owed by 2026-10-16; every grant
+2026-12-20) is load-bearing: under `on` a lapse is a silent git outage in
+sandboxes.
 
 Registered audit kinds total **60**; workspace version **0.26.0** (the
 gortyn/phase-3 close). Closed phases: `docs/versioning.md` (phase↔version
@@ -236,15 +237,16 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
   outside; other backend-specific awaited cleanup remains inside, including
   Windows helper shutdown (`docs/future/0090`).
-- Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress) holds one
-  spare descriptor across `accept(2)` — best effort, never a guarantee — absorbs
-  transient/exhaustion faults, and ends only on a fatal one, at WARN or above
-  (invariants.md).
+- Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress, the host
+  agent door) holds one spare descriptor across `accept(2)` — best effort, never
+  a guarantee — absorbs transient/exhaustion faults, and ends only on a fatal
+  one, at WARN or above (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;
-  `capability_denied` is single-sited; the presence cap is re-checked per
-  REQUEST before any upstream contact, posture-blind.
+  `capability_denied` is single-sited — tag 28, then a forward's exact-target
+  `AgentForward{[target]}`, at the ONE site every door shares; the presence cap
+  is re-checked per REQUEST before any upstream contact, posture-blind.
 - SSH-agent brokering: attribution is the LISTENER's on every local tier and the
   CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client

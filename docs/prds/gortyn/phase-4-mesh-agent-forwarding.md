@@ -1,10 +1,63 @@
 # PRD: gortyn/phase-4 — mesh agent forwarding
 
-> **Status: OPEN** — decisions **LOCKED 2026-09-17** (this phase's planning
+> **Status: CLOSED (2026-09-23 — gortyn/4.6, the real-fleet close; workspace
+> `0.27.0`).** Decisions **LOCKED 2026-09-17** (this phase's planning
 > session; each discussed and greenlit one at a time, reasoning recorded
-> below); build opened 2026-09-17 with gortyn/4.1 on the `gortyn/phase-4`
-> feature branch. Per-item close texts P4-1 … P4-10: the dated
-> "Close texts (gortyn/4.1)" list under §Numbered normative items. Carved out of
+> below). Built on the `gortyn/phase-4` feature branch (#337) as gortyn/4.1
+> (the wire, inert — #336), 4.2 (the key-holding seat and its two-reviewer
+> security round — #338), 4.3 (tag 29 and the forwarding door — #342, #343,
+> #344), 4.3a (the referenced evidence schema — #345), 4.4 (the host door —
+> #346, #347, #348, #357), a fleet-ops window that is not a milestone (the
+> early ceremony of 2026-09-21, epoch 23 / grant seq 5, the first forwarding
+> and counted records — #352), 4.5 (Windows unchanged on mjolnir — #353,
+> #355), a whole-branch review (#359), then 4.6 (evaluate + close on the real
+> fleet — #358, #361 and the close). Phase-closed at `0.27.0` on the real
+> fleet: fourteen criteria, the eight hard ones all met, the one proposed
+> bracket unmet — **G5 RETAINED** at `p95(added − path RTT) ≤ 5 ms`, measured
+> 5,482 µs — **G6 MET** in both orderings for omission and detach, and the
+> Checkpoint recorded (KEEP); verdict **FINDINGS** (`results/M4.6.jsonl`,
+> `results/M4.6-real-fleet.md`, `results/transcripts/M4.6-*` — 145 files,
+> content root `722bead9…`, re-derived by the `m46-evidence` suite in the
+> panoptest `evidence` gate). Per-item close texts P4-1 … P4-54 and SR-1: the
+> dated "Close texts" block of each milestone, 4.1 through 4.5, under
+> §Numbered normative items; P4-55 … P4-60: the "Close texts (gortyn/4.6)"
+> block, which also carries the G5–G6 rulings.
+> Deferred, named (honest-close). **The certs lapse at ceremony B + 30 days —
+> 2026-10-23T20:41:00Z** — because member-cert validity is a 30-day constant
+> in the signer (`future/0130`); a certs-only ceremony is owed by 2026-10-16
+> (B + 23 d), every ceremony re-mints every cert for another 30 days, and at
+> `on` (mac-dev) a lapse is a silent git outage in sandboxes. **No forwarding
+> record is installed and `serve_agent` is unset on every seat**: ceremony B
+> omitted all four forwarding records by plan, so forwarding is a capability
+> the fleet can turn on, not one it runs. **G5 is instrument-qualified**: one
+> run, one host pair, and a path term that is the presence connection's
+> smoothed RTT — `path_report` names no connection kind (`future/0138`).
+> **The relayed-idle residual is answered, not open**: the demo's flipped
+> phase read `relay` on both of R's connections and both survived. **The
+> Checkpoint's N was scheduled, never organic**: all 134 forwarded signs of
+> 4.6 belong to a scheduled leg. **Firecracker was not exercised for
+> forwarding** (decision 13): the fleet legs cover the AVF and container
+> dialing tiers and the host door. **Windows has no tier**: the tenant is not
+> offered and both keys refuse startup (P4-54, observed on mjolnir). **The
+> demo's literal-name rule stands**: the host door wins for a literal
+> `<uuid>.mesh` name and loses to an operator's earlier `IdentityAgent` for a
+> short alias (P4-52). **X's identity is tombstoned** (ADR 0030): the scratch
+> seat `odin` (`7498fc38…`) cannot rejoin; `mac` stays the spare.
+> **`future/0111` stays open** — the budget leg avoided it by sequencing (no
+> set installed mid-leg), which is not a fix — and so does **`future/0084`**,
+> the supervisor's own refusal-row budget. **The close texts are audited and
+> re-pinned**: the all-sixty audit found one sub-obligation unpinned (P4-48's
+> startup WARN), five pinned in part, and close lines that named a test
+> without its splice (`future/0140`, resolved at this close by 142 recorded
+> splices, `results/M4.6-pins.md`); the `crates/` diff since the fielded head
+> is therefore TEST-ONLY, not empty. Tracked, each with its
+> own doc: `future/0122` (the per-door stream cap), `0125`–`0129`, `0131` (the
+> approval surface, extended at this close), `0132` (a pre-R39 Windows store
+> refuses its owner — mjolnir's re-seat needs it), `0133`–`0137` (the
+> whole-branch review's), and two filed at this close: `0138` and `0139`
+> (`enable`'s relative `Include`); `0140`, also filed here, is resolved.
+> Owner: DD.
+> *Opened 2026-09-17 with gortyn/4.1.* Carved out of
 > [gortyn/phase-3](phase-3-ssh-agent-brokering.md) on 2026-09-04: phase 3's
 > Increment 2 (mesh agent forwarding, gates G5–G6) moved here verbatim,
 > together with the joint demo
@@ -18,7 +71,7 @@
 > below: `Requester::Peer` inert (decision 3), the presence grant a
 > `UnitGrant` (decision 5), counted budgets unexercised (decision 11), the
 > prompt verdict refuses (decision 12), Firecracker without a fleet line and
-> Windows/HCS without a tier (decision 13). Owner: DD. Consumes phase 3's
+> Windows/HCS without a tier (decision 13). Consumes phase 3's
 > protocol core crate UNTOUCHED and its daemon door BEHAVIOUR-UNCHANGED for
 > the local tiers, the `ssh-signing` class's `requester_device_uuids`
 > dimension (a phase-1 v1 field), and phase 2's tenant, sweep and pin
@@ -1193,6 +1246,18 @@ verdict is CI run 35306588346 on PR #337.
   DISCRIMINATED: making the offer unconditional turns the fail-closed test
   red at "an unconfigured agent tenant must be UNREACHABLE, not merely
   refusing" (run `a22fe9a5-adfc-4f82-ab08-6b12fce315d7`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* one line per sub-obligation,
+  as the rule requires. (a) The ALPN offered iff a handler is configured —
+  above (`a22fe9a5`). (b) The literal freeze:
+  `alpn_registry_literals_are_frozen` red on the literal changed
+  (`20260923-223954Z-29270-000000`); `ConnKind::Agent` has no literal of its
+  own, so NEW `every_alpn_literal_routes_to_its_frozen_kind` freezes the route
+  by the wire bytes for all six kinds (red `20260923-225310Z-62286-000000`).
+  (c) The handler-off leg with EVERY other conditional service on:
+  `register_routes_agent_fail_closed_inbound_and_registers_the_outbound_dial_leg`,
+  strengthened (a mis-gated arm stayed green before it,
+  `20260923-224327Z-35232-000000`; red `20260923-225314Z-62601-000000`).
+  [`results/M4.6-pins.md` §P4-1](results/M4.6-pins.md#p4-1).
 - **P4-2 — the open frame.** Shipped: `correlation_id` canonical-checked,
   the attestation slot's `sandbox_id` canonical and `recipe_content_hash`
   64-lowercase-hex-or-empty, all judged in `decode_open` — the MESH layer
@@ -1212,6 +1277,15 @@ verdict is CI run 35306588346 on PR #337.
   understanding the bytes and a decode alone passes against a renumbered
   tag. `open-full.bin` is 144 bytes, independently confirming the normative
   surface's own computation.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* every open-frame rule has its
+  own splice and red on `the_open_frames_field_rules` (five runs), the absent
+  decision body on `a_violating_decision_is_a_protocol_error_and_resets`
+  (`20260923-224404Z-37513-000000`), the vectors on
+  `agent_wire_vectors_are_byte_identical`; "unknown fields ignored" stayed
+  green on the prost-direct test and is pinned by NEW
+  `an_open_with_an_unknown_field_is_accepted_over_the_serving_path` (red
+  `20260923-225320Z-62831-000000`). [`results/M4.6-pins.md`
+  §P4-2](results/M4.6-pins.md#p4-2).
 - **P4-3 — the caps.** Shipped: `AGENT_OPEN_MAX_LEN` 1,024 and
   `AGENT_MAX_FRAME_LEN` 262,208 (the broker's 262,144 + 64), both enforced
   on the LENGTH CLAIM before the body is sized, by the agent module's own
@@ -1236,6 +1310,9 @@ verdict is CI run 35306588346 on PR #337.
   must be refused on the HEADER" (run
   `fe31ae8e-a7e9-4bd4-9b5c-66195593c93c`). The test bounds its own read
   deliberately, so that failure mode is an assertion rather than a hang.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the maximal frame, one byte
+  more (the read bounded first) and both inner-message bounds, each with its
+  own red. [`results/M4.6-pins.md` §P4-3](results/M4.6-pins.md#p4-3).
 - **P4-4 — the state machine.** Shipped: a second `request` while one is
   pending ends the stream before any verdict, upstream contact or spend FOR
   THAT SECOND REQUEST (the first's spend, if any, stands); each recognized
@@ -1250,6 +1327,11 @@ verdict is CI run 35306588346 on PR #337.
   more than a cadence interval, and the cadence still fires from
   ACCEPTANCE. DISCRIMINATED: tolerating any frame while a request is pending
   turns the sequencing test red (run `658fb602-d6b0-4317-94c3-9f047ac6c0a2`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* each wrong-direction arm, the
+  ignored body (the test strengthened to name "the stream stays up") and
+  "resets no timer" (a same-instant tie narrowed, red
+  `20260923-225344Z-63889-000000`). [`results/M4.6-pins.md`
+  §P4-4](results/M4.6-pins.md#p4-4).
 - **P4-5 — the first-frame timeout.** Shipped: `FIRST_FRAME_TIMEOUT` 30 s on
   the open and on the dialer's decision read, ending THAT STREAM only — a
   broken stream is not authority to close a connection. Differs from the
@@ -1257,6 +1339,14 @@ verdict is CI run 35306588346 on PR #337.
   `a_silent_open_times_out_and_ends_only_that_stream`, which additionally
   asserts the stream reported NOTHING through `ended` — an unaccepted stream
   writes no close row.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the server timeout
+  (`20260923-224553Z-42434-000000`); "that stream only" at the server — NEW
+  `a_first_frame_timeout_leaves_the_connections_other_streams_up` (red
+  `20260923-225544Z-69924-000000`) — and at the dialer, where
+  `a_silent_key_holding_seat_times_the_handshake_out` now asserts the
+  connection's close log empty (red `20260923-225358Z-64368-000000`). Both had
+  stayed green before. [`results/M4.6-pins.md`
+  §P4-5](results/M4.6-pins.md#p4-5).
 - **P4-6 — a refusal ends at most the stream, and a violation RESETS.**
   Shipped: open-time and per-request refusals leave the connection standing;
   `ended` exactly once per accepted stream with the observed
@@ -1290,6 +1380,15 @@ verdict is CI run 35306588346 on PR #337.
   eof" and at "a violation row must RESET the stream, never let it FIN"
   (run `61a058ba-8c94-4e9d-a875-348895a8d99e`; the pre-fix all-green run was
   `a2cbcd8f-a76a-4895-ba46-ad4d67fc7485`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the connection survives an
+  open refusal (the handler's and `malformed`) and a request refusal — NEW
+  `a_refusal_ends_at_most_its_stream_and_the_connection_stands` — and `ended`
+  is never called for an unaccepted stream — NEW
+  `an_acceptance_that_cannot_be_written_never_reports_ended`; the typed
+  refusal, `End`, the FIN and "exactly once" each have a recorded red. The
+  server's only teardown lever is the connection-shared `closing` token, which
+  no single-stream test could catch. [`results/M4.6-pins.md`
+  §P4-6](results/M4.6-pins.md#p4-6).
 - **P4-7 — the per-peer bounds.** Shipped: `AGENT_PEER_STREAM_LIMIT` = 64
   concurrent streams per PEER across all that peer's agent connections, held
   by the supervisor in `agent_slots` and consulted in the serve loop's
@@ -1333,6 +1432,11 @@ verdict is CI run 35306588346 on PR #337.
   records what a seat with several doors meets. The record is left as
   committed: its author-sourced fields are historical statements about a
   run (`tools/evidence/README.md`), so the correction lives here.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the typed stream bound,
+  "never a hang" (the read bounded first), the connections untouched, and —
+  strengthened — their STREAMS untouched (red
+  `20260923-225440Z-66745-000000`). [`results/M4.6-pins.md`
+  §P4-7](results/M4.6-pins.md#p4-7).
 - **P4-8 — the progress cadence, the gap timeout, and the MEASUREMENT.**
   (a) Shipped: `AgentProgress` every 10 s from ACCEPTANCE until the stream
   ends, idle streams included; the first tick is suppressed so the cadence
@@ -1369,6 +1473,16 @@ verdict is CI run 35306588346 on PR #337.
   `evidence.mjs resolve M4.1 P4-8` still prints this item as it read at
   `7c961290`, without this paragraph. That is by design: a record resolves
   at its own rev, and this paragraph is where the correction lives.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* one line per sub-obligation.
+  (a) The cadence — above (`7dc29298`). (b) The dialer's gap timeout, which
+  this text recorded as unrun: reset by a recognized frame
+  (`20260923-224730Z-48191-000000`), ONLY by one on the request path
+  (`20260923-224737Z-48651-000000`) and the idle path
+  (`20260923-224741Z-48841-000000`), armed for the stream's whole life
+  (`20260923-224745Z-49186-000000`), and ending the stream
+  (`20260923-224750Z-49589-000000`). (c) The idle-outlives-QUIC measurement —
+  a measurement, recorded above. (d) The tree comment — above.
+  [`results/M4.6-pins.md` §P4-8](results/M4.6-pins.md#p4-8).
 - **P4-9 — no 0-RTT.** Shipped: nothing, which is the point — the mechanism
   lives in `proxenos-ipc`'s dial, shared by every ALPN, so there is no
   agent-specific dial to assert about. Pinned by
@@ -1414,6 +1528,14 @@ verdict is CI run 35306588346 on PR #337.
   install-wake ordering test at "the record-time re-check refuses, so the
   upstream is never contacted" (run
   `e2d4a464-47fb-4e79-8757-f2fc47438034`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the sweep sparing every other
+  kind (`20260923-224756Z-50200-000000`), and the clause's own kind and
+  direction conjuncts — the conjunct splice that stayed green at 4.1
+  (`4584946f`) now reds NEW
+  `the_agent_clause_spares_a_non_serving_entry_even_holding_a_record`
+  (`20260923-225448Z-67193-000000`, `20260923-225456Z-67734-000000`); zero
+  records survive; the install wake sweeps untick'd. [`results/M4.6-pins.md`
+  §P4-10](results/M4.6-pins.md#p4-10).
 
 *The P4-8 measurement (2026-09-17, thor / macOS, iroh 1.0.1 + noq 1.0.1,
 loopback, `RelayMode::Disabled`, direct path).* One accepted stream, silent
@@ -1488,6 +1610,12 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   DISCRIMINATED: caching the uuid at open (a `cached_requester` field
   consulted before `resolve`) reds it — the re-bound endpoint is still judged
   as the peer it was at open (run `81c8f692-a0ff-4840-a8f4-9202e077237f`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* NEW
+  `the_correlation_id_never_resolves_the_requester`, per request and at open
+  (a resolution keyed on the open's `correlation_id` stayed green on every
+  other test; reds `20260923-230854Z-95005-000000`,
+  `20260923-230900Z-95123-000000`). [`results/M4.6-pins.md`
+  §P4-11](results/M4.6-pins.md#p4-11).
 - **P4-12 — an unresolvable peer.** Shipped: `peer_not_member` at open, one
   budgeted `grant.denied` carrying the hex presenting endpoint and an empty
   `peer_device_uuid`, no upstream contact. Differs from the spec in one
@@ -1499,6 +1627,9 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   DISCRIMINATED: defaulting the unresolved name to a placeholder instead of
   refusing reds it at "the name did not resolve" (run
   `b7e1a7dc-c737-427c-884b-ebaf3cb84861`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the endpoint on
+  `grant.denied` (`20260923-230906Z-95245-000000`). [`results/M4.6-pins.md`
+  §P4-12](results/M4.6-pins.md#p4-12).
 - **P4-13 — an expired requester cert.** Shipped: `resolve` reads
   `not_after_of` from the request's own snapshot and refuses `peer_not_member`
   inclusive of the instant, at open and per request; `None` means "not a
@@ -1507,6 +1638,13 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   `a_requester_whose_cert_expired_per_the_snapshot_is_refused`.
   DISCRIMINATED: dropping the `not_after >= now` clause reds it (run
   `ed01df37-2e99-4443-acb1-2f4444cbc2c5`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* `ed01df37` is the OPEN leg
+  (it spliced the shared `resolve()`, and its test drives only `open()`); each
+  leg now has its own call-site splice — open `20260923-230912Z-95362-000000`,
+  per request (the uncited
+  `a_lapsed_requester_is_refused_per_request_and_retains_nothing`)
+  `20260923-230917Z-95474-000000`. [`results/M4.6-pins.md`
+  §P4-13](results/M4.6-pins.md#p4-13).
 - **P4-14 — self-dial.** Shipped: refused at open before any verdict,
   spending nothing, against `local_seat` resolved from the SAME snapshot
   rather than from the plane's live handle. Differs from the spec: nothing.
@@ -1529,6 +1667,10 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   `b7971a22-cdaa-429e-91f2-9bd1ef15e008`). The identities leg is the one that
   matters: such a stream records no key, so the sweep has nothing to act on
   and would serve it, empty, until detach.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the prompt-only requester
+  opens; the seat's own faults keep their reasons at open and — strengthened —
+  per request (red `20260923-230934Z-95850-000000`). [`results/M4.6-pins.md`
+  §P4-15](results/M4.6-pins.md#p4-15).
 - **P4-16 — enforced at every posture, at all FIVE of decision 4's sites.**
   Shipped: `enforced = matches!(request.requester, Requester::Peer(_))` gates
   both posture short-circuits in `signing.rs`, and `advisory: false` is fixed
@@ -1556,6 +1698,13 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   only LIE on the chain — invisible to every other pin. The dedicated
   `an_open_time_refusal_is_never_advisory_at_any_posture` runs all three
   postures and is what turns the splice red.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* one splice per short-circuit
+  (`20260923-230939Z-95973-000000`, `20260923-230946Z-96105-000000`). The run
+  `2e782e78` cited above is ALSO cited in P4-17/P4-18: it was two different
+  splices on two different assertions of the same test — this item's half (the
+  identities `Coverage` set advisory from the posture) re-run as
+  `20260923-230952Z-96226-000000`. [`results/M4.6-pins.md`
+  §P4-16](results/M4.6-pins.md#p4-16).
 - **P4-17 — the identities answer.** Shipped: `upstream ∩ covered(Peer(x))`
   at every posture, from the request's snapshot, comments rewritten to
   fingerprints so no operator label crosses. Differs from the spec: nothing.
@@ -1566,6 +1715,12 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   is pinned INDEPENDENTLY of the pre-check's input, since the two are
   different lists — handing the answer the named list exposes the withheld key
   (run `2e782e78-d56e-4e33-bc92-1530e3588e9b`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* non-empty at `off` (an empty
+  standing list, the mesh path's equivalent of the `keys()` splice:
+  `20260923-230957Z-96342-000000`), comments rewritten to fingerprints
+  (`20260923-231003Z-96466-000000`), and `2e782e78`'s other half — the filter
+  handed the named list — re-run as `20260923-231011Z-96601-000000`.
+  [`results/M4.6-pins.md` §P4-17](results/M4.6-pins.md#p4-17).
 - **P4-18 — a prompt-only key is withheld but reaches the verdict.** Shipped:
   the pre-check reads the NAMED keys (prompt-marked included), so the core
   admits the request and the verdict answers `prompt_unavailable`; the
@@ -1577,6 +1732,9 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   the whole reason the two reads differ — and handing the identities filter
   the named list exposes the prompt-only key (run
   `2e782e78-d56e-4e33-bc92-1530e3588e9b`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the identities half of the
+  double-cited `2e782e78` is re-run as `20260923-231011Z-96601-000000`
+  ([`results/M4.6-pins.md` §P4-17](results/M4.6-pins.md#p4-17)).
 - **P4-19 — the sole authority parser, per stream.** Shipped: each session
   owns a `Connection`, the received message is re-framed with the core's own
   `encode_frame` and pushed through it, and every request is judged there
@@ -1599,6 +1757,13 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   keeping: a forwarding-marked bind is refused TYPED here
   (`bind_forwarding`), not answered with the core's failure as the local door
   answers it — stricter, and required by P4-20.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the session mismatch and the
+  renderable-scalar rule each have a splice (the latter reds only at the
+  test's row assertion — the verdict refuses a non-`git` namespace anyway);
+  NEW `an_unverifiable_bind_is_refused_here_with_zero_upstream_contact` names
+  the refusal, the zero upstream contact and — green on everything else before
+  it — that the bind proves nothing (red `20260923-231040Z-97203-000000`).
+  [`results/M4.6-pins.md` §P4-19](results/M4.6-pins.md#p4-19).
 - **P4-20 — refusals cross typed.** Shipped: every refusal the seat makes
   crosses as `refused{reason}` and the core's FAILURE reply is discarded.
   **Corrected by the security review:** the original text went on "so a `reply`
@@ -1635,6 +1800,10 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   reds both (run `a0ab6d67-ebe0-490b-97e5-03097ae731d9`); ignoring the
   acknowledgment's error reds the second (run
   `11e1cb0f-3bfd-483c-93b8-94fc54c73232`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* no terminal row
+  (`20260923-231048Z-97344-000000`) and the spend standing
+  (`20260923-231056Z-97480-000000`), each its own splice.
+  [`results/M4.6-pins.md` §P4-21](results/M4.6-pins.md#p4-21).
 - **P4-22 — one upstream connection per stream.** Shipped: lazily dialed,
   never pooled, closed with the stream, and each stream carries its own fresh
   `connection_id` on the chain rather than the dialer's asserted
@@ -1649,6 +1818,10 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   The pin now drives two concurrent sessions, records two actual Unix socket
   accepts and their request histories, closes one session and observes its
   upstream EOF, then proves the other still signs on its original socket.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* never shared
+  (`20260923-231102Z-97596-000000`) and closing with its stream
+  (`20260923-231108Z-97722-000000`) — the old `699faf39` "did not test
+  pooling". [`results/M4.6-pins.md` §P4-22](results/M4.6-pins.md#p4-22).
 - **P4-23 — retention.** Shipped: `retains_key` answers from
   `covered_signing_keys_against(Peer(x))` on the snapshot it is handed; it
   never spends, has no advisory collapse, and an unresolvable peer retains
@@ -1664,6 +1837,10 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   `9db4cdaf-604c-41a9-8fb0-0064c5b38fe5`); an unresolvable peer retaining (run
   `ab5ba2d6-f977-4e36-9edd-ca126eae07d1`); retention ignoring the record's
   validity window (run `2df1b44e-5fd4-46b9-99f8-66f720467350`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* retention through the
+  SPENDING verdict reds `retention_never_spends_…`
+  (`20260923-231117Z-97873-000000`). [`results/M4.6-pins.md`
+  §P4-23](results/M4.6-pins.md#p4-23).
 - **P4-24 — G6, THE MILESTONE'S GATE, both orderings, omission AND detach.**
   Shipped: a real `MeshSupervisor` and a real `KernelAgentHandler` over two
   in-process iroh endpoints on loopback, with a raw dialer speaking the wire
@@ -1704,6 +1881,13 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   serve loop that awaits the pending request on a closing connection passes
   every dialer-side read and fails this at "K recorded a request after the
   revocation" (run `20260922-195150Z-70772-000000`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the revoke-then-request legs,
+  which stayed green under every in-flight splice: omission reds on the
+  per-request naming gate (`20260923-231123Z-97999-000000`); detach is
+  over-determined (five independent refusals), so only a compound splice — an
+  open-time membership snapshot AND the key record skipped — reds it
+  (`20260923-231130Z-98131-000000`). [`results/M4.6-pins.md`
+  §P4-24](results/M4.6-pins.md#p4-24).
 - **P4-25 — spend at the verdict, cancellation inherits the local contract.**
   Shipped: the spend and `grant.allowed` are durable in the detached task; the
   outcome row is handed to its detached writer BEFORE the reply frame is
@@ -1718,6 +1902,10 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   `cancelled_counted_allow_keeps_spend_and_no_terminal_request_row` drives a
   real counted grant through cancellation during the allowed-row append and
   during the upstream wait, then proves a retry is `budget_exhausted`.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the spend under cancellation,
+  no row on cancellation, the row before the reply and its detached writer —
+  each its own splice (the two opaque `unwrap`s now name the property).
+  [`results/M4.6-pins.md` §P4-25](results/M4.6-pins.md#p4-25).
 - **P4-26 — the turn and the cap.** Shipped: the per-peer TURN is a
   `Semaphore` of one owned by the mesh layer, taken before the snapshot and
   released after the reply or refused frame is written or the stream ends,
@@ -1740,6 +1928,14 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   `14a1590d-9dc5-41aa-bd26-18b08c02e86a`) because the capacity request
   proceeded to the held upstream; a 2 s bound whose `expect` names the cause
   now makes both fail in about a second.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the turn before the verdict
+  (`20260923-224824Z-51290-000000`); the pin this text prescribes — NEW
+  `the_turn_is_released_only_after_the_reply_write`, a reply parked on a
+  64-byte pipe (a release before the write stayed green on the old test; red
+  `20260923-225713Z-73888-000000`) — and NEW
+  `a_queued_request_is_judged_against_the_set_current_when_its_turn_comes`
+  (red `20260923-225721Z-74106-000000`). [`results/M4.6-pins.md`
+  §P4-26](results/M4.6-pins.md#p4-26).
 - **P4-27 — the refusal-row budget.** Shipped: per (peer, reason) per 60 s
   window, clock-keyed so a restart lands in the same bucket, with the EVENT as
   the unit — a `grant.denied` + `agent.request` pair debits once and is
@@ -1785,6 +1981,17 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   original outcome budgeting makes
   `spent_requests_keep_outcomes_when_upstream_is_unavailable` fail with four
   rows for six consumed uses (run `16cbb535-bf71-46e1-acf0-51627e3d363d`).
+  *Corrected 2026-09-23 (gortyn/4.6, the all-sixty audit).* "Upstream
+  failures after a spend are unbudgeted" is exact, and narrower than it may
+  read: the exemption keys on the SPEND, not the allow — a refusal is
+  budgeted unless its verdict consumed a counted use
+  (`budgeted = refused.is_some() && !spent`, `mesh_agent.rs`), so an upstream
+  failure after an UNCOUNTED allow is budgeted like any refusal. That
+  narrower rule is pinned by `uncounted_upstream_refusals_still_obey_the_budget`
+  (`mesh_agent/tests/security_review.rs`), which this text did not name. The
+  second reviewer's `an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails`
+  passes only because it installs a COUNTED record (`Some(64)`); its name
+  overstates the landed rule.
 
   The SECOND reviewer's tests for the same two defects are kept beside them and
   pass against this implementation:
@@ -1805,6 +2012,12 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   replacement cannot erase the in-flight spend marker. The local door's
   cancellation and advisory contracts are unchanged. No wire or custody
   change; the additional retained context is existing audit metadata only.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the per-REASON bucket, the
+  open-time single row, cancellation keeping the pair, and the `suppressed`
+  tally at all four writers — unpinned before: every handler-level pin ran in
+  one window, where the tally is zero — NEW
+  `a_withheld_tally_rides_the_next_written_row_of_each_writer`.
+  [`results/M4.6-pins.md` §P4-27](results/M4.6-pins.md#p4-27).
 - **P4-28 — `serve_agent`.** Shipped: absent is OFF; set with no resolvable
   upstream refuses startup naming both keys; set on Windows refuses startup;
   when set, startup WARNs one line per installed record naming a peer
@@ -1833,6 +2046,16 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   request clock. Extending the same pin with a scheduled record and its
   unchanged refresh failed before this correction with two warnings instead
   of three (run `5c5d34b5-a4f7-410f-8f1f-15a24efc4288`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* each refusal arm its own
+  splice (the old `cfb3e178` was one splice for both); "absent is OFF" end to
+  end — NEW `tests/integration/serve_agent_e2e.rs`, two real proxds differing
+  only in `serve_agent` (flipping `main.rs`'s `unwrap_or(false)` left the
+  three config pins green, `20260923-230122Z-83346-000000`; red
+  `20260923-225402Z-64928-000000`) — which also pins the startup "unknown"
+  WARN at its call site; the call site's `cfg!(target_os = "windows")` by a
+  `main.rs` scrape. The default is read twice (the refusal and the wiring);
+  both copies are now pinned. [`results/M4.6-pins.md`
+  §P4-28](results/M4.6-pins.md#p4-28).
 - **P4-29 — the audit surface.** Shipped: the request payload's appends 27–34
   plus `presenting_endpoint_id = 35`, the closed payload's 6–8 plus
   `presenting_endpoint_id = 9`, `GrantDeniedPayload.suppressed` 7, both
@@ -1884,6 +2107,11 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   `26e048bd-8637-4b38-bb6a-dddbb912687b`); the close row budgeted (run
   `293fe745-3028-40c0-a349-336d5b0a222b`); the registered array drifting from
   the broker's vocabulary (run `c9d94200-9293-46ad-8aa1-4454cf349d54`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* all-`None` actors
+  (`20260923-231256Z-99745-000000`, through `actor_task`: the other two
+  columns are foreign keys, so a splice there loses the row instead); the
+  canonical `correlation_id` is judged only in the mesh decoder (P4-2's runs).
+  [`results/M4.6-pins.md` §P4-29](results/M4.6-pins.md#p4-29).
 - **P4-30 — the attested slot is never an authorization input.** Shipped:
   `AgentOpen.principal` is recorded on every row and consulted by nothing; the
   verdict is invariant under every value including absent. Differs from the
@@ -1964,6 +2192,10 @@ are local `cargo-nextest` ids on the 4.2 and review worktrees.*
   within-share takes alone, and then every other member's first upstream
   contact is refused. Omission cuts them only at their next request, as
   above.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the share, the reserve
+  refused past it, the reserve within it, and the count returned on close —
+  the two uncited tests, four splices. [`results/M4.6-pins.md`
+  §SR-1](results/M4.6-pins.md#sr-1).
 - **P4-31 — the local tiers are behaviour-unchanged.** Shipped: nothing, which
   is the point. VERIFIED rather than spliced, because the obligation is the
   absence of a change: `git diff gortyn/phase-4...HEAD --
@@ -2708,6 +2940,12 @@ and records the plan's own mid-flight amendment:*
   `20260919-021619Z-66442-000000`, 2 failed); naming the forward capability
   on a presence denial (run `20260919-021625Z-66764-000000`); a second
   literal (run `20260919-021630Z-67090-000000`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* kind, holder, revoking tag 28
+  and "before any mesh contact" each spliced; posture-blind was unpinned
+  (every pin ran at `off`) — NEW
+  `the_capability_site_refuses_at_every_posture` (red
+  `20260923-224500Z-39925-000000`). [`results/M4.6-pins.md`
+  §P4-35](results/M4.6-pins.md#p4-35).
 - **P4-36 — no grant verdict, the seat's mode ignored.** Shipped:
   `PASS_THROUGH = Coverage { keys: &[], advisory: true }`, a `const`, at
   `next()` AND at `IdentitiesPending::answer`; `request_row` is handed the
@@ -2728,6 +2966,10 @@ and records the plan's own mid-flight amendment:*
   still withholds certificates and rewrites comments under `advisory`, so a
   version-skewed K that listed a certificate would have it stripped here —
   local hygiene, never local coverage.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* no verdict, identities
+  unfiltered, and the two blanked fields, each its own splice (each field is
+  blanked twice, in `request_row` and `stamp`). [`results/M4.6-pins.md`
+  §P4-36](results/M4.6-pins.md#p4-36).
 - **P4-37 — the crossing set, in order, K's replies, the slot always.**
   Shipped: the door's own `FrameDecoder` captures each raw frame BEFORE the
   driver; what crosses is `[type] ++ payload`; `crossing_reply(&Step)` is the
@@ -2745,6 +2987,11 @@ and records the plan's own mid-flight amendment:*
   locally-answered bind (run `20260919-021649Z-68165-000000`, 3 failed); no
   slot (run `20260919-021655Z-68439-000000`, 2 failed); a second length on
   the wire (run `20260919-021700Z-68711-000000`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* "in order" was unpinned for a
+  pipelined client (a LIFO drain stayed green) — NEW
+  `a_pipelined_crossing_set_crosses_in_the_clients_order` (red
+  `20260923-224654Z-45937-000000`). [`results/M4.6-pins.md`
+  §P4-37](results/M4.6-pins.md#p4-37).
 - **P4-38 — hygiene precedes forwarding; a taint closes the stream.** Pinned
   by
   `hygiene_refusals_put_nothing_on_the_mesh_and_a_taint_closes_an_open_stream`:
@@ -2755,6 +3002,10 @@ and records the plan's own mid-flight amendment:*
   stream open (run `20260919-021912Z-74445-000000`, against the landed
   taint rule); letting refused replies cross (run
   `20260919-021712Z-69341-000000`, 3 failed — the table and the proptest too).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* one splice per hygiene class
+  (the old `021712Z` was one for three); the tainted class is held twice (the
+  predicate and the taint's stream close). [`results/M4.6-pins.md`
+  §P4-38](results/M4.6-pins.md#p4-38).
 - **P4-39 — one connection ↔ one stream, for life.** Pinned by
   `a_lost_stream_fails_the_request_closes_the_connection_and_is_never_re_streamed`
   (three endings: a loss · a violation the client stream saw · a reply of the
@@ -2773,12 +3024,20 @@ and records the plan's own mid-flight amendment:*
   `20260919-021937Z-75358-000000` — two earlier attempts at this splice did
   not COMPILE and are `instrument_error`s, not evidence:
   `…021746Z-71048…`, `…021918Z-74716…`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* new connections after a loss
+  and a violation, and — strengthened — after an idle loss (a door-wide latch
+  stayed green; red `20260923-224904Z-53031-000000`). [`results/M4.6-pins.md`
+  §P4-39](results/M4.6-pins.md#p4-39).
 - **P4-40 — a refusal is final.** Pinned by
   `a_refusal_is_final_relayed_through_the_gate_and_never_falls_back`: one
   frame per request, the stream and the connection stand through two
   refusals, and this seat's OWN agent — configured in the rig, and recording —
   is never contacted; structurally by the scrape above. DISCRIMINATED: one
   retry on a refusal (run `20260919-021748Z-71108-000000`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* no local fallback (the
+  behavioural test and the scrape both red), no reply rewrite, no refusal
+  rewrite, no rewrite-and-resend — each its own splice.
+  [`results/M4.6-pins.md` §P4-40](results/M4.6-pins.md#p4-40).
 - **P4-41 — the relay gate.** Shipped: `relayed_reason(&str) -> &'static
   str`, the exact predicate (`AGENT_REQUEST_REASONS ∪ GRANT_DENIAL_REASONS`,
   else `unregistered_refusal_reason`), returning the LOCAL string so no remote
@@ -2792,6 +3051,9 @@ and records the plan's own mid-flight amendment:*
   `20260919-021758Z-71675-000000`, 2 failed). Noted: the second disjunct is
   redundant TODAY (all twelve grant reasons are also in the request array);
   it is kept because the PRD states the predicate.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* only the FAILURE byte
+  (`20260923-225032Z-57002-000000`). [`results/M4.6-pins.md`
+  §P4-41](results/M4.6-pins.md#p4-41).
 - **P4-42 — a path failure is never `upstream_*`.** Shipped: the pendings are
   resolved through the core's own terminals (`unavailable()`), then the row's
   `outcome`/`reason`/`detail` are overridden by the door's mapping. Pinned by
@@ -2808,6 +3070,11 @@ and records the plan's own mid-flight amendment:*
   `self_dial`, no index, no correlation id, close `mesh_closed`).
   DISCRIMINATED: removing the check (run `20260919-021807Z-72194-000000`).
   S4c's rig owes the supervisor-level zero-`AgentDial` assertion.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the G5 rig leg, run: zero
+  opens at a real supervisor (`20260923-225055Z-57899-000000`). The
+  supervisor's `AgentDial` resolves the seat's own uuid, so the door is the
+  only self-dial guard. [`results/M4.6-pins.md`
+  §P4-43](results/M4.6-pins.md#p4-43).
 - **P4-44a — registers before first use.** The completion ACKNOWLEDGMENT, not
   the channel enqueue, is the boundary. Pinned by
   `a_fresh_agent_stream_stays_unopened_until_registration_completes`.
@@ -3270,6 +3537,14 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   found host-side beside the IPC socket and answering a same-uid host peer;
   from inside, the decoy alone. The red is the load-bearing observation. No
   old-path cleanup is carried: nothing was fielded on any seat.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the startup WARN, asserted
+  nowhere before — NEW
+  `a_configured_host_door_warns_at_startup_naming_its_seat_and_path` on a
+  proxd whose output is captured (reds on the seat, the path and the level:
+  `20260923-231833Z-7373-000000`, `20260923-231846Z-7736-000000`,
+  `20260923-231856Z-8037-000000`); the Windows refusal's arm, and its call
+  site's platform by a `main.rs` scrape. [`results/M4.6-pins.md`
+  §P4-48](results/M4.6-pins.md#p4-48).
 - **P4-49 — the owner-armed pair.** One line per sub-obligation. *The
   session-less check* (S5a, `12e15ab9`): `CheckContext.calling_session` is
   `Option<SessionId>`; `check_binding` compares over the whole `Option`, so a
@@ -3343,6 +3618,21 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   prose's "the shape `Requestor::Kernel { … }` renders to" is dropped — nothing
   in the tree renders a `Requestor` into actor columns; the row shape IS the
   record.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* one line per sub-obligation.
+  (a)(b) Revoking EITHER half refuses the next request on an open connection
+  (`20260923-224639Z-44991-000000`, `20260923-224706Z-46706-000000`). (c)
+  Armed survives a restart, (d) a revoked half stays refused across one, and
+  (e) until the owner re-arms — no test crossed a restart before: NEW
+  `an_armed_host_door_survives_a_restart_and_a_revoked_half_stays_refused_until_re_armed`
+  (`20260923-225212Z-60175-000000`, `20260923-225243Z-61571-000000`,
+  `20260923-225305Z-62146-000000`). (f) The arm step refuses while a live pair
+  exists — hand-run before (`20260923-225326Z-63037-000000`). (g) A second
+  live pair keeps the door open (`20260923-225026Z-56543-000000`), and (h)
+  serves an OPEN connection after the first is revoked — a door that latched
+  its first pair stayed green — NEW
+  `a_second_pair_serves_an_open_connection_after_the_first_is_revoked_until_it_too_is`
+  (`20260923-225401Z-64740-000000`). [`results/M4.6-pins.md`
+  §P4-49](results/M4.6-pins.md#p4-49).
 - **P4-50 — host-door rows name the owner, are `dialed`, and the open frame
   carries no slot.** Shipped at S5b (`f4433143`, `866b7ea3`): every row this
   seat writes for the host door carries the owner user with no session, no
@@ -3366,6 +3656,10 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   (`20260920-100659Z-4311-000000`). What decision 9's "absent slot ⇒
   host-side" rests on is P4-48's M1: before the door moved, a sandbox produced
   exactly this row.
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* the request rows (three pins
+  red on one splice) and — strengthened — the CLOSE row
+  (`20260923-225235Z-61210-000000`). [`results/M4.6-pins.md`
+  §P4-50](results/M4.6-pins.md#p4-50).
 - **P4-51 — the socket's hygiene.** Shipped at S5b (`c4f0841c`), AMENDED at S5d
   (`b68b9a37`, `6aaeddb0`), one line per sub-obligation. *The parent*: the
   runtime directory, VERIFIED (a real directory, this uid's, `mode & 0o077 ==
@@ -3413,6 +3707,10 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   — left with the create path it guarded. N12 gains the runtime directory as
   its fourth hook (`e175178c`: `20260920-091753Z-288-000000`,
   `20260920-091922Z-4477-000000`, `20260920-091935Z-4961-000000`).
+  *Pinned 2026-09-23 (gortyn/4.6, future/0140):* "only if something answered"
+  (`20260923-225513Z-68780-000000`), and F-A, F-B, F-E, F-F each re-run alone
+  (the old `092456Z` was four splices over five pins). [`results/M4.6-pins.md`
+  §P4-51](results/M4.6-pins.md#p4-51).
 - **P4-52 — `enable --identity-agent`.** Shipped at S5c C8 (`e263b8cb`), as
   AMENDED by R1 and the socket-location ruling: the live line is the fifth
   directive of the one body in BOTH `Match` blocks (10 live lines by default,
@@ -3594,6 +3892,276 @@ its `state.db`: the same mesh identity and config with a fresh store
   - Lane pin: `identity_agent_refuses_on_windows_and_without_a_door` PASSED
     on Windows (splices: P4-52's). No new splice.
 
+*Close texts (2026-09-23, gortyn/4.6 — the real fleet at epoch 23→25 / grant
+seq 5→7 / 9→8 members: thor as `mac-dev` (R) at `enforce = "on"`, odin as
+`odin-dev` (K) at `off`, frigg as T, and a second daemon on odin, `odin`, as
+X; evidence `results/M4.6.jsonl` + `results/M4.6-real-fleet.md`, re-derived
+from `results/transcripts/M4.6-*` by `tools/gortyn-m46/`; verdict FINDINGS).*
+Every leg ran on H0 = `66bacd6b` (#359, the reviewed head, accepted by #337's
+CI run 35833538928; seats fielded from branch-bundle run 35833574913) in two
+attended windows on 2026-09-23; the transcripts landed through #361 at
+`dcee6f0d` (CI run 35923107254). Since H0 the only `crates/` change is TEST
+code — the pins behind P4-60c (`results/M4.6-pins.md`: test files and
+`#[cfg(test)] mod tests` hunks; no production line and no `Cargo.lock`,
+`Cargo.toml`, `proto` or `assets` change) — so every fielded binary is H0's.
+One line per item — what
+shipped or was observed, how it differs from the spec, and what pins it: a
+chain sequence, a transcript, a run id. The record's `criteria` are scraped
+from THIS block, so every item's line lives here and the per-criterion prose
+lives in `M4.6-real-fleet.md` — the inverse of phase 3's split, where the 3.4
+items lived in the record. The per-gate rulings close this list.
+
+- **P4-55a — G5 on the real fleet: the forwarding overhead, RETAINED.**
+  OBSERVED at H0 in window 1 (R's clock, 18:53:38.650–18:54:51.338Z) under
+  `fleet-lock.sh`: 40 signs through R's host door to K with the uncounted
+  control key, 1.5 s apart, each `ssh` one stream (bind 0 → identities 1 →
+  sign 2) on the ONE reused tenant connection — 40 fresh opens, 0 cold dials,
+  the 40 signs at `request_index` 2 the WARM cohort. `added` (R's dialed
+  `duration_us` − K's served `duration_us`, joined on `correlation_id` +
+  `request_index`) p50/p95/max 6,233 / 9,382 / 21,856 µs; the path term per
+  sample is K's `path_report` for R nearest at or before K's served row
+  (median 4.4 ms against an independent ICMP median of 3.412 ms — 0.988 ms,
+  inside the 1.0 ms tolerance); **`net = added − path RTT` p50/p95/max 2,128
+  / 5,482 / 17,456 µs**, so the proposed `p95 ≤ 5,000 µs` is unmet by 482 µs
+  and RETAINED (the gate ruling below). K's chain 24781–24980: every served
+  sign has its adjacent `grant.allowed{…-control, counted: false}`, no plane
+  change, no `conn_*` event. The end-to-end sign latency at R's door is p50/p95
+  7,389 / 10,600 µs and K's own share (its served rows) 993 / 1,505 µs — read
+  from the rows, not from G5, as F-61 requires. Differs from the spec: the
+  path term is K's view, not R's — R's `path_report` for K jumped from 4 to
+  849 ms four times in ten minutes, each ~3 s after R's fleet-view pulls,
+  while K's view of the same peer stayed flat; the pilot read NO-GO twice on
+  R's view (medians 70.5 / 504.5 ms) and GO on K's, and `b770964f` moved the
+  term and added a refusal for a jumped report. The term is a per-peer proxy
+  (the presence connection's report; `path_report` names no connection kind,
+  [future/0138](../../future/0138-path-report-names-no-connection-kind.md)).
+  Pinned by `derivation.legs.g5` in `M4.6.jsonl`, re-derived from
+  `M4.6-g5-*` and the w1 harvests by the `m46-evidence` suite; the instrument's
+  discrimination is its self-test (164 mutations refused, the count a
+  literal) — the record's §G5.
+- **P4-55b — the non-requester refusal, in the same run.** OBSERVED: X — a
+  member at epoch 23, armed, named by no record — ran ONE `ssh-add -l`
+  through its own host door inside G5's bracket. K wrote ONE
+  `grant.denied{no_matching_grant, ssh-signing, ssh_signing, advisory false,
+  peer X, presenting X's endpoint, suppressed 0}` at sequence 24901
+  (18:54:23.28Z) and no `agent.*` row for X; X wrote `agent.request{refused,
+  no_matching_grant, type 11, request_index null}` (3555) and
+  `agent.connection_closed{mesh_closed}` (3556); `ssh-add -l` exited 1 with
+  `agent refused operation`. K runs at `off`, where a fail-open would have
+  made G5 greener. Differs from the spec: nothing; the refusal lands at stream
+  OPEN, so the denial is K's only row (F3). Pinned by
+  `derivation.legs.g5_non_requester` — the record's §P4-55b.
+- **P4-56a — G6 on the real fleet: grant-set omission, in flight.** OBSERVED
+  in window 2 with ceremony A (epoch 24 / seq 6, issued 20:09:08Z, the demo
+  record omitted). An askpass-gated upstream on K parked R's demo-key sign
+  past its verdict (armed 20:12:14.076Z, entered 20:12:21.044Z), and
+  `g6-fleet.mjs hold` renamed the staged seq-6 set onto K's target at
+  20:12:21.117Z. K's chain: 26440 bind · 26441 identities (3 answered / 1
+  withheld) · 26442 `grant.allowed{…-demo, counted: true}` · 26443
+  `grant.set_installed{seq 6, revoked [demo]}` 20:12:24.275042Z · 26444
+  `agent.connection_closed{mesh_closed, requests 3, presenting R}`
+  20:12:24.275284Z — and no sign row: no signature was released. R's log
+  carries exactly one `conn_closed … direction=we_dialed
+  reason=peer_closed(code=2, reason="grant-revoked")` (20:12:24.459Z); R's rows
+  read bind and identities served, the sign `refused stream_lost` naming the
+  demo key, the close `mesh_closed` with requests 3; ssh exited 255 with
+  `agent refused operation`. The upstream released 15 s later (20:12:36.122Z)
+  into a still-blocked reader. The revoke-then-request twin (20:14:30.969Z)
+  was publickey-denied, K answering its identities 2 / 2 against the held
+  stream's 3 / 1 — exactly one key fewer — and the control key signed on a new
+  connection (26474–26475). Differs from the spec: a stock client meets an
+  omitted key as a WITHHELD identity (P4-18), never as the rig's sign-shaped
+  `no_matching_grant`; and the validator places K's close after the rename on
+  K's clock, not after the install row by sequence (`72c01a38`: the two rows have
+  different writers and H0 does not order them — here 26443 < 26444 anyway).
+  Pinned by `derivation.legs.g6_omission`; the mechanism's splices are the
+  rig's (P4-24: omission `0d2d9bf4-cd1f-46b9-b6b3-ac6fed4180c4`, release
+  `94993d38-527b-4f23-b6b8-004b2ded27b6`) — the record's §G6 omission.
+- **P4-56b — G6 on the real fleet: device detach, in flight.** OBSERVED with
+  ceremony B (epoch 25 / seq 7, 8 members, issued 20:41:00Z), which dropped X.
+  The hold parked X's detach-key sign (armed 20:42:30.416Z, entered
+  20:42:30.873Z) and renamed the staged epoch-25 snapshot onto K's target at
+  20:42:30.921Z. K's chain: 26713 bind · 26714 identities ·
+  26715 `grant.allowed{…-detach, counted: false}` · 26716
+  `mesh.snapshot_installed{epoch 25, members 8}` 20:42:34.274036Z · 26717
+  `agent.connection_closed{mesh_closed, requests 3, presenting X}`
+  20:42:34.274406Z · 26718 `mesh.peer_removed`; seq 7 was installed by hand
+  after the close (26733). X's log carries `peer_closed(code=2,
+  reason="revoked")` from 20:42:34.274212Z — two attributed closes, the
+  tenant (`we_dialed`) and a presence connection; X's rows read 3843/3846
+  served, 3849 `refused stream_lost` naming the detach key, 3850 the close
+  `mesh_closed` with requests 3; ssh exited 255; X had not installed epoch 25
+  itself. The upstream released at 20:42:45.927Z. The twin (20:43:21.913Z):
+  X's `ssh-add -l` exited 1, its only row 3870 `refused peer_unreachable,
+  request_index null`, and K holds no row for X after 26716 but the close.
+  Differs from the spec: X served a coordinator (M2.4's `serve_coordinator =
+  true`) and re-published epoch 24 to the fleet 4 ms after K's own install at
+  ceremony A, so "agora is the only coordinator" was false while a member
+  served one; X was restarted without it before B
+  (`M4.6-x-coordinator-off.txt`), and the X-self-install check reads X's
+  close LINE (`38505fa5`). X's ssh transport rode odin-dev's bridge (the
+  agent path was X's own door → K); the detach mechanism is path-blind. X's
+  identity is tombstoned (ADR 0030). Pinned by `derivation.legs.g6_detach`;
+  the rig's detach splice is P4-24's `9e819c87-2e08-414c-bd1c-a04b2f80e7bd` —
+  the record's §G6 detach.
+- **P4-57a — the counted budget, spent live.** OBSERVED in window 1
+  (18:56:28–18:56:44Z) after the virgin read (285 rows on K since the seq-5
+  install at 24104, zero counted allows). Twenty signs with the counted key
+  were served, each beside its `grant.allowed{…-counted, counted: true,
+  advisory false}` (K 25065–25160); the twenty-first was refused by ONE admit
+  — `grant.denied{budget_exhausted, presenting R, suppressed 0}` 25165 +
+  `agent.request{refused, budget_exhausted, request_index 2}` 25166 — and
+  relayed verbatim to R (216756). The connection stayed up: all 26 stream
+  opens after the exhaustion were `reused=true`, with no `conn_*` event and no
+  non-`eof` close on K for R. Differs from the spec: "still up" is read from
+  the stream opens, because `conn_*` lines name no connection kind. Pinned by
+  `derivation.legs.budget` — the record's §The counted budget.
+- **P4-57b — the control leg never exhausts.** OBSERVED: 25 control signs
+  served on the same connection straight after the exhaustion (K
+  25170–25290), and 85 control signs on K across window 1 (G5's 40, these 25,
+  the Checkpoint's AVF 20), none refused; the control record is uncounted and
+  covers a different key, so nothing shadows the counted one. Differs from the
+  spec: nothing. Pinned by `derivation.legs.budget.control_*`.
+- **P4-57c — no set installed mid-leg.** OBSERVED:
+  `planeChangesBetween(K, first counted allow, last control served)` is
+  empty and no boot boundary falls inside (`future/0111`). Differs from the
+  spec: nothing. Pinned by `derivation.legs.budget.plane_changes_mid_leg = 0`;
+  the validator's "budget a set installed mid-leg" mutation refuses a spliced
+  install.
+- **P4-58 — the joint demo is recorded.** Recorded 2026-09-23 19:39:16–19:42:17Z
+  (take 2): R roamed Wi-Fi → tether → Wi-Fi under a live `ssh <frigg's
+  uuid>.mesh cat` (the rtt-probe's mechanism A, the M2.4 flip) whose
+  userauth signature K made through the tenant. The probe echoed 1,782 of
+  1,782 lines (longest gap 1.6 s; first echo after the flip 1.5 s), and R's
+  and T's rows for that session agree to the byte (95,262 up / 92,570 down,
+  180 s). Three sign streams on R (bind → identities → sign, each closing
+  `eof`) are twinned on K with three `grant.allowed{…-demo, counted: true}`
+  and no denial. The on-tether login crossed the relay — R's bind / identities
+  / sign 727 / 365 / 360 ms against K's 0.2 / 0.2 / 1.8 ms. R's log shows no
+  `conn_closed`/`conn_registered` across the session, every agent stream
+  `reused=true`; R's path reports for K and T read `relay` while flipped (336
+  / 326 ms median) and `direct` either side; T's three served streams closed
+  clean. Files:
+  `M4.6-demo.cast` (asciinema), the typescript rendered from it, the
+  probe/samples/phases/marks, three harvests and R's mesh-log slice. Differs
+  from the spec: take 1 (19:23–19:26Z, a 9.7 s stall and a cast that showed
+  nothing) is not committed, and the cast now carries a live ticker
+  (`96572ee7`); the flipped phase read `relay`, which answers the relayed-idle
+  residual by observation. Two judge defects were fixed at the close with no
+  transcript changed — sign2's K stamp named sign3's row (`6b183e93`), and R's
+  dialed bridge `clean` flag was read as survival although gortyn/2.3 had
+  recorded it `false` on every real session (`1848f0bc`); the take was judged
+  FINDINGS on that read at S7b and derives with no finding now. Pinned by
+  `derivation.legs.demo` (recorded; a failing read is a FINDING, never a
+  FAIL) — the record's §The joint demo.
+- **P4-59 — the Checkpoint's inputs come from a SCHEDULED N.** OBSERVED: 40
+  forwarded signs against the floor of 30, scheduled across both dialing
+  tiers with frigg's sshd reopened to the LAN for the leg (open at
+  18:59:56.59Z, closed again at 19:08:35.71Z — 8 m 39 s; the off-box scan
+  exit 0 at 19:09:00Z). AVF tier (sandbox `d4d897d5…` on mac-dev → K): 20 of 20
+  served under `…-control`, K 25539–25634. Container tier (sandbox
+  `46e33fdf…` on odin-dev → mac-dev through Bitwarden): 20 of 20 under
+  `agent-fwd-mac-dev-from-odin-dev` (counted, 100). No denials in either
+  tier. Differs from the spec: the tiers reach frigg over the LAN, not the
+  `.mesh` door (a sandbox's ssh leaves through egress CONNECT, ADR 0007 D1),
+  so frigg's loopback flip was reverted for the leg and G2 re-ratified after
+  it (ruling 1 of the 4.6 plan); the known_hosts is the shipped derivation
+  (H1), no fallback. Recorded, never gated: `derivation.legs.checkpoint`; the
+  ruling is under §Checkpoint — the record's §The Checkpoint.
+- **P4-60a — `0.27.0` after `cargo clean`, the docs-cited counts.** Shipped
+  at the close as the LAST commit before #337 merges: `chore(release): 0.26.0
+  → 0.27.0` (`Cargo.toml`, CLAUDE.md's citation, the lockfiles), with `cargo
+  clean` first and the full gate from the clean tree — the `284655bf` mould.
+  The counts stand: audit kinds 60, owner set 8, issued 7. Differs from the
+  spec: the bump follows the record, which is built at the close-texts merge
+  (H1), so it is not in this block's commit. Pinned by
+  `docs_cite_current_workspace_version` (red on a half-done bump, the shape it
+  exists to catch), `docs_cite_current_audit_kind_count` and
+  `version_history_rows_are_semver_ordered`.
+- **P4-60b — the invariants delta, reconciled.** Shipped: the delta drafted
+  in §The invariants delta landed with the build (4.1–4.4) except four sites,
+  which the close's `docs(architecture)` commit reconciles — the Peer-signing
+  exception in invariants.md's enforcement-posture rules, CLAUDE.md's
+  `agent.*` headline (`capability_denied` single-sited at the ONE site every
+  door shares) and accept-loop list (the host agent door), and mesh.md's
+  heading range with an "Evaluated on the fleet" paragraph. Differs from the
+  spec: the `Requestor::Kernel` sentence was corrected earlier, at the 4.6
+  review (F-86). Pinned by `tracker.mjs lint` + `cite` (every cited name
+  resolves — an artifact check; the Peer-signing sentence cites its three
+  posture pins after "pinned by", and renaming any one of them turns `cite`
+  red, each spliced) and `proto_audited_markers_match_registered_kinds` (60).
+- **P4-60c — the per-item close texts: the all-sixty audit.** Shipped: every
+  P4-1 … P4-60 has a close line — the mechanical check (`for n in $(seq 1
+  60) … grep -qE "^- \*\*P4-${n}[a-z]? — "`) reports nothing missing, with
+  P4-41 twice by design (4.3's gate and 4.4's amendment); `evidence.mjs
+  resolve` answers every id of M4.1–M4.5 at its own rev; the single-line items
+  that bundle two or more obligations were read against their normative text
+  by an auditor pass and an adversarial verifier pass, both read-only: one
+  obligation is unpinned (P4-48's startup WARN — observed live on X, asserted
+  by no test), five are pinned in part, seven are pinned by tests their close
+  texts do not name, and three structural defects stand (P4-1, P4-8 and P4-49
+  bundle but carry one line each; P4-8(b) records no run; one run id is cited
+  for two splices) — filed as
+  [future/0140](../../future/0140-phase-4-close-texts-carry-sub-obligations-without-a-recorded-discrimination.md)
+  and then PINNED before the close, at the operator's ruling (2026-09-23): 142
+  sub-obligations each with a reverted production splice and a recorded red —
+  107 on existing tests, 35 on new or strengthened ones, test code only — and a
+  dated line on every affected close text ([`results/M4.6-pins.md`](results/M4.6-pins.md)). Differs from the spec: one close text under-named its pin —
+  P4-27's "upstream failures after a spend are unbudgeted" now names
+  `uncounted_upstream_refusals_still_obey_the_budget`, dated in place. Pinned
+  by the audit's output in the close's audit commit (an artifact check).
+- **P4-60d — the records, the demo, the READMEs, versioning.** Shipped:
+  `results/M4.6-real-fleet.md` and 145 transcripts (content root
+  `722bead9…`, over the partitioned payloads, the sidecars and the
+  witnesses); `results/M4.6.jsonl`, built at H1 and registered with the
+  `m46-evidence` suite in the panoptest `evidence` gate; the joint demo's
+  script and recording (`tools/gortyn-m46/demo.sh`,
+  `transcripts/M4.6-demo.cast` + typescript — the gortyn capstone, shared with
+  phases 2 and 3); the CLOSED status across CLAUDE.md, `docs/versioning.md`'s
+  `0.27.0` row and the three READMEs. Differs from the spec: nothing. Pinned by
+  `evidence.mjs validate` (the record against this block at its rev) and the
+  `m46-evidence` suite (the derivation against the transcripts).
+- **P4-60e — `main` moves once.** Shipped: #337 merges into `main` once, with
+  a MERGE COMMIT carrying the bump, and the three bundle producers must be
+  green on that merge before the close is claimed. Differs from the spec:
+  nothing. Pinned by `evidence.mjs validate` on `main`: a squash or a rebase
+  orphans every M4.x record's rev, which its self-test refuses ("not an
+  ancestor of HEAD").
+
+*Gate rulings (2026-09-23, gortyn/4.6 — brackets ratified or retained in
+place, no number moved):*
+
+- **G5 — p95 added sign latency, measured as overhead over one path round
+  trip.** **RETAINED at `p95(added − path RTT) ≤ 5 ms`, unmet on the real
+  fleet at 5,482 µs**, and the number is not moved. Measured at H0 between
+  thor (R, mac-dev's host door) and odin (K, odin-dev's tenant in front of a
+  stock `ssh-agent` at `off`) over the LAN, direct throughout, under
+  `fleet-lock.sh`: N = 40 WARM, `added` p50/p95/max 6,233 / 9,382 / 21,856 µs,
+  `net` 2,128 / 5,482 / 17,456 µs. The bracket was proposed at 4.3 from a
+  one-host loopback floor with no path to subtract (WARM p95 917 µs on thor,
+  1,255 µs on odin); this is its first measurement with one. The miss (482 µs)
+  is smaller than the path term's own accepted tolerance (1.0 ms), so this run
+  cannot separate the doors' own tail from a smoothed per-peer RTT that
+  under-subtracts it — which is why it is RETAINED rather than read either
+  way. Retained **qualified to the instrument**: one run, one host pair, N =
+  40, K's smoothed `path_report` as the path term (future/0138), R's own view
+  refused. The quoted gate text keeps `[target 150]` byte-identical — phase 3
+  never edited a quote either; the ruled number is in the dated amendment
+  under it and in §Open decisions.
+- **G6 — revocation takes effect before the next sign request.** **MET ON THE
+  REAL FLEET, both orderings, omission and detach.** In flight (the
+  discriminating ordering): a sign held past its verdict by an askpass-gated
+  upstream on K, the revocation installed (ceremony A's seq 6; ceremony B's
+  epoch 25), K closed the connection `mesh_closed` with no sign row, and the
+  dialer's log named the ATTRIBUTED close — `2/grant-revoked`, `2/revoked` —
+  before the upstream released, 15 s later. Revoke-then-request: the omitted
+  key withheld (publickey denied, one identity fewer), and the detached X
+  refused at K's transport (`peer_unreachable`). N = 1 per leg, qualified to
+  the askpass instrument; the rig's four legs and their splices (P4-24) stay
+  the mechanism's proof.
+
+For the `0.27.0` release notes: §Disclosure.
+
 ## Increments and gates
 
 **Increment 1 — the forwarding tenant.** Moved verbatim from the phase-3 PRD
@@ -3627,6 +4195,14 @@ trip** (see the evidence plan) and `150 ms` remains a bracketed placeholder
 until the baseline table exists. Gate numbers travel unchanged. Brackets are
 proposed from this phase's first baselines and ratified or retained at its
 close (the phase-2 house rule).
+
+*Ruled 2026-09-23 (gortyn/4.6).* G5's number is `p95(added − path RTT) ≤
+5 ms` over WARM samples on a direct path — proposed at 4.3 from the loopback
+baseline (`results/M4.3-baselines.md`) and **RETAINED** at 4.6: 5,482 µs over
+N = 40 between mac-dev's host door and odin-dev on the real fleet, qualified
+to the instrument (the gate rulings after the 4.6 close texts). The quote
+above keeps its `[target 150]`, retained as written; this paragraph, not the
+quote, carries the number.
 
 **Increment 2 — the joint demo.** Moved verbatim from the phase-2 PRD (its
 "Increment 2", deferred at the 2026-09-01 close):
@@ -3926,53 +4502,104 @@ re-encoded byte-for-byte before rendering, and no wire field feeds the
 verdict. *A diff, not an inventory.* *Naming is approver-side* (petnames on
 the phone).
 
-**Disclosure:** nothing ships at this PRD's landing (docs only). At the
-`0.27.0` close, release notes for: the new ALPN and `serve_agent`; tag 29 and
-the recipe field; the host-door key and `enable --identity-agent`, and that
-re-running `enable` rewrites its managed block; **requester rows approved
-while that dimension was inert become LIVE authority the moment a seat sets
-`serve_agent` — review installed `ssh-signing` records' requester rows before
-serving (the daemon WARNs them at startup)**; naming a requester seat
-authorizes every forwarding principal on it, and with its host door on,
-every process at that uid — and a same-uid process can turn the door on
-(edit the launch default, restart, arm the pair); NARROWING a record closes
-no connection — omit the key's
-coverage to cut in-flight work; a key whose upstream prompts a human should
-be granted to remote requesters only as a COUNTED record, and unsetting
-`serve_agent` is the immediate off switch; a use is spent at the verdict, so
-a lost reply consumes it, an on-path party can exhaust a counted budget, and recovery is a
-ceremony; a key covered only by a prompt-marked record is WITHHELD from a
-forwarding door's identities list (`ssh-add -l` shows fewer keys than the
-upstream holds); a live `IdentityAgent` line replaces your own agent for
-`.mesh` hosts; the tenant enforces at EVERY posture, unlike the local door;
-the host door serves only once the owner ARMS it (an owner-issued
-User-bound capability pair, revocable like any other); this tenant is
-unsupported on Windows; `ForwardAgent yes` is replaced.
-*Added at the gortyn/4.4 close (2026-09-20), for the same `0.27.0` notes:* the
-host door's socket lives BESIDE the daemon's own socket, in its runtime
-directory (`proxenos-<uid>-agent.sock`), never under the state dir, and
-`enable --identity-agent` prints the path it wrote; **with
-`ssh_agent_forward_seat` set, proxd refuses to START unless that runtime
-directory is a private directory of its user and lexically outside the state
-directory** — set `XDG_RUNTIME_DIR` (or
-`TMPDIR`) for a daemon launched outside a login session (a system unit, sudo,
-cron), where the `/tmp` fallback is refused; a sandbox bind covering the
-daemon's runtime directory now WARNs at create, read-only included (N12's
-fourth hook) — that directory typically also holds your own ssh-agent socket
-and session bus; "a live `IdentityAgent` line replaces your own agent" is true
-for hosts named literally `*.mesh` and FALSE for a short alias when an
-`IdentityAgent` of yours (typically `Host *`) was obtained first — put the line
-in the alias block above it; switching the managed include between its comment
-and live variants needs `enable … --force`, and a forced regenerate says which
-way the line flipped — a bare `enable --force` would otherwise drop a live line
-silently; the path in that line is fixed at `enable` time, so re-run it if
-proxd's socket path changes, and regenerate WITHOUT the flag before unsetting
-the forward seat — OpenSSH does not fall back from a dangling `IdentityAgent`
-to your own agent (measured on two builds); a dialed `agent.*` row's `reason`
-no longer relays from a remote any of the five strings this seat's own door
-authors (`capability_denied`, `peer_unreachable`, `stream_lost`, `self_dial`,
-`unregistered_refusal_reason`), which record as `unregistered_refusal_reason`;
-`ListCapabilities` accepts a new `scope` value, `"user:live"`.
+**For the `0.27.0` release notes.** Consolidated at the 4.6 close
+(2026-09-23) from the disclosure drafted with this PRD (2026-09-17), the 4.4
+additions and 4.6's — one list, so nothing user-visible in this phase is
+disclosed only in a milestone note. Nothing in CI reads this block; it is the
+authoring source for the release body. Nothing ships at this PRD's landing
+(docs only); these are the notes for the `0.27.0` close.
+
+- The new ALPN `proxenos/agent/1` and the `[mesh] serve_agent` key; tag 29
+  (`AgentForward`) and the recipe field; the host-door key
+  (`ssh_agent_forward_seat`) and `enable --identity-agent`, and re-running
+  `enable` rewrites its managed block.
+- **Requester rows approved while that dimension was inert become LIVE
+  authority the moment a seat sets `serve_agent` — review installed
+  `ssh-signing` records' requester rows before serving (the daemon WARNs them
+  at startup).**
+- Naming a requester seat authorizes every forwarding principal on it, and
+  with its host door on, every process at that uid — and a same-uid process
+  can turn the door on (edit the launch default, restart, arm the pair).
+- NARROWING a record closes no connection — omit the key's coverage to cut
+  in-flight work.
+- A key whose upstream prompts a human should be granted to remote requesters
+  only as a COUNTED record, and unsetting `serve_agent` is the immediate off
+  switch.
+- A use is spent at the verdict, so a lost reply consumes it, an on-path
+  party can exhaust a counted budget, and recovery is a ceremony.
+- A key covered only by a prompt-marked record is WITHHELD from a forwarding
+  door's identities list (`ssh-add -l` shows fewer keys than the upstream
+  holds).
+- A live `IdentityAgent` line replaces your own agent for hosts named
+  literally `*.mesh`, and NOT for a short alias when an `IdentityAgent` of
+  yours (typically `Host *`) was obtained first — put the line in the alias
+  block above it.
+- The tenant enforces at EVERY posture, unlike the local door; the host door
+  serves only once the owner ARMS it (an owner-issued User-bound capability
+  pair, revocable like any other); this tenant is unsupported on Windows;
+  `ForwardAgent yes` is replaced.
+
+*Added at the gortyn/4.4 close (2026-09-20):*
+
+- The host door's socket lives BESIDE the daemon's own socket, in its runtime
+  directory (`proxenos-<uid>-agent.sock`), never under the state dir, and
+  `enable --identity-agent` prints the path it wrote.
+- **With `ssh_agent_forward_seat` set, proxd refuses to START unless that
+  runtime directory is a private directory of its user and lexically outside
+  the state directory** — set `XDG_RUNTIME_DIR` (or `TMPDIR`) for a daemon
+  launched outside a login session (a system unit, sudo, cron), where the
+  `/tmp` fallback is refused.
+- A sandbox bind covering the daemon's runtime directory now WARNs at create,
+  read-only included (N12's fourth hook) — that directory typically also
+  holds your own ssh-agent socket and session bus.
+- Switching the managed include between its comment and live variants needs
+  `enable … --force`, and a forced regenerate says which way the line
+  flipped — a bare `enable --force` would otherwise drop a live line
+  silently. The path in that line is fixed at `enable` time, so re-run it if
+  proxd's socket path changes, and regenerate WITHOUT the flag before
+  unsetting the forward seat — OpenSSH does not fall back from a dangling
+  `IdentityAgent` to your own agent (measured on two builds).
+- A dialed `agent.*` row's `reason` no longer relays from a remote any of the
+  five strings this seat's own door authors (`capability_denied`,
+  `peer_unreachable`, `stream_lost`, `self_dial`,
+  `unregistered_refusal_reason`), which record as
+  `unregistered_refusal_reason`.
+- `ListCapabilities` accepts a new `scope` value, `"user:live"`.
+
+*Added at the gortyn/4.6 close (2026-09-23) — measured on the real fleet:*
+
+- **Counted budgets work live.** Against a counted record of twenty,
+  twenty forwarded signs were served and the twenty-first refused
+  `budget_exhausted`, relayed to the dialer with the connection still up.
+  There is no reset and no remaining-count read (`grant.allowed` carries
+  `counted`, never `remaining`): a spent budget is renewed by a ceremony.
+- **Revocation is an attributed close the dialer's log names.** When a grant
+  set omits a forwarding record, or a snapshot drops the dialing seat, the
+  key-holding seat closes the affected connection and releases no signature;
+  the dialer logs `conn_closed … reason=peer_closed(code=2,
+  reason="grant-revoked")` for an omission and `…reason="revoked"` for a
+  detach. After an omission a stock client meets the key as WITHHELD from
+  the identities list (publickey denied), never as a refused sign.
+- **Member certs are a 30-day constant** (`future/0130`): every ceremony
+  re-mints every cert for 30 days, so a fleet lapses 30 days after its last
+  ceremony — this fleet at 2026-10-23T20:41:00Z, with a certs-only ceremony
+  owed by 2026-10-16. Under `on`, a lapse is a silent git outage in
+  sandboxes.
+- **The added latency, as measured** (G5 RETAINED, not ratified): at p95,
+  forwarding added 5.5 ms over one LAN path round trip (median 2.1 ms); the
+  end-to-end sign at the dialing host door was p50 7.4 ms / p95 10.6 ms
+  against the key-holding seat's own 1.0 / 1.5 ms. A relayed path adds a
+  relay round trip per agent message (the demo's on-tether login: ~360 ms
+  each, through fsn1).
+- **Forwarding is off at the close**: `serve_agent` is unset on every seat
+  and no forwarding record is installed. Turning it on takes a ceremony
+  naming the requester, `serve_agent` on the key-holding seat, and — for a
+  host-side dialer — `ssh_agent_forward_seat` plus an owner arm.
+- `proxenos-test-client query-audit` prints `presenting_endpoint_id` on both
+  `agent.*` kinds.
+- Known issue: `proxenos-ssh enable` writes under `$HOME`, while OpenSSH
+  reads the passwd home's `~/.ssh` — run it with your own `HOME`
+  (`future/0139`).
 
 ## The invariants delta (drafted 2026-09-17; lands with the build, final at 4.6)
 
@@ -4043,6 +4670,11 @@ seats are named under Increment 2 (§Increments and gates). The Bitwarden
 prompt's own timeout is ruled not a number this phase needs (decision 12's
 ruling of the same date); its value stays unmeasured by that ruling.
 
+*Amended 2026-09-23 (gortyn/4.6).* The last one is ruled: the G5 bracket is
+RETAINED at `p95(added − path RTT) ≤ 5 ms`, measured on the real fleet at
+5,482 µs (the gate rulings after the 4.6 close texts). No decision remains
+open.
+
 ## Checkpoint
 
 Keep/scale after G5/G6 on the real fleet: cross-seat sign ops, requesters,
@@ -4050,6 +4682,31 @@ deny counts by reason, latency distributions, path kinds. The phase-3 close
 proved this door is exercised by deliberate work and by nothing else, so the
 Checkpoint SCHEDULES its N (≥ 30 forwarded sign operations across both
 dialing tiers inside 4.6's window) rather than waiting for one to accumulate.
+
+*The ruling (2026-09-23, gortyn/4.6 — recorded, never gated; inputs in
+`results/M4.6.jsonl` `derivation.legs.checkpoint` and the record's §The
+Checkpoint).* **KEEP, do not scale yet.** The scheduled N is **40 forwarded
+sign operations** against the floor of 30, twenty per dialing tier, in window
+1 on 2026-09-23: the AVF tier (a sandbox on mac-dev, K = odin-dev in front of
+a stock `ssh-agent`) served 20 of 20 at the key holder's `duration_us`
+p50/p95 929 / 1,372 µs; the container tier (a sandbox on odin-dev, K′ =
+mac-dev through Bitwarden at `on`) served 20 of 20 at 7,622 / 11,466 µs — the
+upstream dominates, as phase 3 measured. **No denial in either tier.** Over
+both 4.6 windows, including the demo's separate harvest, the two key-holding seats served **134 forwarded signs** —
+odin-dev 113 for one requester (mac-dev), mac-dev 21 for one (odin-dev) —
+with two denials, both scheduled (X's `no_matching_grant`, P4-55b; the
+budget's `budget_exhausted`, P4-57a), and every one of the 134 belongs to a
+scheduled leg. Path kinds are not read per tier: the tiers dialed over the
+LAN, and `path_report` names no connection kind (future/0138). What that
+decides: forwarding works on both dialing tiers and both key-holding seats
+with no refusal the grants did not intend, and its latency is the upstream's,
+so the live-factor-channel phase can build on it as it stands. What it does
+NOT decide: whether forwarding should be a standing fleet capability —
+ceremony B omitted every forwarding record by plan, and nothing forwarded
+organically, so the phase-3 reading holds (this door is exercised by
+deliberate work and by nothing else); nor any rate, budget or prompt-policy
+question, for which forty scheduled signs over one key per record are no
+sample.
 
 ## Terminal artifacts
 
@@ -4065,6 +4722,30 @@ ceremony record (`results/M4-fleet-ops.md`, `transcripts/M4-ops-*`).
 4.5: `M4.5.jsonl`. 4.6: `M4.6.jsonl` + `M4.6-real-fleet.md`, the joint demo
 script and recording (the gortyn capstone, shared with phases 2 and 3), the
 invariants delta, the close text, `0.27.0`.
+
+*As built (2026-09-23, gortyn/4.6).* Every line above shipped, with these
+additions the plan did not name. **4.1:** `MeshStream::reset` (a wire
+violation is a transport RESET). **4.2:** the two-reviewer security round and
+its thirteen fix commits, SR-1's `AGENT_UPSTREAM_CONNECTION_LIMIT`, the
+measured refusal-row budget. **4.3:** the gate's desktop-app lane; **4.3a**,
+the referenced evidence schema — `tools/evidence/` (build · validate ·
+resolve), `results/evidence-registry.json`, the check in CI's `docs-tracker`
+job and the pre-push hook. **4.4:** the relay gate narrowed to 36 reasons, the
+host door moved beside the IPC socket (`agent_door_socket_path`) with N12's
+fourth hook and the runtime-directory startup refusal, `ListCapabilities`
+scope `"user:live"`. **4.5:** the restored refusal line-joins (#353). **The
+fleet-ops window:** `results/M4-fleet-ops.md` + `transcripts/M4-ops-*`
+(epoch 23 / seq 5). **The whole-branch review** (#359, 14 majors and 96
+minors) and `future/0133`–`0137`. **4.6:** the test-client's
+`presenting_endpoint_id` on both `agent.*` decoders; `tools/gortyn-m46/`
+(the drivers, the askpass hold instrument `hold-agent.sh` with its
+`hold-proxy.mjs` fallback, `run-m46.sh`, the validator with its 164-mutation
+self-test, the `m46-selftest` and `m46-evidence` suites); the joint demo's
+`demo.sh` + `demo-extract.mjs` and its asciinema recording; frigg's refresh
+onto the generation layout (`transcripts/M4.6-frigg-refresh-*`) and its
+reopened Checkpoint window (`M4.6-frigg-flip-*`); ceremonies A (epoch 24 /
+seq 6) and B (epoch 25 / seq 7) with X's identity tombstoned;
+`results/M4.6.jsonl` + `M4.6-real-fleet.md` + 145 transcripts; `future/0138`.
 
 ## References
 

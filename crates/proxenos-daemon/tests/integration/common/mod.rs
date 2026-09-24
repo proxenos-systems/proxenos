@@ -363,7 +363,7 @@ pub fn locate_proxenos_ssh_bin() -> Option<PathBuf> {
 /// (Plain `cargo test` runs binaries one-at-a-time, so the lock is simply
 /// uncontended there.) flock releases when `lock` drops.
 #[cfg(target_os = "macos")]
-fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
+pub fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
     let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     while !root.join("Cargo.lock").exists() {
         if !root.pop() {

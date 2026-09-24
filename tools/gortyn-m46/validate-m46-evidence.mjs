@@ -133,9 +133,10 @@ function context(dir, fail) {
   const rows = (seat, window) => {
     const key = `${seat}-${window}`;
     if (cache.has(key)) return cache.get(key);
-    const path = join(dir, `${PREFIX}-${seat}-${window}-audit.jsonl`);
+    const name = window === "demo" ? `${PREFIX}-demo-audit-${seat}.jsonl` : `${PREFIX}-${seat}-${window}-audit.jsonl`;
+    const path = join(dir, name);
     let out = null;
-    if (!existsSync(path)) fail(`the ${seat} ${window} harvest is missing (${PREFIX}-${seat}-${window}-audit.jsonl)`);
+    if (!existsSync(path)) fail(`the ${seat} ${window} harvest is missing (${name})`);
     else {
       try {
         out = readFileSync(path, "utf8").split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l));
@@ -539,7 +540,19 @@ function deriveCheckpoint(ctx) {
   // The Checkpoint's inputs over the whole 4.6 window, per key-holding seat.
   const cross = {};
   for (const seat of ["odin-dev", "mac-dev"]) {
-    const rows = ["w1", "w2"].flatMap((w) => (existsSync(join(ctx.dir, `${PREFIX}-${seat}-${w}-audit.jsonl`)) ? ctx.rows(seat, w) ?? [] : []));
+    // The final demo was harvested separately, after w1's bookmark closed.
+    // Include it, counting a row once if harvests overlap on the same chain.
+    const bySequence = new Map();
+    for (const window of ["w1", "w2", "demo"]) {
+      for (const row of ctx.rows(seat, window) ?? []) {
+        const prior = bySequence.get(row.sequence);
+        if (prior && JSON.stringify(prior) !== JSON.stringify(row)) {
+          fail(`${seat}: two harvests disagree at sequence ${row.sequence}`); return null;
+        }
+        bySequence.set(row.sequence, row);
+      }
+    }
+    const rows = [...bySequence.values()];
     const signs = rows.filter((r) => r.event_kind === "agent.request" && r.payload.direction === "served" && r.payload.message_type === SSH_AGENTC_SIGN_REQUEST);
     const denied = {};
     for (const r of rows) if (r.event_kind === "grant.denied" && r.payload.class === "ssh-signing" && r.payload.presenting_endpoint_id) denied[r.payload.reason] = (denied[r.payload.reason] ?? 0) + 1;
@@ -645,7 +658,14 @@ function deriveG6(ctx, leg, nonReq) {
   if (verdicts.length !== 1 || verdicts[0].event_kind !== "grant.allowed" || verdicts[0].payload.grant_id !== L.grant || verdicts[0].payload.counted !== L.counted) {
     fail(`between C's identities and its close, K shows ${verdicts.map((v) => `${v.event_kind}{${v.payload.grant_id ?? v.payload.reason}}`).join(",") || "no verdict"}, expected one grant.allowed{${L.grant}, counted:${L.counted}} (the held sign was past its verdict)`); return null;
   }
-  if (!(verdicts[0].sequence < inst.sequence && inst.sequence < ks.close.sequence)) { fail(`K's order is verdict ${verdicts[0].sequence}, install ${inst.sequence}, close ${ks.close.sequence} — expected verdict < install < close`); return null; }
+  // Verdict < install and verdict < close are causal, so they are read by
+  // sequence. Install < close is NOT: the grant poller wakes the sweep before
+  // it appends `grant.set_installed`, the snapshot row goes through the audit
+  // pump, and the close row is appended by a separately spawned writer — the
+  // install row usually wins, by task hops only. So the close is placed
+  // against the hold's rename on K's clock, the rule the stamps below use.
+  if (!(verdicts[0].sequence < inst.sequence && verdicts[0].sequence < ks.close.sequence)) { fail(`K's order is verdict ${verdicts[0].sequence}, install ${inst.sequence}, close ${ks.close.sequence} — expected verdict < install and verdict < close`); return null; }
+  if (!(isoUs(hold.t_install) <= tsOf(ks.close))) { fail(`the close predates the hold's rename (K's close row ${ks.close.timestamp}, the rename ${hold.t_install}) — the close was not the revocation's`); return null; }
   // K's close: `mesh_closed`. The sweep is the seat's own close, and the
   // supervisor cancels the connection's token before it closes, so the held
   // stream's row cannot read `io` whichever arm noticed first (pinned by
@@ -703,8 +723,29 @@ function deriveG6(ctx, leg, nonReq) {
     if (after.identities_withheld !== before.identities_withheld + 1 || after.identities_answered !== before.identities_answered - 1) {
       fail(`K's identities answer to the twin is {answered ${after.identities_answered}, withheld ${after.identities_withheld}} against the held stream's {answered ${before.identities_answered}, withheld ${before.identities_withheld}} — expected exactly one key fewer (the omitted one)`); return null;
     }
-    twinBlock = { exit: twin.exit, identities_before: { answered: before.identities_answered, withheld: before.identities_withheld }, identities_after: { answered: after.identities_answered, withheld: after.identities_withheld }, control_exit: twin.control?.exit ?? null };
-    if (twin.control && twin.control.exit !== 0) { fail(`the control sign after the omission exited ${twin.control.exit}`); return null; }
+    // The unaffected key must actually sign after the omission, on a stream
+    // opened after the held connection closed. An exit stamp alone could
+    // describe another authentication path; require its clean R/K twins and
+    // K's enforcing, uncounted control verdict after the install/release.
+    if (!twin.control) { fail("the control sign after the omission is missing"); return null; }
+    if (twin.control.exit !== 0) { fail(`the control sign after the omission exited ${twin.control.exit}`); return null; }
+    const controlLo = isoUs(twin.control.t_start), controlHi = isoUs(twin.control.t_end);
+    const twinEnd = isoUs(twin.t_end);
+    if (controlLo == null || controlHi == null || twinEnd == null || controlLo < twinEnd || controlHi < controlLo) { fail("control brackets must follow the omission twin on R's clock"); return null; }
+    const controlStreams = dialedStreamsIn(dRows, K, controlLo, controlHi);
+    if (controlStreams.length !== 1) { fail(`control has ${controlStreams.length} dialed streams, expected one`); return null; }
+    const rProblem = cleanStreamProblem(controlStreams[0]);
+    if (rProblem) { fail(`control on R: ${rProblem}`); return null; }
+    let controlTwins;
+    try { controlTwins = twinsOf(controlStreams, kRows); } catch (e) { fail(`control streams do not join: ${e.message}`); return null; }
+    const controlK = controlTwins.kStreams[0];
+    if (controlTwins.kStreams.length !== 1 || controlK.requests.some((r) => r.payload.peer_device_uuid !== R || r.sequence <= inst.sequence || tsOf(r) < isoUs(hold.t_release))) { fail("control is not R's post-release stream on K"); return null; }
+    const kProblem = cleanStreamProblem(controlK);
+    if (kProblem) { fail(`control on K: ${kProblem}`); return null; }
+    const controlSign = streamShape(controlK).sign[0];
+    const verdictProblem = allowProblem(kRows, controlSign, FORWARDING_RECORDS.control.grant_id, false);
+    if (verdictProblem) { fail(`control on K: ${verdictProblem}`); return null; }
+    twinBlock = { exit: twin.exit, identities_before: { answered: before.identities_answered, withheld: before.identities_withheld }, identities_after: { answered: after.identities_answered, withheld: after.identities_withheld }, control_exit: twin.control.exit, control_sign_sequence: controlSign.sequence };
   } else {
     if (twin.exit !== 1 || !/agent refused operation/.test(twin.stderr ?? "")) { fail(`the detach twin exited ${twin.exit} saying ${JSON.stringify(twin.stderr)}, expected 1 with "agent refused operation"`); return null; }
     const xRefused = dRows.filter((r) => r.event_kind === "agent.request" && within(tsOf(r), isoUs(twin.t_start), isoUs(twin.t_end) + CLOSE_SLACK_US));

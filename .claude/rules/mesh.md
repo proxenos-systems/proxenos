@@ -111,7 +111,7 @@ only cross-cutting rules.
   order, never a verdict; `GrantObserve` is the recorded split with two
   triggers, one of which (an a2a grant-read op) fails open.
 
-### The `proxenos/agent/1` tenant (gortyn/4.1–4.4)
+### The `proxenos/agent/1` tenant (gortyn/4.1–4.6)
 - BORN GATED: the key-holding seat's `ssh-signing` verdict is enforced at
   EVERY posture for a peer (the requester TYPE, not a posture read); the
   requester resolves per REQUEST from the connection via ONE snapshot, never
@@ -152,3 +152,15 @@ launch-defaults config bullets).**
   never a connect); a bind exposing runtime still reaches the door after N12
   warns (`docs/future/0125`); a self-targeted seat refuses before the bind;
   close reason `door_closed`; the relay gate is the dialing seat's.
+
+**Evaluated on the fleet (gortyn/4.6; `results/M4.6-real-fleet.md`).**
+- G5's forwarding overhead is a JOIN, never a wall clock: `added` is the
+  dialer's row minus the key holder's, paired on (`correlation_id`,
+  `request_index`), less K's path RTT — a per-peer smoothed proxy
+  (`docs/future/0138`); RETAINED at p95 5,482 µs against 5 ms.
+- Counted budgets were MEASURED live: a use is spent at the VERDICT (a lost
+  reply still consumes it), and no set installs mid-leg (`docs/future/0111`:
+  the row's `counted` flag can follow a newer set).
+- Revocation on the fleet is an ATTRIBUTED close: the key holder's
+  `mesh_closed` row and the dialer's log line naming the peer, code 2 and the
+  reason, asserted before the held upstream releases.

@@ -418,18 +418,20 @@ transaction races. It is idempotent and safe to run on a box that was never
 armed. Run it from the
 held LAN session, the KVM, or Screen Sharing — whichever still answers.
 
-The four seats already flipped by gortyn/2.4 carry the pre-generation state
+The four seats flipped by gortyn/2.4 first carried the pre-generation state
 layout. Linux has `owner=`, `socket_unit=`, `service_unit=`, and `port=` in
 `.loopback-state`; macOS has `remote_login_was=`, `port=`, and `armed=` in
 `state.env`, plus the fixed `deadman.pid` and fixed dead-man unit/plist paths.
 `revert` intentionally recognizes and cleans exactly that legacy layout, so
-updating the script does not take rollback away from odin, frigg, thor, or
-fulla. New `arm`/`verify` operations require the generation layout.
+updating the script did not take rollback away from odin, frigg, thor, or
+fulla. New `arm`/`verify` operations require the generation layout. **All four
+now run a generation** — odin, thor and fulla since their §10 rehearsals
+(2026-09-15), frigg since its refresh at gortyn/4.6 (2026-09-23, below) — so
+no fleet seat carries the legacy layout today.
 
-**Until the §10 rehearsal has run on it — frigg is the one seat left
-(2026-09-15) — an EMERGENCY revert on a legacy-layout seat uses the
-pre-generation script that actually flipped them**, which reads their layout
-natively:
+**Retired 2026-09-23: the emergency legacy revert.** Until a seat had left the
+legacy layout, an EMERGENCY revert there used the pre-generation script that
+actually flipped it, which reads that layout natively:
 
 ```sh
 git show 1fa31ac:tools/gortyn-m24/loopback-sshd-linux.sh > /tmp/loopback-sshd-linux.sh   # or -macos.sh
@@ -438,6 +440,13 @@ sudo bash /tmp/loopback-sshd-linux.sh revert
 
 That copy is valid only while the seat still carries the legacy layout — once
 a generation has been armed there, only the current script understands it.
+frigg, the last legacy seat, used it deliberately at gortyn/4.6 to leave that
+layout: the `1fa31ac` `revert` removed the drop-in, `.loopback-verified` and
+`.loopback-state`, the current script's `status` then read
+`legacy-or-none`, and `deadman → arm → verify` on the current script put frigg
+on generation `20260923T173936Z-…`, with the off-box scan after
+(`results/transcripts/M4.6-frigg-refresh-*`). Keep the copy for a seat restored
+from a pre-generation backup; the fleet no longer needs it.
 
 This path was USED on odin at gortyn/3.4 F1 (2026-09-14, finding D1 in §3):
 the revised script's legacy `revert` restored the listener and then kept the
@@ -455,7 +464,34 @@ completed the cleanup — but a dead-man callback would not have had a second
 run. Fixed in gortyn/3.4 (`4b0a4c71`; the proof polls — §4's `launchctl
 bootout` paragraph); thor's and fulla's rehearsals ran on the fixed script on
 2026-09-15 (fulla's included the `remote_login_was=on` rollback across a real
-reboot), so the note now stands for **frigg only** until its rehearsal runs.
+reboot), so the note stood for **frigg only** until frigg left the legacy
+layout at gortyn/4.6 (above).
+
+**Worked example — a planned reopen and re-close on a generation seat
+(gortyn/4.6, frigg, 2026-09-23).** The Checkpoint needed frigg's sshd on the
+LAN for 8 m 39 s: a sandbox's ssh leaves through egress CONNECT, never the
+`.mesh` door, while every forwarding record binds frigg's host keys.
+
+1. `status` first — generation `20260923T173936Z-…`, `verified: yes`,
+   `dead-man: absent`, on-node class `loopback`.
+2. `sudo ./loopback-sshd-linux.sh revert` from the operator's session on frigg
+   (18:59:56Z): `REMOVED` the drop-in and `.loopback-state`, `REVERTED (the
+   LAN listener is back)`, exit 0; `status` after — drop-in absent, generation
+   `legacy-or-none`, on-node class `wildcard`. Its two `Failed to stop …` /
+   `Failed to reset failed state … not loaded` lines are expected here:
+   `verify` had already removed that generation's dead-man units, and the next
+   line reads `dead-man cancelled`.
+3. The window's work, over the LAN.
+4. The re-close from a fresh `ssh frigg-mesh` (it lands on the loopback
+   listener, so `verify` sees `SSH_CONNECTION=127.0.0.1 …`):
+   `deadman --deadman-minutes 15` → `arm` → `sudo
+   --preserve-env=SSH_CONNECTION … verify` (19:08:35Z, `VERIFIED
+   loopback-only; the dead-man is cancelled`) — a NEW generation,
+   `20260923T190825Z-…`.
+5. §6's gate: the off-box `tools/fleet/scan-ssh-exposure.sh --expect-loopback`
+   exited 0 at 19:09:00Z — G2 re-ratified.
+
+Transcripts: `results/transcripts/M4.6-frigg-flip-{revert,rearm,scan}.txt`.
 
 Legacy callbacks have no generation decision. Their marker and state are
 therefore retained until cancellation is proved: Linux stops and observes
@@ -594,3 +630,11 @@ no-op; thor — gen A timer fired at 180 s, gen B verified by password over
 the `remote_login_was=on` rollback, gen B boot plist across a real reboot,
 gen C verified over the mesh. frigg has not rehearsed; §7's emergency-revert
 note applies to frigg only.*
+
+*frigg, 2026-09-23 (gortyn/4.6 prep, `results/transcripts/M4.6-frigg-refresh-*`):
+the legacy layout reverted with the `1fa31ac` copy, then generation
+`20260923T173936Z-…` by `deadman → arm → verify` on the current script over a
+loopback session, and the off-box scan; the Checkpoint's reopen and re-close
+the same day is §7's worked example. §7's emergency-revert note is retired.
+Not exercised on frigg: a dead-man callback FIRING (timer or boot unit) — both
+were cancelled by `verify` each time.*

@@ -188,7 +188,10 @@ async fn cancelled_counted_allow_keeps_spend_and_no_terminal_request_row() {
             held.release.notify_one();
             tokio::time::timeout(Duration::from_secs(2), held.appended.notified())
                 .await
-                .unwrap();
+                .expect(
+                    "the spend's grant.allowed must still land after the request is \
+                     cancelled: the verdict and its row belong to a DETACHED task",
+                );
         } else {
             // Let the HELD upstream answer. A forward that outlived the
             // cancellation would now read the signature and write its served
@@ -297,7 +300,16 @@ async fn a_judged_row_survives_its_requests_cancellation() {
         .await
         .expect("the served row reaches its append");
     request.abort();
-    assert!(request.await.err().unwrap().is_cancelled());
+    // Also the "row BEFORE the reply" pin: the request must still be parked
+    // on its row's append when it is aborted. One that had already returned
+    // released its reply before its row was written.
+    assert!(
+        request
+            .await
+            .err()
+            .expect("the reply must not be released before its row is written")
+            .is_cancelled()
+    );
     held.release.notify_one();
     tokio::time::timeout(Duration::from_secs(2), async {
         while rig.rows().await.is_empty() {

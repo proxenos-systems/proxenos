@@ -20,7 +20,7 @@
 //      bind? → identities → sign with contiguous indices and closing `eof`
 //      with `requests` = its rows (OpenSSH closes its agent connection after
 //      userauth — expected, not the tenant closing); 3 `ssh.stream_closed
-//      {dialed, peer T}`, clean.
+//      {dialed, peer T}`, their `clean` recorded, required nowhere (below).
 //   2. R's mesh log: ZERO `conn_registered` / `conn_closed` for K or T inside
 //      [flip, restore] and across the whole session — the connections rode
 //      the roam without re-dialing; `path_report` for K and T tabulated
@@ -285,7 +285,13 @@ export function judgeDemo(inp) {
   }
   const bridge = inp.rRows.filter((r) => r.event_kind === "ssh.stream_closed" && r.payload.direction === "dialed" && r.payload.peer_device_uuid === T && inSession(r));
   if (bridge.length !== DEMO_SIGNS) findings.push(`R: ${bridge.length} dialed ssh.stream_closed to T, expected ${DEMO_SIGNS}`);
-  if (bridge.some((r) => r.payload.clean !== true)) findings.push("R: a dialed bridge stream to T did not close clean");
+  // The DIALED row's `clean` is not a survival read: OpenSSH tears its
+  // ProxyCommand down when the session ends, so a real session's dialed row
+  // reads `clean = false` — recorded at gortyn/2.3 (`M2.3-baselines.md`,
+  // "recorded, required nowhere"; 3,168 of mac-dev's 3,174 dialed rows since
+  // 2026-08-30). Requiring it made every take a FINDING (S7b). T's SERVED
+  // twin is the read (below); R's flags are recorded beside it.
+  const bridgeDialedClean = bridge.filter((r) => r.payload.clean === true).length;
 
   // 2. R's mesh log. The TENANT connection survived iff every agent stream
   // opened at or after the flip (sign2 on the tether, sign3 after the
@@ -336,12 +342,15 @@ export function judgeDemo(inp) {
   if (inp.probe?.survived !== true) findings.push(`the rtt-probe reports survived=${JSON.stringify(inp.probe?.survived)}`);
 
   // sign2's key-holding-seat stamp, recorded BESIDE the flip interval (two
-  // clocks — never differenced).
+  // clocks — never differenced). demo.sh writes the sign2 mark AFTER the ssh
+  // exits, so sign2's stream is the LAST one opened between the flip and the
+  // mark. "The first opened at or after the mark less 1 s" picked sign3's
+  // stream at S7b: over the relay sign2's login took 2.2 s.
   const sign2Us = markUs(inp.marks, "sign2");
-  const sign2Stream = signStreams.find((s) => isoUs(s.requests[0].timestamp) >= sign2Us - 1_000_000) ?? null;
+  const sign2Stream = signStreams.filter((s) => { const u = isoUs(s.requests[0].timestamp); return u >= flipUs && u <= sign2Us; }).at(-1) ?? null;
   const sign2K = sign2Stream ? kStreams.find((s) => s.correlation_id === sign2Stream.correlation_id) : null;
   const judgment = {
-    r: { sign_streams: signStreams.length, list_streams: listStreams.length, requests_per_stream: signStreams.map((s) => s.requests.length), bridge_streams: bridge.length },
+    r: { sign_streams: signStreams.length, list_streams: listStreams.length, requests_per_stream: signStreams.map((s) => s.requests.length), bridge_streams: bridge.length, bridge_dialed_clean: bridgeDialedClean },
     r_log: { opens: opens.map((o) => (o.reused ? "reused" : "dialed")), conn_events_any_kind: { in_flip: churnFlip, in_session: churnSession }, path_k: pathTable(inp.rLog, ENDPOINT_HEX["odin-dev"], startUs, flipUs, restoreUs, endUs), path_t: pathTable(inp.rLog, ENDPOINT_HEX.frigg, startUs, flipUs, restoreUs, endUs) },
     k: { twins_joined: joined, served_signs: kSigns.length, demo_allows: demoAllows, denials_for_r: kDenials },
     t: { preflight_sessions_dropped: tDropped, served_streams: tStreams.length, clean: tStreams.filter((r) => r.payload.clean === true).length, path_kinds: tStreams.map((r) => r.payload.path_kind), any_mixed: tStreams.some((r) => r.payload.path_kind === "mixed") },
@@ -428,7 +437,7 @@ export function syntheticDemo() {
     [[27, 0], [11, 1], [13, 2]].forEach(([mt, ix]) => {
       rRows.push(row(rs++, at, "agent.request", { direction: "dialed", peer_device_uuid: K, correlation_id: c, message_type: mt, request_index: ix, outcome: "served", presenting_endpoint_id: "" }));
       if (mt === 13) kRows.push(row(ks++, at, "grant.allowed", { grant_id: DEMO_GRANT, class: "ssh-signing", enforcement_point: "ssh_signing", counted: true, advisory: false, peer_device_uuid: R }));
-      kRows.push(row(ks++, at, "agent.request", { direction: "served", peer_device_uuid: R, correlation_id: c, message_type: mt, request_index: ix, outcome: "served", presenting_endpoint_id: ENDPOINT_HEX["mac-dev"] }));
+      kRows.push(row(ks++, at, "agent.request", { direction: "served", peer_device_uuid: R, correlation_id: c, message_type: mt, request_index: ix, outcome: "served", duration_us: 1500, presenting_endpoint_id: ENDPOINT_HEX["mac-dev"] }));
     });
     rRows.push(row(rs++, at, "agent.connection_closed", { direction: "dialed", peer_device_uuid: K, correlation_id: c, reason: "eof", requests: 3, presenting_endpoint_id: "" }));
     kRows.push(row(ks++, at, "agent.connection_closed", { direction: "served", peer_device_uuid: "", correlation_id: c, reason: "eof", requests: 3, presenting_endpoint_id: ENDPOINT_HEX["mac-dev"] }));
@@ -459,6 +468,15 @@ async function selfTest() {
   assert.equal(clean.judgment.r.list_streams, 1, "the banner's key list is its own stream"); checks++;
   assert.deepEqual(clean.judgment.r.requests_per_stream, [3, 3, 3], "bind → identities → sign"); checks++;
   assert(clean.judgment.t.any_mixed); checks++;
+  {
+    // The sign2 mark lands after the ssh exits — 2.2 s after its stream
+    // opened over the relay at S7b. The K stamp is still sign2's sign row,
+    // never sign3's.
+    const late = syntheticDemo();
+    late.marks.find((m) => m.mark === "sign2").iso = "2026-09-21T20:01:32.500000Z";
+    const sign2Row = late.kRows.filter((r) => r.payload.correlation_id === "c-sign-1" && r.payload.message_type === 13)[0];
+    assert.equal(judgeDemo(late).judgment.stamps.sign2_k, sign2Row.timestamp, "sign2's K stamp is sign2's own sign row"); checks++;
+  }
   // The preflight's reads stay out: R's bridge row before session_start is
   // not counted; T's first row (the bookmark read) is dropped by order.
   assert.deepEqual([clean.judgment.r.bridge_streams, clean.judgment.t.served_streams, clean.judgment.t.preflight_sessions_dropped], [3, 3, 1]); checks++;
@@ -503,6 +521,15 @@ async function selfTest() {
   mutate((i) => { i.kRows = i.kRows.filter((r) => !(r.payload.correlation_id === "c-sign-1" && r.payload.message_type === 27)); }, "twins do not join");
   mutate((i) => { i.kRows.push({ sequence: 999, timestamp: "2026-09-21T20:03:30Z", event_kind: "grant.denied", payload: { reason: "x", peer_device_uuid: R } }); }, "grant.denied for R");
   mutate((i) => { i.tRows[1].payload.clean = false; }, "did not close clean");
+  {
+    // R's dialed rows read clean = false on every real session (ProxyCommand
+    // teardown, M2.3): recorded, never a finding — T's served twin is the read.
+    const torn = syntheticDemo();
+    for (const r of torn.rRows) if (r.event_kind === "ssh.stream_closed") r.payload.clean = false;
+    const j = judgeDemo(torn);
+    assert.deepEqual(j.findings, [], JSON.stringify(j.findings)); checks++;
+    assert.equal(j.judgment.r.bridge_dialed_clean, 0); checks++;
+  }
   mutate((i) => { i.probe = { survived: false }; }, "survived=false");
   mutate((i) => { i.phases = i.phases.filter((m) => m.mark !== "flip"); }, "no executed flip", "problems");
   mutate((i) => { delete i.rRows.find((r) => r.event_kind === "agent.request").payload.presenting_endpoint_id; }, "pre-4.6 test-client", "problems");

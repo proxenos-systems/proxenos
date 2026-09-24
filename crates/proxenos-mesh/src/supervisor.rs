@@ -9526,6 +9526,22 @@ mod tests {
         );
         assert!(core.try_install(&snap1, SnapshotSource::File).installed());
 
+        // Every OTHER conditional service ON (P4-1's handler-off condition,
+        // future/0140): the agent arm's refusal cannot then be "this core
+        // refuses everything", and an arm mis-gated on another service's
+        // handler registers instead of refusing.
+        core.a2a_handler = Some(StubHandler::new());
+        core.inference_handler = Some(Arc::new(StubInference));
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        core.coord = Some(Arc::new(CoordServerState::new(
+            root.root_public_sec1(),
+            core.authorized.clone(),
+            core.installed.clone(),
+        )));
+
         // Serving OFF: the inbound leg is refused, fail-closed.
         let inbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
         core.register(Arc::new(inbound.clone()), Direction::TheyDialed);
@@ -9612,6 +9628,18 @@ mod tests {
                 "the peer's existing connections and their streams are untouched"
             );
         }
+        // Their STREAMS too (future/0140): an agent connection's streams end
+        // `mesh_closed` when the seat cancels its token, with no close issued,
+        // so an unclosed connection alone does not prove its streams stand.
+        for entry in core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Agent)
+        {
+            assert!(
+                !entry.seat_closing.is_cancelled(),
+                "a registration refusal must not end the peer's existing streams"
+            );
+        }
         // An OUTBOUND connection is still admitted at the bound: the cap
         // counts serving connections only.
         let dial_again = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
@@ -9620,6 +9648,85 @@ mod tests {
             dial_again.closes().is_empty(),
             "the connection bound is serving-direction only"
         );
+    }
+
+    /// gortyn/4.1 P4-1, "`ConnKind::Agent` ... appended and frozen by
+    /// literal" (future/0140). A `ConnKind` renders nowhere — no string, no
+    /// discriminant, no ordering — so the one literal that names a kind is
+    /// the ALPN `register()` routes to it. `alpn_registry_literals_are_frozen`
+    /// freezes the constants, and every routing test names them BY constant;
+    /// this freezes the route by the wire bytes themselves, for every kind,
+    /// so the appended agent literal lands on `ConnKind::Agent` and no earlier
+    /// literal moved.
+    #[tokio::test]
+    async fn every_alpn_literal_routes_to_its_frozen_kind() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+        core.a2a_handler = Some(StubHandler::new());
+        core.inference_handler = Some(Arc::new(StubInference));
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        core.coord = Some(Arc::new(CoordServerState::new(
+            root.root_public_sec1(),
+            core.authorized.clone(),
+            core.installed.clone(),
+        )));
+
+        let table: [(&[u8], ConnKind); 6] = [
+            (b"proxenos/presence/1", ConnKind::Presence),
+            (b"proxenos/a2a/1", ConnKind::A2a),
+            (b"proxenos/inference/1", ConnKind::Inference),
+            (b"proxenos/coord/1", ConnKind::Coord),
+            (b"proxenos/ssh/1", ConnKind::Ssh),
+            (b"proxenos/agent/1", ConnKind::Agent),
+        ];
+        for (literal, kind) in table {
+            let name = String::from_utf8_lossy(literal).into_owned();
+            let conn = StubConn::with_alpn(id_d, literal);
+            assert!(
+                core.register(Arc::new(conn.clone()), Direction::TheyDialed),
+                "{name}: a member's connection registers: {:?}",
+                conn.closes()
+            );
+            let newest = core.registry[&id_d]
+                .iter()
+                .max_by_key(|c| c.id)
+                .expect("the entry just registered");
+            assert_eq!(
+                newest.kind, kind,
+                "{name}: the wire literal routes to its frozen kind"
+            );
+        }
     }
 
     /// gortyn/4.6 review F-72: `proxenos/agent/1` publishes NO directory
@@ -10870,6 +10977,80 @@ mod tests {
             "zero records means nothing was consumed: the connection survives"
         );
         assert!(core.registry.contains_key(&id_d));
+    }
+
+    /// gortyn/4.1 P4-10: the agent clause's OWN kind and direction conjuncts
+    /// (future/0140). The record-site guard keeps every non-serving record
+    /// set EMPTY, so no test that records through the production event can
+    /// reach them — removing the kind conjunct alone left every other test
+    /// GREEN. This control bypasses the guard ON PURPOSE, writing a record straight into a
+    /// presence, an ssh and an outbound agent entry on the same peer, with the
+    /// handler retaining nothing: the sweep must still spare all three.
+    #[tokio::test]
+    async fn the_agent_clause_spares_a_non_serving_entry_even_holding_a_record() {
+        const KEY: &str = "SHA256:ccccccccccccccccccccccccccccccccccccccccccc";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        let presence = StubConn::new(id_d);
+        core.register(Arc::new(presence.clone()), Direction::TheyDialed);
+        let ssh = StubConn::with_alpn(id_d, SSH_ALPN);
+        core.register(Arc::new(ssh.clone()), Direction::TheyDialed);
+        let outbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(outbound.clone()), Direction::WeDialed);
+        for entry in core.registry.get_mut(&id_d).unwrap().iter_mut() {
+            entry.served_keys.push(KEY.to_string());
+        }
+
+        core.sweep();
+        for (label, conn) in [
+            ("a presence entry", &presence),
+            ("an ssh entry", &ssh),
+            ("an OUTBOUND agent entry", &outbound),
+        ] {
+            assert!(
+                conn.closes().is_empty(),
+                "{label}: the agent clause judges only a serving agent connection, \
+                 whatever its record set holds: {:?}",
+                conn.closes()
+            );
+        }
+        assert_eq!(
+            core.registry[&id_d].len(),
+            3,
+            "all three are still registered"
+        );
     }
 
     /// gortyn/4.1 P4-10: an install wake that lands BEFORE the key record is
