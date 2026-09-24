@@ -1,0 +1,51 @@
+# future/0147 — A harness's own ssh options override the injected client config
+
+> **Status:** Open
+> **Kind:** limitation
+> **Blocking:** Not blocking, and not a hole: ADR 0037 decision 4 already
+> says the injected client defaults "bound no authority" — the egress proxy
+> and the signing broker's destination check are the controls. Recorded
+> because the Hermes demo measured exactly how much a harness can loosen, and
+> the answer has two layers. Hermes's SSH backend runs system `ssh` with
+> `-o StrictHostKeyChecking=accept-new`, which overrides the injected
+> `StrictHostKeyChecking yes`. Host-key checking still holds for a host the
+> guest has a pin for; on a first contact it does not, and the
+> destination-bound grant is the only backstop.
+> **Trigger:** a harness whose ssh options also override `ProxyCommand` or
+> `IdentityAgent`, or a seat that signs under a grant with
+> `allow_unbound_destination true`, or the sandbox → mesh SSH candidate
+> (which feeds pins for `.mesh` hosts).
+> **Related:** [ADR 0037](../decisions/0037-ssh-egress-rides-connect.md)
+> decision 4, `docs/prds/gortyn/results/hermes-demo.md` beat 4,
+> [future/0105](0105-agent-broker-stricter-than-openssh.md).
+
+## What the demo measured (2026-09-24, grant seq 8)
+
+An impostor sshd, with its own host key, on the declared `localhost:2222`:
+
+- **A — the guest holds a pin.** The per-sandbox `known_hosts`, derived at
+  create from the operator's, carries the real host key. `accept-new`
+  accepts only UNKNOWN hosts, so plain `ssh` and Hermes both stopped at
+  `REMOTE HOST IDENTIFICATION HAS CHANGED` before any authentication; no
+  `agent.*` or `grant.*` row was written.
+- **B — first contact.** With the pin removed, `accept-new` added the
+  impostor's key and offered K; the broker refused the sign
+  (`grant.denied{no_matching_grant}`) because the grant binds the real host
+  key's fingerprint.
+
+So the pin is what keeps ssh's own layer, and the grant is what makes a
+first contact safe. Two things weaken B: a grant with
+`allow_unbound_destination true`, and a signing request a client does not
+session-bind (the broker's `bound_by` field records which).
+
+## What would tighten it
+
+- **Pins for every declared host**, so no declared destination is ever a
+  first contact from a sandbox — the sandbox → mesh SSH candidate does this
+  for `.mesh` hosts from the pin store; a declared non-mesh host has only the
+  operator's `known_hosts`.
+- **Read-only client files**: on AVF and Firecracker the injected files are
+  0644 on the guest tmpfs and guest root can rewrite them (ADR 0037 decision
+  4). Harnesses override on the command line anyway, so this changes little.
+- Nothing on the Proxenos side can stop a harness passing its own `-o`
+  options; the controls stay outside the guest by design.
