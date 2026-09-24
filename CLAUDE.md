@@ -37,8 +37,8 @@ re-mint before the certs lapse 2026-10-23 (owed by 2026-10-16; every grant
 2026-12-20) is load-bearing: under `on` a lapse is a silent git outage in
 sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.26.0** (the
-gortyn/phase-3 close). Closed phases: `docs/versioning.md` (phase↔version
+Registered audit kinds total **60**; workspace version **0.27.0** (the
+gortyn/phase-4 close). Closed phases: `docs/versioning.md` (phase↔version
 table) + the PRD as-builts (`docs/prds/*/`,
 `docs/foundation/phase-N-summary.md`).
 
