@@ -414,13 +414,16 @@
 
 <!-- Always mounted, never conditional: gating it on a loaded frame would
      shift everything below it the moment the first read lands. The copy
-     names the two live enforcement points and what each posture does at
+     names the three live enforcement points and what each posture does at
      them (ssh admission has no posture-off collapse: serving ssh is the
-     opt-in, the grant is the gate); it replaced the pre-enforcement
-     caveat that was actively wrong on the gortyn/2.4 fleet. -->
+     opt-in, the grant is the gate; a peer seat's forwarded sign is enforced
+     at every posture, gortyn/4.2). It replaced the pre-enforcement caveat
+     that was actively wrong on the gortyn/2.4 fleet, and gained ssh signing
+     after the Hermes demo (2026-09-24) refused a sign under a copy that
+     named only two. -->
 <p class="note caveat">
   {daemon.status.connected && frame
-    ? "Two enforcement points are live: inference egress (its verdict is honoured only at posture on; audit records and serves) and ssh admission on a serving seat (a stream without a covering grant is refused at off and on; audit records and admits). Delivering a set and reading it back here is what those seats enforce."
+    ? "Three enforcement points are live. Inference egress: honoured only at on (audit records and serves). ssh admission on a serving seat: a stream without a covering grant is refused at off and on (audit records and admits). ssh signing: a sign without a covering grant is refused at on, and a peer seat's forwarded sign at every posture (audit records and serves). The set read back here is what those seats enforce."
     : ""}
 </p>
 
@@ -889,12 +892,12 @@
     overflow-wrap: anywhere;
   }
 
-  /* Always mounted; reserved at four lines because it wraps to three or
-     four at this pane's width and it sits ABOVE the whole set, so any
-     growth would shift everything. */
+  /* Always mounted; reserved at five lines because the three-point copy
+     wraps to four or five at this pane's width and it sits ABOVE the whole
+     set, so any growth would shift everything. */
   .caveat {
     max-width: 760px;
-    min-height: 6em;
+    min-height: 7.5em;
     margin: 0 0 10px;
   }
 

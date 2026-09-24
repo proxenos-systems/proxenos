@@ -46,6 +46,11 @@ it. The commit that bumps the workspace version moves those entries under a new
   brokered recipe injects `PROXENOS_ENDPOINT`; nothing does. To run `offload`
   inside a sandbox, set `PROXENOS_ENDPOINT=http://127.0.0.1:52002` in the
   recipe's `extra_env`.
+- **App:** the Recipes pane labels a VM-floor recipe `virtualized`, the CLI's
+  word, instead of `micro-VM`, which was wrong on macOS and Windows; off Linux
+  a container-tier recipe is labelled `virtualized` too, because it runs the
+  same VM there. The Grants pane now names ssh signing among the live
+  enforcement points; it listed only inference egress and ssh admission.
 
 ## Earlier versions (0.0.1 – 0.27.0)
 
