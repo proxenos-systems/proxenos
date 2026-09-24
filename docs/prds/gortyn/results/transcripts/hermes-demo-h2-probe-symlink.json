@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "hermes"
+    ],
+    "exec_capability_id": "93dc6290-2866-4451-920a-aa1de577d042",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "9990c30f-c929-4894-a27e-c45b626aabb3",
+    "network_policy_capability_id": "edd96dfa-a996-4ec7-a3c8-6d0b0b44ea42",
+    "sandbox_id": "6b8a53eb-b4ef-4b55-b0d1-b9a215e6dd3e",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5139
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "mkdir -p /run/lt-dir && ln -s /run/lt-dir /harness/.lt-link && ls -la /harness/.lt-link && /harness/.local/bin/python3.11 /workspace/.linktest.py /harness/.lt-link; rm -f /harness/.lt-link"
+      ],
+      "ended_ns": 1790286502081768000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790286502057757000,
+      "stderr_base64": "",
+      "stdout_base64": "bHJ3eHIteHIteCAxIHJvb3Qgcm9vdCAxMSBTZXAgMjQgIDIwMjYgL2hhcm5lc3MvLmx0LWxpbmsgLT4gL3J1bi9sdC1kaXIKL2hhcm5lc3MvLmx0LWxpbmsgYmluZCtsaXN0ZW4rbGluayBPSwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 22
+    }
+  ]
+}

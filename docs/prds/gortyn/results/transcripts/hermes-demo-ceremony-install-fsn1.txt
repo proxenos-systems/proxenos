@@ -1,0 +1,11 @@
+# install s3 — fsn1 (agora) boot-file refresh — snapshot ONLY, no grant set by design — 2026-09-24T21:07:47.683598Z
+c8f9747c73c2978e14ea7d76014e2a1aca586782f23f1b2c04c1a976f9857007  /root/snapshot-26.bin
+c8f9747c73c2978e14ea7d76014e2a1aca586782f23f1b2c04c1a976f9857007  /etc/proxenos-agora/snapshot.bin
+-rw------- 1 proxenos proxenos 2412 Sep 24 21:07 /etc/proxenos-agora/snapshot.bin
+active
+MainPID=761118
+NRestarts=0
+ActiveEnterTimestamp=Mon 2026-08-10 22:15:19 UTC
+Sep 24 21:06:24 proxenos-relay-1 proxenos-agora[761118]: 2026-09-24T21:06:24.628624Z  INFO agora: snapshot_installed source=publish epoch=26 members=8
+Sep 24 21:07:53 proxenos-relay-1 proxenos-agora[761118]: 2026-09-24T21:07:53.858558Z  INFO proxenos_agora::run_loop: SIGHUP: boot snapshot already current epoch=26
+Sep 24 21:07:53 proxenos-relay-1 proxenos-agora[761118]: 2026-09-24T21:07:53.858596Z  INFO proxenos_agora::run_loop: SIGHUP: epoch floors cleared forgotten=1

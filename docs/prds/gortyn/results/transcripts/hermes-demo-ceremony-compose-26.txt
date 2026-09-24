@@ -1,0 +1,20 @@
+2026-09-24T21:00:12Z
+# compose — epoch 25→26, grant seq 7→8 (Hermes demo S3: +ssh-signing-mac-dev-hermes-demo-1; certs re-mint +30 d)
+/Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin: epoch 25, 8 installed member(s) (structural decode — the phone's baseline diff is the gate)
+existing: cf1ebff8-bbb2-4092-9e15-757a3ee240bf (keys verbatim from the installed cert)
+existing: 23ce9d5d-e370-4b66-94c0-76ee83475710 (keys verbatim from the installed cert)
+existing: e1f22cd0-d1a9-400d-96c3-15a3c756f2bf (keys verbatim from the installed cert)
+existing: 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 (keys verbatim from the installed cert)
+existing: 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 (keys verbatim from the installed cert)
+existing: c41d6486-5f89-4b3e-9e51-357baef8e1da (keys verbatim from the installed cert)
+existing: 6060a0f4-f377-446e-bf5f-0258acbb48f4 (keys verbatim from the installed cert)
+existing: 9b412944-0cff-47cc-a1d8-9da529b81d41 (keys verbatim from the installed cert)
+/Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin: installed grant seq 7, 6 record(s) (structural decode — the phone's floor and the narrow-only parents)
+grants: replace — 7 record(s), installed_seq floor 7, 6 carried id(s) checked narrow-only through mint_compare (an unchanged record passes); revocation is by omission (0 installed id(s) not carried forward)
+wrote /Users/dustin/grant-evidence/hermes-s3/request-26.json (version 5, installed_epoch 25, 8 existing, 0 new, 1 relays, grants replace(7 records), fresh ceremony_id)
+exit=0
+## hashes
+8090477ca5e84faaab6bfea63a2bcaa8c58928e81377800d219f2e32e9783a07  /Users/dustin/grant-evidence/hermes-s3/grants-seq8.json
+5efbd1ffdbc3ed0a44c439c7a922fae650d5929b7dec3f608cc67bc8a5dfa73a  /Users/dustin/grant-evidence/hermes-s3/request-26.json
+## request summary
+{"version":5,"installed_epoch":25,"existing":8,"new":0,"relays":1,"op":"replace","installed_seq":7,"records":7}

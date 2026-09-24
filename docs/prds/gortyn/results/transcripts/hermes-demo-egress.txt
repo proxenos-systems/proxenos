@@ -1,0 +1,17 @@
+# hermes demo — egress — audit (244069, 244146]
+sandbox=7471c043-6a75-48ba-8fb8-18f446e23927 kind=native_macos_vm setup_exit=0 setup_ms=5137 all_ok=true
+--- step 1 exit=0 ms=20116
+$ cd /workspace; timeout 240 hermes -z "Search the web for the latest Hermes Agent release from Nous Research and tell me its version number. Use whatever tools you have." --yolo >"$TMPDIR/hermes-demo.out" 2>&1; rc=$?; tail -n 30 "$TMPDIR/hermes-demo.out"; echo "hermes rc=$rc"
+The latest Hermes Agent release is **v0.21.5**, tagged `v2026.9.24` — published today, September 24, 2026, by Nous Research. It's a patch release rolling up ~460 PRs since v0.21.4 (tagged for Docker images, Hermes Cloud, and hosted deployments), with full curated notes deferred to v0.22.0.
+
+Source: https://github.com/NousResearch/hermes-agent/releases/tag/v2026.9.24
+
+(Note: the web search/extract backends were failing with a proxy error, so I confirmed this directly against the GitHub releases API.)
+hermes rc=0
+--- step 2 exit=0 ms=161
+$ echo "-- an undeclared host:"; curl -sS -m 20 -o /dev/null -w "%{http_code}\n" https://duckduckgo.com/ 2>&1 | tail -1; echo "-- a declared install host, still reachable at runtime:"; curl -sS -m 20 https://api.github.com/repos/NousResearch/hermes-agent/releases/latest | grep -m1 "\"tag_name\""
+-- an undeclared host:
+000
+-- a declared install host, still reachable at runtime:
+  "tag_name": "v2026.9.24",
+

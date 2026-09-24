@@ -1,0 +1,26 @@
+{
+  "chain": [
+    {
+      "explanation": {
+        "capability": 0.015000000000000003,
+        "cost": 0.05,
+        "headroom": 0.15,
+        "locality": 0.2,
+        "network_distance": 0.1785714285714286,
+        "residency": 0.25,
+        "throughput": 0.05,
+        "total": 0.8935714285714287
+      },
+      "pool_id": "154d48bc-b345-45e8-ab5a-28510eb13fce",
+      "remote_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "remote_node_name": "odin",
+      "score": 0.8935714285714287
+    }
+  ],
+  "outcome": "decided",
+  "preset": "prefer_local",
+  "resolution": {
+    "kind": "model",
+    "value": "qwen3.8-27b-vllm"
+  }
+}

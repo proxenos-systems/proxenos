@@ -1,0 +1,122 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "hermes"
+    ],
+    "exec_capability_id": "daeef174-712c-47fa-895f-eef90242e301",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "4a558752-526a-4447-9906-cdd66606d338",
+    "network_policy_capability_id": "53bc6180-6a3f-40f8-958c-99be17bf56c2",
+    "sandbox_id": "245dcb19-c402-4784-a200-b12dc6e436c5",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5152
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "hermes config set terminal.backend ssh >/dev/null && hermes config set terminal.ssh_host localhost >/dev/null && hermes config set terminal.ssh_port 2222 >/dev/null && hermes config set terminal.ssh_user demo >/dev/null && hermes config set terminal.cwd /home/demo >/dev/null; echo \"ssh backend set rc=$?\""
+      ],
+      "ended_ns": 1790288736026329000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288734387925000,
+      "stderr_base64": "",
+      "stdout_base64": "c3NoIGJhY2tlbmQgc2V0IHJjPTAK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1636
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cd /workspace; timeout 240 hermes -z \"Run the shell command: hostname; whoami; pwd. Report the exact output.\" --yolo >\"$TMPDIR/hermes-demo.out\" 2>&1; rc=$?; tail -n 15 \"$TMPDIR/hermes-demo.out\"; echo \"hermes rc=$rc\""
+      ],
+      "ended_ns": 1790288746358523000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288736026380000,
+      "stderr_base64": "",
+      "stdout_base64": "RXhhY3Qgb3V0cHV0OgoKYGBgCjVhYzE5NDlmZjZlZgpkZW1vCi9ob21lL2RlbW8KYGBgCmhlcm1lcyByYz0wCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 10330
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ls -la /harness/hermes-ssh/ 2>&1"
+      ],
+      "ended_ns": 1790288746361561000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288746358552000,
+      "stderr_base64": "",
+      "stdout_base64": "dG90YWwgMApkcnd4ci14ci14IDIgcm9vdCByb290ICA0MCBTZXAgMjQgMjI6MjUgLgpkcnd4ci14ci14IDYgcm9vdCByb290IDEyMCBTZXAgMjQgMjI6MjUgLi4K",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cd /workspace; timeout 240 hermes -z \"Run the shell command: uptime; ls -la. Report the exact output.\" --yolo >\"$TMPDIR/hermes-demo.out\" 2>&1; rc=$?; tail -n 15 \"$TMPDIR/hermes-demo.out\"; echo \"hermes rc=$rc\""
+      ],
+      "ended_ns": 1790288758373730000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288746361579000,
+      "stderr_base64": "",
+      "stdout_base64": "MjI6MjU6NTEgdXAgIDE6MjgsICAwIHVzZXJzLCAgbG9hZCBhdmVyYWdlOiAwLjAwLCAwLjAwLCAwLjAwCnRvdGFsIDI4CmRyd3gtLS0tLS0gMSBkZW1vIGRlbW8gNDA5NiBTZXAgMjQgMjI6MjUgLgpkcnd4ci14ci14IDEgcm9vdCByb290IDQwOTYgU2VwIDI0IDE4OjUzIC4uCi1ydy1yLS1yLS0gMSBkZW1vIGRlbW8gIDIyMCBNYXIgIDggIDIwMjYgLmJhc2hfbG9nb3V0Ci1ydy1yLS1yLS0gMSBkZW1vIGRlbW8gMzUyNiBNYXIgIDggIDIwMjYgLmJhc2hyYwpkcnd4ci14ci14IDUgZGVtbyBkZW1vIDQwOTYgU2VwIDI0IDIyOjI1IC5oZXJtZXMKLXJ3LXItLXItLSAxIGRlbW8gZGVtbyAgODA3IE1hciAgOCAgMjAyNiAucHJvZmlsZQoKKGV4aXQgY29kZSAwKQpoZXJtZXMgcmM9MAo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 12010
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh -v -o BatchMode=yes -p 2222 demo@localhost 'echo REMOTE: $(id -un)@$(hostname)' 2>&1 | grep -E \"Executing proxy|Server host key|Permanently added|HOST IDENTIFICATION|has changed|verification failed|Offering public key|Server accepts key|agent refused|Permission denied|Authenticated|REMOTE:\"; echo done"
+      ],
+      "ended_ns": 1790288758520964000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288758373765000,
+      "stderr_base64": "",
+      "stdout_base64": "ZGVidWcxOiBFeGVjdXRpbmcgcHJveHkgY29tbWFuZDogZXhlYyAvdXNyL2xvY2FsL2Jpbi9wcm94ZW5vcy1hZ2VudC1lbnRyeXBvaW50IC0tZWdyZXNzLWNvbm5lY3QgbG9jYWxob3N0IDIyMjINCmRlYnVnMTogU2VydmVyIGhvc3Qga2V5OiBzc2gtZWQyNTUxOSBTSEEyNTY6U0xlUGxYL0tHWlltVVBNT00xakZxZnNXZHA2YUNnWGtjYlEzYWhzaXZ5bw0KZGVidWcxOiBPZmZlcmluZyBwdWJsaWMga2V5OiBTSEEyNTY6ZDBBRk9UdzFlOU45M3A5OU9BVE9TNEVxNHJTMjYyK1NqMUFwdk5qQUNCWSBFRDI1NTE5IFNIQTI1NjpkMEFGT1R3MWU5TjkzcDk5T0FUT1M0RXE0clMyNjIrU2oxQXB2TmpBQ0JZIGFnZW50DQpkZWJ1ZzE6IFNlcnZlciBhY2NlcHRzIGtleTogU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgRUQyNTUxOSBTSEEyNTY6ZDBBRk9UdzFlOU45M3A5OU9BVE9TNEVxNHJTMjYyK1NqMUFwdk5qQUNCWSBhZ2VudA0KQXV0aGVudGljYXRlZCB0byBsb2NhbGhvc3QgKHZpYSBwcm94eSkgdXNpbmcgInB1YmxpY2tleSIuDQpkZWJ1ZzE6IFNlbmRpbmcgY29tbWFuZDogZWNobyBSRU1PVEU6ICQoaWQgLXVuKUAkKGhvc3RuYW1lKQ0KUkVNT1RFOiBkZW1vQDVhYzE5NDlmZjZlZgpkb25lCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 145
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "hermes config set terminal.backend local >/dev/null; for k in cwd ssh_host ssh_port ssh_user; do hermes config unset terminal.$k >/dev/null; done; sed -n \"/^terminal:/,/^[a-z]/p\" $HERMES_HOME/config.yaml | grep -E \"^  (backend|cwd|ssh_host|ssh_port|ssh_user):\"; echo \"reset rc=$?\""
+      ],
+      "ended_ns": 1790288760056187000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288758521003000,
+      "stderr_base64": "",
+      "stdout_base64": "ICBiYWNrZW5kOiBsb2NhbApyZXNldCByYz0wCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1533
+    }
+  ]
+}

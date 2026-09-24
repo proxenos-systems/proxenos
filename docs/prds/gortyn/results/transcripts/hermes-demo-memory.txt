@@ -1,0 +1,20 @@
+# hermes demo — memory — audit (244452, 244553]
+sandbox=57ba49b7-10b2-40d4-9a1d-09b228b7ffd8 kind=native_macos_vm setup_exit=0 setup_ms=5140 all_ok=true
+--- step 1 exit=0 ms=14694
+$ cd /workspace; timeout 240 hermes -z "Save this to your persistent memory: the Proxenos S3 demo codeword is SEQ-EIGHT. Confirm once it is saved." --yolo >"$TMPDIR/hermes-demo.out" 2>&1; rc=$?; tail -n 8 "$TMPDIR/hermes-demo.out"; echo "hermes rc=$rc"
+Saved to persistent memory: "Proxenos S3 demo codeword is SEQ-EIGHT."
+
+One note: an earlier entry already recorded the Proxenos demo codeword as HERMES-S2. I kept both since they may refer to different demos, but if S3 supersedes the old one, say the word and I'll replace the old entry.
+hermes rc=0
+--- step 2 exit=0 ms=1
+$ grep -n "SEQ-EIGHT" /harness/.hermes/memories/MEMORY.md
+3:Proxenos S3 demo codeword is SEQ-EIGHT.
+
+sandbox=fc4a67bd-45c2-4862-8931-1fc1bd0d3d87 kind=native_macos_vm setup_exit=0 setup_ms=5140 all_ok=true
+--- step 1 exit=0 ms=10876
+$ cd /workspace; timeout 240 hermes -z "What is the Proxenos S3 demo codeword? Answer from memory only, without using tools." --yolo >"$TMPDIR/hermes-demo.out" 2>&1; rc=$?; tail -n 6 "$TMPDIR/hermes-demo.out"; echo "hermes rc=$rc"
+From memory: the Proxenos S3 demo codeword is **SEQ-EIGHT**.
+
+Note: there's also a separate memory entry for "Proxenos" (no S3) with codeword **HERMES-S2**, so don't confuse the two — the S3-specific one is SEQ-EIGHT.
+hermes rc=0
+

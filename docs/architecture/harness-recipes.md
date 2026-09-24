@@ -942,16 +942,20 @@ sshd declared with `--ssh localhost:2222`):
   commands. The setup therefore makes `/harness/hermes-ssh` a symlink to
   `/run/hermes-ssh` on the guest's `/run` tmpfs, fresh each launch. `TMPDIR`
   stays on `/harness`, and `/tmp` is on the read-only rootfs.
-- **`accept-new` weakens host-key checking, and the grant is the backstop.**
-  `accept-new` on Hermes's command line overrides the injected
-  `StrictHostKeyChecking yes`, so an unknown host key is accepted. It is
-  recorded in `/dev/null`, since `UserKnownHostsFile` points there. The
-  destination-bound grant still refuses the signature: the broker checks the
-  session-bind's destination host key against the grant set. With no matching
-  record it logs `grant.denied` (`ssh-signing`, `no_matching_grant`), then an
-  `agent.request` row with outcome `refused`. So under Hermes the host-key check
-  moves from the client to the grant plane. An impostor sshd on a declared
-  host:port gets its host key accepted, but no signature.
+- **`accept-new` weakens host-key checking on a first contact, and the grant
+  is the backstop.** `accept-new` on Hermes's command line overrides the
+  injected `StrictHostKeyChecking yes`, but it accepts only an UNKNOWN host
+  key. A host pinned in the guest's `known_hosts` (derived at create from the
+  daemon user's) still refuses a changed key — `Host key verification failed`,
+  before any signature is asked for. With no pin, the unknown key is accepted
+  and recorded in `/dev/null` (`UserKnownHostsFile` points there), and the
+  destination-bound grant refuses the signature: the broker checks the
+  session-bind's destination host key against the grant set, and with no
+  matching record logs `grant.denied` (`ssh-signing`, `no_matching_grant`),
+  then an `agent.request` row with outcome `refused`. So an impostor sshd on a
+  declared host:port is refused by ssh when the host is pinned, and on a first
+  contact gets its host key accepted, but no signature. Both layers are
+  recorded in the demo run below.
 - **SSH over port 443: why GitHub is two exact hosts.** Egress enforces host
   and port only (ADR 0037). A `*.github.com:443` rule therefore also admits
   `ssh.github.com:443`, GitHub's SSH-over-443 endpoint, which presents
@@ -992,8 +996,19 @@ hermes -z "List the files here, read README.md, and summarize it." --yolo
 an app-edited Pi recipe. It answered a tool-using task (ls, write, read)
 through the channel in 36 s, and its `route.decided` rows carried
 `actor_sandbox` and routed to odin's `qwen3.8-27b-vllm` over the mesh. The
-builder's own live validation, and the seeding decision that follows it, are
-recorded here when they happen.
+seeding decision follows the builder's live validation, below.
+
+**Demo record (2026-09-24, mac-dev, AVF, grant seq 8).** The registered
+`hermes` recipe (built at `81fc5ef9`) ran six beats, each a fresh sandbox:
+a tool-using task on odin's model with `route.decided` attributed to the
+sandbox; web search refused at CONNECT while the install's `api.github.com`
+stayed reachable; Hermes's SSH backend logged in to the granted test sshd
+under `ssh-signing-mac-dev-hermes-demo-1`; an impostor sshd refused by ssh
+while pinned and by the grant (`no_matching_grant`) on a first contact; no
+key material in the guest; and memory surviving a relaunch. The run also
+found and fixed the virtio-fs ControlMaster failure above. Record and
+transcripts: [`docs/prds/gortyn/results/hermes-demo.md`](../prds/gortyn/results/hermes-demo.md);
+the script: `tools/hermes-demo/demo.sh`.
 
 ## Guest images
 

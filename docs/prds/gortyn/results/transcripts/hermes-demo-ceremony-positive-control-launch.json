@@ -1,0 +1,58 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "hermes"
+    ],
+    "exec_capability_id": "34b12abd-aefe-48b8-bdf2-753e09b90c19",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "ae85eff8-b3a9-452d-ae9b-5f73ef9a714c",
+    "network_policy_capability_id": "5bf8e29e-14b9-44c2-8126-663880a3e8e5",
+    "sandbox_id": "0baeec70-f5f3-4f09-91bd-0c93f6b8f79e",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 3117
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh-add -l; echo \"ssh-add rc=$?\""
+      ],
+      "ended_ns": 1790284129476373000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790284129460239000,
+      "stderr_base64": "",
+      "stdout_base64": "MjU2IFNIQTI1NjpkMEFGT1R3MWU5TjkzcDk5T0FUT1M0RXE0clMyNjIrU2oxQXB2TmpBQ0JZIFNIQTI1NjpkMEFGT1R3MWU5TjkzcDk5T0FUT1M0RXE0clMyNjIrU2oxQXB2TmpBQ0JZIChFRDI1NTE5KQpzc2gtYWRkIHJjPTAK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 14
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh -v -o BatchMode=yes -p 2222 demo@localhost \"echo REMOTE: \\$(id -un)@\\$(hostname)\" 2>&1 | grep -E \"Executing proxy|Server host key|Offering public key|Server accepts key|agent refused|Permission denied|Authenticated|REMOTE:\"; echo done"
+      ],
+      "ended_ns": 1790284129728733000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790284129476411000,
+      "stderr_base64": "",
+      "stdout_base64": "ZGVidWcxOiBFeGVjdXRpbmcgcHJveHkgY29tbWFuZDogZXhlYyAvdXNyL2xvY2FsL2Jpbi9wcm94ZW5vcy1hZ2VudC1lbnRyeXBvaW50IC0tZWdyZXNzLWNvbm5lY3QgbG9jYWxob3N0IDIyMjINCmRlYnVnMTogU2VydmVyIGhvc3Qga2V5OiBzc2gtZWQyNTUxOSBTSEEyNTY6U0xlUGxYL0tHWlltVVBNT00xakZxZnNXZHA2YUNnWGtjYlEzYWhzaXZ5bw0KZGVidWcxOiBPZmZlcmluZyBwdWJsaWMga2V5OiBTSEEyNTY6ZDBBRk9UdzFlOU45M3A5OU9BVE9TNEVxNHJTMjYyK1NqMUFwdk5qQUNCWSBFRDI1NTE5IFNIQTI1NjpkMEFGT1R3MWU5TjkzcDk5T0FUT1M0RXE0clMyNjIrU2oxQXB2TmpBQ0JZIGFnZW50DQpkZWJ1ZzE6IFNlcnZlciBhY2NlcHRzIGtleTogU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgRUQyNTUxOSBTSEEyNTY6ZDBBRk9UdzFlOU45M3A5OU9BVE9TNEVxNHJTMjYyK1NqMUFwdk5qQUNCWSBhZ2VudA0KQXV0aGVudGljYXRlZCB0byBsb2NhbGhvc3QgKHZpYSBwcm94eSkgdXNpbmcgInB1YmxpY2tleSIuDQpkZWJ1ZzE6IFNlbmRpbmcgY29tbWFuZDogZWNobyBSRU1PVEU6ICQoaWQgLXVuKUAkKGhvc3RuYW1lKQ0KUkVNT1RFOiBkZW1vQDVhYzE5NDlmZjZlZgpkb25lCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 222
+    }
+  ]
+}

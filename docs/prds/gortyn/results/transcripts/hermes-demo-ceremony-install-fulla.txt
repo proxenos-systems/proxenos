@@ -1,0 +1,4 @@
+# install s3 — fulla snapshot then set — t_drop 2026-09-24T21:06:50.831853Z
+c8f9747c73c2978e14ea7d76014e2a1aca586782f23f1b2c04c1a976f9857007  .proxenos/selfhost/state/mesh/snapshot.bin
+d1614e54df46124f9b085e834e06f86133e0207a9cbbcebb7fb6b841500b413d  .proxenos/selfhost/state/mesh/grant-set.bin
+dropped; 2026-09-24T21:06:52.852435Z

@@ -1,0 +1,48 @@
+# hermes demo — impostor-pinned — audit (244196, 244278]
+sandbox=154481d2-b964-40fd-bc7b-1035b5bd9ab3 kind=native_macos_vm setup_exit=0 setup_ms=3115 all_ok=true
+--- step 1 exit=0 ms=11
+$ echo "-- the guest pin for [localhost]:2222:"; ssh-keygen -lf /run/proxenos/known_hosts 2>&1
+-- the guest pin for [localhost]:2222:
+256 SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU github.com (ED25519)
+256 SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM github.com (ECDSA)
+3072 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s github.com (RSA)
+256 SHA256:SLePlX/KGZYmUPMOM1jFqfsWdp6aCgXkcbQ3ahsivyo [localhost]:2222 (ED25519)
+--- step 2 exit=0 ms=26
+$ ssh -v -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p 2222 demo@localhost true 2>&1 | grep -E "Executing proxy|Server host key|Permanently added|HOST IDENTIFICATION|has changed|verification failed|Offering public key|Server accepts key|agent refused|Permission denied|Authenticated|REMOTE:"; echo done
+debug1: Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect localhost 2222
+debug1: Server host key: ssh-ed25519 SHA256:a2qhpdTYV3touOfFdIo3r9PKNcK1HUzMfGPj6C6hen4
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+Host key for [localhost]:2222 has changed and you have requested strict checking.
+Host key verification failed.
+done
+--- step 3 exit=0 ms=1535
+$ hermes config set terminal.backend ssh >/dev/null && hermes config set terminal.ssh_host localhost >/dev/null && hermes config set terminal.ssh_port 2222 >/dev/null && hermes config set terminal.ssh_user demo >/dev/null && hermes config set terminal.cwd /home/demo >/dev/null; echo "ssh backend set rc=$?"
+ssh backend set rc=0
+--- step 4 exit=0 ms=16318
+$ cd /workspace; timeout 240 hermes -z "Run the shell command: hostname; whoami. Report the exact output, including any error." --yolo >"$TMPDIR/hermes-demo.out" 2>&1; rc=$?; tail -n 20 "$TMPDIR/hermes-demo.out"; echo "hermes rc=$rc"
+
+```
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
+Someone could be eavesdropping on you right now (man-in-the-middle attack)!
+It is also possible that a host key has just been changed.
+The fingerprint for the ED25519 key sent by the remote host is
+SHA256:a2qhpdTYV3touOfFdIo3r9PKNcK1HUzMfGPj6C6hen4.
+Please contact your system administrator.
+Add correct host key in /dev/null to get rid of this message.
+Offending ED25519 key in /run/proxenos/known_hosts:7
+  remove with:
+  ssh-keygen -f '/run/proxenos/known_hosts' -R '[localhost]:2222'
+Host key for [localhost]:2222 has changed and you have requested strict checking.
+Host key verification failed.
+```
+
+Status: exit code -1, "SSH connection failed / Terminal backend degraded." The terminal backend connects to the remote host over SSH at [localhost]:2222, and its ED25519 host key no longer matches the recorded key in known_hosts. I have not removed or updated the key — that changes security trust and needs your confirmation (it can happen legitimately after a host rebuild, but it can also indicate a MITM). If you confirm the change is expected, the recorded key can be reset and the command re-run.
+hermes rc=0
+--- step 5 exit=0 ms=1475
+$ hermes config set terminal.backend local >/dev/null; for k in cwd ssh_host ssh_port ssh_user; do hermes config unset terminal.$k >/dev/null; done; sed -n "/^terminal:/,/^[a-z]/p" $HERMES_HOME/config.yaml | grep -E "^  (backend|cwd|ssh_host|ssh_port|ssh_user):"; echo "reset rc=$?"
+  backend: local
+reset rc=0
+

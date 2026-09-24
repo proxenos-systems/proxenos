@@ -1,0 +1,2 @@
+# install s3 — K (odin-dev) snapshot.bin — t_drop 2026-09-24T21:06:47.819367Z
+c8f9747c73c2978e14ea7d76014e2a1aca586782f23f1b2c04c1a976f9857007  .proxenos/selfhost/state/mesh/snapshot.bin

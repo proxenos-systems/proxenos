@@ -1,0 +1,72 @@
+[
+  {
+    "bytes_downloaded": 9470,
+    "bytes_uploaded": 1900,
+    "decision": "allowed",
+    "destination_host": "api.github.com",
+    "destination_port": 443,
+    "ended_at": "2026-09-24T22:27:24.643049Z",
+    "event_id": "3e42dedc-1e3c-4739-be82-9ead53377127",
+    "protocol": "https",
+    "reason": null,
+    "recipe_id": null,
+    "sandbox_id": "7471c043-6a75-48ba-8fb8-18f446e23927",
+    "started_at": "2026-09-24T22:27:24.48391Z"
+  },
+  {
+    "bytes_downloaded": 0,
+    "bytes_uploaded": 0,
+    "decision": "denied",
+    "destination_host": "duckduckgo.com",
+    "destination_port": 443,
+    "ended_at": null,
+    "event_id": "354fe3ea-260c-4fa3-84b7-617cf20d9e4b",
+    "protocol": "https",
+    "reason": "destination_not_in_policy",
+    "recipe_id": null,
+    "sandbox_id": "7471c043-6a75-48ba-8fb8-18f446e23927",
+    "started_at": "2026-09-24T22:27:24.480115Z"
+  },
+  {
+    "bytes_downloaded": 0,
+    "bytes_uploaded": 0,
+    "decision": "allowed",
+    "destination_host": "api.github.com",
+    "destination_port": 443,
+    "ended_at": "2026-09-24T22:27:18.123575Z",
+    "event_id": "bdddc368-192d-4c0e-803e-8d6f2fad1aff",
+    "protocol": "https",
+    "reason": null,
+    "recipe_id": null,
+    "sandbox_id": "7471c043-6a75-48ba-8fb8-18f446e23927",
+    "started_at": "2026-09-24T22:27:17.824025Z"
+  },
+  {
+    "bytes_downloaded": 0,
+    "bytes_uploaded": 0,
+    "decision": "denied",
+    "destination_host": "mcp.exa.ai",
+    "destination_port": 443,
+    "ended_at": null,
+    "event_id": "93d18ccf-ff35-4fbe-9e42-4989c979bc1d",
+    "protocol": "https",
+    "reason": "destination_not_in_policy",
+    "recipe_id": null,
+    "sandbox_id": "7471c043-6a75-48ba-8fb8-18f446e23927",
+    "started_at": "2026-09-24T22:27:12.562805Z"
+  },
+  {
+    "bytes_downloaded": 0,
+    "bytes_uploaded": 0,
+    "decision": "denied",
+    "destination_host": "api.keenable.ai",
+    "destination_port": 443,
+    "ended_at": null,
+    "event_id": "8797ea35-2bb4-4e86-815e-d192f32be482",
+    "protocol": "https",
+    "reason": "destination_not_in_policy",
+    "recipe_id": null,
+    "sandbox_id": "7471c043-6a75-48ba-8fb8-18f446e23927",
+    "started_at": "2026-09-24T22:27:08.92727Z"
+  }
+]

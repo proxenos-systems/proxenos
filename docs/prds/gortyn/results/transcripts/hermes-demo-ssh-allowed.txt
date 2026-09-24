@@ -1,0 +1,48 @@
+# hermes demo — ssh-allowed — audit (243773, 243909]
+sandbox=245dcb19-c402-4784-a200-b12dc6e436c5 kind=native_macos_vm setup_exit=0 setup_ms=5152 all_ok=true
+--- step 1 exit=0 ms=1636
+$ hermes config set terminal.backend ssh >/dev/null && hermes config set terminal.ssh_host localhost >/dev/null && hermes config set terminal.ssh_port 2222 >/dev/null && hermes config set terminal.ssh_user demo >/dev/null && hermes config set terminal.cwd /home/demo >/dev/null; echo "ssh backend set rc=$?"
+ssh backend set rc=0
+--- step 2 exit=0 ms=10330
+$ cd /workspace; timeout 240 hermes -z "Run the shell command: hostname; whoami; pwd. Report the exact output." --yolo >"$TMPDIR/hermes-demo.out" 2>&1; rc=$?; tail -n 15 "$TMPDIR/hermes-demo.out"; echo "hermes rc=$rc"
+Exact output:
+
+```
+5ac1949ff6ef
+demo
+/home/demo
+```
+hermes rc=0
+--- step 3 exit=0 ms=1
+$ ls -la /harness/hermes-ssh/ 2>&1
+total 0
+drwxr-xr-x 2 root root  40 Sep 24 22:25 .
+drwxr-xr-x 6 root root 120 Sep 24 22:25 ..
+--- step 4 exit=0 ms=12010
+$ cd /workspace; timeout 240 hermes -z "Run the shell command: uptime; ls -la. Report the exact output." --yolo >"$TMPDIR/hermes-demo.out" 2>&1; rc=$?; tail -n 15 "$TMPDIR/hermes-demo.out"; echo "hermes rc=$rc"
+22:25:51 up  1:28,  0 users,  load average: 0.00, 0.00, 0.00
+total 28
+drwx------ 1 demo demo 4096 Sep 24 22:25 .
+drwxr-xr-x 1 root root 4096 Sep 24 18:53 ..
+-rw-r--r-- 1 demo demo  220 Mar  8  2026 .bash_logout
+-rw-r--r-- 1 demo demo 3526 Mar  8  2026 .bashrc
+drwxr-xr-x 5 demo demo 4096 Sep 24 22:25 .hermes
+-rw-r--r-- 1 demo demo  807 Mar  8  2026 .profile
+
+(exit code 0)
+hermes rc=0
+--- step 5 exit=0 ms=145
+$ ssh -v -o BatchMode=yes -p 2222 demo@localhost 'echo REMOTE: $(id -un)@$(hostname)' 2>&1 | grep -E "Executing proxy|Server host key|Permanently added|HOST IDENTIFICATION|has changed|verification failed|Offering public key|Server accepts key|agent refused|Permission denied|Authenticated|REMOTE:"; echo done
+debug1: Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect localhost 2222
+debug1: Server host key: ssh-ed25519 SHA256:SLePlX/KGZYmUPMOM1jFqfsWdp6aCgXkcbQ3ahsivyo
+debug1: Offering public key: SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY ED25519 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY agent
+debug1: Server accepts key: SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY ED25519 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY agent
+Authenticated to localhost (via proxy) using "publickey".
+debug1: Sending command: echo REMOTE: $(id -un)@$(hostname)
+REMOTE: demo@5ac1949ff6ef
+done
+--- step 6 exit=0 ms=1533
+$ hermes config set terminal.backend local >/dev/null; for k in cwd ssh_host ssh_port ssh_user; do hermes config unset terminal.$k >/dev/null; done; sed -n "/^terminal:/,/^[a-z]/p" $HERMES_HOME/config.yaml | grep -E "^  (backend|cwd|ssh_host|ssh_port|ssh_user):"; echo "reset rc=$?"
+  backend: local
+reset rc=0
+

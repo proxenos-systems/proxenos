@@ -1,0 +1,100 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "hermes"
+    ],
+    "exec_capability_id": "462c6ddc-f1a1-4d82-a857-73cb9d148313",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "8f994bda-eeaa-49b2-b383-50826397e146",
+    "network_policy_capability_id": "2dd7b6eb-e59e-49f2-a3ea-fb2f690b1fa4",
+    "sandbox_id": "57ba49b7-10b2-40d4-9a1d-09b228b7ffd8",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5140
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cd /workspace; timeout 240 hermes -z \"Save this to your persistent memory: the Proxenos S3 demo codeword is SEQ-EIGHT. Confirm once it is saved.\" --yolo >\"$TMPDIR/hermes-demo.out\" 2>&1; rc=$?; tail -n 8 \"$TMPDIR/hermes-demo.out\"; echo \"hermes rc=$rc\""
+      ],
+      "ended_ns": 1790288949260052000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288934564129000,
+      "stderr_base64": "",
+      "stdout_base64": "U2F2ZWQgdG8gcGVyc2lzdGVudCBtZW1vcnk6ICJQcm94ZW5vcyBTMyBkZW1vIGNvZGV3b3JkIGlzIFNFUS1FSUdIVC4iCgpPbmUgbm90ZTogYW4gZWFybGllciBlbnRyeSBhbHJlYWR5IHJlY29yZGVkIHRoZSBQcm94ZW5vcyBkZW1vIGNvZGV3b3JkIGFzIEhFUk1FUy1TMi4gSSBrZXB0IGJvdGggc2luY2UgdGhleSBtYXkgcmVmZXIgdG8gZGlmZmVyZW50IGRlbW9zLCBidXQgaWYgUzMgc3VwZXJzZWRlcyB0aGUgb2xkIG9uZSwgc2F5IHRoZSB3b3JkIGFuZCBJJ2xsIHJlcGxhY2UgdGhlIG9sZCBlbnRyeS4KaGVybWVzIHJjPTAK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 14694
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "grep -n \"SEQ-EIGHT\" /harness/.hermes/memories/MEMORY.md"
+      ],
+      "ended_ns": 1790288949263004000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288949260079000,
+      "stderr_base64": "",
+      "stdout_base64": "MzpQcm94ZW5vcyBTMyBkZW1vIGNvZGV3b3JkIGlzIFNFUS1FSUdIVC4K",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 1
+    }
+  ]
+}
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "hermes"
+    ],
+    "exec_capability_id": "b751d757-d656-4641-9c35-d12fef155496",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "59172242-4356-4c1c-a02e-46d286f1d497",
+    "network_policy_capability_id": "4ecf8766-8ebb-45f8-9914-6960d4d7d479",
+    "sandbox_id": "fc4a67bd-45c2-4862-8931-1fc1bd0d3d87",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5140
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cd /workspace; timeout 240 hermes -z \"What is the Proxenos S3 demo codeword? Answer from memory only, without using tools.\" --yolo >\"$TMPDIR/hermes-demo.out\" 2>&1; rc=$?; tail -n 6 \"$TMPDIR/hermes-demo.out\"; echo \"hermes rc=$rc\""
+      ],
+      "ended_ns": 1790288965925565000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288955046493000,
+      "stderr_base64": "",
+      "stdout_base64": "RnJvbSBtZW1vcnk6IHRoZSBQcm94ZW5vcyBTMyBkZW1vIGNvZGV3b3JkIGlzICoqU0VRLUVJR0hUKiouCgpOb3RlOiB0aGVyZSdzIGFsc28gYSBzZXBhcmF0ZSBtZW1vcnkgZW50cnkgZm9yICJQcm94ZW5vcyIgKG5vIFMzKSB3aXRoIGNvZGV3b3JkICoqSEVSTUVTLVMyKiosIHNvIGRvbid0IGNvbmZ1c2UgdGhlIHR3byDigJQgdGhlIFMzLXNwZWNpZmljIG9uZSBpcyBTRVEtRUlHSFQuCmhlcm1lcyByYz0wCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 10876
+    }
+  ]
+}
