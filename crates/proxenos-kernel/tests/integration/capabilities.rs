@@ -80,7 +80,18 @@ async fn wire_issue(
     grant: &CapabilityGrant,
     label: &str,
 ) -> String {
-    conn.send(&issue_capability_frame(req_id, grant, "session", "", label))
+    wire_issue_bound(conn, req_id, grant, "session", label).await
+}
+
+/// [`wire_issue`] with the binding spelled out (gortyn/4.4 needs `user`).
+async fn wire_issue_bound(
+    conn: &mut proxenos_ipc::Connection,
+    req_id: u64,
+    grant: &CapabilityGrant,
+    binding: &str,
+    label: &str,
+) -> String {
+    conn.send(&issue_capability_frame(req_id, grant, binding, "", label))
         .await
         .unwrap();
     let frame = recv_frame(conn).await;
@@ -137,7 +148,108 @@ async fn list_scopes_user_task_and_bogus() {
     // and answers the task-parse message instead of the scope grammar.
     conn.send(&list_frame(4, "bogus")).await.unwrap();
     let msg = expect_error(&mut conn, 4, error_codes::BAD_REQUEST).await;
-    assert_eq!(msg, "scope must be 'session' | 'task:<id>' | 'user'");
+    assert_eq!(
+        msg,
+        "scope must be 'session' | 'task:<id>' | 'user' | 'user:live'"
+    );
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// Read one list scope's rows, or panic naming what came back instead.
+async fn list_scope(
+    conn: &mut proxenos_ipc::Connection,
+    req_id: u64,
+    scope: &str,
+) -> Vec<proto::CapabilitySummary> {
+    conn.send(&list_frame(req_id, scope)).await.unwrap();
+    let frame = recv_frame(conn).await;
+    assert_eq!(frame.request_id, req_id);
+    match frame.body {
+        Some(proto::server_frame::Body::ListCapabilities(l)) => l.capabilities,
+        other => panic!("expected ListCapabilities for scope {scope}, got {other:?}"),
+    }
+}
+
+/// gortyn/4.4: `user:live` is UNREVOKED and USER-BOUND, which is narrower
+/// than `user` on both axes at once.
+///
+/// The session's seven seeded owner capabilities are all SESSION-bound, so an
+/// owner session that has issued nothing sees an EMPTY `user:live` beside a
+/// non-empty `user` — that gap is the binding filter, and a `user:live` arm
+/// wired to `list_for_user` could not produce it. Revoking the one User-bound
+/// row then empties it again while `user` still shows the row, which is the
+/// revocation filter.
+#[tokio::test]
+async fn list_scope_user_live_is_unrevoked_and_user_bound() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+
+    let seeded = list_scope(&mut conn, 2, "user").await;
+    assert!(
+        !seeded.is_empty(),
+        "the owner session seeds capabilities under the user scope"
+    );
+    assert!(
+        seeded.iter().all(|c| c.binding == "session"),
+        "every seeded owner capability is session-bound: {seeded:?}"
+    );
+    assert!(
+        list_scope(&mut conn, 3, "user:live").await.is_empty(),
+        "session-bound rows are not user-bound rows"
+    );
+
+    // One User-bound row — the shape the arm verb issues.
+    let user_bound = wire_issue_bound(
+        &mut conn,
+        4,
+        &CapabilityGrant::AgentBrokering,
+        "user",
+        "user-live-fixture",
+    )
+    .await;
+    let live = list_scope(&mut conn, 5, "user:live").await;
+    assert_eq!(live.len(), 1, "exactly the one User-bound row: {live:?}");
+    assert_eq!(live[0].id, user_bound);
+    assert_eq!(live[0].binding, "user");
+    assert_eq!(live[0].grant_kind, "agent_brokering");
+
+    // A session-bound issue does not widen it.
+    wire_issue_bound(
+        &mut conn,
+        6,
+        &CapabilityGrant::AgentBrokering,
+        "session",
+        "session-bound-fixture",
+    )
+    .await;
+    let live = list_scope(&mut conn, 7, "user:live").await;
+    assert_eq!(live.len(), 1, "still only the User-bound row: {live:?}");
+    assert_eq!(live[0].id, user_bound);
+
+    // Revoked drops out of `user:live` while `user` still reports it.
+    conn.send(&revoke_frame(8, &user_bound)).await.unwrap();
+    let frame = recv_frame(&mut conn).await;
+    assert!(
+        matches!(
+            frame.body,
+            Some(proto::server_frame::Body::RevokeCapability(_))
+        ),
+        "revoke the User-bound row"
+    );
+    assert!(
+        list_scope(&mut conn, 9, "user:live").await.is_empty(),
+        "a revoked row is not live"
+    );
+    assert!(
+        list_scope(&mut conn, 10, "user")
+            .await
+            .iter()
+            .any(|c| c.id == user_bound && c.revoked),
+        "`user` still reports it, revoked — the scopes differ, the row did not vanish"
+    );
 
     drop(conn);
     h.shutdown().await;

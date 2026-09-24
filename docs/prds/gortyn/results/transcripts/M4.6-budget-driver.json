@@ -1,0 +1,391 @@
+{
+  "leg": "budget",
+  "dialer_seat": "mac-dev",
+  "key_holder_seat": "odin-dev",
+  "target_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+  "peer_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+  "counted_grant_id": "agent-fwd-odin-dev-from-mac-dev-counted",
+  "counted_since": 24104,
+  "virgin_read": {
+    "rows": 285,
+    "counted_allows": 0
+  },
+  "budget": 20,
+  "counted_n": 21,
+  "control_n": 25,
+  "started": "2026-09-23T18:56:28.162000Z",
+  "counted": [
+    {
+      "i": 0,
+      "t_start": "2026-09-23T18:56:28.163057Z",
+      "t_end": "2026-09-23T18:56:28.507182Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 1,
+      "t_start": "2026-09-23T18:56:28.507990Z",
+      "t_end": "2026-09-23T18:56:28.874518Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 2,
+      "t_start": "2026-09-23T18:56:28.875302Z",
+      "t_end": "2026-09-23T18:56:29.220480Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 3,
+      "t_start": "2026-09-23T18:56:29.221461Z",
+      "t_end": "2026-09-23T18:56:29.572361Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 4,
+      "t_start": "2026-09-23T18:56:29.573135Z",
+      "t_end": "2026-09-23T18:56:29.933774Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 5,
+      "t_start": "2026-09-23T18:56:29.934576Z",
+      "t_end": "2026-09-23T18:56:30.265948Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 6,
+      "t_start": "2026-09-23T18:56:30.266661Z",
+      "t_end": "2026-09-23T18:56:30.671786Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 7,
+      "t_start": "2026-09-23T18:56:30.672159Z",
+      "t_end": "2026-09-23T18:56:30.966422Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 8,
+      "t_start": "2026-09-23T18:56:30.967124Z",
+      "t_end": "2026-09-23T18:56:31.329567Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 9,
+      "t_start": "2026-09-23T18:56:31.330446Z",
+      "t_end": "2026-09-23T18:56:31.643541Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 10,
+      "t_start": "2026-09-23T18:56:31.644159Z",
+      "t_end": "2026-09-23T18:56:32.041680Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 11,
+      "t_start": "2026-09-23T18:56:32.042463Z",
+      "t_end": "2026-09-23T18:56:32.352153Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 12,
+      "t_start": "2026-09-23T18:56:32.352570Z",
+      "t_end": "2026-09-23T18:56:32.772301Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 13,
+      "t_start": "2026-09-23T18:56:32.772852Z",
+      "t_end": "2026-09-23T18:56:33.060024Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 14,
+      "t_start": "2026-09-23T18:56:33.060684Z",
+      "t_end": "2026-09-23T18:56:33.472700Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 15,
+      "t_start": "2026-09-23T18:56:33.473448Z",
+      "t_end": "2026-09-23T18:56:33.850700Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 16,
+      "t_start": "2026-09-23T18:56:33.851422Z",
+      "t_end": "2026-09-23T18:56:34.201064Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 17,
+      "t_start": "2026-09-23T18:56:34.201856Z",
+      "t_end": "2026-09-23T18:56:34.504804Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 18,
+      "t_start": "2026-09-23T18:56:34.505567Z",
+      "t_end": "2026-09-23T18:56:34.862631Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 19,
+      "t_start": "2026-09-23T18:56:34.863030Z",
+      "t_end": "2026-09-23T18:56:35.151899Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 20,
+      "t_start": "2026-09-23T18:56:35.152712Z",
+      "t_end": "2026-09-23T18:56:35.350565Z",
+      "exit": 255,
+      "signal": null,
+      "stderr": "sign_and_send_pubkey: signing failed for ED25519 \"/Users/dustin/m46/keys/agent-fwd-counted-2026-09.pub\" from agent: agent refused operation\r\ncore@6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password)."
+    }
+  ],
+  "control": [
+    {
+      "i": 0,
+      "t_start": "2026-09-23T18:56:35.351341Z",
+      "t_end": "2026-09-23T18:56:35.699623Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 1,
+      "t_start": "2026-09-23T18:56:35.700370Z",
+      "t_end": "2026-09-23T18:56:36.228113Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 2,
+      "t_start": "2026-09-23T18:56:36.228911Z",
+      "t_end": "2026-09-23T18:56:36.538103Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 3,
+      "t_start": "2026-09-23T18:56:36.538975Z",
+      "t_end": "2026-09-23T18:56:36.926673Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 4,
+      "t_start": "2026-09-23T18:56:36.926905Z",
+      "t_end": "2026-09-23T18:56:37.256671Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 5,
+      "t_start": "2026-09-23T18:56:37.257463Z",
+      "t_end": "2026-09-23T18:56:37.603274Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 6,
+      "t_start": "2026-09-23T18:56:37.604059Z",
+      "t_end": "2026-09-23T18:56:37.915255Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 7,
+      "t_start": "2026-09-23T18:56:37.915983Z",
+      "t_end": "2026-09-23T18:56:38.300785Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 8,
+      "t_start": "2026-09-23T18:56:38.301432Z",
+      "t_end": "2026-09-23T18:56:38.773774Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 9,
+      "t_start": "2026-09-23T18:56:38.774542Z",
+      "t_end": "2026-09-23T18:56:39.135281Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 10,
+      "t_start": "2026-09-23T18:56:39.136093Z",
+      "t_end": "2026-09-23T18:56:39.447503Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 11,
+      "t_start": "2026-09-23T18:56:39.448385Z",
+      "t_end": "2026-09-23T18:56:39.820608Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 12,
+      "t_start": "2026-09-23T18:56:39.821485Z",
+      "t_end": "2026-09-23T18:56:40.131778Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 13,
+      "t_start": "2026-09-23T18:56:40.132526Z",
+      "t_end": "2026-09-23T18:56:40.448982Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 14,
+      "t_start": "2026-09-23T18:56:40.449477Z",
+      "t_end": "2026-09-23T18:56:40.803507Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 15,
+      "t_start": "2026-09-23T18:56:40.804354Z",
+      "t_end": "2026-09-23T18:56:41.147537Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 16,
+      "t_start": "2026-09-23T18:56:41.147963Z",
+      "t_end": "2026-09-23T18:56:41.454646Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 17,
+      "t_start": "2026-09-23T18:56:41.455153Z",
+      "t_end": "2026-09-23T18:56:41.819143Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 18,
+      "t_start": "2026-09-23T18:56:41.819983Z",
+      "t_end": "2026-09-23T18:56:42.172811Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 19,
+      "t_start": "2026-09-23T18:56:42.173571Z",
+      "t_end": "2026-09-23T18:56:42.650780Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 20,
+      "t_start": "2026-09-23T18:56:42.651612Z",
+      "t_end": "2026-09-23T18:56:43.058795Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 21,
+      "t_start": "2026-09-23T18:56:43.059020Z",
+      "t_end": "2026-09-23T18:56:43.319670Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 22,
+      "t_start": "2026-09-23T18:56:43.320382Z",
+      "t_end": "2026-09-23T18:56:43.683830Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 23,
+      "t_start": "2026-09-23T18:56:43.684571Z",
+      "t_end": "2026-09-23T18:56:44.050703Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    },
+    {
+      "i": 24,
+      "t_start": "2026-09-23T18:56:44.051490Z",
+      "t_end": "2026-09-23T18:56:44.397655Z",
+      "exit": 0,
+      "signal": null,
+      "stderr": ""
+    }
+  ],
+  "ended": "2026-09-23T18:56:44.398339Z",
+  "aborted": null
+}

@@ -35,7 +35,17 @@ arm, `proxenos/ssh/1` admission, and the ssh-agent signing path.
   verdict is enforced; only a newly signed set changes the verdict itself, and
   only the phone can sign one.
 - **A change of posture takes effect at daemon restart.** `[grants]` is
-  launch-defaults only, like the rest of `config.toml`.
+  launch-defaults only, like the rest of `config.toml`. **A seat you reach
+  over the mesh restarts DETACHED:** an `ssh <seat>.mesh` (or `-mesh` alias)
+  session rides that seat's own daemon, so the stop cuts it, and a
+  `selfhost stop` then `selfhost start` typed there never reaches the start
+  (gortyn/4.6: odin-dev, finished at its console). Run the pair as one job
+  that outlives the session — `nohup sh -c 'selfhost stop; selfhost start'
+  >restart.log 2>&1 &`, or inside tmux — or restart from a LAN or console
+  session, then reconnect.
+- **Setting `[mesh] serve_agent = true` turns every installed `ssh-signing`
+  record naming a PEER requester into live authority — review them FIRST.**
+  §4a. It applies at every posture: a peer's verdict is enforced at `off` too.
 
 ## 1. Preconditions
 
@@ -156,6 +166,147 @@ filtered from the identities answer and refused by the pre-check with NO
 `grant.denied` row, and the client sees only `Permission denied (publickey)`.
 The control is what turns that silence into a withheld-count row you can
 read.
+
+### 4a. Before setting `serve_agent`
+
+**Setting `[mesh] serve_agent = true` turns every installed `ssh-signing`
+record that names a PEER requester into live authority, in one restart.** Those
+records were approved on the phone while this dimension was inert, and the
+phone's rendering cannot yet show a requester subtitle. Review them before the
+restart, not after.
+
+**This step applies at every posture, `off` included.** A peer's `ssh-signing`
+verdict is enforced whatever `enforce` says — it is a property of the requester
+type, not a posture read — so `enforce = "off"` does not hold this back and
+`audit` does not make it advisory.
+
+Three reads before the restart, and one after. The first two say what is
+installed; the third says what the named seats can do with it.
+
+**1. What is installed, on the screen.** The app's Grants pane (tag 99) renders
+the installed set, every record's semantics included. There is no CLI for it:
+`proxenos-test-client` has no `grants` verb as of gortyn/4.4.
+
+**2. What is installed, from the artifact.** In a checkout of the code repo,
+verify the file offline and read the records back (§5 of the ceremony runbook,
+pointed at the INSTALLED artifact):
+
+```sh
+cd spikes/iroh-mesh
+cargo run --example verify_grant_set -- \
+  <state_dir>/mesh/grant-set.bin <root-pub.sec1> <this seat's device uuid> \
+  > ~/grant-evidence/verify-installed.json
+```
+
+The records you are reviewing are this seat's `ssh-signing` records with a
+non-empty `binding.requester_device_uuids` — the same three conditions the
+daemon applies before it warns (class, `seat_device_uuid`, `subject_user`):
+
+```sh
+# SEAT: this seat's device uuid (§1). SUBJECT: the subject user the records
+# were composed for. They are the two values the daemon itself compares.
+jq --arg seat "$SEAT" --arg subject "$SUBJECT" '
+    [.records[]
+     | select(.class == "ssh-signing")
+     | select(.seat_device_uuid == $seat and .subject_user == $subject)
+     | select(.binding.requester_device_uuids | length > 0)
+     | {grant_id,
+        requesters: .binding.requester_device_uuids,
+        keys: .binding.key_fingerprints,
+        kinds: .binding.kinds,
+        human_in_loop, not_before_unix, expires_at_unix}]' \
+  ~/grant-evidence/verify-installed.json
+```
+
+A record whose window has already CLOSED is not warned about below; a
+SCHEDULED one, whose window opens later, is — it can become live without
+another install or another restart.
+
+**Cross-check the file against what the daemon actually has**: the installed
+set lives in the daemon's memory for the life of the process (§6), so a file
+copied in since the last install is not yet authority, and a file replaced by
+hand is not either. Compare `seq` in the JSON with the newest
+`grant.set_installed` row:
+
+```sh
+proxenos-test-client query-audit --kind grant.set_installed --limit 10000 \
+  | jq '.[-1] | {sequence, timestamp, seq: .payload.seq}'
+```
+
+`query-audit` returns the OLDEST matching rows first and stops at `--limit`,
+so a small limit shows the oldest installs, not the newest. Ask for the
+server's cap (10,000) and take the LAST element. A seat past 10,000 installs
+pages with `--since <the last row's sequence>` until a page comes back
+shorter than the limit. (This step read `--limit 200 | tail` until the
+gortyn/4.6 review, F-81, which was stale past 200 installs.) If the two disagree,
+resolve that before touching `serve_agent` — the read-back below describes the
+daemon's set, not the file's.
+
+**3. For each named requester seat, whether its own host agent door is on.** A
+requester row authorizes the SEAT, not a person on it: anything that can reach
+that seat's host agent door asks with the seat's authority, and this seat
+cannot tell those requests apart. On each named seat:
+
+```sh
+test -S "$(sed 's/\.sock$/-agent.sock/' <state_dir>/socket-path)" \
+  && echo "host agent door OPEN on this seat"
+```
+
+That path is the daemon's IPC socket's SIBLING in its runtime directory —
+`<dir>/proxenos-<uid>.sock` gives `<dir>/proxenos-<uid>-agent.sock` — and it
+is not under the state directory. (`<state_dir>/socket-path` is what proxd
+writes its listen path into; the command substitution drops its trailing
+newline.) A socket there means that seat's proxd is running with
+`ssh_agent_forward_seat` set, and every process at that seat's uid can ask this
+seat to sign, indistinguishably from its operator.
+
+This is a point-in-time reading, and nothing here reports it back: a seat's
+door can be opened later, by anyone at that seat's uid, without this seat
+learning of it. What you are deciding is whether the seat, not the person, is
+one you authorize.
+
+**4. Restart, and read the WARN lines back.** One line per installed
+`ssh-signing` record naming a peer requester, at WARN, on the `grants` target:
+
+```
+serve_agent: this ssh-signing record names a PEER requester — within its
+validity window, any principal on that seat can ask for these keys
+```
+
+Each carries `grant_id`, `requesters`, `keys`, `kinds`, `users`/`any_user`,
+the destination fields, `human_in_loop`, the window, and `valid_now`. **They
+must match the list you reviewed, one for one.** Three other shapes are not
+that list and mean the review has not happened yet:
+
+- `serve_agent is set but NO grant set is installed`, with no
+  `grant_set_installed … source=file` line after it — the set has not landed
+  (or the first poll tick has not run). Review once it does. The same line
+  followed by that install is the normal startup order, not this case: at
+  gortyn/4.6 both seats logged it 14–57 ms before the file-sourced install
+  and their per-record WARNs.
+- `serve_agent is set but this seat resolves no device_uuid` / `has no subject
+  user` — the seat authorizes nothing yet.
+- An INFO, `serve_agent: no installed ssh-signing record names a peer
+  requester, so no peer can be served yet` — nothing peer-facing is live.
+
+A later install repeats the WARN only for the authority that install ADDED or
+CHANGED, so a sequence-only refresh is quiet by design; the full inventory is
+the startup read.
+
+*As run (gortyn/4.6, 2026-09-23 —
+`results/transcripts/M4.6-{odin-dev,mac-dev}-preserve-review.txt`).* Read 2's
+filter printed a JSON array with one object per record — `grant_id`,
+`requesters`, `keys`, `kinds`, `human_in_loop`, `not_before_unix`,
+`expires_at_unix` — three on odin-dev (the `control`, `counted` and `demo`
+records, each naming mac-dev) and one on mac-dev (naming odin-dev); the
+cross-check's last `grant.set_installed` row read `seq 5` on both. Read 3
+found no door on either requester seat: odin-dev never sets one (its
+container tier dials through the per-sandbox door), and mac-dev's was opened
+only after odin-dev's review. After the restart the per-record WARNs matched
+the list one for one, and the seat whose own door was configured (mac-dev)
+also logged `the host agent door is OPEN`. Nothing in the log names the
+`proxenos/agent/1` tenant as served; that is observed from the dialing seat's
+first sign.
 
 ## 5. Rollback — four tiers
 

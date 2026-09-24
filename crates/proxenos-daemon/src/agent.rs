@@ -4,6 +4,12 @@
 //! Local SSH-agent socket driver. Attribution comes from the sandbox's
 //! listener; the client never supplies a sandbox identity.
 //!
+//! gortyn/4.3: a mount that names another seat is served by the FORWARDING
+//! door ([`forward`]) instead. It shares three things with this one and no
+//! more: the capability site (`check_request_capabilities`, the ONE producer
+//! of `capability_denied`), the accept loop (`open_door`) and the row writer.
+//! Everything below describes the local door.
+//!
 //! Audit shape, and the one gap in it. A signing request produces up to two
 //! rows in order: the grant verdict (`grant.allowed` / `grant.denied`, with
 //! the ledger spend) is committed by `signing_verdict` in a detached task so
@@ -46,7 +52,7 @@ use proxenos_grants::Requester;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
-    AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentConnectionSink, AgentScope,
+    AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentForwardScope, AgentScope,
     BoxedAgentStream,
 };
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
@@ -56,22 +62,177 @@ use proxenos_ssh_agent_broker::identities::Coverage;
 use proxenos_ssh_agent_broker::message::kind;
 use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
 use proxenos_ssh_agent_broker::verdict::SignKindTag;
-use proxenos_types::SandboxId;
+use proxenos_types::{CapabilityId, SandboxId, UserId};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::UnixStream;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
 
-use crate::grants::signing::{SigningVerdict, signing_verdict};
+use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
+
+// gortyn/4.3: the forwarding door. Mesh-crate-free, so it and its tests build
+// on the mesh-less lane; the mesh adapter behind its seam is the gated half.
+pub(crate) mod forward;
+// gortyn/4.4: the HOST door's authority — the owner-armed pair's selector.
+// No cfg gate of its own, but this whole module is `cfg(unix)` (`mod agent` in
+// main.rs), so the selector is compiled and table-tested on the macOS and
+// Linux lanes only; the Windows lane never builds it, and the config key
+// refuses there.
+pub(crate) mod host_door;
+#[cfg(all(unix, feature = "mesh"))]
+pub(crate) mod mesh_forward;
 
 #[derive(Clone)]
 pub(crate) struct AgentBroker {
     pub capabilities: Arc<dyn CapabilityEngine>,
     pub shutdown: CancellationToken,
+    /// Doors and their detached durable work drain before the store closes.
+    pub work: TaskTracker,
     pub upstream: Option<PathBuf>,
+    /// gortyn/4.3: whether this seat has a mesh at all — the create-time
+    /// answer for a FORWARDING mount, as `upstream` is for a local one.
+    /// Known at launch and never re-read: a configured mesh that is
+    /// unreachable is a per-request refusal, never a create refusal.
+    pub mesh_configured: bool,
     pub plane: Arc<GrantPlane>,
     pub audit: Arc<dyn AuditLog>,
     pub pins: Arc<proxenos_kernel::ssh::SshPinStore>,
+}
+
+/// WHO is asking, for the one capability site and the one driver.
+///
+/// gortyn/4.4: the host door is a second ASKER, not a second driver and not a
+/// dummy scope. The three differ in exactly what this enum spells — where the
+/// two capability ids come from, what the rows are attributed to, and whether
+/// there is an attestation slot to send — and in nothing else. A host asker
+/// with a fabricated [`AgentScope`] would have had to invent a nil sandbox
+/// and a nil session; the nil session would then have SATISFIED a
+/// session-bound capability's binding, which is the bug this shape cannot
+/// express.
+pub(crate) enum Ask<'a> {
+    /// gortyn/phase-3's LOCAL door: one capability, this seat's own agent upstream.
+    Local(AgentScope),
+    /// gortyn/4.3: a sandbox's forwarding mount, both capabilities pre-issued
+    /// at create from the recipe's declared grants.
+    Sandbox {
+        scope: AgentScope,
+        forward: &'a AgentForwardScope,
+    },
+    /// gortyn/4.4: the seat's own host-side door. No sandbox, no session, no
+    /// slot; the pair is the owner's, selected per request.
+    Host { door: &'a host_door::HostDoor },
+}
+
+impl Ask<'_> {
+    /// The sandbox this request is attributed to, for the check context.
+    pub(crate) fn sandbox(&self) -> Option<SandboxId> {
+        match self {
+            Self::Local(scope) | Self::Sandbox { scope, .. } => Some(scope.sandbox),
+            Self::Host { .. } => None,
+        }
+    }
+
+    /// The rows' `sandbox_id`. EMPTY on the host door — never a nil uuid,
+    /// which would read as a sandbox that exists, and which decision 9 relies
+    /// on being absent to mean "host-side".
+    pub(crate) fn sandbox_id(&self) -> String {
+        self.sandbox()
+            .map(|sandbox| sandbox.0.to_string())
+            .unwrap_or_default()
+    }
+
+    /// The key-holding seat, on a forwarding ask.
+    pub(crate) fn target(&self) -> Option<&str> {
+        match self {
+            Self::Local(_) => None,
+            Self::Sandbox { forward, .. } => Some(forward.target_device_uuid.as_str()),
+            Self::Host { door } => Some(door.target_device_uuid.as_str()),
+        }
+    }
+
+    /// The attestation slot the open frame carries. `None` on the host door:
+    /// an absent slot is decision 9's detection property for a host-side
+    /// request, so the host door sends nothing rather than something empty.
+    pub(crate) fn slot(&self) -> Option<forward::ForwardSlot> {
+        match self {
+            Self::Local(_) | Self::Host { .. } => None,
+            Self::Sandbox { scope, forward } => Some(forward::ForwardSlot {
+                sandbox_id: scope.sandbox.0.to_string(),
+                recipe_content_hash: forward.recipe_content_hash.clone(),
+            }),
+        }
+    }
+
+    /// The `agent.connection_closed` reason when the door's LISTENER is shut
+    /// under an open connection.
+    pub(crate) fn closed(&self) -> &'static str {
+        match self {
+            Self::Local(_) | Self::Sandbox { .. } => "sandbox_closed",
+            Self::Host { .. } => host_door::DOOR_CLOSED,
+        }
+    }
+
+    /// The `capability.checked` payload's `operation_summary`.
+    fn operation(&self) -> &'static str {
+        match self {
+            Self::Local(_) | Self::Sandbox { .. } => "agent_request",
+            Self::Host { .. } => host_door::HOST_DOOR_OPERATION,
+        }
+    }
+
+    /// What this door's rows name as their actor. `owner` is the value the
+    /// selector READ for this request, threaded rather than re-read.
+    pub(crate) fn row_actor(&self, owner: Option<UserId>) -> RowActor {
+        match self {
+            Self::Local(scope) | Self::Sandbox { scope, .. } => RowActor::Sandbox(scope.sandbox),
+            Self::Host { .. } => RowActor::Owner(owner),
+        }
+    }
+}
+
+/// The actor columns one door's rows carry.
+///
+/// A sandbox door names its sandbox and no user; the host door names the
+/// seat's OWNER and no sandbox. Never both, and never a nil uuid standing in
+/// for the absent one — an all-`None` row is the tree's kernel-initiated
+/// idiom and reads correctly, a nil uuid does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowActor {
+    Sandbox(SandboxId),
+    /// `None` on a seat whose owner row does not exist yet.
+    Owner(Option<UserId>),
+}
+
+impl RowActor {
+    /// The audit entry's `(user, session, task, sandbox)` tuple.
+    fn actors(
+        self,
+    ) -> (
+        Option<UserId>,
+        Option<proxenos_types::SessionId>,
+        Option<proxenos_types::TaskId>,
+        Option<SandboxId>,
+    ) {
+        match self {
+            Self::Sandbox(sandbox) => (None, None, None, Some(sandbox)),
+            Self::Owner(owner) => (owner, None, None, None),
+        }
+    }
+}
+
+/// The pair one request was judged under, for its row.
+pub(crate) struct Checked {
+    pub(crate) presence: CapabilityId,
+    /// `None` on the local door, which crosses nothing.
+    pub(crate) forward: Option<CapabilityId>,
+    /// The host door's owner, for the rows this request writes.
+    pub(crate) owner: Option<UserId>,
+}
+
+/// A capability id as a row field; empty when there was none to name.
+fn render(id: Option<CapabilityId>) -> String {
+    id.map(|id| id.0.to_string()).unwrap_or_default()
 }
 
 impl AgentBroker {
@@ -101,6 +262,14 @@ impl AgentBroker {
                     reason: reason.to_owned(),
                     requests,
                     duration_us: micros(started),
+                    // A LOCAL connection: the gortyn/4.2 appends describe the
+                    // other seat, and there is none. Empty, never a default
+                    // that could read as one.
+                    peer_device_uuid: String::new(),
+                    direction: String::new(),
+                    // The local door has no mesh peer to name.
+                    presenting_endpoint_id: String::new(),
+                    correlation_id: String::new(),
                 },
                 None,
                 None,
@@ -156,46 +325,20 @@ impl AgentBroker {
                 };
                 *requests += 1;
                 let started = Instant::now();
-                if self
-                    .capabilities
-                    .check(
-                        scope.capability,
-                        &CapabilityGrant::AgentBrokering,
-                        CheckContext {
-                            calling_task: None,
-                            calling_session: scope.session,
-                            calling_sandbox: Some(sandbox),
-                            operation_summary: "agent_request".into(),
-                        },
-                    )
-                    .await
-                    .is_err()
-                {
-                    let request = match &step {
-                        Step::Reply { record, .. } => record.request,
-                        Step::Identities(_) => kind::REQUEST_IDENTITIES,
-                        Step::Sign(_) => kind::SIGN_REQUEST,
-                    };
-                    drop(step); // Any unresolved effect poisons the connection; close below.
-                    self.record_request(
-                        sandbox,
-                        AgentRequestPayload {
-                            sandbox_id: sandbox.0.to_string(),
-                            connection_id: connection.to_owned(),
-                            message_type: request.into(),
-                            outcome: "refused".into(),
-                            reason: "capability_denied".into(),
-                            posture: self.plane.posture().as_str().into(),
-                            presence_capability: scope.capability.0.to_string(),
-                            duration_us: micros(started),
-                            tainted,
-                            ..Default::default()
-                        },
+                if let Err(denied) = self
+                    .check_request_capabilities(
+                        &Ask::Local(scope),
+                        connection,
+                        &step,
+                        tainted,
                         started,
                     )
-                    .await;
+                    .await
+                {
+                    drop(step); // Any unresolved effect poisons the connection; close below.
+                    self.record_request(denied.actor, denied.row, started).await;
                     let _ = socket.write_all(&[0, 0, 0, 1, 5]).await;
-                    return "capability_denied";
+                    return denied.close_reason;
                 }
                 let mut grant_id = None;
                 let mut advisory_denial = None;
@@ -232,10 +375,21 @@ impl AgentBroker {
                         let decision = signing_verdict(
                             &self.plane,
                             &self.audit,
-                            context.key_fp.as_str(),
-                            Requester::SelfSeat,
-                            context.sign_kind(),
-                            now_unix(),
+                            &self.work,
+                            SigningRequest {
+                                key_fp: context.key_fp.as_str(),
+                                requester: Requester::SelfSeat,
+                                kind: context.sign_kind(),
+                                now: now_unix(),
+                                // The local door's two `None`s, each a
+                                // property of being local: no per-request
+                                // snapshot (the live handle is the only set
+                                // there is) and no presented endpoint.
+                                set: None,
+                                presenting_endpoint_id: String::new(),
+                                budget: None,
+                                denial_request: None,
+                            },
                         )
                         .await;
                         grant_id = decision.grant_id;
@@ -271,24 +425,21 @@ impl AgentBroker {
                     bind_attempt = Some(bind);
                     tainted |= bind == BindOutcome::Refused(BindRefusal::Forwarding);
                 }
+                let posture = self.plane.posture();
                 let mut row = request_row(
-                    sandbox,
+                    &sandbox.0.to_string(),
                     connection,
                     record,
-                    self.plane.posture(),
+                    posture,
+                    CoverageCheck::at(posture),
                     grant_id,
                     advisory_denial,
                     micros(started),
                 );
                 row.presence_capability = scope.capability.0.to_string();
-                row.tainted |= tainted;
-                row.bind_attempt = match bind_attempt {
-                    None => "",
-                    Some(BindOutcome::Verified) => "verified",
-                    Some(BindOutcome::Refused(_)) => "refused",
-                }
-                .into();
-                self.record_request(sandbox, row, started).await;
+                stamp_connection(&mut row, bind_attempt, tainted);
+                self.record_request(RowActor::Sandbox(sandbox), row, started)
+                    .await;
                 if socket.write_all(&reply).await.is_err() {
                     return "io";
                 }
@@ -314,33 +465,165 @@ impl AgentBroker {
         }
     }
 
+    /// THE capability site, for every door: the presence capability (tag 28)
+    /// and then — for a forwarding door only — `AgentForward{[its target]}`
+    /// (tag 29), per REQUEST, after the pure driver has classified the frame
+    /// and before any upstream or mesh contact, whatever the seat's
+    /// enforcement mode. The engine re-validates kind, holder binding,
+    /// revocation and coverage on every call, so a capability revoked under
+    /// an open connection refuses its next request.
+    ///
+    /// The requested forward value is EXACTLY `{the target}` and never the
+    /// empty set: that is the lattice bottom, which every held forward
+    /// capability covers, so an empty request would pass a capability minted
+    /// for any other seat.
+    ///
+    /// The HOST door (gortyn/4.4) differs in WHERE its two ids come from and
+    /// in nothing else: it has no create-time scope, so it selects the
+    /// owner's live User-bound pair here, per request, and then runs the same
+    /// two checks with NO calling session. Selection finds candidates; the
+    /// engine stays the judge, and a half revoked between the two fails the
+    /// check rather than falling through to another candidate.
+    ///
+    /// This fn is the ONLY producer of the denial, on both payloads — the
+    /// refusal row AND the connection's close reason leave here together. The
+    /// row names WHICH check failed: `presence_capability` always, and
+    /// `forward_capability` iff tag 29 was the one that refused. An UNARMED
+    /// host door leaves BOTH empty and writes no `capability.denied` engine
+    /// row at all: the engine judged nothing, and a fabricated row would
+    /// claim it had.
+    async fn check_request_capabilities(
+        &self,
+        ask: &Ask<'_>,
+        connection: &str,
+        step: &Step<'_>,
+        tainted: bool,
+        started: Instant,
+    ) -> Result<Checked, Box<CapabilityDenied>> {
+        let reason = "capability_denied";
+        let refuse =
+            |presence: Option<CapabilityId>, forward: Option<CapabilityId>, actor: RowActor| {
+                let request = match step {
+                    Step::Reply { record, .. } => record.request,
+                    Step::Identities(_) => kind::REQUEST_IDENTITIES,
+                    Step::Sign(_) => kind::SIGN_REQUEST,
+                };
+                Box::new(CapabilityDenied {
+                    row: AgentRequestPayload {
+                        sandbox_id: ask.sandbox_id(),
+                        connection_id: connection.to_owned(),
+                        message_type: request.into(),
+                        outcome: "refused".into(),
+                        reason: reason.into(),
+                        // A forwarding door reports no enforcement mode: no local
+                        // grant verdict runs there, so it does not read one.
+                        posture: match ask {
+                            Ask::Local(_) => self.plane.posture().as_str().into(),
+                            Ask::Sandbox { .. } | Ask::Host { .. } => String::new(),
+                        },
+                        presence_capability: render(presence),
+                        forward_capability: render(forward),
+                        duration_us: micros(started),
+                        tainted,
+                        ..Default::default()
+                    },
+                    close_reason: reason,
+                    actor,
+                })
+            };
+
+        // The host door's authority is found first, and an unarmed door never
+        // reaches the engine.
+        let (presence, forward, owner) = match ask {
+            Ask::Local(scope) => (scope.capability, None, None),
+            Ask::Sandbox { scope, forward } => (
+                scope.capability,
+                Some((forward.capability, forward.target_device_uuid.as_str())),
+                None,
+            ),
+            Ask::Host { door } => match door.armed_pair(&*self.capabilities, &self.plane).await {
+                Ok(pair) => (
+                    pair.presence,
+                    Some((pair.forward, door.target_device_uuid.as_str())),
+                    Some(pair.owner),
+                ),
+                Err(unarmed) => {
+                    return Err(refuse(None, None, RowActor::Owner(unarmed.owner)));
+                }
+            },
+        };
+        let actor = ask.row_actor(owner);
+        let context = || CheckContext {
+            calling_task: None,
+            calling_session: match ask {
+                Ask::Local(scope) | Ask::Sandbox { scope, .. } => Some(scope.session),
+                // The host door established ownership itself, over a
+                // uid-checked socket; there is no session to name, and a
+                // session-bound capability therefore answers
+                // `binding_mismatch` rather than passing.
+                Ask::Host { .. } => None,
+            },
+            calling_sandbox: ask.sandbox(),
+            operation_summary: ask.operation().into(),
+        };
+        if self
+            .capabilities
+            .check(presence, &CapabilityGrant::AgentBrokering, context())
+            .await
+            .is_err()
+        {
+            return Err(refuse(Some(presence), None, actor));
+        }
+        let Some((forward, target)) = forward else {
+            return Ok(Checked {
+                presence,
+                forward: None,
+                owner,
+            });
+        };
+        if self
+            .capabilities
+            .check(
+                forward,
+                &CapabilityGrant::AgentForward {
+                    target_device_uuids: vec![target.to_owned()],
+                },
+                context(),
+            )
+            .await
+            .is_err()
+        {
+            return Err(refuse(Some(presence), Some(forward), actor));
+        }
+        Ok(Checked {
+            presence,
+            forward: Some(forward),
+            owner,
+        })
+    }
+
     // Once a request is judged, its audit owns its lifetime. Sandbox teardown
     // may close the client while storage is busy, but must not discard the row.
     async fn record_request(
         &self,
-        sandbox: SandboxId,
+        actor: RowActor,
         mut row: AgentRequestPayload,
         started: Instant,
     ) {
         let audit = self.audit.clone();
         let pins = self.pins.clone();
-        if let Err(error) = tokio::spawn(async move {
-            // Optional pin decoration must share the audit's lifetime too:
-            // waiting for the pin file must not make a judged row cancellable.
-            if let Ok(fingerprint) = Fingerprint::parse(&row.destination_fingerprint) {
-                row.derived_device_uuid =
-                    tokio::task::spawn_blocking(move || pins.device_for_hostkey(&fingerprint))
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .flatten()
-                        .unwrap_or_default();
-            }
-            row.duration_us = micros(started);
-            let event = proxenos_audit::build_event(row, None, None, None, Some(sandbox));
-            audit.append_or_log(event).await;
-        })
-        .await
+        if let Err(error) = self
+            .work
+            .spawn(async move {
+                // Optional pin decoration must share the audit's lifetime too:
+                // waiting for the pin file must not make a judged row cancellable.
+                crate::grants::signing::decorate_request(&pins, &mut row).await;
+                row.duration_us = micros(started);
+                let (user, session, task, sandbox) = actor.actors();
+                let event = proxenos_audit::build_event(row, user, session, task, sandbox);
+                audit.append_or_log(event).await;
+            })
+            .await
         {
             tracing::error!(%error, "agent request audit task failed");
         }
@@ -441,58 +724,102 @@ fn upstream_path_for_log(path: &std::path::Path) -> String {
     rendered
 }
 
-impl AgentConnectionSink for AgentBroker {
-    fn available(&self) -> bool {
-        self.upstream.is_some()
+impl AgentBroker {
+    /// The create-time gate (P4-33), target-aware and decided HERE so that no
+    /// backend carries forwarding policy.
+    pub(crate) fn available(&self, forward_target: Option<&str>) -> bool {
+        match forward_target {
+            // Unchanged for every local mount, on every tier: a seat with no
+            // upstream refuses a local create exactly as it did in phase 3.
+            None => self.upstream.is_some(),
+            // A forwarding mount needs no local upstream — the keys are the
+            // TARGET seat's. What it needs is a mesh.
+            Some(_) => self.mesh_configured,
+        }
     }
 
-    fn open(&self, scope: AgentScope) -> AgentChannelHandle {
-        let (sender, mut receiver) =
-            tokio::sync::mpsc::channel::<BoxedAgentStream>(AGENT_QUEUE_DEPTH);
-        let stop = self.shutdown.child_token();
-        let serving_stop = stop.clone();
+    /// The LOCAL door. The forwarding door is [`forward::AgentDoors`], which
+    /// is also the sink the daemon installs.
+    pub(crate) fn open(&self, scope: AgentScope) -> AgentChannelHandle {
         let broker = self.clone();
-        tokio::spawn(async move {
-            let mut tasks = tokio::task::JoinSet::new();
-            loop {
-                tokio::select! {
-                    biased;
-                    () = serving_stop.cancelled() => break,
-                    Some(done) = tasks.join_next() => {
-                        if let Err(error) = done { tracing::error!(%error, "agent connection task failed"); }
-                    }
-                    next = receiver.recv(), if tasks.len() < AGENT_DRIVEN_LIMIT => {
-                        let Some(socket) = next else { break; };
-                        let broker = broker.clone();
-                        let stop = serving_stop.clone();
-                        tasks.spawn(async move { broker.serve(scope, socket, stop).await; });
-                    }
-                }
-            }
-            serving_stop.cancel();
-            // Queued sockets have no serve task to close them. Release them
-            // before waiting for active tasks' final audit writes.
-            drop(receiver);
-            // serve() closes its stream before its final audit await.
-            while let Some(done) = tasks.join_next().await {
-                if let Err(error) = done {
-                    tracing::error!(%error, "agent connection shutdown failed");
-                }
-            }
-        });
-        AgentChannelHandle::new(sender, stop)
+        open_door(&self.shutdown, &self.work, move |socket, stop| {
+            let broker = broker.clone();
+            async move { broker.serve(scope, socket, stop).await }
+        })
     }
 }
 
+/// One sandbox door's accept loop, shared by the local and the forwarding
+/// door: `serve_one` drives a single accepted connection to its end. At most
+/// [`AGENT_DRIVEN_LIMIT`] connections are driven at once and
+/// [`AGENT_QUEUE_DEPTH`] more wait unserved. For a forwarding door that bound
+/// is also its cap on concurrent mesh streams (P4-45): a stream exists only
+/// for a DRIVEN connection, one each.
+pub(crate) fn open_door<F, Fut>(
+    shutdown: &CancellationToken,
+    work: &TaskTracker,
+    serve_one: F,
+) -> AgentChannelHandle
+where
+    F: Fn(BoxedAgentStream, CancellationToken) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let (sender, mut receiver) = tokio::sync::mpsc::channel::<BoxedAgentStream>(AGENT_QUEUE_DEPTH);
+    let stop = shutdown.child_token();
+    let serving_stop = stop.clone();
+    // Track the producer itself, not only the append it may spawn later.
+    // Otherwise shutdown can observe no writers just before a door starts
+    // its final close-row append. This task drains every connection below.
+    work.spawn(async move {
+        let mut tasks = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                biased;
+                () = serving_stop.cancelled() => break,
+                Some(done) = tasks.join_next() => {
+                    if let Err(error) = done { tracing::error!(%error, "agent connection task failed"); }
+                }
+                next = receiver.recv(), if tasks.len() < AGENT_DRIVEN_LIMIT => {
+                    let Some(socket) = next else { break; };
+                    tasks.spawn(serve_one(socket, serving_stop.clone()));
+                }
+            }
+        }
+        serving_stop.cancel();
+        // Queued sockets have no serve task to close them. Release them
+        // before waiting for active tasks' final audit writes.
+        drop(receiver);
+        // Each serve closes its stream before its final audit await.
+        while let Some(done) = tasks.join_next().await {
+            if let Err(error) = done {
+                tracing::error!(%error, "agent connection shutdown failed");
+            }
+        }
+    });
+    AgentChannelHandle::new(sender, stop)
+}
+
+/// The capability site's refusal, whole: the row, the close reason, and who
+/// the row names.
+///
+/// The actor is resolved at the SITE rather than by the caller because the
+/// host door's owner is only known once the selector has read it, and a
+/// re-read at row time could name an owner this verdict never saw.
+struct CapabilityDenied {
+    row: AgentRequestPayload,
+    close_reason: &'static str,
+    actor: RowActor,
+}
+
 #[derive(Debug)]
-enum UpstreamError {
+pub(crate) enum UpstreamError {
     Unavailable,
     Io,
     Framing,
 }
 
 impl UpstreamError {
-    fn close_reason(&self) -> Option<&'static str> {
+    pub(crate) fn close_reason(&self) -> Option<&'static str> {
         match self {
             Self::Unavailable => None,
             Self::Io => Some("io"),
@@ -509,7 +836,9 @@ impl UpstreamError {
     }
 }
 
-async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Frame, UpstreamError> {
+pub(crate) async fn read_frame<S: AsyncRead + Unpin>(
+    stream: &mut S,
+) -> Result<Frame, UpstreamError> {
     let mut header = [0u8; 4];
     stream
         .read_exact(&mut header)
@@ -530,11 +859,41 @@ async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Frame, Upstr
         .ok_or(UpstreamError::Framing)
 }
 
-fn request_row(
-    sandbox: SandboxId,
+/// Whether a row's key-coverage check RAN — what the presence of
+/// `key_covered` records (absent = no check ran). The seat's posture is the
+/// answer only on the local door: a PEER's coverage is enforced at every
+/// posture (decision 4), so a key-holding seat at `off` still ran it, and the
+/// dialing door ran none of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CoverageCheck {
+    Ran,
+    NotRun,
+}
+
+impl CoverageCheck {
+    /// The local door's rule: the check runs iff the posture evaluates.
+    pub(crate) fn at(posture: EnforcePosture) -> Self {
+        if posture.evaluates() {
+            Self::Ran
+        } else {
+            Self::NotRun
+        }
+    }
+}
+
+/// The ONE `Record` -> `AgentRequestPayload` mapping, shared by the local
+/// door and the `proxenos/agent/1` key-holding seat (gortyn/4.2). `sandbox_id`
+/// is a string rather than a [`SandboxId`] because a SERVED mesh row has no
+/// local sandbox: its attribution is the peer, in-payload. The two callers
+/// must not grow separate mappings — a row that said `destination_bound` on
+/// one door and nothing on the other would be a silent reporting split.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn request_row(
+    sandbox_id: &str,
     connection: &str,
     record: Record,
     posture: EnforcePosture,
+    coverage: CoverageCheck,
     grant_id: Option<String>,
     advisory_denial: Option<proxenos_grants::DenyReason>,
     duration_us: u64,
@@ -544,7 +903,7 @@ fn request_row(
         Outcome::Refused { reason, detail } => ("refused", reason, detail.unwrap_or_default()),
     };
     let mut row = AgentRequestPayload {
-        sandbox_id: sandbox.0.to_string(),
+        sandbox_id: sandbox_id.to_owned(),
         connection_id: connection.to_owned(),
         message_type: record.request.into(),
         outcome: outcome.to_owned(),
@@ -601,22 +960,51 @@ fn request_row(
             .bound_by
             .map(|b| b.as_str().to_owned())
             .unwrap_or_default();
-        row.key_covered = posture.evaluates().then_some(context.key_covered);
+        row.key_covered = (coverage == CoverageCheck::Ran).then_some(context.key_covered);
         row.tainted |= context.tainted;
     }
     row
 }
 
-fn now_unix() -> u64 {
+/// What a CONNECTION carries into each of its request rows: the bind it
+/// attempted and whether it is tainted. The ONE mapping for the four doors'
+/// rows (the local door, the forwarding door, and the key-holding seat's
+/// request and denial rows), so the `bind_attempt` vocabulary cannot drift
+/// between them (gortyn/4.6 review F-97). The forwarding door overrides only
+/// its own case — a verified bind the key-holding seat refused to record.
+pub(crate) fn stamp_connection(
+    row: &mut AgentRequestPayload,
+    bind_attempt: Option<BindOutcome>,
+    tainted: bool,
+) {
+    row.tainted |= tainted;
+    row.bind_attempt = match bind_attempt {
+        None => "",
+        Some(BindOutcome::Verified) => "verified",
+        Some(BindOutcome::Refused(_)) => "refused",
+    }
+    .into();
+}
+
+pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
 
-fn micros(started: Instant) -> u64 {
+pub(crate) fn micros(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod forward_tests;
+
+// gortyn/4.4: the host door's SELECTOR twins. No `unix` gate of their own,
+// but they live under `mod agent`, which is `cfg(unix)`: they run on the macOS
+// and Linux lanes, never on Windows.
+#[cfg(test)]
+mod host_door_tests;

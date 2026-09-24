@@ -1,0 +1,3 @@
+# M4.6-frigg-refresh-lan-armed — 2026-09-23T17:39:56Z from thor 192.168.1.35
+--- nc -z 192.168.1.21 22
+refused (expected: armed loopback-only)

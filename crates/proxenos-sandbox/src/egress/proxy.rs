@@ -189,7 +189,7 @@ pub(super) async fn serve<S>(
     //    16).
     let ctx = CheckContext {
         calling_task: None,
-        calling_session: reg.session,
+        calling_session: Some(reg.session),
         calling_sandbox: Some(sandbox_id),
         operation_summary: format!("egress CONNECT {}:{}", target.host, target.port),
     };

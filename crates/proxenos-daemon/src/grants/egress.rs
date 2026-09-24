@@ -97,12 +97,16 @@ impl GrantEgressAuthorizer {
     /// `NoMatchingGrant`: a verdict that did not finish computing is a fault,
     /// and reporting a fault as a policy answer would send an operator to fix
     /// a grant that was never consulted.
-    async fn verdict(&self, op: OwnedEgressOp) -> Verdict {
+    ///
+    /// The second half of the answer is whether the verdict SPENT a counted
+    /// use, read from the grant set the verdict itself judged — never from
+    /// the live set after the ledger await (gortyn/4.6 review F-38).
+    async fn verdict(&self, op: OwnedEgressOp) -> (Verdict, bool) {
         let plane = self.plane.clone();
         let now = now_unix();
         match tokio::spawn(async move {
             plane
-                .verify(
+                .verify_with_spend(
                     &ClassOperation::InferenceEgress {
                         provider: &op.provider,
                         endpoint_host: &op.endpoint_host,
@@ -115,14 +119,14 @@ impl GrantEgressAuthorizer {
         })
         .await
         {
-            Ok(v) => v,
+            Ok(answered) => answered,
             Err(e) => {
                 tracing::error!(
                     target: "grants",
                     error = %e,
                     "the egress verdict task did not complete; denying"
                 );
-                Verdict::Deny(DenyReason::LedgerUnavailable)
+                (Verdict::Deny(DenyReason::LedgerUnavailable), false)
             }
         }
     }
@@ -150,10 +154,10 @@ impl EgressAuthorizer for GrantEgressAuthorizer {
                 "a registered backend URL yielded no host; denying egress"
             );
             return self
-                .record(Verdict::Deny(DenyReason::NoMatchingGrant), advisory)
+                .record(Verdict::Deny(DenyReason::NoMatchingGrant), false, advisory)
                 .await;
         };
-        let verdict = self
+        let (verdict, spent) = self
             .verdict(OwnedEgressOp {
                 provider: op.provider.clone(),
                 endpoint_host,
@@ -161,7 +165,7 @@ impl EgressAuthorizer for GrantEgressAuthorizer {
                 request_class: op.request_class.clone(),
             })
             .await;
-        self.record(verdict, advisory).await
+        self.record(verdict, spent, advisory).await
     }
 }
 
@@ -180,22 +184,16 @@ impl GrantEgressAuthorizer {
     /// happened — and the request is allowed regardless. That is the whole
     /// point of the posture: an `endpoint_host` mismatch surfaces as a row
     /// instead of an outage.
-    async fn record(&self, verdict: Verdict, advisory: bool) -> EgressVerdict {
+    ///
+    /// `spent` is the verdict's own answer to "did this consume a counted
+    /// use", computed against the set it judged. Re-reading the LIVE set here
+    /// — as this once did — misreports a spend whenever a newer set lands
+    /// during the ledger await: a replacement that re-uses the grant id
+    /// uncounted reads `false` for a use that was consumed (gortyn/4.6 review
+    /// F-38, pre-existing on main).
+    async fn record(&self, verdict: Verdict, spent: bool, advisory: bool) -> EgressVerdict {
         match verdict {
             Verdict::Allow { grant_id } => {
-                // `verify` spends exactly when the authorizing grant declares a
-                // `use_count`, so reading that declaration off the installed set
-                // is a faithful answer to "did this authorization consume a
-                // use" — and it needs no widening of the verify seam, which ADR
-                // 0029 deliberately keeps narrow. A grant that vanished between
-                // the verdict and this lookup (a newer set installed in the
-                // gap) reads `false`; the row still names the grant id, which
-                // is the durable reference.
-                let counted = self.plane.installed().is_some_and(|set| {
-                    set.records()
-                        .iter()
-                        .any(|r| r.grant_id() == grant_id && r.use_count().is_some())
-                });
                 self.audit
                     .append_or_log(proxenos_audit::build_event(
                         audit_proto::GrantAllowedPayload {
@@ -204,7 +202,7 @@ impl GrantEgressAuthorizer {
                                 .as_str()
                                 .to_owned(),
                             enforcement_point: ENFORCEMENT_POINT.to_owned(),
-                            counted,
+                            counted: spent,
                             advisory,
                             // The host listener has no caller authentication BY
                             // DESIGN (future/0021), and `route.decided` carries
@@ -243,6 +241,10 @@ impl GrantEgressAuthorizer {
                                 // No mesh connection is involved in this seat's
                                 // own egress.
                                 presenting_endpoint_id: String::new(),
+                                // No refusal budget on this path: suppression accounting is the
+                                // agent tenant's alone, and ABSENT says "not reported" rather
+                                // than "none".
+                                suppressed: None,
                             },
                             None,
                             None,
@@ -442,6 +444,12 @@ mod tests {
         /// validity window, which is what makes a `grant_set_stale` denial
         /// reachable rather than a `grant_expired` one.
         fn grant_issued_at(&self, use_count: Option<u32>, issued_at: u64) {
+            self.grant_set(1, use_count, issued_at);
+        }
+
+        /// [`Self::grant_issued_at`], in a set of sequence `seq` — the handle
+        /// for replacing the set while a verdict is in flight.
+        fn grant_set(&self, seq: u64, use_count: Option<u32>, issued_at: u64) {
             let binding = encode_binding(&Binding::InferenceEgressV1(InferenceEgressBindingV1 {
                 provider_scopes: vec![ProviderScopeV1 {
                     provider: "anthropic".into(),
@@ -477,7 +485,14 @@ mod tests {
                 .expect("mint record");
             let signed = self
                 .root
-                .sign_grant_set(GRANT_SET_PROFILE_V1, 1, issued_at, None, None, vec![record])
+                .sign_grant_set(
+                    GRANT_SET_PROFILE_V1,
+                    seq,
+                    issued_at,
+                    None,
+                    None,
+                    vec![record],
+                )
                 .expect("sign set");
             self.plane.install_if_greater(
                 verify_grant_set(&signed, &self.root.root_public_sec1(), SEAT).expect("verify set"),
@@ -609,6 +624,55 @@ mod tests {
         );
     }
 
+    /// A ledger that parks every spend until released — the window in which
+    /// a newer grant set can land between a verdict and its row.
+    #[derive(Default)]
+    struct HeldLedger {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl GrantLedger for HeldLedger {
+        async fn try_spend(&self, _: &str, _: u32, _: u64, _: u64) -> Result<bool, LedgerError> {
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(true)
+        }
+    }
+
+    /// **gortyn/4.6 review F-38** (pre-existing on main). `counted` is the
+    /// VERDICT's spend, from the set it judged. A newer set landing during the
+    /// ledger await that re-uses the grant id UNCOUNTED must not turn a
+    /// consumed use into `counted: false` — the live-set re-read this replaced
+    /// did exactly that (the kernel's
+    /// `counted_verdict_keeps_spend_metadata_across_replacement_during_ledger_await`,
+    /// ported to the egress point).
+    #[tokio::test]
+    async fn a_counted_egress_stays_counted_when_a_newer_set_lands_mid_spend() {
+        let ledger = Arc::new(HeldLedger::default());
+        let rig = Rig::new(EnforcePosture::On, ledger.clone());
+        rig.grant(Some(1));
+        let replace = async {
+            ledger.entered.notified().await;
+            // The same grant id, now uncounted.
+            rig.grant_set(2, None, now_unix());
+            ledger.release.notify_one();
+        };
+        let (verdict, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(rig.ask(), replace)
+        })
+        .await
+        .expect("the held spend is released");
+        assert_eq!(verdict, EgressVerdict::Allow);
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert!(
+            row.counted,
+            "the use was spent under the counted record; a replacement set \
+             installed during the ledger await must not rewrite that"
+        );
+    }
+
     #[tokio::test]
     async fn a_host_that_does_not_match_the_binding_denies() {
         // The `endpoint_host` equality match — the one string an operator
@@ -660,7 +724,13 @@ mod tests {
             let src = std::fs::read_to_string(path).expect("read source");
             let lines: Vec<&str> = src.lines().collect();
             for (n, line) in lines.iter().enumerate() {
-                if !line.contains(".verify(") && !line.contains(".verify_against(") {
+                // `_with_spend(` covers the spend-reporting twins every
+                // enforcement point now calls; matching only the two plain
+                // names let those escape the scan.
+                if !line.contains(".verify(")
+                    && !line.contains(".verify_against(")
+                    && !line.contains("_with_spend(")
+                {
                     continue;
                 }
                 // The combinator WRAPS the call, so it sits on the same line

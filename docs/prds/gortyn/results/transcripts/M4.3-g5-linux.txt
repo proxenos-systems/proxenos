@@ -1,0 +1,48 @@
+# gortyn/4.3 G5 baseline — recorded run (idle box)
+# host: odin-dev, Linux 7.2.5-200.fc44.x86_64 x86_64, 32 cores
+# distro: Aurora (Version: latest-44.20260918.2)
+# load at start: 1.70 3.60 4.74
+# rustc: rustc 1.98.0 (88d9e12ae 2026-08-18)
+# nextest: cargo-nextest 0.9.145
+# openssh: OpenSSH_10.2p1, OpenSSL 3.6.4 25 Aug 2026
+# tree: rsynced from bbcc0f36 (C7) + the C8 docs
+
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+warning: `p9` (lib) generated 1 warning
+────────────
+ Nextest run ID dce7cd02-b253-4a25-9639-f1afc00c1e32 with nextest profile: default
+       START [         ] (1/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_a_calibrated_path_delay_moves_added
+G5 instrument (ii): path +20000 µs -> added p50 865 -> 23727 µs, served p50 623 -> 1020 µs (tolerance 5565)
+test mesh_agent::tests::g5::measure_g5_a_calibrated_path_delay_moves_added ... ok
+        PASS [   1.393s] (1/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_a_calibrated_path_delay_moves_added
+       START [         ] (2/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_an_upstream_delay_all_but_cancels_out_of_added
+G5 instrument (i): upstream +20000 µs -> served p50 820 -> 22615 µs, added p50 1180 -> 2143 µs (leaked 963 µs, 4%)
+test mesh_agent::tests::g5::measure_g5_an_upstream_delay_all_but_cancels_out_of_added ... ok
+        PASS [   1.435s] (2/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_an_upstream_delay_all_but_cancels_out_of_added
+       START [         ] (3/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_the_g5_forwarding_baseline
+=== gortyn/4.3 G5 — forwarding overhead, one-host loopback rig ===
+host: linux
+     label      p50 us      p95 us      max us       N
+  accepted        1054        1255        1454     200
+     fresh        1750        2000        2102      25
+      cold       17635       18897       18897       5
+added = R.duration_us - K.duration_us for the SAME request (joined on correlation id + request_index, on two separate chains)
+K's own served-sign p50:         799 us
+between-run p50 movement (null): 99 us over 3 identical no-delay runs
+rig-timed REFUSED round trip:    p50 1980 us, p95 2537 us
+  NOT a path RTT and NOT subtracted: it is a whole round trip through both doors and K's verdict, and on this rig it EXCEEDS `added` itself (1980 vs 1054 us p50), so `added - echo` would be negative. No instrument here isolates the loopback path's own RTT, and on loopback that RTT is a rounding error against the 1054 us of non-path overhead `added` reports. The path term is 4.6's to measure, on a fleet where it is not.
+Instrument bias: `added` retains a HOST-DEPENDENT fraction of what the request costs — ~6% on macOS, ~0.5% on a 32-core Linux box (proof (i)). NOT corrected for here; see M4.3-baselines.md.
+test mesh_agent::tests::g5::measure_the_g5_forwarding_baseline ... ok
+        PASS [   1.260s] (3/3) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_the_g5_forwarding_baseline
+────────────
+     Summary [   4.089s] 3 tests run: 3 passed, 294 skipped
+
+# load at end: 1.80 3.44 4.65

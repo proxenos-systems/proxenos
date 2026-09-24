@@ -706,34 +706,15 @@ impl FirecrackerBackend {
         // kernel with the LSM off and then served unconfined).
         let landlock_for_shares = self.landlock == LandlockSupport::Enforcing;
 
-        // gortyn/3.3 (P3-30b): the SSH-agent gate, the AVF `plan_create`
-        // arm verbatim — a requested channel needs a wired sink with an
-        // upstream (`available()`) and a RESOLVED presence capability;
-        // both refuse `unavailable`, typed, before the sandbox id is
-        // allocated (no VMM, no row). No `DaemonSocket` precondition: the
-        // guest's `/run/proxenos` is this backend's own tmpfs, not the
-        // control-directory bind. The capability is re-checked per REQUEST
-        // by the daemon door; here it only has to exist.
-        let agent_capability = spec.mounts.iter().find_map(|mount| match mount {
-            Mount::AgentSocket { capability_id } => Some(*capability_id),
-            _ => None,
-        });
-        let agent = match agent_capability {
-            None => None,
-            Some(capability) => {
-                if self.agent.as_ref().is_none_or(|sink| !sink.available()) {
-                    return Err(SandboxError::ResourceUnavailable(
-                        "SSH-agent upstream is not configured; set ssh_agent_socket".into(),
-                    ));
-                }
-                let Some(capability) = capability else {
-                    return Err(SandboxError::ResourceUnavailable(
-                        "SSH-agent presence capability was not resolved".into(),
-                    ));
-                };
-                Some(capability)
-            }
-        };
+        // gortyn/3.3 (P3-30b): the SSH-agent gate, the AVF arm's — the one
+        // `crate::agent::plan_agent_channel` every Unix tier runs: a
+        // requested channel needs a wired sink with an upstream
+        // (`available()`) and a RESOLVED presence capability; both refuse
+        // `unavailable`, typed, before the sandbox id is allocated (no VMM,
+        // no row). No `DaemonSocket` precondition: the guest's
+        // `/run/proxenos` is this backend's own tmpfs, not the
+        // control-directory bind.
+        let agent = crate::agent::plan_agent_channel(&spec, self.agent.as_deref(), false)?;
 
         let mut mount_tokens: Vec<String> = Vec::new();
         let mut tmpfs_n = 0usize;
@@ -1364,12 +1345,15 @@ impl FirecrackerBackend {
         // this listener — the one production constructor on this tier,
         // never reachable from a guest byte.
         let agent_task = match (agent_listener, self.agent.as_ref(), agent) {
-            (Some(listener), Some(sink), Some(capability)) => {
-                let handle = sink.open(crate::agent::AgentScope {
-                    sandbox: sandbox_id,
-                    session: by_session,
-                    capability,
-                });
+            (Some(listener), Some(sink), Some(channel)) => {
+                let handle = channel.open_on(
+                    sink.as_ref(),
+                    crate::agent::AgentScope {
+                        sandbox: sandbox_id,
+                        session: by_session,
+                        capability: channel.capability,
+                    },
+                );
                 Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
                     listener, handle, sandbox_id,
                 )))
@@ -2114,7 +2098,7 @@ mod tests {
                 &grant,
                 CheckContext {
                     calling_task: None,
-                    calling_session: session.id,
+                    calling_session: Some(session.id),
                     calling_sandbox: None,
                     operation_summary: "test.destroy".into(),
                 },
@@ -2845,6 +2829,8 @@ mod tests {
                     Mount::InferenceSocket,
                     Mount::AgentSocket {
                         capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+                        forward_target_device_uuid: None,
+                        forward_capability_id: None,
                     },
                 ],
                 vec!["/run/proxenos"],

@@ -241,7 +241,7 @@ impl CredHarness {
             .unwrap();
         let ctx = CheckContext {
             calling_task: None,
-            calling_session: self.session,
+            calling_session: Some(self.session),
             calling_sandbox: None,
             operation_summary: "hosted reconcile test".to_string(),
         };

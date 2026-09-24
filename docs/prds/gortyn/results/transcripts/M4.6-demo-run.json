@@ -1,0 +1,137 @@
+{
+  "leg": "demo",
+  "started": "2026-09-23T19:38:19.720Z",
+  "ended": "2026-09-23T19:42:56.706Z",
+  "head": "66bacd6b36ae1775c2684b2a2a880d94a65c7e5f",
+  "proxd_current": "66bacd6",
+  "tools_head": "96572ee7c17dc354ce622b4ef7de28af3fc868fd",
+  "tools_tree_clean": true,
+  "tools_dirty": [],
+  "evidence_files": [
+    "M4.6-demo-context.json",
+    "M4.6-demo-audit-mac-dev.jsonl",
+    "M4.6-demo-audit-odin-dev.jsonl",
+    "M4.6-demo-audit-frigg.jsonl",
+    "M4.6-demo-rows.jsonl"
+  ],
+  "judgment": {
+    "r": {
+      "sign_streams": 3,
+      "list_streams": 0,
+      "requests_per_stream": [
+        3,
+        3,
+        3
+      ],
+      "bridge_streams": 3
+    },
+    "r_log": {
+      "opens": [
+        "reused",
+        "reused",
+        "reused"
+      ],
+      "conn_events_any_kind": {
+        "in_flip": 0,
+        "in_session": 0
+      },
+      "path_k": {
+        "pre": {
+          "n": 12,
+          "kinds": {
+            "direct": 12
+          },
+          "rtt_median_ms": 4.5,
+          "relay_urls": [
+            "https://fsn1.relay.proxenos.systems/"
+          ]
+        },
+        "flipped": {
+          "n": 14,
+          "kinds": {
+            "relay": 14
+          },
+          "rtt_median_ms": 336.2,
+          "relay_urls": [
+            "https://fsn1.relay.proxenos.systems/"
+          ]
+        },
+        "post": {
+          "n": 10,
+          "kinds": {
+            "direct": 10
+          },
+          "rtt_median_ms": 17,
+          "relay_urls": [
+            "https://fsn1.relay.proxenos.systems/"
+          ]
+        }
+      },
+      "path_t": {
+        "pre": {
+          "n": 12,
+          "kinds": {
+            "direct": 12
+          },
+          "rtt_median_ms": 5.3,
+          "relay_urls": [
+            "https://fsn1.relay.proxenos.systems/"
+          ]
+        },
+        "flipped": {
+          "n": 14,
+          "kinds": {
+            "relay": 14
+          },
+          "rtt_median_ms": 325.7,
+          "relay_urls": [
+            "https://fsn1.relay.proxenos.systems/"
+          ]
+        },
+        "post": {
+          "n": 10,
+          "kinds": {
+            "direct": 10
+          },
+          "rtt_median_ms": 13.6,
+          "relay_urls": [
+            "https://fsn1.relay.proxenos.systems/"
+          ]
+        }
+      }
+    },
+    "k": {
+      "twins_joined": 9,
+      "served_signs": 3,
+      "demo_allows": 3,
+      "denials_for_r": 0
+    },
+    "t": {
+      "preflight_sessions_dropped": 1,
+      "served_streams": 3,
+      "clean": 3,
+      "path_kinds": [
+        "relay",
+        "direct",
+        "direct"
+      ],
+      "any_mixed": false
+    },
+    "probe": {
+      "survived": true,
+      "max_inter_echo_gap_ms": 1637.191,
+      "first_echo_after_flip_ms": 1492.752
+    },
+    "stamps": {
+      "flip": "2026-09-23T19:40:16.449Z",
+      "restore": "2026-09-23T19:41:21.618Z",
+      "sign2_r": "2026-09-23T19:40:50.928Z",
+      "sign2_k": "2026-09-23T19:42:16.87223659Z"
+    },
+    "findings": 1
+  },
+  "findings": [
+    "R: a dialed bridge stream to T did not close clean"
+  ],
+  "problems": []
+}

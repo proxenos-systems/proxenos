@@ -28,15 +28,17 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: gortyn phase 4** (Γ — mesh agent forwarding; `docs/prds/gortyn/`),
-PLANNED. Fleet at epoch 22 / grant seq 4 / 9 members, proxd seats
+**Open: none** — gortyn phases 1–4 CLOSED (`0.24.0`–`0.27.0`;
+`docs/prds/gortyn/`); the live factor channel (ADR 0034) is the next
+candidate, unplanned. Fleet at epoch 25 / grant seq 7 / 8 members, proxd seats
 loopback-only behind the mesh (the Windows seats still answer on :22);
-enforcement `on` at mac-dev — STANDING — off elsewhere, so the re-mint before
-the certs lapse 2026-10-14 (signing grant 2026-10-24) is load-bearing: under
-`on` a lapse is a silent git outage in sandboxes.
+enforcement `on` at mac-dev — STANDING — off elsewhere, so the certs-only
+re-mint before the certs lapse 2026-10-23 (owed by 2026-10-16; every grant
+2026-12-20) is load-bearing: under `on` a lapse is a silent git outage in
+sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.26.0** (the
-gortyn/phase-3 close). Closed phases: `docs/versioning.md` (phase↔version
+Registered audit kinds total **60**; workspace version **0.27.0** (the
+gortyn/phase-4 close). Closed phases: `docs/versioning.md` (phase↔version
 table) + the PRD as-builts (`docs/prds/*/`,
 `docs/foundation/phase-N-summary.md`).
 
@@ -92,8 +94,8 @@ Rust pinned in `rust-toolchain.toml` (MSRV **1.91**); plus `protoc` and system
 Every commit must leave the gate green:
 
 ```
-scripts/gate.sh          # full gate: fmt, clippy, nextest, doctests, doc
-scripts/gate.sh fast     # inner-loop: fmt, clippy, nextest only (skips doctests + doc)
+scripts/gate.sh          # full gate: fmt, clippy, spike check, nextest, doctests, doc, app-desktop
+scripts/gate.sh fast     # inner-loop: fmt, clippy, spike check, nextest (skips doctests, doc, app)
 ```
 
 The **test runner is cargo-nextest, not `cargo test`**, and **doctests run
@@ -157,7 +159,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - The `Attenuable` partial order is canonical; `attenuate` is bounded (child ≤
   parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only — grant variants
-  22–28 (tag 6 retained decode-only), message-field and sandbox-proto tags
+  22–29 (tag 6 retained decode-only), message-field and sandbox-proto tags
   too; the full tag map lives in invariants.md §Capabilities.
 - `SandboxLifecycle` carries two attenuation axes: the allowed-isolation-tier
   set and `allow_writable_binds` (absent on the wire ⇒ `true`).
@@ -215,8 +217,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
   BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
-- Writable ssh-hook binds and all state-dir binds (read-only included) WARN
-  at create (N12), never refuse; lexical overlap, no symlink resolution.
+- Writable ssh-hook binds, all state-dir binds, and runtime-dir binds that
+  reach its listeners (the dir, an ancestor, or a listener socket; read-only
+  included) WARN at create (N12), never refuse; lexical, no symlink
+  resolution. Owner-authority listeners live in the runtime dir only.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
   degraded-host warn/ack is a pre-release step.
@@ -233,22 +237,24 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
   outside; other backend-specific awaited cleanup remains inside, including
   Windows helper shutdown (`docs/future/0090`).
-- Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress) holds one
-  spare descriptor across `accept(2)` — best effort, never a guarantee — absorbs
-  transient/exhaustion faults, and ends only on a fatal one, at WARN or above
-  (invariants.md).
+- Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress, the host
+  agent door) holds one spare descriptor across `accept(2)` — best effort, never
+  a guarantee — absorbs transient/exhaustion faults, and ends only on a fatal
+  one, at WARN or above (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;
-  `capability_denied` is single-sited; the presence cap is re-checked per
-  REQUEST before any upstream contact, posture-blind.
-- SSH-agent brokering: attribution is the listener's on EVERY tier, never a byte
-  or a peer credential (the VM guest relay adds no authority, absent ⇒
-  fail-closed; the client files ride tag 17; HCS refuses typed); no idle
-  deadline by decision.
-- Egress is the ONLY off-box path, **CONNECT-passthrough only** for every
-  declared protocol (the label is a declaration; host+port enforced — ADR
-  0037); the proxy terminates nothing; MITM refused at create (`future/0013`).
+  `capability_denied` is single-sited — tag 28, then a forward's exact-target
+  `AgentForward{[target]}`, at the ONE site every door shares; the presence cap
+  is re-checked per REQUEST before any upstream contact, posture-blind.
+- SSH-agent brokering: attribution is the LISTENER's on every local tier and the
+  CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
+  credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
+  files ride tag 17; HCS refuses typed); no idle deadline by decision.
+- Egress is the only off-box BYTE STREAM — the one exception is the
+  spec-declared, tag-29-gated, message-typed agent-forward door (gortyn/4.3)
+  — **CONNECT-passthrough only** for every declared protocol (the label is a
+  declaration; host+port enforced — ADR 0037); MITM refused (`future/0013`).
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
   daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
   (all four backends), held for the connection's whole life.
@@ -316,8 +322,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 
 - For any new milestone or non-trivial change, **propose a plan first** and
   wait for explicit greenlight; the skeleton and its **hard-requirement**
-  blocks (data inventory · custody · approval surface · disclosure · session
-  plan) are [`docs/plan-template.md`](docs/plan-template.md) — read it first.
+  blocks (data inventory · custody · approval surface · disclosure · evidence ·
+  session plan) are [`docs/plan-template.md`](docs/plan-template.md) — read it first.
 - After implementation, run the acceptance gate locally before claiming ready.
 - A parallel batch follows [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md):
   fan out to author, integrate into ONE branch; `main` still moves once.

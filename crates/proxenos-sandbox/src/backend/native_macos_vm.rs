@@ -230,11 +230,11 @@ struct CreatePlan {
     /// The inference listener (52002) installs and its env is injected.
     inference_wired: bool,
     /// The agent listener (52007) installs, its env is injected, and the
-    /// channel opens under this presence capability — `Some` iff the spec
+    /// channel opens under this planned channel — `Some` iff the spec
     /// carries a RESOLVED `Mount::AgentSocket` and the sink is available
     /// (the gate refuses typed otherwise, so `None` means the directive is
-    /// absent).
-    agent: Option<CapabilityId>,
+    /// absent). Its `forward` half selects the door (gortyn/4.3).
+    agent: Option<crate::agent::PlannedAgentChannel>,
     /// The SSH client files queued for the post-handshake `SshClientFiles`
     /// frame (gortyn/3.3 P3-30c) — `Some` iff the sandbox is
     /// `DnsAllowList` (the `plan_plumbing` rule), already bounded by the
@@ -822,33 +822,14 @@ impl NativeMacOsVmBackend {
         super::validate_guest_run_dir_mounts(&spec.mounts)?;
 
         // gortyn/3.3 (P3-30a): the SSH-agent gate, hoisted from the
-        // container backend. A requested channel needs a wired sink with
-        // an upstream (`available()`) and a RESOLVED presence capability;
-        // both refuse `unavailable`, typed, before any AVF call. Unlike the
-        // container tier there is no `DaemonSocket` precondition: the
-        // guest's `/run/proxenos` is the backend's own tmpfs, not the
-        // control-directory bind. The capability is checked again per
-        // REQUEST by the daemon door; here it only has to exist.
-        let agent_capability = spec.mounts.iter().find_map(|mount| match mount {
-            Mount::AgentSocket { capability_id } => Some(*capability_id),
-            _ => None,
-        });
-        let agent = match agent_capability {
-            None => None,
-            Some(capability) => {
-                if self.agent.as_ref().is_none_or(|sink| !sink.available()) {
-                    return Err(SandboxError::ResourceUnavailable(
-                        "SSH-agent upstream is not configured; set ssh_agent_socket".into(),
-                    ));
-                }
-                let Some(capability) = capability else {
-                    return Err(SandboxError::ResourceUnavailable(
-                        "SSH-agent presence capability was not resolved".into(),
-                    ));
-                };
-                Some(capability)
-            }
-        };
+        // container backend — `crate::agent::plan_agent_channel`, the one
+        // gate every Unix tier runs. A requested channel needs a wired sink
+        // with an upstream (`available()`) and a RESOLVED presence
+        // capability; both refuse `unavailable`, typed, before any AVF call.
+        // Unlike the container tier there is no `DaemonSocket` precondition:
+        // the guest's `/run/proxenos` is the backend's own tmpfs, not the
+        // control-directory bind.
+        let agent = crate::agent::plan_agent_channel(spec, self.agent.as_deref(), false)?;
 
         // H.3 of v1-prelim-housekeeping: credentials are NO LONGER
         // resolved at create-time and NO LONGER baked into the
@@ -1411,12 +1392,15 @@ impl NativeMacOsVmBackend {
         // fixed HERE, by this listener — the one production constructor on
         // this tier, never reachable from a guest byte.
         let agent_task = match (agent_listener, self.agent.as_ref(), plan.agent) {
-            (Some(agent_listener), Some(sink), Some(capability)) => {
-                let handle = sink.open(crate::agent::AgentScope {
-                    sandbox: sandbox_id,
-                    session: by_session,
-                    capability,
-                });
+            (Some(agent_listener), Some(sink), Some(channel)) => {
+                let handle = channel.open_on(
+                    sink.as_ref(),
+                    crate::agent::AgentScope {
+                        sandbox: sandbox_id,
+                        session: by_session,
+                        capability: channel.capability,
+                    },
+                );
                 Some(tokio::spawn(run_agent_listener_loop(
                     agent_listener,
                     handle,
@@ -2583,30 +2567,64 @@ mod tests {
 
     // ---- gortyn/3.3 P3-30a: the create-plan seam's three tables ----------
 
-    /// Test double for the daemon's agent door: `available()` is the
-    /// configured answer; `open` records each scope and hands back a
-    /// handle over a channel nobody drains (the plan never pushes into
-    /// it — no VM boots here).
+    /// Test double for the daemon's agent door: `available` answers per
+    /// PLANE (the local upstream for a local mount, the mesh for a
+    /// forwarding one) and records every argument it was asked with, which
+    /// is what pins that a backend hands the MOUNT's target through instead
+    /// of inventing one; `open` / `open_forward` record each scope and hand
+    /// back a handle over a channel nobody drains (the plan never pushes
+    /// into it — no VM boots here).
     struct StubAgentSink {
-        available: bool,
+        upstream: bool,
+        mesh: bool,
+        asked: std::sync::Mutex<Vec<Option<String>>>,
         opened: std::sync::Mutex<Vec<crate::agent::AgentScope>>,
+        forwarded:
+            std::sync::Mutex<Vec<(crate::agent::AgentScope, crate::agent::AgentForwardScope)>>,
     }
 
     impl StubAgentSink {
         fn new(available: bool) -> Arc<Self> {
+            Self::wired(available, false)
+        }
+
+        fn wired(upstream: bool, mesh: bool) -> Arc<Self> {
             Arc::new(Self {
-                available,
+                upstream,
+                mesh,
+                asked: std::sync::Mutex::new(Vec::new()),
                 opened: std::sync::Mutex::new(Vec::new()),
+                forwarded: std::sync::Mutex::new(Vec::new()),
             })
+        }
+
+        fn asked(&self) -> Vec<Option<String>> {
+            self.asked.lock().unwrap().clone()
         }
     }
 
     impl crate::agent::AgentConnectionSink for StubAgentSink {
-        fn available(&self) -> bool {
-            self.available
+        fn available(&self, forward_target: Option<&str>) -> bool {
+            self.asked
+                .lock()
+                .unwrap()
+                .push(forward_target.map(str::to_string));
+            match forward_target {
+                None => self.upstream,
+                Some(_) => self.mesh,
+            }
         }
         fn open(&self, scope: crate::agent::AgentScope) -> crate::agent::AgentChannelHandle {
             self.opened.lock().unwrap().push(scope);
+            let (tx, _rx) = tokio::sync::mpsc::channel(1);
+            crate::agent::AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())
+        }
+        fn open_forward(
+            &self,
+            scope: crate::agent::AgentScope,
+            forward: crate::agent::AgentForwardScope,
+        ) -> crate::agent::AgentChannelHandle {
+            self.forwarded.lock().unwrap().push((scope, forward));
             let (tx, _rx) = tokio::sync::mpsc::channel(1);
             crate::agent::AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())
         }
@@ -2737,6 +2755,20 @@ mod tests {
     fn agent_mount(resolved: bool) -> Mount {
         Mount::AgentSocket {
             capability_id: resolved.then(|| CapabilityId(Uuid::new_v4())),
+            forward_target_device_uuid: None,
+            forward_capability_id: None,
+        }
+    }
+
+    /// gortyn/4.3: a canonical device uuid, the only spelling a spec carries.
+    const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+
+    /// A FORWARDING agent mount, both halves resolved.
+    fn forwarding_agent_mount() -> Mount {
+        Mount::AgentSocket {
+            capability_id: Some(CapabilityId(Uuid::new_v4())),
+            forward_target_device_uuid: Some(FORWARD_TARGET.into()),
+            forward_capability_id: Some(CapabilityId(Uuid::new_v4())),
         }
     }
 
@@ -3105,13 +3137,21 @@ mod tests {
                 &plan_spec(
                     vec![Mount::AgentSocket {
                         capability_id: Some(cap),
+                        forward_target_device_uuid: None,
+                        forward_capability_id: None,
                     }],
                     NetworkingMode::None,
                     vec![],
                 ),
             )
             .expect("admitted");
-        assert_eq!(plan.agent, Some(cap));
+        assert_eq!(
+            plan.agent,
+            Some(crate::agent::PlannedAgentChannel {
+                capability: cap,
+                forward: None,
+            })
+        );
         assert!(plan.listener_ports().contains(&52007));
 
         // No directive: never the gate's business.
@@ -3125,6 +3165,79 @@ mod tests {
             assert_eq!(plan.agent, None, "{label}");
             assert_eq!(plan.listener_ports(), vec![52000], "{label}");
         }
+
+        // ---- gortyn/4.3 (P4-33): the FORWARDING rows -------------------
+        //
+        // `ready` is an upstream-only seat: a local mount is admitted there
+        // (above) and a forwarding one is not, under the MESH text — never
+        // "set ssh_agent_socket", which names the wrong key.
+        unavailable(
+            ready.plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(vec![forwarding_agent_mount()], NetworkingMode::None, vec![]),
+            ),
+            "upstream-only seat, forwarding mount",
+            "no [mesh] config",
+        );
+
+        // The converse, and the one that matters: a seat with NO upstream but
+        // a configured mesh ADMITS a forwarding create (P4-33) while still
+        // refusing a local one with today's text (P4-31).
+        let mesh_sink = StubAgentSink::wired(false, true);
+        let meshed = test_env_wired(
+            &TempDir::new().unwrap(),
+            Wiring {
+                egress: false,
+                inference: false,
+                agent: Some(mesh_sink.clone()),
+                known_hosts: vec![],
+            },
+        )
+        .await;
+        let forwarding = forwarding_agent_mount();
+        let Mount::AgentSocket {
+            capability_id: Some(presence),
+            forward_capability_id: Some(forward_capability),
+            ..
+        } = &forwarding
+        else {
+            unreachable!("the fixture builds both halves")
+        };
+        let plan = meshed
+            .plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(vec![forwarding.clone()], NetworkingMode::None, vec![]),
+            )
+            .expect("a mesh-configured seat admits a forwarding create");
+        assert_eq!(
+            plan.agent,
+            Some(crate::agent::PlannedAgentChannel {
+                capability: *presence,
+                forward: Some(crate::agent::AgentForwardScope {
+                    target_device_uuid: FORWARD_TARGET.into(),
+                    capability: *forward_capability,
+                    recipe_content_hash: String::new(),
+                }),
+            }),
+            "the plan carries the mount's own target and tag-29 capability"
+        );
+        assert!(plan.listener_ports().contains(&52007));
+        unavailable(
+            meshed.plan_create(
+                SandboxId(Uuid::new_v4()),
+                &plan_spec(vec![agent_mount(true)], NetworkingMode::None, vec![]),
+            ),
+            "mesh-only seat, local mount",
+            "set ssh_agent_socket",
+        );
+
+        // The sink is asked with the MOUNT's target, never one this backend
+        // invented — the whole point of the target-aware signature.
+        assert_eq!(
+            mesh_sink.asked(),
+            vec![Some(FORWARD_TARGET.to_string()), None],
+            "each create asked about exactly its own mount"
+        );
     }
 
     /// The guest run dir + the client files (gortyn/3.3 P3-30c) on this

@@ -32,11 +32,16 @@ mod common;
 
 // Hermetic suites (memory-backend `proxd`, no live container/VM).
 #[cfg(unix)]
+mod agent_forward_arm_cli_e2e;
+#[cfg(unix)]
 mod capabilities_e2e;
 #[cfg(unix)]
 mod credentials_e2e;
 #[cfg(unix)]
 mod e2e;
+// Writes a `[mesh]` table, which a mesh-less proxd refuses.
+#[cfg(all(unix, feature = "mesh"))]
+mod host_door_e2e;
 #[cfg(unix)]
 mod jobs_e2e;
 #[cfg(unix)]
@@ -51,6 +56,9 @@ mod recipes_e2e;
 mod routing_e2e;
 #[cfg(unix)]
 mod sandbox_e2e;
+// Writes a `[mesh]` table, which a mesh-less proxd refuses.
+#[cfg(all(unix, feature = "mesh"))]
+mod serve_agent_e2e;
 #[cfg(unix)]
 mod ssh_e2e;
 

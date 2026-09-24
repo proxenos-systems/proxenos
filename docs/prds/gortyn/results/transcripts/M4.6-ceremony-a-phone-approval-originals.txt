@@ -1,0 +1,4 @@
+# ceremony A approval screenshots — originals (1206x2622), taken 13:05 PDT = 20:05Z; committed copies are 50 % downscales
+9bb0474fe75866c3930d4696a093ac4e1c3537dbaca2220548f0eaa01186621e  request-24-1.png
+c9b857db4e8febb17b2d97e87a4d97f8e577580c5db8a07951dd6bee64f13a95  request-24-2.png
+e5335e08dd8e7dd33c6176508eaa42c0034eeeb547cf292499f167f662d19080  request-24-3.png

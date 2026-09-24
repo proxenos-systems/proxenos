@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Pre-push: two local lanes for what the default gate cannot see, scoped by the
-# paths a push changes. WIP bypass for either: `git push --no-verify`.
+# Pre-push: three local lanes for what the default gate cannot see, scoped by the
+# paths a push changes. WIP bypass for any: `git push --no-verify`.
 #
 #   win  — when a push touches Rust (every workspace member — crates/ and
 #          app/src-tauri/ — proto/, the manifests), run
@@ -11,6 +11,18 @@
 #          alone runs — this hook is the pre-push instrument for that class.
 #          A host without the target + mingw-w64 gets a loud SKIP and the push
 #          goes through (install lines in gate.sh's header).
+#   evidence — when a push touches an evidence record or its tool, run
+#          `tools/evidence/evidence.mjs` (self-test, then validate; ~100 ms)
+#          AT EACH PUSHED REF'S TIP, in a temporary detached worktree — never the
+#          working tree or HEAD, which a dirty tree or `git push origin
+#          <other>` makes a different tree from the one being pushed.
+#          A referenced record indexes its PRD's close texts at a PINNED rev,
+#          and this clone has the full history before CI does: a record citing
+#          a rev that is unpushed, unknown, or not an ancestor stops here. CI's
+#          docs-tracker job is the hard check; no `node` here is a loud SKIP.
+#          (win and avf still check the working tree — a known, older gap.)
+#
+# The lane table: `.githooks/pre-push-table.sh`.
 #   avf  — when a push touches the macOS AVF / sandbox substrate, run the opt-in
 #          AVF VM suite (which the default gate skips) so a regression can't
 #          reach the remote unvalidated. AVF cannot run on hosted CI (no nested
@@ -30,13 +42,16 @@ WIN_PATHS='^(crates/|app/src-tauri/|proto/|Cargo\.toml$|Cargo\.lock$)'
 # means the suite runs more often (safer, slower); proxenos-daemon/src/ is left out
 # deliberately (its sandbox/recipe dispatch is exercised by the hermetic e2e that
 # DO run in the default gate; add it here if a daemon-side AVF regression ever slips).
+EVIDENCE_PATHS='^(docs/prds/.*/results/|tools/evidence/)'
 AVF_PATHS='^(crates/proxenos-sandbox/|crates/proxenos-recipes/|crates/proxenos-agent-entrypoint/|assets/base-image/)'
 
 changed=''
 undetermined=0
+pushed=()
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ -z "${local_sha:-}" ] && continue
   [ "$local_sha" = "$ZERO" ] && continue   # branch deletion — nothing to test
+  pushed+=("$local_sha")
   if [ "$remote_sha" != "$ZERO" ] && git cat-file -e "$remote_sha" 2>/dev/null; then
     changed+=$'\n'"$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null)"
   else
@@ -50,7 +65,10 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
   fi
 done
 
-touches() { [ "$undetermined" -ne 0 ] || printf '%s\n' "$changed" | grep -qE "$1"; }
+# A here-string, never `printf | grep -q`: grep -q exits at the first match,
+# and once the list outgrows the pipe buffer the writer takes SIGPIPE, which
+# `pipefail` turns into a non-match — a lane silently skipped.
+touches() { [ "$undetermined" -ne 0 ] || grep -qE "$1" <<<"$changed"; }
 
 # --- win: the Windows lane's clippy, locally --------------------------------
 if touches "$WIN_PATHS"; then
@@ -68,6 +86,34 @@ if touches "$WIN_PATHS"; then
     *) echo "pre-push: Windows cross-check FAILED — push blocked. Fix it, or re-push with --no-verify if intentional."
        exit 1 ;;
   esac
+fi
+
+# --- evidence: the referenced records against their own revs -----------------
+if touches "$EVIDENCE_PATHS"; then
+  if ! command -v node >/dev/null 2>&1; then
+    echo "pre-push: SKIPPED the evidence check — node is not installed on this host."
+    echo "          CI's docs-tracker job is then the FIRST place a bad record shows."
+  else
+    for sha in ${pushed[@]+"${pushed[@]}"}; do
+      echo "pre-push: running tools/evidence/evidence.mjs at ${sha:0:12}   (bypass with: git push --no-verify)"
+      tree="$(mktemp -d "${TMPDIR:-/tmp}/pre-push-evidence.XXXXXX")"
+      if git worktree add --quiet --detach "$tree/t" "$sha" >/dev/null 2>&1; then
+        (cd "$tree/t" && node tools/evidence/evidence.mjs --self-test && node tools/evidence/evidence.mjs validate)
+        rc=$?
+      else
+        echo "pre-push: could not check out ${sha:0:12} into a temporary worktree."
+        rc=2
+      fi
+      git worktree remove --force "$tree/t" >/dev/null 2>&1 || true
+      rm -rf "$tree"
+      case $rc in
+        0) ;;
+        2) echo "pre-push: SKIPPED the evidence check at ${sha:0:12} — an instrument gap on this host (above)." ;;
+        *) echo "pre-push: evidence check FAILED at ${sha:0:12} — push blocked. Fix the record, or re-push with --no-verify if intentional."
+           exit 1 ;;
+      esac
+    done
+  fi
 fi
 
 # --- avf: the opt-in macOS AVF VM suite --------------------------------------

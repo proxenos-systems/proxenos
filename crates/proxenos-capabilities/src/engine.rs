@@ -104,6 +104,22 @@ pub trait CapabilityEngine: Send + Sync {
     /// All capabilities owned by `user` (any binding).
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Capability>, CapabilityError>;
 
+    /// The user's LIVE, USER-bound capabilities of the given grant kinds —
+    /// not revoked, bound to neither a session nor a task. Expiry is the
+    /// caller's to judge.
+    ///
+    /// Added at gortyn/4.4 for the host-side agent door, which has no session
+    /// to list by and must find the owner's armed pair per request. Read-only,
+    /// an additive extension of the closed trait (the `find_session_template`
+    /// precedent). It does NOT authorize anything: it finds CANDIDATES, and
+    /// [`Self::check`] stays the judge — a row that is revoked between this
+    /// call and that one fails the check, which is the authoritative read.
+    async fn list_live_user_bound(
+        &self,
+        user: UserId,
+        grant_kinds: &[&str],
+    ) -> Result<Vec<Capability>, CapabilityError>;
+
     /// Find a role's session-bound template carrying the given
     /// `grant_kind` discriminant (the [`crate::grant_kind_str`] string),
     /// or `None` if the role has no such template.
@@ -357,32 +373,38 @@ impl CapabilityEngine for CapabilityEngineImpl {
         let cap = match self.store.get_capability(id).await? {
             Some(c) => c,
             None => {
-                self.emit_denied_fail_closed(id, &required_kind, "not_found", &context, false)
+                self.emit_denied_fail_closed(id, &required_kind, "not_found", &context, None)
                     .await;
                 return Err(CapabilityError::NotFound);
             }
         };
 
         if cap.revoked_at.is_some() {
-            self.emit_denied_fail_closed(id, &required_kind, "revoked", &context, true)
+            self.emit_denied_fail_closed(id, &required_kind, "revoked", &context, Some(&cap))
                 .await;
             return Err(CapabilityError::Revoked);
         }
         if let Some(exp) = cap.expires_at
             && exp <= OffsetDateTime::now_utc()
         {
-            self.emit_denied_fail_closed(id, &required_kind, "expired", &context, true)
+            self.emit_denied_fail_closed(id, &required_kind, "expired", &context, Some(&cap))
                 .await;
             return Err(CapabilityError::Expired);
         }
         if let Err(reason) = check_binding(&cap, &context) {
-            self.emit_denied_fail_closed(id, &required_kind, reason, &context, true)
+            self.emit_denied_fail_closed(id, &required_kind, reason, &context, Some(&cap))
                 .await;
             return Err(CapabilityError::BindingMismatch);
         }
         if !required.is_at_most_as_permissive_as(&cap.grant) {
-            self.emit_denied_fail_closed(id, &required_kind, "grant_exceeded", &context, true)
-                .await;
+            self.emit_denied_fail_closed(
+                id,
+                &required_kind,
+                "grant_exceeded",
+                &context,
+                Some(&cap),
+            )
+            .await;
             return Err(CapabilityError::GrantExceeded);
         }
 
@@ -393,7 +415,10 @@ impl CapabilityEngine for CapabilityEngineImpl {
                 .calling_task
                 .map(|t| t.0.to_string())
                 .unwrap_or_default(),
-            calling_session: context.calling_session.0.to_string(),
+            calling_session: context
+                .calling_session
+                .map(|s| s.0.to_string())
+                .unwrap_or_default(),
             calling_sandbox: context
                 .calling_sandbox
                 .map(|s| s.0.to_string())
@@ -405,7 +430,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
             .append(build_event(
                 payload,
                 Some(cap.owner_user),
-                Some(context.calling_session),
+                context.calling_session,
                 context.calling_task,
                 context.calling_sandbox,
             ))
@@ -434,6 +459,14 @@ impl CapabilityEngine for CapabilityEngineImpl {
 
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Capability>, CapabilityError> {
         self.store.list_by_user(user).await
+    }
+
+    async fn list_live_user_bound(
+        &self,
+        user: UserId,
+        grant_kinds: &[&str],
+    ) -> Result<Vec<Capability>, CapabilityError> {
+        self.store.list_live_user_bound(user, grant_kinds).await
     }
 
     async fn find_session_template(
@@ -578,16 +611,25 @@ impl CapabilityEngineImpl {
         Ok(())
     }
 
+    /// `cap` is the capability the denial is ABOUT, when one was found — it
+    /// supplies both the row's `capability_id` and, for a session-less caller
+    /// only, the actor user.
+    ///
+    /// A SESSIONED caller's denial still names no user, and that is
+    /// deliberate: the caller may be attempting a capability owned by someone
+    /// else, and naming the owner would pin a cross-user attempt on its
+    /// victim. A session-less caller has no other local principal to name, and
+    /// its own ownership is what let it reach the door at all.
     async fn emit_denied(
         &self,
         id: CapabilityId,
         required_kind: &str,
         reason: &str,
         context: &CheckContext,
-        capability_existed: bool,
+        cap: Option<&Capability>,
     ) -> Result<(), CapabilityError> {
         let payload = audit_proto::CapabilityDeniedPayload {
-            capability_id: if capability_existed {
+            capability_id: if cap.is_some() {
                 id.0.to_string()
             } else {
                 String::new()
@@ -598,17 +640,24 @@ impl CapabilityEngineImpl {
                 .calling_task
                 .map(|t| t.0.to_string())
                 .unwrap_or_default(),
-            calling_session: context.calling_session.0.to_string(),
+            calling_session: context
+                .calling_session
+                .map(|s| s.0.to_string())
+                .unwrap_or_default(),
             calling_sandbox: context
                 .calling_sandbox
                 .map(|s| s.0.to_string())
                 .unwrap_or_default(),
         };
+        let actor_user = match (context.calling_session, cap) {
+            (None, Some(c)) => Some(c.owner_user),
+            _ => None,
+        };
         self.audit
             .append(build_event(
                 payload,
-                None,
-                Some(context.calling_session),
+                actor_user,
+                context.calling_session,
                 context.calling_task,
                 context.calling_sandbox,
             ))
@@ -634,10 +683,10 @@ impl CapabilityEngineImpl {
         required_kind: &str,
         reason: &str,
         context: &CheckContext,
-        capability_existed: bool,
+        cap: Option<&Capability>,
     ) {
         if let Err(audit_err) = self
-            .emit_denied(id, required_kind, reason, context, capability_existed)
+            .emit_denied(id, required_kind, reason, context, cap)
             .await
         {
             tracing::error!(
@@ -720,7 +769,11 @@ fn label_uniquifier(binding: &CapabilityBinding) -> String {
 /// context; otherwise returns the audit-payload reason string.
 fn check_binding(cap: &Capability, ctx: &CheckContext) -> Result<(), &'static str> {
     if let Some(bound_session) = cap.bound_to_session {
-        if ctx.calling_session != bound_session {
+        // `!=` over the whole `Option`, deliberately: a session-less caller
+        // (`None`) does NOT satisfy a session binding. Matching on
+        // `if let Some(c) = ctx.calling_session && c != bound_session` would
+        // let `None` fall through and pass.
+        if ctx.calling_session != Some(bound_session) {
             return Err("binding_mismatch");
         }
         return Ok(());

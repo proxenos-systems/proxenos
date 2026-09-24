@@ -16,6 +16,7 @@
 //! is preserved by SHAPE instead — when publish lands, the supervisor emits a
 //! `MeshEvent` and the daemon's existing pump calls this same
 //! [`install_grant_set`] with a different [`GrantSetSource`].
+
 //!
 //! **Why the module is nonetheless `mesh`-gated.** The PLANE is unconditional
 //! and so is the read: a mesh-less seat honestly answers "not enrolled, nothing
@@ -172,6 +173,7 @@ pub(crate) async fn install_grant_set(
     bytes: &[u8],
     source: GrantSetSource,
     sweep: Option<&GrantSweepClient>,
+    serve_agent: bool,
 ) -> GrantSetOutcome {
     let Some(seat) = plane.seat_device_uuid() else {
         // DEBUG, not WARN: on a seat that is simply not enrolled this is the
@@ -240,11 +242,25 @@ pub(crate) async fn install_grant_set(
     let refresh_interval_secs = verified.refresh_interval_secs().unwrap_or(0);
     let scope_device_uuid = verified.scope_device_uuid().unwrap_or_default().to_owned();
 
+    // Capture the exact candidate before moving it into the install gate. The
+    // warning describes this installation even if another source races it.
+    #[cfg(unix)]
+    let warning_sets = serve_agent.then(|| (plane.installed(), verified.clone()));
+    #[cfg(not(unix))]
+    let _ = serve_agent;
     match plane.install_if_greater(verified) {
         GrantSetDisposition::Installed {
             seq,
             revoked_grant_ids,
         } => {
+            #[cfg(all(unix, feature = "mesh"))]
+            if let Some((previous, installed)) = warning_sets {
+                crate::mesh_agent::warn_changed_requester_rows(
+                    plane,
+                    &installed,
+                    previous.as_deref(),
+                );
+            }
             tracing::info!(
                 target: "grants",
                 seq,
@@ -343,6 +359,7 @@ pub(crate) struct GrantSetPoller {
     /// The supervisor's install-triggered sweep wake, handed through to the
     /// gate on every install attempt. `None` on rigs without a supervisor.
     sweep: Option<GrantSweepClient>,
+    serve_agent: bool,
     /// The clock the aging band is judged against.
     ///
     /// A field rather than a direct `now_unix()` call, because the band is the
@@ -367,6 +384,7 @@ impl GrantSetPoller {
             root_pub_sec1,
             last_bytes: None,
             sweep: None,
+            serve_agent: false,
             clock: super::now_unix,
         }
     }
@@ -375,6 +393,11 @@ impl GrantSetPoller {
     /// does; rigs without a supervisor stay `None`).
     fn with_sweep(mut self, sweep: Option<GrantSweepClient>) -> Self {
         self.sweep = sweep;
+        self
+    }
+
+    fn with_serve_agent(mut self, serve_agent: bool) -> Self {
+        self.serve_agent = serve_agent;
         self
     }
 
@@ -420,6 +443,7 @@ impl GrantSetPoller {
             &bytes,
             GrantSetSource::File,
             self.sweep.as_ref(),
+            self.serve_agent,
         )
         .await;
         // Remember the bytes on every verdict EXCEPT a park. A rejected file
@@ -483,6 +507,7 @@ impl GrantSetPoller {
 /// rather than a cadence later. It will usually PARK: the mesh supervisor's own
 /// first tick has not necessarily landed the snapshot yet, so the seat cannot
 /// name itself — which is exactly why a park does not consume the bytes.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn grant_set_file_task(
     plane: Arc<GrantPlane>,
     audit: Arc<dyn AuditLog>,
@@ -490,9 +515,12 @@ pub(crate) async fn grant_set_file_task(
     set_path: PathBuf,
     interval: Duration,
     sweep: Option<GrantSweepClient>,
+    serve_agent: bool,
     shutdown: CancellationToken,
 ) {
-    let mut poller = GrantSetPoller::new(plane, audit, root_pub_sec1).with_sweep(sweep);
+    let mut poller = GrantSetPoller::new(plane, audit, root_pub_sec1)
+        .with_sweep(sweep)
+        .with_serve_agent(serve_agent);
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -597,6 +625,384 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn serving_warns_when_peer_grants_first_land_and_change() {
+        use proxenos_grants::SshSigningBindingV1;
+        use proxenos_mesh_cert::GRANT_SSH_SIGNING_PROFILE_V1;
+        let log = tempfile::NamedTempFile::new().unwrap();
+        // Thread-local, never global: a second global install panics under a
+        // shared-process runner (plain `cargo test`, `gate.sh`'s fallback), and a
+        // global sink would count other tests' lines (gortyn/4.6 review F-51).
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let mut rig = Rig::new();
+        rig.enroll();
+        rig.plane = Arc::new(GrantPlane::new(
+            Arc::new(NeverSpends),
+            rig.authorized.clone(),
+            endpoint(1),
+            Some(proxenos_types::UserId(USER.parse().unwrap())),
+            3600,
+            EnforcePosture::Off,
+        ));
+        crate::mesh_agent::warn_live_requester_rows(&rig.plane);
+        let now = super::super::now_unix();
+        let record = |namespace: &str, not_before_unix: u64| {
+            rig.root
+                .mint_grant_record(
+                    GRANT_SSH_SIGNING_PROFILE_V1,
+                    GrantRecordPayload {
+                        format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                        grant_id: "peer-signing".into(),
+                        subject_user: USER.into(),
+                        seat_device_uuid: SEAT.into(),
+                        class: GrantClass::SshSigning.discriminant(),
+                        binding: encode_binding(&Binding::SshSigningV1(SshSigningBindingV1 {
+                            requester_device_uuids: vec![OTHER.into()],
+                            key_fingerprints: vec![
+                                "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+                            ],
+                            kinds: vec!["sshsig".into()],
+                            sshsig_namespaces: vec![namespace.into()],
+                            ..Default::default()
+                        }))
+                        .unwrap(),
+                        not_before_unix,
+                        expires_at_unix: now + 3600,
+                        use_count: None,
+                        human_in_loop: false,
+                    },
+                )
+                .unwrap()
+        };
+        let first = record("git", now - 60);
+        let changed = record("file", now - 60);
+        let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
+        let future = record("scheduled", now + 600);
+        for (seq, record) in [
+            (1, first.clone()),
+            (2, first),
+            (3, changed),
+            (4, future.clone()),
+            (5, future),
+        ] {
+            let bytes = rig
+                .root
+                .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, vec![record])
+                .unwrap()
+                .encode_to_vec();
+            assert_eq!(
+                poller.on_tick(Some(bytes.clone())).await,
+                Some(GrantSetOutcome::Installed { seq })
+            );
+            assert!(poller.on_tick(Some(bytes)).await.is_none());
+        }
+        // A seat that is not serving installs the same authority silently.
+        let bytes = rig
+            .root
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                6,
+                now,
+                None,
+                None,
+                vec![record("off", now - 60)],
+            )
+            .unwrap()
+            .encode_to_vec();
+        let mut not_serving = rig.poller_at(|| NOW);
+        assert_eq!(
+            not_serving.on_tick(Some(bytes)).await,
+            Some(GrantSetOutcome::Installed { seq: 6 })
+        );
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(logs.matches("NO grant set is installed").count(), 1);
+        assert_eq!(
+            logs.matches("record names a PEER requester").count(),
+            3,
+            "initial, changed and future peer records must WARN; unchanged delivery must not repeat them"
+        );
+        assert!(logs.contains(OTHER));
+        assert!(logs.contains("peer-signing"));
+        assert!(logs.contains("namespaces=file"));
+        assert!(logs.contains("namespaces=scheduled"));
+        assert!(logs.contains("valid_now=false"));
+        assert!(logs.contains(&format!("not_before_unix={}", now + 600)));
+        assert!(logs.contains("any_destination=false"));
+    }
+
+    /// One `ssh-signing` record naming `requesters`, as a signed set's bytes.
+    #[cfg(all(unix, feature = "mesh"))]
+    fn signing_set_bytes(rig: &Rig, seq: u64, requesters: &[&str]) -> Vec<u8> {
+        use proxenos_grants::SshSigningBindingV1;
+        use proxenos_mesh_cert::GRANT_SSH_SIGNING_PROFILE_V1;
+        let now = super::super::now_unix();
+        let record = rig
+            .root
+            .mint_grant_record(
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                GrantRecordPayload {
+                    format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                    grant_id: format!("signing-{seq}"),
+                    subject_user: USER.into(),
+                    seat_device_uuid: SEAT.into(),
+                    class: GrantClass::SshSigning.discriminant(),
+                    binding: encode_binding(&Binding::SshSigningV1(SshSigningBindingV1 {
+                        allow_self_requester: requesters.contains(&SEAT),
+                        requester_device_uuids: requesters.iter().map(|r| (*r).into()).collect(),
+                        key_fingerprints: vec![
+                            "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+                        ],
+                        kinds: vec!["sshsig".into()],
+                        sshsig_namespaces: vec!["git".into()],
+                        ..Default::default()
+                    }))
+                    .unwrap(),
+                    not_before_unix: now - 60,
+                    expires_at_unix: now + 3600,
+                    use_count: None,
+                    human_in_loop: false,
+                },
+            )
+            .unwrap();
+        rig.root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, vec![record])
+            .unwrap()
+            .encode_to_vec()
+    }
+
+    /// **gortyn/4.6 review F-30.** On a fresh seat the first grant install can
+    /// land before the first local client, when the plane has no subject: the
+    /// install-time P4-28 WARN then says only "no subject user". The subject's
+    /// LATCH must restate the peer rows, or that authority goes live silently.
+    /// The hook is registered by the key-holding handler itself, so the pin
+    /// builds one.
+    #[cfg(all(unix, feature = "mesh"))]
+    #[tokio::test]
+    async fn serving_warns_the_peer_rows_once_the_subject_latches_after_the_install() {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let rig = Rig::new();
+        rig.enroll();
+        assert_eq!(rig.plane.subject_user(), None, "a seat nobody has used yet");
+        let pins = tempfile::tempdir().unwrap();
+        let _handler = crate::mesh_agent::KernelAgentHandler::new(
+            rig.plane.clone(),
+            rig.audit.clone(),
+            Arc::new(proxenos_kernel::ssh::SshPinStore::new(pins.path())),
+            pins.path().join("upstream.sock"),
+            endpoint(1),
+            tokio_util::task::TaskTracker::new(),
+        );
+        let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
+        assert_eq!(
+            poller
+                .on_tick(Some(signing_set_bytes(&rig, 1, &[OTHER])))
+                .await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        let before = std::fs::read_to_string(log.path()).unwrap();
+        assert!(before.contains("has no subject user"), "{before}");
+        assert_eq!(before.matches("record names a PEER requester").count(), 0);
+
+        rig.plane
+            .observe_subject(proxenos_types::UserId(USER.parse().unwrap()));
+        // A re-observation is not a second latch.
+        rig.plane
+            .observe_subject(proxenos_types::UserId(USER.parse().unwrap()));
+        let after = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(
+            after.matches("record names a PEER requester").count(),
+            1,
+            "the first latch restates the installed peer authority, once: {after}"
+        );
+        assert!(after.contains(&format!("requesters={OTHER}")));
+    }
+
+    /// **gortyn/4.6 review F-31.** This seat's OWN uuid in a record's
+    /// requester list is not a PEER requester: a record naming only this seat
+    /// is not WARNed as peer authority (and leaves "no peer can be served"
+    /// standing), and a mixed list names only its peers.
+    #[cfg(all(unix, feature = "mesh"))]
+    #[tokio::test]
+    async fn serving_does_not_warn_a_self_only_requester_row_as_a_peer() {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let mut rig = Rig::new();
+        rig.enroll();
+        rig.plane = Arc::new(GrantPlane::new(
+            Arc::new(NeverSpends),
+            rig.authorized.clone(),
+            endpoint(1),
+            Some(proxenos_types::UserId(USER.parse().unwrap())),
+            3600,
+            EnforcePosture::Off,
+        ));
+        let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
+        assert_eq!(
+            poller
+                .on_tick(Some(signing_set_bytes(&rig, 1, &[SEAT])))
+                .await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(
+            logs.matches("record names a PEER requester").count(),
+            0,
+            "a self-only requester row names no peer: {logs}"
+        );
+        assert!(
+            logs.contains("no peer can be served yet"),
+            "and the seat still says no peer can be served: {logs}"
+        );
+
+        assert_eq!(
+            poller
+                .on_tick(Some(signing_set_bytes(&rig, 2, &[SEAT, OTHER])))
+                .await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        let logs = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(logs.matches("record names a PEER requester").count(), 1);
+        assert!(
+            logs.contains(&format!("requesters={OTHER} ")),
+            "only the peer is named: {logs}"
+        );
+    }
+
+    /// **gortyn/4.6 review F-51.** No code under `crates/*/src` or
+    /// `crates/*/tests` installs a GLOBAL tracing subscriber — neither by hand
+    /// (`set_global_default`) nor through a builder's `.init()` /
+    /// `.try_init()`, which install one too. Every such builder terminal is
+    /// checked, even when its `tracing_subscriber` creation is more than 12
+    /// lines away. Test code takes the thread-local
+    /// `set_default` guard: a global install panics the second time in one
+    /// process — plain `cargo test`, and `gate.sh`'s fallback when nextest is
+    /// missing — and makes every log-counting assertion racy. Nextest's
+    /// process-per-test hid both.
+    ///
+    /// Allowed: a binary's `src/main.rs` (production installs once, at
+    /// startup), and the explicit [`ALLOWED`] sites below, each with its
+    /// reason and its exact count, so a new install in those files still
+    /// fails.
+    #[test]
+    fn no_source_installs_a_global_tracing_subscriber() {
+        /// Files allowed a fixed number of builder `.try_init()` installs.
+        /// The live sandbox suites install an env-filtered diagnostic
+        /// subscriber for `--nocapture` runs: `try_init` never panics when
+        /// one is already installed, and none of them asserts on log
+        /// content, so neither failure the rule exists for can occur.
+        const ALLOWED: &[(&str, usize)] = &[
+            ("proxenos-sandbox/tests/integration/firecracker.rs", 4),
+            ("proxenos-sandbox/tests/integration/native_macos_vm.rs", 1),
+            ("proxenos-sandbox/tests/integration/native_windows_vm.rs", 1),
+        ];
+        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    rs_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        /// The global installs in one source, by line (comments skipped).
+        /// Every `.init()` / `.try_init()` outside a binary main needs review:
+        /// a builder can be passed through a helper or configured far from
+        /// its creation, so a nearby `subscriber` word is not a guard.
+        fn installs(src: &str) -> usize {
+            // Split so this test's own source is not a match.
+            let by_hand = concat!("set_global", "_default(");
+            let init = concat!(".in", "it()");
+            let try_init = concat!(".try_in", "it()");
+            src.lines()
+                .map(str::trim_start)
+                .filter(|line| !line.starts_with("//"))
+                .filter(|line| {
+                    line.contains(by_hand) || line.contains(init) || line.contains(try_init)
+                })
+                .count()
+        }
+        let crates = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let mut files = Vec::new();
+        for krate in std::fs::read_dir(crates).expect("read crates/") {
+            let krate = krate.expect("crate entry").path();
+            rs_files(&krate.join("src"), &mut files);
+            rs_files(&krate.join("tests"), &mut files);
+        }
+        for must in ["grants/install.rs", "tests/integration/firecracker.rs"] {
+            assert!(
+                files.iter().any(|f| f.ends_with(must)),
+                "the scan must reach {must}, or it scanned the wrong tree"
+            );
+        }
+        let mut offenders = Vec::new();
+        for path in &files {
+            let found = installs(&std::fs::read_to_string(path).expect("read source"));
+            if found == 0 || path.ends_with("src/main.rs") {
+                continue;
+            }
+            let allowed = ALLOWED
+                .iter()
+                .find(|(suffix, _)| path.ends_with(suffix))
+                .map_or(0, |(_, count)| *count);
+            if found != allowed {
+                offenders.push(format!("{} ({found}, allowed {allowed})", path.display()));
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "a global tracing subscriber is installed in {offenders:?}; use \
+             `tracing::subscriber::set_default` (a thread-local guard), or allow-list \
+             the site with its reason"
+        );
+        // The needle must see the forms it exists for (the probes are split
+        // with `concat!` so this file is not its own match).
+        assert_eq!(
+            installs(concat!("tracing_subscriber::fmt()\n    .in", "it();")),
+            1
+        );
+        assert_eq!(
+            installs(concat!("let _ = tracing_subscriber::fmt().try_in", "it();")),
+            1
+        );
+        assert_eq!(
+            installs(concat!("tracing::subscriber::set_global", "_default(x)")),
+            1
+        );
+        assert_eq!(
+            installs(concat!("builder.in", "it();")),
+            1,
+            "a builder can be initialized far from its tracing_subscriber creation"
+        );
+        assert_eq!(
+            installs(concat!("// tracing_subscriber::fmt().in", "it();")),
+            0
+        );
+    }
+
     /// A ledger that refuses every spend. Install never reaches the ledger —
     /// the verdict path lands with the enforcement points — but `GrantPlane`
     /// requires one, and refusing is the fail-closed choice for a seam under
@@ -660,6 +1066,7 @@ mod tests {
                 bytes,
                 GrantSetSource::File,
                 None,
+                false,
             )
             .await
         }
@@ -1100,6 +1507,7 @@ mod tests {
             path,
             Duration::from_secs(3600),
             None,
+            false,
             shutdown.clone(),
         ));
         for _ in 0..1000 {

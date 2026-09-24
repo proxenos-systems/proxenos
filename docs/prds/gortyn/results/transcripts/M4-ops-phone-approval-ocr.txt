@@ -1,0 +1,497 @@
+=== phone-approval-01.png
+11:19 •
+000
+100•
+Proxenos Root
+Ceremony
+Import ceremony request
+Baseline: epoch 22, 9 members - will sign epoch 23
+Membership and relay ceiling unchanged - a re-mint
+refreshing validity windows.
+9 unchanged
+Grant set: seq 4 → 5
+No declared refresh cadence
+Complete for: the whole fleet (every seat)
+No longer authorized - revoked by this
+ceremony (6)
+- grant: offload-hosted-fallback-mac-dev-2
+inference-egress
+seat: mac-dev
+...028ea98c47c9 • jersey-
+stairway-georgia-oregon
+subject: user 656beaca-4a21-4808-9da1-
+ead65b06bdec - any principal, including agents
+window: 2026-08-29 23:19 UTC → 2026-10-28 23:19
+UTC (60 days)
+LONG-LIVED - over half the inference-egress
+ceiling (90 days)
+budget: 500 uses - spent per ATTEMPT, not
+per request
+human in loop: No per-use human decision required
+provider: anthropic
+endpoint host: api.anthropic.com
+model: claude-haiku-4-5
+=== phone-approval-02.png
+11:20 \
+100
+Proxenos Root
+- grant: offload-hosted-fallback-mac-dev-2
+inference-egress
+seat: mac-dev • ...028ea98c47c9 • jersey-
+stairway-georgia-oregon
+subject: user 656beaca-4a21-4808-9da1-
+ead65b06bdec - any principal, including agents
+window: 2026-08-29 23:19 UTC → 2026-10-28 23:19
+UTC (60 days)
+LONG-LIVED - over half the inference-egress
+ceiling (90 days)
+budget: 500 uses - spent per ATTEMPT, not
+per request
+human in loop: No per-use human decision required
+provider: anthropic
+endpoint host: api.anthropic.com
+model: claude-haiku-4-5
+ANY request class
+- grant: ssh-frigg-from-mac-dev
+ssh-admission
+seat: frigg
+..0258acbb48f4. venus-white-
+robin-seven
+subject: user 423fc371-d92a-4403-907d-
+e4a02d2050b1 - any principal, including agents
+window: 2026-08-29 23:19 UTC 2026-10-28 23:19
+UTC (60 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: mac-dev ..028ea98c47c9 jersey-
+stairway-georgia-oregon
+target service: ssh
+- grant: ssh-frigg-from-odin-dev
+ssh-admission
+seat: frigg .0258acbb48f4 venus-white-
+robin-seven
+subject: user 423fc371-d92a-4403-907d-
+e4a02d2050b1 - any principal, including agents
+window: 2026-08-29 23:19 UTC → 2026-10-28 23:19
+UTC (60 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: odin-dev ..357baef8e1da georgia-
+=== phone-approval-03.png
+11:20 \
+100
+Proxenos Root
+- grant: ssh-frigg-from-odin-dev
+ssh-admission
+seat: frigg
+.0258acbb48f4 • venus-white-
+robin-seven
+subject: user 423fc371-d92a-4403-907d-
+e4a02d2050b1 - any principal, including agents
+window: 2026-08-29 23:19 UTC → 2026-10-28 23:19
+UTC (60 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: odin-dev .357baef8e1da ' georgia-
+high-cola-sweet
+target service: ssh
+- grant: ssh-fulla-from-mac-dev-odin-dev
+ssh-admission
+seat: fulla • ..9da529b81d41 • india-queen-
+paris-summer
+subject: user 4c637342-4c06-443f-
+a73c-6dae1b89ad93 - any principal, including agents
+window: 2026-08-29 23:19 UTC → 2026-10-28 23:19
+UTC (60 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: mac-dev • ...028ea98c47c9 • jersey-
+stairway-georgia-oregon
+dialer: odin-dev ..357baef8e1da georgia-
+high-cola-sweet
+target service: ssh
+- grant: ssh-odin-dev-from-mac-dev
+ssh-admission
+seat: odin-dev ..357baef8e1da • georgia-
+high-cola-sweet
+subject: user 6cf85aeb-3efc-4d99-
+abde-856d3fdbe4de - any principal, including agents
+window: 2026-08-29 23:19 UTC → 2026-10-28 23:19
+UTC (60 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: mac-dev ..028ea98c47c9 ' jersey-
+stairway-georgia-oregon
+target service: ssh
+=== phone-approval-04.png
+11:20 \
+100•
+Proxenos Root
+- grant: ssh-odin-dev-from-mac-dev
+ssh-admission
+seat: odin-dev • ..357baef8e1da • georgia-
+high-cola-sweet
+subject: user 6cf85aeb-3efc-4d99-
+abde-856d3fdbe4de - any principal, including agents
+window: 2026-08-29 23:19 UTC → 2026-10-28 23:19
+UTC (60 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: mac-dev ...028ea98c47c9 • jersey-
+stairway-georgia-oregon
+target service: ssh
+- grant: ssh-signing-mac-dev-github
+ssh-signing
+seat: mac-dev • ...028ea98c47c9 jersey-
+stairway-georgia-oregon
+subject: user 656beaca-4a21-4808-9da1-
+ead65b06bdec - any principal, including agents
+window: 2026-09-14 17:26 UTC → 2026-10-24 17:26
+UTC (40 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+requester: the seat itself (self-requester)
+key:
+SHA256:d0AFOTw1e9N93p990ATOS4Eq4rS262+Sj1Ap
+VNJACBY
+kind: userauth
+user: git
+destination: SHA256:+DiY3wvvV6TuJJhbpZisF/
+ZLDA0zPMSvHdkr4UVCOqU
+destination:
+SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/
+LiyKgUfQM
+destination:
+SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMcz-
+Cvj3tD2s
+Newly authorized (10)
++ grant: agent-fwd-mac-dev-from-odin-dev
+=== phone-approval-05.png
+11:212
+100)
+Proxenos Root
+Newly authorized (10)
++ grant: agent-fwd-mac-dev-from-odin-dev
+ssh-signing
+seat: mac-dev • ...028ea98c47c9 • jersey-
+stairway-georgia-oregon
+subject: user 656beaca-4a21-4808-9da1-
+ead65b06bdec - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the ssh-signing ceiling
+(90 days)
+budget: 100 uses - spent per ATTEMPT, not
+per request
+human in loop: No per-use human decision required
+requester: odin-dev • .357baef8e1da .
+georgia-high-cola-sweet
+key:
+SHA256:d0AFOTw1e9N93p990ATOS4Eq4rS262+Sj1Ap
+VNjACBY
+kind: userauth
+user: core
+destination:
+SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFm-
+AuY9M/KFk
+destination:
+SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/
+DbsK6L07FbA
+destination:
+SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsr-
+cPWOOVbY
++ grant: agent-fwd-odin-dev-from-mac-
+dev-control
+ssh-signing
+seat: odin-dev• ..357baef8e1da • georgia-
+high-cola-sweet
+subject: user 6cf85aeb-3efc-4d99-
+abde-856d3fdbe4de - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the ssh-signing ceiling
+(90 days)
+huddet tnoounded
+=== phone-approval-06.png
+11:212
+100•
+Proxenos Root
+grant: agent-fwd-odin-dev-from-mac-
+dev-control
+ssh-signing
+seat: odin-dev .
+...357baef8e1da georgia-
+high-cola-sweet
+subject: user 6cf85aeb-3efc-4d99-
+abde-856d3fdbe4de - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the ssh-signing ceiling
+(90 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+requester: mac-dev • ...028ea98c47c9 •
+jersey-stairway-georgia-oregon
+key:
+SHA256:8hQEGLRn97030VskhKCqm5GZvhj-
+G16f4WJvsSrS9b1w
+kind: userauth
+user: core
+destination:
+SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFm-
+AuY9M/KFk
+destination:
+SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/
+DbsK6Lo7fbA
+destination:
+SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsr-
+cPWOOVbY
++ grant: agent-fwd-odin-dev-from-mac-
+dev-counted
+ssh-signing
+seat: odin-dev
+..357baef8e1da' georgia-
+high-cola-sweet
+subject: user 6cf85aeb-3efc-4d99-
+abde-856d3fdbe4de - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the ssh-signing ceiling
+(90 days)
+budget: 20 uses - spent per ATTEMPT, not per request
+human in loop: No per-use human decision required
+requester: mac-dev • ..028ea98c47c9 .
+jersey-stairway-georgia-oregon
+=== phone-approval-07.png
+11:21
+100•
+Proxenos Root
+grant: agent-fwd-odin-dev-from-mac-
+dev-counted
+ssh-signing
+seat: odin-dev
+..357baef8e1da georgia-
+high-cola-sweet
+subject: user 6cf85aeb-3efc-4d99-
+abde-856d3fdbe4de - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the ssh-signing ceiling
+(90 days)
+budget: 20 uses - spent per ATTEMPT, not per request
+human in loop: No per-use human decision required
+requester: mac-dev • .028ea98c47c9 •
+jersey-stairway-georgia-oregon
+key:
+SHA256:081bKvpry9sYAPp4ji9ApdvwdXcAhIa0qf-
+EkbnJ40vc
+kind: userauth
+user: core
+destination:
+SHA256:YfTPjsN25zągpdL623yxFqe0kkpgnw7AFm-
+AuY9M/KFk
+destination:
+SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/
+DbsK6Lo7fbA
+destination:
+SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b90Jjsr-
+cPWOOVbY
++ grant: agent-fwd-odin-dev-from-mac-dev-demo
+ssh-signing
+seat: odin-dev
+..357baef8e1da• georgia-
+high-cola-sweet
+subject: user 6cf85aeb-3efc-4d99-
+abde-856d3fdbe4de - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the ssh-signing ceiling
+(90 days)
+budget: 50 uses - spent per ATTEMPT, not per request
+human in loop: No per-use human decision required
+requester: mac-dev • ...028ea98c47c9 •
+jersey-stairway-georgia-oregon
+key:
+=== phone-approval-08.png
+11:22 \
+100)
+Proxenos Root
+sen-sıymny
+seat: odin-dev
+..357baef8e1da georgia-
+high-cola-sweet
+subject: user 6cf85aeb-3efc-4d99-
+abde-856d3fdbe4de - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the ssh-signing ceiling
+(90 days)
+budget: 50 uses - spent per ATTEMPT, not per request
+human in loop: No per-use human decision required
+requester: mac-dev • ..028ea98c47c9 .
+jersey-stairway-georgia-oregon
+key:
+SHA256:yJtSN3eJeF6t3F1r61KWXba6y1JcK4G098-
+mugvmwBdU
+kind: userauth
+user: core
+destination:
+SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFm-
+AuY9M/KFk
+destination:
+SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/
+DbsK6L07fbA
+destination:
+SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsr-
+cPWOOVbY
++ grant: offload-hosted-fallback-mac-dev-3
+inference-egress
+seat: mac-dev
+...028ea98c47c9 • jersey-
+stairway-georgia-oregon
+subject: user 656beaca-4a21-4808-9da1-
+ead65b06bdec - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the inference-egress
+ceiling (90 days)
+budget: 500 uses - spent per ATTEMPT, not
+per request
+human in loop: No per-use human decision required
+provider: anthropic
+endpoint host: api.anthropic.com
+model: claude-haiku-4-5
+ANY request class
+=== phone-approval-09.png
+11:23 •
+100
+Proxenos Root
+inference-egress
+seat: mac-dev • ...028ea98c47c9 • jersey-
+stairway-georgia-oregon
+subject: user 656beaca-4a21-4808-9da1-
+ead65b06bdec - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the inference-egress
+ceiling (90 days)
+budget: 500 uses - spent per ATTEMPT, not
+per request
+human in loop: No per-use human decision required
+provider: anthropic
+endpoint host: api.anthropic.com
+model: claude-haiku-4-5
+ANY request class
++ grant: ssh-frigg-from-mac-dev-2
+ssh-admission
+seat: frigg
+...0258acbb48f4 • venus-white-
+robin-seven
+subject: user 423fc371-d92a-4403-907d-
+e4a02d2050b1 - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: mac-dev ..028ea98c47c9 jersey-
+stairway-georgia-oregon
+target service: ssh
++ grant: ssh-frigg-from-odin-dev-2
+ssh-admission
+seat: frigg
+..0258acbb48f4 venus-white-
+robin-seven
+subject: user 423fc371-d92a-4403-907d-
+e4a02d2050b1 - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: odin-dev •
+..357baef8elda georgia-
+high-cola-sweet
+target service: ssh
+=== phone-approval-10.png
+11:23 \
+100•
+Proxenos Root
+migп-cola-sweet
+target service: ssh
++ grant: ssh-fulla-from-mac-dev-odin-dev-2
+ssh-admission
+seat: fulla • ..9da529b81d41 • india-queen-
+paris-summer
+subject: user 4c637342-4c06-443f-
+a73c-6dae1b89ad93 - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: mac-dev ..028ea98c47c9 jersey-
+stairway-georgia-oregon
+dialer: odin-dev .357baef8e1da georgia-
+high-cola-sweet
+target service: ssh
++ grant: ssh-odin-dev-from-mac-dev-2
+ssh-admission
+seat: odin-dev ..357baef8e1da georgia-
+high-cola-sweet
+subject: user 6cf85aeb-3efc-4d99-
+abde-856d3fdbe4de - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+dialer: mac-dev ...028ea98c47c9 jersey-
+stairway-georgia-oregon
+target service: ssh
++ grant: ssh-signing-mac-dev-github-2
+ssh-signing
+seat: mac-dev ..028ea98c47c9 • jersey-
+stairway-georgia-oregon
+subject: user 656beaca-4a21-4808-9da1-
+ead65b06bdec - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the ssh-signing ceiling
+(90 days)
+hudaat Hnhaundad
+=== phone-approval-11.png
+11:23 L
+100)
+Proxenos Root
+human in loop: No per-use human decision required
+dialer: mac-dev ..028ea98c47c9 jersey-
+stairway-georgia-oregon
+target service: ssh
++ grant: ssh-signing-mac-dev-github-2
+ssh-signing
+seat: mac-dev .028ea98c47c9 jersey-
+stairway-georgia-oregon
+subject: user 656beaca-4a21-4808-9da1-
+ead65b06bdec - any principal, including agents
+window: 2026-09-21 18:14 UTC → 2026-12-20 18:14
+UTC (90 days)
+LONG-LIVED - over half the ssh-signing ceiling
+(90 days)
+budget: Unbounded
+human in loop: No per-use human decision required
+requester: the seat itself (self-requester)
+key:
+SHA256:d0AFOTw1e9N93p990ATOS4Eq4rS262+Sj1Ap
+VNjACBY
+kind: userauth
+user: git
+destination: SHA256:+DiY3wvvV6TuJJhbpZisF/
+zLDA0zPMSvHdkr4UvCOqU
+destination:
+SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/
+LiyKgUfQM
+destination:
+SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMcz-
+Cvj3tD2s
+Approve & sign epoch 23 • grant set seq
+5 - 10 added, 6 REVOKED
+Signed artitacts
+Share epoch 22 (grant-set-4.bin + root-
+pub.sec1 + snapshot-22.bin)

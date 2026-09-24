@@ -2,8 +2,8 @@
 
 Skeleton for the plan that precedes any new milestone or non-trivial change
 (CLAUDE.md "Workflow conventions": propose a plan first, wait for explicit
-greenlight). Copy the four sections below and keep their order. The five
-sub-blocks marked **required** (four under Decision, the session plan under
+greenlight). Copy the four sections below and keep their order. The six
+sub-blocks marked **required** (five under Decision, the session plan under
 First milestones) are hard requirements, not prompts — a plan that skips one
 that applies is incomplete and goes back for revision.
 
@@ -63,6 +63,40 @@ user-visible changes, say so explicitly.
 
 **Disclosure:** _changelog / advisory / release note — and where; or "no user-visible change"_
 
+### Evidence — **required** line for every plan
+
+Which work items will carry an evidence record, and under which clause below —
+or, explicitly, that none will. An item carries a record when **at least one**
+holds:
+
+1. **The claim is one CI cannot make** — real hardware, cross-machine, a live
+   fleet, a tier that cfg-outs on the runners.
+2. **It produces numbers a later decision is DERIVED from** — a bracket, a cap,
+   a budget. A number merely checked against an existing bound is a test
+   assertion, not evidence.
+3. **Its close cites proofs CI does not re-run** — discriminating splices, a
+   locally-run tier, a cross-target check — so the head they ran on must be
+   pinned. A close that cites only CI's own verdict needs none: the merge
+   commit is the pin.
+4. **It leaves no code** — a ceremony, an epoch cut, a grant install — so the
+   record is the only artifact.
+
+It does **not** carry one when the gate already expresses the claim: an
+ordinary fix, a refactor, a feature whose pins run in CI. There the record is
+transcription, not evidence.
+
+The rule governs WHETHER a claim is recorded, not its format. v1.0 recorded its
+clause-1 runs as as-built prose in the PRD (v1.0/phase-12's "recorded run" on
+Mjolnir); byzantion carried jsonl from 1.1, under `spikes/iroh-mesh/results/`
+until 8.5 moved them beside the PRDs. From gortyn/4.3a the form is
+`docs/prds/<track>/results/M<phase>.<milestone>.jsonl` in the referenced
+schema — grammar, registry and collect procedure in
+[`tools/evidence/README.md`](../tools/evidence/README.md), checked on every
+push by CI's `docs-tracker` job. *When* to collect is the session plan's second
+rule, below.
+
+**Evidence:** _item → clause, per record; or "none — the gate expresses every claim"_
+
 ## Alternatives considered
 
 The options that lost and the reason each lost, stated concretely enough that
@@ -113,6 +147,9 @@ whole class of defects:
       approver sees.
 - [ ] The Disclosure line is filled in: where the behavior/default/semantics
       change is disclosed, or an explicit "no user-visible change."
+- [ ] The Evidence line is filled in: each record names the clause that earns
+      it, or an explicit "none" — a record for a claim the gate already
+      expresses is transcription.
 - [ ] If the work spans more than one session: the session plan names the
       session that opens the draft PR (the first one that pushes) and places
       every evidence collection after a CI-green push.

@@ -40,6 +40,9 @@ delete `tools/fleet/` and nothing else breaks.
    # Mutation sweeps: cargo-mutants reads this natively. Size it to the box —
    # 8 on odin (32 cores / 30 GiB; a 1-job sweep left it idle).
    export CARGO_MUTANTS_JOBS=8
+   # The gate's app tier, in the linux-app-build lane's container — see
+   # "The app tier on an atomic box" below.
+   export PROXENOS_CI_APP_CONTAINER=1
    ```
    (A Debian-Trixie distrobox with `distrobox-export`ed binaries is the CI-exact-libc
    alternative; leave `FLEET_TOOLCHAIN_ENV` empty then.)
@@ -96,6 +99,26 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   Fedora/Atomic), because rootless youki doesn't nest cleanly inside a default
   rootless distrobox. fmt/clippy/doc can run in a distrobox; the base-image rebuild
   needs the host + podman.
+- **The app tier on an atomic box.** The full gate's `app (…)` steps build
+  `proxenos-app --features desktop`, which needs the GTK/webkit `-devel`
+  packages. An atomic Fedora image ships the runtime and not the `-devel` half,
+  and this README avoids `rpm-ostree` layering. So with
+  `PROXENOS_CI_APP_CONTAINER=1` in the toolchain env, `gate.sh` runs those three
+  cargo steps through `scripts/ci-app-exec.sh`. That is the `linux-app-build`
+  lane's own shim and ubuntu-22.04 image (built on demand by rootless podman,
+  cached under `~/ci-app-cache`), so a green step here predicts that lane. The
+  labels say where the steps ran (`PASS  app (test desktop) [ci-app container]`).
+  Two consequences of the synced tree:
+  - **It has no `.git`**, so the drift check becomes `app (bindings drift vs
+    synced tree)`. That step proves the regenerated ts-rs bindings equal the
+    synced ones. It cannot see a binding you forgot to commit; the Mac gate and
+    CI's `app` job cover that.
+  - **`app (frontend)` is a named SKIP here.** `bun` and `node_modules` are
+    absent, and the frontend is platform-neutral: the Mac gate and CI run it.
+
+  The nightly cache refresh's `scripts/gate.sh` on the CI guests takes the same
+  route via `RUNNER_ENVIRONMENT=self-hosted`. Undo on a box: delete the export.
+  Measurements are in `docs/future/0124`.
 - **Two full gates on the same box at once is now refused, not just discouraged.**
   `remote-gate` wraps itself in [`fleet-lock.sh`](#fleet-locksh--serialize-heavy-work-on-a-shared-box);
   the second gate waits for the first instead of contending. The rootless

@@ -4,11 +4,14 @@
 # is shown ONLY for a failing gate, so a green run is a handful of lines.
 #
 # Tiers:
-#   scripts/gate.sh          full (default): fmt, clippy, nextest, doctests, doc
-#   scripts/gate.sh fast     inner-loop:     fmt, clippy, nextest   (skips doctests + doc)
+#   scripts/gate.sh          full (default): fmt, clippy, spike check, nextest, doctests, doc
+#   scripts/gate.sh fast     inner-loop:     fmt, clippy, spike check, nextest
+#                            (skips doctests + doc)
 #   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
 #                            x86_64-pc-windows-gnu (~30 s warm; see below)
 #   scripts/gate.sh avf      the opt-in macOS AVF VM suite (see below)
+#   scripts/gate.sh app      the app's feature-gated desktop lane + the frontend
+#                            checks (~6 s warm; ALSO run by the full tier)
 #
 # `fast` is for quick iteration during a change; the FULL gate is what a commit
 # must pass. The test gate uses cargo-nextest when present (honoring the
@@ -22,8 +25,8 @@ cd "$(dirname "$0")/.."
 
 tier="${1:-full}"
 case "$tier" in
-  full|fast|avf|win) ;;
-  *) echo "usage: gate.sh [full|fast|avf|win]  (got: $tier)" >&2; exit 2 ;;
+  full|fast|avf|win|app) ;;
+  *) echo "usage: gate.sh [full|fast|avf|win|app]  (got: $tier)" >&2; exit 2 ;;
 esac
 
 failed=0
@@ -38,6 +41,19 @@ run() {
     failed=1
   fi
   rm -f "$log"
+}
+
+# `git diff` compares against the index: a regenerated binding that is STAGED
+# passes (the gate runs before the commit), but a file git does not track is
+# invisible to it — so a binding the export created and nobody added would
+# pass. `ls-files --others` is that half.
+bindings_committed() {
+  git diff --exit-code -- app/src/lib/bindings || return 1
+  local untracked
+  untracked="$(git ls-files --others --exclude-standard -- app/src/lib/bindings)"
+  [ -z "$untracked" ] && return 0
+  printf 'untracked binding: %s\n' $untracked
+  return 1
 }
 
 # The `win` tier is the local instrument for a whole class of defect the other
@@ -128,8 +144,84 @@ if [ "$tier" = avf ]; then
   echo "GATE: PASSED (avf)"; exit 0
 fi
 
+# The app's DESKTOP lane, which no other tier can see: `proxenos-app`'s GUI
+# modules are behind the `desktop` feature, so `cargo clippy --workspace` never
+# compiles them and `cargo nextest run --workspace` never runs their tests. The
+# defect class is not "somebody edited the app" — it is a change to any type the
+# app consumes: gortyn/4.3 added one field to `proxenos_recipes::HarnessRecipe`
+# and broke the app's `view_to_recipe` struct literal, red on the `macos` and
+# `linux-app-build` CI jobs with every local tier green. ~6 s warm, and it does
+# not thrash the workspace cache (measured 2026-09-18: clippy 0 s, nextest 3 s,
+# doc 2 s, frontend 1 s; the next `--workspace` clippy 1 s), which is why the
+# full tier runs it rather than leaving it to a pre-push hook.
+#
+# The three cargo steps run through scripts/ci-app-exec.sh — byte-identical to
+# the linux-app-build lane's commands. Everywhere else the shim is a plain
+# exec; with RUNNER_ENVIRONMENT=self-hosted (the nightly cache refresh on the
+# CI guests) or PROXENOS_CI_APP_CONTAINER=1 (a gate host with the GUI runtime
+# but no -devel half: odin, docs/future/0124) it runs them in that lane's
+# ubuntu-22.04 container, and the step labels say so.
+#
+# The frontend half needs `bun` and an installed `app/node_modules`. Missing
+# either is a loud SKIP, never a silent pass and never a failure: the Rust half
+# is the part that catches the compile break, and a host without bun should
+# still get a usable gate. The frontend is platform-neutral, so the Mac gate
+# and CI's `app` job cover it wherever it skips.
+app_desktop_gates() {
+  local where=""
+  # KEEP IN LOCKSTEP with ci-app-exec.sh's trigger (app-gate-table.sh pins both).
+  if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] || [ "${PROXENOS_CI_APP_CONTAINER:-0}" = 1 ]; then
+    where=" [ci-app container]"
+  fi
+  # The ts-rs drift check: the export tests below rewrite app/src/lib/bindings,
+  # so a binding the author forgot to commit shows up as a dirty tree. A tree
+  # with no .git of its own — remote-gate's synced copy — cannot know what is
+  # committed, so there the check is narrower and says so: the regenerated
+  # bindings must equal the ones synced, which catches a DTO changed without
+  # regenerating. Forgot-to-commit stays with the Mac gate and CI's app job.
+  local bindings_snapshot=""
+  if [ ! -e .git ]; then
+    bindings_snapshot="$(mktemp -d)"
+    cp -R app/src/lib/bindings/. "$bindings_snapshot"
+  fi
+  run "app (clippy desktop)$where" scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+  run "app (test desktop)$where"   scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
+  run "app (doc desktop)$where"    env RUSTDOCFLAGS="-D warnings" scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
+  if [ -z "$bindings_snapshot" ]; then
+    run "app (bindings drift)" bindings_committed
+  else
+    run "app (bindings drift vs synced tree)" diff -ru "$bindings_snapshot" app/src/lib/bindings
+    rm -rf "$bindings_snapshot"
+  fi
+  local frontend_where="platform-neutral: the Mac gate and CI's app job run it"
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "SKIP  app (frontend): bun is not installed — svelte-check + tsc + the production build did not run here ($frontend_where)"
+    return
+  fi
+  if [ ! -d app/node_modules ]; then
+    echo "SKIP  app (frontend): app/node_modules is absent — run 'cd app && bun install' once ($frontend_where)"
+    return
+  fi
+  run "app (frontend check)" bash -c 'cd app && bun run check'
+  run "app (frontend build)" bash -c 'cd app && bun run build'
+}
+
+if [ "$tier" = app ]; then
+  app_desktop_gates
+  if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (app)"; exit 1; fi
+  echo "GATE: PASSED (app)"; exit 0
+fi
+
 run "fmt"    cargo fmt --all -- --check
 run "clippy" cargo clippy --workspace --all-targets -- -D warnings
+# The ceremony tools live in `spikes/iroh-mesh`, its own workspace, so nothing
+# above compiles them — and they path-depend on proxenos-ipc/-mesh. gortyn/4.1
+# changed `MeshStream` and the tools stayed broken for four milestones, found
+# mid-ceremony. `check`, not clippy: the spike is not held to `-D warnings`.
+# Scoped to the lib + the four load-bearing targets, so a dead experiment bin
+# cannot red the gate. Measured 13.5 s cold, ~1.4 s warm (its own target/).
+run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.toml \
+  --lib --bin mesh-root --example verify_snapshot --example verify_grant_set --example dump_members
 if command -v cargo-nextest >/dev/null 2>&1; then
   # macOS only: pre-warm the freshly-built test binaries at bounded concurrency
   # so the kernel's first-exec security assessment doesn't thrash syspolicyd
@@ -146,6 +238,7 @@ else
 fi
 if [ "$tier" = full ]; then
   run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+  app_desktop_gates
 fi
 
 # Informational only (never affects exit status): CLAUDE.md loads into the

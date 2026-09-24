@@ -166,6 +166,9 @@ pub struct GrantSetAgingReport {
     pub cert_not_after_unix: u64,
 }
 
+/// [`GrantPlane::on_first_subject`]'s hook.
+type SubjectHook = Box<dyn Fn(&GrantPlane) + Send + Sync>;
+
 /// The seat's grant-plane state: the installed set, the ledger, and the
 /// identity a grant is checked against. One instance per daemon run.
 pub struct GrantPlane {
@@ -209,6 +212,9 @@ pub struct GrantPlane {
     /// await inside, and an async mutex here would put a suspension point on
     /// the audit path of every denial.
     stale_denial_windows: Mutex<HashMap<GrantClass, u64>>,
+    /// Run once, when [`Self::observe_subject`] latches the FIRST subject —
+    /// see [`Self::on_first_subject`].
+    on_first_subject: std::sync::OnceLock<SubjectHook>,
 }
 
 impl GrantPlane {
@@ -238,7 +244,25 @@ impl GrantPlane {
             posture,
             aging_latched: AtomicBool::new(false),
             stale_denial_windows: Mutex::new(HashMap::new()),
+            on_first_subject: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Register `hook` to run once, synchronously, when
+    /// [`Self::observe_subject`] latches this seat's FIRST subject — after the
+    /// latch is visible, with no lock held.
+    ///
+    /// What it is for: a seat whose first grant install precedes its first
+    /// local client has no subject when the install lands, so anything that
+    /// reads the grants AS the subject's (the key-holding seat's P4-28
+    /// requester WARN) has nothing to say then, and nothing re-runs it once
+    /// the subject appears — the authority went live silently (gortyn/4.6
+    /// review F-30). A plane seeded with a subject at startup never latches,
+    /// so the hook never runs; its registrant covers that case itself.
+    ///
+    /// One hook: a second registration is ignored and returns `false`.
+    pub fn on_first_subject(&self, hook: impl Fn(&GrantPlane) + Send + Sync + 'static) -> bool {
+        self.on_first_subject.set(Box::new(hook)).is_ok()
     }
 
     /// What this seat does with a verdict.
@@ -271,20 +295,32 @@ impl GrantPlane {
     /// seat says so instead of quietly following.
     pub fn observe_subject(&self, user_id: UserId) {
         let canonical = canonical_subject(user_id);
-        let mut slot = self
-            .subject_user
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match slot.as_deref() {
-            None => *slot = Some(canonical),
-            Some(held) if held == canonical => {}
-            Some(held) => tracing::warn!(
-                target: "grants",
-                held,
-                observed = %canonical,
-                "a second local user resolved on this seat; the grant plane keeps its \
-                 latched subject (grants are scoped to the first)"
-            ),
+        let latched = {
+            let mut slot = self
+                .subject_user
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match slot.as_deref() {
+                None => {
+                    *slot = Some(canonical);
+                    true
+                }
+                Some(held) if held == canonical => false,
+                Some(held) => {
+                    tracing::warn!(
+                        target: "grants",
+                        held,
+                        observed = %canonical,
+                        "a second local user resolved on this seat; the grant plane keeps its \
+                         latched subject (grants are scoped to the first)"
+                    );
+                    false
+                }
+            }
+        };
+        // Outside the write guard: the hook reads the subject it just latched.
+        if latched && let Some(hook) = self.on_first_subject.get() {
+            hook(self);
         }
     }
 
@@ -530,6 +566,17 @@ impl GrantPlane {
     /// `tokio::spawn(...).await` over owned values, so a dropped caller cannot
     /// leave a use consumed that nobody observed.
     pub async fn verify(&self, op: &ClassOperation<'_>, now_unix: u64) -> Verdict {
+        self.verify_with_spend(op, now_unix).await.0
+    }
+
+    /// Verify and report whether this verdict consumed a counted use.
+    /// The usage bit is derived from the same installed grant set as the verdict,
+    /// never from a replacement installed while the ledger was awaited.
+    pub async fn verify_with_spend(
+        &self,
+        op: &ClassOperation<'_>,
+        now_unix: u64,
+    ) -> (Verdict, bool) {
         // The set is CLONED out from under the lock before any await: a
         // `RwLockReadGuard` is `!Send` and must never be held across the
         // ledger spend.
@@ -538,7 +585,8 @@ impl GrantPlane {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        self.verify_against(op, &snapshot, now_unix).await
+        self.verify_against_with_spend(op, &snapshot, now_unix)
+            .await
     }
 
     /// [`Self::verify`] against a membership set the CALLER already holds.
@@ -556,8 +604,18 @@ impl GrantPlane {
         set: &AuthorizedSet,
         now_unix: u64,
     ) -> Verdict {
+        self.verify_against_with_spend(op, set, now_unix).await.0
+    }
+
+    /// [`Self::verify_with_spend`] against the caller's membership snapshot.
+    pub async fn verify_against_with_spend(
+        &self,
+        op: &ClassOperation<'_>,
+        set: &AuthorizedSet,
+        now_unix: u64,
+    ) -> (Verdict, bool) {
         let Some(subject_user) = self.subject_user() else {
-            return Verdict::Deny(DenyReason::SubjectUserUnknown);
+            return (Verdict::Deny(DenyReason::SubjectUserUnknown), false);
         };
         // The seat FINDS its name here purely so the denial carries the right
         // reason; `verify` re-proves it FORWARD against the same snapshot
@@ -567,11 +625,20 @@ impl GrantPlane {
             .sole_device_uuid_of(&self.local_endpoint_id)
             .map(str::to_owned)
         else {
-            return Verdict::Deny(DenyReason::SubjectSeatNotMember);
+            return (Verdict::Deny(DenyReason::SubjectSeatNotMember), false);
         };
         let installed = self.installed();
         let ctx = self.ctx(set, &seat, &subject_user, installed.as_deref(), now_unix);
-        proxenos_grants::verify(op, &ctx, &*self.ledger).await
+        let verdict = proxenos_grants::verify(op, &ctx, &*self.ledger).await;
+        let spent = match &verdict {
+            Verdict::Allow { grant_id } => installed.as_ref().is_some_and(|set| {
+                set.records()
+                    .iter()
+                    .any(|record| record.grant_id() == grant_id && record.use_count().is_some())
+            }),
+            Verdict::Deny(_) => false,
+        };
+        (verdict, spent)
     }
 
     /// Is `op` still authorized RIGHT NOW against `set`, ignoring budgets —
@@ -614,26 +681,82 @@ impl GrantPlane {
     /// Current signing-key coverage for the local broker's identities filter.
     /// This is a read without spending, sharing the grant crate's membership,
     /// lifetime and requester rules. A signature still requires `verify`.
+    ///
+    /// The live-handle entry point DELEGATES to
+    /// [`Self::covered_signing_keys_against`] rather than restating it: the
+    /// local door's identities filter and the key-holding seat's must apply
+    /// the same filters (P4-18), and a copy is where they would drift
+    /// (gortyn/4.6 review F-101). The `verify` / `verify_against` split,
+    /// applied the same way.
     pub fn covered_signing_keys(
         &self,
         requester: proxenos_grants::Requester<'_>,
         now_unix: u64,
     ) -> Vec<String> {
-        let Some(subject) = self.subject_user() else {
-            return Vec::new();
-        };
         let snapshot = self
             .authorized
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let Some(seat) = snapshot.sole_device_uuid_of(&self.local_endpoint_id) else {
+        self.covered_signing_keys_against(requester, &snapshot, now_unix)
+    }
+
+    /// [`Self::covered_signing_keys`] answered against a CALLER-SUPPLIED
+    /// membership snapshot — the `verify` / `verify_against` split, applied to
+    /// the coverage read (gortyn/4.2).
+    ///
+    /// The mesh serving planes snapshot the installed `AuthorizedSet` once per
+    /// REQUEST and hand it to their injected handler, so re-reading the live
+    /// handle here would answer against a different set than the one the
+    /// request's requester was resolved from — the identities answer and the
+    /// verdict would then disagree about who is asking. The caller's set wins.
+    pub fn covered_signing_keys_against(
+        &self,
+        requester: proxenos_grants::Requester<'_>,
+        set: &AuthorizedSet,
+        now_unix: u64,
+    ) -> Vec<String> {
+        let Some(subject) = self.subject_user() else {
+            return Vec::new();
+        };
+        let Some(seat) = set.sole_device_uuid_of(&self.local_endpoint_id) else {
             return Vec::new();
         };
         let installed = self.installed();
         proxenos_grants::covered_signing_keys(
             requester,
-            &self.ctx(&snapshot, seat, &subject, installed.as_deref(), now_unix),
+            &self.ctx(set, seat, &subject, installed.as_deref(), now_unix),
+        )
+    }
+
+    /// Every `ssh-signing` record that NAMES this requester, against a
+    /// CALLER-SUPPLIED snapshot (gortyn/4.2, P4-15 + P4-18).
+    ///
+    /// The key-holding seat's open gate and its sign coverage pre-check are
+    /// this ONE read, so the two cannot disagree about who is named. Unlike
+    /// [`Self::covered_signing_keys_against`] it applies no standing
+    /// eligibility: a prompt-marked or over-window record still NAMES its
+    /// requester, and refusing it here would hide the verdict's own
+    /// `prompt_unavailable` / `class_window_exceeded` behind the wrong
+    /// `no_matching_grant`. It authorizes nothing — the verdict still runs.
+    ///
+    /// The `Err` arm is the SEAT's own fault, under its own reason.
+    pub fn signing_records_naming_against(
+        &self,
+        requester: proxenos_grants::Requester<'_>,
+        set: &AuthorizedSet,
+        now_unix: u64,
+    ) -> Result<proxenos_grants::SigningRecordsNaming, proxenos_grants::DenyReason> {
+        let Some(subject) = self.subject_user() else {
+            return Err(proxenos_grants::DenyReason::SubjectUserUnknown);
+        };
+        let Some(seat) = set.sole_device_uuid_of(&self.local_endpoint_id) else {
+            return Err(proxenos_grants::DenyReason::SubjectSeatNotMember);
+        };
+        let installed = self.installed();
+        proxenos_grants::signing_records_naming(
+            requester,
+            &self.ctx(set, seat, &subject, installed.as_deref(), now_unix),
         )
     }
 
@@ -893,6 +1016,30 @@ mod tests {
             p.subject_user(),
             Some(canonical_subject(a)),
             "the latched subject never followed the second user"
+        );
+    }
+
+    /// The first-subject hook runs exactly once, on the FIRST latch, after
+    /// the subject is readable — never on a re-observation or a refused
+    /// second user (gortyn/4.6 review F-30).
+    #[test]
+    fn the_first_subject_hook_runs_once_on_the_first_latch() {
+        use uuid::Uuid;
+        let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let hooked = seen.clone();
+        assert!(p.on_first_subject(move |plane| {
+            hooked.lock().unwrap().push(plane.subject_user());
+        }));
+        assert!(!p.on_first_subject(|_| {}), "one hook");
+        let a = UserId(Uuid::new_v4());
+        p.observe_subject(a);
+        p.observe_subject(a);
+        p.observe_subject(UserId(Uuid::new_v4()));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![Some(canonical_subject(a))],
+            "once, and with the latched subject already visible"
         );
     }
 
@@ -1365,6 +1512,49 @@ mod tests {
             Verdict::Deny(DenyReason::BudgetExhausted),
             "the second attempt finds the budget spent"
         );
+    }
+
+    #[tokio::test]
+    async fn counted_verdict_keeps_spend_metadata_across_replacement_during_ledger_await() {
+        struct HeldLedger {
+            entered: tokio::sync::Notify,
+            release: tokio::sync::Notify,
+        }
+        #[async_trait::async_trait]
+        impl GrantLedger for HeldLedger {
+            async fn try_spend(
+                &self,
+                _: &str,
+                _: u32,
+                _: u64,
+                _: u64,
+            ) -> Result<bool, LedgerError> {
+                self.entered.notify_one();
+                self.release.notified().await;
+                Ok(true)
+            }
+        }
+        let root = MeshRoot::generate();
+        let ledger = Arc::new(HeldLedger {
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        let plane = Arc::new(armed_plane(&root, ledger.clone(), 3600));
+        plane.install_if_greater(egress_set(&root, 1, None, NOW, Some(1)));
+        let verifying = plane.clone();
+        let task =
+            tokio::spawn(async move { verifying.verify_with_spend(&egress_op(), NOW).await });
+        tokio::time::timeout(std::time::Duration::from_secs(2), ledger.entered.notified())
+            .await
+            .unwrap();
+        // The same id now names an uncounted record. A live-set read would
+        // misclassify the in-flight spend and let the tenant suppress its row.
+        plane.install_if_greater(egress_set(&root, 2, None, NOW, None));
+        ledger.release.notify_one();
+        let (verdict, spent) = task.await.unwrap();
+        assert!(matches!(verdict, Verdict::Allow { .. }));
+        assert!(spent, "usage belongs to the verdict's captured grant set");
+        assert!(!plane.verify_with_spend(&egress_op(), NOW).await.1);
     }
 
     /// The band reports on ENTRY and then goes quiet, because both triggers

@@ -34,6 +34,10 @@
 
 #![cfg(target_os = "linux")]
 
+// The host-door leg writes a `[mesh]` table, which a mesh-less proxd refuses.
+#[cfg(feature = "mesh")]
+mod host_door;
+
 use crate::common::*;
 use anyhow::{Context, Result, anyhow};
 use prost::Message;

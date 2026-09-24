@@ -50,6 +50,9 @@ DDR5 turns up — its `.26` address is held. Because hosted runs the same five
 commands, a Windows box is a SPEED decision, not a coverage one. Windows
 **Home** is sufficient: the gate makes no HCS call, and `VirtualMachinePlatform`
 satisfies the `vmcompute`/`computecore` assertions (proved on saga, 30/30).
+Two console settings decide its speed, and the homelab-iac provisioner
+header records both: Smart App Control OFF, and a Defender exclusion on the
+runner's `target\`. Together they took saga from ~21 to ~10¾ min.
 Two runners carrying the same labels form a pool, so baldur's return needs no
 routing change — only its one-shot registration, during which the provisioner
 requires `WINDOWS_RUNNER` to be unset.

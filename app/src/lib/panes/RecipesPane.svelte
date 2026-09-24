@@ -195,6 +195,10 @@
       bandwidth_cap_bps: null,
       credential_handles: [],
       agent_brokering: false,
+      // gortyn/4.3: a new recipe forwards nowhere. The editor input for this
+      // is P4-47; the field is here so an app-side save round-trips a target
+      // set elsewhere instead of clearing it.
+      agent_forward_target: null,
       endpoint_config: {
         base_url: "proxenos://broker",
         api_flavor: "anthropic",
@@ -204,6 +208,23 @@
       extra_env: [],
       enabled: true,
     };
+  }
+
+  /// Turning brokering off leaves no socket to forward, and the daemon
+  /// refuses a recipe that names a target without it — so the target goes
+  /// with the checkbox rather than becoming a save-time error the operator
+  /// cannot see the cause of.
+  function onBrokeringChange() {
+    if (editing && !editing.agent_brokering) editing.agent_forward_target = null;
+  }
+
+  /// An emptied box means "this computer's own agent", which is `null`, not
+  /// the empty string: the daemon reads a present-but-empty target as a
+  /// malformed device id and refuses the save.
+  function onForwardTargetInput(event: Event) {
+    if (!editing) return;
+    const typed = (event.currentTarget as HTMLInputElement).value.trim();
+    editing.agent_forward_target = typed === "" ? null : typed;
   }
 
   function openEditor(r: RecipeView | null) {
@@ -724,12 +745,39 @@
     </div>
 
     <label>
-      <input type="checkbox" bind:checked={editing.agent_brokering} />
+      <input
+        type="checkbox"
+        bind:checked={editing.agent_brokering}
+        onchange={onBrokeringChange}
+      />
       Allow SSH-agent brokering
     </label>
     <p class="hint tight">
       Makes the operator's agent available through the daemon's signing policy.
       Works on every Unix tier (container and VM) and needs a configured upstream agent.
+    </p>
+
+    <!-- no-CLS (app-distribution.md; invariants.md): state never mounts or
+         unmounts a control — this field is ALWAYS rendered and only
+         `disabled` until brokering is on; turning brokering off clears the
+         target (onBrokeringChange). Do not wrap it in an {#if}. -->
+    <label>
+      Forward signing to another device <span class="optional">(optional)</span>
+      <input
+        class="mono"
+        placeholder="leave empty to use this computer's own agent"
+        disabled={!editing.agent_brokering}
+        value={editing.agent_forward_target ?? ''}
+        oninput={onForwardTargetInput}
+      />
+    </label>
+    <p class="hint tight">
+      Forward SSH signing to another of your devices (needs SSH-agent
+      brokering). With this set, the sandbox's signing requests travel over
+      your mesh to that device, which holds the keys and decides each request
+      for itself — nothing signs here. Copy the device's full ID from its row
+      in the Fleet pane's peer list; leave it empty to sign with this
+      computer's own agent.
     </p>
 
     <h4>Inference endpoint</h4>

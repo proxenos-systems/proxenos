@@ -1,0 +1,113 @@
+# M4.6 frigg-flip phase=rearm captured_by=operator t_start=2026-09-23T19:08:44Z t_end=2026-09-23T19:08:44Z exit=0
+# M4.6-frigg-refresh-deadman — 2026-09-23T19:08:25Z host=frigg user=core
+# SSH_CONNECTION=127.0.0.1 44824 127.0.0.1 22 TMUX=yes
+sha256 ok: /var/home/core/loopback-sshd-linux.sh
+
+## listener before (expect wildcard) — 2026-09-23T19:08:25Z
+$ listener
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+rc=0
+
+## DEADMAN (15 min) — 2026-09-23T19:08:25Z
+$ sudo bash /var/home/core/loopback-sshd-linux.sh deadman --deadman-minutes 15
+WROTE /etc/ssh/sshd_config.d/.loopback-deadman-state
+WROTE /usr/local/sbin/proxenos-loopback-sshd-20260923T190825Z-37264-6129
+Running timer as unit: proxenos-loopback-deadman-20260923T190825Z-37264-6129.timer
+Will run service as unit: proxenos-loopback-deadman-20260923T190825Z-37264-6129.service
+WROTE /etc/systemd/system/proxenos-loopback-deadman-boot-20260923T190825Z-37264-6129.service
+Created symlink '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot-20260923T190825Z-37264-6129.service' → '/etc/systemd/system/proxenos-loopback-deadman-boot-20260923T190825Z-37264-6129.service'.
+WROTE /etc/ssh/sshd_config.d/.loopback-deadman-ready
+DEAD-MAN armed: revert in 15 min unless verified, and again at boot.
+Generation 20260923T190825Z-37264-6129 is complete; both paths execute /usr/local/sbin/proxenos-loopback-sshd-20260923T190825Z-37264-6129.
+rc=0
+
+## dead-man timer + boot unit — 2026-09-23T19:08:27Z
+$ bash -c systemctl list-timers --all 'proxenos-loopback*' --no-legend; systemctl list-unit-files 'proxenos-loopback-deadman-boot-*' --no-legend
+Wed 2026-09-23 19:23:27 UTC 14min - - proxenos-loopback-deadman-20260923T190825Z-37264-6129.timer proxenos-loopback-deadman-20260923T190825Z-37264-6129.service
+proxenos-loopback-deadman-boot-20260923T190825Z-37264-6129.service enabled disabled
+rc=0
+# M4.6-frigg-refresh-arm — 2026-09-23T19:08:27Z host=frigg user=core
+# SSH_CONNECTION=127.0.0.1 44824 127.0.0.1 22 TMUX=yes
+
+## ARM — 2026-09-23T19:08:27Z
+$ sudo bash /var/home/core/loopback-sshd-linux.sh arm
+WROTE /etc/ssh/sshd_config.d/.loopback-state
+WROTE /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+WROTE /etc/ssh/sshd_config.d/.loopback-decisions/.armed-20260923T190825Z-37264-6129
+ARMED (service owns the bind); now run: verify
+rc=0
+
+## listener after arm (expect 127.0.0.1:22 + [::1]:22) — 2026-09-23T19:08:28Z
+$ listener
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+rc=0
+
+## status — 2026-09-23T19:08:28Z
+$ sudo bash /var/home/core/loopback-sshd-linux.sh status
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      present
+socket drop-in: absent
+generation:   20260923T190825Z-37264-6129
+verified:     no
+dead-man:     armed
+on-node class: loopback
+rc=0
+
+>>> ARMED at 2026-09-23T19:08:28Z — the dead-man reverts ~15 min after the deadman step unless verified.
+>>> Tell Claude "armed"; it verifies over a fresh mesh dial.
+rearm-exit=0
+t_armed=2026-09-23T19:08:28.290794734Z
+core@frigg:~$
+
+# verify, over a FRESH ssh frigg-mesh from thor: ~/m46-frigg.sh verify
+# M4.6-frigg-refresh-verify — 2026-09-23T19:08:33Z host=frigg user=core
+# SSH_CONNECTION=127.0.0.1 42104 127.0.0.1 22 TMUX=
+sha256 ok: /var/home/core/loopback-sshd-linux.sh
+
+## listener — 2026-09-23T19:08:33Z
+$ listener
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+rc=0
+
+## VERIFY — 2026-09-23T19:08:33Z
+$ sudo --preserve-env=SSH_CONNECTION bash /var/home/core/loopback-sshd-linux.sh verify
+on-node class: loopback
+Failed to reset failed state of unit proxenos-loopback-deadman-20260923T190825Z-37264-6129.service: Unit proxenos-loopback-deadman-20260923T190825Z-37264-6129.service not loaded.
+Removed '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot-20260923T190825Z-37264-6129.service'.
+REMOVED /etc/systemd/system/proxenos-loopback-deadman-boot-20260923T190825Z-37264-6129.service
+REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-ready
+REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-state
+REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-claim
+REMOVED /usr/local/sbin/proxenos-loopback-sshd-20260923T190825Z-37264-6129
+dead-man cancelled
+VERIFIED loopback-only; the dead-man is cancelled.
+This proves only that cancellation ran through the loopback listener, not the mesh path.
+The GATE and mesh proof are off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback
+rc=0
+
+## status — 2026-09-23T19:08:35Z
+$ sudo bash /var/home/core/loopback-sshd-linux.sh status
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      present
+socket drop-in: absent
+generation:   20260923T190825Z-37264-6129
+verified:     yes
+dead-man:     absent
+on-node class: loopback
+rc=0
+
+## dead-man remnants (expect none) — 2026-09-23T19:08:35Z
+$ bash -c systemctl list-timers --all 'proxenos-loopback*' --no-legend; systemctl list-unit-files 'proxenos-loopback-deadman-boot-*' --no-legend; ls /usr/local/sbin | grep -i proxenos; true
+rc=0
+
+## host-key fingerprints AFTER — 2026-09-23T19:08:35Z
+$ fingerprints
+256 SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk no comment (ECDSA)
+256 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA no comment (ED25519)
+3072 SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY no comment (RSA)
+rc=0
+verify-exit=0
+t_closed=2026-09-23T19:08:35.710060212Z

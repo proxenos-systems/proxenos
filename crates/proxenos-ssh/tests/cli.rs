@@ -115,17 +115,38 @@ fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
     assert!(stderr.is_empty(), "initial enable: {stderr}");
 
     // A forced rewrite that keeps the SAME flags is silent. A byte-identical
-    // include short-circuits before the comparison, so the include is made
-    // to differ (a moved binary is the real case: a bundle update) while
-    // its flags stay; the warning names a flag change and must not cry wolf
-    // (the `before == after` guard; a mutant that drops it survived the sweep).
+    // include short-circuits before the comparison, so the include is made to
+    // differ the way it really differs in the field — a MOVED BINARY, from a
+    // bundle update — while its flags stay. The file still reproduces from
+    // its own contents (the old exe is read back out of it), so the precise
+    // comparison runs and must not cry wolf (the `before == after` guard; a
+    // mutant that drops it survived the sweep).
     let include = dir.path().join(".ssh/config.d/proxenos");
+    let generated = std::fs::read_to_string(&include).unwrap();
+    let open = generated.find("ProxyCommand \"").unwrap() + "ProxyCommand \"".len();
+    let exe_path = &generated[open..open + generated[open..].find('"').unwrap()];
+    let moved = generated.replace(exe_path, "/opt/proxenos/bin/proxenos-ssh");
+    assert_ne!(
+        moved, generated,
+        "the fixture must actually move the binary"
+    );
+    std::fs::write(&include, &moved).unwrap();
+    let (code, _, stderr) = run_with_home(dir.path(), &["--state-dir", state, "enable", "--force"]);
+    assert_eq!(code, 0, "forced enable, same flags: {stderr}");
+    assert!(stderr.is_empty(), "forced enable, same flags: {stderr}");
+
+    // But content this tool did NOT write is never replaced in silence —
+    // whatever the operator put there, and whether or not this build can
+    // recognize it.
     let mut hand_edited = std::fs::read_to_string(&include).unwrap();
     hand_edited.push_str("# a local note the operator added\n");
     std::fs::write(&include, hand_edited).unwrap();
     let (code, _, stderr) = run_with_home(dir.path(), &["--state-dir", state, "enable", "--force"]);
-    assert_eq!(code, 0, "forced enable, same flags: {stderr}");
-    assert!(stderr.is_empty(), "forced enable, same flags: {stderr}");
+    assert_eq!(code, 0, "forced enable over a hand edit: {stderr}");
+    assert!(
+        stderr.contains("replaced content this tool did not write"),
+        "a hand-edited include must never be replaced in silence: {stderr}"
+    );
 
     let (code, _, stderr) = run_with_home(dir.path(), &["enable", "--force"]);
     assert_eq!(code, 0, "forced enable: {stderr}");
@@ -146,7 +167,452 @@ fn force_names_a_daemon_flag_change_on_the_cli_stderr() {
     let (code, _, stderr) = run_with_home(dir.path(), &["enable", "--force"]);
     assert_eq!(code, 0, "forced enable over a foreign include: {stderr}");
     assert!(
-        stderr.contains("could not be read for the daemon flags"),
+        stderr.contains("replaced content this tool did not write")
+            && stderr.contains("daemon flags"),
+        "a foreign include is replaced under a notice that says what was written: {stderr}"
+    );
+}
+
+/// The include's rename can succeed before the config repair fails. The
+/// operator must still hear about the agent change that already landed.
+#[test]
+fn a_failed_config_repair_reports_the_identity_agent_change_that_landed() {
+    let home = tempfile::tempdir().unwrap();
+    let (code, _, stderr) = run_with_home(home.path(), &["enable"]);
+    assert_eq!(code, 0, "initial enable: {stderr}");
+
+    let ssh = home.path().join(".ssh");
+    let include = ssh.join("config.d/proxenos");
+    // Only READ this Unix-looking value, even on Windows: no door is bound or
+    // rendered. This is a managed include carried over from another seat.
+    let old = std::fs::read_to_string(&include).unwrap().replace(
+        "    UpdateHostKeys no\n",
+        "    UpdateHostKeys no\n    IdentityAgent \"/old/agent.sock\"\n",
+    );
+    assert_eq!(old.matches("    IdentityAgent ").count(), 2);
+    std::fs::write(&include, &old).unwrap();
+    let config = ssh.join("config");
+    let scoped = "Host *.mesh\n    Include config.d/proxenos\n";
+    std::fs::write(&config, scoped).unwrap();
+    // A directory cannot be removed as the stale temporary FILE. Both final
+    // files pass preflight; only the second write meets this obstacle.
+    std::fs::create_dir(ssh.join(".config.proxenos-tmp")).unwrap();
+
+    let (code, _, stderr) = run_with_home(home.path(), &["enable", "--force"]);
+    assert_eq!(code, 1, "the config repair must fail: {stderr}");
+    assert!(stderr.contains(".config.proxenos-tmp"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), scoped);
+    let after = std::fs::read_to_string(&include).unwrap();
+    assert_ne!(after, old, "the include was already replaced");
+    assert!(!after.contains("    IdentityAgent "));
+    // The include was hand-edited, so the notice is the neutral one — but it
+    // still NAMES the value that is gone, and, the property under test, it is
+    // printed BEFORE the config-repair error rather than being lost with it.
+    let named = stderr
+        .find("/old/agent.sock")
+        .unwrap_or_else(|| panic!("the removed value must be named: {stderr}"));
+    let failed = stderr
+        .find(".config.proxenos-tmp")
+        .expect("the config repair must report its failure");
+    assert!(
+        named < failed,
+        "a later config failure must not hide the include's completed change: {stderr}"
+    );
+}
+
+/// OpenSSH accepts each spelling. Regeneration must report a removed live
+/// line even when the operator edited its formatting or the transport hook.
+#[test]
+fn force_reports_live_identity_agent_lines_in_openssh_syntax() {
+    let home = tempfile::tempdir().unwrap();
+    let (code, _, stderr) = run_with_home(home.path(), &["enable"]);
+    assert_eq!(code, 0, "{stderr}");
+    let include = home.path().join(".ssh/config.d/proxenos");
+    let golden = std::fs::read_to_string(&include).unwrap();
+    // As in the partial-write pin, these old values are only read as TEXT.
+    // No Unix path is rendered and no ssh executable is needed on Windows.
+    for line in [
+        "identityagent \"/old/agent.sock\"",
+        "IdentityAgent\t\"/old/agent.sock\"",
+        "IdentityAgent=/old/agent.sock",
+        "IdentityAgent /old/agent.sock",
+        "IdentityAgent \"/old/agent.sock\"  # operator's comment",
+    ] {
+        for unreadable_hook in [false, true] {
+            let existing = if unreadable_hook {
+                format!("Match host *.mesh\n    ProxyCommand custom-transport %h\n    {line}\n")
+            } else {
+                golden.replace(
+                    "    UpdateHostKeys no\n",
+                    &format!("    UpdateHostKeys no\n    {line}\n"),
+                )
+            };
+            std::fs::write(&include, existing).unwrap();
+            let (code, _, stderr) = run_with_home(home.path(), &["enable", "--force"]);
+            assert_eq!(code, 0, "{line:?}, unreadable={unreadable_hook}: {stderr}");
+            assert_eq!(std::fs::read_to_string(&include).unwrap(), golden);
+            assert!(
+                stderr.contains("/old/agent.sock"),
+                "the removed live line must be named: {line:?}, unreadable={unreadable_hook}: {stderr}"
+            );
+            // gortyn/4.6 review F-42: the re-run advice names `--identity-agent`
+            // only where the flag exists — Windows refuses it.
+            assert_eq!(
+                stderr.contains("--identity-agent"),
+                !cfg!(windows),
+                "{line:?}, unreadable={unreadable_hook}: {stderr}"
+            );
+        }
+    }
+}
+
+/// `enable --identity-agent` end to end, through the binary: every refusal
+/// comes BEFORE `~/.ssh` is touched, and success says the two things an
+/// operator must be told — what was replaced, and that arming is separate.
+#[cfg(unix)]
+#[test]
+fn identity_agent_refuses_without_a_door_and_says_what_it_did_with_one() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state");
+    // A PRIVATE runtime dir of its own, as on a real seat — never the state dir.
+    let runtime = home.path().join("runtime");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&runtime).unwrap();
+    {
+        // 0700, as proxd requires of it: `create_dir_all` leaves the umask's mode.
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let state_arg = state.to_str().unwrap();
+    let include = home.path().join(".ssh/config.d/proxenos");
+
+    // proxd not running: no discovery file.
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("is proxd running with this state dir?"),
         "{stderr}"
     );
+    assert!(
+        !home.path().join(".ssh").exists(),
+        "refused before touching ~/.ssh"
+    );
+
+    // proxd running WITHOUT the forward seat: a socket path, no door beside it.
+    // The discovery file ends in a newline, as the daemon writes it.
+    let ipc = runtime.join("proxenos-501.sock");
+    std::fs::write(state.join("socket-path"), format!("{}\n", ipc.display())).unwrap();
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("does not exist"), "{stderr}");
+    assert!(
+        !home.path().join(".ssh").exists(),
+        "refused before touching ~/.ssh"
+    );
+
+    // The door exists: the line is written, in both blocks, and stderr carries
+    // the replacement statement and the arm command.
+    let door = runtime.join("proxenos-501-agent.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&door).unwrap();
+    // A socket proxd did NOT open — still at the umask's mode — refuses, and
+    // nothing is written: anyone who can write the directory can bind one.
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("exactly 600"), "{stderr}");
+    assert!(
+        !home.path().join(".ssh").exists(),
+        "refused before touching ~/.ssh"
+    );
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&door, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("BEFORE unsetting the daemon's forward seat"),
+        "{stderr}"
+    );
+    let text = std::fs::read_to_string(&include).unwrap();
+    assert_eq!(
+        text.matches(&format!("    IdentityAgent \"{}\"\n", door.display()))
+            .count(),
+        2,
+        "{text}"
+    );
+    assert!(stderr.contains("instead of your own ssh-agent"), "{stderr}");
+    assert!(
+        stderr.contains("proxenos-test-client cap arm-agent-forward <SEAT_UUID>"),
+        "{stderr}"
+    );
+
+    // `--socket` yields the door directly — no `--state-dir` needed, and the
+    // same include (the hooks differ by the flag they carry, so --force).
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &[
+            "--socket",
+            ipc.to_str().unwrap(),
+            "enable",
+            "--identity-agent",
+            "--force",
+        ],
+    );
+    assert_eq!(code, 0, "{stderr}");
+
+    // The documented bare `enable --force` upgrade step would drop the live
+    // line: it must SAY so.
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--force"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("WITHOUT --identity-agent"), "{stderr}");
+    assert!(
+        !std::fs::read_to_string(&include)
+            .unwrap()
+            .contains("\n    IdentityAgent \"")
+    );
+    // ...and turning it back on names that direction too.
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &[
+            "--state-dir",
+            state_arg,
+            "enable",
+            "--force",
+            "--identity-agent",
+        ],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("no longer serves those hosts"), "{stderr}");
+
+    // A REFUSED regenerate claims nothing. The include is now a symlink (a
+    // dotfiles-managed config), which `enable` refuses to replace — after it
+    // has already worked out that the live line would go. Saying "the
+    // IdentityAgent line is gone" here would be false: the file still has it.
+    let real = home.path().join("dotfiles-proxenos");
+    std::fs::rename(&include, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &include).unwrap();
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", state_arg, "enable", "--force"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("refusing to replace symbolic link"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning:"),
+        "a refused run changed nothing: {stderr}"
+    );
+    assert!(
+        std::fs::read_to_string(&real)
+            .unwrap()
+            .contains("\n    IdentityAgent \"")
+    );
+}
+
+/// A door path this RENDERER accepts must be one the reader vouches for, and
+/// the change warning must take the destination this call validated — never a
+/// re-parse of our own output. Reading it back made "a value the reader does
+/// not model" indistinguishable from "no line", so moving to such a door
+/// announced the line as GONE while writing it.
+///
+/// An apostrophe is the case: `quoted_arg` does not refuse it, and inside the
+/// double quotes this tool writes it is literal (MEASURED —
+/// `IdentityAgent "/r/o'brien/x.sock"` resolves through `ssh -G` with the
+/// apostrophe intact).
+#[cfg(unix)]
+#[test]
+fn a_door_path_the_renderer_accepts_is_never_announced_as_a_removal() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let state_arg = state.to_str().unwrap().to_owned();
+    let include = home.path().join(".ssh/config.d/proxenos");
+
+    // Two private runtime directories; the second's NAME carries an apostrophe,
+    // so the door derived beside its socket does too.
+    let mut doors = Vec::new();
+    for name in ["runtime", "run'time"] {
+        let runtime = home.path().join(name);
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ipc = runtime.join("proxenos-501.sock");
+        std::fs::write(state.join("socket-path"), format!("{}\n", ipc.display())).unwrap();
+        let door = runtime.join("proxenos-501-agent.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&door).unwrap();
+        std::fs::set_permissions(&door, std::fs::Permissions::from_mode(0o600)).unwrap();
+        doors.push((door, listener));
+    }
+    // `socket-path` now names the apostrophe runtime; point it back for the
+    // first write, then forward again for the move.
+    let ordinary = doors[0].0.clone();
+    let apostrophe = doors[1].0.clone();
+    assert!(
+        apostrophe.to_str().unwrap().contains('\''),
+        "the fixture must actually carry an apostrophe: {}",
+        apostrophe.display()
+    );
+
+    let point_at = |door: &std::path::Path| {
+        let ipc = door.parent().unwrap().join("proxenos-501.sock");
+        std::fs::write(state.join("socket-path"), format!("{}\n", ipc.display())).unwrap();
+    };
+
+    point_at(&ordinary);
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &["--state-dir", &state_arg, "enable", "--identity-agent"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+
+    point_at(&apostrophe);
+    let (code, _, stderr) = run_with_home(
+        home.path(),
+        &[
+            "--state-dir",
+            &state_arg,
+            "enable",
+            "--force",
+            "--identity-agent",
+        ],
+    );
+    assert_eq!(code, 0, "{stderr}");
+
+    // The live line IS written, with the apostrophe intact...
+    let written = std::fs::read_to_string(&include).unwrap();
+    assert!(
+        written.contains(&format!("IdentityAgent \"{}\"", apostrophe.display())),
+        "the apostrophe door must be written: {written}"
+    );
+    // ...so the warning names a MOVE, and never a removal.
+    assert!(
+        stderr.contains("DIFFERENT host agent door"),
+        "a moved door must be announced as a move: {stderr}"
+    );
+    // The removal arm's own words — not the success notice's, which
+    // legitimately explains what happens once a door IS gone.
+    assert!(
+        !stderr.contains("regenerated WITHOUT --identity-agent")
+            && !stderr.contains("the IdentityAgent line ("),
+        "the line was written; announcing it as gone is false: {stderr}"
+    );
+    assert!(
+        !stderr.contains("this tool did not write"),
+        "this tool DID write it: {stderr}"
+    );
+}
+
+/// gortyn/4.6 review F-41: the include MAIN wrote (the gortyn/2.2 template,
+/// frozen here verbatim with its `--state-dir`) never reproduces under this
+/// build's template, so the documented upgrade step — a bare `enable --force`
+/// — takes the neutral arm. That arm must still NAME the `--state-dir` it is
+/// dropping: without it every later dial looks for proxd at the default state
+/// dir and refuses `unavailable`. The old include is only read as TEXT, so
+/// this runs on every lane.
+#[test]
+fn a_forced_upgrade_over_mains_include_names_the_dropped_state_dir() {
+    let home = tempfile::tempdir().unwrap();
+    let include = home.path().join(".ssh/config.d/proxenos");
+    std::fs::create_dir_all(include.parent().unwrap()).unwrap();
+    std::fs::write(
+        &include,
+        mains_include(
+            "/opt/proxenos/bin/proxenos-ssh",
+            " --state-dir \"/srv/proxd-state\"",
+        ),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_with_home(home.path(), &["enable", "--force"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("replaced content this tool did not write"),
+        "main's include takes the neutral arm: {stderr}"
+    );
+    assert!(
+        stderr.contains("DIFFERENT daemon flags") && stderr.contains("/srv/proxd-state"),
+        "the dropped --state-dir must be named: {stderr}"
+    );
+}
+
+/// `render_include` as main shipped it (gortyn/2.2 .. gortyn/4.3), for `exe`
+/// and the rendered `flags` (leading space included).
+fn mains_include(exe: &str, flags: &str) -> String {
+    let body = format!(
+        "    ProxyCommand \"{exe}\"{flags} dial \"%h\"\n\
+         \x20   KnownHostsCommand \"{exe}\"{flags} known-hosts \"%h\"\n\
+         \x20   StrictHostKeyChecking yes\n\
+         \x20   UpdateHostKeys no\n"
+    );
+    format!(
+        r#"# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
+# Regenerate with `proxenos-ssh enable --force`; keep your own aliases in
+# ~/.ssh/config, never in this file. The daemon flags `enable` was run
+# with (--state-dir / --socket / --pipe) are written into both hooks, so
+# regenerate with the SAME flags.
+#
+# Requires OpenSSH >= 8.5 on this client (KnownHostsCommand landed in 8.5,
+# `Match final` in 8.0). An older ssh treats an unknown keyword as a FATAL
+# error for the WHOLE config -- every host, not only `.mesh` -- so do not
+# run `proxenos-ssh enable` on such a box (`ssh -V` tells).
+#
+# Every host ending in `.mesh` is dialed through the local proxd, over the
+# encrypted fleet mesh, to a seat the local grant set admits. proxd
+# resolves ONLY device uuids: name a seat `<device-uuid>.mesh`, or alias
+# it (template at the bottom). `*.mesh` is a glob -- any hostname ending
+# in `.mesh`, a real DNS name included, takes this route. OpenSSH runs
+# ProxyCommand through `$SHELL -c` (KnownHostsCommand is exec'd directly,
+# no shell), so the negative patterns exclude the characters that stay
+# active inside ProxyCommand's double-quoted "%h" below.
+#
+# Two blocks, one body. ssh keeps the FIRST value it obtains for a keyword
+# and evaluates `Match final` blocks only on a second pass, so the first
+# block wins the transport for a direct `<uuid>.mesh` target even when a
+# later `Host *` sets ProxyCommand, and the `final` block reaches an alias
+# whose HostName resolves to `.mesh` only after the first pass. Measured
+# limits (OpenSSH 10.3): a `Host *` ProxyCommand still wins pass one for a
+# SHORT alias -- nothing beats `Host *` on a pass-1 name, and the final
+# block cannot take it back -- and a globally included `Match final` makes
+# ssh run a second config pass for EVERY host, so a `Match exec` body of
+# yours runs twice per ssh.
+#
+# Host keys: proxd is the authority. It pins a seat's key on first connect
+# and refuses a mismatch BEFORE any bytes cross; `known-hosts` answers from
+# that pin. ssh's own trust-on-first-use prompt (`ask`) has nothing to add,
+# and UpdateHostKeys would copy mesh keys into your real known_hosts.
+Match host "*.mesh,!*$*,!*`*,!*\"*"
+{body}Match final host "*.mesh,!*$*,!*`*,!*\"*"
+{body}    # IdentityAgent: reserved. gortyn/phase-3 (ssh-agent brokering) will
+    # broker the agent through proxd; until then ssh's own agent applies.
+    #
+    # Recommended: multiplex, so one mesh dial serves later sessions to
+    # the same seat. Multiplexed sessions never spawn the ProxyCommand, so
+    # a refused dial shows only on the MASTER's terminal.
+    #ControlMaster auto
+    #ControlPath ~/.ssh/proxenos-%C
+    #ControlPersist 10m
+
+# Alias template (goes in ~/.ssh/config, not here):
+#Host odin
+#    HostName 00000000-0000-4000-8000-000000000000.mesh
+#    User operator
+"#
+    )
 }

@@ -44,8 +44,8 @@ pub use engine::{CapabilityEngine, CapabilityEngineImpl};
 pub use seed::default_templates;
 
 pub use codec::{
-    binding_kind_from_str, binding_kind_of, binding_kind_str, cred_op_to_proto, decode_grant,
-    encode_grant, grant_kind_str, network_policy_to_proto, proto_to_cred_op,
+    GRANT_KIND_STRINGS, binding_kind_from_str, binding_kind_of, binding_kind_str, cred_op_to_proto,
+    decode_grant, encode_grant, grant_kind_str, network_policy_to_proto, proto_to_cred_op,
     proto_to_network_policy,
 };
 pub use error::CapabilityError;
@@ -160,9 +160,15 @@ pub struct CheckContext {
     /// The task on whose behalf the operation runs. `None` when the
     /// caller is acting directly through a session.
     pub calling_task: Option<TaskId>,
-    /// The session driving the operation. Always set; every capability
-    /// check is bound to a live session.
-    pub calling_session: SessionId,
+    /// The session driving the operation.
+    ///
+    /// `None` means the caller has already established ownership itself and
+    /// there is no IPC session to name — the seat's own host-side agent door
+    /// (gortyn/4.4), which is reached over a uid-checked socket rather than
+    /// through a session-opening handshake. Every IPC-reached caller sets it,
+    /// and a session-bound capability checked with `None` is a
+    /// `binding_mismatch`: absence never satisfies a binding.
+    pub calling_session: Option<SessionId>,
     /// The sandbox the caller is running in. Forward-declared; populated
     /// from Phase 4 onward, always `None` until then.
     pub calling_sandbox: Option<SandboxId>,

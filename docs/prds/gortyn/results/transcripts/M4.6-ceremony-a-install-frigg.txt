@@ -1,0 +1,4 @@
+# install a — frigg snapshot then set — t_drop 2026-09-23T20:16:57.059638Z
+2cf8daa9743d25cbebe33d63ff02274be283a165747fbf6661ab1b48f532311b  .proxenos/selfhost/state/mesh/snapshot.bin
+fea3d5fbe304e29e1274fec474e9f0daab52348680a9efa812e988e5a980f025  .proxenos/selfhost/state/mesh/grant-set.bin
+dropped; 2026-09-23T20:16:58.594078Z

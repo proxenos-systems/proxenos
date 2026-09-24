@@ -1,0 +1,25 @@
+# M4.6 S7c — X (odin, 7498fc38…) restarted with [mesh] serve_coordinator = false before ceremony B (operator ruling 2026-09-23)
+# why: at ceremony A's install K re-fed epoch 24 into X's embedded coordinator 4 ms after its own file install (K mesh.snapshot_installed 26500 20:16:29.273374Z file; X 3693 20:16:29.277182Z source=publish), and mac-dev/frigg/fulla took 24 from X's coordinator before agora logged it; left on, X would take epoch 25 within ms of K's detach drop. Off, agora is the only coordinator (the plan's assumption).
+## config diff (backup config.toml.pre-s7c)
+14c14,15
+< serve_coordinator = true
+---
+> # gortyn/4.6 S7c (2026-09-23): off so agora is the ONLY coordinator at ceremony B — with it on, K re-fed epoch 24 into X's embedded coordinator 4 ms after its own install (X installed it source=publish). Reverted when X is stopped.
+> serve_coordinator = false
+## stop: ^C to the foreground proxd in tmux m46:x at 2026-09-23T20:23:20.03Z; exited after 7 s (pid 3672585)
+## restart (stdout APPENDED to ~/m46/x-proxd.log):
+=== S7c restart (serve_coordinator=false) 2026-09-23T20:23:32.696579628Z ===
+2026-09-23T20:23:32.840939Z  INFO agent: upstream agent socket source="unset (door unavailable)"
+2026-09-23T20:23:32.846310Z  INFO mesh: snapshot_installed epoch=23 members=9 source=file
+2026-09-23T20:23:32.861050Z  WARN agent: the host agent door is OPEN: every process at this uid can ask the named seat to sign, under the owner's capabilities, and its requests are indistinguishable from the operator's own seat=c41d6486-5f89-4b3e-9e51-357baef8e1da source="configured (config.toml)" path=/run/user/1000/m46-x/proxenos-1000-agent.sock
+2026-09-23T20:23:33.559827Z  INFO mesh: coordinator_connected coordinator=9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119
+2026-09-23T20:23:33.840654Z  INFO mesh: snapshot_installed epoch=24 members=9 source=coordinator
+## arm after restart (re-running arm refuses when both halves are live — nothing issued):
+exit=1
+Error: the door is already armed for c41d6486-5f89-4b3e-9e51-357baef8e1da; to disarm it, revoke ALL agent_forward rows listed for this seat, OR ALL agent_brokering rows. Revoking a grant also affects other seats it covers; agent_brokering covers every seat.
+
+agent_forward:
+  proxenos-test-client cap revoke 4f98960e-11cd-4b38-b974-603815dc476a   (label "ssh-agent-forward:c41d6486-5f89-4b3e-9e51-357baef8e1da")
+
+agent_brokering:
+  proxenos-test-client cap revoke d82e2462-c1de-42c6-83d3-8c5fa396751f   (label "ssh-agent-forward:c41d6486-5f89-4b3e-9e51-357baef8e1da")

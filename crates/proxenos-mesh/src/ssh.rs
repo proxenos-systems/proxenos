@@ -1068,7 +1068,9 @@ mod wire_tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use proxenos_ipc::{CloseCause, MeshConn, MeshError, MeshId, MeshStream, PathMetrics};
+    use proxenos_ipc::{
+        CloseCause, MeshConn, MeshError, MeshId, MeshStream, PathMetrics, PlainMeshStream,
+    };
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::sync::mpsc;
 
@@ -1171,7 +1173,9 @@ mod wire_tests {
         let closes = Arc::new(Mutex::new(Vec::new()));
         let closed = Arc::new(Mutex::new(Vec::new()));
         let conn = Arc::new(DuplexConn {
-            streams: Mutex::new(vec![Box::new(ours) as Box<dyn MeshStream>]),
+            streams: Mutex::new(vec![
+                Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+            ]),
             closes: closes.clone(),
         });
         let (tx, rx) = mpsc::channel(8);
@@ -1300,8 +1304,8 @@ mod wire_tests {
             // `accept_stream` pops: take the silent stream first, then prove
             // its pending read does not head-of-line-block this sibling.
             streams: Mutex::new(vec![
-                Box::new(sibling_ours) as Box<dyn MeshStream>,
-                Box::new(silent_ours) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(sibling_ours)) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(silent_ours)) as Box<dyn MeshStream>,
             ]),
             closes: closes.clone(),
         });
@@ -1534,7 +1538,9 @@ mod wire_tests {
         let closes = Arc::new(Mutex::new(Vec::new()));
         let closed = Arc::new(Mutex::new(Vec::new()));
         let conn = Arc::new(DuplexConn {
-            streams: Mutex::new(vec![Box::new(ours) as Box<dyn MeshStream>]),
+            streams: Mutex::new(vec![
+                Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+            ]),
             closes: closes.clone(),
         });
         let key = ConnKey { peer: PEER, id: 1 };
@@ -1633,7 +1639,7 @@ mod dial_tests {
 
     use proxenos_ipc::{
         AdmissionHook, CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshStream,
-        MeshTransport, PathMetrics,
+        MeshTransport, PathMetrics, PlainMeshStream,
     };
     use proxenos_mesh_cert::{
         AuthorizedSet, CertPayload, MeshRoot, SignedSnapshot, VerifierPolicy,
@@ -1768,7 +1774,9 @@ mod dial_tests {
     #[tokio::test]
     async fn a_fresh_stream_stays_unopened_until_registration_completes() {
         let (_theirs, ours) = tokio::io::duplex(64);
-        let (conn, _closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let (conn, _closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let acknowledged = conn_for_open.clone();
@@ -1813,7 +1821,9 @@ mod dial_tests {
     #[tokio::test]
     async fn a_rejected_fresh_registration_never_opens_a_stream() {
         let (_theirs, ours) = tokio::io::duplex(64);
-        let (conn, _closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let (conn, _closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let open =
@@ -1895,7 +1905,9 @@ mod dial_tests {
     #[tokio::test]
     async fn supervisor_shutdown_while_registration_is_queued_closes_without_opening() {
         let (_theirs, ours) = tokio::io::duplex(64);
-        let (conn, closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let (conn, closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let open =
@@ -1935,7 +1947,9 @@ mod dial_tests {
         tokio::task::JoinHandle<()>,
     ) {
         let (theirs, ours) = tokio::io::duplex(64 * 1024);
-        let (conn, closes) = DialerConn::new(vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let (conn, closes) = DialerConn::new(vec![
+            Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>
+        ]);
         let served = far_end(theirs);
         let transport = inert_transport().await;
         let (loop_tx, loop_rx) = mpsc::channel(8);

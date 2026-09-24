@@ -1,0 +1,73 @@
+# M4.6-frigg-refresh-revert — 2026-09-23T17:38:54Z host=frigg user=core
+# SSH_CONNECTION=<none> TMUX=
+sha256 ok: /var/home/core/loopback-sshd-linux-1fa31ac.sh
+sha256 ok: /var/home/core/loopback-sshd-linux.sh
+
+## host-key fingerprints BEFORE — 2026-09-23T17:38:54Z
+$ fingerprints
+256 SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk no comment (ECDSA)
+256 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA no comment (ED25519)
+3072 SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY no comment (RSA)
+rc=0
+
+## legacy state — 2026-09-23T17:38:54Z
+$ sudo cat /etc/ssh/sshd_config.d/.loopback-state
+owner=service
+socket_unit=
+service_unit=sshd.service
+port=22
+rc=0
+
+## listener before — 2026-09-23T17:38:54Z
+$ listener
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+rc=0
+
+## LEGACY REVERT (1fa31ac copy) — 2026-09-23T17:38:54Z
+$ sudo bash /var/home/core/loopback-sshd-linux-1fa31ac.sh revert
+REMOVED /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+REMOVED /etc/ssh/sshd_config.d/.loopback-verified
+REMOVED /etc/ssh/sshd_config.d/.loopback-state
+Failed to stop proxenos-loopback-deadman.timer: Unit proxenos-loopback-deadman.timer not loaded.
+Failed to reset failed state of unit proxenos-loopback-deadman.service: Unit proxenos-loopback-deadman.service not loaded.
+dead-man cancelled
+REVERTED (the LAN listener is back)
+rc=0
+
+## listener after (expect 0.0.0.0:22 + [::]:22) — 2026-09-23T17:38:54Z
+$ listener
+LISTEN 0      128    0.0.0.0:22 0.0.0.0:*
+LISTEN 0      128       [::]:22    [::]:*
+rc=0
+
+## sshd_config.d after (expect no .loopback-*, no 10-proxenos-loopback.conf) — 2026-09-23T17:38:54Z
+$ sudo ls -la /etc/ssh/sshd_config.d/
+total 36
+drwx------. 2 root root 4096 Sep 23 17:38 .
+drwxr-xr-x. 4 root root 4096 Sep 23 17:34 ..
+-rw-r--r--. 1 root root  210 Sep 22 05:49 40-disable-passwords.conf
+-rw-r--r--. 1 root root  200 Sep  1 18:44 40-proxenos-bridge-penalties.conf
+-rw-------. 1 root root  412 Sep 22 05:49 40-redhat-crypto-policies.conf
+-rw-------. 1 root root  360 Sep 22 05:49 50-redhat.conf
+-rw-r--r--. 1 root root   65 Sep 22 05:49 90-afterburn-authorized-keys-file.conf
+-rw-r--r--. 1 root root  147 Sep 22 05:49 90-enable-localhost-passwords.conf
+-rw-r--r--. 1 root root   65 Sep 22 05:49 91-ignition-authorized-keys-file.conf
+rc=0
+
+## dead-man remnants (expect none) — 2026-09-23T17:38:54Z
+$ bash -c systemctl list-units --all 'proxenos-loopback*' --no-legend; ls /etc/systemd/system | grep -i proxenos-loopback; ls /usr/local/sbin | grep -i proxenos; true
+rc=0
+
+## status (current script) — 2026-09-23T17:38:55Z
+$ sudo bash /var/home/core/loopback-sshd-linux.sh status
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      absent
+socket drop-in: absent
+generation:   legacy-or-none
+verified:     no
+dead-man:     absent
+on-node class: wildcard
+rc=0
+
+>>> revert phase done. Tell Claude "reverted".

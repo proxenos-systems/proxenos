@@ -1,0 +1,26 @@
+{
+  "started": "2026-09-23T18:51:01.602626Z",
+  "ended": "2026-09-23T18:52:43.061556Z",
+  "samples": 10,
+  "timeout_s": 180,
+  "go": true,
+  "problems": [],
+  "path_reports": 10,
+  "directions": {
+    "we_dialed": 10
+  },
+  "gap_s": {
+    "median": 10,
+    "max": 10
+  },
+  "lookback_s": 15,
+  "path_n": 10,
+  "ping_n": 497,
+  "path_median_us": 4300,
+  "ping_median_us": 3392,
+  "tolerance_us": 1000,
+  "agrees": true,
+  "path_max_dev_us": 500,
+  "steady": true
+}
+g5-fleet pilot: GO

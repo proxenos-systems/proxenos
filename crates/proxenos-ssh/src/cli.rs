@@ -59,5 +59,15 @@ pub enum Command {
         /// Never touches `config` beyond the Include line.
         #[arg(long)]
         force: bool,
+        /// Also write a LIVE `IdentityAgent` line pointing OpenSSH at this
+        /// seat's host agent door, for hosts named `*.mesh`: your own
+        /// ssh-agent no longer serves those hosts, and only the keys the
+        /// key-holding seat's grant covers are offered. Refuses unless the
+        /// door's socket exists (proxd running with `ssh_agent_forward_seat`
+        /// set); `enable` cannot check that the door is ARMED. Switching an
+        /// existing include between the two variants needs `--force`. Unix
+        /// only.
+        #[arg(long)]
+        identity_agent: bool,
     },
 }

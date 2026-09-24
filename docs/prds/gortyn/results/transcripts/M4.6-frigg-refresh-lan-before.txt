@@ -1,0 +1,12 @@
+# M4.6-frigg-refresh-lan-before — 2026-09-23T17:39:21Z from thor 192.168.1.35, tools tree 18756c41d9b4c3c8e6538191aaa3bcd50c8c71cd
+--- nc -z 192.168.1.21 22
+Connection to 192.168.1.21 port 22 [tcp/ssh] succeeded!
+OPEN (expected after the legacy revert)
+--- ssh-keyscan LAN (host keys served on the LAN)
+3072 SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY 192.168.1.21 (RSA)
+256 SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk 192.168.1.21 (ECDSA)
+256 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA 192.168.1.21 (ED25519)
+--- scanner (no gate flag): frigg only
+# ssh-exposure (port 22, record)
+frigg          linux    external[v4=open v6=absent]  on-node[wildcard]
+scan rc=0

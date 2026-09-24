@@ -121,4 +121,10 @@ message HarnessRecipeProto {
   reserved 15 to 24;
   // Explicit opt-in. Old descriptors decode false.
   bool agent_brokering = 25;
+  // gortyn/4.3: the key-holding seat this recipe's agent door forwards to.
+  // Requires `agent_brokering`; a canonical lowercase hyphenated device uuid
+  // (the recipe layer REFUSES another spelling rather than rewriting it —
+  // `content_hash` is over these encoded bytes). "" = absent = the local
+  // upstream, so old descriptors decode absent.
+  string agent_forward_target = 26;
 }

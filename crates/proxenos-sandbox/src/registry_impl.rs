@@ -421,15 +421,29 @@ mod tests {
             Mount::DaemonSocket,
             Mount::AgentSocket {
                 capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+                forward_target_device_uuid: None,
+                forward_capability_id: None,
             },
         ];
         let unresolved = [Mount::AgentSocket {
             capability_id: None,
+            forward_target_device_uuid: None,
+            forward_capability_id: None,
+        }];
+        // gortyn/4.3: a FORWARDING directive is the same platform answer.
+        let forwarding = [Mount::AgentSocket {
+            capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+            forward_target_device_uuid: Some("6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b".into()),
+            forward_capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
         }];
         let without = [Mount::DaemonSocket, Mount::InferenceSocket];
 
         let refuses_here = cfg!(target_os = "windows");
-        for (label, mounts) in [("resolved", &with[..]), ("unresolved", &unresolved[..])] {
+        for (label, mounts) in [
+            ("resolved", &with[..]),
+            ("unresolved", &unresolved[..]),
+            ("forwarding", &forwarding[..]),
+        ] {
             let verdict = agent_socket_refused_by_platform(mounts);
             assert_eq!(verdict.is_some(), refuses_here, "{label}: {verdict:?}");
             if let Some(refusal) = verdict {

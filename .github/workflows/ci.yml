@@ -179,6 +179,20 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: spike check (the ceremony tools build)
+        # `spikes/iroh-mesh` is its own workspace, so no `--workspace` step
+        # compiles it — yet `mesh-root` and the three verifier examples are what
+        # every fleet ceremony runs, and they path-depend on proxenos-ipc/-mesh.
+        # gortyn/4.1 changed `MeshStream` and the tools stayed broken for four
+        # milestones, found only mid-ceremony. `check`, not clippy: the spike is
+        # not held to `-D warnings`. Scoped to the lib + the four load-bearing
+        # targets, so a dead experiment bin cannot red a PR. The quarantine's
+        # purpose is untouched: iroh's unstable feature stays out of the root
+        # lock and out of `cargo deny`. Mirrors the step in scripts/gate.sh.
+        run: >-
+          cargo check --manifest-path spikes/iroh-mesh/Cargo.toml
+          --lib --bin mesh-root --example verify_snapshot
+          --example verify_grant_set --example dump_members
       - name: test (nextest, serial-sandboxes enforced)
         # PROXENOS_REQUIRE_LANDLOCK turns every `DEFERRED[landlock-unenforceable]`
         # self-skip into a hard failure. The 9p share-confinement tests are the
@@ -667,6 +681,9 @@ jobs:
         run: |
           cargo test -p proxenos-app --lib
           git diff --exit-code src/lib/bindings
+          # `git diff` misses a binding the export wrote that was never committed.
+          untracked="$(git ls-files --others --exclude-standard -- src/lib/bindings)"
+          [ -z "$untracked" ] || { printf 'untracked binding: %s\n' $untracked; exit 1; }
       - name: Type-check (svelte-check + tsc)
         run: bun run check
       - name: Production build
@@ -1528,13 +1545,39 @@ jobs:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in
     # tools/tracker/README.md). The sync half runs from tracker.yml on main,
     # not here — this job only keeps the source-of-truth docs parseable.
+    #
+    # The referenced evidence records ride here too (tools/evidence/README.md):
+    # each indexes its PRD's close texts at a PINNED rev, so the check reads
+    # git history — hence the full-depth checkout, on this job only. Unlike the
+    # older per-milestone validators, which compare a record to static
+    # transcripts and stay author-side, this one guards records that do not
+    # exist yet, and that only bites if it runs unprompted on every push.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # a record's rev must resolve and be an ancestor of HEAD
       - name: tracker lint
         run: node tools/tracker/tracker.mjs lint
+      - name: evidence self-test
+        run: node tools/evidence/evidence.mjs --self-test
+      - name: evidence self-test under a hook's GIT_DIR
+        # The pre-push hook runs the self-test with git's exported GIT_DIR;
+        # an inherited one outranks `-C` and would aim the fixture's init,
+        # commits and orphan checkout at the pushed repository. A sentinel
+        # stands in for it and must come out untouched.
+        run: |
+          sentinel="$(mktemp -d)"
+          git init -q -b main "$sentinel"
+          git -C "$sentinel" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m sentinel
+          snap() { git -C "$sentinel" for-each-ref --format='%(refname) %(objectname)'; git -C "$sentinel" symbolic-ref HEAD; git -C "$sentinel" status --porcelain; }
+          before="$(snap)"
+          GIT_DIR="$sentinel/.git" node tools/evidence/evidence.mjs --self-test
+          [ "$before" = "$(snap)" ] || { echo "the self-test wrote into the repository GIT_DIR named"; exit 1; }
+      - name: evidence records
+        run: node tools/evidence/evidence.mjs validate
 
   agent-hooks:
     # Self-tests for the PreToolUse hooks under .claude/hooks/. Every hook

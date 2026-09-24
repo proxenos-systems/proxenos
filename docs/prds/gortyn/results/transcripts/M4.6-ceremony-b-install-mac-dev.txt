@@ -1,0 +1,6 @@
+# install b — mac-dev (compose host) snapshot then set — t_drop 2026-09-23T20:43:39.414081Z
+dropped; 2026-09-23T20:43:39.443064Z
+ee46139c1d8cd041d09ea0bd9ecfd44f5cfa3f8afd395983db8ba7e69148f9db  /Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin
+84d706cc0b4e5371d0d206ceee861809d29c6e6bbcb36eff32848ea2b7f4cbe7  /Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+## daemon pid (no restart)
+23594

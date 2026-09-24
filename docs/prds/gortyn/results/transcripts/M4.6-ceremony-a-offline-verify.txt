@@ -1,0 +1,45 @@
+# offline verify A — 2026-09-23T20:10:26Z — BEFORE any install; root = the fleet's INSTALLED root-pub.sec1 (mac-dev), tools = the H0-built hashed copies
+## root: installed vs exported
+IDENTICAL 9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c
+## artifact hashes
+c2fc54986c847fd213f8da57d4466158542ac0c2e537c81a8bb6e7da15dbe39e  request-24.json
+2cf8daa9743d25cbebe33d63ff02274be283a165747fbf6661ab1b48f532311b  snapshot-24.bin
+fea3d5fbe304e29e1274fec474e9f0daab52348680a9efa812e988e5a980f025  grant-set-6.bin
+## verify_snapshot (production)
+exit=0
+{"verified":true,"epoch":24,"admitted":9,"rejected":0}
+## dump_members
+exit=0
+## verify_grant_set, per member uuid
+(eval):9: file name too long: /Users/dustin/grant-evidence/4.6/s7c/verify-set-6-cf1ebff8-bbb2-4092-9e15-757a3ee240bf 7498fc38-675a-44c5-855a-3bfe6c8f5291 23ce9d5d-e370-4b66-94c0-76ee83475710 e1f22cd0-d1a9-400d-96c3-15a3c756f2bf 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 c41d6486-5f89-4b3e-9e51-357baef8e1da 6060a0f4-f377-446e-bf5f-0258acbb48f4 9b412944-0cff-47cc-a1d8-9da529b81d41.json
+jq: error: Could not open file /Users/dustin/grant-evidence/4.6/s7c/verify-set-6-cf1ebff8-bbb2-4092-9e15-757a3ee240bf 7498fc38-675a-44c5-855a-3bfe6c8f5291 23ce9d5d-e370-4b66-94c0-76ee83475710 e1f22cd0-d1a9-400d-96c3-15a3c756f2bf 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 c41d6486-5f89-4b3e-9e51-357baef8e1da 6060a0f4-f377-446e-bf5f-0258acbb48f4 9b412944-0cff-47cc-a1d8-9da529b81d41.json: File name too long
+cf1ebff8-bbb2-4092-9e15-757a3ee240bf 7498fc38-675a-44c5-855a-3bfe6c8f5291 23ce9d5d-e370-4b66-94c0-76ee83475710 e1f22cd0-d1a9-400d-96c3-15a3c756f2bf 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 c41d6486-5f89-4b3e-9e51-357baef8e1da 6060a0f4-f377-446e-bf5f-0258acbb48f4 9b412944-0cff-47cc-a1d8-9da529b81d41 exit=1 
+## verify_grant_set, per member uuid (re-run: the first loop did not split the list)
+cf1ebff8-bbb2-4092-9e15-757a3ee240bf exit=0 {"verified":true,"seq":6,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790194148}
+7498fc38-675a-44c5-855a-3bfe6c8f5291 exit=0 {"verified":true,"seq":6,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790194148}
+23ce9d5d-e370-4b66-94c0-76ee83475710 exit=0 {"verified":true,"seq":6,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790194148}
+e1f22cd0-d1a9-400d-96c3-15a3c756f2bf exit=0 {"verified":true,"seq":6,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790194148}
+605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 exit=0 {"verified":true,"seq":6,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790194148}
+47a22b92-ecae-4dfc-8e0b-028ea98c47c9 exit=0 {"verified":true,"seq":6,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790194148}
+c41d6486-5f89-4b3e-9e51-357baef8e1da exit=0 {"verified":true,"seq":6,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790194148}
+6060a0f4-f377-446e-bf5f-0258acbb48f4 exit=0 {"verified":true,"seq":6,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790194148}
+9b412944-0cff-47cc-a1d8-9da529b81d41 exit=0 {"verified":true,"seq":6,"scope_device_uuid":null,"record_count":10,"dropped_unverifiable":0,"issued_at_unix":1790194148}
+## dump_members
+{"epoch":24,"member_count":9}
+# P5-equivalent semantic checks — 2026-09-23T20:10:58Z
+## signed seq-6 records == manifest grants-seq6.json (every field; canonical sort; null ≡ absent)
+EQUAL (10 records)
+## signed seq-6 carried records == signed seq-5 records (the 9 carried; seq 5 minus -demo)
+EQUAL (9 carried)
+## ids: seq5 -> seq6
+sed: 2: "s/^\t/  added   /; t; s ...": undefined label '; s/^/  revoked /'
+## members join 23 x 24 on (device_uuid, endpoint_id, capability_pubkey)
+9 carried identical, 0 new, 0 dropped
+## snapshot verdict
+{"verified":true,"epoch":24,"member_count":9,"policy":"production","admitted":9}
+## issued_at (set)
+2026-09-23T20:09:08Z
+## cert not_after = issued_at + 30 d (the signer constant) → 2026-10-23T20:09:08Z (read back from K's grant.set_aging at install)
+## ids: seq5 -> seq6 (re-run: BSD sed)
+  revoked: agent-fwd-odin-dev-from-mac-dev-demo 
+  added:   agent-fwd-odin-dev-from-odin-detach 

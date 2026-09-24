@@ -1,0 +1,34 @@
+#!/bin/bash
+# gortyn/4 fleet-ops independent fingerprint check. Run by the OPERATOR, not the composing session:
+#   bash ~/grant-evidence/4-ops/ops-fpcheck.sh 'SHA256:<agent-door-scratch-thor fingerprint as the Bitwarden item shows it>'
+# Compares the SIGNED grant-set-5's decoded fingerprints (verify-set-5.json) against references read FRESH here:
+# odin-dev's agent, thor's Bitwarden agent + the typed item value, api.github.com/meta, frigg's host keys (on-box AND mac-dev's pin store).
+# Any MISMATCH => install nothing.
+set -u
+EV=~/grant-evidence/4-ops; V="$EV/verify-set-5.json"
+ITEM="${1:?usage: ops-fpcheck.sh 'SHA256:<thor scratch key fingerprint from the Bitwarden item>'}"
+FRIGG_UUID=6060a0f4-f377-446e-bf5f-0258acbb48f4
+rec() { jq -r --arg id "$1" --arg f "$2" '.records[]|select(.grant_id==$id).binding[$f][]' "$V" | sort; }
+ck() { [ "$2" = "$3" ] && echo "fp $1 signed=$(echo $2|tr '\n' ' ') source=$4 MATCH" || { echo "fp $1 source=$4 MISMATCH"; diff <(echo "$2") <(echo "$3"); BAD=1; }; }
+BAD=0
+echo "# ops-fpcheck — $(date -u +%FT%TZ) — signed grant-set-5 vs independent references"
+ODIN_AGENT=$(ssh -o BatchMode=yes odin-dev 'SSH_AUTH_SOCK=/run/user/1000/ssh-agent.socket ssh-add -l')
+for pair in counted:agent-fwd-counted-2026-09 control:agent-fwd-control-2026-09 demo:agent-fwd-demo-2026-09; do
+  id="agent-fwd-odin-dev-from-mac-dev-${pair%%:*}"; name="${pair##*:}"
+  ck "$id key" "$(rec "$id" key_fingerprints)" "$(echo "$ODIN_AGENT" | awk -v n="$name" '$3==n{print $2}')" "odin-dev-agent-fresh($name)"
+done
+THOR_K=$(ssh-add -L | grep -F agent-door-scratch-thor-2026-09 | ssh-keygen -lf - | awk '{print $2}')
+for id in agent-fwd-mac-dev-from-odin-dev ssh-signing-mac-dev-github-2; do
+  ck "$id key" "$(rec "$id" key_fingerprints)" "$THOR_K" "thor-agent-fresh"
+  ck "$id key" "$(rec "$id" key_fingerprints)" "$ITEM" "bitwarden-item-typed"
+done
+META=$(curl -fsS https://api.github.com/meta | jq -r '.ssh_key_fingerprints[]' | sed 's/^/SHA256:/' | sort)
+ck "ssh-signing-mac-dev-github-2 dest" "$(rec ssh-signing-mac-dev-github-2 dest_hostkey_fingerprints)" "$META" "api.github.com/meta-fresh"
+FRIGG_BOX=$(ssh -o BatchMode=yes frigg-mesh 'for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $f; done' | awk '{print $2}' | sort)
+FRIGG_PIN=$(grep -F "$FRIGG_UUID.mesh" ~/.proxenos/selfhost/state/ssh/host-pins | ssh-keygen -lf - | awk '{print $2}' | sort)
+for id in agent-fwd-odin-dev-from-mac-dev-counted agent-fwd-odin-dev-from-mac-dev-control agent-fwd-odin-dev-from-mac-dev-demo agent-fwd-mac-dev-from-odin-dev; do
+  ck "$id dest" "$(rec "$id" dest_hostkey_fingerprints)" "$FRIGG_BOX" "frigg-on-box-fresh"
+  ck "$id dest" "$(rec "$id" dest_hostkey_fingerprints)" "$FRIGG_PIN" "mac-dev-pin-store"
+  ck "$id requester" "$(rec "$id" requester_device_uuids)" "$([ "$id" = agent-fwd-mac-dev-from-odin-dev ] && echo c41d6486-5f89-4b3e-9e51-357baef8e1da || echo 47a22b92-ecae-4dfc-8e0b-028ea98c47c9)" "seat-uuid(fleet status)"
+done
+[ $BAD = 0 ] && echo "RESULT: ALL MATCH" || echo "RESULT: MISMATCH — INSTALL NOTHING"

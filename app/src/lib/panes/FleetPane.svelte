@@ -623,8 +623,11 @@
         {#each status.peers as p (p.device_uuid)}
           <tr>
             <td>
-              <span class="mono" title={`${p.device_uuid}\n${p.endpoint_id}`}>
-                {shortId(p.device_uuid)}
+              <!-- The FULL device id, selected whole by one click: it is
+                   what a recipe's "Forward signing to another device" takes,
+                   and a pasted prefix is refused at save. -->
+              <span class="mono device-id" title={`endpoint ${p.endpoint_id}`}>
+                {p.device_uuid}
               </span>
               {#if userByUuid.get(p.device_uuid)}
                 <span class="muted">{userByUuid.get(p.device_uuid)}</span>
@@ -1194,6 +1197,11 @@
 
   .facts dt {
     color: var(--fg-muted);
+  }
+
+  .device-id {
+    user-select: all;
+    -webkit-user-select: all;
   }
 
   .facts dd {

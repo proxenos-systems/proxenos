@@ -1,0 +1,21 @@
+2026-09-23T20:01:46Z
+# compose — epoch 23→24, grant seq 5→6 (ceremony A: omit …-demo, add …-detach)
+/Users/dustin/m24-artifacts/snapshot-23.bin: epoch 23, 9 installed member(s) (structural decode — the phone's baseline diff is the gate)
+existing: cf1ebff8-bbb2-4092-9e15-757a3ee240bf (keys verbatim from the installed cert)
+existing: 7498fc38-675a-44c5-855a-3bfe6c8f5291 (keys verbatim from the installed cert)
+existing: 23ce9d5d-e370-4b66-94c0-76ee83475710 (keys verbatim from the installed cert)
+existing: e1f22cd0-d1a9-400d-96c3-15a3c756f2bf (keys verbatim from the installed cert)
+existing: 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 (keys verbatim from the installed cert)
+existing: 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 (keys verbatim from the installed cert)
+existing: c41d6486-5f89-4b3e-9e51-357baef8e1da (keys verbatim from the installed cert)
+existing: 6060a0f4-f377-446e-bf5f-0258acbb48f4 (keys verbatim from the installed cert)
+existing: 9b412944-0cff-47cc-a1d8-9da529b81d41 (keys verbatim from the installed cert)
+/Users/dustin/m24-artifacts/grant-set-5.bin: installed grant seq 5, 10 record(s) (structural decode — the phone's floor and the narrow-only parents)
+grants: replace — 10 record(s), installed_seq floor 5, 9 carried id(s) checked narrow-only through mint_compare (an unchanged record passes); revocation is by omission (1 installed id(s) not carried forward)
+wrote /Users/dustin/grant-evidence/4.6/request-24.json (version 5, installed_epoch 23, 9 existing, 0 new, 1 relays, grants replace(10 records), fresh ceremony_id)
+exit=0
+## hashes
+18dfdc6b57f02c811de7e1f306db8601fd61cf617a168bd5c9914bf244d2191a  /Users/dustin/grant-evidence/4.6/grants-seq6.json
+c2fc54986c847fd213f8da57d4466158542ac0c2e537c81a8bb6e7da15dbe39e  /Users/dustin/grant-evidence/4.6/request-24.json
+## request summary
+{"version":5,"installed_epoch":23,"existing":9,"new":0,"relays":1,"op":"replace","installed_seq":5,"records":10}

@@ -1,0 +1,30 @@
+=== odin-dev — 2026-09-21T18:02:55Z
+odin
+/home/dustin/.proxenos/selfhost/bin/proxd-a2215e4
+/var/home/dustin/.proxenos/selfhost/bin/proxd-a2215e4
+no [grants] table (off)
+0
+b7bbc51e7d9f34a1e7c2f059c22a2d57f44f64198253ed8736dee6bd1d602c00  /home/dustin/.proxenos/selfhost/state/mesh/snapshot.bin
+3365d790fc7d94ebbeac3849336c1bad503f34c7e02b492fe7ff1f3744a035f2  /home/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+  "device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+  "installed_epoch": 22,
+=== frigg-mesh — 2026-09-21T18:02:55Z
+frigg
+/var/home/core/.proxenos/selfhost/bin/proxd-ddd6922
+/var/home/core/.proxenos/selfhost/bin/proxd-ddd6922
+no [grants] table (off)
+0
+b7bbc51e7d9f34a1e7c2f059c22a2d57f44f64198253ed8736dee6bd1d602c00  /var/home/core/.proxenos/selfhost/state/mesh/snapshot.bin
+3365d790fc7d94ebbeac3849336c1bad503f34c7e02b492fe7ff1f3744a035f2  /var/home/core/.proxenos/selfhost/state/mesh/grant-set.bin
+  "device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+  "installed_epoch": 22,
+=== fulla-mesh — 2026-09-21T18:02:55Z
+Fulla.local
+/Users/proxenos/.proxenos/selfhost/bin/proxd-ddd6922
+/Users/proxenos/.proxenos/selfhost/bin/proxd-ddd6922
+no [grants] table (off)
+0
+b7bbc51e7d9f34a1e7c2f059c22a2d57f44f64198253ed8736dee6bd1d602c00  /Users/proxenos/.proxenos/selfhost/state/mesh/snapshot.bin
+3365d790fc7d94ebbeac3849336c1bad503f34c7e02b492fe7ff1f3744a035f2  /Users/proxenos/.proxenos/selfhost/state/mesh/grant-set.bin
+  "device_uuid": "9b412944-0cff-47cc-a1d8-9da529b81d41",
+  "installed_epoch": 22,

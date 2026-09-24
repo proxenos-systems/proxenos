@@ -1,0 +1,14 @@
+## read-back b x — 2026-09-23T20:44:07Z
+-- mesh.snapshot_installed (newest two)
+{"sequence":3780,"timestamp":"2026-09-23T20:23:32.846397176Z","payload":{"epoch":23,"members":9,"source":"file"}}
+{"sequence":3783,"timestamp":"2026-09-23T20:23:33.840892864Z","payload":{"epoch":24,"members":9,"source":"coordinator"}}
+-- grant.set_installed (newest two)
+{"sequence":3509,"timestamp":"2026-09-23T18:17:55.933640918Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790015360,"records_verified":10,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"7498fc38-675a-44c5-855a-3bfe6c8f5291","seq":5,"source":"file"}}
+{"sequence":3781,"timestamp":"2026-09-23T20:23:32.863510974Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790015360,"records_verified":10,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"7498fc38-675a-44c5-855a-3bfe6c8f5291","seq":5,"source":"file"}}
+-- grant.set_aging (newest two)
+{"sequence":3510,"timestamp":"2026-09-23T18:17:55.933788534Z","payload":{"age_secs":172115,"ceiling_source":"local","cert_not_after_unix":1792607360,"effective_ceiling_secs":7776000,"issued_at_unix":1790015360,"seq":5}}
+{"sequence":3782,"timestamp":"2026-09-23T20:23:32.863847292Z","payload":{"age_secs":179652,"ceiling_source":"local","cert_not_after_unix":1792607360,"effective_ceiling_secs":7776000,"issued_at_unix":1790015360,"seq":5}}
+-- grant.set_rejected (total; expect 0)
+0
+-- tag 98
+{"device_uuid":"7498fc38-675a-44c5-855a-3bfe6c8f5291","installed_epoch":24,"members":9}

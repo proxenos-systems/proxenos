@@ -74,13 +74,16 @@ pub use listener::default_pipe_name;
 #[cfg(unix)]
 pub use listener::{UnixAcceptSupport, default_socket_path};
 #[cfg(any(unix, windows))]
+pub use listener::{agent_door_socket_path, runtime_dir_listeners};
+#[cfg(any(unix, windows))]
 pub use peer::PeerInfo;
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(feature = "mesh")]
 pub use transport::{
-    AdmissionHook, CloseCause, IrohConn, IrohTransport, MembershipView, MeshConn, MeshError,
-    MeshId, MeshStream, MeshTransport, PathKind, PathMetrics,
+    AdmissionHook, CloseCause, IrohBiStream, IrohConn, IrohTransport, MembershipView, MeshConn,
+    MeshError, MeshId, MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream,
+    STREAM_RESET_PROTOCOL_ERROR,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
 #[cfg(unix)]

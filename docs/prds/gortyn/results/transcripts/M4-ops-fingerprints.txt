@@ -1,0 +1,22 @@
+# ops-fpcheck — 2026-09-21T18:32:31Z — signed grant-set-5 vs independent references
+fp agent-fwd-odin-dev-from-mac-dev-counted key signed=SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc  source=odin-dev-agent-fresh(agent-fwd-counted-2026-09) MATCH
+fp agent-fwd-odin-dev-from-mac-dev-control key signed=SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w  source=odin-dev-agent-fresh(agent-fwd-control-2026-09) MATCH
+fp agent-fwd-odin-dev-from-mac-dev-demo key signed=SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU  source=odin-dev-agent-fresh(agent-fwd-demo-2026-09) MATCH
+fp agent-fwd-mac-dev-from-odin-dev key signed=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY  source=thor-agent-fresh MATCH
+fp agent-fwd-mac-dev-from-odin-dev key signed=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY  source=bitwarden-item-typed MATCH
+fp ssh-signing-mac-dev-github-2 key signed=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY  source=thor-agent-fresh MATCH
+fp ssh-signing-mac-dev-github-2 key signed=SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY  source=bitwarden-item-typed MATCH
+fp ssh-signing-mac-dev-github-2 dest signed=SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s  source=api.github.com/meta-fresh MATCH
+fp agent-fwd-odin-dev-from-mac-dev-counted dest signed=SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk  source=frigg-on-box-fresh MATCH
+fp agent-fwd-odin-dev-from-mac-dev-counted dest signed=SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk  source=mac-dev-pin-store MATCH
+fp agent-fwd-odin-dev-from-mac-dev-counted requester signed=47a22b92-ecae-4dfc-8e0b-028ea98c47c9  source=seat-uuid(fleet status) MATCH
+fp agent-fwd-odin-dev-from-mac-dev-control dest signed=SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk  source=frigg-on-box-fresh MATCH
+fp agent-fwd-odin-dev-from-mac-dev-control dest signed=SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk  source=mac-dev-pin-store MATCH
+fp agent-fwd-odin-dev-from-mac-dev-control requester signed=47a22b92-ecae-4dfc-8e0b-028ea98c47c9  source=seat-uuid(fleet status) MATCH
+fp agent-fwd-odin-dev-from-mac-dev-demo dest signed=SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk  source=frigg-on-box-fresh MATCH
+fp agent-fwd-odin-dev-from-mac-dev-demo dest signed=SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk  source=mac-dev-pin-store MATCH
+fp agent-fwd-odin-dev-from-mac-dev-demo requester signed=47a22b92-ecae-4dfc-8e0b-028ea98c47c9  source=seat-uuid(fleet status) MATCH
+fp agent-fwd-mac-dev-from-odin-dev dest signed=SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk  source=frigg-on-box-fresh MATCH
+fp agent-fwd-mac-dev-from-odin-dev dest signed=SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk  source=mac-dev-pin-store MATCH
+fp agent-fwd-mac-dev-from-odin-dev requester signed=c41d6486-5f89-4b3e-9e51-357baef8e1da  source=seat-uuid(fleet status) MATCH
+RESULT: ALL MATCH

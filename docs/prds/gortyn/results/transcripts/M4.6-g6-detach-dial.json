@@ -1,0 +1,15 @@
+{
+  "leg": "detach",
+  "role": "dial",
+  "reason": "revoked",
+  "dialer_seat": "x",
+  "peer_hex": "718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8",
+  "t_ssh_start": "2026-09-23T20:42:30.607000Z",
+  "t_close_observed": "2026-09-23T20:42:34.424957Z",
+  "t_ssh_exit": "2026-09-23T20:42:34.625445Z",
+  "close_line": "2026-09-23T20:42:34.274212Z  INFO mesh: conn_closed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 direction=we_dialed reason=peer_closed(code=2, reason=\"revoked\")",
+  "ssh_exit": 255,
+  "ssh_signal": null,
+  "ssh_stderr": "sign_and_send_pubkey: signing failed for ED25519 \"/home/dustin/.ssh/agent-fwd-detach-2026-09.pub\" from agent: agent refused operation\r\ncore@6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).",
+  "aborted": null
+}

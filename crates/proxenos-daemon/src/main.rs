@@ -20,8 +20,19 @@ mod a2a;
 // has no agent transport (the HCS tier refuses the directive typed).
 #[cfg(unix)]
 mod agent;
+// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `cfg(unix)` for the
+// same reason the local door is — it drives the same upstream Unix agent
+// socket — which is also why a Windows seat never offers the tenant
+// (PRD decision 13) rather than offering it and refusing.
 mod cli;
 mod config;
+// Unix because a Windows seat never offers the tenant (PRD decision 13), AND
+// `feature = "mesh"` because the whole module — handler, session and tests —
+// speaks `proxenos_mesh`'s seam types, which the `--no-default-features`
+// opt-out does not link. The Unix gate alone compiles on every developer's
+// machine and fails only on CI's no-mesh lane.
+#[cfg(all(unix, feature = "mesh"))]
+mod mesh_agent;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
 // the plane exists on every seat, mesh or not, and answers honestly on a
 // mesh-less one rather than being structurally absent.
@@ -117,6 +128,14 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // gortyn/4.6 review F-20: a launchd-started proxd inherits a soft
+    // RLIMIT_NOFILE of 256, and a serving seat alone may hold 128 upstream
+    // agent sockets. Raised here, before the store opens and before any
+    // listener binds, so no descriptor-holding subsystem ever runs under 256.
+    // Linux raises its own limit beside the Firecracker tier.
+    #[cfg(target_os = "macos")]
+    raise_nofile_soft_limit_macos();
+
     // byzantion/1.3: `[mesh]` table presence = mesh on (file-only keys — no
     // flag, no env). A mesh-less (--no-default-features) build refuses a
     // mesh-enabled config LOUDLY: silently ignoring the table would betray
@@ -124,6 +143,63 @@ async fn main() -> anyhow::Result<()> {
     let mesh_file = launch.mesh;
     #[cfg(not(feature = "mesh"))]
     config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
+
+    // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_agent` names
+    // a SECOND prerequisite (a resolvable upstream agent) and a platform the
+    // tenant does not exist on, and both refuse here — before the store opens,
+    // and before anything can bind an ALPN this seat could not serve.
+    config::refuse_serve_agent_if_unsatisfiable(
+        &mesh_file,
+        launch.ssh_agent_socket.as_deref(),
+        cfg!(target_os = "windows"),
+    )?;
+
+    // gortyn/4.4 P4-48: the same doctrine one key later, for the DIALING half.
+    // `ssh_agent_forward_seat` names the seat this daemon's host-side agent door
+    // forwards to; it refuses here — before the store opens — on a platform
+    // without the door, on a non-canonical uuid, or without a [mesh] table.
+    // Whether the seat is THIS seat cannot be judged yet: the local uuid exists
+    // only after the boot snapshot installs inside `MeshSupervisor::start`, so
+    // that check is the door's, not startup's.
+    config::refuse_forward_seat_if_unsatisfiable(
+        launch.ssh_agent_forward_seat.as_ref(),
+        mesh_file.is_some(),
+        cfg!(target_os = "windows"),
+    )?;
+    // The daemon's listen path, computed ONCE, here: the host agent door is its
+    // sibling, so the door's early refusal below and the listener's bind much
+    // later must name the same path. On Windows the daemon listens on a named
+    // pipe — no uid, no on-disk socket path.
+    #[cfg(unix)]
+    let uid = rustix::process::getuid().as_raw();
+    #[cfg(unix)]
+    let socket_path = default_socket_path(uid);
+    #[cfg(unix)]
+    if launch.ssh_agent_forward_seat.is_some() {
+        // A path over `sun_path` would otherwise surface at bind time as a bare
+        // `InvalidInput` naming neither the length nor the remedy.
+        let door = agent::host_door::door_path_beside(&socket_path)?;
+        config::refuse_door_path_if_too_long(&door, config::SUN_PATH_LEN)?;
+        config::refuse_upstream_if_door(
+            launch.ssh_agent_socket.as_deref(),
+            launch.ssh_agent_socket_source,
+            &door,
+        )?;
+        // Fail FAST on a runtime directory the door will refuse to bind in.
+        // The bind's own check is ~1,700 lines away, after
+        // `reconcile_at_startup` has orphaned every live sandbox — and with
+        // neither XDG_RUNTIME_DIR nor TMPDIR set (a systemd SYSTEM unit, sudo,
+        // cron) the `/tmp` fallback refuses every time, so under a restart
+        // loop that would be orphan-and-die forever.
+        if let Some(runtime_dir) = door.parent() {
+            agent::host_door::verify_parent(runtime_dir, uid)?;
+            config::refuse_runtime_dir_if_in_state_dir(runtime_dir, &state_dir)?;
+        }
+        // And on the PATH itself, for the same reason: a file or a symlink
+        // there refuses at the bind, which is too late. A socket, stale or
+        // live, is the bind's to probe and replace.
+        agent::host_door::classify_door_path(&door)?;
+    }
 
     // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
     // honour — arming without enrollment, an unparseable posture, a zero
@@ -651,25 +727,39 @@ async fn main() -> anyhow::Result<()> {
         launch.ssh_agent_socket_source.describe(),
     )
     .await;
+    // gortyn/4.3: the forwarding door's view of the mesh, late-bound like
+    // `kernel.ssh_dialer` — the doors are built here and the supervisor starts
+    // far below. Until it lands (and forever, on a seat whose mesh never
+    // comes up) a forwarded request is refused `peer_unreachable`.
     #[cfg(unix)]
-    let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
-        Arc::new(agent::AgentBroker {
+    let agent_forwarder = agent::forward::ForwarderSlot::default();
+    #[cfg(unix)]
+    let agent_work = tokio_util::task::TaskTracker::new();
+    // gortyn/4.4: the HOST door serves through this same value, so it is built
+    // concretely and then erased into the sink. `AgentDoors` gains no field for
+    // it — the host door is an ASKER the caller supplies per connection, not a
+    // second sink (P4-31: the three `AgentDoors` literals stay byte-unchanged).
+    #[cfg(unix)]
+    let agent_doors = agent::forward::AgentDoors {
+        broker: agent::AgentBroker {
             upstream: launch.ssh_agent_socket.clone(),
+            // gortyn/4.3: `[mesh]` presence IS mesh-on (byzantion/1.3), and
+            // a mesh-less build has already refused a mesh config above
+            // (`refuse_mesh_config_if_unbuilt`), so this cannot be true on
+            // a build that could not dial — no feature conjunct needed.
+            mesh_configured: mesh_file.is_some(),
             plane: grant_plane.clone(),
             audit: audit.clone(),
             capabilities: capabilities.clone(),
             shutdown: shutdown.clone(),
+            work: agent_work.clone(),
             pins: ssh_pins.clone(),
-        });
-    // Compute the daemon's listen path here (before constructing
-    // the native-Linux backend) so the backend can record it for
-    // the bind-mount into every sandbox at
-    // `/run/proxenos/daemon.sock` (4.4c-1). On Windows the daemon
-    // listens on a named pipe — no uid, no on-disk socket path.
+        },
+        forwarder: agent_forwarder.clone(),
+    };
     #[cfg(unix)]
-    let uid = rustix::process::getuid().as_raw();
-    #[cfg(unix)]
-    let socket_path = default_socket_path(uid);
+    let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
+        Arc::new(agent_doors.clone());
     #[cfg(windows)]
     let pipe_name = default_pipe_name();
 
@@ -1296,12 +1386,19 @@ async fn main() -> anyhow::Result<()> {
     // gortyn/2.2 P2-11: the ssh host-key pin store, on every daemon (mesh
     // or not — the fleet_view idiom); the ssh doors refuse `unavailable`
     // when it is unset, so this set is load-bearing.
-    let _ = kernel.ssh_pins.set(ssh_pins);
+    let _ = kernel.ssh_pins.set(ssh_pins.clone());
     // gortyn/3.2 S9: the state dir, the N12 hook-path warn's third hook. Any
     // bind over it, read-only included, exposes every sandbox's control
     // sockets; a writable bind also exposes the daemon's store to changes.
     // Advisory: unset only silences that one hook.
-    let _ = kernel.state_dir.set(state_dir.clone());
+    //
+    // ABSOLUTE, because N12's overlap rule is lexical and a bind path is
+    // absolute: a relative `--state-dir` would never overlap one, and the warn
+    // would silently never fire (review F-53). `..` is left for N12's own
+    // normalizer; this fails only on an unreadable working directory, where
+    // the hook keeps the spelling as given.
+    let n12_state_dir = std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone());
+    let _ = kernel.state_dir.set(n12_state_dir);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no
@@ -1315,6 +1412,58 @@ async fn main() -> anyhow::Result<()> {
     };
     #[cfg(windows)]
     let listener = Listener::bind_pipe(pipe_name).context("bind IPC named-pipe listener")?;
+
+    // gortyn/4.4: the runtime directory, the N12 hook-path warn's fourth hook —
+    // where this daemon's owner-authority listeners live (this socket, and the
+    // host agent door beside it). Taken from the listener's ACTUAL path, never
+    // re-derived from the environment. Advisory: unset (Windows — a named pipe
+    // has no directory) only silences that one hook.
+    //
+    // BOTH spellings, because the overlap rule is lexical: the daemon's string
+    // on macOS is `/var/folders/…/T` and `/var` is a symlink, so an operator's
+    // bind of `/private/var/folders/…/T` would otherwise reach the door with
+    // no WARN. One `canonicalize` at startup, never a probe per create. An
+    // exported-but-empty XDG_RUNTIME_DIR makes the parent the EMPTY path,
+    // which lexically overlaps everything — not a hook, so not set.
+    #[cfg(unix)]
+    if let Some(runtime_dir) = listener.socket_path().parent()
+        && runtime_dir.is_absolute()
+    {
+        let mut spellings = vec![runtime_dir.to_path_buf()];
+        if let Ok(canonical) = std::fs::canonicalize(runtime_dir)
+            && canonical != runtime_dir
+        {
+            spellings.push(canonical);
+        }
+        let _ = kernel.runtime_dir.set(spellings);
+        // With the directory, the hook names the two listeners in it exactly
+        // (the door is derived from this name): a bind BELOW the directory
+        // that names neither reaches neither, and is not warned about.
+        if let Some(name) = listener.socket_path().file_name() {
+            let _ = kernel.ipc_socket_name.set(name.to_owned());
+        }
+    }
+
+    // gortyn/4.4 P4-48: an unset seat means no door, so a socket an earlier run
+    // left behind is removed. AFTER the IPC bind, and named from the listener's
+    // ACTUAL path: a daemon that fails before owning the runtime directory's
+    // name never unlinks a neighbour's door. A leftover is exactly the shape
+    // that makes a still-installed `IdentityAgent` line hide the operator's own
+    // keys instead of failing loudly. Never fails startup.
+    #[cfg(unix)]
+    //
+    // Only in a directory whose SHAPE the door's bind would accept
+    // (`verify_parent`: a real directory, this uid's, private). The set-key
+    // path's other early refusal, PLACEMENT (the runtime directory at or under
+    // --state-dir), is not applied here: this clear judges the directory, not
+    // where it sits.
+    if launch.ssh_agent_forward_seat.is_none()
+        && let Some(door) = proxenos_ipc::agent_door_socket_path(listener.socket_path())
+        && let Some(runtime_dir) = door.parent()
+        && agent::host_door::verify_parent(runtime_dir, uid).is_ok()
+    {
+        config::clear_leftover_door_socket(&door);
+    }
 
     // Phase 4 / milestone 4.5b: a daemon-startup vsock listener is
     // the correct pattern on Linux (where vsock is a generic kernel
@@ -1473,6 +1622,10 @@ async fn main() -> anyhow::Result<()> {
         // once the resolved config exists. gortyn/2.1 adds the handler's two
         // bridge knobs, defaulted here (the wiring-time-default convention).
         let serve_ssh = mesh_file.serve_ssh.unwrap_or(false);
+        // gortyn/4.2: read before the move, like its `serve_ssh` sibling. Its
+        // two prerequisites were already refused at startup, so `true` here
+        // means the handler can be built.
+        let serve_agent = mesh_file.serve_agent.unwrap_or(false);
         let ssh_host_keys_dir = mesh_file
             .ssh_host_keys_dir
             .clone()
@@ -1552,6 +1705,35 @@ async fn main() -> anyhow::Result<()> {
                 ssh_target_port,
             )));
         }
+        // gortyn/4.2: the key-holding seat, on the same fail-closed binding —
+        // the ALPN is offered IFF this handler is configured, so an
+        // unconfigured seat is UNREACHABLE on this plane rather than merely
+        // refusing on it. Like `ssh_handler` it is deliberately NOT gated on
+        // the grant posture: the tenant is inert by REFUSAL, not by absence,
+        // and for a peer requester that refusal is enforced at every posture.
+        //
+        // `cfg(unix)` because the handler drives the same upstream Unix agent
+        // socket the local door does; on Windows `serve_agent` has already
+        // refused startup, so this arm's absence is not a silent second
+        // behaviour.
+        #[cfg(all(unix, feature = "mesh"))]
+        if serve_agent {
+            let upstream = launch
+                .ssh_agent_socket
+                .clone()
+                .expect("serve_agent without an upstream refuses at startup");
+            cfg.agent_handler = Some(std::sync::Arc::new(mesh_agent::KernelAgentHandler::new(
+                grant_plane.clone(),
+                audit.clone(),
+                ssh_pins.clone(),
+                upstream,
+                local_id,
+                agent_work.clone(),
+            )));
+            mesh_agent::warn_live_requester_rows(&grant_plane);
+        }
+        #[cfg(not(unix))]
+        let _ = serve_agent;
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: the refresh task POSTs the FULL SEC1 root key (the
         // hash preimage is the endpoint's auth bar), and `start` consumes the
@@ -1607,6 +1789,13 @@ async fn main() -> anyhow::Result<()> {
                 supervisor.ssh_client(),
                 ssh_flow_audit.clone(),
             )));
+        // gortyn/4.3: the forwarding door's dial seam — wired whenever mesh
+        // is on, like the ssh one and for its reason: a dialer-only seat is
+        // legal, and `serve_agent` gates only the SERVING side.
+        #[cfg(all(unix, feature = "mesh"))]
+        let _ = agent_forwarder.set(std::sync::Arc::new(
+            agent::mesh_forward::MeshAgentForwarder::new(supervisor.agent_client()),
+        ));
         // byzantion/10.5a: the voucher refresh task. Spawned on every mesh
         // seat, like the status wiring and for the same reason — the gate that
         // decides whether it does anything is the seat's relay POSTURE, not a
@@ -1703,6 +1892,7 @@ async fn main() -> anyhow::Result<()> {
                         // wakes the supervisor's sweep so a revocation-by-
                         // omission never waits out a poll tick.
                         Some(supervisor.grant_sweep_client()),
+                        serve_agent,
                         shutdown.clone(),
                     ));
                 }
@@ -1720,6 +1910,56 @@ async fn main() -> anyhow::Result<()> {
         }
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
+    }
+
+    // gortyn/4.4 (P4-48, P4-51): the HOST agent door. Deliberately AFTER the
+    // mesh block and BEFORE "ready".
+    //
+    // After, because "equal to the local seat" can only be judged once the
+    // boot snapshot has installed — that happens synchronously inside
+    // `MeshSupervisor::start`, so `seat_device_uuid()` is `None` until it
+    // returns. Before "ready", because a line that says the daemon is up must
+    // not precede a door that is about to refuse startup.
+    //
+    // `refuse_forward_seat_if_local` runs FIRST. Nothing in the types enforces
+    // that — the bind takes neither the check's output nor the seat — so the
+    // order is pinned by `the_local_seat_check_precedes_the_bind_in_main`, a
+    // scrape of this file. The door is bound
+    // even when the forwarder slot is still empty: a request then refuses
+    // `peer_unreachable`, exactly as a sandbox door's would.
+    #[cfg(unix)]
+    if let Some(seat) = launch.ssh_agent_forward_seat.as_ref() {
+        config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
+        // The LISTENER's path, not a second derivation from the environment:
+        // the door is the sibling of the socket this daemon actually bound.
+        let path = agent::host_door::door_path_beside(listener.socket_path())?;
+        let socket = agent::host_door::bind_door_socket(&path, uid).await?;
+        let door = std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
+        let doors = agent_doors.clone();
+        let arm = door.clone();
+        let handle = agent::open_door(&shutdown, &agent_work, move |stream, stop| {
+            let doors = doors.clone();
+            let arm = arm.clone();
+            async move { doors.serve_host(&arm, stream, stop).await }
+        });
+        tracing::warn!(
+            target: "agent",
+            seat = %seat.device_uuid,
+            source = seat.source.describe(),
+            path = %path.display(),
+            "the host agent door is OPEN: every process at this uid can ask the \
+             named seat to sign, under the owner's capabilities, and its requests \
+             are indistinguishable from the operator's own"
+        );
+        let reader = std::sync::Arc::new(agent::host_door::real_peer_uid);
+        // IN `tasks`, like every other long-lived loop: the shutdown drain
+        // then waits for it, so `DoorSocket`'s identity-checked unlink runs
+        // BEFORE `store.close()` rather than racing a successor daemon, and
+        // a panic in the loop is WARNed instead of vanishing.
+        let stop = shutdown.clone();
+        tasks.spawn(async move {
+            agent::host_door::run_door_accept_loop(socket, handle, reader, stop).await;
+        });
     }
 
     tracing::info!(
@@ -1797,6 +2037,15 @@ async fn main() -> anyhow::Result<()> {
     }
 
     drop(kernel);
+    // A cancelled agent request may leave a spent verdict or judged row in
+    // a detached worker. Door tasks and the serving handler's lifetime guard
+    // also count here, so a producer cannot spawn a writer after this drain.
+    // Do not close the pool merely because the connection drain completed.
+    #[cfg(unix)]
+    {
+        agent_work.close();
+        agent_work.wait().await;
+    }
     #[cfg(feature = "mesh")]
     ssh::drain_flow_audit(ssh_flow_audit, ssh_flow_audit_task).await;
     store.close().await;
@@ -1911,6 +2160,74 @@ fn is_release_signed() -> bool {
         .unwrap_or(false)
 }
 
+/// XNU's `OPEN_MAX` (`<sys/syslimits.h>`), and the soft `RLIMIT_NOFILE` the
+/// macOS daemon asks for at startup.
+///
+/// Not "the hard limit": launchd's hard limit is `RLIM_INFINITY`, and the
+/// POSIX-conformant `setrlimit` refuses a soft limit above
+/// `kern.maxfilesperproc` with `EINVAL` rather than clamping it. `OPEN_MAX` is
+/// the documented ceiling a portable caller may ask for; reading
+/// `kern.maxfilesperproc` would need `sysctlbyname`, which is `unsafe` FFI this
+/// crate does not carry. It is 40x launchd's default of 256, far above the
+/// 128 upstream sockets a serving seat may hold (`mesh_agent`) plus egress's
+/// ~512.
+#[cfg(target_os = "macos")]
+const MACOS_NOFILE_TARGET: u64 = 10_240;
+
+/// The WHOLE `RLIMIT_NOFILE` the macOS daemon should set, given the one it
+/// has: `None` leaves it alone. A `None` limit means "unlimited" (rustix's
+/// representation). The soft limit rises toward `target`, bounded by the
+/// hard limit; nothing is ever lowered; and the hard limit is passed through
+/// UNCHANGED. Lowering it is irreversible for an unprivileged process. Pure,
+/// and it returns the exact struct handed to `setrlimit`, so the table judges
+/// every field the syscall receives.
+// `rustix::process` does not exist on Windows, so the test lanes that
+// table this are the Unix ones.
+#[cfg(any(all(test, unix), target_os = "macos"))]
+fn macos_nofile_rlimit_to_set(
+    before: rustix::process::Rlimit,
+    target: u64,
+) -> Option<rustix::process::Rlimit> {
+    let want = before.maximum.map_or(target, |hard| hard.min(target));
+    match before.current {
+        Some(soft) if soft < want => Some(rustix::process::Rlimit {
+            current: Some(want),
+            maximum: before.maximum,
+        }),
+        _ => None,
+    }
+}
+
+/// Raise this process's soft `RLIMIT_NOFILE` toward [`MACOS_NOFILE_TARGET`]:
+/// the macOS twin of `proxenos_sandbox::backend::raise_nofile_soft_limit`
+/// (gortyn/4.6 review F-20). Best effort: a refusal is a WARN naming the
+/// numbers, never a refusal to start.
+#[cfg(target_os = "macos")]
+fn raise_nofile_soft_limit_macos() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+
+    let before = getrlimit(Resource::Nofile);
+    let Some(new) = macos_nofile_rlimit_to_set(before, MACOS_NOFILE_TARGET) else {
+        return;
+    };
+    match setrlimit(Resource::Nofile, new) {
+        Ok(()) => tracing::info!(
+            soft_before = ?before.current,
+            soft_after = ?new.current,
+            hard = ?before.maximum,
+            "raised RLIMIT_NOFILE"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            soft = ?before.current,
+            hard = ?before.maximum,
+            wanted = ?new.current,
+            "could not raise RLIMIT_NOFILE; under load this daemon may fail with \
+             EMFILE (too many open files). Set NumberOfFiles in the launchd plist."
+        ),
+    }
+}
+
 /// Synthetic probe of the configured storage backend: write a fresh
 /// UUID-suffixed entry, read it back, delete it. Used at daemon
 /// boot to refuse-to-start when the backend is unreachable. The
@@ -1977,6 +2294,203 @@ fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
     }
     sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
     sources
+}
+
+/// `main.rs` with every `//` comment removed, for the source scrapes that pin
+/// main's startup order (gortyn/4.6 review round 2). A scrape matches CODE,
+/// so a commented-out call can never satisfy one. A `//` inside a string
+/// literal is kept (the literal state carries across `\`-continued lines);
+/// a line that held only a comment is dropped, and trailing whitespace is
+/// trimmed. main.rs has no raw strings and no quote char literal; the
+/// self-test below fails if the scan desynchronizes.
+#[cfg(test)]
+fn main_rs_code() -> String {
+    // Spelled as numbers: a quote or backslash literal here would be read by
+    // this very scanner when it scans its own file.
+    const QUOTE: u8 = 0x22;
+    const BACKSLASH: u8 = 0x5c;
+    const SLASH: u8 = 0x2f;
+    let mut code = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for line in include_str!("main.rs").lines() {
+        let bytes = line.as_bytes();
+        let mut cut = bytes.len();
+        for (i, &byte) in bytes.iter().enumerate() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if byte == BACKSLASH {
+                    escaped = true;
+                } else if byte == QUOTE {
+                    in_string = false;
+                }
+            } else if byte == QUOTE {
+                in_string = true;
+            } else if byte == SLASH && bytes.get(i + 1) == Some(&SLASH) {
+                cut = i;
+                break;
+            }
+        }
+        // A `\` at the end of a line inside a string escapes the newline.
+        escaped = false;
+        let kept = line[..cut].trim_end();
+        if kept.is_empty() && cut < bytes.len() {
+            continue;
+        }
+        code.push_str(kept);
+        code.push('\n');
+    }
+    code
+}
+
+/// The scrape helper itself (gortyn/4.6 review round 2): comments go,
+/// code and string literals stay.
+#[cfg(test)]
+mod main_rs_code_tests {
+    #[test]
+    fn main_rs_code_strips_comments_and_keeps_code() {
+        let code = super::main_rs_code();
+        assert!(
+            code.lines()
+                .all(|line| !line.trim_start().starts_with("//")),
+            "a comment line survived"
+        );
+        for kept in [
+            "async fn main() -> anyhow::Result<()> {",
+            "        \"ready\"",
+            "fn main_rs_code_strips_comments_and_keeps_code() {",
+        ] {
+            assert!(code.contains(kept), "code lost: {kept}");
+        }
+        assert!(
+            !code.contains(concat!("the macOS descriptor", " raise")),
+            "a doc comment survived"
+        );
+    }
+}
+
+/// gortyn/4.6 review F-20: the macOS descriptor raise.
+#[cfg(test)]
+mod nofile_tests {
+    #[cfg(unix)]
+    use super::macos_nofile_rlimit_to_set;
+    #[cfg(unix)]
+    use rustix::process::Rlimit;
+
+    /// Every arm of the pure policy, on every Unix lane: raise toward the target,
+    /// bounded by the hard limit, and never lower or touch an unlimited soft.
+    /// The struct compared is the one `setrlimit` receives, so a swapped field,
+    /// an unraised soft limit or a changed HARD limit reds here.
+    #[cfg(unix)]
+    #[test]
+    fn the_macos_nofile_target_raises_bounded_by_the_hard_limit_and_never_lowers() {
+        const TARGET: u64 = 10_240;
+        // (case, soft, hard, the soft limit to set)
+        type Row = (&'static str, Option<u64>, Option<u64>, Option<u64>);
+        let rows: &[Row] = &[
+            (
+                "launchd's default: 256, unlimited hard",
+                Some(256),
+                None,
+                Some(TARGET),
+            ),
+            (
+                "a hard limit above the target",
+                Some(256),
+                Some(1 << 20),
+                Some(TARGET),
+            ),
+            (
+                "a hard limit below the target",
+                Some(256),
+                Some(4096),
+                Some(4096),
+            ),
+            ("already at the target", Some(TARGET), None, None),
+            (
+                "already above the target (a shell ulimit)",
+                Some(1 << 20),
+                None,
+                None,
+            ),
+            ("already at a low hard limit", Some(4096), Some(4096), None),
+            ("an unlimited soft limit", None, None, None),
+        ];
+        for (case, soft, hard, expected) in rows {
+            let before = Rlimit {
+                current: *soft,
+                maximum: *hard,
+            };
+            let set = macos_nofile_rlimit_to_set(before, TARGET);
+            if let Some(set) = set {
+                // Irreversible if wrong: an unprivileged process cannot raise a
+                // hard limit back up.
+                assert_eq!(
+                    set.maximum, *hard,
+                    "{case}: the hard limit is never changed"
+                );
+            }
+            assert_eq!(set.map(|set| set.current), expected.map(Some), "{case}");
+        }
+    }
+
+    /// The raise runs before the store opens and before the IPC listener
+    /// binds, so every descriptor-holding subsystem starts under the raised
+    /// limit; and it stays gated to macOS rather than vanishing from it.
+    #[test]
+    fn main_raises_the_macos_nofile_limit_before_the_store_opens() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn main()").expect("main")..];
+        let raise = body
+            .find("\n    raise_nofile_soft_limit_macos();")
+            .expect("main must raise the macOS RLIMIT_NOFILE");
+        assert!(
+            body[..raise].ends_with("#[cfg(target_os = \"macos\")]"),
+            "the raise is gated to macOS"
+        );
+        let store = body.find("Store::open(").expect("main opens the store");
+        let bind = body
+            .find("Listener::bind(")
+            .expect("main binds the IPC listener");
+        assert!(raise < store && raise < bind);
+    }
+}
+
+/// gortyn/4.6 review F-53: the N12 state-dir hook.
+#[cfg(test)]
+mod n12_hook_tests {
+    /// The hook gets the ABSOLUTE state dir. The rule it feeds is lexical, so
+    /// the raw `--state-dir` string (relative when the operator typed one)
+    /// never overlaps an absolute bind and the warn never fires. `main` is not
+    /// callable from a test, so this is a scrape of the one setter: the
+    /// absolute binding must be the code line DIRECTLY before it, byte for
+    /// byte, so nothing (a shadowing rebind included) can come between.
+    #[test]
+    fn main_hands_n12_the_absolute_state_dir() {
+        let code = super::main_rs_code();
+        let lines: Vec<&str> = code.lines().collect();
+        // Spelled in two halves so this test's own text is not a match.
+        let setter = concat!("kernel.state_dir", ".set(");
+        let at: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].contains(setter))
+            .collect();
+        assert_eq!(at.len(), 1, "one setter: {at:?}");
+        assert_eq!(
+            lines[at[0]],
+            concat!("    let _ = kernel.state_dir", ".set(n12_state_dir);"),
+            "the setter's shape"
+        );
+        assert_eq!(
+            lines[at[0] - 1],
+            concat!(
+                "    let n12_state_dir = ",
+                "std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone());"
+            ),
+            "the hook's value is bound from the ABSOLUTE state dir on the line \
+             directly before the setter"
+        );
+    }
 }
 
 #[cfg(test)]

@@ -301,3 +301,121 @@ fn ssh_client_files_frame_round_trips_and_pins_tag_17() {
     let back = SandboxControlFrame::decode(&empty.encode_to_vec()[..]).unwrap();
     assert!(matches!(back.body, Some(ScfBody::SshClientFiles(f)) if f.known_hosts.is_empty()));
 }
+
+// ---- gortyn/4.3 (P4-33): the agent mount's forwarding fields --------------
+
+/// A canonical device uuid, the only spelling the wire carries.
+const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+
+/// `AgentSocketMountProto` fields 2 and 3 survive a spec round trip, and each
+/// of the three `""`-is-`None` slots is independently pinned — an encoder that
+/// dropped one would otherwise hide behind the others.
+#[test]
+fn agent_socket_mount_round_trips_its_forwarding_fields() {
+    let capability = proxenos_types::CapabilityId(Uuid::new_v4());
+    let forward_capability = proxenos_types::CapabilityId(Uuid::new_v4());
+    for mount in [
+        // A LOCAL mount: every pre-4.3 spec's shape, absent both fields.
+        Mount::AgentSocket {
+            capability_id: Some(capability),
+            forward_target_device_uuid: None,
+            forward_capability_id: None,
+        },
+        // A FORWARDING mount: both present.
+        Mount::AgentSocket {
+            capability_id: Some(capability),
+            forward_target_device_uuid: Some(FORWARD_TARGET.into()),
+            forward_capability_id: Some(forward_capability),
+        },
+        // The resolver's intermediate shape, before recipe_launch fills the
+        // ids in: a target with neither capability resolved.
+        Mount::AgentSocket {
+            capability_id: None,
+            forward_target_device_uuid: Some(FORWARD_TARGET.into()),
+            forward_capability_id: None,
+        },
+    ] {
+        let mut spec = populated_spec();
+        spec.mounts.push(mount.clone());
+        let back = decode_spec(&encode_spec(&spec)).unwrap();
+        assert_eq!(
+            back.mounts.last(),
+            Some(&mount),
+            "the agent mount did not survive the round trip"
+        );
+    }
+}
+
+/// A non-uuid in either new field is refused at decode, each under its own
+/// message, so a malformed target is never reported as a malformed id; a
+/// parseable but non-canonical target is refused too. The non-uuid cases are
+/// spliced on the WIRE: the domain types cannot express them.
+#[test]
+fn agent_socket_mount_refuses_a_non_uuid_in_either_new_field() {
+    let mut spec = populated_spec();
+    spec.mounts.push(Mount::AgentSocket {
+        capability_id: None,
+        forward_target_device_uuid: Some(FORWARD_TARGET.into()),
+        forward_capability_id: Some(proxenos_types::CapabilityId(Uuid::new_v4())),
+    });
+    let good = encode_spec(&spec);
+    decode_spec(&good).expect("the well-formed mount decodes");
+
+    for (needle, splice) in [
+        (
+            "forward target is not a UUID",
+            splice_agent_socket(&good, Some("odin-dev"), None),
+        ),
+        (
+            "forward capability id is not a UUID",
+            splice_agent_socket(&good, None, Some("not-a-uuid")),
+        ),
+        // gortyn/4.6 review F-43: every parseable NON-canonical spelling is
+        // refused, not rewritten (P4-33b; `sandbox.proto`'s "a canonical
+        // device uuid") — the create gate compares against exactly this
+        // string, so a rewrite would silently widen what it admits.
+        (
+            "forward target is not a canonical UUID",
+            splice_agent_socket(&good, Some(&FORWARD_TARGET.to_uppercase()), None),
+        ),
+        (
+            "forward target is not a canonical UUID",
+            splice_agent_socket(&good, Some(&format!("{{{FORWARD_TARGET}}}")), None),
+        ),
+        (
+            "forward target is not a canonical UUID",
+            splice_agent_socket(&good, Some(&format!("urn:uuid:{FORWARD_TARGET}")), None),
+        ),
+        (
+            "forward target is not a canonical UUID",
+            splice_agent_socket(&good, Some(&FORWARD_TARGET.replace('-', "")), None),
+        ),
+    ] {
+        let err = decode_spec(&splice).expect_err("expected a decode refusal");
+        assert!(
+            err.to_string().contains(needle),
+            "expected {needle:?}, got: {err}"
+        );
+    }
+}
+
+/// Rewrite the agent mount's two forwarding fields on the wire — neither
+/// domain type can express a non-uuid, so building the bytes is the only
+/// honest way to pin the decoder's refusals.
+fn splice_agent_socket(encoded: &[u8], target: Option<&str>, capability: Option<&str>) -> Vec<u8> {
+    use prost::Message as _;
+    let mut proto = proxenos_proto::sandbox::SandboxSpecProto::decode(encoded).unwrap();
+    for mount in &mut proto.mounts {
+        if let Some(proxenos_proto::sandbox::mount_proto::Mount::AgentSocket(agent)) =
+            mount.mount.as_mut()
+        {
+            if let Some(target) = target {
+                agent.forward_target_device_uuid = target.into();
+            }
+            if let Some(capability) = capability {
+                agent.forward_capability_id = capability.into();
+            }
+        }
+    }
+    proto.encode_to_vec()
+}

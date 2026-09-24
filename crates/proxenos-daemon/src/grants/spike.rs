@@ -293,6 +293,8 @@ impl LiveLeg {
                 host_keys_dir,
                 sshd_port,
             ))),
+            // This spike exercises the ssh tenant only.
+            agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -351,6 +353,7 @@ impl LiveLeg {
             &bytes,
             GrantSetSource::File,
             wake.then_some(&self.sweep),
+            false,
         )
         .await;
         assert_eq!(outcome, GrantSetOutcome::Installed { seq });
@@ -721,6 +724,8 @@ impl TwoSeatRig {
                 host_keys_dir,
                 sshd_port,
             ))),
+            // This spike exercises the ssh tenant only.
+            agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -766,6 +771,8 @@ impl TwoSeatRig {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
+            // This spike exercises the ssh tenant only.
+            agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,
@@ -812,6 +819,7 @@ impl TwoSeatRig {
             bytes,
             GrantSetSource::File,
             wake.then_some(&self.sweep),
+            false,
         )
         .await;
         assert_eq!(outcome, GrantSetOutcome::Installed { seq });

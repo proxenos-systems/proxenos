@@ -36,6 +36,27 @@ expect = "pass"
 timeout = "1m"
 description = "the AVF gate surfaces every successful skip/limitation diagnostic from mocked nextest output, without building or booting a VM"
 
+[suite.app-gate-table]
+cmd = ["scripts/app-gate-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "1m"
+description = "the gate's app tier routes its cargo steps through the ci-app shim — plain exec with no trigger, the container (labelled, RUSTDOCFLAGS forwarded) with either trigger — and still fails on a red step or bindings drift, with mocked cargo and podman"
+
+[suite.pre-push-table]
+cmd = [".githooks/pre-push-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the pre-push hook's evidence lane checks every pushed ref's tip in a temporary worktree (a bad second tip blocks the push) and never skips a lane when the changed-path list outgrows the pipe buffer, with a fake validator"
+
+[suite.watch-pr-checks-table]
+cmd = ["tools/fleet/test-watch-pr-checks.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "watch-pr-checks.sh calls a head green only once every pull_request run for it has completed (never on the lanes seen so far), and counts cancel and an unknown bucket as failures, with a mocked gh"
+
 [suite.workspace-tests]
 cmd = ["cargo", "nextest", "run", "--workspace"]
 parser = "nextest"
@@ -50,6 +71,14 @@ parser = "nextest"
 expect = "fail"
 timeout = "30m"
 description = "observe a selected test FAILING on deliberately weakened or pre-fix code — the hand-splice half of the discriminate-proof, where zero-selected is an instrument error rather than a red"
+
+[suite.discriminate-package]
+cmd = ["cargo", "nextest", "run", "-p", "{package}", "--features", "{features}", "-E", "{filter}"]
+params = ["package", "features", "filter"]
+parser = "nextest"
+expect = "fail"
+timeout = "30m"
+description = "the `discriminate` twin for a FEATURE-GATED crate, whose tests a workspace run cannot see at all (proxenos-app keeps every GUI module behind `desktop`, proxenos-mesh everything behind `mesh`): the plain suite would select zero tests and instrument-error, which is honest but proves nothing. Same contract — expect = fail, zero-selected is an instrument error"
 
 # --- mutation sweeps --------------------------------------------------------
 
@@ -274,6 +303,20 @@ expect = "pass"
 timeout = "10m"
 description = "the gortyn/2.4 collectors' hermetic self-tests (shimmed clients, canned rows, a fake log; no fleet, no root) — incl. the settle predicate's negative case: a peer tag 98 does not report `up` never settles. Nothing in CI runs these (node is not a gate prerequisite), so this suite is the recorded 'did it run'"
 
+[suite.m46-evidence]
+cmd = ["node", "tools/gortyn-m46/validate-m46-evidence.mjs"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the committed M4.6 record re-derives byte-equal from its transcripts (every DERIVED_KEYS entry: legs, frigg_flip, ceremonies, fleet_ops, head, content_root, hard_criteria), with the 14 criteria ids and the verdict equal: G5's forwarding overhead as a (correlation_id, request_index) join less K's path RTT — RETAINED at p95 5,482 µs, the verdict's FINDINGS — beside P4-55b's non-requester refusal; the counted budget (twenty served, the twenty-first budget_exhausted, the connection up); the Checkpoint's scheduled N = 40 on both tiers and the 134-sign all-phase aggregate over three harvests; G6 omission and detach in flight — K's attributed mesh_closed between the hold's rename and release, the dialer's named code-2 close, the omission's control sign twinned on both seats; the joint demo's survival reads; frigg's reopen and re-close; both ceremonies and B's cert deadline; the content root over the partitioned payloads, sidecars and witnesses"
+
+[suite.m46-selftest]
+cmd = ["sh", "-c", "set -e; for s in m46-common g5-fleet budget-fleet g6-fleet checkpoint-fleet hold-proxy validate-m46-evidence demo-extract; do node tools/gortyn-m46/$s.mjs --self-test; done; for b in hold-agent run-m46 demo; do bash tools/gortyn-m46/$b.sh --self-test; done"]
+parser = "generic"
+expect = "pass"
+timeout = "10m"
+description = "the M4.6 instrument's hermetic self-tests (shimmed ssh/ping/query-audit/ifconfig; no fleet, no keys): m46-common (µs timestamps anchored to the wall clock, windowed log slices, the stream-by-message-type grouping — bind → identities → sign, `requests: 3` — the (correlation_id, request_index) join, the same-requester verdict pairing, the paged chain-tail read, the ICMP cross-check, the signal trap, the symlink-safe entry guard); the drivers (g5 prechecks + windowed slice + the H5 pilot's go/no-go + the non-requester probe; the budget's facts-pinned budget, K's upstream agent check, virgin read, per-invocation record flush and stop-at-first-departure, a timed-out or signal-killed sign recorded; the Checkpoint's H1 host-key precheck against frigg's three recorded keys, `--ssh-opt`, the realized descriptor, launch BY ID, a pre-launch record and a killed launch recorded; g6 hold refusing a state dir that is not K's, arming itself, flushing every phase, refusing a wrong-key hold, naming the mechanism, a failed install recorded; dial refusing a missing log before the spawn, writing the record before the slice, a spawn error recorded; the twins); the held-upstream instruments (hold-agent.sh: plain keys sign, `confirm` converts the leg key, the `-c` key blocks a headless agent with a live askpass pid and a prompt naming it, `arm` refuses over a parked hold, and `validate` records an askpass hold, a proxy hold, and refuses a key that never parks; hold-proxy.mjs parks only the leg key's sign, only while armed, and leaves no pid behind); run-m46.sh (per-window harvest sidecars, the paged bookmark, frigg-flip exit capture, ceremonies); demo.sh (a shimmed preflight writes the context + bookmarks only when every check passes, reads T twice, refuses an alias that signs through the door) and demo-extract (the three survival reads with the preflight's own sessions excluded, the typescript renderer); and the validator (a synthetic set in the real row shapes derives PASS, FINDINGS on a RETAINED G5 and on a failing demo read, an unattributed close accepted and recorded, K's close row sequenced before its install row accepted, then 164 mutations refused — the count a literal — each aimed at one assertion: G5, P4-55b, the budget, the Checkpoint, both G6 orderings, the demo, frigg-flip, the ceremonies and B's cert deadline, the sidecars/partition, the content root over the witnesses, and the record comparison). Run them on a Linux seat too: macOS bash 3.2 forgives what bash 5 does not. NOT gated (node is not a gate prerequisite); the m46-evidence gate joins the evidence gate with the record at S7e"
+
 # --- gates ------------------------------------------------------------------
 # Scope-specific rather than one catch-all: a gate's parameters are the union
 # of its members' parameters and members run sequentially, so a single
@@ -302,8 +345,10 @@ description = "workspace tests followed by a package mutation sweep"
 # at the gortyn/3.1 G2 record, m32-evidence at the gortyn/3.2 S8 record, and
 # m33-evidence at the gortyn/3.3 S8b record (the two VM tiers), and
 # m34-evidence at the gortyn/3.4 S9c record (the real fleet: mac-dev armed on,
-# both dogfood tiers, the G4 denial, G3 at both postures).
-suites = ["m23-evidence", "m24-evidence", "m31-evidence", "m32-evidence", "m33-evidence", "m34-evidence"]
+# both dogfood tiers, the G4 denial, G3 at both postures), and m46-evidence
+# at the gortyn/4.6 S7e record (2026-09-24, built at H1 78368ac4: G5 RETAINED,
+# G6 in flight on the real fleet, the first live counted budget).
+suites = ["m23-evidence", "m24-evidence", "m31-evidence", "m32-evidence", "m33-evidence", "m34-evidence", "m46-evidence"]
 description = "every committed gortyn evidence record still agrees with its own transcripts; no Rust build, so it runs in seconds"
 
 [gate.integrity-ssh-agent-broker]

@@ -653,13 +653,14 @@ phase of its own); any snapshot format change.
   of 10 uses left" stops being a curiosity and becomes the number an operator
   sizes a working day around.*
   *RE-DEFERRED 2026-09-17 (the gortyn/phase-4 planning session, operator
-  decision).* Phase 2 armed no counted ssh budget, so the trigger first fires
-  at gortyn/phase-4, whose close exercises one counted `ssh-signing` record on
-  the real fleet. It stays deferred there for a new reason: the operator also
-  wants AMOUNT budgets (a dollar limit on API-routed inference, in integer
-  money), which widen the same frozen `GrantLedger` seam — so the seam is
-  widened ONCE, for uses and amounts together. Phase 4's evidence reads its
-  spend from the audit rows, as the spike did. Re-homed with its new triggers
+  decision).* gortyn/phase-2 armed no counted ssh budget, so the trigger
+  first fires at gortyn/phase-4, whose close exercises one counted
+  `ssh-signing` record on the real fleet. It stays deferred there for a new
+  reason: the operator also wants AMOUNT budgets (a dollar limit on
+  API-routed inference, in integer money), which widen the same frozen
+  `GrantLedger` seam — so the seam is widened ONCE, for uses and amounts
+  together. gortyn/phase-4's evidence reads its spend from the audit rows, as
+  the spike did. Re-homed with its new triggers
   to [`future/0119`](../../future/0119-amount-budgets-integer-money-and-the-spent-count-read.md).
 - Final latency/size targets — set after first spike baselines (house rule).
 - Ceremony-request grant-block exact schema + digest block (**v5** — ADR 0030

@@ -13,7 +13,8 @@
 //! makes ssh re-read the config after resolving an operator's later
 //! `Host odin` / `HostName <uuid>.mesh` alias, which the first pass sees
 //! only as `odin` and silently skips. The `Include` must sit BEFORE the
-//! first `Host`/`Match` block of `config`: that placement buys the
+//! first `Host`/`Match` block of `config`, and before any top-level
+//! directive (a top-level `IdentityAgent` would win first): that placement buys the
 //! first-pass block its precedence AND the final-pass block its scope — an
 //! Include inside a block applies only to that block, which is the other
 //! silent failure `repair_include` exists to fix.
@@ -185,18 +186,341 @@ fn quoted_arg<'a>(what: &str, value: &'a str) -> Result<&'a str> {
 /// as `DaemonFlags::render` wrote them (empty string when it carries none).
 /// `None` when the line is not one this tool wrote.
 fn embedded_flags(include: &str) -> Option<String> {
+    embedded_exe_and_flags(include).map(|(_, flags)| flags.trim().to_owned())
+}
+
+/// The `(exe, flags)` a generated include's hook line carries, with `flags`
+/// EXACTLY as rendered — leading space included — so [`is_unedited_generated`]
+/// can rebuild the text byte for byte.
+fn embedded_exe_and_flags(include: &str) -> Option<(String, String)> {
     let line = include
         .lines()
         .find(|line| line.trim_start().starts_with("ProxyCommand \""))?;
     let open = line.find("ProxyCommand \"")? + "ProxyCommand \"".len();
     let close = open + line[open..].find('"')?;
     let rest = line[close + 1..].strip_suffix(" dial \"%h\"")?;
-    Some(rest.trim().to_owned())
+    Some((line[open..close].to_owned(), rest.to_owned()))
+}
+
+/// Does this file REPRODUCE from what we read out of it?
+///
+/// This is the whole recognition test, and it replaced four rounds of trying
+/// to recognize every spelling OpenSSH accepts. Rebuild the include from the
+/// exe, flags and door parsed out of it; if the bytes come back identical it
+/// is one of ours, unedited, and the precise warnings are sound. If ANY part
+/// was misread the rebuild differs, so a parse this tool cannot do can only
+/// make it MORE cautious — never silent. A hand edit, a foreign file, or a
+/// directive spelling this build does not know all land in the same arm.
+fn is_unedited_generated(existing: &str) -> bool {
+    let Some((exe, flags)) = embedded_exe_and_flags(existing) else {
+        return false;
+    };
+    let door = embedded_identity_agent(existing);
+    render_include_parts(&exe, &flags, door.as_deref()) == existing
+}
+
+/// The command that arms the host agent door — the daemon's own
+/// `ARM_COMMAND`, which it prints when an unarmed door is asked. `enable`
+/// cannot know the SEAT: it lives only in the daemon's launch defaults, which
+/// R1 rules `enable` never reads, so the seat is a placeholder here.
+const ARM_COMMAND: &str = "proxenos-test-client cap arm-agent-forward";
+
+/// `--identity-agent` refuses on Windows: the host agent door is Unix-only,
+/// and there is no IPC socket path to derive one from (the daemon listens on a
+/// named pipe). Pure, with `cfg!(windows)` passed IN at the call site, so the
+/// table runs both arms on every lane (`agent_socket_refused_by_platform`'s
+/// idiom). The text deliberately does NOT name the daemon's config key: that
+/// would imply a fix, and the daemon already refuses that key at startup here.
+pub fn refuse_identity_agent_on_windows(on_windows: bool) -> Result<()> {
+    if on_windows {
+        bail!(
+            "--identity-agent is not supported on Windows: the host agent door is Unix-only, \
+             so this seat never opens one and there would be nothing for OpenSSH to talk to. \
+             Re-run `enable` without the flag."
+        );
+    }
+    Ok(())
+}
+
+/// The host agent door `--identity-agent` will point OpenSSH at: the SIBLING
+/// of the daemon's IPC socket (`proxenos_ipc::agent_door_socket_path`, the one
+/// derivation the daemon binds by), which must EXIST as a socket.
+///
+/// `socket_path` is the path `enable` already resolves — `--socket`, else what
+/// the daemon WROTE into `<state_dir>/socket-path`. Never re-derived from this
+/// process's environment: the daemon's runtime directory is not the caller's
+/// (a launchd job and a login shell see different `TMPDIR`s).
+///
+/// The check is an `lstat`, never a connect and never a read of the daemon's
+/// config: by P4-48 the daemon opens that socket iff it RESOLVED the forward
+/// key as set — flag, env or file — so it covers all three legs and fails
+/// closed in the window that matters (key written, proxd not yet restarted),
+/// where a config read would write exactly the dangling line this refusal
+/// exists to prevent. `symlink_metadata`, so a symlink to a socket is judged
+/// as the link it is.
+///
+/// "A socket is there" is NOT "the daemon put it there", so the check holds
+/// the door to the standard the daemon BINDS it by (`host_door::verify_parent`
+/// and `chmod_and_verify`): the socket is this user's at exactly 0600, inside a
+/// real directory that is this user's with no group or other bits. Without
+/// that, wherever the daemon's socket fell back to a world-writable directory
+/// (`/tmp`, with neither XDG_RUNTIME_DIR nor TMPDIR set — the IPC listener
+/// binds there unverified) ANOTHER local uid could plant the sibling socket,
+/// and `enable` would point this user's ssh at that uid's agent: every
+/// `.mesh` sign request, and the identity list, handed to someone else. The
+/// DIRECTORY check is what closes it — no other uid can place anything in a
+/// private directory of this user's — and, judged first, it is also what makes
+/// the refusal name the real problem. The socket's own owner and mode check is
+/// belt-and-braces behind it (and the mode half is what refuses a socket the
+/// daemon has bound but not yet chmodded).
+///
+/// What it CANNOT see is a socket file a crashed daemon left behind: that is
+/// documented, not detected — detecting it means connecting.
+#[cfg(unix)]
+pub fn identity_agent_door(socket_path: &Path) -> Result<PathBuf> {
+    identity_agent_door_for(socket_path, rustix::process::geteuid().as_raw())
+}
+
+/// [`identity_agent_door`] with the user's uid as a PARAMETER, so a test can be
+/// another uid without running as one (the daemon's `bind_door_socket` idiom).
+#[cfg(unix)]
+fn identity_agent_door_for(socket_path: &Path, uid: u32) -> Result<PathBuf> {
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _};
+
+    let door = proxenos_ipc::agent_door_socket_path(socket_path).with_context(|| {
+        format!(
+            "the daemon's socket path {} does not end in a file name, so there is no host \
+             agent door beside it",
+            socket_path.display()
+        )
+    })?;
+    let door_meta = std::fs::symlink_metadata(&door).ok();
+    let Some(door_meta) = door_meta.filter(|meta| meta.file_type().is_socket()) else {
+        bail!(
+            "the host agent door's socket {} does not exist. proxd opens it only while \
+             `ssh_agent_forward_seat` is set, so an `IdentityAgent` line written now would \
+             point at nothing and HIDE your own agent's keys from every `.mesh` host. Set the \
+             key, restart proxd, and re-run.",
+            door.display()
+        );
+    };
+    // The daemon's own standard for this path, judged from the outside.
+    let runtime_dir = door.parent().context("the door path has no parent")?;
+    let dir_meta = std::fs::symlink_metadata(runtime_dir)
+        .with_context(|| format!("inspect {}", runtime_dir.display()))?;
+    let dir_mode = dir_meta.permissions().mode() & 0o7777;
+    if !is_private_dir_of(
+        uid,
+        dir_meta.file_type().is_symlink(),
+        dir_meta.is_dir(),
+        dir_meta.uid(),
+        dir_mode,
+    ) {
+        bail!(
+            "the directory holding the host agent door, {}, is not a private directory of \
+             this user (it is {}, owned by uid {}, mode {dir_mode:o}). proxd refuses to open \
+             the door there, so the socket at {} is NOT proxd's — in a directory other users \
+             can write, anyone can place one. Refusing to point ssh at it. Run proxd with \
+             XDG_RUNTIME_DIR (or TMPDIR) set to a directory of yours at mode 0700.",
+            runtime_dir.display(),
+            if dir_meta.file_type().is_symlink() {
+                "a symlink"
+            } else if dir_meta.is_dir() {
+                "a directory"
+            } else {
+                "not a directory"
+            },
+            dir_meta.uid(),
+            door.display()
+        );
+    }
+    let door_mode = door_meta.permissions().mode() & 0o777;
+    if !is_door_socket_of(uid, door_meta.uid(), door_mode) {
+        bail!(
+            "the socket at {} is owned by uid {} at mode {door_mode:o}; proxd's host agent \
+             door is this user's (uid {uid}) at exactly 600. Refusing to point ssh at a \
+             socket proxd did not open.",
+            door.display(),
+            door_meta.uid()
+        );
+    }
+    Ok(door)
+}
+
+/// The door's DIRECTORY standard (the daemon's `verify_parent`): a real,
+/// non-symlink directory owned by `uid` with no group or other bits. Pure, so
+/// each arm has its own table row — a real foreign uid is not needed.
+#[cfg(unix)]
+fn is_private_dir_of(uid: u32, is_symlink: bool, is_dir: bool, owner: u32, mode: u32) -> bool {
+    !is_symlink && is_dir && owner == uid && mode & 0o077 == 0
+}
+
+/// The door SOCKET's standard (the daemon's `chmod_and_verify`): owned by
+/// `uid` at exactly 0600. Pure for the same reason: through the filesystem a
+/// foreign-owned socket can only be reached behind a foreign directory, which
+/// [`is_private_dir_of`] refuses first, so this arm is untestable end to end.
+#[cfg(unix)]
+fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
+    owner == uid && mode == 0o600
+}
+
+/// Recognize the directive in OpenSSH's keyword syntax, including an
+/// operator's case, quoting or whitespace edit. Best effort by design: what
+/// decides whether the operator is TOLD is [`is_unedited_generated`]'s byte
+/// comparison, not this.
+fn identity_agent_value(line: &str) -> Option<&str> {
+    let (keyword, value) = keyword_and_value(line)?;
+    // An EMPTY value is not a live setting: MEASURED, ssh refuses the whole
+    // file ("no argument after keyword \"identityagent\"").
+    if value.is_empty() {
+        return None;
+    }
+    keyword
+        .eq_ignore_ascii_case("IdentityAgent")
+        .then_some(value)
+}
+
+/// The door value a generated include's `IdentityAgent` line carries, best
+/// effort — `None` for no recognizable live line.
+///
+/// Best effort is SAFE here because the only caller that acts on it is gated
+/// by [`is_unedited_generated`], which rebuilds the file from this value and
+/// compares bytes: a value read wrongly, or missed, fails that comparison and
+/// the neutral notice fires instead. This reader is never the thing that
+/// decides whether the operator is told.
+fn embedded_identity_agent(include: &str) -> Option<String> {
+    include.lines().map(str::trim).find_map(|line| {
+        let value = identity_agent_value(line)?;
+        Some(
+            value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(value)
+                .to_owned(),
+        )
+    })
+}
+
+/// What a forced regenerate does to the `IdentityAgent` line, as the warning
+/// it must print — or `None` when nothing about it changes. BOTH directions
+/// are named: comment→live replaces the operator's agent for `.mesh` hosts,
+/// and live→comment is what the documented bare `enable --force` upgrade step
+/// would otherwise do in silence. A moved door is the third: the hooks re-read
+/// the daemon's socket path on every dial, but this value is frozen at
+/// `enable` time. `on_windows` is passed IN (the
+/// `refuse_identity_agent_on_windows` idiom) so a table runs both arms on
+/// every lane: Windows refuses `--identity-agent`, so the notice never
+/// advises it there (gortyn/4.6 review F-42).
+fn identity_agent_flip(
+    before: Option<&str>,
+    after: Option<&str>,
+    on_windows: bool,
+) -> Option<String> {
+    match (before, after) {
+        (None, Some(door)) => Some(format!(
+            "now points OpenSSH at the Proxenos host agent door for hosts named `*.mesh` \
+             (IdentityAgent {door:?}): your own ssh-agent no longer serves those hosts"
+        )),
+        (Some(was), None) if on_windows => Some(format!(
+            "regenerated WITHOUT an IdentityAgent line: the line ({was:?}) is gone and \
+             your own ssh-agent serves `*.mesh` hosts again (the host agent door is \
+             Unix-only, so Windows has no `--identity-agent`)"
+        )),
+        (Some(was), None) => Some(format!(
+            "regenerated WITHOUT --identity-agent: the IdentityAgent line ({was:?}) is gone \
+             and your own ssh-agent serves `*.mesh` hosts again. Re-run with \
+             --identity-agent if that was not intended"
+        )),
+        (Some(was), Some(door)) if was != door => Some(format!(
+            "regenerated with a DIFFERENT host agent door: {was:?} -> {door:?}"
+        )),
+        _ => None,
+    }
+}
+
+/// The notice for a forced regenerate over an include that does NOT
+/// reproduce from its own contents: a hand edit, a foreign file, a spelling
+/// this build cannot read — or an include an EARLIER build wrote, whose
+/// template differs. Four review rounds found four directive forms OpenSSH
+/// accepts and this tool did not, each one a live setting it would have
+/// replaced in silence — so the notice does not depend on recognizing them. It
+/// states what this call wrote and leaves the rest to `ssh -G`.
+///
+/// What it DID recognize it names, hedged: the live `IdentityAgent` lines, and
+/// (gortyn/4.6 review F-41) the daemon flags an older build's hook line
+/// carried — the documented upgrade step is a bare `enable --force`, and main's
+/// include never reproduces under this template, so without this a dropped
+/// `--state-dir` would go unnamed. `on_windows` drops the `--identity-agent`
+/// advice, which Windows refuses (F-42).
+fn replaced_notice(
+    existing: &str,
+    wrote_flags: &str,
+    wrote_door: Option<&str>,
+    on_windows: bool,
+) -> String {
+    let wrote_line = match wrote_door {
+        Some(door) => format!("IdentityAgent {door:?}"),
+        None => "no IdentityAgent line".to_owned(),
+    };
+    let flags_were = match embedded_flags(existing) {
+        Some(before) if before != wrote_flags => {
+            format!(" Its hook line carried DIFFERENT daemon flags: {before:?}.")
+        }
+        Some(_) => " Its hook line carried the same daemon flags.".to_owned(),
+        None => String::new(),
+    };
+    let seen: Vec<&str> = existing
+        .lines()
+        .map(str::trim)
+        .filter(|line| identity_agent_value(line).is_some())
+        .collect();
+    let carried = match seen.as_slice() {
+        [] => String::new(),
+        lines => format!(
+            " It carried, among anything this tool could not recognize: `{}`.",
+            lines.join("`, `")
+        ),
+    };
+    let rerun = if on_windows {
+        "Re-run with the flags this seat needs if they were not intended"
+    } else {
+        "Re-run with the flags this seat needs, and with --identity-agent, if either was \
+         not intended"
+    };
+    format!(
+        "replaced content this tool did not write, or could not read back exactly. What \
+         this call wrote: daemon flags {wrote_flags:?}, and {wrote_line}. The previous \
+         contents were replaced, whatever they were.{flags_were}{carried} `ssh -G \
+         <host>.mesh` shows what ssh uses now. {rerun}"
+    )
+}
+
+/// The two lines `enable --identity-agent` says on success, for stderr.
+pub fn identity_agent_notice(door: &Path) -> String {
+    format!(
+        "enable: hosts named `*.mesh` now use the Proxenos host agent door {} instead of your \
+         own ssh-agent (only the keys the key-holding seat's grant covers are offered). A short \
+         alias still uses an `IdentityAgent` you set earlier — typically under `Host *` — unless \
+         its own Host block carries this line above it. Re-run `enable --force \
+         --identity-agent` if proxd's socket path ever changes. To turn it off, regenerate \
+         WITHOUT the flag (`enable --force`) BEFORE unsetting the daemon's forward seat: \
+         once the door is gone this line points at nothing, and ssh does not fall back to \
+         your own agent.\n\
+         enable: `enable` cannot verify the door is ARMED — arming is a separate capability \
+         step. Arm it with: {ARM_COMMAND} <SEAT_UUID>   (the seat is the daemon's \
+         `ssh_agent_forward_seat`; proxd logs this exact command when an unarmed door is asked)",
+        door.display()
+    )
 }
 
 /// The golden include text for a client at `exe` reaching the daemon
-/// `flags` name.
-pub fn render_include(exe: &Path, flags: &DaemonFlags) -> Result<String> {
+/// `flags` name. `identity_agent` is the host agent door's socket when the
+/// live `IdentityAgent` line was asked for, already proved to exist.
+pub fn render_include(
+    exe: &Path,
+    flags: &DaemonFlags,
+    identity_agent: Option<&Path>,
+) -> Result<String> {
     let exe = exe
         .to_str()
         .context("the proxenos-ssh executable path is not UTF-8")?;
@@ -208,15 +532,61 @@ pub fn render_include(exe: &Path, flags: &DaemonFlags) -> Result<String> {
         )
     })?;
     let flags = flags.render()?;
+    // The door path sits inside double quotes like every other value here, and
+    // `IdentityAgent` EXPANDS `%h`-style tokens, `${VAR}` and a leading `~`
+    // (measured, OpenSSH 10.3) — so it takes the same two refusals the flag
+    // paths take: absolute and tilde-free, then nothing quote-active.
+    let identity_agent = identity_agent
+        .map(|door| absolute_flag_path("--identity-agent", door))
+        .transpose()?;
+    if let Some(door) = identity_agent.as_deref() {
+        quoted_arg("host agent door path", door)?;
+    }
+    Ok(render_include_parts(exe, &flags, identity_agent.as_deref()))
+}
+
+/// The include's text from already-validated parts. Split out so
+/// [`is_unedited_generated`] can rebuild a file from what it read and compare
+/// bytes — the same renderer, never a second copy that could drift.
+fn render_include_parts(exe: &str, flags: &str, identity_agent: Option<&str>) -> String {
+    let identity_agent_line = match identity_agent {
+        Some(door) => format!("    IdentityAgent \"{door}\"\n"),
+        None => String::new(),
+    };
     // One body, rendered twice: the two blocks below must never drift
     // apart, or a direct target and an alias would get different policy.
+    // The `IdentityAgent` line is LAST, so the four directives above it are
+    // byte-unchanged in both variants. In the final block ALONE it would lose
+    // a direct `<uuid>.mesh` target to any earlier `IdentityAgent` of the
+    // operator's (measured) — both blocks, like everything else.
     let body = format!(
         "    ProxyCommand \"{exe}\"{flags} dial \"%h\"\n\
          \x20   KnownHostsCommand \"{exe}\"{flags} known-hosts \"%h\"\n\
          \x20   StrictHostKeyChecking yes\n\
-         \x20   UpdateHostKeys no\n"
+         \x20   UpdateHostKeys no\n\
+         {identity_agent_line}"
     );
-    Ok(format!(
+    let identity_agent_comment = if identity_agent.is_some() {
+        "    # IdentityAgent above is LIVE (`enable --identity-agent`): for hosts named\n\
+         \x20   # `*.mesh`, ssh asks the Proxenos host agent door instead of your own\n\
+         \x20   # agent, and only the keys the key-holding seat's grant covers are\n\
+         \x20   # offered. It loses to any IdentityAgent ssh obtained EARLIER: a short\n\
+         \x20   # alias under a `Host *` IdentityAgent of yours keeps your agent unless\n\
+         \x20   # the alias's own block carries this line above that `Host *`. The path\n\
+         \x20   # is FIXED here, unlike the hooks above, which re-read the daemon's\n\
+         \x20   # socket path on every dial: re-run `enable --force --identity-agent` if\n\
+         \x20   # proxd's socket path changes. Regenerate WITHOUT the flag to remove it --\n\
+         \x20   # and do that BEFORE unsetting the daemon's forward seat, or this line\n\
+         \x20   # points at nothing and hides your own agent's keys from `.mesh` hosts.\n"
+    } else {
+        "    # IdentityAgent: not set. `proxenos-ssh enable --identity-agent` writes a\n\
+         \x20   # live line here pointing ssh at this seat's host agent door, which\n\
+         \x20   # forwards signing to a key-holding seat under its grant. The door's\n\
+         \x20   # socket exists only while proxd runs with `ssh_agent_forward_seat` set,\n\
+         \x20   # and it serves only once ARMED; a live line REPLACES your own agent for\n\
+         \x20   # hosts named `*.mesh`. Until then ssh's own agent applies.\n"
+    };
+    format!(
         r#"# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
 # Regenerate with `proxenos-ssh enable --force`; keep your own aliases in
 # ~/.ssh/config, never in this file. The daemon flags `enable` was run
@@ -254,9 +624,7 @@ pub fn render_include(exe: &Path, flags: &DaemonFlags) -> Result<String> {
 # and UpdateHostKeys would copy mesh keys into your real known_hosts.
 Match host "*.mesh,!*$*,!*`*,!*\"*"
 {body}Match final host "*.mesh,!*$*,!*`*,!*\"*"
-{body}    # IdentityAgent: reserved. gortyn/phase-3 (ssh-agent brokering) will
-    # broker the agent through proxd; until then ssh's own agent applies.
-    #
+{body}{identity_agent_comment}    #
     # Recommended: multiplex, so one mesh dial serves later sessions to
     # the same seat. Multiplexed sessions never spawn the ProxyCommand, so
     # a refused dial shows only on the MASTER's terminal.
@@ -269,25 +637,39 @@ Match host "*.mesh,!*$*,!*`*,!*\"*"
 #    HostName 00000000-0000-4000-8000-000000000000.mesh
 #    User operator
 "#
-    ))
+    )
 }
 
 /// The repaired `config` text (or `None` when already covered globally) and
 /// whether an existing exact Proxenos line was moved. Absent → the one line;
-/// no covering `Include` → prepend it; a covering line after the first
-/// `Host`/`Match` moves only when it has one exact pattern. A glob or mixed
-/// line stays scoped and gets a separate exact global Include, so no
-/// operator-owned pattern changes scope.
+/// no covering `Include` → prepend it; a covering line BURIED below any
+/// directive other than an `Include` — a `Host`/`Match` block start, or a
+/// top-level setting — moves only when it has one exact pattern. A glob or
+/// mixed line stays where it is and gets a separate exact Include on top, so
+/// no operator-owned pattern changes scope.
+///
+/// A top-level directive buries it too (gortyn/4.6 review F-40): ssh keeps
+/// the FIRST value it obtains, so a top-level `IdentityAgent` above
+/// `Include config.d/*` wins every `.mesh` host, and `enable --identity-agent`
+/// would have printed a success that was false. Any non-`Include` directive
+/// counts, not only the keywords this file sets today — a later template
+/// line must not reopen the hole. A preceding `Include` of ANOTHER file is not
+/// read (what it sets is outside this file's view).
 fn repair_include(existing: Option<&str>) -> (Option<String>, bool) {
     let Some(text) = existing else {
         return (Some(format!("{INCLUDE_LINE}\n")), false);
     };
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let first_block = lines.iter().position(|l| is_block_start(l));
     let include = lines.iter().position(|l| is_covering_include(l));
-    match (include, first_block) {
-        (None, _) => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
-        (Some(i), Some(b)) if i > b && is_movable_include(lines[i]) => {
+    let buried = |i: usize| {
+        lines[..i].iter().any(|l| {
+            matches!(keyword_and_value(l), Some((keyword, _))
+                if !keyword.eq_ignore_ascii_case("Include"))
+        })
+    };
+    match include {
+        None => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
+        Some(i) if buried(i) && is_movable_include(lines[i]) => {
             let mut out = String::with_capacity(text.len() + 1);
             out.push_str(lines[i]);
             if !lines[i].ends_with('\n') {
@@ -300,8 +682,8 @@ fn repair_include(existing: Option<&str>) -> (Option<String>, bool) {
             }
             (Some(out), true)
         }
-        (Some(i), Some(b)) if i > b => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
-        (Some(_), _) => (None, false),
+        Some(i) if buried(i) => (Some(format!("{INCLUDE_LINE}\n{text}")), false),
+        Some(_) => (None, false),
     }
 }
 
@@ -312,13 +694,58 @@ fn keyword_and_value(line: &str) -> Option<(&str, &str)> {
     if line.is_empty() || line.starts_with('#') {
         return None;
     }
-    let (keyword, rest) = line.split_once(|c: char| c.is_whitespace() || c == '=')?;
-    Some((
-        keyword,
-        rest.trim_matches(|c: char| c.is_whitespace() || c == '='),
-    ))
+    let split_at = line.find(|c: char| c.is_whitespace() || c == '=')?;
+    let (keyword, rest) = line.split_at(split_at);
+    // ssh accepts a QUOTED keyword: `"IdentityAgent" "/a/s.sock"` and
+    // `"Host" p` are both live (MEASURED, OpenSSH_10.3p1, and the quoted
+    // `Host` really does scope its block). Reading the quotes as part of the
+    // keyword made both unrecognizable — a live directive this tool then
+    // replaced in silence, and an Include under a quoted `Host` read as
+    // global.
+    let keyword = keyword
+        .strip_prefix('"')
+        .and_then(|k| k.strip_suffix('"'))
+        .unwrap_or(keyword);
+    // The separator is whitespace*, AT MOST ONE `=`, whitespace* — and a
+    // second `=` belongs to the value. MEASURED on OpenSSH_10.3p1:
+    // `IdentityAgent ==/v` and `IdentityAgent==/v` both resolve to `=/v`,
+    // while `IdentityAgent   =   /v` resolves to `/v`. Consuming the RUN ate
+    // that leading `=`, and a moved door whose old value carried one then
+    // compared EQUAL to the new one and went unannounced — the same shape as
+    // the trailing `=` below.
+    let rest = match rest.strip_prefix('=') {
+        // `split_at` landed on the `=`: our one separator is spent.
+        Some(after) => after.trim_start(),
+        None => {
+            let rest = rest.trim_start();
+            rest.strip_prefix('=').unwrap_or(rest).trim_start()
+        }
+    };
+    // Then cut a trailing comment, and nothing else. MEASURED: a trailing `=`
+    // belongs to the value (`/a/sock=` stays), and `#` opens a comment only
+    // when whitespace precedes it AND it is outside quotes (`/a/sock#b` keeps
+    // the hash, `/a/sock #b` does not, `"/a/so#ck"` keeps it).
+    let mut quoted = false;
+    let mut previous = ' ';
+    let mut end = rest.len();
+    for (at, character) in rest.char_indices() {
+        match character {
+            '"' => quoted = !quoted,
+            '#' if !quoted && previous.is_whitespace() => {
+                end = at;
+                break;
+            }
+            _ => {}
+        }
+        previous = character;
+    }
+    Some((keyword, rest[..end].trim_end()))
 }
 
+/// Test-only since F-40: `repair_include` now treats ANY non-`Include`
+/// directive as burying the Include, a block start included; this stays as
+/// the pin that a quoted `"Host"` still reads as the keyword.
+#[cfg(test)]
 fn is_block_start(line: &str) -> bool {
     matches!(keyword_and_value(line), Some((k, _))
         if k.eq_ignore_ascii_case("Host") || k.eq_ignore_ascii_case("Match"))
@@ -374,16 +801,21 @@ pub fn enable(
     ssh_dir: &Path,
     exe: &Path,
     flags: &DaemonFlags,
+    identity_agent: Option<&Path>,
     force: bool,
 ) -> Result<Vec<Written>> {
     // Validate the hook commands BEFORE touching ~/.ssh. OpenSSH runs
     // ProxyCommand through the user's shell and exec's KnownHostsCommand
     // directly after `argv_split`; a path or flag value we cannot represent
     // literally in BOTH must fail without partial setup.
-    let golden = render_include(exe, flags)?;
+    let golden = render_include(exe, flags, identity_agent)?;
     let config_d = ssh_dir.join("config.d");
     let include_path = config_d.join("proxenos");
     let include_existing = read_optional(&include_path)?;
+    // What a forced regenerate CHANGED, said only once it has: a refused or
+    // failed `enable` must not tell the operator their `IdentityAgent` line is
+    // gone when the file on disk still carries it.
+    let mut changes: Vec<String> = Vec::new();
     let (include, write_include) = match include_existing.as_deref() {
         Some(existing) if existing == golden => (Outcome::Unchanged, false),
         Some(_) if !force => bail!(
@@ -397,28 +829,38 @@ pub fn enable(
         // refuses `unavailable`. The header's "regenerate with the SAME flags"
         // is prose the operator has to have read; this is the mechanism.
         Some(existing) => {
-            let after = flags.render()?.trim().to_owned();
-            match embedded_flags(existing) {
-                Some(before) if before == after => {}
-                Some(before) => eprintln!(
-                    "warning: {} regenerated with DIFFERENT daemon flags: {:?} -> {:?}. The hooks \
-                     reach the daemon these flags name; re-run with the flags this seat needs if \
-                     that was not intended.",
-                    include_path.display(),
-                    before,
-                    after
-                ),
-                // Unreadable is not "none": a hand-edited line, a foreign
-                // file at that path, or an include from a format this build
-                // does not know. Treating it as "no flags" would stay SILENT
-                // while dropping a --state-dir it could not read — the C2
-                // failure, at exactly the boundary the warning exists for.
-                None => eprintln!(
-                    "warning: {} could not be read for the daemon flags it carried; it is being \
-                     replaced with {:?}. Verify the seat's --state-dir.",
-                    include_path.display(),
-                    after
-                ),
+            let wrote_flags = flags.render()?.trim().to_owned();
+            let wrote_door = identity_agent
+                .map(|door| absolute_flag_path("--identity-agent", door))
+                .transpose()
+                .expect("render_include validated this path above");
+            if is_unedited_generated(existing) {
+                // One of ours, rebuilt byte for byte from its own contents —
+                // so every value below was read correctly and the precise
+                // warnings mean what they say.
+                if let Some(before) = embedded_flags(existing)
+                    && before != wrote_flags
+                {
+                    changes.push(format!(
+                        "regenerated with DIFFERENT daemon flags: {before:?} -> {wrote_flags:?}. \
+                         The hooks reach the daemon these flags name; re-run with the flags \
+                         this seat needs if that was not intended"
+                    ));
+                }
+                if let Some(flip) = identity_agent_flip(
+                    embedded_identity_agent(existing).as_deref(),
+                    wrote_door.as_deref(),
+                    cfg!(windows),
+                ) {
+                    changes.push(flip);
+                }
+            } else {
+                changes.push(replaced_notice(
+                    existing,
+                    &wrote_flags,
+                    wrote_door.as_deref(),
+                    cfg!(windows),
+                ));
             }
             (Outcome::Wrote, true)
         }
@@ -467,6 +909,11 @@ pub fn enable(
     create_private_dir(&config_d)?;
     if write_include {
         write_atomic(&include_path, &golden, None)?;
+    }
+    // These changes belong to the include's completed rename. A later config
+    // repair can fail while the include already affects the operator's ssh.
+    for change in changes {
+        eprintln!("warning: {} {change}.", include_path.display());
     }
     if let Some(repaired) = repaired {
         write_atomic(&config_path, &repaired, config_mode)?;
@@ -580,7 +1027,7 @@ mod tests {
 
     #[test]
     fn the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe() {
-        let text = render_include(&exe(), &DaemonFlags::default()).unwrap();
+        let text = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
         // The first-pass block precedes the final-pass block, and both
         // carry the SAME four directives: an operator's later `Host *`
         // must not win the transport for a direct target, and an alias
@@ -608,7 +1055,9 @@ mod tests {
             "twice per ssh",
             "nothing beats `Host *` on a pass-1 name",
             "# Host keys: proxd is the authority",
-            "# IdentityAgent: reserved",
+            "# IdentityAgent: not set. `proxenos-ssh enable --identity-agent`",
+            "serves only once ARMED",
+            "REPLACES your own agent for\n    # hosts named `*.mesh`",
             "#ControlMaster auto",
             "never spawn the ProxyCommand",
             "`*.mesh` is a glob",
@@ -625,6 +1074,620 @@ mod tests {
             .collect();
         assert_eq!(live.len(), 10, "{live:?}");
         assert!(text.ends_with('\n'));
+    }
+
+    /// The same golden text under `--identity-agent`. Unix-only, like the flag:
+    /// a door path is a Unix socket path, which is not even ABSOLUTE on Windows,
+    /// so the render refuses it there — correctly.
+    #[cfg(unix)]
+    #[test]
+    fn the_golden_include_under_identity_agent_gains_one_live_line_per_block() {
+        let text = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
+        // Under `--identity-agent` the SAME text gains exactly one live
+        // directive per block — a fifth, LAST, so the four above it are
+        // byte-unchanged — and the comment says what is now true.
+        let door = Path::new("/run/user/1000/proxenos-1000-agent.sock");
+        let flagged = render_include(&exe(), &DaemonFlags::default(), Some(door)).unwrap();
+        let directive = "    UpdateHostKeys no\n    IdentityAgent \"/run/user/1000/proxenos-1000-agent.sock\"\n";
+        assert_eq!(flagged.matches(directive).count(), 2, "both blocks, last");
+        for needle in [
+            "# IdentityAgent above is LIVE (`enable --identity-agent`)",
+            "loses to any IdentityAgent ssh obtained EARLIER",
+            "re-run `enable --force --identity-agent` if\n    # proxd's socket path changes",
+            "Regenerate WITHOUT the flag to remove it",
+        ] {
+            assert!(flagged.contains(needle), "missing {needle:?}");
+        }
+        assert!(!flagged.contains("# IdentityAgent: not set"));
+        let live_flagged: Vec<&str> = flagged
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        assert_eq!(live_flagged.len(), 12, "{live_flagged:?}");
+        // Nothing else moved: drop the two live lines and the variant comment
+        // and the two texts agree up to that comment.
+        let up_to_comment = |text: &str| {
+            text.split("    # IdentityAgent").next().unwrap().replace(
+                "    IdentityAgent \"/run/user/1000/proxenos-1000-agent.sock\"\n",
+                "",
+            )
+        };
+        assert_eq!(up_to_comment(&flagged), up_to_comment(&text));
+    }
+
+    /// `--identity-agent` refuses on Windows, and without a door — every lane
+    /// runs BOTH Windows arms, one as the refusal and one as admission.
+    #[test]
+    fn identity_agent_refuses_on_windows_and_without_a_door() {
+        let refused = refuse_identity_agent_on_windows(true)
+            .expect_err("Windows must refuse")
+            .to_string();
+        assert!(refused.contains("not supported on Windows"), "{refused}");
+        // Naming the daemon's key would imply a fix that does not exist: the
+        // daemon refuses that key at startup on Windows.
+        assert!(!refused.contains("ssh_agent_forward_seat"), "{refused}");
+        refuse_identity_agent_on_windows(false).expect("every other platform proceeds");
+    }
+
+    /// The door check: the IPC socket's SIBLING must exist AS A SOCKET, by
+    /// `lstat`. A regular file, a directory, a symlink to a live socket and an
+    /// absent path all refuse — and a socket path with no file name has no
+    /// sibling at all.
+    #[cfg(unix)]
+    #[test]
+    fn identity_agent_needs_the_doors_socket_beside_the_ipc_socket() {
+        let dir = private_runtime_dir();
+        let ipc = dir.path().join("proxenos-501.sock");
+        let door = dir.path().join("proxenos-501-agent.sock");
+
+        let absent = identity_agent_door(&ipc)
+            .expect_err("no door yet")
+            .to_string();
+        assert!(absent.contains("does not exist"), "{absent}");
+        assert!(absent.contains("HIDE your own agent's keys"), "{absent}");
+
+        std::fs::write(&door, b"not a socket").unwrap();
+        identity_agent_door(&ipc).expect_err("a regular file is not a door");
+        std::fs::remove_file(&door).unwrap();
+
+        std::fs::create_dir(&door).unwrap();
+        identity_agent_door(&ipc).expect_err("a directory is not a door");
+        std::fs::remove_dir(&door).unwrap();
+
+        // A symlink to a LIVE socket: `metadata` would follow it and say
+        // "socket"; `symlink_metadata` judges the link.
+        let elsewhere = dir.path().join("elsewhere.sock");
+        let live = std::os::unix::net::UnixListener::bind(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &door).unwrap();
+        identity_agent_door(&ipc).expect_err("a symlink to a socket is not a door");
+        std::fs::remove_file(&door).unwrap();
+        drop(live);
+
+        // The door itself. A leftover (bound, then dropped — std does not
+        // unlink) passes too, and that is R1's documented limit: telling it
+        // from a live door means connecting, which `enable` never does.
+        bind_a_door(&door);
+        assert_eq!(identity_agent_door(&ipc).unwrap(), door);
+
+        // No file name ⇒ no sibling: a trailing `/` would otherwise name a
+        // sibling of the DIRECTORY, outside it.
+        for nameless in ["/", "/run/user/1000/", "/run/user/1000/."] {
+            let refused = identity_agent_door(Path::new(nameless))
+                .expect_err(nameless)
+                .to_string();
+            assert!(refused.contains("does not end in a file name"), "{refused}");
+        }
+    }
+
+    /// A runtime directory as the daemon requires it: this user's, at 0700.
+    /// (`tempfile` creates at the umask's mode, 0755, which now refuses.)
+    #[cfg(unix)]
+    fn private_runtime_dir() -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    /// A socket file at `door` as proxd leaves one: bound, at exactly 0600.
+    /// The listener is dropped — std does not unlink — so this is also the
+    /// LEFTOVER shape, which an `lstat` cannot tell from a live door.
+    #[cfg(unix)]
+    fn bind_a_door(door: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        drop(std::os::unix::net::UnixListener::bind(door).unwrap());
+        std::fs::set_permissions(door, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// "A socket is there" is not "proxd put it there". The door is held to the
+    /// standard the daemon BINDS it by — this user's, exactly 0600, in a
+    /// private directory of this user's — because where the daemon's socket
+    /// fell back to a world-writable directory ANOTHER uid can plant the
+    /// sibling, and `enable` would hand this user's `.mesh` agent traffic to it.
+    #[cfg(unix)]
+    #[test]
+    fn identity_agent_refuses_a_door_proxd_did_not_open() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let me = rustix::process::geteuid().as_raw();
+
+        // The control: a private directory, this user's door at 0600.
+        let dir = private_runtime_dir();
+        let ipc = dir.path().join("proxenos-501.sock");
+        let door = dir.path().join("proxenos-501-agent.sock");
+        bind_a_door(&door);
+        assert_eq!(identity_agent_door_for(&ipc, me).unwrap(), door);
+
+        // ANOTHER user's socket — without being another user: the uid is a
+        // parameter. (In a sticky `/tmp` nobody but its owner could remove it.)
+        let foreign = identity_agent_door_for(&ipc, me.wrapping_add(1))
+            .expect_err("a door owned by another uid")
+            .to_string();
+        assert!(foreign.contains("not a private directory of"), "{foreign}");
+
+        // A WIDE directory refuses whoever owns the socket in it, and names
+        // the remedy: this is the `/tmp` fallback's shape.
+        for wide in [0o755, 0o770, 0o1777] {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(wide)).unwrap();
+            let refused = identity_agent_door_for(&ipc, me)
+                .expect_err("a wide runtime directory")
+                .to_string();
+            assert!(
+                refused.contains("anyone can place one") && refused.contains("XDG_RUNTIME_DIR"),
+                "{wide:o}: {refused}"
+            );
+        }
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // A socket at any mode but proxd's 0600 is not proxd's door: a fresh
+        // bind sits at the umask's mode until the daemon's chmod.
+        for mode in [0o755, 0o666, 0o700] {
+            std::fs::set_permissions(&door, std::fs::Permissions::from_mode(mode)).unwrap();
+            let refused = identity_agent_door_for(&ipc, me)
+                .expect_err("a door at the wrong mode")
+                .to_string();
+            assert!(refused.contains("exactly 600"), "{mode:o}: {refused}");
+        }
+
+        // A symlinked runtime directory refuses too, even though the door's
+        // own lstat resolves through it. (The socket's OWNER arm cannot be
+        // reached here — a foreign uid fails the directory first — so it is
+        // pinned on the pure predicates: `door_standard_predicates_table`.)
+        std::fs::set_permissions(&door, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        let via_link = identity_agent_door_for(&link.join("proxenos-501.sock"), me);
+        // `link/` resolves for the door's own lstat, but the DIRECTORY named
+        // is a symlink, which the daemon refuses to bind under.
+        assert!(
+            via_link
+                .expect_err("a symlinked runtime directory")
+                .to_string()
+                .contains("a symlink")
+        );
+    }
+
+    /// gortyn/4.6 review F-73, round 2: the tables below pin the predicates,
+    /// but only the CALL decides what they are handed. The socket's owner
+    /// arm cannot be reached through the real function without a second real
+    /// uid (a foreign uid fails the directory first), so a call passing `uid`
+    /// as the owner would stay green everywhere else — pin the calls' text.
+    #[cfg(unix)]
+    #[test]
+    fn the_door_check_hands_the_predicates_the_lstat_facts() {
+        let source = include_str!("enable.rs");
+        let production = &source[..source
+            .find(concat!("#[cfg(test)]\n", "mod tests {"))
+            .expect("the test module moved")];
+        let squashed: String = production
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .replace(",)", ")");
+        for (predicate, call) in [
+            (
+                concat!("is_door_socket", "_of("),
+                concat!("is_door_socket", "_of(uid,door_meta.uid(),door_mode)"),
+            ),
+            (
+                concat!("is_private_dir", "_of("),
+                concat!(
+                    "is_private_dir",
+                    "_of(uid,dir_meta.file_type().is_symlink(),dir_meta.is_dir(),dir_meta.uid(),dir_mode)"
+                ),
+            ),
+        ] {
+            let calls = squashed.matches(predicate).count() - 1; // minus the `fn`
+            assert_eq!(calls, 1, "exactly one production call of {predicate}");
+            assert!(
+                squashed.contains(call),
+                "the production call must hand {predicate} the lstat's OWNER (`*_meta.uid()`), \
+                 never `uid` twice: expected `{call}`"
+            );
+        }
+    }
+
+    /// gortyn/4.6 review F-73: one row per arm of each half of the door
+    /// standard, the socket's OWNER arm included — the one the filesystem test
+    /// above cannot isolate.
+    #[cfg(unix)]
+    #[test]
+    fn door_standard_predicates_table() {
+        const ME: u32 = 501;
+        // (label, is_symlink, is_dir, owner, mode, private)
+        let dirs = [
+            ("the control", false, true, ME, 0o700, true),
+            ("a symlink", true, true, ME, 0o700, false),
+            ("not a directory", false, false, ME, 0o700, false),
+            ("another uid's", false, true, ME + 1, 0o700, false),
+            ("group-readable", false, true, ME, 0o740, false),
+            ("other-executable", false, true, ME, 0o701, false),
+            ("sticky, world-writable", false, true, ME, 0o1777, false),
+            ("setgid, private", false, true, ME, 0o2700, true),
+        ];
+        for (label, is_symlink, is_dir, owner, mode, private) in dirs {
+            assert_eq!(
+                is_private_dir_of(ME, is_symlink, is_dir, owner, mode),
+                private,
+                "directory: {label}"
+            );
+        }
+        // (label, owner, mode, proxd's)
+        let sockets = [
+            ("the control", ME, 0o600, true),
+            ("another uid's, at 0600", ME + 1, 0o600, false),
+            ("root's, at 0600", 0, 0o600, false),
+            ("the umask's mode", ME, 0o755, false),
+            ("owner-only but executable", ME, 0o700, false),
+            ("owner read-only", ME, 0o400, false),
+        ];
+        for (label, owner, mode, ours) in sockets {
+            assert_eq!(is_door_socket_of(ME, owner, mode), ours, "socket: {label}");
+        }
+    }
+
+    /// A forced regenerate's warnings are printed only once the file is
+    /// WRITTEN, and an include this build cannot parse still has its live
+    /// `IdentityAgent` line named when the regenerate drops it.
+    #[test]
+    fn a_refused_regenerate_says_nothing_and_an_unreadable_include_names_its_live_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let include = ssh.join("config.d").join("proxenos");
+        std::fs::create_dir_all(include.parent().unwrap()).unwrap();
+        // A hand-edited hook line makes the include unreadable for its flags;
+        // its live IdentityAgent line is still there.
+        let hand_edited = "Match host \"*.mesh\"\n    ProxyCommand=/opt/x dial %h\n    IdentityAgent \"/run/user/1000/proxenos-1000-agent.sock\"\n";
+        std::fs::write(&include, hand_edited).unwrap();
+        // The pure half of what the writer would say. The flags are
+        // unreadable, and — the part that decides whether the operator is
+        // told — the file does not reproduce from its own contents, so a
+        // forced regenerate owes the neutral notice rather than silence.
+        assert_eq!(embedded_flags(hand_edited), None);
+        assert!(!is_unedited_generated(hand_edited));
+        // Without --force nothing is written — and so nothing may be claimed.
+        enable(&ssh, &exe(), &DaemonFlags::default(), None, false).expect_err("needs --force");
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), hand_edited);
+    }
+
+    /// `IdentityAgent` EXPANDS `%h`-style tokens, `${VAR}` and a leading `~`,
+    /// and an unquoted space splits the line (all measured, OpenSSH 10.3). The
+    /// pin is on the RENDER: the value's own predicates are pinned elsewhere,
+    /// and what could go wrong here is a door path that skips them. Unix-only:
+    /// the accepted rows are Unix socket paths, which Windows does not call
+    /// absolute.
+    #[cfg(unix)]
+    #[test]
+    fn an_identity_agent_path_openssh_would_expand_or_split_is_refused() {
+        let render =
+            |door: &str| render_include(&exe(), &DaemonFlags::default(), Some(Path::new(door)));
+        for accepted in [
+            "/run/user/1000/proxenos-1000-agent.sock",
+            "/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock",
+            // A space AND an apostrophe are literal inside double quotes.
+            "/var/folders/o'brien dir/T/proxenos-501-agent.sock",
+            "/tmp/a#b/proxenos-501-agent.sock",
+        ] {
+            let text = render(accepted).unwrap_or_else(|e| panic!("{accepted}: {e}"));
+            assert_eq!(
+                text.matches(&format!("    IdentityAgent \"{accepted}\"\n"))
+                    .count(),
+                2,
+                "{accepted}"
+            );
+        }
+        for (refused, needle) in [
+            ("/tmp/%h/proxenos-501-agent.sock", "unsafe"),
+            ("/tmp/100%/proxenos-501-agent.sock", "unsafe"),
+            ("${HOME}/proxenos-501-agent.sock", "relative"),
+            ("/tmp/${HOME}/proxenos-501-agent.sock", "unsafe"),
+            ("/tmp/a\"b/proxenos-501-agent.sock", "unsafe"),
+            // A newline INSIDE the stem survives the derivation verbatim, and
+            // `<state_dir>/socket-path` is a file any same-uid process can
+            // write: unrefused, this is a directive injected into ssh config.
+            (
+                "/tmp/a\n    ProxyCommand evil\n/proxenos-501-agent.sock",
+                "unsafe",
+            ),
+            ("/tmp/a\rb/proxenos-501-agent.sock", "unsafe"),
+            ("~/proxenos-501-agent.sock", "unexpanded tilde"),
+            ("proxenos-501-agent.sock", "relative"),
+        ] {
+            let error = render(refused).expect_err(refused).to_string();
+            assert!(error.contains(needle), "{refused:?}: {error}");
+        }
+        // `\` is argv_split's escape on Unix only; ssh eats it silently, so a
+        // path carrying one would be CORRUPTED rather than refused.
+        #[cfg(unix)]
+        render("/tmp/a\\b/proxenos-501-agent.sock").expect_err("a Unix backslash");
+    }
+
+    /// A forced regenerate NAMES an `IdentityAgent` flip, in both directions
+    /// and when the door moved — and says nothing when nothing changed.
+    /// Unix-only, because it RENDERS a door path; the flip's own arms are pure
+    /// and have an every-lane twin below.
+    #[cfg(unix)]
+    #[test]
+    fn a_forced_regenerate_names_an_identity_agent_flip_in_both_directions() {
+        let door = Path::new("/run/user/1000/proxenos-1000-agent.sock");
+        let live = render_include(&exe(), &DaemonFlags::default(), Some(door)).unwrap();
+        let comment = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
+        // Only a LIVE line counts: both variants' comments name the keyword.
+        assert_eq!(
+            embedded_identity_agent(&live),
+            Some(door.to_str().unwrap().to_owned())
+        );
+        assert_eq!(embedded_identity_agent(&comment), None);
+        // Both are ours, and both reproduce.
+        assert!(is_unedited_generated(&live) && is_unedited_generated(&comment));
+        assert!(!is_unedited_generated("nothing like a hook line"));
+
+        let door = door.to_str().unwrap();
+        let on = identity_agent_flip(None, Some(door), false).expect("-> live");
+        assert!(on.contains("no longer serves") && on.contains(door), "{on}");
+        let off = identity_agent_flip(Some(door), None, false).expect("live -> comment");
+        assert!(
+            off.contains("WITHOUT --identity-agent") && off.contains(door),
+            "{off}"
+        );
+        let moved =
+            identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"), false).expect("moved");
+        assert!(
+            moved.contains("DIFFERENT") && moved.contains("/tmp/x-agent.sock"),
+            "{moved}"
+        );
+        // No cry-wolf.
+        assert_eq!(identity_agent_flip(None, None, false), None);
+        assert_eq!(identity_agent_flip(Some(door), Some(door), false), None);
+
+        // And the writer: switching variants is a content change to a managed
+        // file, so it needs `--force` — in BOTH directions.
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let include = ssh.join("config.d").join("proxenos");
+        enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap();
+        enable(
+            &ssh,
+            &exe(),
+            &DaemonFlags::default(),
+            Some(Path::new(door)),
+            false,
+        )
+        .expect_err("comment -> live without --force");
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), comment);
+        enable(
+            &ssh,
+            &exe(),
+            &DaemonFlags::default(),
+            Some(Path::new(door)),
+            true,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), live);
+        enable(&ssh, &exe(), &DaemonFlags::default(), None, false)
+            .expect_err("live -> comment without --force");
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), live);
+        enable(&ssh, &exe(), &DaemonFlags::default(), None, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), comment);
+    }
+
+    /// The flip's arms, with no path rendered — so they run on the Windows lane
+    /// too, where a live line could only ever be one somebody carried over.
+    #[test]
+    fn the_identity_agent_flip_names_each_direction_and_never_cries_wolf() {
+        let door = "/run/user/1000/proxenos-1000-agent.sock";
+        for on_windows in [false, true] {
+            assert!(
+                identity_agent_flip(None, Some(door), on_windows).is_some_and(|f| f.contains(door))
+            );
+            assert!(
+                identity_agent_flip(Some(door), None, on_windows)
+                    .is_some_and(|f| f.contains("WITHOUT") && f.contains(door))
+            );
+            assert!(
+                identity_agent_flip(Some(door), Some("/tmp/x-agent.sock"), on_windows)
+                    .is_some_and(|f| f.contains("DIFFERENT"))
+            );
+            assert_eq!(identity_agent_flip(None, None, on_windows), None);
+            assert_eq!(
+                identity_agent_flip(Some(door), Some(door), on_windows),
+                None
+            );
+        }
+        // gortyn/4.6 review F-42: Windows refuses `--identity-agent`, so the
+        // live -> none flip never advises re-running with it there.
+        let off = |on_windows| identity_agent_flip(Some(door), None, on_windows).unwrap();
+        assert!(
+            off(false).contains("Re-run with --identity-agent"),
+            "{}",
+            off(false)
+        );
+        assert!(!off(true).contains("Re-run"), "{}", off(true));
+        // Only a LIVE line counts.
+        let hook = "    ProxyCommand \"/x\" dial \"%h\"\n";
+        assert_eq!(
+            embedded_identity_agent(&format!("{hook}    IdentityAgent \"{door}\"\n")),
+            Some(door.to_owned())
+        );
+        assert_eq!(
+            embedded_identity_agent(&format!("{hook}    # IdentityAgent: not set.\n")),
+            None
+        );
+    }
+
+    /// gortyn/4.6 review F-41 + F-42: the neutral notice names the daemon flags
+    /// a non-reproducing include's hook line carried (main's include never
+    /// reproduces under this template, so a dropped `--state-dir` must be named
+    /// here), and never advises `--identity-agent` on Windows. Pure, so both
+    /// platform arms run on every lane.
+    #[test]
+    fn the_replaced_notice_names_the_old_flags_and_fits_the_platform() {
+        let old =
+            "    ProxyCommand \"/opt/px/proxenos-ssh\" --state-dir \"/srv/proxd\" dial \"%h\"\n";
+        // (existing, wrote_flags, on_windows, must contain, must not contain)
+        type Row<'a> = (&'a str, &'a str, bool, &'a [&'a str], &'a [&'a str]);
+        let rows: [Row; 5] = [
+            (
+                old,
+                "",
+                false,
+                &[
+                    "DIFFERENT daemon flags: \"--state-dir \\\"/srv/proxd\\\"\"",
+                    "--identity-agent",
+                ],
+                &[],
+            ),
+            (
+                old,
+                "",
+                true,
+                &["DIFFERENT daemon flags"],
+                &["--identity-agent"],
+            ),
+            (
+                old,
+                "--state-dir \"/srv/proxd\"",
+                false,
+                &["the same daemon flags"],
+                &["DIFFERENT"],
+            ),
+            // A hook line this build cannot parse names no flags at all.
+            (
+                "Match host *.mesh\n    ProxyCommand custom %h\n",
+                "",
+                false,
+                &["replaced content"],
+                &["daemon flags: ", "same daemon flags"],
+            ),
+            (
+                "Match host *.mesh\n    ProxyCommand custom %h\n",
+                "",
+                true,
+                &["Re-run with the flags this seat needs if they were not intended"],
+                &["--identity-agent"],
+            ),
+        ];
+        for (existing, wrote_flags, on_windows, want, never) in rows {
+            let notice = replaced_notice(existing, wrote_flags, None, on_windows);
+            for needle in want {
+                assert!(notice.contains(needle), "want {needle:?}: {notice}");
+            }
+            for needle in never {
+                assert!(!notice.contains(needle), "never {needle:?}: {notice}");
+            }
+        }
+    }
+
+    /// The recognition test, which is what decides whether the operator is
+    /// told anything: a file REPRODUCES from its own contents, or it does not.
+    ///
+    /// Four review rounds found four directive spellings OpenSSH accepts and
+    /// this tool did not — a quoted keyword, a leading `=`, single quotes, an
+    /// escaped space — each one a live setting a bare `--force` would have
+    /// removed in silence. This replaces recognizing them: any of them makes
+    /// the rebuild differ, so a parse this tool cannot do makes it MORE
+    /// cautious, never silent.
+    #[cfg(unix)]
+    #[test]
+    fn an_include_that_does_not_reproduce_from_its_own_contents_is_never_read_as_ours() {
+        let door = Path::new("/run/user/1000/proxenos-1000-agent.sock");
+        // Everything this renderer produces reproduces — including the paths
+        // that cost the earlier rounds: an apostrophe, which `quoted_arg`
+        // never refused.
+        for path in [
+            Some(door),
+            None,
+            Some(Path::new("/runtime/o'brien/proxenos-501-agent.sock")),
+        ] {
+            let golden = render_include(&exe(), &DaemonFlags::default(), path).unwrap();
+            assert!(
+                is_unedited_generated(&golden),
+                "this renderer's own output must reproduce: {path:?}"
+            );
+        }
+
+        let golden = render_include(&exe(), &DaemonFlags::default(), Some(door)).unwrap();
+        let ours = format!("    IdentityAgent \"{}\"\n", door.display());
+        assert!(golden.contains(&ours));
+        // Each edit is a form ssh reads as LIVE and this tool does not write.
+        // MEASURED on OpenSSH_10.3p1: `ssh -G` resolves every one of them.
+        for (case, replacement) in [
+            (
+                "a quoted keyword",
+                "    \"IdentityAgent\" \"/other/agent.sock\"\n",
+            ),
+            ("single quotes", "    IdentityAgent '/other/agent.sock'\n"),
+            (
+                "an escaped space",
+                "    IdentityAgent /other/ag\\ ent.sock\n",
+            ),
+            ("a leading `=`", "    IdentityAgent ==/other/agent.sock\n"),
+            (
+                "a lowercase keyword",
+                "    identityagent /other/agent.sock\n",
+            ),
+            (
+                "a second directive",
+                "    IdentityAgent \"/a.sock\"\n    IdentityAgent \"/b.sock\"\n",
+            ),
+            (
+                "an unrelated hand edit",
+                "    IdentityAgent \"/run/user/1000/proxenos-1000-agent.sock\"\n    User someone\n",
+            ),
+        ] {
+            let edited = golden.replacen(&ours, replacement, 1);
+            assert_ne!(edited, golden, "{case}: the fixture must actually edit");
+            assert!(
+                !is_unedited_generated(&edited),
+                "{case}: an edited include must never be read as ours"
+            );
+        }
+        // And a file that is not ours at all.
+        assert!(!is_unedited_generated("nothing like a hook line"));
+    }
+
+    /// The arm command `enable` prints is the daemon's, byte for byte: the
+    /// daemon's const is read from ITS source, so a rename there reds here.
+    #[test]
+    fn the_arm_command_enable_prints_is_the_daemons() {
+        let host_door =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../proxenos-daemon/src/agent/host_door.rs");
+        let source = std::fs::read_to_string(&host_door)
+            .unwrap_or_else(|e| panic!("read {}: {e}", host_door.display()));
+        assert!(
+            source.contains(&format!("const ARM_COMMAND: &str = \"{ARM_COMMAND}\";")),
+            "the daemon's ARM_COMMAND is no longer {ARM_COMMAND:?}"
+        );
+        let notice = identity_agent_notice(Path::new("/run/user/1000/proxenos-1000-agent.sock"));
+        assert!(
+            notice.contains(&format!("{ARM_COMMAND} <SEAT_UUID>")),
+            "{notice}"
+        );
+        assert!(
+            notice.contains("cannot verify the door is ARMED"),
+            "{notice}"
+        );
+        assert!(notice.contains("hosts named `*.mesh`"), "{notice}");
     }
 
     /// The flags `enable` was invoked with land in BOTH hook lines — the
@@ -653,7 +1716,7 @@ mod tests {
             state_dir: Some(PathBuf::from(state)),
             ..DaemonFlags::default()
         };
-        let text = render_include(&exe(), &flags).unwrap();
+        let text = render_include(&exe(), &flags, None).unwrap();
         for hook in ["dial", "known-hosts"] {
             let line = format!("\"{EXE}\" --state-dir \"{state}\" {hook} \"%h\"\n");
             assert_eq!(text.matches(&line).count(), 2, "{line:?} in {text}");
@@ -663,12 +1726,12 @@ mod tests {
             socket: Some(PathBuf::from(ABS_SOCKET)),
             pipe: Some("proxenos-dev".to_owned()),
         };
-        let text = render_include(&exe(), &flags).unwrap();
+        let text = render_include(&exe(), &flags, None).unwrap();
         let line =
             format!("\"{EXE}\" --socket \"{ABS_SOCKET}\" --pipe \"proxenos-dev\" dial \"%h\"\n");
         assert_eq!(text.matches(&line).count(), 2, "{text}");
         // No flags: the hook lines are exactly the pre-2.4 shape.
-        let bare = render_include(&exe(), &DaemonFlags::default()).unwrap();
+        let bare = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
         assert_eq!(
             bare.matches(&format!("\"{EXE}\" dial \"%h\"\n")).count(),
             2,
@@ -678,7 +1741,7 @@ mod tests {
             state_dir: Some(PathBuf::from(format!("{ABS_STATE}quo\"te"))),
             ..DaemonFlags::default()
         };
-        let err = render_include(&exe(), &bad).unwrap_err().to_string();
+        let err = render_include(&exe(), &bad, None).unwrap_err().to_string();
         assert!(err.contains("unsafe --state-dir"), "{err}");
     }
 
@@ -703,7 +1766,9 @@ mod tests {
                 state_dir: Some(PathBuf::from(value)),
                 ..DaemonFlags::default()
             };
-            let err = render_include(&exe(), &flags).unwrap_err().to_string();
+            let err = render_include(&exe(), &flags, None)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains(needle), "{value}: {err}");
         }
         // A relative --socket is refused by the same rule.
@@ -711,7 +1776,9 @@ mod tests {
             socket: Some(PathBuf::from("proxd.sock")),
             ..DaemonFlags::default()
         };
-        let err = render_include(&exe(), &flags).unwrap_err().to_string();
+        let err = render_include(&exe(), &flags, None)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("relative --socket"), "{err}");
 
         // An absolute path is rendered EXACTLY as given, whether or not it
@@ -727,7 +1794,7 @@ mod tests {
                 state_dir: Some(path.clone()),
                 ..DaemonFlags::default()
             };
-            let text = render_include(&exe(), &flags).unwrap();
+            let text = render_include(&exe(), &flags, None).unwrap();
             assert!(
                 text.contains(&format!("--state-dir \"{}\"", path.display())),
                 "{path:?} in {text}"
@@ -740,9 +1807,9 @@ mod tests {
             state_dir: Some(fresh.clone()),
             ..DaemonFlags::default()
         };
-        let before = render_include(&exe(), &flags).unwrap();
+        let before = render_include(&exe(), &flags, None).unwrap();
         std::fs::create_dir(&fresh).unwrap();
-        assert_eq!(before, render_include(&exe(), &flags).unwrap());
+        assert_eq!(before, render_include(&exe(), &flags, None).unwrap());
     }
 
     /// The documented upgrade step is a bare `enable --force`. Running it on
@@ -757,8 +1824,8 @@ mod tests {
             state_dir: Some(state.clone()),
             ..DaemonFlags::default()
         };
-        let with = render_include(&exe(), &flags).unwrap();
-        let without = render_include(&exe(), &DaemonFlags::default()).unwrap();
+        let with = render_include(&exe(), &flags, None).unwrap();
+        let without = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
         let rendered = flags.render().unwrap();
         assert_eq!(embedded_flags(&with).as_deref(), Some(rendered.trim()));
         assert_eq!(embedded_flags(&without).as_deref(), Some(""));
@@ -776,8 +1843,8 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let ssh = dir.path().join(".ssh");
-        enable(&ssh, &exe(), &flags, false).unwrap();
-        let forced = enable(&ssh, &exe(), &DaemonFlags::default(), true).unwrap();
+        enable(&ssh, &exe(), &flags, None, false).unwrap();
+        let forced = enable(&ssh, &exe(), &DaemonFlags::default(), None, true).unwrap();
         assert!(
             forced.iter().any(|w| w.outcome == Outcome::Wrote),
             "{forced:?}"
@@ -883,7 +1950,7 @@ mod tests {
         let config = dir.path().join("config");
         std::fs::write(
             &include,
-            render_include(Path::new("/bin/echo"), &DaemonFlags::default()).unwrap(),
+            render_include(Path::new("/bin/echo"), &DaemonFlags::default(), None).unwrap(),
         )
         .unwrap();
         std::fs::write(
@@ -916,6 +1983,212 @@ mod tests {
         assert_eq!(value("updatehostkeys"), "false", "{rendered}");
     }
 
+    /// `identityagent` as `ssh -G` resolved it for `host`, or `None`.
+    #[cfg(unix)]
+    fn resolved_identity_agent(config: &Path, host: &str) -> Option<String> {
+        ssh_g(config, host)
+            .lines()
+            .find_map(|line| line.strip_prefix("identityagent "))
+            .map(str::to_owned)
+    }
+
+    /// A door path WITH a space and an apostrophe reads back byte-equal, and a
+    /// host that is not `*.mesh` gets no `IdentityAgent` from this file at all.
+    #[cfg(unix)]
+    #[test]
+    fn openssh_reads_the_identity_agent_path_back_verbatim() {
+        if !openssh_can_parse_the_include() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        let door = "/var/folders/o'brien dir/T/proxenos-501-agent.sock";
+        std::fs::write(
+            &config,
+            render_include(
+                Path::new("/bin/echo"),
+                &DaemonFlags::default(),
+                Some(Path::new(door)),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved_identity_agent(&config, "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh")
+                .as_deref(),
+            Some(door)
+        );
+        assert_eq!(resolved_identity_agent(&config, "example.com"), None);
+    }
+
+    /// The MEASURED precedence table (gortyn/4.4 R1; OpenSSH 10.3p1), as a
+    /// regression pin. ssh keeps the FIRST value it obtains and evaluates
+    /// `Match final` on a second pass, so: a direct `<uuid>.mesh` name gets the
+    /// door when the Include sits above the operator's `Host *`; a SHORT ALIAS
+    /// under that `Host *` keeps the operator's agent — the documented limit —
+    /// unless its own block carries the line ABOVE the `Host *`; and the line in
+    /// the final block ALONE would lose even the direct name. Rows 1, 3, 6, 7
+    /// and the two no-operator-agent rows are about what THIS file renders;
+    /// rows 2, 4 and 5 state OpenSSH's own rule, and if a future ssh changes
+    /// them the client docs change with this test.
+    #[cfg(unix)]
+    #[test]
+    fn openssh_identity_agent_precedence_direct_name_versus_short_alias() {
+        if !openssh_can_parse_the_include() {
+            return;
+        }
+        const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh";
+        const DOOR: &str = "/run/user/1000/proxenos-1000-agent.sock";
+        const OPERATOR: &str = "/tmp/operator-agent.sock";
+        let dir = tempfile::tempdir().unwrap();
+        let include = dir.path().join("proxenos");
+        let golden = render_include(
+            Path::new("/bin/echo"),
+            &DaemonFlags::default(),
+            Some(Path::new(DOOR)),
+        )
+        .unwrap();
+        std::fs::write(&include, &golden).unwrap();
+        // The variant this pin guards against: the line in `Match final` only.
+        let final_only = dir.path().join("proxenos-final-only");
+        let (first_block, final_block) = golden.split_once("Match final host").unwrap();
+        std::fs::write(
+            &final_only,
+            format!(
+                "{}Match final host{final_block}",
+                first_block.replace(&format!("    IdentityAgent \"{DOOR}\"\n"), "")
+            ),
+        )
+        .unwrap();
+
+        let include_line = format!("Include \"{}\"\n", include.display());
+        let operator = format!("Host *\n    IdentityAgent {OPERATOR}\n");
+        let alias = format!("Host odin\n    HostName {SEAT}\n");
+        let alias_with_line = format!("{alias}    IdentityAgent \"{DOOR}\"\n");
+        // (row, the config, the host asked for, what ssh resolves)
+        let rows: [(&str, String, &str, Option<&str>); 10] = [
+            (
+                "1 direct name, Include above Host *",
+                format!("{include_line}{operator}"),
+                SEAT,
+                Some(DOOR),
+            ),
+            (
+                "2 short alias under Host *",
+                format!("{include_line}{alias}{operator}"),
+                "odin",
+                Some(OPERATOR),
+            ),
+            (
+                "3 alias carrying the line ABOVE Host *",
+                format!("{include_line}{alias_with_line}{operator}"),
+                "odin",
+                Some(DOOR),
+            ),
+            (
+                "4 alias carrying the line BELOW Host *",
+                format!("{include_line}{operator}{alias_with_line}"),
+                "odin",
+                Some(OPERATOR),
+            ),
+            (
+                "5 Host * above the Include",
+                format!("{operator}{include_line}"),
+                SEAT,
+                Some(OPERATOR),
+            ),
+            (
+                "6 the line in Match final ONLY",
+                format!("Include \"{}\"\n{operator}", final_only.display()),
+                SEAT,
+                Some(OPERATOR),
+            ),
+            (
+                "7 not a .mesh host",
+                format!("{include_line}{operator}"),
+                "example.com",
+                Some(OPERATOR),
+            ),
+            (
+                "8 short alias, no operator IdentityAgent",
+                format!("{include_line}{alias}"),
+                "odin",
+                Some(DOOR),
+            ),
+            (
+                "9 not a .mesh host, no operator IdentityAgent",
+                include_line.clone(),
+                "example.com",
+                None,
+            ),
+            // gortyn/4.6 review F-40: OpenSSH's rule that makes a TOP-LEVEL
+            // directive bury the Include (`repair_include` now moves it up).
+            (
+                "10 a top-level IdentityAgent above the Include",
+                format!("IdentityAgent {OPERATOR}\n{include_line}"),
+                SEAT,
+                Some(OPERATOR),
+            ),
+        ];
+        for (row, text, host, expected) in rows {
+            let config = dir.path().join("config");
+            std::fs::write(&config, text).unwrap();
+            assert_eq!(
+                resolved_identity_agent(&config, host).as_deref(),
+                expected,
+                "row {row}"
+            );
+        }
+    }
+
+    /// gortyn/4.6 review F-40, end to end through real OpenSSH: a top-level
+    /// `IdentityAgent` above a covering glob Include wins every `.mesh` host
+    /// (row 10 above) — until `enable` puts its exact Include on top.
+    #[cfg(unix)]
+    #[test]
+    fn openssh_enable_takes_the_door_back_from_a_top_level_identity_agent() {
+        if !openssh_can_parse_the_include() {
+            return;
+        }
+        const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh";
+        const DOOR: &str = "/run/user/1000/proxenos-1000-agent.sock";
+        const OPERATOR: &str = "/tmp/operator-agent.sock";
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        let config = ssh.join("config");
+        std::fs::write(
+            &config,
+            format!("IdentityAgent {OPERATOR}\nInclude config.d/*\n"),
+        )
+        .unwrap();
+        enable(
+            &ssh,
+            Path::new("/bin/echo"),
+            &DaemonFlags::default(),
+            Some(Path::new(DOOR)),
+            false,
+        )
+        .unwrap();
+        // ssh resolves a relative Include against the REAL `~/.ssh`, so read
+        // what `enable` wrote through a copy whose Includes are absolute.
+        let absolute = dir.path().join("config-absolute");
+        std::fs::write(
+            &absolute,
+            std::fs::read_to_string(&config).unwrap().replace(
+                "Include config.d/",
+                &format!("Include {}/config.d/", ssh.display()),
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved_identity_agent(&absolute, SEAT).as_deref(),
+            Some(DOOR),
+            "the operator's top-level IdentityAgent still wins: {}",
+            std::fs::read_to_string(&config).unwrap()
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn openssh_final_pass_applies_the_global_include_to_a_later_alias() {
@@ -927,7 +2200,7 @@ mod tests {
         let config = dir.path().join("config");
         std::fs::write(
             &include,
-            render_include(Path::new("/bin/echo"), &DaemonFlags::default()).unwrap(),
+            render_include(Path::new("/bin/echo"), &DaemonFlags::default(), None).unwrap(),
         )
         .unwrap();
         std::fs::write(
@@ -966,7 +2239,7 @@ mod tests {
         let config = dir.path().join("config");
         std::fs::write(
             &include,
-            render_include(Path::new("/bin/echo"), &DaemonFlags::default()).unwrap(),
+            render_include(Path::new("/bin/echo"), &DaemonFlags::default(), None).unwrap(),
         )
         .unwrap();
         std::fs::write(
@@ -1014,7 +2287,7 @@ mod tests {
         };
 
         for path in paths {
-            let err = enable(&ssh, &path, &DaemonFlags::default(), false)
+            let err = enable(&ssh, &path, &DaemonFlags::default(), None, false)
                 .unwrap_err()
                 .to_string();
             assert!(err.contains("unsafe executable path"), "{path:?}: {err}");
@@ -1032,7 +2305,7 @@ mod tests {
             "/Users/Jane Doe/Library/Application Support/Proxenos/proxenos-ssh",
             "/Users/O'Brien/bin/proxenos-ssh",
         ] {
-            let text = render_include(Path::new(path), &DaemonFlags::default())
+            let text = render_include(Path::new(path), &DaemonFlags::default(), None)
                 .unwrap_or_else(|e| panic!("{path}: {e}"));
             assert_eq!(
                 text.matches(&format!("    ProxyCommand \"{path}\" dial \"%h\"\n"))
@@ -1108,8 +2381,45 @@ mod tests {
 
     #[test]
     fn keyword_and_value_splits_ssh_config_lines() {
-        let rows: [(&str, Option<(&str, &str)>); 9] = [
+        let rows: [(&str, Option<(&str, &str)>); 18] = [
             ("Host a", Some(("Host", "a"))),
+            // MEASURED on OpenSSH_10.3p1 — every row below is `ssh -G`'s own
+            // answer for the same line. A trailing `=` is part of the VALUE;
+            // a `#` opens a comment only after whitespace and outside quotes.
+            (
+                "IdentityAgent /a/sock=",
+                Some(("IdentityAgent", "/a/sock=")),
+            ),
+            (
+                "IdentityAgent /a/sock#b",
+                Some(("IdentityAgent", "/a/sock#b")),
+            ),
+            (
+                "IdentityAgent /a/sock #b",
+                Some(("IdentityAgent", "/a/sock")),
+            ),
+            (
+                "IdentityAgent \"/a/so#ck\"",
+                Some(("IdentityAgent", "\"/a/so#ck\"")),
+            ),
+            (
+                "IdentityAgent \"/a/sock\" # note",
+                Some(("IdentityAgent", "\"/a/sock\"")),
+            ),
+            ("IdentityAgent ", None),
+            // At most ONE `=` is the separator; a second belongs to the value.
+            (
+                "Include ==config.d/proxenos",
+                Some(("Include", "=config.d/proxenos")),
+            ),
+            (
+                "Include==config.d/proxenos",
+                Some(("Include", "=config.d/proxenos")),
+            ),
+            (
+                "Include   =   config.d/proxenos",
+                Some(("Include", "config.d/proxenos")),
+            ),
             (
                 "  Include config.d/proxenos  ",
                 Some(("Include", "config.d/proxenos")),
@@ -1131,10 +2441,54 @@ mod tests {
         for (line, want) in rows {
             assert_eq!(keyword_and_value(line), want, "{line:?}");
         }
+        // And the consequence for the one predicate that acts on the value:
+        // ssh reads this pattern as `=config.d/proxenos`, which does not name
+        // the managed file, so it does NOT cover it.
+        assert!(is_covering_include("Include config.d/proxenos"));
+        assert!(!is_covering_include("Include ==config.d/proxenos"));
+        assert!(!is_movable_include("Include ==config.d/proxenos"));
         assert!(!is_block_start("# Host a"));
         assert!(!is_block_start("User me"));
         assert!(is_block_start("host a"));
         assert!(is_block_start("  MATCH all"));
+        // A keyword with no argument is not a live setting: ssh refuses the
+        // whole file for it, so there is nothing to warn about.
+        assert_eq!(identity_agent_value("IdentityAgent "), None);
+        assert_eq!(identity_agent_value("IdentityAgent"), None);
+    }
+
+    /// The reader compares the OLD value against the door being written, so a
+    /// byte it silently drops is a moved door that goes unannounced. A
+    /// trailing `=` is the case: `ssh -G` keeps it (MEASURED, OpenSSH_10.3p1),
+    /// and trimming it made `…-agent.sock=` compare EQUAL to `…-agent.sock`.
+    #[test]
+    fn a_value_byte_openssh_keeps_is_never_dropped_before_the_comparison() {
+        let door = "/runtime/proxenos-501-agent.sock";
+        for old in [
+            format!("{door}="),
+            format!("{door}#b"),
+            "/somewhere/else.sock".to_owned(),
+        ] {
+            assert_eq!(
+                identity_agent_value(&format!("IdentityAgent {old}")),
+                Some(old.as_str()),
+                "the value's bytes must reach the comparison unchanged"
+            );
+            // …and in this tool's OWN spelling those bytes are exactly what it
+            // vouches for, so a door differing by one of them is announced.
+            assert!(
+                identity_agent_flip(Some(&old), Some(door), false)
+                    .is_some_and(|flip| flip.contains("DIFFERENT host agent door")),
+                "{old:?} -> {door:?} is a moved door and must be announced"
+            );
+        }
+        // And the door that did NOT move still never cries wolf, including
+        // when the operator left a trailing comment ssh itself discards.
+        assert_eq!(identity_agent_flip(Some(door), Some(door), false), None);
+        assert_eq!(
+            identity_agent_value(&format!("IdentityAgent {door} # mine")),
+            Some(door)
+        );
     }
 
     #[cfg(unix)]
@@ -1149,7 +2503,7 @@ mod tests {
         std::fs::create_dir(config_d.join(".proxenos.proxenos-tmp")).unwrap();
         let err = format!(
             "{:#}",
-            enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap_err()
+            enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap_err()
         );
         assert!(err.contains("remove stale"), "{err}");
         assert!(!config_d.join("proxenos").exists(), "nothing was written");
@@ -1184,7 +2538,7 @@ mod tests {
         std::fs::create_dir_all(&ssh).unwrap();
         std::fs::write(ssh.join("config"), [0xff, 0xfe]).unwrap();
 
-        let err = enable(&ssh, &exe(), &DaemonFlags::default(), false)
+        let err = enable(&ssh, &exe(), &DaemonFlags::default(), None, false)
             .unwrap_err()
             .to_string();
         assert!(err.contains("read"), "{err}");
@@ -1212,7 +2566,7 @@ mod tests {
         let config = ssh.join("config");
         symlink(&config_target, &config).unwrap();
 
-        let err = enable(&ssh, &exe(), &DaemonFlags::default(), false)
+        let err = enable(&ssh, &exe(), &DaemonFlags::default(), None, false)
             .unwrap_err()
             .to_string();
         assert!(err.contains("symbolic link"), "{err}");
@@ -1244,7 +2598,7 @@ mod tests {
         let include = config_d.join("proxenos");
         symlink(&include_target, &include).unwrap();
 
-        let err = enable(&ssh, &exe(), &DaemonFlags::default(), true)
+        let err = enable(&ssh, &exe(), &DaemonFlags::default(), None, true)
             .unwrap_err()
             .to_string();
         assert!(err.contains("symbolic link"), "{err}");
@@ -1291,13 +2645,13 @@ mod tests {
         let include_target = dir.path().join("dotfiles-proxenos");
         std::fs::write(
             &include_target,
-            render_include(&exe(), &DaemonFlags::default()).unwrap(),
+            render_include(&exe(), &DaemonFlags::default(), None).unwrap(),
         )
         .unwrap();
         let include = config_d.join("proxenos");
         symlink(&include_target, &include).unwrap();
 
-        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap();
         assert_eq!(
             written,
             vec![
@@ -1324,7 +2678,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(&include_target).unwrap(),
-            render_include(&exe(), &DaemonFlags::default()).unwrap()
+            render_include(&exe(), &DaemonFlags::default(), None).unwrap()
         );
     }
 
@@ -1333,7 +2687,7 @@ mod tests {
         let host_first = "Host *\n    ServerAliveInterval 30\nInclude config.d/proxenos\n";
         let match_first = "Match all\n  Include ~/.ssh/config.d/*\nHost x\n  User y\n";
         let mixed = "Host work\n  Include work.conf config.d/proxenos\n";
-        let rows: [(Option<&str>, Option<&str>); 11] = [
+        let rows: [(Option<&str>, Option<&str>); 17] = [
             (None, Some("Include config.d/proxenos\n")),
             (Some(""), Some("Include config.d/proxenos\n")),
             (
@@ -1372,6 +2726,44 @@ mod tests {
                 Some("Include config.d/work\nHost a\n"),
                 Some("Include config.d/proxenos\nInclude config.d/work\nHost a\n"),
             ),
+            // gortyn/4.6 review F-40: a TOP-LEVEL directive above the covering
+            // Include buries it too (first value wins): a glob gets the exact
+            // line on top, an exact line moves.
+            (
+                Some("IdentityAgent /tmp/mine.sock\nInclude config.d/*\n"),
+                Some(
+                    "Include config.d/proxenos\nIdentityAgent /tmp/mine.sock\nInclude config.d/*\n",
+                ),
+            ),
+            (
+                Some("ServerAliveInterval 30\nInclude config.d/proxenos\nHost a\n"),
+                Some("Include config.d/proxenos\nServerAliveInterval 30\nHost a\n"),
+            ),
+            (
+                Some("\"IdentityAgent\" /tmp/mine.sock\nInclude ~/.ssh/config.d/*\n"),
+                Some(
+                    "Include config.d/proxenos\n\"IdentityAgent\" /tmp/mine.sock\nInclude ~/.ssh/config.d/*\n",
+                ),
+            ),
+            // Review round 2: the directive is NEITHER the first line NOR the
+            // line directly above the Include — a comment header above it, a
+            // comment and a blank gap below it — so a `buried` that looked
+            // only at `.first()` or `.last()` of the lines above goes red.
+            (
+                Some("# my header\nIdentityAgent /tmp/mine.sock\n# gap\n\nInclude config.d/*\n"),
+                Some(
+                    "Include config.d/proxenos\n# my header\nIdentityAgent /tmp/mine.sock\n# gap\n\nInclude config.d/*\n",
+                ),
+            ),
+            (
+                Some("# my header\n\nServerAliveInterval 30\n\n# gap\nInclude config.d/proxenos\n"),
+                Some("Include config.d/proxenos\n# my header\n\nServerAliveInterval 30\n\n# gap\n"),
+            ),
+            // Only comments, blank lines and other Includes above it: global.
+            (
+                Some("# mine\nInclude config.d/work\n\nInclude config.d/*\nIdentityAgent /x\n"),
+                None,
+            ),
         ];
         for (existing, want) in rows {
             assert_eq!(
@@ -1406,11 +2798,37 @@ mod tests {
         let original = "Host work\n  Include config.d/*\n";
         std::fs::write(&config, original).unwrap();
 
-        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap();
         assert_eq!(written[1].outcome, Outcome::Wrote);
         assert_eq!(
             std::fs::read_to_string(&config).unwrap(),
             format!("{INCLUDE_LINE}\n{original}")
+        );
+    }
+
+    /// ssh accepts a QUOTED keyword, and `"Host" work` really does scope its
+    /// block — MEASURED on OpenSSH_10.3p1: a non-matching host gets nothing
+    /// from inside it. Reading the quotes as part of the keyword made the
+    /// scanner miss the block start, so an Include buried inside it counted as
+    /// global and `enable` would have left `~/.ssh/config` without one.
+    #[test]
+    fn a_quoted_host_keyword_still_opens_a_block() {
+        assert!(is_block_start("\"Host\" work"));
+        assert!(is_block_start("  \"Match\" all"));
+        assert!(is_covering_include("\"Include\" config.d/proxenos"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        let config = ssh.join("config");
+        let original = "\"Host\" work\n  Include config.d/*\n";
+        std::fs::write(&config, original).unwrap();
+
+        enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            format!("{INCLUDE_LINE}\n{original}"),
+            "an Include under a quoted Host block is NOT global"
         );
     }
 
@@ -1421,7 +2839,7 @@ mod tests {
         let include = ssh.join("config.d").join("proxenos");
         let config = ssh.join("config");
 
-        let first = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
+        let first = enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap();
         assert_eq!(
             first,
             vec![
@@ -1437,21 +2855,21 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(&include).unwrap(),
-            render_include(&exe(), &DaemonFlags::default()).unwrap()
+            render_include(&exe(), &DaemonFlags::default(), None).unwrap()
         );
         assert_eq!(
             std::fs::read_to_string(&config).unwrap(),
             "Include config.d/proxenos\n"
         );
 
-        let second = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
+        let second = enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap();
         assert!(
             second.iter().all(|w| w.outcome == Outcome::Unchanged),
             "{second:?}"
         );
 
         std::fs::write(&include, "# hand-edited\n").unwrap();
-        let err = enable(&ssh, &exe(), &DaemonFlags::default(), false)
+        let err = enable(&ssh, &exe(), &DaemonFlags::default(), None, false)
             .unwrap_err()
             .to_string();
         assert!(err.contains("--force"), "{err}");
@@ -1460,12 +2878,12 @@ mod tests {
             "# hand-edited\n"
         );
 
-        let forced = enable(&ssh, &exe(), &DaemonFlags::default(), true).unwrap();
+        let forced = enable(&ssh, &exe(), &DaemonFlags::default(), None, true).unwrap();
         assert_eq!(forced[0].outcome, Outcome::Wrote);
         assert_eq!(forced[1].outcome, Outcome::Unchanged);
         assert_eq!(
             std::fs::read_to_string(&include).unwrap(),
-            render_include(&exe(), &DaemonFlags::default()).unwrap()
+            render_include(&exe(), &DaemonFlags::default(), None).unwrap()
         );
     }
 
@@ -1477,7 +2895,7 @@ mod tests {
         let config = ssh.join("config");
         std::fs::write(&config, "Host *\n  User me\n  Include config.d/proxenos\n").unwrap();
 
-        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap();
         assert_eq!(written[1].outcome, Outcome::MovedInclude);
         assert_eq!(
             std::fs::read_to_string(&config).unwrap(),
@@ -1485,7 +2903,7 @@ mod tests {
         );
         // `--force` never applies to config: a second run with it is a
         // no-op on the now-global Include.
-        let again = enable(&ssh, &exe(), &DaemonFlags::default(), true).unwrap();
+        let again = enable(&ssh, &exe(), &DaemonFlags::default(), None, true).unwrap();
         assert_eq!(again[1].outcome, Outcome::Unchanged);
     }
 
@@ -1497,7 +2915,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let ssh = dir.path().join(".ssh");
-        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap();
         assert_eq!(mode(&ssh), 0o700);
         assert_eq!(mode(&ssh.join("config.d")), 0o700);
         assert_eq!(mode(&written[0].path), 0o600);
@@ -1510,7 +2928,7 @@ mod tests {
         let config = ssh.join("config");
         std::fs::write(&config, "Host a\n").unwrap();
         std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let written = enable(&ssh, &exe(), &DaemonFlags::default(), false).unwrap();
+        let written = enable(&ssh, &exe(), &DaemonFlags::default(), None, false).unwrap();
         assert_eq!(written[1].outcome, Outcome::Wrote);
         assert_eq!(mode(&config), 0o644);
         assert_eq!(

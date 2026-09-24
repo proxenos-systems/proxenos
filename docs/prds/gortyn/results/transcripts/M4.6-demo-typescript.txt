@@ -1,0 +1,104 @@
+== gortyn/4.6 joint demo — 2026-09-23T19:39:16.187Z ==
+R (roams)      = 47a22b92-ecae-4dfc-8e0b-028ea98c47c9    the host door forwards to K
+K (holds keys) = c41d6486-5f89-4b3e-9e51-357baef8e1da    serves proxenos/agent/1, signs with the demo key
+T (.mesh)      = 6060a0f4-f377-446e-bf5f-0258acbb48f4    the bridge target, reached as core@6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh
+demo key       = SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU  (public fingerprint; no private half ever recorded)
+door           = /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock  (read from ssh -G 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh)
+ssh options and why:
+  IdentityAgent=<door>   route signing to the host door → K, not R's own agent
+  IdentitiesOnly=yes     offer ONLY the demo key (no agent walk)
+  -i <demo.pub>          the public half; the private stays on K
+  ControlMaster=no       one stream per sign (the join needs it)
+  ControlPath=none       no shared master to add stray rows
+  BatchMode=yes          never prompt (non-interactive)
+  target = the LITERAL 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh   (the alias limit, P4-52)
+
+-- the door serves these keys --
+256 SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc (ED25519)
+256 SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w (ED25519)
+256 SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU (ED25519)
+
+-- what to watch --
+R (this Mac) holds NO private key. Every ssh signature it needs is asked of K
+over the mesh (proxenos/agent/1); K runs its OWN grant verdict (requester = R,
+the counted demo record) and its agent signs. T sees an ordinary pubkey login.
+R holds two independent mesh connections: the ssh BRIDGE to T (the session's
+bytes) and the agent TENANT to K (the signing requests).
+  +60s   Wi-Fi (en0) goes OFF. Both connections must MIGRATE to the tether (en9)
+         without a reconnect: no conn_closed / conn_registered line may appear below.
+  +90s   a FRESH login to T while on the tether: a new signature crosses the
+         tenant connection on whatever path it now rides.
+  +120s  Wi-Fi comes back; the paths should return to direct.
+The live lines: '+NNNs' is a status tick (interfaces; each peer's path + smoothed
+RTT from R's path_report); '>>>' is an event (a probe phase, a path change, an
+agent stream to K, a bridge session to T closing).
+
+-- sign 1: the rtt-probe drives a live session across the flip (mechanism A) --
+>>> +0.0s  the probe opens its ssh session to T (sign 1) and starts typing
+  +000s  wifi up    tether up    |  K direct    4.4 ms (6s ago)   T direct    5.9 ms (7s ago)
+>>> +0.1s  R -> K agent stream over direct, reused=true: the SAME tenant connection, never re-dialed
+  +005s  wifi up    tether up    |  K direct    4.5 ms (1s ago)   T direct    5.3 ms (2s ago)
+  +010s  wifi up    tether up    |  K direct    4.5 ms (6s ago)   T direct    5.3 ms (7s ago)
+  +015s  wifi up    tether up    |  K direct    4.5 ms (1s ago)   T direct      6 ms (2s ago)
+  +020s  wifi up    tether up    |  K direct    4.5 ms (6s ago)   T direct      6 ms (7s ago)
+  +025s  wifi up    tether up    |  K direct    4.3 ms (1s ago)   T direct    5.8 ms (2s ago)
+  +030s  wifi up    tether up    |  K direct    4.3 ms (6s ago)   T direct    5.8 ms (7s ago)
+  +035s  wifi up    tether up    |  K direct    4.4 ms (1s ago)   T direct    5.1 ms (2s ago)
+  +040s  wifi up    tether up    |  K direct    4.4 ms (6s ago)   T direct    5.1 ms (7s ago)
+  +045s  wifi up    tether up    |  K direct    4.6 ms (1s ago)   T direct    7.3 ms (2s ago)
+  +050s  wifi up    tether up    |  K direct    4.6 ms (6s ago)   T direct    7.3 ms (7s ago)
+  +055s  wifi up    tether up    |  K direct    4.6 ms (1s ago)   T direct    6.5 ms (2s ago)
+>>> +60.0s  turning Wi-Fi off
+>>> +60.2s  Wi-Fi is down: the session must move to the tether
+  +060s  wifi DOWN  tether up    |  K direct    4.6 ms (6s ago)   T direct    6.5 ms (7s ago)
+>>> T's path: direct -> relay (smoothed RTT 393.8 ms)
+>>> K's path: direct -> relay (smoothed RTT 295.7 ms)
+  +065s  wifi DOWN  tether up    |  K relay   286.4 ms (1s ago)   T relay   393.8 ms (2s ago)
+  +070s  wifi DOWN  tether up    |  K relay   286.4 ms (7s ago)   T relay   393.8 ms (7s ago)
+  +076s  wifi DOWN  tether up    |  K relay     324 ms (2s ago)   T relay     377 ms (2s ago)
+  +081s  wifi DOWN  tether up    |  K relay     324 ms (7s ago)   T relay     377 ms (7s ago)
+  +086s  wifi DOWN  tether up    |  K relay   336.3 ms (2s ago)   T relay   360.6 ms (2s ago)
+
+-- sign 2: a fresh ssh login to T while Wi-Fi is off (the signature is asked of K) --
+  +091s  wifi DOWN  tether up    |  K relay   336.3 ms (7s ago)   T relay   360.6 ms (7s ago)
+>>> +92.0s  R -> K agent stream over relay, reused=true: the SAME tenant connection, never re-dialed
+sign2: ssh core@T.mesh true -> exit 0
+>>> +94.6s  R's ssh bridge session to T closed after 4239 ms, over relay
+  +096s  wifi DOWN  tether up    |  K relay   338.5 ms (2s ago)   T relay   350.2 ms (2s ago)
+  +101s  wifi DOWN  tether up    |  K relay   338.5 ms (7s ago)   T relay   350.2 ms (7s ago)
+  +106s  wifi DOWN  tether up    |  K relay   341.4 ms (2s ago)   T relay   341.2 ms (2s ago)
+  +111s  wifi DOWN  tether up    |  K relay   341.4 ms (7s ago)   T relay   341.2 ms (7s ago)
+  +116s  wifi DOWN  tether up    |  K relay   344.3 ms (2s ago)   T relay   336.2 ms (2s ago)
+>>> +120.0s  turning Wi-Fi back on
+  +121s  wifi DOWN  tether up    |  K relay   344.3 ms (7s ago)   T relay   336.2 ms (7s ago)
+>>> +125.3s  Wi-Fi is back
+  +126s  wifi up    tether up    |  K relay   342.8 ms (2s ago)   T relay   331.8 ms (2s ago)
+  +131s  wifi up    tether up    |  K relay   342.8 ms (7s ago)   T relay   331.8 ms (7s ago)
+>>> T's path: relay -> direct (smoothed RTT 4.1 ms)
+>>> K's path: relay -> direct (smoothed RTT 5.4 ms)
+  +136s  wifi up    tether up    |  K direct    8.6 ms (2s ago)   T direct    4.1 ms (3s ago)
+  +141s  wifi up    tether up    |  K direct    8.6 ms (7s ago)   T direct    4.1 ms (8s ago)
+  +146s  wifi up    tether up    |  K direct   12.9 ms (2s ago)   T direct    3.9 ms (3s ago)
+  +151s  wifi up    tether up    |  K direct   12.9 ms (7s ago)   T direct    3.9 ms (8s ago)
+  +156s  wifi up    tether up    |  K direct   32.1 ms (2s ago)   T direct   50.7 ms (3s ago)
+  +161s  wifi up    tether up    |  K direct   32.1 ms (7s ago)   T direct   50.7 ms (8s ago)
+  +166s  wifi up    tether up    |  K direct   64.7 ms (2s ago)   T direct   46.7 ms (3s ago)
+  +171s  wifi up    tether up    |  K direct   64.7 ms (7s ago)   T direct   46.7 ms (8s ago)
+  +176s  wifi up    tether up    |  K direct   51.2 ms (2s ago)   T direct   32.6 ms (3s ago)
+>>> +180.0s  the probe stops typing
+>>> +180.0s  R's ssh bridge session to T closed after 180007 ms, over direct
+
+-- sign 3: a fresh login after Wi-Fi is back --
+sign3: ssh core@T.mesh true -> exit 0
+
+-- what the roam did --
+the session SURVIVED: 1782/1782 keystrokes echoed across Wi-Fi -> tether -> Wi-Fi
+longest stall 1.6 s; first echo after Wi-Fi went down 1.5 s
+K: before direct x12 (median 4.5 ms) | Wi-Fi off relay x14 (median 336.2 ms) | after direct x10 (median 17 ms)
+T: before direct x12 (median 5.3 ms) | Wi-Fi off relay x14 (median 325.7 ms) | after direct x10 (median 13.6 ms)
+
+-- tag 98 now (after the restore): both peers --
+K c41d6486-5f89-4b3e-9e51-357baef8e1da: up direct rtt 16 ms
+T 6060a0f4-f377-446e-bf5f-0258acbb48f4: up direct rtt 18 ms
+
+== demo session complete — 2026-09-23T19:42:17.513Z ==

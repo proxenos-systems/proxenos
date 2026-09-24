@@ -424,8 +424,16 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
         }),
         Mount::DaemonSocket => M::DaemonSocket(proto::DaemonSocketMountProto {}),
         Mount::InferenceSocket => M::InferenceSocket(proto::InferenceSocketMountProto {}),
-        Mount::AgentSocket { capability_id } => M::AgentSocket(proto::AgentSocketMountProto {
+        Mount::AgentSocket {
+            capability_id,
+            forward_target_device_uuid,
+            forward_capability_id,
+        } => M::AgentSocket(proto::AgentSocketMountProto {
             capability_id: capability_id.map(|id| id.0.to_string()).unwrap_or_default(),
+            forward_target_device_uuid: forward_target_device_uuid.clone().unwrap_or_default(),
+            forward_capability_id: forward_capability_id
+                .map(|id| id.0.to_string())
+                .unwrap_or_default(),
         }),
     };
     proto::MountProto { mount: Some(inner) }
@@ -592,6 +600,42 @@ fn proto_to_mount(p: proto::MountProto) -> Result<Mount, SandboxError> {
                 Some(proxenos_types::CapabilityId(
                     uuid::Uuid::parse_str(&agent.capability_id).map_err(|_| {
                         SandboxError::Backend("agent capability id is not a UUID".into())
+                    })?,
+                ))
+            },
+            forward_target_device_uuid: if agent.forward_target_device_uuid.is_empty() {
+                None
+            } else {
+                // Validated, never rewritten (P4-33b, `sandbox.proto`'s "a
+                // canonical device uuid"): any spelling other than the
+                // canonical hyphenated lower-case one is REFUSED. The create
+                // gate compares the tag-29 capability's canonical target
+                // against exactly this string, so a rewrite here would admit
+                // an upper-case, braced, urn or simple spelling that recipe
+                // `validate` refuses. Nothing persisted re-enters this
+                // decoder: the store reads `spec_payload` at the proto level.
+                match uuid::Uuid::parse_str(&agent.forward_target_device_uuid) {
+                    Ok(u) if u.to_string() == agent.forward_target_device_uuid => {
+                        Some(agent.forward_target_device_uuid)
+                    }
+                    Ok(_) => {
+                        return Err(SandboxError::Backend(
+                            "agent forward target is not a canonical UUID".into(),
+                        ));
+                    }
+                    Err(_) => {
+                        return Err(SandboxError::Backend(
+                            "agent forward target is not a UUID".into(),
+                        ));
+                    }
+                }
+            },
+            forward_capability_id: if agent.forward_capability_id.is_empty() {
+                None
+            } else {
+                Some(proxenos_types::CapabilityId(
+                    uuid::Uuid::parse_str(&agent.forward_capability_id).map_err(|_| {
+                        SandboxError::Backend("agent forward capability id is not a UUID".into())
                     })?,
                 ))
             },
@@ -815,6 +859,8 @@ mod tests {
             Mount::InferenceSocket,
             Mount::AgentSocket {
                 capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::new_v4())),
+                forward_target_device_uuid: None,
+                forward_capability_id: None,
             },
         ];
         let records = mount_records(&mounts, "virtiofs");
@@ -933,6 +979,8 @@ mod tests {
             Mount::DaemonSocket,
             Mount::AgentSocket {
                 capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+                forward_target_device_uuid: None,
+                forward_capability_id: None,
             },
         ];
         match translate_windows_mounts(&mounts, 564) {
@@ -946,9 +994,23 @@ mod tests {
         // answers before the capability is looked at.
         let unresolved = vec![Mount::AgentSocket {
             capability_id: None,
+            forward_target_device_uuid: None,
+            forward_capability_id: None,
         }];
         assert!(matches!(
             translate_windows_mounts(&unresolved, 564),
+            Err(SandboxError::FeatureUnsupported(text)) if text == WINDOWS_AGENT_SOCKET_REFUSAL
+        ));
+        // gortyn/4.3 (decision 13): a FORWARDING directive is refused the same
+        // way and under the same text. A Windows seat neither dials nor serves
+        // the tenant, so forwarding buys no way past this door.
+        let forwarding = vec![Mount::AgentSocket {
+            capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+            forward_target_device_uuid: Some("6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b".into()),
+            forward_capability_id: Some(proxenos_types::CapabilityId(uuid::Uuid::nil())),
+        }];
+        assert!(matches!(
+            translate_windows_mounts(&forwarding, 564),
             Err(SandboxError::FeatureUnsupported(text)) if text == WINDOWS_AGENT_SOCKET_REFUSAL
         ));
     }

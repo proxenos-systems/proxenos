@@ -1,0 +1,25 @@
+# P1 live inputs — 2026-09-21T18:04:30Z
+## odin-dev agent + keys on disk
+SSH_AUTH_SOCK(login)=
+The agent has no identities.
+-- ~/.ssh/*.pub
+256 SHA256:0W4tWCRtHtQS0CLX+SDq9jWSTUmdqCFTCEgmqR41Tuo agent-door-scratch-odin-2026-09 (ED25519)
+256 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg odin-dev fleet dialer (gortyn/2.4) (ED25519)
+active active 
+no ssh_agent_socket key
+## frigg host keys (source 1: on-box)
+256 SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk no comment (ECDSA)
+256 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA no comment (ED25519)
+3072 SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY no comment (RSA)
+## frigg host key (source 2: mac-dev pin store + known_hosts)
+.rw------- 3.2k dustin  1 Sep 12:31 host-pins
+256 SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (ECDSA)
+256 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (ED25519)
+3072 SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (RSA)
+256 SHA256:RVocTLf9B5HnL8Sc+vWnxrnnQZhhsZPJQ0iEHsiHDhs 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh (ECDSA)
+256 SHA256:VKfs5aCSOEgqhKd1pWERNWJTQ47JhXOWXS9Ra00+1T0 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh (ED25519)
+3072 SHA256:avSpkg+4YtdjV4ZsbVBKz+7U3NE1nrWFWrgxe+DgcRA 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh (RSA)
+256 SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (ECDSA)
+256 SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (ED25519)
+3072 SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (RSA)
+-- known_hosts entry for the frigg mesh name

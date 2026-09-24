@@ -1,0 +1,12 @@
+{
+  "agent_brokering": {
+    "capability_id": "d82e2462-c1de-42c6-83d3-8c5fa396751f",
+    "state": "issued"
+  },
+  "agent_forward": {
+    "capability_id": "4f98960e-11cd-4b38-b974-603815dc476a",
+    "state": "issued"
+  },
+  "label": "ssh-agent-forward:c41d6486-5f89-4b3e-9e51-357baef8e1da",
+  "seat": "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+}

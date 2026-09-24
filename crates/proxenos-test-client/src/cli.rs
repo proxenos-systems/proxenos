@@ -167,7 +167,8 @@ pub enum PeerCommand {
 pub enum CapCommand {
     /// List capabilities visible to the calling session.
     List {
-        /// Listing scope: "session" | "user" | "task:UUID".
+        /// Listing scope: "session" | "user" | "user:live" (only the user's
+        /// UNREVOKED, USER-bound rows; expired ones included) | "task:UUID".
         #[arg(long, default_value = "session")]
         scope: String,
     },
@@ -213,6 +214,52 @@ pub enum CapCommand {
         #[arg(long, default_value = "client_requested")]
         reason: String,
     },
+    /// Arm this seat's HOST ssh-agent door for a key-holding seat
+    /// (gortyn/4.4): issue the User-bound capability PAIR the door looks for
+    /// on every request — the tag-29 `AgentForward{[SEAT]}` half and the
+    /// tag-28 `AgentBrokering` half.
+    ///
+    /// The daemon must already be configured with
+    /// `ssh_agent_forward_seat = "<SEAT_UUID>"`; arming an unconfigured
+    /// daemon issues the pair and changes nothing else. Disarming uses
+    /// `cap revoke`: remove every qualifying row of either grant kind.
+    /// With just one pair, revoking either half suffices.
+    ///
+    /// Whichever qualifying half is missing is issued; if both are already
+    /// live the command refuses and lists every qualifying row. The tag-28
+    /// half carries no seat and is reused across seats. Manual issuance or
+    /// concurrent arms can leave duplicates; a surviving pair keeps the door on.
+    ///
+    /// The spelling of this subcommand is in lockstep with the daemon's
+    /// unarmed-door WARN (`agent/host_door.rs`'s `ARM_COMMAND`); the pin is
+    /// `the_arm_command_the_daemon_prints_is_this_subcommand`.
+    ArmAgentForward {
+        /// The KEY-HOLDING seat's device uuid, canonical lowercase
+        /// hyphenated — the same spelling `fleet view` prints and the
+        /// daemon's `ssh_agent_forward_seat` carries.
+        #[arg(value_name = "SEAT_UUID", value_parser = canonical_device_uuid)]
+        seat: String,
+    },
+}
+
+/// A canonical lowercase hyphenated device uuid, or a parse error.
+///
+/// REFUSED, never rewritten (P4-33b's rule, and `HarnessRecipe`'s
+/// `agent_forward_target` before it): the daemon compares
+/// `ssh_agent_forward_seat` to a grant's target as TEXT, and silently
+/// canonicalizing a braced or uppercase spelling here would mint a capability
+/// whose printed target is not the one the operator typed.
+///
+/// At the clap `value_parser`, so the refusal is exit 2 with usage — before
+/// the client opens a socket, and long before anything is issued.
+fn canonical_device_uuid(raw: &str) -> Result<String, String> {
+    match uuid::Uuid::parse_str(raw) {
+        Ok(parsed) if parsed.to_string() == raw => Ok(raw.to_owned()),
+        Ok(parsed) => Err(format!(
+            "not a canonical device uuid; canonical spelling is `{parsed}`"
+        )),
+        Err(_) => Err("not a device uuid".to_string()),
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -629,6 +676,15 @@ pub enum RecipeCommand {
         /// Unix tier since gortyn/3.3: container, Firecracker, AVF).
         #[arg(long, default_value_t = false)]
         agent_brokering: bool,
+        /// Forward this recipe's agent socket to ANOTHER seat's keys
+        /// (gortyn/4.3): the sandbox's signing requests cross the mesh to the
+        /// named device, which runs its own verdict, instead of reaching this
+        /// seat's upstream agent. Requires `--agent-brokering`. `recipe
+        /// launch` pre-issues `AgentForward{[this uuid]}` beside the
+        /// brokering capability, and a create whose target that capability
+        /// does not cover is refused.
+        #[arg(long, value_name = "DEVICE_UUID", requires = "agent_brokering")]
+        agent_forward: Option<String>,
         /// Append an `Ssh` egress destination (repeatable; gortyn/3.4). A
         /// bare `HOST` admits the scheme default, port 22; a nonstandard port
         /// is declared explicitly as `HOST:PORT` (ADR 0037 — the label is a
@@ -868,6 +924,10 @@ pub enum PresetArg {
 mod tests {
     use super::*;
 
+    /// The same canonical uuid the recipe codec's round-trip test uses, so a
+    /// reader can follow one target through both layers.
+    const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+
     #[test]
     fn parses_open_session() {
         let args = Args::try_parse_from(["proxenos-test-client", "open-session"]).unwrap();
@@ -1047,6 +1107,100 @@ mod tests {
         }
     }
 
+    /// gortyn/4.4 C7: the arm verb takes ONE positional, and the canonical
+    /// uuid rule is enforced at the parse door.
+    ///
+    /// The refusal KINDS matter. A non-canonical spelling must be
+    /// `ValueValidation` (the `value_parser` ran and said no), not
+    /// `InvalidValue`/`UnknownArgument` — those would also be produced by a
+    /// typo in the arguments below, which would let this test pass with the
+    /// parser removed.
+    #[test]
+    fn parses_cap_arm_agent_forward() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "cap",
+            "arm-agent-forward",
+            FORWARD_TARGET,
+        ])
+        .unwrap();
+        match args.command {
+            Command::Cap(CapCommand::ArmAgentForward { seat }) => {
+                assert_eq!(seat, FORWARD_TARGET);
+            }
+            other => panic!("expected Cap ArmAgentForward, got {other:?}"),
+        }
+
+        // Uppercase and braced are the two spellings `Uuid::parse_str`
+        // accepts and `to_string` would rewrite — exactly the silent
+        // canonicalization the daemon's comparison cannot survive.
+        for raw in [
+            &FORWARD_TARGET.to_uppercase(),
+            &format!("{{{FORWARD_TARGET}}}"),
+            &FORWARD_TARGET.replace('-', ""),
+        ] {
+            let err =
+                Args::try_parse_from(["proxenos-test-client", "cap", "arm-agent-forward", raw])
+                    .expect_err("a non-canonical uuid must not parse");
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{raw} was refused by something other than the value_parser"
+            );
+        }
+
+        let not_a_uuid = Args::try_parse_from([
+            "proxenos-test-client",
+            "cap",
+            "arm-agent-forward",
+            "mac-dev",
+        ])
+        .expect_err("a seat NAME must not parse");
+        assert_eq!(not_a_uuid.kind(), clap::error::ErrorKind::ValueValidation);
+
+        let bare = Args::try_parse_from(["proxenos-test-client", "cap", "arm-agent-forward"])
+            .expect_err("the seat is required");
+        assert_eq!(bare.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    /// The LOCKSTEP the daemon's `host_door.rs` carries a TODO about: the
+    /// unarmed-door WARN prints a command, and that command has to be one
+    /// this binary answers.
+    ///
+    /// Scraped rather than shared through a constant: `proxenos-daemon` is
+    /// `[[bin]]`-only and a CLI string does not belong in `proxenos-types`
+    /// with two users. The scrape does not merely COMPARE the string — it
+    /// feeds it to clap, so a renamed variant (whose kebab-case spelling
+    /// clap derives) fails the parse rather than the comparison.
+    #[test]
+    fn the_arm_command_the_daemon_prints_is_this_subcommand() {
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../proxenos-daemon/src/agent/host_door.rs"
+        ))
+        .expect("read the daemon's host-door module");
+        let decl = "const ARM_COMMAND: &str = \"";
+        let start = src.find(decl).expect("host_door.rs declares ARM_COMMAND") + decl.len();
+        let printed = &src[start..][..src[start..].find('"').expect("a closed literal")];
+
+        let mut argv: Vec<&str> = printed.split_whitespace().collect();
+        assert_eq!(
+            argv.first().copied(),
+            Some("proxenos-test-client"),
+            "the WARN names another binary: {printed}"
+        );
+        argv.push(FORWARD_TARGET);
+        match Args::try_parse_from(argv)
+            .unwrap_or_else(|e| panic!("`{printed} <seat>` must parse: {e}"))
+            .command
+        {
+            Command::Cap(CapCommand::ArmAgentForward { seat }) => {
+                assert_eq!(seat, FORWARD_TARGET);
+            }
+            other => panic!("`{printed}` parsed to {other:?}, not the arm verb"),
+        }
+    }
+
     #[test]
     fn parses_cred_enroll() {
         let args = Args::try_parse_from([
@@ -1215,6 +1369,68 @@ mod tests {
             Command::Recipe(RecipeCommand::Register { ssh, .. }) => assert!(ssh.is_empty()),
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    /// gortyn/4.3 P4-47: the forwarding target rides `recipe register`, and
+    /// it is meaningless without brokering — a socket to forward is what
+    /// `--agent-brokering` asks for. The pairing is asserted here, at the
+    /// parse, so a recipe naming a target it can never mount cannot be built.
+    #[test]
+    fn parses_recipe_register_with_an_agent_forward_target() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "register",
+            "--name",
+            "m43",
+            "--agent-brokering",
+            "--agent-forward",
+            FORWARD_TARGET,
+        ])
+        .unwrap();
+        match args.command {
+            Command::Recipe(RecipeCommand::Register {
+                agent_brokering,
+                agent_forward,
+                ..
+            }) => {
+                assert!(agent_brokering);
+                assert_eq!(agent_forward.as_deref(), Some(FORWARD_TARGET));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        // Absent is the local upstream, not an empty target.
+        let local =
+            Args::try_parse_from(["proxenos-test-client", "recipe", "register", "--name", "x"])
+                .unwrap();
+        match local.command {
+            Command::Recipe(RecipeCommand::Register { agent_forward, .. }) => {
+                assert_eq!(agent_forward, None);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        // Without brokering there is no socket to forward, so the parse
+        // refuses rather than registering a recipe that could never mount one.
+        let unpaired = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "register",
+            "--name",
+            "x",
+            "--agent-forward",
+            FORWARD_TARGET,
+        ]);
+        // The KIND matters: `is_err()` alone would also be satisfied by a
+        // typo in the arguments above, which would make this assertion pass
+        // while the pairing rule did nothing.
+        assert_eq!(
+            unpaired
+                .expect_err("--agent-forward alone must not parse")
+                .kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
     }
 
     #[test]

@@ -1,0 +1,10 @@
+{
+  "leg": "g5_non_requester",
+  "x_uuid": "7498fc38-675a-44c5-855a-3bfe6c8f5291",
+  "auth_sock": "/run/user/1000/m46-x/proxenos-1000-agent.sock",
+  "t_start": "2026-09-23T18:54:23.279000Z",
+  "t_end": "2026-09-23T18:54:23.285288Z",
+  "exit": 1,
+  "stdout": "",
+  "stderr": "error fetching identities: agent refused operation"
+}

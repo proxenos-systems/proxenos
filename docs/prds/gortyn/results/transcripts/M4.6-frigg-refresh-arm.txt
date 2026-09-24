@@ -1,0 +1,30 @@
+# M4.6-frigg-refresh-arm — 2026-09-23T17:39:38Z host=frigg user=core
+# SSH_CONNECTION=<none> TMUX=
+
+## ARM — 2026-09-23T17:39:38Z
+$ sudo bash /var/home/core/loopback-sshd-linux.sh arm
+WROTE /etc/ssh/sshd_config.d/.loopback-state
+WROTE /etc/ssh/sshd_config.d/10-proxenos-loopback.conf
+WROTE /etc/ssh/sshd_config.d/.loopback-decisions/.armed-20260923T173936Z-9482-13948
+ARMED (service owns the bind); now run: verify
+rc=0
+
+## listener after arm (expect 127.0.0.1:22 + [::1]:22) — 2026-09-23T17:39:39Z
+$ listener
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+rc=0
+
+## status — 2026-09-23T17:39:39Z
+$ sudo bash /var/home/core/loopback-sshd-linux.sh status
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      present
+socket drop-in: absent
+generation:   20260923T173936Z-9482-13948
+verified:     no
+dead-man:     armed
+on-node class: loopback
+rc=0
+
+>>> ARMED at 2026-09-23T17:39:39Z — the dead-man reverts ~15 min after the deadman step unless verified.
+>>> Tell Claude "armed"; it verifies over a fresh mesh dial.

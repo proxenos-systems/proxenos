@@ -629,6 +629,80 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
 pub const GRANT_ENFORCEMENT_POINTS: &[&str] = &["inference_egress", "ssh_admission", "ssh_signing"];
 
 /// Append-only reason-string set for
+/// [`proxenos_proto::audit::AgentRequestPayload`] (gortyn/4.2, P4-29) — every
+/// string an `agent.request` row's `reason` can carry, on either seat.
+///
+/// Three producers, one registry. The ssh-agent broker crate's own refusal
+/// vocabulary (34 strings, the union of four `as_str` tables and its literal
+/// refusal sites); the daemon door's `capability_denied`, which the broker
+/// never emits; and this phase's six, produced by the mesh tenant and by the
+/// dialing door's own mapping. Registering them HERE is what the dialing
+/// seat's relay gate reads: a remote reason is recorded verbatim iff it is in
+/// this array AND is not one the dialing door itself authors, and otherwise
+/// becomes the one fixed string `unregistered_refusal_reason` — so version
+/// skew stays visible, no remote-authored text enters the local chain, and no
+/// remote can write that seat's own verdict or its own account of the path
+/// (gortyn/4.4's amendment to P4-41; the excluded five are declared beside the
+/// gate as `DOOR_AUTHORED_REASONS`, leaving 36 accepted).
+/// [`GRANT_DENIAL_REASONS`] is a strict subset of this array, so the gate does
+/// not consult it separately.
+///
+/// Two strings a reader will look for and not find, both deliberate:
+/// `malformed` as an OPEN-frame refusal and `peer_stream_limit` are refused by
+/// the mesh layer before any handler is consulted, so the key-holding seat
+/// writes no row for either. (`malformed` IS in the array — the broker emits
+/// it as an inner-message refusal — while `peer_stream_limit` is here only for
+/// the dialer's relay gate.)
+pub const AGENT_REQUEST_REASONS: &[&str] = &[
+    // The broker crate's frozen vocabulary (gortyn/3.1).
+    "forbidden_type",
+    "unknown_type",
+    "unsupported_extension",
+    "malformed",
+    "tainted",
+    "bind_malformed",
+    "bind_forwarding",
+    "bind_session_id_empty",
+    "bind_session_id_too_long",
+    "already_bound",
+    "bind_signature_invalid",
+    "bind_signature_unsupported",
+    "hostkey_certificate_unsupported",
+    "unsupported_hostkey_algorithm",
+    "hostkey_invalid",
+    "hostkey_weak",
+    "bind_session_mismatch",
+    "destination_disagreement",
+    "bound_connection_non_userauth",
+    "key_not_covered",
+    // The twelve grant-plane deny reasons, which a sign refusal relays.
+    "subject_user_unknown",
+    "no_grant_set",
+    "grant_set_stale",
+    "no_matching_grant",
+    "grant_expired",
+    "peer_not_member",
+    "subject_seat_not_member",
+    "class_window_exceeded",
+    "budget_exhausted",
+    "ledger_unavailable",
+    "prompt_unavailable",
+    "grant_set_scope_mismatch",
+    "upstream_unavailable",
+    "upstream_failed",
+    // The daemon door's own, which the broker crate never emits.
+    "capability_denied",
+    // gortyn/4.2 — the key-holding seat's three.
+    "self_dial",
+    "peer_stream_limit",
+    "sign_capacity",
+    // gortyn/4.2 — the dialing door's mapping (gortyn/4.3's producer).
+    "unregistered_refusal_reason",
+    "peer_unreachable",
+    "stream_lost",
+];
+
+/// Append-only reason-string set for
 /// [`proxenos_proto::audit::PoolRemovedPayload`]. Mirrors the comment block in
 /// `proto/audit_events.proto`. Adding a reason here is permitted; renaming or
 /// removing one is forbidden by the audit-stability invariant.
@@ -910,12 +984,125 @@ mod tests {
                 advisory: false,
                 peer_device_uuid: String::new(),
                 presenting_endpoint_id: String::new(),
+                suppressed: None,
             };
             let decoded = proxenos_proto::audit::GrantDeniedPayload::decode(
                 payload.encode_to_vec().as_slice(),
             )
             .expect("decode GrantDeniedPayload");
             assert_eq!(&decoded.reason, reason);
+        }
+    }
+
+    /// The seven `AGENT_REQUEST_REASONS` entries the broker crate does NOT
+    /// produce: the daemon door's own, plus this phase's six. Named here so
+    /// the scrape below can subtract them and compare the rest EXACTLY —
+    /// a subset assertion would pass against a broker reason that quietly
+    /// vanished.
+    const AGENT_REASONS_NOT_FROM_THE_BROKER: &[&str] = &[
+        "capability_denied",
+        "self_dial",
+        "peer_stream_limit",
+        "sign_capacity",
+        "unregistered_refusal_reason",
+        "peer_unreachable",
+        "stream_lost",
+    ];
+
+    #[test]
+    fn agent_request_reason_strings_round_trip() {
+        use prost::Message;
+        // The NETWORK_DENIAL_REASONS idiom: every reason survives the
+        // prost-encoded payload, so a silent rename fails here even if the
+        // scrape's anchor were to rot.
+        for reason in AGENT_REQUEST_REASONS {
+            let payload = proxenos_proto::audit::AgentRequestPayload {
+                reason: (*reason).to_string(),
+                outcome: "refused".to_string(),
+                ..Default::default()
+            };
+            let decoded = proxenos_proto::audit::AgentRequestPayload::decode(
+                payload.encode_to_vec().as_slice(),
+            )
+            .expect("decode AgentRequestPayload");
+            assert_eq!(&decoded.reason, reason);
+        }
+    }
+
+    #[test]
+    fn agent_request_reasons_match_the_broker_vocabulary_source() {
+        // The `grant_denial_reasons_match_the_deny_reason_source` mould, aimed
+        // at the ssh-agent broker's refusal vocabulary — which until gortyn/4.2
+        // was pinned only inside that crate's own test file although every
+        // string rides the hash chain.
+        //
+        // The anchor is the broker's TEST file rather than its source, and that
+        // is a deliberate second-best. The 34 strings are the union of four
+        // `as_str` tables and a handful of literal `Record::refused` sites, so
+        // the source has no single anchor; landing one there would be a change
+        // to the protocol-core crate, whose diff over gortyn/phase-4 must stay
+        // EMPTY (P4-31). `driver_table.rs`'s `REASONS` is the one place that
+        // already enumerates them, and its own cardinality assertion keeps it
+        // honest.
+        let src_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../proxenos-ssh-agent-broker/tests/integration/driver_table.rs"
+        );
+        let src = std::fs::read_to_string(src_path)
+            .expect("read the broker's driver_table.rs for the reason-vocabulary drift check");
+        let body = src
+            .split_once("const REASONS: &[&str] = &[")
+            .expect("REASONS not found — the scrape anchor moved")
+            .1;
+        let body = body.split_once("\n];").expect("REASONS is unclosed").0;
+        let scraped: std::collections::BTreeSet<String> = body
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                // `    "key_not_covered",` — comment lines carry no quote.
+                let rest = line.strip_prefix('"')?;
+                Some(rest.split_once('"')?.0.to_string())
+            })
+            .collect();
+        assert!(
+            scraped.len() > 20,
+            "scraped {} strings from the broker's REASONS — the scrape is broken, \
+             not the vocabulary",
+            scraped.len()
+        );
+        let ours: std::collections::BTreeSet<String> = AGENT_REQUEST_REASONS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        assert_eq!(
+            ours.len(),
+            AGENT_REQUEST_REASONS.len(),
+            "AGENT_REQUEST_REASONS contains a duplicate"
+        );
+        let not_brokers: std::collections::BTreeSet<String> = AGENT_REASONS_NOT_FROM_THE_BROKER
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let from_broker: std::collections::BTreeSet<String> =
+            ours.difference(&not_brokers).cloned().collect();
+        assert_eq!(
+            from_broker, scraped,
+            "AGENT_REQUEST_REASONS minus the daemon-and-mesh-produced strings must \
+             equal the ssh-agent broker's own REASONS vocabulary. A new broker \
+             refusal reason needs a line in AGENT_REQUEST_REASONS and in the \
+             AgentRequestPayload comment block in proto/audit_events.proto; \
+             renaming or removing one is forbidden by the audit-stability \
+             invariant."
+        );
+        // Every grant-plane denial is relayable as a sign refusal, so the
+        // registered signing vocabulary must cover the denial vocabulary too —
+        // the property the dialing seat's relay gate leans on.
+        for reason in GRANT_DENIAL_REASONS {
+            assert!(
+                ours.contains(*reason),
+                "{reason} is a grant denial a sign refusal can carry, so it must be \
+                 in AGENT_REQUEST_REASONS"
+            );
         }
     }
 

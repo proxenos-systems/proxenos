@@ -1,0 +1,13 @@
+# P6 install frigg — t_drop 2026-09-21T18:35:13Z
+48044048c08278527b4796252e2643b9844757b36cf306fa15f97e1caca9b05e  snapshot.bin
+8dae2411f39f713e59f81c9625b42b8f13be5e21f30839b7c14e745602da2197  grant-set.bin
+dropped; 2026-09-21T18:35:14Z
+## read-back frigg — 2026-09-21T18:35:25Z
+-- grant.set_installed since 2896
+{"sequence":3167,"timestamp":"2026-09-21T18:35:15.434008256Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790015360,"records_verified":10,"refresh_interval_secs":0,"revoked_grant_ids":["offload-hosted-fallback-mac-dev-2","ssh-frigg-from-mac-dev","ssh-frigg-from-odin-dev","ssh-fulla-from-mac-dev-odin-dev","ssh-odin-dev-from-mac-dev","ssh-signing-mac-dev-github"],"scope_device_uuid":"","seat_device_uuid":"6060a0f4-f377-446e-bf5f-0258acbb48f4","seq":5,"source":"file"}}
+-- mesh.snapshot_installed since 2895
+{"sequence":3160,"timestamp":"2026-09-21T18:33:19.399143068Z","payload":{"epoch":23,"members":9,"source":"coordinator"}}
+-- grant.set_rejected (total; expect 0)
+0
+-- grant.set_aging since 2897
+{"sequence":3168,"timestamp":"2026-09-21T18:35:15.434710842Z","payload":{"raw_payload_bytes":29}}

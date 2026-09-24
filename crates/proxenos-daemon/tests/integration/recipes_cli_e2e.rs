@@ -132,6 +132,43 @@ async fn recipe_management_through_cli() -> Result<()> {
         &["recipe", "remove", ssh["id"].as_str().unwrap()],
     ));
 
+    // --- gortyn/4.3 (P4-47): `--agent-forward DEVICE_UUID` rides the same
+    //     register verb and survives the round trip through the store's
+    //     descriptor blob (proto field 26). The recipe just registered above
+    //     is the control: brokering ON and no target projects `null`, so an
+    //     omitted field cannot satisfy the positive assertion below.
+    assert_eq!(
+        ssh["agent_forward_target"],
+        serde_json::Value::Null,
+        "brokering without a target stays on this seat's upstream: {ssh}"
+    );
+    let forward_target = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    let forward = cli_ok(&run_cli(
+        &state_dir,
+        &[
+            "recipe",
+            "register",
+            "--name",
+            "cli-test-agent-forward",
+            "--agent-brokering",
+            "--agent-forward",
+            forward_target,
+        ],
+    ));
+    assert_eq!(forward["agent_brokering"], true, "{forward}");
+    assert_eq!(forward["agent_forward_target"], forward_target, "{forward}");
+    // Read it back through `get`: the projection above could be printing the
+    // descriptor the CLI built rather than the one the daemon stored.
+    let fetched = cli_ok(&run_cli(
+        &state_dir,
+        &["recipe", "get", forward["id"].as_str().unwrap()],
+    ));
+    assert_eq!(fetched["agent_forward_target"], forward_target, "{fetched}");
+    cli_ok(&run_cli(
+        &state_dir,
+        &["recipe", "remove", forward["id"].as_str().unwrap()],
+    ));
+
     // --- register the api variant (the documented claude-code-api shape):
     //     base-url override + derived egress destination + the credential
     //     slot. The credential id is an arbitrary UUID — register stores the

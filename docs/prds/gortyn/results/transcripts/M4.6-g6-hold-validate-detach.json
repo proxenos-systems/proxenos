@@ -1,0 +1,22 @@
+{
+  "check": "hold_validate",
+  "held": true,
+  "mechanism": "askpass",
+  "leg_key_fp": "SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk",
+  "sock": "/run/user/1000/proxenos-m46-agent.sock",
+  "holder_pid": 3879166,
+  "holder_args": "bash /var/home/dustin/workspace/proxenos-m46/tools/gortyn-m46/hold-askpass.sh Allow use of key agent-fwd-detach-2026-09? Key fingerprint SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk.",
+  "prompt": "Allow use of key agent-fwd-detach-2026-09?\nKey fingerprint SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk.",
+  "prompt_names_key": true,
+  "t_armed": "2026-09-23T19:56:53.311325382Z",
+  "entered_stamp": "2026-09-23T19:56:53.315638164Z",
+  "held_for_s": 2,
+  "pending_after_gap": true,
+  "t_release": "2026-09-23T19:56:55.420586711Z",
+  "released_stamp": "2026-09-23T19:56:55.423887563Z",
+  "sign_exit": 0,
+  "sign_stderr": "Signing file /tmp/tmp.DipSdhobnI/msg\nWrite signature to /tmp/tmp.DipSdhobnI/msg.sig",
+  "signature_valid": true,
+  "os": "Linux 7.2.5-200.fc44.x86_64",
+  "ssh": "OpenSSH_10.2p1, OpenSSL 3.5.8 25 Aug 2026"
+}

@@ -251,7 +251,9 @@ pub enum A2aCallError {
     /// carries the append-only denial reason.
     #[error("peer refused the request: {0}")]
     Refused(String),
-    /// The peer answered outside the protocol (missing body).
+    /// The peer answered outside the protocol (missing body). On the agent
+    /// dial, any wire violation on the decision frame, after the stream is
+    /// reset.
     #[error("a2a protocol error: {0}")]
     Protocol(String),
     /// The mesh supervisor is not running (shutdown race).

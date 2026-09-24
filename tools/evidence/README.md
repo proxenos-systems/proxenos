@@ -1,0 +1,161 @@
+# tools/evidence — referenced evidence records
+
+An evidence record (`docs/prds/<track>/results/M<phase>.<milestone>.jsonl`) is
+the artifact a milestone close leaves when its claim is one the gate cannot
+express — *when* a work item owes one is the rule in
+[`docs/plan-template.md`](../../docs/plan-template.md) §Evidence. This
+directory is the whole mechanism for the **referenced** form of that record:
+one zero-dep ESM script (node ≥ 18 and `git`) plus this README, which carries
+the **normative record grammar** the validator enforces.
+
+```
+node tools/evidence/evidence.mjs build --record M4.4 --rev <sha> --base stub.json [--scrape-splices] [--note "<sentence>"]
+node tools/evidence/evidence.mjs validate            # CI: docs-tracker; the pre-push `evidence` lane
+node tools/evidence/evidence.mjs resolve M4.2 SR-1   # print the close text a criterion points at
+node tools/evidence/evidence.mjs --self-test         # hermetic; a throwaway git repo
+```
+
+It is an internal process tool, deliberately NOT a panoptest suite: panoptest
+orchestrates test runs, and this checks a document against git history. It is
+also not a `tracker.mjs` subcommand — tracker lint runs on shallow checkouts,
+and this cannot. The older per-milestone validators (`tools/gortyn-m2x`,
+`-m3x`) check the *copied* record form against committed transcripts and are
+unaffected.
+
+## Why "referenced"
+
+The copied form carried each PRD close text verbatim in `criteria[].actual`.
+For M4.3 that was 46 KB, 80 % of it prose the PRD already holds about things
+the gate already checks, against 7 KB unique to the record (the tree pin, the
+CI run, the host, the splice ids, the measured numbers, the verdict). A
+referenced record INDEXES the close texts instead: the close text stays the
+authority, and the record pins the tree it was true on.
+
+The cost, paid deliberately: a line number is only stable because the record
+pins a rev. **The rev is load-bearing and is never dropped**, and nothing here
+ever reads the PRD from the working tree — always `git show <rev>:<file>`.
+
+## Record grammar
+
+One JSON object on one line. Keys, in this order:
+
+| Key | Source | Meaning |
+|---|---|---|
+| `hypothesis` | author | the record's name; equals the filename stem (`M4.3`) |
+| `run_id`, `ci_run`, `host`, `pin` | author | the collection run, the CI run that ACCEPTED the tree, where the local legs ran, the commits |
+| `criteria_source` | **built** | `{file, rev, note}` — see below |
+| `derivation` | author | what the verdict was derived from (`gates_local`, `tests`, `splices`, plus whatever the milestone measured) |
+| `criteria` | **built** | one entry per close-text item, in the PRD's order |
+| `criteria_count` | **built** | `criteria.length` |
+| `verdict`, `notes` | author | the judgement, and what a reader must know to trust it |
+
+The author-sourced fields are **historical statements about runs that
+happened**, and only the built fields are ever regenerated. `build` re-emits
+the others from their RAW text, never through a parse → stringify round trip,
+which is not the identity: it turned M4.1's measured `75.0` into `75` and
+every `\u2014` into the character, in a conversion whose `jq` comparison
+still said "identical". Every string and number keeps its bytes; only the
+whitespace BETWEEN tokens is dropped, which is what makes a pretty-printed
+stub one line. Re-collecting is a different act and gets a new `run_id`.
+
+`criteria_source`:
+
+- `file` — the PRD, repo-relative; equals the registry's `file`.
+- `rev` — 8–40 hex digits naming the record's **own accepted head**: the tree
+  CI accepted and the legs ran on. It must resolve to exactly one commit and be
+  an **ancestor of HEAD** — so the feature branch that carries a record merges
+  with a merge commit, never a squash or a rebase, which would orphan it.
+- `note` — how to resolve a line, plus anything specific to this record (a
+  converted record names the commit holding its pre-conversion form).
+
+Each criterion is exactly `{id, expected, close_text_line, pass, status}`:
+
+- `id` — the close-text item's id (`P4-32a`, `SR-1`).
+- `expected` — the item's bold headline: whitespace collapsed, one trailing
+  `.` removed.
+- `close_text_line` — 1-based line of the item's `- **<id> — ` in `file`
+  **as of `rev`**.
+- `pass: true`, `status: "evaluated"` — a close-text block only lists items
+  that shipped; one that did not hold has an open question, not a close text.
+- **`actual` is refused.** The copied form does not creep back.
+
+`derivation.splices.run_ids_in_close_texts` / `count_in_close_texts`, when
+present (`--scrape-splices`), are the panoptest run ids backticked in the
+block, and are re-scraped by `validate`.
+
+## The registry
+
+`validate` cannot take a record's word for where its own close texts are, so
+each results directory carries an `evidence-registry.json` — reviewed data the
+record cannot edit about itself:
+
+```json
+{
+  "file": "docs/prds/gortyn/phase-4-mesh-agent-forwarding.md",
+  "id_pattern": "P4-\\d+[a-z]?|SR-\\d+",
+  "require_registered": "^M4\\.\\d+[a-z]?\\.jsonl$",
+  "records": { "M4.3": { "anchor": "*Close texts (2026-09-19, gortyn/4.3 — " } }
+}
+```
+
+- `anchor` — a literal that opens the record's close-text block in `file` **at
+  the record's rev** (not today). The block runs to the next `## ` heading,
+  the next `*Close texts (`, or the next `**N.M — ` milestone group heading,
+  whichever is first. New blocks open with `*Close texts (<date>, <track>/<N.M> — `
+  (the ` — ` keeps `4.3` from also matching `4.3a`);
+  M4.2's anchor is its group heading because at `96526595` its close texts had
+  replaced the normative items in place and no italic opener existed yet.
+- `id_pattern` — the item ids, as a regex alternation. An item is
+  `- **<id> — <headline>** <body>`; the ` — ` inside the bold is what separates
+  it from a normative `- **P4-11** …` item sharing the list.
+- `require_registered` — filenames in the directory that MUST appear under
+  `records`. A record nobody registered is a record nothing checks.
+
+A new results directory joins by carrying a registry and being added to
+`SCOPES` in `evidence.mjs` (one PRD per registry; a second PRD in one
+directory is the change that would grow this format).
+
+## What `validate` refuses
+
+A missing, non-JSON or incomplete `evidence-registry.json` (a failed check,
+exit 1 — never the instrument gap) · an unregistered record · a registered
+record that is missing · more than one
+JSON line · a missing key · `hypothesis` ≠ filename · `criteria_count` ≠ the
+array · an `actual` key, or any criterion key set but the five · a duplicate
+id · `pass` ≠ true · a `file` that is not the registry's · a `rev` that is
+absent, malformed, ambiguous or unknown · a `rev` that is not an ancestor of
+HEAD · a missing, extra or reordered item against the block at `rev` · a
+changed headline · a changed line · **a cited line that does not start its
+item** (read straight from the file at `rev`, without the block parser, so a
+defect `build` and `validate` share cannot pass both) · a splice-id list that
+disagrees with the block.
+
+A shallow clone is exit 2 — an instrument gap, never a pass. The CI job that
+runs this checks out with `fetch-depth: 0`.
+
+Because every check resolves at the record's own rev, **editing the PRD at
+HEAD can never turn this red**. What can: editing a record, landing a new one
+(malformed, or unregistered), or rewriting history.
+
+## The parse defences (do not re-derive them)
+
+`build` refuses to emit rather than record something short, and each refusal
+is a defect that already happened once:
+
+- items are split **by index**, never with a terminator lookahead —
+  JavaScript has no `\Z`, so `(?=^- \*\*|\Z)` means "the next item, OR the
+  letter Z", and every splice run id contains a Z: 37 of 43 bodies were
+  truncated in a record that still claimed to be complete;
+- the headline is matched with `[\s\S]`, because the docs are hard-wrapped and
+  a `.`-based match dropped the 5 of 43 items whose headline spans two lines;
+- a body with an **odd number of backticks** is a truncation and refuses;
+- every `- **<id>` the block lists must have been scraped;
+- the last item stops at the next italic section, not at the block end.
+
+## Collecting a new record
+
+Order is the plan template's: push → every lane green → collect → commit →
+push. Then: add the record's `anchor` to the registry; write a stub JSON with
+the author-sourced keys; `build --record … --rev <the accepted head> --base
+stub.json [--scrape-splices] > results/M….jsonl`; `validate`; commit the
+record and the registry line together.

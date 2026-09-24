@@ -110,3 +110,57 @@ only cross-cutting rules.
 - Tag 99 is a local `SystemMetadata` read returning the whole set in signed
   order, never a verdict; `GrantObserve` is the recorded split with two
   triggers, one of which (an a2a grant-read op) fails open.
+
+### The `proxenos/agent/1` tenant (gortyn/4.1–4.6)
+- BORN GATED: the key-holding seat's `ssh-signing` verdict is enforced at
+  EVERY posture for a peer (the requester TYPE, not a posture read); the
+  requester resolves per REQUEST from the connection via ONE snapshot, never
+  the wire; an expired cert or a self-dial refuses; it is the sole parser.
+- Agent connections sweep at KEY granularity (recorded AND acknowledged before
+  upstream contact; the write-site guard is the control); framed, never 0-RTT,
+  no directory string; the slot is recorded, never authority; refusal rows are
+  budgeted per (peer, reason) with MEASURED numbers.
+
+**The DIALING seat (gortyn/4.3; full text: invariants.md §grant plane).**
+- A forwarding door runs NO grant verdict and never reads its seat's posture;
+  its filter is tag 28 then `AgentForward{[its target]}` per request at the ONE
+  shared capability site (required value exactly `{target}`, never empty);
+  hygiene stays LOCAL — a refused message puts zero frames on the wire.
+- One local connection ↔ one stream, opened at the first CROSSING message and
+  never re-opened; a failed open, lost stream or wire violation closes the
+  local connection (a dialer-seen violation RESETS); a refusal is final for
+  its request; nothing ever falls back to this seat's own agent.
+- The relay gate records a remote reason only if registered here AND not one
+  the door authors (the 36; the 5 `DOOR_AUTHORED_REASONS`, scraped), else
+  `unregistered_refusal_reason`; a PATH failure is `peer_unreachable` /
+  `stream_lost`, never `upstream_*`.
+- A target equal to the local seat never dials (`self_dial`); each door's
+  streams are capped below the key-holding seat's per-peer bound by a const
+  assertion — per DOOR, not per seat (`docs/future/0122`).
+
+**The HOST agent door (gortyn/4.4; full text: invariants.md's `agent.*` and
+launch-defaults config bullets).**
+- `ssh_agent_forward_seat` DECLARES a socket and grants nothing: authority is
+  the OWNER's live User-bound pair (tag 28 + `AgentForward{[seat]}`), checked
+  per REQUEST with no calling session, the only session-less check; nothing
+  mints; rows name the owner, an EMPTY `sandbox_id`, and send no slot.
+- The door is the IPC socket's SIBLING in the runtime directory (ONE
+  derivation); a runtime dir at/under the state dir, or not private, refuses
+  STARTUP early, so its reach never exceeds the IPC listener's; ancestors are
+  assumed protected (`docs/future/0127`).
+- `enable --identity-agent` holds the socket to the same standard (`lstat`,
+  never a connect); a bind exposing runtime still reaches the door after N12
+  warns (`docs/future/0125`); a self-targeted seat refuses before the bind;
+  close reason `door_closed`; the relay gate is the dialing seat's.
+
+**Evaluated on the fleet (gortyn/4.6; `results/M4.6-real-fleet.md`).**
+- G5's forwarding overhead is a JOIN, never a wall clock: `added` is the
+  dialer's row minus the key holder's, paired on (`correlation_id`,
+  `request_index`), less K's path RTT — a per-peer smoothed proxy
+  (`docs/future/0138`); RETAINED at p95 5,482 µs against 5 ms.
+- Counted budgets were MEASURED live: a use is spent at the VERDICT (a lost
+  reply still consumes it), and no set installs mid-leg (`docs/future/0111`:
+  the row's `counted` flag can follow a newer set).
+- Revocation on the fleet is an ATTRIBUTED close: the key holder's
+  `mesh_closed` row and the dialer's log line naming the peer, code 2 and the
+  reason, asserted before the held upstream releases.

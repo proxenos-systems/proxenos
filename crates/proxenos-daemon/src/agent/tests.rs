@@ -124,11 +124,15 @@ impl Rig {
             broker: Arc::new(AgentBroker {
                 pins: Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
                 shutdown: CancellationToken::new(),
+                work: TaskTracker::new(),
                 capabilities: Arc::new(proxenos_capabilities::CapabilityEngineImpl::new(
                     store.pool().clone(),
                     audit.clone(),
                 )),
                 upstream: Some(dir.path().join("upstream.sock")),
+                // gortyn/4.3: these are the LOCAL door's tests; they never
+                // build a forwarding mount, so the flag is never consulted.
+                mesh_configured: false,
                 plane,
                 audit,
             }),
@@ -1504,4 +1508,108 @@ async fn upstream_probe_logs_one_bounded_line_and_closes_without_io() {
     );
     assert!(failure.contains("truncated"));
     assert!(failure.contains("probe=\"failed\""));
+}
+
+#[tokio::test]
+async fn shutdown_tracks_a_door_until_its_connections_finish() {
+    let shutdown = CancellationToken::new();
+    let work = TaskTracker::new();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let released = Arc::new(tokio::sync::Notify::new());
+    let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
+    let accepted_tx = Arc::new(Mutex::new(Some(accepted_tx)));
+    let handle = open_door(&shutdown, &work, {
+        let entered = entered.clone();
+        let released = released.clone();
+        let finished = finished.clone();
+        move |_socket, stop| {
+            let entered = entered.clone();
+            let released = released.clone();
+            let finished = finished.clone();
+            let accepted_tx = accepted_tx.clone();
+            async move {
+                accepted_tx
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .unwrap()
+                    .send(())
+                    .unwrap();
+                stop.cancelled().await;
+                entered.notify_one();
+                released.notified().await;
+                finished.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    });
+    let (_client, socket) = tokio::io::duplex(16);
+    assert!(handle.push(Box::new(socket)));
+    tokio::time::timeout(std::time::Duration::from_secs(2), accepted_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    shutdown.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
+        .await
+        .unwrap();
+    work.close();
+    let drain = work.wait();
+    tokio::pin!(drain);
+    let state = std::future::poll_fn(|cx| {
+        std::task::Poll::Ready(std::future::Future::poll(drain.as_mut(), cx))
+    })
+    .await;
+    assert!(
+        state.is_pending(),
+        "an accepted connection can still write its last row"
+    );
+    released.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(2), drain)
+        .await
+        .unwrap();
+    assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[test]
+fn main_drains_agent_producers_and_writers_before_closing_the_store() {
+    // The asynchronous pins exercise the actual tracker, cancellation and
+    // SQLite persistence. This narrow source pin covers the one remaining
+    // wiring obligation: main must invoke that drain before Store::close.
+    // Both unique log statements bound main's production shutdown segment;
+    // there is no cfg(test) fixture or later helper inside this interval.
+    let source = include_str!("../main.rs");
+    let start = "tracing::info!(\"shutdown requested\");";
+    let end = "tracing::info!(\"shutdown complete\");";
+    assert_eq!(source.matches(start).count(), 1);
+    assert_eq!(source.matches(end).count(), 1);
+    let shutdown = source
+        .split_once(start)
+        .unwrap()
+        .1
+        .split_once(end)
+        .unwrap()
+        .0;
+    let order = [
+        "shutdown.cancel();",
+        "drop(kernel);",
+        "agent_work.close();",
+        "agent_work.wait().await;",
+        "store.close().await;",
+    ];
+    let lines = shutdown.lines().map(str::trim).collect::<Vec<_>>();
+    let mut previous = None;
+    for statement in order {
+        assert_eq!(
+            lines.iter().filter(|line| **line == statement).count(),
+            1,
+            "{statement}"
+        );
+        let position = lines.iter().position(|line| *line == statement).unwrap();
+        assert!(
+            previous.is_none_or(|earlier| earlier < position),
+            "shutdown is reordered: {statement}"
+        );
+        previous = Some(position);
+    }
 }

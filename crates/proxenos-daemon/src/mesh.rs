@@ -179,6 +179,10 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // the advisory directory contributes only relay hints, so an ssh flag
         // would add no routing fact.
         ssh_handler: None,
+        // gortyn/4.2: the serving-side agent handler is wired by main iff
+        // `[mesh].serve_agent` (it wraps the grant plane and the upstream
+        // agent socket, which config resolution never sees).
+        agent_handler: None,
         // gortyn/1.1: the membership handle the grant plane shares is
         // allocated by main (which owns both consumers) and injected there,
         // beside the events sender — config resolution stays pure.
@@ -287,6 +291,7 @@ mod tests {
             serve_inference: None,
             serve_coordinator: None,
             serve_ssh: None,
+            serve_agent: None,
             ssh_host_keys_dir: None,
             ssh_target_port: None,
             use_fleet_inference: None,

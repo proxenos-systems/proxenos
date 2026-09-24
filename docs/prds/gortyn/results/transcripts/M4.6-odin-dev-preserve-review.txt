@@ -1,0 +1,101 @@
+# M4.6 — §4a pre-serve review on odin-dev (K), BEFORE setting [mesh] serve_agent (gortyn/4.6 S7b, 2026-09-23T18:21:02Z)
+# runbook docs/prds/gortyn/phase-1-grant-arming-runbook.md §4a; tools at H0 66bacd6b; K runs proxd-66bacd6; seat=c41d6486-5f89-4b3e-9e51-357baef8e1da subject=6cf85aeb-3efc-4d99-abde-856d3fdbe4de
+
+## 2. What is installed, from the artifact (verify_grant_set, H0 build, sha256 8667b4fa88cf051658ada89e36e031b44789693f3366a5d9b3ed91e7f8e9843f)
+$ shasum -a 256 grant-set.bin root-pub.sec1   # copied from odin-dev:~/.proxenos/selfhost/state/mesh/
+8dae2411f39f713e59f81c9625b42b8f13be5e21f30839b7c14e745602da2197  grant-set.bin
+9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c  root-pub.sec1
+$ verify_grant_set grant-set.bin root-pub.sec1 c41d6486-5f89-4b3e-9e51-357baef8e1da > verify-installed.json
+exit=0
+$ jq '{seq, issued_at: (.issued_at // null), records: (.records|length)}' verify-installed.json
+{"seq":5,"issued_at":1790015360,"records":10}
+$ jq --arg seat $SEAT --arg subject $SUBJECT '<the §4a filter>' verify-installed.json
+[
+  {
+    "grant_id": "agent-fwd-odin-dev-from-mac-dev-control",
+    "requesters": [
+      "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    ],
+    "keys": [
+      "SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w"
+    ],
+    "kinds": [
+      "userauth"
+    ],
+    "human_in_loop": false,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465
+  },
+  {
+    "grant_id": "agent-fwd-odin-dev-from-mac-dev-counted",
+    "requesters": [
+      "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    ],
+    "keys": [
+      "SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc"
+    ],
+    "kinds": [
+      "userauth"
+    ],
+    "human_in_loop": false,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465
+  },
+  {
+    "grant_id": "agent-fwd-odin-dev-from-mac-dev-demo",
+    "requesters": [
+      "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    ],
+    "keys": [
+      "SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU"
+    ],
+    "kinds": [
+      "userauth"
+    ],
+    "human_in_loop": false,
+    "not_before_unix": 1790014465,
+    "expires_at_unix": 1797790465
+  }
+]
+
+## cross-check: the newest grant.set_installed row on K (the daemon's set)
+$ proxenos-test-client --state-dir ~/.proxenos/selfhost/state query-audit --kind grant.set_installed --limit 10000 | jq '.[-1] | {sequence, timestamp, seq: .payload.seq}'
+{"rows":35,"sequence":24566,"timestamp":"2026-09-23T18:12:43.369786335Z","seq":5}
+
+## 3. Each named requester seat's host agent door (point-in-time; the only requester is mac-dev)
+$ test -S "$(sed 's/\.sock$/-agent.sock/' ~/.proxenos/selfhost/state/socket-path)" && echo OPEN || echo 'not open'   # on mac-dev
+path=/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501-agent.sock
+no door socket on mac-dev (ssh_agent_forward_seat not yet set; it opens at S7b step 3, deliberately)
+
+## config change (one restart): ~/.proxenos/selfhost/state/config.toml vs config.toml.pre-m46
+4a5,8
+> # gortyn/4.6 S7b (2026-09-23): K serves proxenos/agent/1 from the dedicated hold agent
+> # (tools/gortyn-m46/hold-agent.sh, in tmux m46:hold); all three reverted at S7c cleanup.
+> ssh_agent_socket = "/run/user/1000/proxenos-m46-agent.sock"
+> log_level = "info,mesh=debug"
+8a13
+> serve_agent = true
+--- upstream (hold agent, every key PLAIN through window 1):
+256 SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc agent-fwd-counted-2026-09 (ED25519)
+256 SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w agent-fwd-control-2026-09 (ED25519)
+256 SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU agent-fwd-demo-2026-09 (ED25519)
+--- restart:
+2026-09-23T18:22:23Z
+[selfhost] stopped
+inactive
+2026-09-23T18:22:28Z
+Created symlink '/home/dustin/.config/systemd/user/default.target.wants/proxenos-dogfood.service' → '/home/dustin/.config/systemd/user/proxenos-dogfood.service'.
+[selfhost] started
+2026-09-23T18:22:28Z
+
+## 4. Restart, and read the WARN lines back (journalctl --user -u proxenos-dogfood, from 18:22:28Z)
+2026-09-23T18:22:29.255543Z  INFO agent: upstream agent socket source="configured (config.toml)" path=/run/user/1000/proxenos-m46-agent.sock probe="ok"
+2026-09-23T18:22:29.258438Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review them once the set lands.
+2026-09-23T18:22:29.270090Z  INFO mesh: mesh_started policy=Production epoch=23 members=9 endpoint_id=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8
+2026-09-23T18:22:29.270115Z  INFO proxd: ready state_dir=/home/dustin/.proxenos/selfhost/state socket=/run/user/1000/proxenos-1000.sock version="0.26.0"
+2026-09-23T18:22:29.272568Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat can ask for these keys grant_id=agent-fwd-odin-dev-from-mac-dev-control requesters=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 keys=SHA256:8hQEGLRn97o30VskhKCqm5GZvhjGI6f4WJvsSrS9b1w kinds=userauth any_user=false users=core any_destination=false allow_unbound_destination=false destinations=SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk,SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA,SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY namespaces= human_in_loop=false not_before_unix=1790014465 expires_at_unix=1797790465 valid_now=true
+2026-09-23T18:22:29.272578Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat can ask for these keys grant_id=agent-fwd-odin-dev-from-mac-dev-counted requesters=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 keys=SHA256:o8lbKvpry9sYAPp4ji9ApdvwdXcAhIa0qfEkbnJ40vc kinds=userauth any_user=false users=core any_destination=false allow_unbound_destination=false destinations=SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk,SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA,SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY namespaces= human_in_loop=false not_before_unix=1790014465 expires_at_unix=1797790465 valid_now=true
+2026-09-23T18:22:29.272582Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat can ask for these keys grant_id=agent-fwd-odin-dev-from-mac-dev-demo requesters=47a22b92-ecae-4dfc-8e0b-028ea98c47c9 keys=SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU kinds=userauth any_user=false users=core any_destination=false allow_unbound_destination=false destinations=SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk,SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA,SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY namespaces= human_in_loop=false not_before_unix=1790014465 expires_at_unix=1797790465 valid_now=true
+2026-09-23T18:22:29.272586Z  INFO grants: grant_set_installed seq=5 issued_at=1790015360 records=10 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="c41d6486-5f89-4b3e-9e51-357baef8e1da" source=file
+
+# verdict: the three WARN lines match the reviewed list one for one (control, counted, demo; requester mac-dev 47a22b92…; valid_now=true); no other peer-requester record. H0 logs no line naming the proxenos/agent/1 ALPN; serving is observed at R's door check (S7b step 3).

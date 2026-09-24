@@ -1,0 +1,19 @@
+# M4.6 ceremony A (epoch 23 -> 24, grant seq 5 -> 6) — what the phone must show; read each fingerprint by eye against THIS file (future/0131: iOS draws a soft-wrap dash inside wrapped fingerprints that is NOT in the value)
+Baseline at import: epoch 23, 9 members. Will sign epoch 24.
+Membership: 9 unchanged, 0 new, 0 removed. Relays: fsn1 unchanged.
+Grant set: seq 5 -> 6. No declared cadence. Fleet-wide.
+REVOKED (1): agent-fwd-odin-dev-from-mac-dev-demo   (seat odin-dev, requester mac-dev, key SHA256:yJtSN3eJeF6t3F1r6lKWXba6y1JcK4G098mugvmwBdU, budget 50)
+ADDED (1):   agent-fwd-odin-dev-from-odin-detach
+  class      ssh-signing
+  seat       odin-dev   (c41d6486-5f89-4b3e-9e51-357baef8e1da)
+  subject    odin-dev's user 6cf85aeb-3efc-4d99-abde-856d3fdbe4de — ALREADY KNOWN: a NEW-user badge here = ABORT
+  requester  odin       (7498fc38-675a-44c5-855a-3bfe6c8f5291) — the phone's petname for X; confirmation words per the phone
+  key        SHA256:/aHmUqobFXYUi5bVu4MWC55sSuxUKIGzaCw3kB3ctlk   (agent-fwd-detach-2026-09, on K)
+  kinds      userauth        users  core        self-requester  no
+  dest       SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk   (frigg ECDSA)
+             SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA   (frigg ED25519)
+             SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY   (frigg RSA)
+  budget     none (uncounted)
+  window     2026-09-23T20:01:19Z -> 2026-12-20T18:14:25Z (88 d)
+CHANGED: none expected.  Unchanged: 9.  Revoke-everything toggle: must NOT appear.
+ABORT (runbook §4): any other REVOKED row; any CHANGED row; a NEW-user badge; the toggle; a baseline other than 23 / 9.

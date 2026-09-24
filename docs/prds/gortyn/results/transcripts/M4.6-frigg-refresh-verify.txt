@@ -1,0 +1,47 @@
+# M4.6-frigg-refresh-verify — 2026-09-23T17:40:18Z host=frigg user=core
+# SSH_CONNECTION=127.0.0.1 39450 127.0.0.1 22 TMUX=
+sha256 ok: /var/home/core/loopback-sshd-linux.sh
+
+## listener — 2026-09-23T17:40:18Z
+$ listener
+LISTEN 0      128    127.0.0.1:22 0.0.0.0:*
+LISTEN 0      128        [::1]:22    [::]:*
+rc=0
+
+## VERIFY — 2026-09-23T17:40:18Z
+$ sudo --preserve-env=SSH_CONNECTION bash /var/home/core/loopback-sshd-linux.sh verify
+on-node class: loopback
+Failed to reset failed state of unit proxenos-loopback-deadman-20260923T173936Z-9482-13948.service: Unit proxenos-loopback-deadman-20260923T173936Z-9482-13948.service not loaded.
+Removed '/etc/systemd/system/multi-user.target.wants/proxenos-loopback-deadman-boot-20260923T173936Z-9482-13948.service'.
+REMOVED /etc/systemd/system/proxenos-loopback-deadman-boot-20260923T173936Z-9482-13948.service
+REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-ready
+REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-state
+REMOVED /etc/ssh/sshd_config.d/.loopback-deadman-claim
+REMOVED /usr/local/sbin/proxenos-loopback-sshd-20260923T173936Z-9482-13948
+dead-man cancelled
+VERIFIED loopback-only; the dead-man is cancelled.
+This proves only that cancellation ran through the loopback listener, not the mesh path.
+The GATE and mesh proof are off-box: tools/fleet/scan-ssh-exposure.sh --expect-loopback
+rc=0
+
+## status — 2026-09-23T17:40:20Z
+$ sudo bash /var/home/core/loopback-sshd-linux.sh status
+bind owner:   service (socket=none service=sshd.service)
+drop-in:      present
+socket drop-in: absent
+generation:   20260923T173936Z-9482-13948
+verified:     yes
+dead-man:     absent
+on-node class: loopback
+rc=0
+
+## dead-man remnants (expect none) — 2026-09-23T17:40:20Z
+$ bash -c systemctl list-timers --all 'proxenos-loopback*' --no-legend; systemctl list-unit-files 'proxenos-loopback-deadman-boot-*' --no-legend; ls /usr/local/sbin | grep -i proxenos; true
+rc=0
+
+## host-key fingerprints AFTER — 2026-09-23T17:40:20Z
+$ fingerprints
+256 SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk no comment (ECDSA)
+256 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA no comment (ED25519)
+3072 SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY no comment (RSA)
+rc=0

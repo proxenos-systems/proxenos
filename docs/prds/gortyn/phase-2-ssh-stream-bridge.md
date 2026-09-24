@@ -37,6 +37,9 @@
 > calls phase 3's is now gortyn/phase-4's
 > ([PRD](phase-4-mesh-agent-forwarding.md)); the body's phase-3 references
 > are left as written.*
+> *Landed at gortyn/4.6 (2026-09-23): the joint demo was recorded on the
+> real fleet — [`results/M4.6-real-fleet.md`](results/M4.6-real-fleet.md)
+> §The joint demo, `results/transcripts/M4.6-demo.cast`.*
 > **Framing:** SSH needs a byte stream to the target and a key to
 > authenticate with. The agent phase is the credential half; this is the
 > transport half; fleet SSH is the composition, and the joint demo is the
@@ -289,6 +292,10 @@ survives a network flip. Shared capstone artifact for both phases; also the
 shipped feature the public write-up stands next to. (The FaceID-tap variant
 of this demo belongs to phase-3 increment 3 and gates on the live factor
 channel.)
+*Landed at gortyn/4.6 (2026-09-23):* recorded on the real fleet by
+`tools/gortyn-m46/demo.sh` — R = mac-dev roaming Wi-Fi → tether under a live
+`ssh <frigg>.mesh` session signed at odin-dev through `proxenos/agent/1`
+([`results/M4.6-real-fleet.md`](results/M4.6-real-fleet.md) §The joint demo).
 
 **Rollout staging (operational):** each seat keeps its existing LAN sshd
 reachable until the bridge is proven on that seat; the loopback-only flip is

@@ -48,6 +48,12 @@ pub struct FileConfig {
     pub http_listen: Option<String>,
     /// Operator's upstream SSH-agent socket; never the sandbox-facing socket.
     pub ssh_agent_socket: Option<PathBuf>,
+    /// The mesh seat this seat's HOST-side ssh-agent door forwards to
+    /// (gortyn/4.4, P4-48): a canonical device uuid, TOP-LEVEL rather than
+    /// under `[mesh]` — the door is a property of this seat, and `[mesh]`
+    /// table presence means "the mesh is on", which is a prerequisite here
+    /// rather than the same statement. Unset ⇒ no door.
+    pub ssh_agent_forward_seat: Option<String>,
     /// Seconds between pool-registry probe passes.
     pub pool_probe_interval_secs: Option<u64>,
     /// Default routing preset.
@@ -215,6 +221,29 @@ pub struct MeshFileConfig {
     /// connect.
     /// Meaningless without `serve_ssh`.
     pub ssh_target_port: Option<NonZeroU16>,
+    /// Serve the mesh agent-forwarding tenant (gortyn/4.2, ADR 0029).
+    /// **Absent = OFF** (the byte-identical-daemon default): `true` binds
+    /// `proxenos/agent/1` (fail-closed — the ALPN is offered iff the handler
+    /// is configured) and makes this seat a KEY-HOLDING seat, whose upstream
+    /// ssh-agent signs for named peer requesters through its own `ssh-signing`
+    /// verdict. It publishes NO directory service, decided against rather than
+    /// deferred: an `agent` flag would be a fleet-wide map of where the keys
+    /// are, readable passively by every member, with zero consumers — the
+    /// dialing seat names its key-holding seat by uuid. The rollout ordering
+    /// rider (binary-before-config, the `serve_inference` precedent) applies.
+    ///
+    /// Two configurations REFUSE STARTUP rather than serving something the
+    /// operator did not mean: set with no resolvable `ssh_agent_socket` (there
+    /// would be no upstream to sign with, and every request would answer
+    /// `upstream_unavailable` forever), and set on Windows (the door and the
+    /// upstream client are Unix-only, so the tenant is never offered there).
+    ///
+    /// Unlike `serve_ssh`, arming this on a seat whose `[grants]` posture is
+    /// `off` does NOT make it inert-by-refusal-at-`off`: the tenant enforces
+    /// at EVERY posture for a peer (PRD decision 4), so an unarmed seat
+    /// refuses because no grant covers the requester, not because the posture
+    /// declines to look.
+    pub serve_agent: Option<bool>,
     /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
     /// the fleet-view puller and merges peers' pools into routing snapshots
     /// (and, from 4.3, permits the remote divert).
@@ -299,6 +328,315 @@ pub fn load(state_dir: &Path) -> anyhow::Result<FileConfig> {
     toml::from_str(&text).with_context(|| format!("parse daemon config at {}", path.display()))
 }
 
+/// `[mesh].serve_agent` refuses STARTUP when this seat cannot honour it
+/// (gortyn/4.2, P4-28).
+///
+/// The `Settings::resolve` doctrine, applied to a second key: honour the
+/// intent or refuse it loudly; never accept it and do nothing. Both refusals
+/// name what to change.
+///
+/// - **No resolvable upstream.** A key-holding seat with no ssh-agent socket
+///   has nothing to sign with. It would bind the ALPN, accept streams, run
+///   verdicts, SPEND counted uses, and then answer `upstream_unavailable`
+///   forever — the loudest possible way to do nothing. Both keys are named
+///   because the fix could be either.
+/// - **Windows.** The door and the upstream client are `cfg(unix)`, so a
+///   Windows seat never offers the tenant (PRD decision 13). Accepting the key
+///   there would leave an operator believing a seat serves when the ALPN is
+///   not even bound.
+///
+/// `cfg!(target_os = "windows")` inside a PURE function rather than a
+/// `#[cfg]`-gated one, deliberately: the `agent_socket_refused_by_platform`
+/// idiom, so the refusal's table test exercises BOTH arms on every lane
+/// instead of leaving the Windows arm unrun everywhere it is not Windows.
+pub fn refuse_serve_agent_if_unsatisfiable(
+    mesh: &Option<MeshFileConfig>,
+    agent_socket: Option<&Path>,
+    on_windows: bool,
+) -> anyhow::Result<()> {
+    if !mesh.as_ref().and_then(|m| m.serve_agent).unwrap_or(false) {
+        return Ok(());
+    }
+    if on_windows {
+        anyhow::bail!(
+            "[mesh] serve_agent = true is not supported on Windows: the agent door and \
+             the upstream agent client are Unix-only, so this seat never offers \
+             proxenos/agent/1. Remove the key."
+        );
+    }
+    if agent_socket.is_none() {
+        anyhow::bail!(
+            "[mesh] serve_agent = true requires a resolvable ssh_agent_socket: a \
+             key-holding seat with no upstream agent has nothing to sign with, and \
+             every forwarded request would answer upstream_unavailable. Set \
+             ssh_agent_socket in config.toml (or --ssh-agent-socket / \
+             PROXENOS_SSH_AGENT_SOCKET, or export SSH_AUTH_SOCK for the daemon on a \
+             seat without ssh_agent_forward_seat), or remove serve_agent."
+        );
+    }
+    Ok(())
+}
+
+/// `ssh_agent_forward_seat` refuses STARTUP when this seat cannot honour it
+/// (gortyn/4.4, P4-48).
+///
+/// The `refuse_serve_agent_if_unsatisfiable` mould, one key later, and the same
+/// doctrine: honour the intent or refuse it loudly; never accept it and do
+/// nothing. Every refusal names `source.describe()`, so an operator who never
+/// typed the flag learns that their ENVIRONMENT turned the door on.
+///
+/// The ORDER is load-bearing:
+/// 1. **Windows** — the door and its client are `cfg(unix)` (PRD decision 13),
+///    so fixing a uuid typo or adding a `[mesh]` table would achieve nothing.
+/// 2. **A non-canonical uuid** — REFUSED, never rewritten (P4-33b): the seat
+///    string is matched byte-wise against the membership snapshot, so
+///    canonicalizing here would silently forward to a seat the operator did
+///    not name. It precedes the `[mesh]` check because a typo is a typo
+///    whether or not the table is present, and it is the more actionable of
+///    the two.
+/// 3. **No `[mesh]` table** — a door with no mesh has nowhere to dial.
+///
+/// `cfg!(target_os = "windows")` is passed IN rather than read here, so the
+/// table test exercises both arms on every lane.
+pub fn refuse_forward_seat_if_unsatisfiable(
+    seat: Option<&ForwardSeat>,
+    mesh_present: bool,
+    on_windows: bool,
+) -> anyhow::Result<()> {
+    let Some(seat) = seat else {
+        return Ok(());
+    };
+    let source = seat.source.describe();
+    if on_windows {
+        anyhow::bail!(
+            "ssh_agent_forward_seat is not supported on Windows: the host agent door \
+             and its forwarding client are Unix-only, so this seat never opens one. \
+             Remove it — {source}."
+        );
+    }
+    if !proxenos_mesh_cert::is_canonical_device_uuid(&seat.device_uuid) {
+        // Echo at most 48 bytes: the value is operator-supplied and reaches a
+        // startup line, and a canonical uuid is 36.
+        let shown: String = seat.device_uuid.chars().take(48).collect();
+        anyhow::bail!(
+            "ssh_agent_forward_seat is not a canonical device uuid: {shown:?} — {source}. \
+             It must be the lowercase hyphenated 36-character form, exactly as the \
+             membership snapshot spells it; it is refused rather than rewritten so the \
+             door can never forward to a seat you did not name."
+        );
+    }
+    if !mesh_present {
+        anyhow::bail!(
+            "ssh_agent_forward_seat requires a [mesh] table: the host agent door \
+             forwards over the mesh, and a seat with no mesh has nowhere to dial. \
+             Add the [mesh] table to config.toml, or remove the seat — {source}."
+        );
+    }
+    Ok(())
+}
+
+/// `ssh_agent_forward_seat` must not name THIS seat (gortyn/4.4, P4-48).
+///
+/// Judged LATE, and that is not an oversight. The seat's own uuid exists only
+/// after the boot snapshot installs, synchronously inside
+/// `MeshSupervisor::start`, so there is nothing to compare against beside the
+/// other startup refusals. NOTHING in the types orders this before the door's
+/// bind — it returns `()`, and the bind takes neither it nor the seat — so
+/// swapping the two statements compiles. The order is pinned by a scrape of
+/// `main.rs`, `the_local_seat_check_precedes_the_bind_in_main`. (This doc, and
+/// commit `c4f0841c`'s body, once claimed "bound before checked does not
+/// compile". That was false. A proof token the bind would take and ignore was
+/// weighed and declined: the bind has no use for the seat, so the parameter
+/// would be a token a reviewer can delete without anything going red.)
+///
+/// An UNRESOLVABLE seat (`None` — not enrolled, or a tie the snapshot cannot
+/// break) starts the door rather than refusing it: the read is LIVE and a
+/// later install can change it, so a refusal here would be a verdict on a
+/// state that has not settled. The driver's own per-request `self_dial`
+/// refusal covers the rest of the daemon's life, and it never dials.
+///
+/// `cfg_attr(windows, allow(dead_code))` rather than `cfg(unix)`, the
+/// `AgentSocketSource` pattern: the comparison is platform-neutral logic, so
+/// it stays COMPILED and table-tested on every lane. Its only caller is the
+/// Unix late block, because on Windows the key has already refused startup
+/// much earlier — which is why the lint, and not the function, is what the
+/// Windows build silences.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn refuse_forward_seat_if_local(
+    seat: &ForwardSeat,
+    local_seat: Option<&str>,
+) -> anyhow::Result<()> {
+    if local_seat != Some(seat.device_uuid.as_str()) {
+        return Ok(());
+    }
+    let source = seat.source.describe();
+    anyhow::bail!(
+        "ssh_agent_forward_seat names THIS seat ({}) — {source}. A seat never \
+         forwards to itself: only proxd holds this seat's transport key, and the \
+         LOCAL agent door is strictly better for a local ask. Name the \
+         key-holding seat instead, or remove the key.",
+        seat.device_uuid
+    );
+}
+
+/// The door's socket path must fit the platform's `sockaddr_un.sun_path`
+/// (gortyn/4.4, P4-51), or the bind fails with a bare `InvalidInput` that names
+/// neither the length nor the remedy.
+///
+/// `sun_path_len` is a PARAMETER rather than a read of [`SUN_PATH_LEN`] so the
+/// table test runs both platforms' limits on every lane — the
+/// `refuse_serve_agent_if_unsatisfiable` pivot, applied to a number.
+///
+/// `cfg_attr(windows, allow(dead_code))`, not `cfg(unix)`: its one caller needs
+/// the daemon's socket path, which Windows has none of — but the refusal is
+/// pure, and its table must keep running both limits on every lane.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn refuse_door_path_if_too_long(path: &Path, sun_path_len: usize) -> anyhow::Result<()> {
+    let len = path.as_os_str().len();
+    if len < sun_path_len {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "the host agent door's socket path is {len} bytes, and this platform binds \
+         only paths shorter than {sun_path_len}: {}. The door is bound beside the \
+         daemon's own socket, in the runtime directory: point XDG_RUNTIME_DIR (or, \
+         where it is unset, TMPDIR) at a shorter private directory.",
+        path.display()
+    );
+}
+
+/// A configured host door must stay outside the bind-mountable state directory.
+/// The reverse is allowed: a state directory below the runtime directory cannot
+/// expose its parent's sockets through a state-directory bind.
+///
+/// This is a lexical, component-wise check, like N12: make relative spellings
+/// absolute and fold dot components, without resolving symlinks. An alias that
+/// reaches the same directory remains the residual named in N12's invariant.
+/// It verifies placement, not the protected-ancestor precondition.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn refuse_runtime_dir_if_in_state_dir(
+    runtime_dir: &Path,
+    state_dir: &Path,
+) -> anyhow::Result<()> {
+    if !lexical_absolute(runtime_dir)?.starts_with(lexical_absolute(state_dir)?) {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "the host agent door's runtime directory {} is at or under --state-dir {}. \
+         A state-directory bind would expose the owner-authority door: point \
+         XDG_RUNTIME_DIR at a directory outside --state-dir.",
+        runtime_dir.display(),
+        state_dir.display()
+    );
+}
+
+/// Make a path absolute and fold its dot components, without resolving
+/// symlinks.
+///
+/// Do NOT unify this with N12's lexical normalizer
+/// (`proxenos-kernel` `sandbox_create.rs` `paths_overlap`), though the two
+/// look alike. That one folds dots but never makes a path absolute: it
+/// compares exactly the spellings it is handed. Here the state dir comes from
+/// `--state-dir` as typed, so it can be relative.
+/// Under N12's rule a relative state dir would never prefix an absolute
+/// runtime dir, and the placement refusal above would pass exactly the
+/// configuration it exists to refuse (gortyn/4.6 review F-103).
+#[cfg_attr(windows, allow(dead_code))]
+fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
+    let absolute = std::path::absolute(path)
+        .with_context(|| format!("resolve lexical absolute path for {}", path.display()))?;
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    Ok(normalized)
+}
+
+/// The daemon's upstream agent must never be its OWN host agent door.
+///
+/// Both doors dial `ssh_agent_socket` as the agent that holds the keys. If
+/// that socket IS this seat's door, a sandbox holding only tag 28 reaches the
+/// mesh under the owner's tag-28 + tag-29 pair: its request at the local door
+/// is re-asked at the host door, which forwards under the owner's authority.
+/// On a seat that also serves peers, an already-judged request is relayed
+/// onward, so the far seat judges this seat instead of the requester. The
+/// likely route, the inherited `SSH_AUTH_SOCK` of an operator whose own
+/// clients use the door, cannot reach here: [`resolve_agent_socket`] never
+/// consults it on a door seat. What is left is a CONFIGURED socket, and the
+/// refusal names which configuration it came from.
+///
+/// Compared lexically, and again with the parent directory canonicalized and
+/// a final symlink followed, because the door usually does not exist yet at
+/// startup and an alias such as `/tmp` → `/private/tmp` is the common case.
+/// A path that reaches the door some other way (a symlink swapped in later)
+/// meets the door's own refusal of this process at accept. A relay process in
+/// between (socat) defeats both — it presents its own pid — and is the
+/// residual.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn refuse_upstream_if_door(
+    upstream: Option<&Path>,
+    source: AgentSocketSource,
+    door: &Path,
+) -> anyhow::Result<()> {
+    let Some(upstream) = upstream else {
+        return Ok(());
+    };
+    let door_spellings = socket_spellings(door)?;
+    let reaches_door = socket_spellings(upstream)?
+        .iter()
+        .any(|spelling| door_spellings.contains(spelling));
+    if !reaches_door {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "the upstream agent socket {} — {} — is this daemon's own host agent door \
+         ({}). proxd would forward its own requests through the door under the \
+         owner's capabilities. Point ssh_agent_socket at the operator's own agent, \
+         or unset it on a seat whose keys are another seat's.",
+        upstream.display(),
+        source.describe(),
+        door.display()
+    );
+}
+
+/// The spellings a socket path is known by: lexical, then with the parent
+/// canonicalized and each final-component symlink followed (a bounded chain).
+#[cfg_attr(windows, allow(dead_code))]
+fn socket_spellings(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut spellings = vec![lexical_absolute(path)?];
+    // Keep the filesystem walk distinct from the lexical comparison: in
+    // `link/../agent.sock`, `..` applies AFTER following `link`. Folding it
+    // first can miss this door even when every parent already exists.
+    let mut current = path.to_path_buf();
+    for _ in 0..8 {
+        if let (Some(parent), Some(name)) = (current.parent(), current.file_name())
+            && let Ok(parent) = std::fs::canonicalize(parent)
+        {
+            let canonical = parent.join(name);
+            if !spellings.contains(&canonical) {
+                spellings.push(canonical.clone());
+            }
+            current = canonical;
+        }
+        let Ok(target) = std::fs::read_link(&current) else {
+            break;
+        };
+        let target = match current.parent() {
+            Some(parent) if target.is_relative() => parent.join(target),
+            _ => target,
+        };
+        spellings.push(lexical_absolute(&target)?);
+        current = target;
+    }
+    Ok(spellings)
+}
+
 /// A mesh-less build refuses operator mesh intent LOUDLY, never silently:
 /// `[mesh]` table presence is enablement, so a build that cannot honor it
 /// must fail startup. Compiled only when the `mesh` feature is off — since
@@ -335,6 +673,10 @@ pub enum AgentSocketSource {
     SshAuthSock,
     /// No socket anywhere: the door answers `unavailable` at create.
     Unset,
+    /// No socket, although the daemon inherited an `SSH_AUTH_SOCK`: this seat
+    /// runs a host agent door, and on such a seat only a CONFIGURED socket
+    /// is an upstream (see [`resolve_agent_socket`]).
+    InheritedIgnored,
 }
 
 impl AgentSocketSource {
@@ -346,9 +688,67 @@ impl AgentSocketSource {
             Self::File => "configured (config.toml)",
             Self::SshAuthSock => "from SSH_AUTH_SOCK",
             Self::Unset => "unset (door unavailable)",
+            Self::InheritedIgnored => {
+                "unset: the inherited SSH_AUTH_SOCK is ignored on a seat with a host \
+                 agent door (set ssh_agent_socket to give this seat an upstream)"
+            }
         }
     }
 }
+
+/// Which leg produced `ssh_agent_forward_seat` (gortyn/4.4, P4-48).
+///
+/// The flag and its `PROXENOS_SSH_AGENT_FORWARD_SEAT` env leg are ONE variant,
+/// exactly as [`AgentSocketSource::Explicit`] is: clap layers them into the
+/// same value and nothing downstream separates them. There is no `Unset`
+/// variant — an unset key is `None` on the [`ForwardSeat`] option itself,
+/// which is also what drives the leftover-socket removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForwardSeatSource {
+    /// `--ssh-agent-forward-seat` or `PROXENOS_SSH_AGENT_FORWARD_SEAT`.
+    Explicit,
+    /// `ssh_agent_forward_seat` in `<state_dir>/config.toml`.
+    File,
+}
+
+impl ForwardSeatSource {
+    /// The startup line's `source` field and every refusal's, verbatim.
+    ///
+    /// BOTH surfaces are named in the explicit arm on purpose: the host door
+    /// can be turned on by any process running as this uid through the
+    /// environment (the 4.4 review's finding 26), so an operator reading a
+    /// refusal must be pointed at their environment and not only at the flag
+    /// they did not pass.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Explicit => {
+                "configured (--ssh-agent-forward-seat / PROXENOS_SSH_AGENT_FORWARD_SEAT)"
+            }
+            Self::File => "configured (config.toml)",
+        }
+    }
+}
+
+/// The resolved host-door target: the seat and where it came from, carried in
+/// ONE value so the two cannot drift.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForwardSeat {
+    /// The canonical device uuid, exactly as the operator wrote it. NEVER
+    /// canonicalized here — a non-canonical spelling is refused (P4-33b).
+    pub device_uuid: String,
+    /// Which launch-default surface set it.
+    pub source: ForwardSeatSource,
+}
+
+/// The longest `sockaddr_un.sun_path` this platform accepts, NUL included —
+/// a bind refuses AT this length, so the usable maximum is one less.
+///
+/// MEASURED on both platforms 2026-09-19 (macOS 104, Linux 108; `tokio` and
+/// `std` refuse at the identical length, so mio reserves no extra byte) and
+/// PINNED by `the_sun_path_limit_is_what_the_platform_actually_enforces`,
+/// which BINDS at the boundary rather than trusting this number.
+#[cfg_attr(windows, allow(dead_code))]
+pub const SUN_PATH_LEN: usize = if cfg!(target_os = "linux") { 108 } else { 104 };
 
 /// The launch defaults after layering flag ▸ env ▸ file ▸ default.
 #[derive(Debug)]
@@ -358,6 +758,11 @@ pub struct ResolvedLaunchDefaults {
     /// Provenance of `ssh_agent_socket`; `Unset` iff the path is `None`.
     #[cfg_attr(windows, allow(dead_code))]
     pub ssh_agent_socket_source: AgentSocketSource,
+    /// The host-door target and its provenance (gortyn/4.4, P4-48), or `None`
+    /// when no surface set it. The door itself is Unix-only, but the refusals
+    /// below run on EVERY platform — the Windows arm is the loudest of them —
+    /// so nothing here is dead code anywhere and no silencer is needed.
+    pub ssh_agent_forward_seat: Option<ForwardSeat>,
     pub pool_probe_interval_secs: u64,
     pub route_policy: String,
     pub log_level: String,
@@ -378,6 +783,112 @@ pub struct ResolvedLaunchDefaults {
     /// reads the posture out of it, and an absent table resolves exactly as
     /// `enforce = "off"`.
     pub grants: Option<GrantsFileConfig>,
+}
+
+/// Unset seat ⇒ remove any door socket an earlier run left behind
+/// (gortyn/4.4, P4-48).
+///
+/// `door_path` is the sibling of the IPC socket this daemon has ALREADY bound
+/// (`proxenos_ipc::agent_door_socket_path` over the listener's actual path),
+/// and the call comes after that bind on purpose: a daemon that fails before
+/// owning the runtime directory's name never touches a neighbour's door. What
+/// the bind proves is that this daemon now owns the name — NOT that a previous
+/// holder is dead (`Listener::bind` replaces a stale socket without a liveness
+/// check, `docs/future/0020`); the door follows the IPC listener under the
+/// same one-daemon-per-runtime-directory model, and no lock covers the path.
+///
+/// It NEVER fails startup: the whole point is that an unset key means no door,
+/// and a stale socket is the shape that makes a dangling `IdentityAgent` line
+/// hide the operator's own keys (the 4.4 review's probe-2 hazard).
+///
+/// A regular file or a directory at the path is left ALONE with a WARN —
+/// something other than this daemon put it there, and silently deleting an
+/// operator's file is not this function's authority. Classification is by
+/// `symlink_metadata`, so a symlink is judged as the symlink it is.
+#[cfg(unix)]
+pub fn clear_leftover_door_socket(path: &Path) {
+    use std::os::unix::fs::FileTypeExt as _;
+
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        // The ordinary case, and `clear_cached_voucher`'s shape: nothing to do.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %e,
+                "could not inspect a possible leftover agent-door socket — leaving it"
+            );
+            return;
+        }
+    };
+    if !meta.file_type().is_socket() {
+        tracing::warn!(
+            path = %path.display(),
+            "the agent-door path exists but is not a socket — leaving it alone; \
+             remove it by hand if the door should be able to bind there"
+        );
+        return;
+    }
+    match std::fs::remove_file(path) {
+        // WARN, and naming the OTHER half: this is the moment an
+        // `IdentityAgent` line written by `proxenos-ssh enable --identity-agent`
+        // starts pointing at nothing, and ssh does not fall back to the
+        // operator's own agent. The daemon never reads `~/.ssh`; it can still
+        // say where to look.
+        Ok(()) => tracing::warn!(
+            path = %path.display(),
+            "removed a leftover host agent door socket (ssh_agent_forward_seat is unset). If \
+             `proxenos-ssh enable --identity-agent` was run on this seat, \
+             ~/.ssh/config.d/proxenos still points ssh at this path for `*.mesh` hosts and \
+             your own agent's keys are hidden from them: run `proxenos-ssh enable --force` \
+             (without the flag) to remove the line"
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!(
+            path = %path.display(),
+            error = %e,
+            "could not remove a leftover agent-door socket — leaving it"
+        ),
+    }
+}
+
+/// The upstream agent socket and its source, in ONE chain so the two cannot
+/// drift: explicit ▸ config.toml ▸ the inherited `SSH_AUTH_SOCK` ▸ none.
+///
+/// On a seat that runs a host agent door (`door_seat`) the inherited leg is
+/// never consulted. That seat's door is an agent socket too, and the operator's
+/// own clients are the likely reason its path is in the environment proxd
+/// was launched from — so an inherited value there is exactly the one that
+/// would make proxd forward its own requests through its own door under the
+/// owner's capabilities. Excluding the source removes that loop by
+/// construction, where comparing paths could only detect the spellings it
+/// knows. A CONFIGURED socket is a deliberate choice; it is still checked
+/// against the door ([`refuse_upstream_if_door`]), and the door refuses this
+/// process at accept whatever the source.
+///
+/// Pure over its inputs (the environment is read by the caller), so the
+/// table runs every combination without touching the process environment.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn resolve_agent_socket(
+    explicit: Option<PathBuf>,
+    file: Option<PathBuf>,
+    inherited: Option<std::ffi::OsString>,
+    door_seat: bool,
+) -> (Option<PathBuf>, AgentSocketSource) {
+    if let Some(path) = explicit {
+        (Some(path), AgentSocketSource::Explicit)
+    } else if let Some(path) = file {
+        (Some(path), AgentSocketSource::File)
+    } else if let Some(path) = inherited {
+        if door_seat {
+            (None, AgentSocketSource::InheritedIgnored)
+        } else {
+            (Some(PathBuf::from(path)), AgentSocketSource::SshAuthSock)
+        }
+    } else {
+        (None, AgentSocketSource::Unset)
+    }
 }
 
 /// True iff the operator set this arg explicitly (a CLI flag or an
@@ -430,21 +941,37 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         file.backend.unwrap_or(args.backend)
     };
 
-    // One chain yields both the path and its source so the two cannot drift.
-    let (ssh_agent_socket, ssh_agent_socket_source) = if let Some(path) = &args.ssh_agent_socket {
-        (Some(path.clone()), AgentSocketSource::Explicit)
-    } else if let Some(path) = file.ssh_agent_socket {
-        (Some(path), AgentSocketSource::File)
-    } else if let Some(path) = std::env::var_os("SSH_AUTH_SOCK") {
-        (Some(PathBuf::from(path)), AgentSocketSource::SshAuthSock)
+    // One chain yields the seat and its source, so value and provenance cannot
+    // drift. `explicitly_set` collapses flag and env deliberately (see
+    // `ForwardSeatSource`). Note an EMPTY env value is `Some("")` to clap, not
+    // absent, so it arrives here as an explicit seat and is REFUSED by the
+    // uuid check below rather than silently falling through to the file.
+    let ssh_agent_forward_seat = if explicitly_set(matches, "ssh_agent_forward_seat") {
+        args.ssh_agent_forward_seat
+            .clone()
+            .map(|device_uuid| ForwardSeat {
+                device_uuid,
+                source: ForwardSeatSource::Explicit,
+            })
     } else {
-        (None, AgentSocketSource::Unset)
+        file.ssh_agent_forward_seat.map(|device_uuid| ForwardSeat {
+            device_uuid,
+            source: ForwardSeatSource::File,
+        })
     };
+
+    let (ssh_agent_socket, ssh_agent_socket_source) = resolve_agent_socket(
+        args.ssh_agent_socket.clone(),
+        file.ssh_agent_socket,
+        std::env::var_os("SSH_AUTH_SOCK"),
+        ssh_agent_forward_seat.is_some(),
+    );
 
     ResolvedLaunchDefaults {
         http_listen,
         ssh_agent_socket,
         ssh_agent_socket_source,
+        ssh_agent_forward_seat,
         pool_probe_interval_secs,
         route_policy,
         log_level,
@@ -472,6 +999,7 @@ mod tests {
         FileConfig {
             http_listen: Some("127.0.0.1:9000".into()),
             ssh_agent_socket: None,
+            ssh_agent_forward_seat: None,
             pool_probe_interval_secs: Some(15),
             route_policy: Some("prefer_fastest".into()),
             log_level: Some("debug".into()),
@@ -711,6 +1239,10 @@ mod tests {
             "absent = OFF, applied at wiring (gortyn/1.1)"
         );
         assert!(
+            mesh.serve_agent.is_none(),
+            "absent = OFF, applied at wiring (gortyn/4.2)"
+        );
+        assert!(
             mesh.ssh_host_keys_dir.is_none(),
             "absent = /etc/ssh, applied at wiring (gortyn/2.1)"
         );
@@ -780,6 +1312,7 @@ mod tests {
              serve_inference = true\n\
              serve_coordinator = true\n\
              serve_ssh = true\n\
+             serve_agent = true\n\
              ssh_target_port = 2222\n\
              use_fleet_inference = true\n\
              fleet_view_poll_secs = 10\n\
@@ -820,6 +1353,7 @@ mod tests {
         assert_eq!(mesh.serve_inference, Some(true));
         assert_eq!(mesh.serve_coordinator, Some(true));
         assert_eq!(mesh.serve_ssh, Some(true));
+        assert_eq!(mesh.serve_agent, Some(true));
         assert_eq!(mesh.ssh_target_port.map(NonZeroU16::get), Some(2222));
         assert_eq!(mesh.use_fleet_inference, Some(true));
         assert_eq!(mesh.fleet_view_poll_secs, Some(10));
@@ -861,6 +1395,60 @@ mod tests {
             load(dir.path()).is_err(),
             "coordinator entries have NO direct_hints (deliberate; refused)"
         );
+    }
+
+    /// **gortyn/4.2 P4-28.** Both refusals, and both platform arms, on EVERY
+    /// lane: the pivot is `cfg!` rather than a `#[cfg]`-gated function, so the
+    /// Windows refusal is exercised on macOS and Linux too instead of being
+    /// unrun everywhere it is not Windows.
+    #[test]
+    fn serve_agent_refuses_startup_without_an_upstream_and_on_windows() {
+        let socket = std::path::PathBuf::from("/tmp/agent.sock");
+        let with_agent = |serve_agent: Option<bool>| {
+            Some(MeshFileConfig {
+                serve_agent,
+                ..empty_mesh()
+            })
+        };
+
+        // Absent and false are both OFF, with or without an upstream.
+        for serve in [None, Some(false)] {
+            refuse_serve_agent_if_unsatisfiable(&with_agent(serve), None, false)
+                .expect("absent or false asks for nothing");
+            refuse_serve_agent_if_unsatisfiable(&with_agent(serve), None, true)
+                .expect("and asks for nothing on Windows either");
+        }
+        // No table at all is the same.
+        refuse_serve_agent_if_unsatisfiable(&None, None, false).expect("no [mesh] table");
+
+        // Set, with an upstream, off Windows: the one configuration that
+        // serves.
+        refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), Some(&socket), false)
+            .expect("an upstream and a Unix seat is exactly what serves");
+
+        // Set with no upstream: refused, naming BOTH keys so an operator can
+        // tell which one to change.
+        let err = refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), None, false)
+            .expect_err("no upstream must refuse startup");
+        let text = format!("{err}");
+        assert!(text.contains("serve_agent"), "{text}");
+        assert!(text.contains("ssh_agent_socket"), "{text}");
+
+        // Windows: refused even WITH an upstream, and the upstream arm must
+        // not be the one that fires — the platform is the reason.
+        let err = refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), Some(&socket), true)
+            .expect_err("Windows must refuse startup");
+        let text = format!("{err}");
+        assert!(text.contains("Windows"), "{text}");
+        assert!(
+            !text.contains("ssh_agent_socket"),
+            "the platform refusal must not blame the upstream: {text}"
+        );
+    }
+
+    /// A `[mesh]` table with every key absent.
+    fn empty_mesh() -> MeshFileConfig {
+        toml::from_str("").expect("an empty mesh table parses")
     }
 
     #[test]
@@ -917,6 +1505,7 @@ mod tests {
                 serve_inference: None,
                 serve_coordinator: None,
                 serve_ssh: None,
+                serve_agent: None,
                 ssh_host_keys_dir: None,
                 ssh_target_port: None,
                 use_fleet_inference: None,
@@ -927,6 +1516,675 @@ mod tests {
         };
         let r = resolve(&m, &a, file);
         assert_eq!(r.mesh.unwrap().snapshot_poll_secs, Some(7));
+    }
+
+    /// **gortyn/4.4 P4-48.** The launch-default chain, the two `describe()`
+    /// texts, and the one case clap makes surprising: an EMPTY value.
+    ///
+    /// MEASURED 2026-09-19, clap 4.6.1: `PROXENOS_SSH_AGENT_FORWARD_SEAT=""`
+    /// yields `Some("")` with `ValueSource::EnvVariable`, NOT an absent arg —
+    /// so it does not fall through to the file, and the uuid refusal is what
+    /// catches it. (The existing `ssh_agent_socket` is a `PathBuf`, which clap
+    /// rejects at parse time instead; a `String` key gets no such help.) The
+    /// env leg is simulated by setting the field rather than the process
+    /// environment, the `agent_socket_…` mould, so the test owns its inputs.
+    #[test]
+    fn forward_seat_flag_and_environment_override_the_file() {
+        const FLAG_SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+        const FILE_SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
+
+        let m = matches_from(&["proxd", "--ssh-agent-forward-seat", FLAG_SEAT]);
+        let mut a = args_from(&m);
+        let file = || FileConfig {
+            ssh_agent_forward_seat: Some(FILE_SEAT.to_string()),
+            ..FileConfig::default()
+        };
+
+        let flag = resolve(&m, &a, file()).ssh_agent_forward_seat.unwrap();
+        assert_eq!(flag.device_uuid, FLAG_SEAT);
+        assert_eq!(flag.source, ForwardSeatSource::Explicit);
+
+        a.ssh_agent_forward_seat = Some("11111111-1111-4111-8111-111111111111".into());
+        let env = resolve(&m, &a, file()).ssh_agent_forward_seat.unwrap();
+        assert_eq!(Some(env.device_uuid), a.ssh_agent_forward_seat);
+        assert_eq!(env.source, ForwardSeatSource::Explicit);
+
+        // An EMPTY explicit value stays explicit — it must NOT fall through to
+        // the file's seat — and is refused downstream rather than accepted.
+        a.ssh_agent_forward_seat = Some(String::new());
+        let empty = resolve(&m, &a, file()).ssh_agent_forward_seat.unwrap();
+        assert_eq!(
+            empty.device_uuid, "",
+            "an empty explicit value must not silently become the file's seat"
+        );
+        assert_eq!(empty.source, ForwardSeatSource::Explicit);
+        let err = refuse_forward_seat_if_unsatisfiable(Some(&empty), true, false)
+            .expect_err("an empty seat must refuse startup");
+        let text = format!("{err}");
+        assert!(text.contains("canonical device uuid"), "{text}");
+        assert!(
+            text.contains("PROXENOS_SSH_AGENT_FORWARD_SEAT"),
+            "the refusal must name the environment surface: {text}"
+        );
+
+        // Unset on every explicit surface: the file supplies it.
+        let m = matches_from(&["proxd"]);
+        let a = args_from(&m);
+        let from_file = resolve(&m, &a, file()).ssh_agent_forward_seat.unwrap();
+        assert_eq!(from_file.device_uuid, FILE_SEAT);
+        assert_eq!(from_file.source, ForwardSeatSource::File);
+
+        // Unset everywhere: no door, which is what drives the leftover unlink.
+        assert!(
+            resolve(&m, &a, FileConfig::default())
+                .ssh_agent_forward_seat
+                .is_none()
+        );
+
+        // The startup line and every refusal print `describe()` verbatim.
+        assert_eq!(
+            ForwardSeatSource::Explicit.describe(),
+            "configured (--ssh-agent-forward-seat / PROXENOS_SSH_AGENT_FORWARD_SEAT)"
+        );
+        assert_eq!(
+            ForwardSeatSource::File.describe(),
+            "configured (config.toml)"
+        );
+    }
+
+    /// The key is TOP-LEVEL. Written under `[mesh]` — the table a reader might
+    /// assume owns it, since the door needs the mesh — `deny_unknown_fields`
+    /// refuses startup rather than ignoring it.
+    #[test]
+    fn a_forward_seat_written_under_a_table_header_refuses_startup() {
+        const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+        let dir = tempfile::tempdir().unwrap();
+
+        std::fs::write(
+            dir.path().join("config.toml"),
+            format!("ssh_agent_forward_seat = \"{SEAT}\"\n"),
+        )
+        .unwrap();
+        let ok = load(dir.path()).expect("the key parses at the top level");
+        assert_eq!(ok.ssh_agent_forward_seat.as_deref(), Some(SEAT));
+
+        std::fs::write(
+            dir.path().join("config.toml"),
+            format!("[mesh]\nssh_agent_forward_seat = \"{SEAT}\"\n"),
+        )
+        .unwrap();
+        assert!(
+            load(dir.path()).is_err(),
+            "the key under [mesh] must refuse, not be ignored"
+        );
+
+        std::fs::write(
+            dir.path().join("config.toml"),
+            format!("[grants]\nssh_agent_forward_seat = \"{SEAT}\"\n"),
+        )
+        .unwrap();
+        assert!(
+            load(dir.path()).is_err(),
+            "the key under [grants] must refuse, not be ignored"
+        );
+    }
+
+    /// The LATE refusal (P4-48): the seat must not be this one. Judged after
+    /// `MeshSupervisor::start`, because that is when the seat's own uuid
+    /// exists at all.
+    #[test]
+    fn forward_seat_refuses_startup_when_it_names_the_local_seat() {
+        const ME: &str = "00000000-0000-4000-8000-000000005ea7";
+        const OTHER: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+        let seat = |uuid: &str, source| ForwardSeat {
+            device_uuid: uuid.to_string(),
+            source,
+        };
+
+        // (what the local seat resolves to, the configured seat, refuses)
+        for (local, configured, refuses, why) in [
+            (Some(ME), OTHER, false, "the ordinary case: another seat"),
+            (Some(ME), ME, true, "naming this seat refuses"),
+            (
+                None,
+                ME,
+                false,
+                "an UNRESOLVABLE seat starts the door: the read is live, a later \
+                 snapshot install can change it, and the driver's own per-request \
+                 self_dial refusal covers the rest of the daemon's life",
+            ),
+            (
+                Some(OTHER),
+                ME,
+                false,
+                "a different local seat is not a match",
+            ),
+        ] {
+            let result =
+                refuse_forward_seat_if_local(&seat(configured, ForwardSeatSource::File), local);
+            assert_eq!(result.is_err(), refuses, "{why}");
+        }
+
+        // The refusal names the seat AND the surface that set it, so an
+        // operator who never typed the flag learns their ENVIRONMENT did.
+        for source in [ForwardSeatSource::Explicit, ForwardSeatSource::File] {
+            let text = format!(
+                "{}",
+                refuse_forward_seat_if_local(&seat(ME, source), Some(ME))
+                    .expect_err("naming this seat refuses")
+            );
+            assert!(text.contains(ME), "the refusal names the seat: {text}");
+            assert!(
+                text.contains(source.describe()),
+                "the refusal names the surface: {text}"
+            );
+        }
+    }
+
+    /// **gortyn/4.4 P4-48.** All three refusals and both platform arms on
+    /// EVERY lane, and — the point of the ordering — no arm blames the wrong
+    /// cause: a typo fix is useless on Windows, and adding a `[mesh]` table
+    /// would not save a misspelled seat.
+    #[test]
+    fn forward_seat_refuses_startup_when_unsatisfiable() {
+        let seat = |uuid: &str| ForwardSeat {
+            device_uuid: uuid.to_string(),
+            source: ForwardSeatSource::File,
+        };
+        let good = seat("6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b");
+
+        // Unset asks for nothing, anywhere.
+        for mesh_present in [false, true] {
+            for on_windows in [false, true] {
+                refuse_forward_seat_if_unsatisfiable(None, mesh_present, on_windows)
+                    .expect("no seat asks for nothing");
+            }
+        }
+
+        // The one configuration that opens a door.
+        refuse_forward_seat_if_unsatisfiable(Some(&good), true, false)
+            .expect("a canonical seat, a mesh, and a Unix host is exactly what serves");
+
+        // Windows refuses even when everything else is right, and must NOT
+        // blame the uuid or the table.
+        let err = refuse_forward_seat_if_unsatisfiable(Some(&good), true, true)
+            .expect_err("Windows must refuse startup");
+        let text = format!("{err}");
+        assert!(text.contains("Windows"), "{text}");
+        assert!(
+            !text.contains("canonical") && !text.contains("[mesh]"),
+            "the platform refusal must not blame a uuid or a table: {text}"
+        );
+
+        // And Windows wins over BOTH other faults: fixing them changes nothing
+        // there, so naming them would send an operator down a dead end.
+        for (label, s, mesh) in [
+            ("a bad uuid too", seat("odin-dev"), true),
+            ("no mesh too", good.clone(), false),
+            ("both too", seat("odin-dev"), false),
+        ] {
+            let text = format!(
+                "{}",
+                refuse_forward_seat_if_unsatisfiable(Some(&s), mesh, true)
+                    .expect_err("Windows refuses first")
+            );
+            assert!(text.contains("Windows"), "{label}: {text}");
+        }
+
+        // A non-canonical spelling is refused, never rewritten (P4-33b), and
+        // it outranks the missing table: a typo is a typo either way.
+        for bad in [
+            "odin-dev",
+            "",
+            "6F2A1C3E-9B4D-4E8F-8A1B-2C3D4E5F6A7B",
+            "6f2a1c3e9b4d4e8f8a1b2c3d4e5f6a7b",
+            "{6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b}",
+            " 6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b",
+        ] {
+            for mesh_present in [false, true] {
+                let text = format!(
+                    "{}",
+                    refuse_forward_seat_if_unsatisfiable(Some(&seat(bad)), mesh_present, false)
+                        .expect_err("a non-canonical seat must refuse startup")
+                );
+                assert!(
+                    text.contains("canonical device uuid"),
+                    "{bad:?} (mesh={mesh_present}): {text}"
+                );
+                assert!(
+                    !text.contains("Add the [mesh] table"),
+                    "a typo must not be blamed on the table: {text}"
+                );
+            }
+        }
+
+        // Only a CANONICAL seat reaches the `[mesh]` refusal.
+        let err = refuse_forward_seat_if_unsatisfiable(Some(&good), false, false)
+            .expect_err("no [mesh] table must refuse startup");
+        let text = format!("{err}");
+        assert!(text.contains("[mesh]"), "{text}");
+        assert!(!text.contains("canonical device uuid"), "{text}");
+
+        // Every refusal names the surface that set the key — an operator who
+        // never typed the flag has to learn their environment did it.
+        for source in [ForwardSeatSource::Explicit, ForwardSeatSource::File] {
+            let s = ForwardSeat {
+                device_uuid: "odin-dev".into(),
+                source,
+            };
+            let text = format!(
+                "{}",
+                refuse_forward_seat_if_unsatisfiable(Some(&s), true, false).expect_err("refused")
+            );
+            assert!(text.contains(source.describe()), "{text}");
+        }
+
+        // The echoed value is bounded: it is operator-supplied and reaches a
+        // startup line.
+        let long = "z".repeat(4096);
+        let text = format!(
+            "{}",
+            refuse_forward_seat_if_unsatisfiable(Some(&seat(&long)), true, false)
+                .expect_err("refused")
+        );
+        assert!(text.len() < 700, "the refusal echoed {} bytes", text.len());
+    }
+
+    /// Each refusal is one sentence an operator reads at startup. The literals
+    /// span source lines, and a join that loses its `\` leaves a run of
+    /// indentation mid-sentence — found live on mjolnir at gortyn/4.5.
+    #[test]
+    fn forward_seat_refusals_carry_no_indentation_runs() {
+        let seat = |uuid: &str, source| ForwardSeat {
+            device_uuid: uuid.to_string(),
+            source,
+        };
+        let good = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+        for source in [ForwardSeatSource::Explicit, ForwardSeatSource::File] {
+            for (arm, s, mesh_present, on_windows) in [
+                ("windows", seat(good, source), true, true),
+                ("non-canonical", seat("odin-dev", source), true, false),
+                ("no mesh", seat(good, source), false, false),
+            ] {
+                let text = format!(
+                    "{}",
+                    refuse_forward_seat_if_unsatisfiable(Some(&s), mesh_present, on_windows)
+                        .expect_err("refused")
+                );
+                assert!(!text.contains("  "), "{arm}: {text:?}");
+            }
+        }
+    }
+
+    /// Only runtime-at-or-under-state refuses. In particular, a string prefix
+    /// is insufficient, and putting state below runtime does not expose the door.
+    /// Native absolute paths keep this pure table meaningful on Windows too.
+    #[test]
+    fn a_configured_door_refuses_runtime_at_or_under_state_table() {
+        let root = std::env::current_dir().unwrap().join("door-placement-test");
+        for (case, state, runtime, refuses) in [
+            ("equal", "state", "state", true),
+            ("under", "state", "state/runtime", true),
+            ("above", "runtime/state", "runtime", false),
+            ("disjoint", "state", "runtime", false),
+            ("component boundary", "state", "state2", false),
+            ("runtime dot-dot", "state", "other/../state", true),
+            ("state dot-dot", "other/../state", "state/runtime", true),
+        ] {
+            let state = root.join(state);
+            let runtime = root.join(runtime);
+            let verdict = refuse_runtime_dir_if_in_state_dir(&runtime, &state);
+            assert_eq!(verdict.is_err(), refuses, "{case}: {verdict:?}");
+            if let Err(error) = verdict {
+                let message = error.to_string();
+                for required in [
+                    state.display().to_string(),
+                    runtime.display().to_string(),
+                    "XDG_RUNTIME_DIR".into(),
+                    "outside --state-dir".into(),
+                ] {
+                    assert!(message.contains(&required), "{case}: {message}");
+                }
+            }
+        }
+        let relative_state = Path::new("door-placement-test/state");
+        assert!(
+            refuse_runtime_dir_if_in_state_dir(&root.join("state/runtime"), relative_state)
+                .is_err(),
+            "a relative --state-dir must not bypass the check"
+        );
+    }
+
+    /// On a seat with a host agent door the inherited `SSH_AUTH_SOCK` is never
+    /// an upstream, whatever it names — the door's own path included, which
+    /// is excluded here with no path comparison at all. Row 1 is the control:
+    /// a seat without a door keeps the fallback. Configured sockets are
+    /// untouched by the door (rows 4 and 5).
+    #[test]
+    fn the_inherited_agent_socket_is_never_an_upstream_on_a_door_seat() {
+        let door = PathBuf::from("/run/user/501/proxd-agent.sock");
+        let inherited = |p: &str| Some(std::ffi::OsString::from(p));
+        // (case, explicit, config.toml, inherited, door seat) → (socket, source)
+        type Row = (
+            &'static str,
+            Option<&'static str>,
+            Option<&'static str>,
+            Option<std::ffi::OsString>,
+            bool,
+            Option<PathBuf>,
+            AgentSocketSource,
+        );
+        let rows: &[Row] = &[
+            (
+                "no door keeps the fallback",
+                None,
+                None,
+                inherited("/run/agent.sock"),
+                false,
+                Some("/run/agent.sock".into()),
+                AgentSocketSource::SshAuthSock,
+            ),
+            (
+                "a door seat ignores the inherited socket",
+                None,
+                None,
+                inherited("/run/agent.sock"),
+                true,
+                None,
+                AgentSocketSource::InheritedIgnored,
+            ),
+            (
+                "a door seat ignores an inherited path to its own door",
+                None,
+                None,
+                Some(door.clone().into_os_string()),
+                true,
+                None,
+                AgentSocketSource::InheritedIgnored,
+            ),
+            (
+                "config.toml still wins on a door seat",
+                None,
+                Some("/cfg/agent.sock"),
+                inherited("/run/agent.sock"),
+                true,
+                Some("/cfg/agent.sock".into()),
+                AgentSocketSource::File,
+            ),
+            (
+                "the flag still wins on a door seat",
+                Some("/flag/agent.sock"),
+                None,
+                inherited("/run/agent.sock"),
+                true,
+                Some("/flag/agent.sock".into()),
+                AgentSocketSource::Explicit,
+            ),
+            (
+                "nothing anywhere",
+                None,
+                None,
+                None,
+                true,
+                None,
+                AgentSocketSource::Unset,
+            ),
+        ];
+        for (case, explicit, file, env, door_seat, want_path, want_source) in rows {
+            let got = resolve_agent_socket(
+                explicit.map(PathBuf::from),
+                file.map(PathBuf::from),
+                env.clone(),
+                *door_seat,
+            );
+            assert_eq!(got, (want_path.clone(), *want_source), "{case}");
+        }
+        assert!(
+            AgentSocketSource::InheritedIgnored
+                .describe()
+                .contains("set ssh_agent_socket"),
+            "the startup line names the fix"
+        );
+    }
+
+    /// The upstream agent socket may not be this daemon's own host door, by
+    /// any spelling the startup check can resolve: the same string, a
+    /// dotted one, a parent reached through a symlinked directory, a final
+    /// symlink (and a chain of them) to the door. A different socket, a
+    /// symlink to one, and no upstream at all pass. Every refusal names the
+    /// configuration it came from, because the remedy differs.
+    #[cfg(unix)]
+    #[test]
+    fn an_upstream_that_reaches_the_host_door_refuses_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let runtime = root.join("runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        let door = runtime.join("proxd-agent.sock");
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&runtime, &alias).unwrap();
+        let link = root.join("link.sock");
+        std::os::unix::fs::symlink(&door, &link).unwrap();
+        let chain = root.join("chain.sock");
+        std::os::unix::fs::symlink("link.sock", &chain).unwrap();
+        // Resolve the symlink BEFORE its following `..`, as connect(2) does.
+        // The door itself need not exist yet: this check runs before bind.
+        std::fs::create_dir(runtime.join("child")).unwrap();
+        let via_child = root.join("via-child");
+        std::os::unix::fs::symlink(runtime.join("child"), &via_child).unwrap();
+        let link_with_parent = root.join("link-with-parent.sock");
+        std::os::unix::fs::symlink("via-child/../proxd-agent.sock", &link_with_parent).unwrap();
+        let other = runtime.join("operator-agent.sock");
+        let to_other = root.join("to-other.sock");
+        std::os::unix::fs::symlink(&other, &to_other).unwrap();
+
+        let rows: &[(&str, Option<PathBuf>, bool)] = &[
+            ("no upstream", None, false),
+            ("the door itself", Some(door.clone()), true),
+            (
+                "a dotted spelling",
+                Some(runtime.join("./x/../proxd-agent.sock")),
+                true,
+            ),
+            (
+                "through a symlinked parent",
+                Some(alias.join("proxd-agent.sock")),
+                true,
+            ),
+            ("a symlink to the door", Some(link.clone()), true),
+            (
+                "a relative symlink chain to the door",
+                Some(chain.clone()),
+                true,
+            ),
+            (
+                "a symlinked parent followed by dot-dot",
+                Some(via_child.join("../proxd-agent.sock")),
+                true,
+            ),
+            (
+                "a final symlink whose target traverses dot-dot",
+                Some(link_with_parent),
+                true,
+            ),
+            ("the operator's own agent", Some(other.clone()), false),
+            (
+                "a symlink to the operator's agent",
+                Some(to_other.clone()),
+                false,
+            ),
+        ];
+        for (case, upstream, refuses) in rows {
+            for source in [AgentSocketSource::Explicit, AgentSocketSource::File] {
+                let verdict = refuse_upstream_if_door(upstream.as_deref(), source, &door);
+                assert_eq!(
+                    verdict.is_err(),
+                    *refuses,
+                    "{case} ({source:?}): {verdict:?}"
+                );
+                if let Err(error) = verdict {
+                    let message = error.to_string();
+                    assert!(message.contains(source.describe()), "{case}: {message}");
+                    assert!(
+                        message.contains(&door.display().to_string()),
+                        "{case}: {message}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The refusal above only protects a daemon that RUNS it: `main` calls it
+    /// with the door it will bind, before the store opens (so a refused
+    /// config orphans nothing).
+    #[test]
+    fn main_refuses_an_upstream_that_is_the_door_before_the_store_opens() {
+        let main = crate::main_rs_code();
+        let call = main
+            .find("config::refuse_upstream_if_door(")
+            .expect("main must call refuse_upstream_if_door");
+        let store = main.find("Store::open(").expect("main opens the store");
+        assert!(call < store, "the refusal must run before the store opens");
+    }
+
+    /// The `sun_path` refusal names the length AND the remedy, rather than
+    /// letting the bind fail with a bare `InvalidInput` that names neither.
+    #[test]
+    fn the_door_path_refusal_names_the_limit_and_the_remedy() {
+        // Both platforms' limits on every lane: the number is a parameter.
+        for limit in [104usize, 108] {
+            let ok = std::path::PathBuf::from("a".repeat(limit - 1));
+            refuse_door_path_if_too_long(&ok, limit)
+                .unwrap_or_else(|e| panic!("{} bytes must fit a limit of {limit}: {e}", limit - 1));
+
+            for len in [limit, limit + 1, limit + 64] {
+                let too_long = std::path::PathBuf::from("a".repeat(len));
+                let text = format!(
+                    "{}",
+                    refuse_door_path_if_too_long(&too_long, limit)
+                        .expect_err("a path at or over the limit must refuse")
+                );
+                assert!(text.contains(&len.to_string()), "names the length: {text}");
+                assert!(text.contains(&limit.to_string()), "names the limit: {text}");
+                assert!(text.contains("XDG_RUNTIME_DIR"), "names the remedy: {text}");
+                // The path is no longer under the state dir, so a shorter one fixes nothing.
+                assert!(
+                    !text.contains("--state-dir"),
+                    "names a stale remedy: {text}"
+                );
+            }
+        }
+    }
+
+    /// `SUN_PATH_LEN` is not trusted: this BINDS at the boundary, so a wrong
+    /// constant reds on the platform it is wrong on rather than shipping.
+    ///
+    /// Measured 2026-09-19 — macOS 104, Linux 108, `std` and `tokio` refusing
+    /// at the identical length (mio reserves no extra byte).
+    #[cfg(unix)]
+    #[test]
+    fn the_sun_path_limit_is_what_the_platform_actually_enforces() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = format!("{}/", dir.path().display());
+        assert!(
+            prefix.len() + 8 < SUN_PATH_LEN,
+            "the temp dir is too long to probe the boundary: {prefix}"
+        );
+
+        let at = |total: usize| -> std::path::PathBuf {
+            std::path::PathBuf::from(format!("{prefix}{}", "s".repeat(total - prefix.len())))
+        };
+
+        let longest = at(SUN_PATH_LEN - 1);
+        let listener = std::os::unix::net::UnixListener::bind(&longest).unwrap_or_else(|e| {
+            panic!(
+                "SUN_PATH_LEN is too LARGE: {} bytes must bind: {e}",
+                SUN_PATH_LEN - 1
+            )
+        });
+        drop(listener);
+        let _ = std::fs::remove_file(&longest);
+
+        let over = at(SUN_PATH_LEN);
+        let err = std::os::unix::net::UnixListener::bind(&over)
+            .err()
+            .unwrap_or_else(|| panic!("SUN_PATH_LEN is too SMALL: {SUN_PATH_LEN} bytes bound"));
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        // And the pure refusal agrees with the platform at both ends.
+        refuse_door_path_if_too_long(&longest, SUN_PATH_LEN).expect("the longest usable path");
+        refuse_door_path_if_too_long(&over, SUN_PATH_LEN).expect_err("one byte too far");
+    }
+
+    /// The unlink is idempotent, never creates the path's parent, and refuses to
+    /// delete anything that is not a socket.
+    #[cfg(unix)]
+    #[test]
+    fn a_leftover_door_socket_is_removed_and_nothing_else_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        // The derivation itself, over an IPC socket path in a directory that
+        // does not exist yet: the parent is the runtime dir, which is not this
+        // daemon's to create.
+        let path =
+            proxenos_ipc::agent_door_socket_path(&state.join("runtime").join("proxenos-501.sock"))
+                .expect("has a file name");
+
+        // Absent is the ordinary case: success, and no parent is created.
+        clear_leftover_door_socket(&path);
+        assert!(
+            !path.parent().unwrap().exists(),
+            "must not create the parent"
+        );
+
+        // A leftover SOCKET is removed.
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        drop(listener);
+        assert!(path.exists());
+        clear_leftover_door_socket(&path);
+        assert!(!path.exists(), "a leftover socket must be removed");
+
+        // Twice is a no-op, not an error.
+        clear_leftover_door_socket(&path);
+
+        // A regular FILE is left alone — something else put it there.
+        std::fs::write(&path, b"not a socket").unwrap();
+        clear_leftover_door_socket(&path);
+        assert!(path.exists(), "a regular file must be left alone");
+        std::fs::remove_file(&path).unwrap();
+
+        // A DIRECTORY is left alone too.
+        std::fs::create_dir(&path).unwrap();
+        clear_leftover_door_socket(&path);
+        assert!(path.is_dir(), "a directory must be left alone");
+        std::fs::remove_dir(&path).unwrap();
+
+        // A dangling SYMLINK is classified as the symlink it is, not followed.
+        std::os::unix::fs::symlink(state.join("nowhere"), &path).unwrap();
+        clear_leftover_door_socket(&path);
+        assert!(
+            std::fs::symlink_metadata(&path).is_ok(),
+            "a symlink is not a socket and must be left alone"
+        );
+        std::fs::remove_file(&path).unwrap();
+
+        // A symlink pointing at a LIVE socket is the case that discriminates
+        // `symlink_metadata` from `metadata`: a dangling link reads as absent
+        // either way, so it proves nothing. Following the link would let any
+        // process at this uid aim the startup unlink at a socket elsewhere —
+        // `remove_file` unlinks the LINK, so the target survives, but the
+        // operator's own path is quietly rewired. Judge the symlink as itself.
+        let elsewhere = state.join("elsewhere.sock");
+        let live = std::os::unix::net::UnixListener::bind(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        clear_leftover_door_socket(&path);
+        assert!(
+            std::fs::symlink_metadata(&path).is_ok(),
+            "a symlink to a live socket is still a symlink, not a socket"
+        );
+        assert!(elsewhere.exists(), "and its target is untouched");
+        drop(live);
     }
 }
 

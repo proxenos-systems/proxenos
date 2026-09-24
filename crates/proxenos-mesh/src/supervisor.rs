@@ -50,11 +50,13 @@ use crate::coord_server::{self, CoordInstallSink, CoordServerState, InstallDispo
 use crate::inference::{self, InferenceHandler};
 use crate::keepalive;
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
-use crate::presence::{ConnHealth, ConnMachine, Input, PeerPresence, Thresholds, derive_peer};
+use crate::presence::{
+    ConnHealth, ConnMachine, GoneReason, Input, PeerPresence, Thresholds, derive_peer,
+};
 use crate::relays::{RelayCeiling, effective_relays};
 use crate::{
-    A2A_ALPN, CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN,
-    SSH_ALPN,
+    A2A_ALPN, AGENT_ALPN, CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN,
+    PRESENCE_ALPN, SSH_ALPN,
 };
 
 pub(crate) use crate::coord_server::InstalledSnapshot;
@@ -291,6 +293,21 @@ pub struct MeshConfig {
     /// service no peer can use is an honest-signal violation (the
     /// `advertise_inference` rule, applied to its own absence).
     pub ssh_handler: Option<Arc<dyn crate::ssh::SshHandler>>,
+    /// The serving-side mesh agent-forwarding seam (gortyn/4.1, ADR 0029 —
+    /// `[mesh].serve_agent` at gortyn/4.2, default false). **Fail-closed
+    /// binding** (the `a2a_handler` precedent): the supervisor offers
+    /// `proxenos/agent/1` iff this is `Some` — no handler, no ALPN, no
+    /// serving `ConnKind::Agent` connection can exist, which is what makes
+    /// the sweep's agent clause unreachable rather than merely unused on a
+    /// seat that does not serve.
+    ///
+    /// Config resolution leaves it `None`; the daemon's `main` wires its
+    /// `KernelAgentHandler` (gortyn/4.2) iff `[mesh].serve_agent` is set.
+    ///
+    /// Deliberately NOT paired with a directory-service publish — see
+    /// [`AGENT_ALPN`](crate::AGENT_ALPN) on why an `agent` flag is refused
+    /// outright rather than deferred.
+    pub agent_handler: Option<Arc<dyn crate::agent::AgentHandler>>,
     /// Serve the embedded coordinator (byzantion/5.4, ADR 0020 —
     /// `[mesh].serve_coordinator`). **Fail-closed binding**: `true` offers
     /// `proxenos/coord/1` and constructs the serving state INSIDE
@@ -559,6 +576,73 @@ pub(crate) enum Event {
     /// Carries nothing: the sweep's retention input is the handler's live
     /// plane state, which the installer already updated before firing this.
     GrantSetInstalled,
+    /// An allowed signature's key, reported by a serving agent stream
+    /// BEFORE the upstream is contacted (gortyn/4.1 — `AgentKeySink`).
+    ///
+    /// ACKNOWLEDGED, not merely enqueued: the loop records the key against
+    /// the connection, re-runs retention against the CURRENT set, and only
+    /// then answers `ack`. The `proxenos/ssh/1` admission awaits the send
+    /// alone; one oneshot per allowed request buys the stronger order — an
+    /// install that overtakes the record cannot leave the connection
+    /// unsweepable while a signature is in flight on it.
+    AgentKeyServed {
+        key: ConnKey,
+        key_fp: String,
+        /// `Ok` once the record is processed and survived the re-check;
+        /// `ConnectionGone` when the entry vanished or the re-check closed
+        /// it — in which case the request ends with the stream and the
+        /// upstream is NEVER contacted.
+        ack: oneshot::Sender<Result<(), crate::agent::AgentKeySinkError>>,
+    },
+    /// An outbound agent dial (gortyn/4.1 — the daemon's
+    /// [`crate::AgentClient`] sends these): the `SshDial` discipline
+    /// verbatim, MINUS the mint — authority lives at the key-holding seat,
+    /// so the wire carries no envelope. The loop resolves membership and the
+    /// address, hands the leg any live cached `WeDialed` agent conn, and
+    /// spawns the dial leg. **The loop never drives agent frames** — the
+    /// caller's task does.
+    AgentDial {
+        peer_device_uuid: String,
+        open: crate::agent::AgentOpen,
+        reply: oneshot::Sender<crate::agent::AgentDialReply>,
+    },
+    /// The agent dial leg's FRESH physical candidate, funneled back for
+    /// canonical selection (the `SshOutbound` twin). The grant sweep remains
+    /// target-side by direction and never judges it.
+    AgentOutbound {
+        conn: Arc<dyn MeshConn>,
+        /// The exact cached connection whose `open_stream` failed before this
+        /// fresh candidate was dialed — pointer identity is the only proof
+        /// that the CURRENT canonical entry is the stale one.
+        stale: Option<Arc<dyn MeshConn>>,
+        /// Completion acknowledgment. `Some` is the ONE registered outbound
+        /// agent connection this leg must use; `None` means registration
+        /// failed its current-set check. No leg may open a stream before
+        /// this fires.
+        registered: oneshot::Sender<Option<Arc<dyn MeshConn>>>,
+    },
+    /// A COLD agent dial leg (one the loop tracked as its peer's single
+    /// flight) has finished, whatever its outcome (gortyn/4.6 review F-25).
+    AgentDialSettled { peer: MeshId, flight: u64 },
+}
+
+/// The agent dials parked behind a peer's one in-flight COLD dial
+/// (gortyn/4.6 review F-25). Without it, N simultaneous first crossings to
+/// a peer with no cached connection dial N connections, and the key-holding
+/// seat refuses those past its per-peer connection bound
+/// (`agent-connection-limit`) — WARNing about an honest peer, and failing
+/// a step whenever the canonical this seat kept is one it refused.
+#[derive(Default)]
+struct AgentDialFlights {
+    next: u64,
+    /// Per peer: the in-flight cold dial's id, and the dials parked behind it.
+    by_peer: HashMap<MeshId, (u64, Vec<ParkedAgentDial>)>,
+}
+
+struct ParkedAgentDial {
+    peer_device_uuid: String,
+    open: crate::agent::AgentOpen,
+    reply: oneshot::Sender<crate::agent::AgentDialReply>,
 }
 
 /// One peer's advisory status snapshot (byzantion/4.2): everything the fleet
@@ -702,9 +786,15 @@ pub(crate) enum ConnKind {
     Coord,
     /// A fleet-SSH admission connection (gortyn/1.1, ADR 0029). Constructed
     /// iff `[mesh].serve_ssh` configured a handler; `register` closes it
-    /// `ssh-not-served` otherwise. The ONE kind the grant-coverage sweep
-    /// clause applies to — see `sweep()`.
+    /// `ssh-not-served` otherwise. The kind the `ssh-admission`
+    /// grant-coverage sweep clause applies to — see `sweep()`.
     Ssh,
+    /// A mesh agent-forwarding connection (gortyn/4.1, ADR 0029).
+    /// Constructed iff an `AgentHandler` was configured; `register` closes it
+    /// `agent-not-served` otherwise, and closes one over the per-peer
+    /// CONNECTION bound `agent-connection-limit` without registering it. The
+    /// kind the `ssh-signing` key-coverage sweep clause applies to.
+    Agent,
 }
 
 struct SupervisedConn {
@@ -721,9 +811,47 @@ struct SupervisedConn {
     /// `binding_covers` is exact membership, so there is no wildcard to ask
     /// with and inventing one would fork the predicate.
     admitted_services: Vec<String>,
+    /// Signing keys this connection has SERVED (gortyn/4.1) — appended on
+    /// `Event::AgentKeyServed`, empty on every other kind. Key granularity
+    /// is a consequence, not a preference: `covered_signing_keys` answers
+    /// per key, and retention has to be able to spare a connection whose
+    /// other keys are still covered.
+    ///
+    /// Written at ONE place, guarded there (see the `Event::AgentKeyServed`
+    /// arm). The sweep's agent clause only fires on a non-empty list, so
+    /// what keeps agent retention policy off every other kind is that their
+    /// lists stay EMPTY — the same structure, and the same load-bearing
+    /// half, as `admitted_services`.
+    served_keys: Vec<String>,
+    /// Cancelled when the SEAT closes this connection (see
+    /// [`closed_by_the_seat`]), BEFORE the close is issued — the agent
+    /// tenant's close-row input. Closing a connection wakes its streams' reads
+    /// first, so a token the serve task cancelled on its own afterwards lost
+    /// that race and a sweep's close row read `io`. Every kind carries one;
+    /// only the agent serve task holds it.
+    seat_closing: CancellationToken,
     /// Advisory only (surfaced in logs beside `PathMetrics`) — never a state
     /// input.
     last_rtt: Option<Duration>,
+}
+
+/// Whether a connection ending for `reason` was closed by this seat's own
+/// hand — a sweep or shutdown — rather than found dead or closed by the peer.
+/// The PRD's terminal table gives the two different close rows
+/// (`mesh_closed` vs `io`), and this match is where the line is drawn, so a
+/// new [`GoneReason`] has to take a side. A keepalive timeout is a DEAD
+/// connection the seat only acknowledges: the transport's own verdict, not a
+/// decision to end live streams.
+fn closed_by_the_seat(reason: &GoneReason) -> bool {
+    match reason {
+        GoneReason::Revoked
+        | GoneReason::RelayDeauthorized
+        | GoneReason::GrantRevoked
+        | GoneReason::LocalShutdown => true,
+        GoneReason::KeepaliveTimeout
+        | GoneReason::PeerClosed { .. }
+        | GoneReason::TransportError(_) => false,
+    }
 }
 
 #[derive(Default)]
@@ -1072,6 +1200,26 @@ pub(crate) struct SupervisorCore {
     /// AND by the grant clause of `sweep()`, which is what keeps admission and
     /// retention on one injected object rather than two that can disagree.
     ssh_handler: Option<Arc<dyn crate::ssh::SshHandler>>,
+    /// The serving-side agent seam (gortyn/4.1). `Some` iff the agent ALPN
+    /// is bound — the same fail-closed construction. Read by `register` AND
+    /// by the agent clause of `sweep()`, which is what keeps the open
+    /// verdict and key retention on one injected object rather than two that
+    /// can disagree (the `SshHandler` two-methods-one-trait reasoning).
+    agent_handler: Option<Arc<dyn crate::agent::AgentHandler>>,
+    /// The per-PEER agent stream bound, one entry per peer with at least one
+    /// registered agent connection (gortyn/4.1).
+    ///
+    /// It lives HERE and not on a connection because the bound is per peer
+    /// ACROSS connections: `register()` pushes connections uncapped and a
+    /// serve loop sees only its own, so nothing below this level can count
+    /// them. Created at the first agent registration for a peer and dropped
+    /// once its last agent connection has deregistered AND no serve task
+    /// still holds the counter (`prune_agent_slots`), so the map is bounded
+    /// by membership rather than by traffic, and a reconnecting peer finds
+    /// the counter — and the TURN — its old connection's streams still hold.
+    agent_slots: HashMap<MeshId, Arc<crate::agent::AgentPeerSlots>>,
+    /// Cold agent dials: one in flight per peer, the rest parked behind it.
+    agent_dial_flights: AgentDialFlights,
     /// The embedded coordinator's serving state (byzantion/5.4, ADR 0020).
     /// `Some` iff the coord ALPN is bound — the same fail-closed
     /// construction, built in `start()` over the supervisor's own Arcs
@@ -1990,11 +2138,7 @@ impl SupervisorCore {
                     .flat_map(|(peer, conns)| {
                         conns
                             .iter()
-                            .filter(|c| {
-                                let m = c.conn.path();
-                                matches!(m.path_kind, PathKind::Relay | PathKind::Mixed)
-                                    && m.relay_url.as_deref().is_some_and(|u| !ceiling.permits(u))
-                            })
+                            .filter(|c| relay_deauthorized(c, &ceiling))
                             .map(|c| ConnKey {
                                 peer: *peer,
                                 id: c.id,
@@ -2063,6 +2207,79 @@ impl SupervisorCore {
         for key in grant_kill {
             self.terminate(key, Input::GrantRevoked, None);
         }
+        // The agent key-coverage clause (gortyn/4.1), SCOPED to
+        // `ConnKind::Agent` AND `Direction::TheyDialed` — target-side by
+        // statement, for the ssh clause's reasons verbatim: the
+        // `ssh-signing` records it re-checks name the KEY-HOLDING seat as
+        // their subject and are evaluated by that seat's own plane, so a
+        // dialer's outbound entry judged here would be judged by the WRONG
+        // plane, and a seat that both serves and dials would tear down its
+        // own healthy outbound connection.
+        //
+        // **The load-bearing control is the record-site guard, not this
+        // conjunct** (the gortyn/1.1 landmine, restated): the clause only
+        // fires on a connection with a non-empty `served_keys`, so what
+        // actually keeps agent retention policy off every other kind is that
+        // their lists stay EMPTY — enforced at `Event::AgentKeyServed`'s arm,
+        // the one place the list can be written. Splicing this conjunct out
+        // alone SURVIVES the discriminating test; splicing that guard out
+        // kills it. Both are kept; do not mistake which one is checkable.
+        //
+        // A connection with ZERO records survives: nothing has been served on
+        // it, and a new request re-verifies from scratch. `any` rather than
+        // `all`: there is no per-stream teardown primitive here, so a
+        // connection that served two keys loses the whole connection when
+        // either loses coverage — keeping it up would keep the uncovered
+        // key's stream up with it.
+        //
+        // `retains_key` asks `covered_signing_keys`, never `verify`: the
+        // ledger and staleness are skipped by design, so the sweep never
+        // spends and a count-of-1 record's connection survives exhaustion.
+        // An unresolvable peer retains nothing. A peer outside the set has
+        // already been closed by the membership clause above, which is why
+        // clause order is load-bearing here too. A peer still IN the set
+        // whose cert has lapsed is not: `contains` is time-blind between
+        // installs (`future/0120`), so it reaches this clause, and the
+        // handler's resolution (which refuses a lapsed cert) retains nothing
+        // for it. That close is attributed `revoked`, not `grant-revoked`:
+        // expiry is membership loss (threat-model ruling 3), and
+        // `grant-revoked` is reserved for grant omission (ruling 2). The
+        // expiry test is here rather than inside `retains_key`, so that seam
+        // keeps its one question (is this key still covered?).
+        let agent_kill: Vec<(ConnKey, Input)> = match &self.agent_handler {
+            // No handler means no ALPN means no SERVING `ConnKind::Agent`
+            // entry can exist (an outbound dial-leg entry can — and is
+            // exactly what the direction conjunct excludes), so on a
+            // dialer-only seat this arm is the honest empty rather than a
+            // judgment.
+            None => Vec::new(),
+            Some(h) => {
+                let set = self
+                    .authorized
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner);
+                self.registry
+                    .iter()
+                    .flat_map(|(peer, conns)| {
+                        conns.iter().filter_map(|c| {
+                            agent_coverage_close(&**h, *peer, c, &set, now_unix).map(|input| {
+                                (
+                                    ConnKey {
+                                        peer: *peer,
+                                        id: c.id,
+                                    },
+                                    input,
+                                )
+                            })
+                        })
+                    })
+                    .collect()
+            }
+        };
+        for (key, input) in agent_kill {
+            self.terminate(key, input, None);
+        }
+        self.prune_agent_slots();
     }
 
     /// Every coordinator's directory slice, unioned by peer. Sources are
@@ -2393,6 +2610,8 @@ impl SupervisorCore {
             ConnKind::Coord
         } else if alpn == SSH_ALPN {
             ConnKind::Ssh
+        } else if alpn == AGENT_ALPN {
+            ConnKind::Agent
         } else {
             tracing::warn!(
                 target: "mesh",
@@ -2415,6 +2634,7 @@ impl SupervisorCore {
             Inference(Arc<dyn InferenceHandler>),
             Coord(Arc<CoordServerState>),
             Ssh(Arc<dyn crate::ssh::SshHandler>),
+            Agent(Arc<dyn crate::agent::AgentHandler>),
         }
         let serving = match kind {
             ConnKind::Presence => Serving::Nothing,
@@ -2486,12 +2706,76 @@ impl SupervisorCore {
                     }
                 },
             },
+            // gortyn/4.1. The serving leg is fail-closed exactly like
+            // a2a/coord/ssh: `None` is unreachable through the transport —
+            // `start()` only offers the ALPN when a handler is configured —
+            // but a missing one must still refuse rather than panic or hang.
+            // The OUTBOUND leg is the inference/ssh `Direction::WeDialed`
+            // exemption's third twin: the dial leg's caller owns its stream,
+            // nothing is served on the connection, and a dialer-only seat has
+            // no handler to consult, so `WeDialed` registers
+            // `Serving::Nothing` unconditionally. Its `served_keys` stays
+            // empty (the `Event::AgentKeyServed` record-site guard refuses
+            // non-serving entries), and the sweep's agent clause is
+            // target-side by its stated direction conjunct.
+            ConnKind::Agent => match direction {
+                Direction::WeDialed => Serving::Nothing,
+                Direction::TheyDialed => match &self.agent_handler {
+                    Some(h) => Serving::Agent(h.clone()),
+                    None => {
+                        tracing::warn!(
+                            target: "mesh",
+                            peer = %hex(&conn.peer_id()),
+                            "agent connection without a configured handler; closing"
+                        );
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"agent-not-served");
+                        return false;
+                    }
+                },
+            },
         };
+
+        // The per-peer CONNECTION bound (gortyn/4.1, P4-7). Enforced HERE,
+        // at the one registration point, because a serve loop sees only its
+        // own connection and there is no stream yet to carry a typed refusal
+        // — so this is a REGISTRATION refusal, like membership, not a stream
+        // refusal: the excess connection is closed and never registered, and
+        // the peer's existing connections and their streams are untouched.
+        //
+        // Serving direction only. `WeDialed` is this seat's own dial leg,
+        // which the registry caches at exactly one entry per peer by
+        // construction.
+        if kind == ConnKind::Agent && direction == Direction::TheyDialed {
+            let serving = self
+                .registry
+                .get(&conn.peer_id())
+                .map(|conns| {
+                    conns
+                        .iter()
+                        .filter(|c| {
+                            c.kind == ConnKind::Agent && c.direction == Direction::TheyDialed
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            if serving >= crate::agent::AGENT_PEER_CONNECTION_LIMIT {
+                tracing::warn!(
+                    target: "mesh",
+                    peer = %hex(&conn.peer_id()),
+                    serving,
+                    cap = crate::agent::AGENT_PEER_CONNECTION_LIMIT,
+                    "agent connection over the per-peer bound; closing without registering"
+                );
+                conn.close(CLOSE_PROTOCOL_ERROR, b"agent-connection-limit");
+                return false;
+            }
+        }
         let peer = conn.peer_id();
         let id = self.next_conn_id;
         self.next_conn_id += 1;
         let key = ConnKey { peer, id };
         let machine = ConnMachine::new(self.thresholds());
+        let seat_closing = CancellationToken::new();
         self.registry.entry(peer).or_default().push(SupervisedConn {
             id,
             conn: conn.clone(),
@@ -2499,6 +2783,8 @@ impl SupervisorCore {
             kind,
             machine,
             admitted_services: Vec::new(),
+            served_keys: Vec::new(),
+            seat_closing: seat_closing.clone(),
             last_rtt: None,
         });
         tracing::info!(target: "mesh", peer = %hex(&peer), direction = %direction, "conn_registered");
@@ -2564,6 +2850,34 @@ impl SupervisorCore {
                     }),
                     conn,
                     CancellationToken::new(),
+                ));
+            }
+            Serving::Agent(handler) => {
+                // The watcher keeps registry cleanup uniform; the serve task
+                // owns agent streams. It holds `key` + a `tx` so an allowed
+                // signature's key can record itself on THIS entry (the
+                // sweep's retention input), and the per-peer slot Arc so the
+                // stream bound is consulted in its accept loop — the one
+                // place that can see a peer's streams across connections.
+                let slots = self
+                    .agent_slots
+                    .entry(peer)
+                    .or_insert_with(|| {
+                        Arc::new(crate::agent::AgentPeerSlots::new(
+                            crate::agent::AGENT_PEER_STREAM_LIMIT,
+                        ))
+                    })
+                    .clone();
+                self.tasks
+                    .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
+                self.tasks.spawn(crate::agent::serve_agent_conn(
+                    conn,
+                    handler,
+                    self.authorized.clone(),
+                    key,
+                    slots,
+                    self.tx.clone(),
+                    seat_closing,
                 ));
             }
             Serving::Ssh(handler) => {
@@ -2924,7 +3238,317 @@ impl SupervisorCore {
                     self.sweep();
                 }
             }
+            Event::AgentKeyServed { key, key_fp, ack } => {
+                let answer = self.record_served_key(key, key_fp);
+                // A failed send means the requesting stream is gone. Its
+                // record stands either way — the sweep is what acts on it,
+                // and a record for a connection that outlived its stream is
+                // exactly what key-granular retention is for.
+                let _ = ack.send(answer);
+            }
+            Event::AgentDial {
+                peer_device_uuid,
+                open,
+                reply,
+            } => {
+                // The `SshDial` discipline verbatim, minus the mint:
+                // membership + address resolution in the loop, then the dial
+                // leg, which registers or coalesces any fresh candidate and
+                // hands the accepted stream to the caller. The loop never
+                // drives agent frames.
+                let audience = self
+                    .authorized
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .endpoint_of(&peer_device_uuid);
+                match audience {
+                    None => {
+                        let _ = reply.send(Err(A2aCallError::UnknownPeer(peer_device_uuid)));
+                    }
+                    Some(audience) => {
+                        let cached = self.live_dialed_agent(audience).map(|(_, conn)| conn);
+                        if cached.is_none() {
+                            // A COLD dial: single-flight per peer. A dial
+                            // already in flight will register the canonical
+                            // this one should reuse, so park behind it.
+                            if let Some((_, parked)) =
+                                self.agent_dial_flights.by_peer.get_mut(&audience)
+                            {
+                                parked.push(ParkedAgentDial {
+                                    peer_device_uuid,
+                                    open,
+                                    reply,
+                                });
+                                return;
+                            }
+                            let flight = self.agent_dial_flights.next;
+                            self.agent_dial_flights.next += 1;
+                            self.agent_dial_flights
+                                .by_peer
+                                .insert(audience, (flight, Vec::new()));
+                            let (relay_url, hints) = self.address_for_peer(audience);
+                            let leg = crate::agent::dial(
+                                self.transport.clone(),
+                                audience,
+                                relay_url,
+                                hints,
+                                None,
+                                open,
+                                self.tx.clone(),
+                                reply,
+                            );
+                            let tx = self.tx.clone();
+                            self.tasks.spawn(async move {
+                                leg.await;
+                                let _ = tx
+                                    .send(Event::AgentDialSettled {
+                                        peer: audience,
+                                        flight,
+                                    })
+                                    .await;
+                            });
+                            return;
+                        }
+                        let (relay_url, hints) = self.address_for_peer(audience);
+                        self.tasks.spawn(crate::agent::dial(
+                            self.transport.clone(),
+                            audience,
+                            relay_url,
+                            hints,
+                            cached,
+                            open,
+                            self.tx.clone(),
+                            reply,
+                        ));
+                    }
+                }
+            }
+            Event::AgentDialSettled { peer, flight } => {
+                // Still in flight means the leg never registered a canonical
+                // (AgentOutbound releases the parked dials when it does): the
+                // cold dial FAILED. Its parked dials then dial in parallel,
+                // unparked — a peer that cannot be reached must not make the
+                // n-th caller wait n dial timeouts.
+                //
+                // Residual, accepted by the operator (2026-09-23): if the
+                // peer recovers within that window, the parallel retries can
+                // recreate the very burst the flight exists to prevent (K
+                // refusing the extras `agent-connection-limit`). It needs a
+                // cold, concurrent burst AND a transient failure that
+                // recovers mid-retry, so it is left rather than serialized.
+                if self
+                    .agent_dial_flights
+                    .by_peer
+                    .get(&peer)
+                    .is_some_and(|(current, _)| *current == flight)
+                    && let Some((_, parked)) = self.agent_dial_flights.by_peer.remove(&peer)
+                {
+                    for dial in parked {
+                        let (relay_url, hints) = self.address_for_peer(peer);
+                        let cached = self.live_dialed_agent(peer).map(|(_, conn)| conn);
+                        self.tasks.spawn(crate::agent::dial(
+                            self.transport.clone(),
+                            peer,
+                            relay_url,
+                            hints,
+                            cached,
+                            dial.open,
+                            self.tx.clone(),
+                            dial.reply,
+                        ));
+                    }
+                }
+            }
+            Event::AgentOutbound {
+                conn,
+                stale,
+                registered,
+            } => {
+                let candidate = conn.clone();
+                let peer = candidate.peer_id();
+                let selected = self.select_dialed_agent(conn, stale);
+                let canonical = selected.is_some();
+                // A failed send means the dial leg was torn down after this
+                // event was queued. A retained candidate belongs to the
+                // registry, and a rejected one was already closed; only a
+                // never-registered losing candidate needs cleanup here.
+                if let Err(Some(selected)) = registered.send(selected)
+                    && !Arc::ptr_eq(&selected, &candidate)
+                {
+                    candidate.close(CLOSE_SHUTDOWN, b"agent-cache-coalesced");
+                }
+                // The peer has a canonical now: the dials parked behind its
+                // cold flight re-run through `AgentDial`, and find it cached.
+                if canonical
+                    && let Some((_, parked)) = self.agent_dial_flights.by_peer.remove(&peer)
+                {
+                    for dial in parked {
+                        self.on_event(Event::AgentDial {
+                            peer_device_uuid: dial.peer_device_uuid,
+                            open: dial.open,
+                            reply: dial.reply,
+                        });
+                    }
+                }
+            }
         }
+    }
+
+    /// Record one served signing key against a serving agent connection and
+    /// re-check it under the CURRENT set — the acknowledged half of
+    /// [`crate::agent::AgentKeySink`].
+    ///
+    /// Three answers, and the reasoning for each:
+    ///
+    /// - `Ok(())`: the key is recorded AND the connection survived the
+    ///   re-check. Only now may the caller contact the upstream.
+    /// - `ConnectionGone` because the entry vanished: the sweep or a close
+    ///   removed the connection between the verdict and this message. The
+    ///   stream's park dies with it, so there is nothing to record.
+    /// - `ConnectionGone` because the record-time re-check CLOSED it: an
+    ///   install overtook this record, and the re-check is what keeps the
+    ///   connection from being unsweepable with a signature in flight.
+    ///
+    /// The last two are ONE variant deliberately. The caller's action is
+    /// identical (end the stream, never contact the upstream), the close row
+    /// is `mesh_closed` either way, and the supervisor's own `conn_closed`
+    /// line already distinguishes them by reason — so a second variant would
+    /// be a distinction no consumer could act on.
+    fn record_served_key(
+        &mut self,
+        key: ConnKey,
+        key_fp: String,
+    ) -> Result<(), crate::agent::AgentKeySinkError> {
+        let recorded = self
+            .with_entry(key, |e| {
+                // THE load-bearing half of the agent sweep clause's defense,
+                // and the ssh landmine's lesson applied from birth. The
+                // clause only fires on a connection with a non-empty
+                // `served_keys`, so what actually keeps agent retention
+                // policy off presence/a2a/coord/inference/ssh is that their
+                // lists stay EMPTY. Enforced HERE, at the one place the list
+                // can be written, rather than left to the sender:
+                // `serve_agent_conn` is the only current sender, and "the
+                // only caller is careful" is not a property a reviewer can
+                // check.
+                //
+                // The direction half guards the dialer's own OUTBOUND entry
+                // the same way: only a serving (`TheyDialed`) agent
+                // connection runs a serve task, so only one can legitimately
+                // serve a key — a record aimed at a `WeDialed` entry is a
+                // bug, and recording it would put the dialer's connection in
+                // front of the sweep's agent clause but for that clause's own
+                // direction conjunct.
+                if e.kind != ConnKind::Agent || e.direction != Direction::TheyDialed {
+                    tracing::warn!(
+                        target: "mesh",
+                        peer = %hex(&key.peer),
+                        "agent key recorded against a non-serving connection; ignoring"
+                    );
+                    return false;
+                }
+                if !e.served_keys.contains(&key_fp) {
+                    e.served_keys.push(key_fp.clone());
+                }
+                true
+            })
+            .unwrap_or(false);
+        if !recorded {
+            // Either the entry is gone, or the guard refused it. A guard
+            // refusal is a BUG rather than a revocation, but answering `Ok`
+            // would be a fail-open — an unrecorded key is an unsweepable
+            // signature — so both answer the same fail-closed way.
+            return Err(crate::agent::AgentKeySinkError::ConnectionGone);
+        }
+        // The record-time re-check. An install wake can overtake this event,
+        // so re-checking here is what closes the inverse ordering: whichever
+        // of the two reaches the loop first, one of them judges THIS
+        // connection with the key visible. Only this connection: every other
+        // one's standing is unchanged by this record, and the install wake
+        // (or the next tick) sweeps them all — a full sweep here would run on
+        // the loop, on the sign's critical path, once per served key
+        // (gortyn/4.6 review F-104). Idempotent, so the common
+        // record-before-wake ordering is harmlessly redundant.
+        self.recheck_agent_conn(key);
+        if self.with_entry(key, |_| ()).is_some() {
+            Ok(())
+        } else {
+            Err(crate::agent::AgentKeySinkError::ConnectionGone)
+        }
+    }
+
+    /// `sweep()`'s clauses, in its order, for ONE serving agent connection:
+    /// membership, the relay ceiling, then key coverage. (The ssh grant
+    /// clause is scoped to `ConnKind::Ssh` and never applies here.) The
+    /// predicates are the sweep's own (`relay_deauthorized`,
+    /// `agent_coverage_close`), so the two cannot disagree.
+    fn recheck_agent_conn(&mut self, key: ConnKey) {
+        let input = {
+            let Some(c) = self
+                .registry
+                .get(&key.peer)
+                .and_then(|conns| conns.iter().find(|c| c.id == key.id))
+            else {
+                return;
+            };
+            let set = self
+                .authorized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            let ceiling = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
+            if !set.contains(&key.peer) {
+                Some(Input::Revoked)
+            } else if ceiling.active() && relay_deauthorized(c, &ceiling) {
+                Some(Input::RelayDeauthorized)
+            } else {
+                self.agent_handler
+                    .as_deref()
+                    .and_then(|h| agent_coverage_close(h, key.peer, c, &set, now_unix))
+            }
+        };
+        if let Some(input) = input {
+            self.terminate(key, input, None);
+        }
+    }
+
+    /// The per-peer dialed-agent-conn cache IS the registry (the
+    /// `live_dialed_ssh` twin): the ONE `ConnKind::Agent` +
+    /// `Direction::WeDialed` entry for the peer.
+    fn live_dialed_agent(&self, peer: MeshId) -> Option<(ConnKey, Arc<dyn MeshConn>)> {
+        let entry = self
+            .registry
+            .get(&peer)?
+            .iter()
+            .find(|c| c.kind == ConnKind::Agent && c.direction == Direction::WeDialed)?;
+        Some((ConnKey { peer, id: entry.id }, entry.conn.clone()))
+    }
+
+    /// Select the ONE supervised outbound agent connection a fresh dial leg
+    /// may use — `select_dialed_ssh`'s reasoning verbatim: only an exact
+    /// pointer match permits replacing a canonical entry, so a late failure
+    /// cannot tear down a newer winner.
+    fn select_dialed_agent(
+        &mut self,
+        candidate: Arc<dyn MeshConn>,
+        stale: Option<Arc<dyn MeshConn>>,
+    ) -> Option<Arc<dyn MeshConn>> {
+        let peer = candidate.peer_id();
+        if let Some((key, canonical)) = self.live_dialed_agent(peer) {
+            if stale
+                .as_ref()
+                .is_some_and(|failed| Arc::ptr_eq(failed, &canonical))
+            {
+                self.terminate(
+                    key,
+                    Input::TransportError("agent cached open_stream failed".into()),
+                    Some((CLOSE_SHUTDOWN, b"agent-cache-stale")),
+                );
+            } else {
+                return Some(canonical);
+            }
+        }
+        self.register(candidate.clone(), Direction::WeDialed)
+            .then_some(candidate)
     }
 
     /// The point-in-time status snapshot (byzantion/4.2): one row per peer
@@ -3406,6 +4030,9 @@ impl SupervisorCore {
             return;
         };
         if let Some((code, reason)) = close {
+            if matches!(entry.machine.health(), ConnHealth::Gone(r) if closed_by_the_seat(r)) {
+                entry.seat_closing.cancel();
+            }
             entry.conn.close(code, reason);
         }
         let reason = match entry.machine.health() {
@@ -3432,10 +4059,50 @@ impl SupervisorCore {
         let conns = self.registry.get_mut(&key.peer)?;
         let idx = conns.iter().position(|c| c.id == key.id)?;
         let entry = conns.swap_remove(idx);
+        let agent_left = conns.iter().any(|c| c.kind == ConnKind::Agent);
         if conns.is_empty() {
             self.registry.remove(&key.peer);
         }
+        // Prune the peer's agent slot counter once its last agent connection
+        // is gone (gortyn/4.1) — but only if no serve task still holds it.
+        // This runs BEFORE the connection is closed, so its streams are
+        // usually still alive, each holding the counter and possibly the
+        // peer's TURN. Pruning then would hand a reconnecting peer a FRESH
+        // counter: a second turn and a second stream budget beside the old
+        // ones, transiently doubling the P4-26 bound (gortyn/4.6 review
+        // F-29). A counter still held is left for the sweep's
+        // `prune_agent_slots` to drop once its last holder ends.
+        if entry.kind == ConnKind::Agent && !agent_left {
+            self.prune_agent_slots_of(key.peer);
+        }
         Some(entry)
+    }
+
+    /// Drop `peer`'s agent slot counter iff no agent connection of it is
+    /// registered and nothing but this map holds the counter.
+    fn prune_agent_slots_of(&mut self, peer: MeshId) {
+        let registered = self
+            .registry
+            .get(&peer)
+            .is_some_and(|conns| conns.iter().any(|c| c.kind == ConnKind::Agent));
+        if !registered
+            && self
+                .agent_slots
+                .get(&peer)
+                .is_some_and(|slots| Arc::strong_count(slots) == 1)
+        {
+            self.agent_slots.remove(&peer);
+        }
+    }
+
+    /// The lazy half of the prune: every counter whose peer has no agent
+    /// connection left and whose last serve task has ended. Tick-driven
+    /// (from `sweep`), so a counter outlives its holders by at most a tick.
+    fn prune_agent_slots(&mut self) {
+        let peers: Vec<MeshId> = self.agent_slots.keys().copied().collect();
+        for peer in peers {
+            self.prune_agent_slots_of(peer);
+        }
     }
 
     /// The periodic `path_report` telemetry (byzantion/1.4): one per
@@ -3622,6 +4289,52 @@ pub fn path_kind_str(kind: proxenos_ipc::PathKind) -> &'static str {
 
 pub(crate) use proxenos_types::hex;
 
+/// The relay-ceiling clause's predicate, for one connection: its SELECTED
+/// path transits a relay outside the effective set. See `sweep()`.
+fn relay_deauthorized(c: &SupervisedConn, ceiling: &RelayCeiling) -> bool {
+    let m = c.conn.path();
+    matches!(m.path_kind, PathKind::Relay | PathKind::Mixed)
+        && m.relay_url.as_deref().is_some_and(|u| !ceiling.permits(u))
+}
+
+/// The agent key-coverage clause's verdict, for one connection: `None`
+/// spares it; otherwise the input it closes with — `Revoked` for a
+/// requester whose cert has lapsed (membership, not grant omission; F-15),
+/// `GrantRevoked` for every other coverage loss. See `sweep()`.
+fn agent_coverage_close(
+    h: &dyn crate::agent::AgentHandler,
+    peer: MeshId,
+    c: &SupervisedConn,
+    set: &AuthorizedSet,
+    now: impl Fn() -> u64,
+) -> Option<Input> {
+    let lost = c.kind == ConnKind::Agent
+        && c.direction == Direction::TheyDialed
+        && c.served_keys.iter().any(|k| !h.retains_key(peer, set, k));
+    if !lost {
+        return None;
+    }
+    // The clock is read HERE, after `retains_key` has answered, never before
+    // it: the handler reads its own clock, and a `now` captured earlier
+    // could straddle the expiry second — the handler refusing a cert that
+    // has just lapsed while this judged it still in window, closing a
+    // lapse `grant-revoked`. Read after, `now` is no earlier than the
+    // handler's (a wall-clock step backwards aside).
+    //
+    // Inclusive of the instant, as `verify_cert` and the handler's
+    // resolution both read it. `None` (unbound) is not an expiry.
+    let now = now();
+    let lapsed = set
+        .sole_device_uuid_of(&peer)
+        .and_then(|uuid| set.not_after_of(uuid))
+        .is_some_and(|not_after| not_after < now);
+    Some(if lapsed {
+        Input::Revoked
+    } else {
+        Input::GrantRevoked
+    })
+}
+
 pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3798,6 +4511,9 @@ impl MeshSupervisor {
         if cfg.ssh_handler.is_some() {
             alpns.push(SSH_ALPN.to_vec());
         }
+        if cfg.agent_handler.is_some() {
+            alpns.push(AGENT_ALPN.to_vec());
+        }
 
         // The self-published directory services (byzantion/2.1 →
         // byzantion/5.4): `presence` always; `a2a` iff the handler is
@@ -3806,7 +4522,8 @@ impl MeshSupervisor {
         // names an op served over a2a — publishing it handler-less would be
         // an honest-signal violation, byzantion/4.2); `coord` iff this seat
         // serves the embedded coordinator (published AND consumed — derived
-        // coordinator polling).
+        // coordinator polling). The `ssh` and `agent` tenants publish
+        // nothing (`a_seat_serving_the_agent_tenant_publishes_no_agent_service`).
         let mut services = vec![crate::PRESENCE_SERVICE.to_string()];
         if cfg.a2a_handler.is_some() {
             services.push(crate::A2A_SERVICE.to_string());
@@ -3872,6 +4589,9 @@ impl MeshSupervisor {
             a2a_handler: cfg.a2a_handler,
             inference_handler: cfg.inference_handler,
             ssh_handler: cfg.ssh_handler,
+            agent_handler: cfg.agent_handler,
+            agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             coord,
             coord_clients: HashMap::new(),
             static_coordinator_ids: cfg.coordinators.iter().map(|c| c.id).collect(),
@@ -3993,6 +4713,17 @@ impl MeshSupervisor {
     /// dial; the byte pump runs on the caller's task.
     pub fn inference_client(&self) -> crate::inference::InferenceClient {
         crate::inference::InferenceClient {
+            tx: self.core.tx.clone(),
+        }
+    }
+
+    /// The daemon-facing outbound agent handle (gortyn/4.1 — the
+    /// [`ssh_client`](Self::ssh_client) pattern), obtained between `start`
+    /// and `run`. Available on every seat, handler or not: dialing needs no
+    /// local handler (authority lives at the key-holding seat), which is the
+    /// inference/ssh `WeDialed` exemption's third instance.
+    pub fn agent_client(&self) -> crate::agent::AgentClient {
+        crate::agent::AgentClient {
             tx: self.core.tx.clone(),
         }
     }
@@ -4212,7 +4943,7 @@ mod tests {
     use super::*;
     use crate::coord_server::CoordServerState;
     use crate::{CLOSE_REVOKED, load_or_create_transport_key};
-    use proxenos_ipc::{AdmissionHook, MeshStream, PathMetrics};
+    use proxenos_ipc::{AdmissionHook, MeshStream, PathMetrics, PlainMeshStream};
     use proxenos_mesh_cert::{CertPayload, MeshRoot};
     use std::path::Path;
 
@@ -4396,6 +5127,7 @@ mod tests {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
+            agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,
@@ -4671,6 +5403,7 @@ mod tests {
         assert_eq!(INFERENCE_ALPN, b"proxenos/inference/1".as_slice());
         assert_eq!(COORD_ALPN, b"proxenos/coord/1".as_slice());
         assert_eq!(SSH_ALPN, b"proxenos/ssh/1".as_slice());
+        assert_eq!(AGENT_ALPN, b"proxenos/agent/1".as_slice());
     }
 
     /// Enough of an [`InferenceHandler`] to make the inference ALPN bind, so
@@ -5723,6 +6456,9 @@ mod tests {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
+            agent_handler: None,
+            agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -5760,6 +6496,8 @@ mod tests {
             kind: ConnKind::Presence,
             machine,
             admitted_services: Vec::new(),
+            served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         });
         core.on_tick(Some(snap2.clone())); // unchanged bytes: NO install path
@@ -5851,6 +6589,9 @@ mod tests {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
+            agent_handler: None,
+            agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -7018,6 +7759,9 @@ mod tests {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
+            agent_handler: None,
+            agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: Some(proxenos_mesh_cert::CapabilityKey::from_seed(&[7u8; 32])),
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -7156,6 +7900,9 @@ mod tests {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
+            agent_handler: None,
+            agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -7188,6 +7935,8 @@ mod tests {
             kind: ConnKind::A2a,
             machine: ConnMachine::new(core.thresholds()),
             admitted_services: Vec::new(),
+            served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         };
         core.registry.entry(id_e).or_default().push(e_entry);
@@ -7200,6 +7949,8 @@ mod tests {
             kind: ConnKind::Presence,
             machine: ConnMachine::new(core.thresholds()),
             admitted_services: Vec::new(),
+            served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         };
         core.registry.entry(id_x).or_default().push(x_entry);
@@ -7398,6 +8149,9 @@ mod tests {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
+            agent_handler: None,
+            agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -8481,6 +9235,9 @@ mod tests {
             a2a_handler: None,
             inference_handler: None,
             ssh_handler: None,
+            agent_handler: None,
+            agent_slots: HashMap::new(),
+            agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -8578,6 +9335,2111 @@ mod tests {
         core.on_tick(Some(snap2));
         assert_eq!(on.closes(), vec![(CLOSE_REVOKED, b"revoked".to_vec())]);
         assert!(!core.registry.contains_key(&id_d));
+    }
+
+    // ---- gortyn/4.1: the proxenos/agent/1 tenant ----
+
+    /// A serving-side [`crate::agent::AgentHandler`] whose retention answer
+    /// is scripted per key. The open verdict is never reached in these
+    /// tests: `register()` is called directly, so no stream is ever served.
+    struct StubAgent {
+        /// Keys this handler still retains. Anything else loses coverage.
+        retained: std::sync::Mutex<HashSet<String>>,
+    }
+
+    impl StubAgent {
+        fn retaining(keys: &[&str]) -> Arc<Self> {
+            Arc::new(Self {
+                retained: std::sync::Mutex::new(keys.iter().map(|k| (*k).to_string()).collect()),
+            })
+        }
+        fn revoke(&self, key: &str) {
+            self.retained.lock().unwrap().remove(key);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::agent::AgentHandler for StubAgent {
+        async fn open(
+            &self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            _open: crate::agent::AgentOpen,
+        ) -> crate::agent::AgentOpenVerdict {
+            crate::agent::AgentOpenVerdict::Refused {
+                reason: "stub".into(),
+            }
+        }
+        fn retains_key(&self, _peer: MeshId, _set: &AuthorizedSet, key_fp: &str) -> bool {
+            self.retained.lock().unwrap().contains(key_fp)
+        }
+    }
+
+    /// gortyn/4.1 P4-1: `proxenos/agent/1` binds FAIL-CLOSED — offered iff an
+    /// `AgentHandler` is configured, and never otherwise. The outside-in twin
+    /// of `register_routes_agent_fail_closed_inbound_and_registers_the_outbound_dial_leg`:
+    /// this one proves what reaches `start()`'s offer list, that one proves
+    /// the routing arm.
+    ///
+    /// The handler-OFF leg is the load-bearing half, and it runs against a
+    /// supervisor with EVERY other conditional service ON — a2a, inference,
+    /// coord and ssh — so a refusal cannot be "this supervisor refuses
+    /// everything", and an offer mis-gated on any OTHER service's condition
+    /// is caught. The serving-on leg is a second supervisor, because the
+    /// offer list is fixed at `start()`.
+    #[tokio::test]
+    async fn agent_alpn_binds_fail_closed_on_a_configured_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let root = MeshRoot::generate();
+        let sk_c = random_secret();
+        let id_c = *sk_c.public().as_bytes();
+        let members = [
+            (id_s, "00000000-0000-4000-8000-0000000000a5"),
+            (id_c, "00000000-0000-4000-8000-0000000000ac"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let paths = write_paths(dir.path(), &root, &snapshot);
+        let authorized = Arc::new(RwLock::new(set_from(&snapshot, &root.root_public_sec1())));
+
+        // ---- leg 1: NO agent handler, every other service ON.
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.a2a_handler = Some(StubHandler::new());
+        cfg.inference_handler = Some(Arc::new(StubInference));
+        cfg.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        cfg.serve_coordinator = true;
+        cfg.agent_handler = None;
+        let off = MeshSupervisor::start(cfg).await.unwrap();
+        let off_hints = off.bound_sockets();
+        let off_id = off.local_id();
+        let shutdown = CancellationToken::new();
+        let off_run = tokio::spawn(off.run(shutdown.clone()));
+
+        let client = IrohTransport::bind_local(
+            sk_c.clone(),
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let refused = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial(off_id, &off_hints, crate::AGENT_ALPN),
+        )
+        .await
+        .expect("the dial must not hang");
+        assert!(
+            refused.is_err(),
+            "an unconfigured agent tenant must be UNREACHABLE, not merely refusing: {:?}",
+            refused.map(|c| c.alpn())
+        );
+        shutdown.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(10), off_run).await;
+        drop(client);
+
+        // ---- leg 2: the handler configured, nothing else.
+        let dir2 = tempfile::tempdir().unwrap();
+        let id_s2 = load_or_create_transport_key(&dir2.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let members2 = [
+            (id_s2, "00000000-0000-4000-8000-0000000000a6"),
+            (id_c, "00000000-0000-4000-8000-0000000000ac"),
+        ];
+        let snapshot2 = snapshot_bytes(&root, 1, &members2, &[]);
+        let paths2 = write_paths(dir2.path(), &root, &snapshot2);
+        let authorized2 = Arc::new(RwLock::new(set_from(&snapshot2, &root.root_public_sec1())));
+        let mut cfg2 = config(&paths2, inert_keepalive(), vec![]);
+        cfg2.agent_handler = Some(StubAgent::retaining(&[]));
+        let on = MeshSupervisor::start(cfg2).await.unwrap();
+        let on_hints = on.bound_sockets();
+        let on_id = on.local_id();
+        let shutdown2 = CancellationToken::new();
+        let on_run = tokio::spawn(on.run(shutdown2.clone()));
+
+        let client2 = IrohTransport::bind_local(
+            sk_c,
+            vec![crate::AGENT_ALPN.to_vec()],
+            AdmissionHook::new(authorized2),
+        )
+        .await
+        .unwrap();
+        let conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            client2.dial(on_id, &on_hints, crate::AGENT_ALPN),
+        )
+        .await
+        .expect("the dial must not hang")
+        .expect("a configured agent tenant is reachable");
+        assert_eq!(conn.alpn(), crate::AGENT_ALPN);
+        shutdown2.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(10), on_run).await;
+    }
+
+    /// gortyn/4.1 P4-1 + P4-7: `register()`'s agent routing. Serving OFF
+    /// refuses the INBOUND leg `agent-not-served`; the OUTBOUND leg
+    /// registers `Serving::Nothing` regardless of the handler (the
+    /// inference/ssh `Direction::WeDialed` exemption's third instance: a
+    /// dialer-only seat has no handler and its dial-leg connections must
+    /// still be supervised); serving ON registers `ConnKind::Agent` inbound
+    /// with an EMPTY record set; and the per-peer CONNECTION bound closes an
+    /// excess connection `agent-connection-limit` WITHOUT registering it,
+    /// leaving the peer's existing connections untouched.
+    ///
+    /// This family's shape does NOT prove the sweep clause's scoping — every
+    /// assertion in it concerns the kind under test. That obligation is
+    /// `the_agent_sweep_kills_a_coverage_lost_agent_conn_and_spares_every_other_kind`'s.
+    #[tokio::test]
+    async fn register_routes_agent_fail_closed_inbound_and_registers_the_outbound_dial_leg() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+
+        // Every OTHER conditional service ON (P4-1's handler-off condition,
+        // future/0140): the agent arm's refusal cannot then be "this core
+        // refuses everything", and an arm mis-gated on another service's
+        // handler registers instead of refusing.
+        core.a2a_handler = Some(StubHandler::new());
+        core.inference_handler = Some(Arc::new(StubInference));
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        core.coord = Some(Arc::new(CoordServerState::new(
+            root.root_public_sec1(),
+            core.authorized.clone(),
+            core.installed.clone(),
+        )));
+
+        // Serving OFF: the inbound leg is refused, fail-closed.
+        let inbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(inbound.clone()), Direction::TheyDialed);
+        assert_eq!(
+            inbound.closes(),
+            vec![(CLOSE_PROTOCOL_ERROR, b"agent-not-served".to_vec())]
+        );
+        assert!(!core.registry.contains_key(&id_d));
+
+        // The dial leg registers with NO handler.
+        let outbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(outbound.clone()), Direction::WeDialed);
+        assert!(
+            outbound.closes().is_empty(),
+            "the outbound dial leg registers without a serving handler"
+        );
+        let dial_entry = core.registry[&id_d]
+            .iter()
+            .find(|c| c.kind == ConnKind::Agent)
+            .expect("the dial leg routed to ConnKind::Agent");
+        assert_eq!(dial_entry.direction, Direction::WeDialed);
+        assert!(
+            dial_entry.served_keys.is_empty(),
+            "an outbound entry never carries served keys"
+        );
+        assert!(
+            !core.agent_slots.contains_key(&id_d),
+            "an outbound entry serves no streams, so it allocates no slot counter"
+        );
+
+        // Serving ON: the inbound leg registers, with an empty record set.
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+        let serving = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(serving.clone()), Direction::TheyDialed);
+        assert!(
+            serving.closes().is_empty(),
+            "a member's agent conn registers"
+        );
+        let entry = core.registry[&id_d]
+            .iter()
+            .find(|c| c.kind == ConnKind::Agent && c.direction == Direction::TheyDialed)
+            .expect("routed to ConnKind::Agent");
+        assert!(entry.served_keys.is_empty());
+        assert!(
+            core.agent_slots.contains_key(&id_d),
+            "a serving registration allocates the peer's slot counter"
+        );
+
+        // ---- P4-7, the CONNECTION bound. Fill it, then prove the excess
+        // connection is closed WITHOUT registering and that the peer's
+        // existing connections are untouched.
+        let mut held = Vec::new();
+        while core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Agent && c.direction == Direction::TheyDialed)
+            .count()
+            < crate::agent::AGENT_PEER_CONNECTION_LIMIT
+        {
+            let extra = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+            core.register(Arc::new(extra.clone()), Direction::TheyDialed);
+            assert!(
+                extra.closes().is_empty(),
+                "a connection under the bound registers"
+            );
+            held.push(extra);
+        }
+        let at_bound = core.registry[&id_d].len();
+        let over = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let registered = core.register(Arc::new(over.clone()), Direction::TheyDialed);
+        assert!(!registered, "an over-bound connection is never registered");
+        assert_eq!(
+            over.closes(),
+            vec![(CLOSE_PROTOCOL_ERROR, b"agent-connection-limit".to_vec())],
+            "the connection bound refuses at REGISTRATION, with its own reason"
+        );
+        assert_eq!(
+            core.registry[&id_d].len(),
+            at_bound,
+            "the registry is unchanged: a registration refusal, not a stream refusal"
+        );
+        for kept in &held {
+            assert!(
+                kept.closes().is_empty(),
+                "the peer's existing connections and their streams are untouched"
+            );
+        }
+        // Their STREAMS too (future/0140): an agent connection's streams end
+        // `mesh_closed` when the seat cancels its token, with no close issued,
+        // so an unclosed connection alone does not prove its streams stand.
+        for entry in core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Agent)
+        {
+            assert!(
+                !entry.seat_closing.is_cancelled(),
+                "a registration refusal must not end the peer's existing streams"
+            );
+        }
+        // An OUTBOUND connection is still admitted at the bound: the cap
+        // counts serving connections only.
+        let dial_again = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(dial_again.clone()), Direction::WeDialed);
+        assert!(
+            dial_again.closes().is_empty(),
+            "the connection bound is serving-direction only"
+        );
+    }
+
+    /// gortyn/4.1 P4-1, "`ConnKind::Agent` ... appended and frozen by
+    /// literal" (future/0140). A `ConnKind` renders nowhere — no string, no
+    /// discriminant, no ordering — so the one literal that names a kind is
+    /// the ALPN `register()` routes to it. `alpn_registry_literals_are_frozen`
+    /// freezes the constants, and every routing test names them BY constant;
+    /// this freezes the route by the wire bytes themselves, for every kind,
+    /// so the appended agent literal lands on `ConnKind::Agent` and no earlier
+    /// literal moved.
+    #[tokio::test]
+    async fn every_alpn_literal_routes_to_its_frozen_kind() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+        core.a2a_handler = Some(StubHandler::new());
+        core.inference_handler = Some(Arc::new(StubInference));
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        core.coord = Some(Arc::new(CoordServerState::new(
+            root.root_public_sec1(),
+            core.authorized.clone(),
+            core.installed.clone(),
+        )));
+
+        let table: [(&[u8], ConnKind); 6] = [
+            (b"proxenos/presence/1", ConnKind::Presence),
+            (b"proxenos/a2a/1", ConnKind::A2a),
+            (b"proxenos/inference/1", ConnKind::Inference),
+            (b"proxenos/coord/1", ConnKind::Coord),
+            (b"proxenos/ssh/1", ConnKind::Ssh),
+            (b"proxenos/agent/1", ConnKind::Agent),
+        ];
+        for (literal, kind) in table {
+            let name = String::from_utf8_lossy(literal).into_owned();
+            let conn = StubConn::with_alpn(id_d, literal);
+            assert!(
+                core.register(Arc::new(conn.clone()), Direction::TheyDialed),
+                "{name}: a member's connection registers: {:?}",
+                conn.closes()
+            );
+            let newest = core.registry[&id_d]
+                .iter()
+                .max_by_key(|c| c.id)
+                .expect("the entry just registered");
+            assert_eq!(
+                newest.kind, kind,
+                "{name}: the wire literal routes to its frozen kind"
+            );
+        }
+    }
+
+    /// gortyn/4.6 review F-72: `proxenos/agent/1` publishes NO directory
+    /// string (rules/mesh.md). The one exact services assertion elsewhere
+    /// runs with no agent handler, so a push gated on `agent_handler` would
+    /// have passed it. Here a seat that SERVES the agent tenant (and ssh,
+    /// its sibling) must still publish presence alone.
+    #[tokio::test]
+    async fn a_seat_serving_the_agent_tenant_publishes_no_agent_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let root = MeshRoot::generate();
+        let snap1 = snapshot_bytes(
+            &root,
+            1,
+            &[(id_s, "00000000-0000-4000-8000-0000000000d4")],
+            &[],
+        );
+        let paths = write_paths(dir.path(), &root, &snap1);
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.agent_handler = Some(StubAgent::retaining(&[]));
+        cfg.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        let (_tap, sup) = start_tapped(cfg).await;
+        assert_eq!(
+            sup.core.services,
+            vec![crate::PRESENCE_SERVICE.to_string()],
+            "a served agent (or ssh) tenant adds no directory string"
+        );
+    }
+
+    /// gortyn/4.6 review F-25: cold agent dials are single-flight per peer.
+    /// Three simultaneous first crossings to a peer with no cached
+    /// connection spawn ONE dial leg; the other two park. When the leg's
+    /// candidate registers, the parked dials re-run and find it cached. When
+    /// a cold leg settles WITHOUT registering (it failed), its parked dials
+    /// dial in parallel, unparked. Without the flight, three legs would dial
+    /// three connections and the key-holding seat would refuse the extras.
+    #[tokio::test]
+    async fn cold_agent_dials_are_single_flight_per_peer() {
+        const D: &str = "00000000-0000-4000-8000-0000000000dd";
+        let setup = async || {
+            let sk = random_secret();
+            let (id_self, id_d) = (
+                *sk.public().as_bytes(),
+                *random_secret().public().as_bytes(),
+            );
+            let root = MeshRoot::generate();
+            let members = [(id_self, "00000000-0000-4000-8000-00000000d5e1"), (id_d, D)];
+            let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+            let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+            let transport = Arc::new(
+                IrohTransport::bind_local(
+                    sk,
+                    vec![PRESENCE_ALPN.to_vec()],
+                    AdmissionHook::new(authorized.clone()),
+                )
+                .await
+                .unwrap(),
+            );
+            let mut core = det_core(
+                transport,
+                authorized.clone(),
+                root.root_public_sec1(),
+                id_self,
+                None,
+            );
+            assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+            (core, id_d)
+        };
+        let dial = |core: &mut SupervisorCore| {
+            let (reply, rx) = oneshot::channel();
+            core.on_event(Event::AgentDial {
+                peer_device_uuid: D.into(),
+                open: crate::agent::AgentOpen {
+                    correlation_id: "11111111-1111-4111-8111-111111111111".into(),
+                    principal: None,
+                },
+                reply,
+            });
+            rx
+        };
+
+        // The flight registers: the parked dials are released onto it.
+        let (mut core, id_d) = setup().await;
+        let before = core.tasks.len();
+        let replies: Vec<_> = (0..3).map(|_| dial(&mut core)).collect();
+        assert_eq!(core.tasks.len(), before + 1, "ONE cold dial leg for three");
+        assert_eq!(core.agent_dial_flights.by_peer[&id_d].1.len(), 2);
+        let (registered, selected) = oneshot::channel();
+        core.on_event(Event::AgentOutbound {
+            conn: Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+            stale: None,
+            registered,
+        });
+        assert!(selected.await.unwrap().is_some(), "the candidate registers");
+        assert!(
+            !core.agent_dial_flights.by_peer.contains_key(&id_d),
+            "a registered canonical ends the flight and releases what parked"
+        );
+        // RELEASED means re-run, not dropped: every reply is still owed by a
+        // live dial leg (a dropped parked dial would read Closed here).
+        for mut rx in replies {
+            assert!(
+                matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+                "a parked dial's reply must be carried by a re-run leg, never dropped"
+            );
+        }
+
+        // The flight fails: the parked dials go in parallel.
+        let (mut core, id_d) = setup().await;
+        let replies: Vec<_> = (0..3).map(|_| dial(&mut core)).collect();
+        let flight = core.agent_dial_flights.by_peer[&id_d].0;
+        let before = core.tasks.len();
+        core.on_event(Event::AgentDialSettled { peer: id_d, flight });
+        assert!(!core.agent_dial_flights.by_peer.contains_key(&id_d));
+        assert_eq!(
+            core.tasks.len(),
+            before + 2,
+            "each parked dial gets its own leg once the flight has failed"
+        );
+        // A stale settle (an older flight) must not release a newer one.
+        let _more: Vec<_> = (0..2).map(|_| dial(&mut core)).collect();
+        let newer = core.agent_dial_flights.by_peer[&id_d].0;
+        core.on_event(Event::AgentDialSettled { peer: id_d, flight });
+        assert_eq!(core.agent_dial_flights.by_peer[&id_d].0, newer);
+        assert_eq!(core.agent_dial_flights.by_peer[&id_d].1.len(), 1);
+        drop(replies);
+    }
+
+    /// gortyn/4.6 review F-29: a peer that reconnects while its OLD
+    /// connection's streams are still alive — they hold the counter, and
+    /// perhaps the TURN — must find that SAME counter. `remove_entry` runs
+    /// before the old connection is even closed, so pruning there handed
+    /// the new connection a fresh counter: a second turn and a second
+    /// stream budget beside the old ones (P4-26's bound, transiently
+    /// doubled). The held clone below stands in for a live stream.
+    #[tokio::test]
+    async fn a_reconnecting_peer_shares_the_counter_its_old_streams_hold() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+
+        let old = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(old.clone()), Direction::TheyDialed);
+        let old_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.kind == ConnKind::Agent)
+                .unwrap()
+                .id,
+        };
+        let held = core.agent_slots[&id_d].clone();
+        core.terminate(old_key, Input::TransportError("gone".into()), None);
+        assert!(
+            !core.registry.contains_key(&id_d),
+            "the old connection is deregistered"
+        );
+
+        core.register(
+            Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+            Direction::TheyDialed,
+        );
+        assert!(
+            Arc::ptr_eq(&core.agent_slots[&id_d], &held),
+            "the reconnect must join the counter the old streams still hold, \
+             never a fresh one with a free turn"
+        );
+    }
+
+    /// The per-peer stream bound is per PEER: every serving agent connection a
+    /// peer registers shares ONE `AgentPeerSlots` — the stream cap and the
+    /// requester's TURN (P4-26) — or a peer with four connections would hold
+    /// four turns, and four verdicts could be past one install. The
+    /// connections here stay registered, so a later registration finding the
+    /// peer's counter is the only thing that keeps the SAME one.
+    #[tokio::test]
+    async fn a_peers_agent_connections_share_one_slot_counter() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+        let mut seen = Vec::new();
+        for _ in 0..crate::agent::AGENT_PEER_CONNECTION_LIMIT {
+            core.register(
+                Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+                Direction::TheyDialed,
+            );
+            seen.push(
+                core.agent_slots
+                    .get(&id_d)
+                    .expect("a serving agent connection has the peer's counter")
+                    .clone(),
+            );
+        }
+        assert_eq!(
+            core.registry[&id_d]
+                .iter()
+                .filter(|c| c.kind == ConnKind::Agent)
+                .count(),
+            crate::agent::AGENT_PEER_CONNECTION_LIMIT
+        );
+        assert!(
+            seen.iter().all(|slots| Arc::ptr_eq(slots, &seen[0])),
+            "every connection of one peer must share its slot counter"
+        );
+        assert_eq!(
+            seen[0].cap(),
+            crate::agent::AGENT_PEER_STREAM_LIMIT,
+            "the counter carries the production stream bound"
+        );
+    }
+
+    /// A served agent connection whose close behaves as noq's does here:
+    /// closing it fails every accepted stream's reads FIRST, and only then
+    /// its `accept_stream` — the ordering that let a stream's `io` beat the
+    /// accept loop's own cancel. `die` is the same death with no close from
+    /// this seat (the peer or the transport ended it).
+    ///
+    /// `linger` holds `close` open after the streams are failed, as a real
+    /// close runs on while the woken stream tasks already run on other
+    /// workers: on a multi-thread runtime it is the window in which a token
+    /// cancelled AFTER the close would be too late.
+    struct ClosingConn {
+        peer: MeshId,
+        incoming: tokio::sync::Mutex<mpsc::UnboundedReceiver<Box<dyn MeshStream>>>,
+        streams_dead: CancellationToken,
+        accept_dead: CancellationToken,
+        closes: std::sync::Mutex<CloseRecord>,
+        linger: Duration,
+    }
+
+    impl ClosingConn {
+        fn die(&self) {
+            self.streams_dead.cancel();
+            self.accept_dead.cancel();
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for ClosingConn {
+        fn peer_id(&self) -> MeshId {
+            self.peer
+        }
+        fn alpn(&self) -> Vec<u8> {
+            crate::AGENT_ALPN.to_vec()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            Err(MeshError::Stream("stub".into()))
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            let mut incoming = self.incoming.lock().await;
+            tokio::select! {
+                () = self.accept_dead.cancelled() => Err(MeshError::Stream("closed".into())),
+                next = incoming.recv() => next.ok_or_else(|| MeshError::Stream("closed".into())),
+            }
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+            self.streams_dead.cancel();
+            std::thread::sleep(self.linger);
+            self.accept_dead.cancel();
+        }
+        async fn closed(&self) -> CloseCause {
+            std::future::pending().await
+        }
+    }
+
+    /// One accepted stream of a [`ClosingConn`]: a duplex whose reads and
+    /// writes fail with an I/O error once the connection is dead.
+    struct DyingStream {
+        inner: tokio::io::DuplexStream,
+        dead: CancellationToken,
+        dead_wait: std::pin::Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>>,
+        /// Bytes the serve task has read — how a test knows a frame was
+        /// CONSUMED rather than merely sent.
+        read: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl DyingStream {
+        fn poll_dead(&mut self, cx: &mut std::task::Context<'_>) -> bool {
+            self.dead.is_cancelled() || self.dead_wait.as_mut().poll(cx).is_ready()
+        }
+    }
+
+    fn connection_lost() -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::ConnectionAborted, "connection lost")
+    }
+
+    impl tokio::io::AsyncRead for DyingStream {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            if self.poll_dead(cx) {
+                return std::task::Poll::Ready(Err(connection_lost()));
+            }
+            let before = buf.filled().len();
+            let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+            self.read.fetch_add(
+                buf.filled().len() - before,
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            polled
+        }
+    }
+
+    impl tokio::io::AsyncWrite for DyingStream {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            if self.poll_dead(cx) {
+                return std::task::Poll::Ready(Err(connection_lost()));
+            }
+            std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+        }
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+        }
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    impl MeshStream for DyingStream {
+        fn reset(&mut self) {}
+    }
+
+    /// Accepts every open; a request never completes (the upstream is a
+    /// human who has not answered), so one stream holds the peer's turn and
+    /// the next queues behind it. Records every `ended`.
+    struct HeldAgent {
+        retains: std::sync::atomic::AtomicBool,
+        requests: Arc<std::sync::atomic::AtomicUsize>,
+        ended: Arc<std::sync::Mutex<Vec<(crate::agent::AgentStreamEnd, u64)>>>,
+    }
+
+    struct HeldSession {
+        requests: Arc<std::sync::atomic::AtomicUsize>,
+        ended: Arc<std::sync::Mutex<Vec<(crate::agent::AgentStreamEnd, u64)>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::agent::AgentHandler for HeldAgent {
+        async fn open(
+            &self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            _open: crate::agent::AgentOpen,
+        ) -> crate::agent::AgentOpenVerdict {
+            crate::agent::AgentOpenVerdict::Accepted(Box::new(HeldSession {
+                requests: self.requests.clone(),
+                ended: self.ended.clone(),
+            }))
+        }
+        fn retains_key(&self, _peer: MeshId, _set: &AuthorizedSet, _key_fp: &str) -> bool {
+            self.retains.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::agent::AgentSession for HeldSession {
+        async fn request(
+            &mut self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            _message: zeroize::Zeroizing<Vec<u8>>,
+            _keys: &dyn crate::agent::AgentKeySink,
+        ) -> crate::agent::AgentOutcome {
+            self.requests
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::pending().await
+        }
+        async fn ended(self: Box<Self>, end: crate::agent::AgentStreamEnd, requests: u64) {
+            self.ended.lock().unwrap().push((end, requests));
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum AgentConnEnd {
+        /// The key-coverage sweep closes it (`grant-revoked`).
+        Sweep,
+        /// Daemon shutdown closes it.
+        Shutdown,
+        /// The peer or the transport ends it; this seat issues no close. The
+        /// watcher's report reaches the core FIRST, so a token cancelled on
+        /// any removal would be seen before the reads fail.
+        PeerGone,
+        /// The keepalive declares it dead: the seat closes a connection the
+        /// transport already lost.
+        KeepaliveTimeout,
+    }
+
+    /// Serve an agent connection carrying an IDLE stream, a PENDING one (its
+    /// request holds the peer's turn) and a QUEUED one (its request waits
+    /// for that turn), end the connection the way `how` says, and return the
+    /// three close rows the session saw.
+    async fn agent_close_rows(
+        how: AgentConnEnd,
+        linger: Duration,
+    ) -> Vec<(crate::agent::AgentStreamEnd, u64)> {
+        use crate::agent::{
+            AgentDecision, AgentFrame, AgentOpenFrame, AgentRequest, AgentWire, agent_decision,
+            agent_frame,
+        };
+        const KEY: &str = "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ended = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let agent = Arc::new(HeldAgent {
+            retains: std::sync::atomic::AtomicBool::new(true),
+            requests: requests.clone(),
+            ended: ended.clone(),
+        });
+        core.agent_handler = Some(agent.clone());
+
+        let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
+        let conn = Arc::new(ClosingConn {
+            peer: id_d,
+            incoming: tokio::sync::Mutex::new(incoming_rx),
+            streams_dead: CancellationToken::new(),
+            accept_dead: CancellationToken::new(),
+            closes: std::sync::Mutex::new(Vec::new()),
+            linger,
+        });
+        core.register(conn.clone(), Direction::TheyDialed);
+        let key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.kind == ConnKind::Agent)
+                .expect("the agent connection is registered and served")
+                .id,
+        };
+        assert_eq!(core.record_served_key(key, KEY.to_string()), Ok(()));
+
+        let mut clients = Vec::new();
+        let mut consumed = Vec::new();
+        let mut open_len = 0;
+        for i in 0..3u8 {
+            let (client, server) = tokio::io::duplex(1 << 16);
+            let dead = conn.streams_dead.clone();
+            let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            incoming_tx
+                .send(Box::new(DyingStream {
+                    inner: server,
+                    dead_wait: Box::pin(dead.clone().cancelled_owned()),
+                    dead,
+                    read: read.clone(),
+                }) as Box<dyn MeshStream>)
+                .unwrap();
+            consumed.push(read);
+            let mut wire = AgentWire::new(Box::new(proxenos_ipc::PlainMeshStream::new(client)));
+            let open = AgentOpenFrame {
+                correlation_id: format!("3f2504e0-4f89-41d3-9a0c-0305e82c33{i:02x}"),
+                principal: None,
+            };
+            open_len = 4 + open.encoded_len();
+            wire.write_frame(&open).await.unwrap();
+            let decision: AgentDecision = wire
+                .read_frame(crate::agent::AGENT_MAX_FRAME_LEN)
+                .await
+                .unwrap();
+            assert!(
+                matches!(decision.body, Some(agent_decision::Body::Accepted(_))),
+                "stream {i} was not accepted: {decision:?}"
+            );
+            clients.push(wire);
+        }
+        // Stream 1 takes the turn and holds it; stream 2 queues behind it;
+        // stream 0 stays idle.
+        let request = AgentFrame {
+            body: Some(agent_frame::Body::Request(AgentRequest {
+                message: vec![11],
+            })),
+        };
+        clients[1].write_frame(&request).await.unwrap();
+        let patience = tokio::time::Instant::now() + Duration::from_secs(5);
+        while requests.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(
+                tokio::time::Instant::now() < patience,
+                "stream 1's request never reached the handler"
+            );
+            tokio::task::yield_now().await;
+        }
+        clients[2].write_frame(&request).await.unwrap();
+        // QUEUED, observably: the serve task has consumed stream 2's whole
+        // request. From there it counts the request and waits for the turn
+        // without yielding, so however the close lands the row carries it.
+        let queued = open_len + 4 + request.encoded_len();
+        let patience = tokio::time::Instant::now() + Duration::from_secs(5);
+        while consumed[2].load(std::sync::atomic::Ordering::SeqCst) < queued {
+            assert!(
+                tokio::time::Instant::now() < patience,
+                "stream 2's request was never read"
+            );
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            requests.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "stream 2 must be QUEUED behind stream 1's turn, not in the handler"
+        );
+
+        match how {
+            AgentConnEnd::Sweep => {
+                agent
+                    .retains
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                core.sweep();
+                assert_eq!(
+                    conn.closes.lock().unwrap().clone(),
+                    vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())]
+                );
+            }
+            AgentConnEnd::Shutdown => {
+                core.shutdown();
+                assert_eq!(
+                    conn.closes.lock().unwrap().clone(),
+                    vec![(CLOSE_SHUTDOWN, b"shutdown".to_vec())]
+                );
+            }
+            AgentConnEnd::PeerGone => {
+                core.terminate(key, Input::TransportError("lost".into()), None);
+                assert!(conn.closes.lock().unwrap().is_empty());
+                conn.die();
+            }
+            AgentConnEnd::KeepaliveTimeout => {
+                for _ in 0..inert_keepalive().gone_misses {
+                    core.on_event(Event::MissedPing { key });
+                }
+                assert_eq!(
+                    conn.closes.lock().unwrap().clone(),
+                    vec![(
+                        crate::CLOSE_KEEPALIVE_TIMEOUT,
+                        b"keepalive-timeout".to_vec()
+                    )]
+                );
+            }
+        }
+        let patience = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let rows = ended.lock().unwrap().clone();
+            if rows.len() == 3 {
+                let mut rows = rows;
+                rows.sort_by_key(|(_, requests)| *requests);
+                drop(clients);
+                return rows;
+            }
+            assert!(
+                tokio::time::Instant::now() < patience,
+                "close rows after {how:?}: {rows:?}"
+            );
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// The seat's own close is `mesh_closed` on EVERY accepted stream,
+    /// whatever state it was in and whichever `select!` arm noticed first;
+    /// a connection the peer or the transport ended is `io` on every one
+    /// (the PRD's terminal table, both rows). The supervisor cancels the
+    /// connection's token BEFORE it closes, and the tenant attributes at one
+    /// site — so the order the fake wakes things in (reads before accept,
+    /// noq's) cannot decide the row.
+    #[tokio::test]
+    async fn the_seats_own_close_is_mesh_closed_on_every_stream_and_a_dead_connection_is_io() {
+        use crate::agent::AgentStreamEnd::{Io, MeshClosed};
+        for how in [AgentConnEnd::Sweep, AgentConnEnd::Shutdown] {
+            assert_eq!(
+                agent_close_rows(how, Duration::ZERO).await,
+                vec![(MeshClosed, 0), (MeshClosed, 1), (MeshClosed, 1)],
+                "{how:?}"
+            );
+        }
+        for how in [AgentConnEnd::PeerGone, AgentConnEnd::KeepaliveTimeout] {
+            assert_eq!(
+                agent_close_rows(how, Duration::ZERO).await,
+                vec![(Io, 0), (Io, 1), (Io, 1)],
+                "{how:?}"
+            );
+        }
+    }
+
+    /// The same, where the stream tasks and the supervisor really race.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_seats_own_close_is_mesh_closed_under_a_multi_thread_runtime() {
+        use crate::agent::AgentStreamEnd::MeshClosed;
+        for round in 0..16 {
+            let how = if round % 2 == 0 {
+                AgentConnEnd::Sweep
+            } else {
+                AgentConnEnd::Shutdown
+            };
+            assert_eq!(
+                agent_close_rows(how, Duration::from_millis(50)).await,
+                vec![(MeshClosed, 0), (MeshClosed, 1), (MeshClosed, 1)],
+                "round {round}, {how:?}"
+            );
+        }
+    }
+
+    /// gortyn/4.1 P4-10: the agent key-coverage sweep clause kills a
+    /// coverage-lost agent connection and SPARES every other kind on the
+    /// SAME peer.
+    ///
+    /// **The complementary assertion is the discriminating one** (the ssh
+    /// clause's lesson, verbatim): every "the agent conn dies" assertion
+    /// passes whether the clause is scoped or registry-wide. What catches an
+    /// unscoped clause is that the peer's live presence, a2a, coord,
+    /// inference and SSH connections — including an ssh conn with a valid
+    /// admission of its own — are still REGISTERED after the sweep.
+    ///
+    /// Membership, the relay ceiling and the ssh admission all stay valid
+    /// here, so coverage loss is the only thing that can have killed
+    /// anything.
+    #[tokio::test]
+    async fn the_agent_sweep_kills_a_coverage_lost_agent_conn_and_spares_every_other_kind() {
+        const KEY: &str = "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let agent = StubAgent::retaining(&[KEY]);
+        core.agent_handler = Some(agent.clone());
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        core.a2a_handler = Some(StubHandler::new());
+        core.inference_handler = Some(Arc::new(StubInference));
+        core.coord = Some(Arc::new(CoordServerState::new(
+            root.root_public_sec1(),
+            core.authorized.clone(),
+            core.installed.clone(),
+        )));
+
+        // The agent connection under test, with one served key recorded
+        // through the production event (never by reaching into the entry).
+        let target = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(target.clone()), Direction::TheyDialed);
+        let agent_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.kind == ConnKind::Agent)
+                .unwrap()
+                .id,
+        };
+        assert_eq!(
+            core.record_served_key(agent_key, KEY.to_string()),
+            Ok(()),
+            "a covered key records and survives the record-time re-check"
+        );
+
+        // Every other kind on the SAME peer — the complementary control.
+        // The ssh conn carries a VALID admission of its own, so an unscoped
+        // agent clause would have to spare it on coverage grounds alone.
+        let mut others = Vec::new();
+        for alpn in [
+            PRESENCE_ALPN,
+            A2A_ALPN,
+            INFERENCE_ALPN,
+            COORD_ALPN,
+            SSH_ALPN,
+        ] {
+            let conn = StubConn::with_alpn(id_d, alpn);
+            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            others.push((alpn, conn));
+        }
+        let ssh_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d]
+                .iter()
+                .find(|c| c.kind == ConnKind::Ssh)
+                .unwrap()
+                .id,
+        };
+        core.on_event(Event::SshAdmitted {
+            key: ssh_key,
+            target_service: "ssh".into(),
+        });
+        assert!(
+            core.registry[&id_d]
+                .iter()
+                .any(|c| c.kind == ConnKind::Ssh && !c.admitted_services.is_empty()),
+            "the ssh control must actually hold an admission"
+        );
+
+        // Revoke coverage for the agent key and sweep.
+        agent.revoke(KEY);
+        core.sweep();
+
+        assert_eq!(
+            target.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "a coverage-lost agent connection closes CLOSE_REVOKED/grant-revoked"
+        );
+        // THE discriminating assertions.
+        for (alpn, conn) in &others {
+            assert!(
+                conn.closes().is_empty(),
+                "the agent clause must spare {}: {:?}",
+                String::from_utf8_lossy(alpn),
+                conn.closes()
+            );
+        }
+        let kinds: Vec<ConnKind> = core.registry[&id_d].iter().map(|c| c.kind).collect();
+        assert!(
+            !kinds.contains(&ConnKind::Agent),
+            "the agent entry is deregistered"
+        );
+        for kind in [
+            ConnKind::Presence,
+            ConnKind::A2a,
+            ConnKind::Inference,
+            ConnKind::Coord,
+            ConnKind::Ssh,
+        ] {
+            assert!(
+                kinds.contains(&kind),
+                "{kind:?} on the same peer is still REGISTERED after the sweep"
+            );
+        }
+        // The peer's slot counter is pruned with its last agent connection —
+        // once its serve task no longer holds it (F-29). A stub connection's
+        // accept never fails, so its serve task is ended here by hand; in
+        // production the close fails the accept and the task drains.
+        assert!(
+            core.agent_slots.contains_key(&id_d),
+            "a counter a serve task still holds survives its connection's removal"
+        );
+        core.tasks.abort_all();
+        while core.tasks.join_next().await.is_some() {}
+        core.sweep();
+        assert!(
+            !core.agent_slots.contains_key(&id_d),
+            "the slot counter is dropped once its last holder has ended"
+        );
+    }
+
+    /// gortyn/4.6 review F-15: a requester whose cert has LAPSED, while the
+    /// installed set still carries it (membership is time-blind between
+    /// installs, `future/0120`), loses its served keys through the agent
+    /// clause — and that close is attributed to MEMBERSHIP (`revoked`),
+    /// never to grant omission (`grant-revoked`). Threat-model rulings 2
+    /// and 3.
+    ///
+    /// The control is a second, in-window requester whose key lost coverage
+    /// in the same sweep: it keeps `grant-revoked`. The `contains`
+    /// assertion is what makes this the agent clause's attribution and not
+    /// the membership clause's: that clause would also say `revoked`.
+    #[tokio::test]
+    async fn a_lapsed_requesters_agent_conn_closes_revoked_not_grant_revoked() {
+        const KEY_D: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        const KEY_E: &str = "SHA256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        let sk = random_secret();
+        let (id_self, id_d, id_e) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_e, "00000000-0000-4000-8000-0000000000ee"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
+        core.agent_handler = Some(agent.clone());
+
+        let mut conns = Vec::new();
+        for (peer, served) in [(id_d, KEY_D), (id_e, KEY_E)] {
+            let conn = StubConn::with_alpn(peer, crate::AGENT_ALPN);
+            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            let key = ConnKey {
+                peer,
+                id: core.registry[&peer]
+                    .iter()
+                    .find(|c| c.kind == ConnKind::Agent)
+                    .unwrap()
+                    .id,
+            };
+            assert_eq!(core.record_served_key(key, served.to_string()), Ok(()));
+            conns.push(conn);
+        }
+
+        // The same members, but D's cert lapsed a minute ago. The set is
+        // built as of an hour ago, when that cert was in its window — the
+        // shape of a set installed before the lapse and not yet replaced.
+        let now = now_unix();
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| {
+                let mut payload = member_payload(*id, dev);
+                if *id == id_d {
+                    payload.not_after_unix = now - 60;
+                }
+                root.mint(payload).unwrap()
+            })
+            .collect();
+        let lapsed = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            now - 3600,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert!(
+            lapsed.contains(&id_d),
+            "the lapsed requester must still be IN the set, or the membership \
+             clause (not the agent clause) is what closes it"
+        );
+        *authorized.write().unwrap() = lapsed;
+
+        // What the real handler answers for both: D resolves to nothing (a
+        // lapsed cert), E's key lost its grant.
+        agent.revoke(KEY_D);
+        agent.revoke(KEY_E);
+        core.sweep();
+
+        assert_eq!(
+            conns[0].closes(),
+            vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+            "a lapsed requester's agent connection closes as membership loss"
+        );
+        assert_eq!(
+            conns[1].closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "an in-window requester's coverage loss stays grant-revoked"
+        );
+    }
+
+    /// gortyn/4.6 review F-15, round 2: `agent_coverage_close`'s attribution
+    /// at its boundaries. The cert lapses at `not_after` exclusive (a
+    /// cert is in window AT its `not_after`, as `verify_cert` reads it); an
+    /// unbound peer is never "lapsed"; and the clock is read AFTER
+    /// `retains_key`, so a handler that crossed the expiry second while it
+    /// judged (its own clock) cannot leave the lapse attributed
+    /// `grant-revoked`. The clock is injected, so the straddle is exact.
+    #[tokio::test]
+    async fn the_lapse_attribution_holds_at_its_boundaries_and_across_the_expiry_second() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        /// Retains nothing; optionally moves the fake clock while judging,
+        /// the way a real handler's own clock read can land a second later.
+        struct Losing {
+            clock: Arc<AtomicU64>,
+            advance_to: Option<u64>,
+        }
+        #[async_trait::async_trait]
+        impl crate::agent::AgentHandler for Losing {
+            async fn open(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _open: crate::agent::AgentOpen,
+            ) -> crate::agent::AgentOpenVerdict {
+                crate::agent::AgentOpenVerdict::Refused {
+                    reason: "stub".into(),
+                }
+            }
+            fn retains_key(&self, _peer: MeshId, _set: &AuthorizedSet, _key_fp: &str) -> bool {
+                if let Some(t) = self.advance_to {
+                    self.clock.store(t, SeqCst);
+                }
+                false
+            }
+        }
+
+        const KEY: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[KEY]));
+        core.register(
+            Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+            Direction::TheyDialed,
+        );
+        let key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d][0].id,
+        };
+        assert_eq!(core.record_served_key(key, KEY.to_string()), Ok(()));
+        let conn = &core.registry[&id_d][0];
+
+        // D's cert has `not_after` = X; the set was built while it was in
+        // window.
+        let x = now_unix() - 60;
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| {
+                let mut payload = member_payload(*id, dev);
+                if *id == id_d {
+                    payload.not_after_unix = x;
+                }
+                root.mint(payload).unwrap()
+            })
+            .collect();
+        let set = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).unwrap(),
+            &root.root_public_sec1(),
+            x - 3600,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert_eq!(
+            set.not_after_of("00000000-0000-4000-8000-0000000000dd"),
+            Some(x)
+        );
+
+        // (row, the set, the clock before judging, a clock move while the
+        // handler judges, the expected close).
+        let unbound = AuthorizedSet::default();
+        let rows: [(&str, &AuthorizedSet, u64, Option<u64>, Input); 4] = [
+            (
+                "AT not_after: still in window",
+                &set,
+                x,
+                None,
+                Input::GrantRevoked,
+            ),
+            ("one second past", &set, x + 1, None, Input::Revoked),
+            (
+                "an unbound peer is never lapsed",
+                &unbound,
+                x + 1,
+                None,
+                Input::GrantRevoked,
+            ),
+            (
+                "the handler crossed the expiry second",
+                &set,
+                x,
+                Some(x + 1),
+                Input::Revoked,
+            ),
+        ];
+        for (row, set, start, advance_to, expected) in rows {
+            let clock = Arc::new(AtomicU64::new(start));
+            let handler = Losing {
+                clock: clock.clone(),
+                advance_to,
+            };
+            let got = agent_coverage_close(&handler, id_d, conn, set, || clock.load(SeqCst));
+            assert_eq!(got, Some(expected), "{row}");
+        }
+    }
+
+    /// gortyn/4.1 P4-10: the WRITE-SITE GUARD, discriminated separately.
+    ///
+    /// Survival alone cannot prove it: the sweep's own kind and direction
+    /// conjuncts independently spare a non-agent or `WeDialed` entry, so a
+    /// test that only asserted "it survived" passes with the guard spliced
+    /// out. The assertion that catches it is that the entry's record set
+    /// stays EMPTY, and that the record is REFUSED (`ConnectionGone`) rather
+    /// than silently accepted.
+    #[tokio::test]
+    async fn the_key_record_guard_refuses_a_non_agent_or_dialed_entry() {
+        const KEY: &str = "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[KEY]));
+
+        // Aim a key record at a PRESENCE entry, and at the seat's own
+        // OUTBOUND agent entry. Both are the shapes the guard forbids.
+        let presence = StubConn::new(id_d);
+        core.register(Arc::new(presence), Direction::TheyDialed);
+        let outbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(outbound), Direction::WeDialed);
+
+        for (label, wanted) in [
+            ("presence", ConnKind::Presence),
+            ("outbound agent", ConnKind::Agent),
+        ] {
+            let id = core.registry[&id_d]
+                .iter()
+                .find(|c| {
+                    c.kind == wanted
+                        && (wanted != ConnKind::Agent || c.direction == Direction::WeDialed)
+                })
+                .expect("the fixture entry")
+                .id;
+            let key = ConnKey { peer: id_d, id };
+            assert_eq!(
+                core.record_served_key(key, KEY.to_string()),
+                Err(crate::agent::AgentKeySinkError::ConnectionGone),
+                "{label}: the guard must REFUSE, fail-closed — an accepted-but-unrecorded \
+                 key would be an unsweepable signature"
+            );
+            let entry = core.registry[&id_d]
+                .iter()
+                .find(|c| c.id == id)
+                .expect("the entry survives a refused record");
+            assert!(
+                entry.served_keys.is_empty(),
+                "{label}: THE discriminating assertion — the record set must stay EMPTY. \
+                 Survival alone is also protected by the sweep's own conjuncts."
+            );
+        }
+
+        // A vanished entry answers the same way.
+        let gone = ConnKey {
+            peer: id_d,
+            id: u64::MAX,
+        };
+        assert_eq!(
+            core.record_served_key(gone, KEY.to_string()),
+            Err(crate::agent::AgentKeySinkError::ConnectionGone)
+        );
+    }
+
+    /// gortyn/4.1 P4-10: a connection with ZERO records survives THIS
+    /// CLAUSE, even with the handler retaining nothing — nothing has been
+    /// served on it, and a new request re-verifies from scratch.
+    #[tokio::test]
+    async fn an_agent_conn_with_no_served_keys_survives_the_sweep() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        // Retains NOTHING: if the clause judged peer-wide rather than
+        // per-record, this connection would die.
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+        let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+        core.sweep();
+        assert!(
+            conn.closes().is_empty(),
+            "zero records means nothing was consumed: the connection survives"
+        );
+        assert!(core.registry.contains_key(&id_d));
+    }
+
+    /// gortyn/4.1 P4-10: the agent clause's OWN kind and direction conjuncts
+    /// (future/0140). The record-site guard keeps every non-serving record
+    /// set EMPTY, so no test that records through the production event can
+    /// reach them — removing the kind conjunct alone left every other test
+    /// GREEN. This control bypasses the guard ON PURPOSE, writing a record straight into a
+    /// presence, an ssh and an outbound agent entry on the same peer, with the
+    /// handler retaining nothing: the sweep must still spare all three.
+    #[tokio::test]
+    async fn the_agent_clause_spares_a_non_serving_entry_even_holding_a_record() {
+        const KEY: &str = "SHA256:ccccccccccccccccccccccccccccccccccccccccccc";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        core.agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        let presence = StubConn::new(id_d);
+        core.register(Arc::new(presence.clone()), Direction::TheyDialed);
+        let ssh = StubConn::with_alpn(id_d, SSH_ALPN);
+        core.register(Arc::new(ssh.clone()), Direction::TheyDialed);
+        let outbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(outbound.clone()), Direction::WeDialed);
+        for entry in core.registry.get_mut(&id_d).unwrap().iter_mut() {
+            entry.served_keys.push(KEY.to_string());
+        }
+
+        core.sweep();
+        for (label, conn) in [
+            ("a presence entry", &presence),
+            ("an ssh entry", &ssh),
+            ("an OUTBOUND agent entry", &outbound),
+        ] {
+            assert!(
+                conn.closes().is_empty(),
+                "{label}: the agent clause judges only a serving agent connection, \
+                 whatever its record set holds: {:?}",
+                conn.closes()
+            );
+        }
+        assert_eq!(
+            core.registry[&id_d].len(),
+            3,
+            "all three are still registered"
+        );
+    }
+
+    /// gortyn/4.1 P4-10: an install wake that lands BEFORE the key record is
+    /// processed is closed by the record-time re-check.
+    ///
+    /// The inverse ordering of the ordinary one: whichever of the two
+    /// reaches the loop first, one of them sweeps with the key visible. Here
+    /// coverage is revoked and the wake is delivered FIRST, with no record
+    /// yet to act on — so the wake closes nothing, and it is the record's own
+    /// re-check that must close the connection and answer `ConnectionGone`,
+    /// which is what keeps the upstream from ever being contacted.
+    #[tokio::test]
+    async fn an_install_wake_before_the_key_record_is_closed_by_the_recheck() {
+        const KEY: &str = "SHA256:ccccccccccccccccccccccccccccccccccccccccccc";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let agent = StubAgent::retaining(&[KEY]);
+        core.agent_handler = Some(agent.clone());
+        let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+        let key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d][0].id,
+        };
+
+        // The install lands and its wake sweeps BEFORE the record arrives.
+        agent.revoke(KEY);
+        core.on_event(Event::GrantSetInstalled);
+        assert!(
+            conn.closes().is_empty(),
+            "the wake has no record to act on yet, so it closes nothing — which is \
+             exactly why the record-time re-check has to exist"
+        );
+
+        // Now the record arrives. Its own re-check must close the connection
+        // and refuse the acknowledgment.
+        assert_eq!(
+            core.record_served_key(key, KEY.to_string()),
+            Err(crate::agent::AgentKeySinkError::ConnectionGone),
+            "the record-time re-check refuses, so the upstream is never contacted"
+        );
+        assert_eq!(
+            conn.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "and it closes the connection the install would otherwise have left \
+             unsweepable with a signature in flight"
+        );
+        assert!(!core.registry.contains_key(&id_d));
+    }
+
+    /// gortyn/4.6 review F-104: the record-time re-check judges ONLY the
+    /// recording connection. Another peer's connection that lost coverage
+    /// with no wake is the sweep's to close (the next tick or install wake),
+    /// not every signature's — a full sweep per served key ran on the loop,
+    /// on the sign's critical path.
+    #[tokio::test]
+    async fn the_record_time_recheck_judges_only_the_recording_connection() {
+        const KEY_D: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        const KEY_E: &str = "SHA256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        let sk = random_secret();
+        let (id_self, id_d, id_e) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+            (id_e, "00000000-0000-4000-8000-0000000000ee"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
+        core.agent_handler = Some(agent.clone());
+        let mut keys = Vec::new();
+        let mut conns = Vec::new();
+        for peer in [id_d, id_e] {
+            let conn = StubConn::with_alpn(peer, crate::AGENT_ALPN);
+            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            keys.push(ConnKey {
+                peer,
+                id: core.registry[&peer][0].id,
+            });
+            conns.push(conn);
+        }
+        assert_eq!(core.record_served_key(keys[1], KEY_E.to_string()), Ok(()));
+
+        // E's key loses coverage with no wake; D records a covered key.
+        agent.revoke(KEY_E);
+        assert_eq!(core.record_served_key(keys[0], KEY_D.to_string()), Ok(()));
+        assert!(
+            conns[1].closes().is_empty(),
+            "D's record must not judge E's connection"
+        );
+        assert!(conns[0].closes().is_empty());
+
+        // The sweep is what closes E.
+        core.sweep();
+        assert_eq!(
+            conns[1].closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())]
+        );
+        assert!(conns[0].closes().is_empty());
+    }
+
+    /// gortyn/4.6 review F-104, round 2: the one-connection record-time
+    /// re-check runs the sweep's MEMBERSHIP and RELAY-CEILING clauses too,
+    /// not only key coverage. Each row changes that one fact with NO wake
+    /// and no sweep, then records a covered key: the record must be refused
+    /// and the connection closed with that clause's own reason.
+    #[tokio::test]
+    async fn the_record_time_recheck_runs_the_membership_and_ceiling_clauses() {
+        const KEY: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        for clause in ["membership", "ceiling"] {
+            let sk = random_secret();
+            let (id_self, id_d) = (
+                *sk.public().as_bytes(),
+                *random_secret().public().as_bytes(),
+            );
+            let root = MeshRoot::generate();
+            let me = (id_self, "00000000-0000-4000-8000-00000000d5e1");
+            let snap1 = snapshot_bytes(
+                &root,
+                1,
+                &[me, (id_d, "00000000-0000-4000-8000-0000000000dd")],
+                &[],
+            );
+            let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+            let transport = Arc::new(
+                IrohTransport::bind_local(
+                    sk,
+                    vec![PRESENCE_ALPN.to_vec()],
+                    AdmissionHook::new(authorized.clone()),
+                )
+                .await
+                .unwrap(),
+            );
+            let mut core = det_core(
+                transport,
+                authorized.clone(),
+                root.root_public_sec1(),
+                id_self,
+                None,
+            );
+            assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+            core.agent_handler = Some(StubAgent::retaining(&[KEY]));
+            // The ceiling row's connection rides a relay; the membership
+            // row's does not, so the ceiling clause cannot be what closes it
+            // (the install already activated a ceiling with no relays).
+            let path = if clause == "ceiling" {
+                PathMetrics {
+                    path_kind: PathKind::Relay,
+                    rtt_ms: Some(1.0),
+                    relay_url: Some("https://127.0.0.1:9777".into()),
+                    path_changes: 0,
+                }
+            } else {
+                PathMetrics::default()
+            };
+            let conn = StubConn {
+                alpn: crate::AGENT_ALPN.to_vec(),
+                ..StubConn::with_metrics(id_d, path)
+            };
+            core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+            let key = ConnKey {
+                peer: id_d,
+                id: core.registry[&id_d][0].id,
+            };
+            let expected = match clause {
+                "membership" => {
+                    // D omitted, with no install event and no sweep.
+                    *authorized.write().unwrap() = set_from(
+                        &snapshot_bytes(&root, 2, &[me], &[]),
+                        &root.root_public_sec1(),
+                    );
+                    (CLOSE_REVOKED, b"revoked".to_vec())
+                }
+                _ => {
+                    // A ceiling that admits no relay, set with no sweep (the
+                    // install's own is the same; set explicitly so the row
+                    // does not depend on that).
+                    *core.ceiling.write().unwrap() = RelayCeiling {
+                        epoch: 1,
+                        effective: vec![],
+                        bootstrap_self: None,
+                    };
+                    (5, b"relay-deauthorized".to_vec())
+                }
+            };
+            assert!(conn.closes().is_empty(), "{clause}: nothing swept yet");
+            assert_eq!(
+                core.record_served_key(key, KEY.to_string()),
+                Err(crate::agent::AgentKeySinkError::ConnectionGone),
+                "{clause}: the record-time re-check must refuse"
+            );
+            assert_eq!(conn.closes(), vec![expected], "{clause}");
+        }
+    }
+
+    /// gortyn/4.1: an install wake sweeps an agent connection IMMEDIATELY,
+    /// without waiting for a poll tick (the `GrantSetInstalled` parity the
+    /// ssh clause already has).
+    #[tokio::test]
+    async fn an_install_wake_sweeps_an_agent_conn_without_a_tick() {
+        const KEY: &str = "SHA256:ddddddddddddddddddddddddddddddddddddddddddd";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let agent = StubAgent::retaining(&[KEY]);
+        core.agent_handler = Some(agent.clone());
+        let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(conn.clone()), Direction::TheyDialed);
+        let key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d][0].id,
+        };
+        assert_eq!(core.record_served_key(key, KEY.to_string()), Ok(()));
+        assert!(conn.closes().is_empty());
+
+        agent.revoke(KEY);
+        core.on_event(Event::GrantSetInstalled);
+        assert_eq!(
+            conn.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "the install wake sweeps immediately; the tick is only the backstop"
+        );
+    }
+
+    /// gortyn/4.1: retention is KEY-granular — a connection that served two
+    /// keys survives losing coverage for NEITHER, dies on losing EITHER, and
+    /// a connection serving a still-covered key is spared while its
+    /// neighbour dies.
+    #[tokio::test]
+    async fn agent_retention_is_key_granular_across_connections() {
+        const KEEP: &str = "SHA256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        const LOSE: &str = "SHA256:fffffffffffffffffffffffffffffffffffffffffff";
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+        let agent = StubAgent::retaining(&[KEEP, LOSE]);
+        core.agent_handler = Some(agent.clone());
+
+        let keeper = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(keeper.clone()), Direction::TheyDialed);
+        let keeper_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d].last().unwrap().id,
+        };
+        let loser = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(loser.clone()), Direction::TheyDialed);
+        let loser_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d].last().unwrap().id,
+        };
+        // The connection that served BOTH keys: the clause's `any` is what it
+        // exercises — under `all` it would outlive the omission of one.
+        let both = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.register(Arc::new(both.clone()), Direction::TheyDialed);
+        let both_key = ConnKey {
+            peer: id_d,
+            id: core.registry[&id_d].last().unwrap().id,
+        };
+        assert_eq!(core.record_served_key(keeper_key, KEEP.to_string()), Ok(()));
+        assert_eq!(core.record_served_key(loser_key, LOSE.to_string()), Ok(()));
+        assert_eq!(core.record_served_key(both_key, KEEP.to_string()), Ok(()));
+        assert_eq!(core.record_served_key(both_key, LOSE.to_string()), Ok(()));
+
+        core.sweep();
+        for (name, conn) in [("keeper", &keeper), ("loser", &loser), ("both", &both)] {
+            assert!(
+                conn.closes().is_empty(),
+                "{name} survives a sweep that lost coverage for NEITHER key"
+            );
+        }
+
+        agent.revoke(LOSE);
+        core.sweep();
+        assert_eq!(
+            both.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "a connection that served two keys dies on losing EITHER"
+        );
+        assert_eq!(
+            loser.closes(),
+            vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
+            "the connection that served the omitted key dies"
+        );
+        assert!(
+            keeper.closes().is_empty(),
+            "the connection serving a still-covered key is SPARED: retention is per KEY, \
+             not per peer"
+        );
     }
 
     /// register()'s ssh routing (gortyn/1.1 serving + gortyn/2.1 P2-1
@@ -8856,12 +11718,15 @@ mod tests {
         assert_eq!(
             ssh_conn.closes(),
             vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
-            "the coverage-lost ssh conn is torn down, and its reason bytes are              distinguishable from membership revocation's b\"revoked\""
+            "the coverage-lost ssh conn is torn down, and its reason bytes are \
+             distinguishable from membership revocation's b\"revoked\""
         );
         // THE discriminating assertion.
         assert!(
             coord_conn.closes().is_empty(),
-            "a NON-ssh connection must survive the grant sweep — an unscoped              clause would apply ssh admission policy to every kind and close              nearly every connection on the mesh"
+            "a NON-ssh connection must survive the grant sweep — an unscoped \
+             clause would apply ssh admission policy to every kind and close \
+             nearly every connection on the mesh"
         );
         assert!(
             core.registry
@@ -8959,6 +11824,8 @@ mod tests {
             kind: ConnKind::Ssh,
             machine,
             admitted_services: Vec::new(),
+            served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         });
         let dialed_key = ConnKey {
@@ -9034,14 +11901,20 @@ mod tests {
     #[derive(Clone)]
     struct SeededConn {
         peer: MeshId,
+        alpn: Vec<u8>,
         streams: Arc<std::sync::Mutex<Vec<Box<dyn MeshStream>>>>,
         closes: Arc<std::sync::Mutex<CloseRecord>>,
     }
 
     impl SeededConn {
         fn new(peer: MeshId, streams: Vec<Box<dyn MeshStream>>) -> Self {
+            Self::with_alpn(peer, SSH_ALPN, streams)
+        }
+
+        fn with_alpn(peer: MeshId, alpn: &[u8], streams: Vec<Box<dyn MeshStream>>) -> Self {
             Self {
                 peer,
+                alpn: alpn.to_vec(),
                 streams: Arc::new(std::sync::Mutex::new(streams)),
                 closes: Arc::new(std::sync::Mutex::new(Vec::new())),
             }
@@ -9054,7 +11927,7 @@ mod tests {
             self.peer
         }
         fn alpn(&self) -> Vec<u8> {
-            SSH_ALPN.to_vec()
+            self.alpn.clone()
         }
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
@@ -9183,11 +12056,14 @@ mod tests {
         let candidate_a = SeededConn::new(
             id_d,
             vec![
-                Box::new(a_near_one) as Box<dyn MeshStream>,
-                Box::new(a_near_two) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(a_near_one)) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(a_near_two)) as Box<dyn MeshStream>,
             ],
         );
-        let candidate_b = SeededConn::new(id_d, vec![Box::new(b_near) as Box<dyn MeshStream>]);
+        let candidate_b = SeededConn::new(
+            id_d,
+            vec![Box::new(PlainMeshStream::new(b_near)) as Box<dyn MeshStream>],
+        );
         let conn_a: Arc<dyn MeshConn> = Arc::new(candidate_a.clone());
         let conn_b: Arc<dyn MeshConn> = Arc::new(candidate_b.clone());
         let (loop_tx, mut loop_rx) = mpsc::channel(2);
@@ -9251,6 +12127,189 @@ mod tests {
         );
     }
 
+    /// gortyn/4.3 P4-44d, the agent twin of the ssh ordering-A pin: **a
+    /// revoked peer's fresh agent connection is torn down at register.** The
+    /// dial leg's register-before-first-use send lands `Event::AgentOutbound`
+    /// in the loop, whose `register()` insert-then-check re-reads the CURRENT
+    /// set, so a key-holding seat revoked between address resolution and
+    /// registration never carries one agent frame. Splice the `AgentOutbound`
+    /// arm to acknowledge the candidate without selecting it and the close
+    /// assertion fails.
+    #[tokio::test]
+    async fn an_agent_outbound_conn_from_a_revoked_peer_is_torn_down_at_register() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        // dev-d is NOT a member: the mid-dial revocation's end state.
+        let members = [(id_self, "00000000-0000-4000-8000-00000000d5e1")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+
+        let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let (registered, registration) = oneshot::channel();
+        core.on_event(Event::AgentOutbound {
+            conn: Arc::new(conn.clone()),
+            stale: None,
+            registered,
+        });
+        assert!(
+            registration.await.unwrap().is_none(),
+            "the completion acknowledgment refuses a connection removed by the current-set check"
+        );
+        assert_eq!(
+            conn.closes(),
+            vec![(CLOSE_REVOKED, b"revoked".to_vec())],
+            "insert-then-check tears down a revoked peer's fresh agent conn"
+        );
+        assert!(
+            !core.registry.contains_key(&id_d),
+            "the torn-down entry does not linger in the registry"
+        );
+    }
+
+    /// gortyn/4.3 P4-44b, the supervisor half: two cold agent dials can both
+    /// finish their QUIC handshakes before the loop handles either
+    /// `AgentOutbound`. The first event registers candidate A and the second
+    /// must select that SAME Arc, so every forwarding door on this seat shares
+    /// ONE supervised connection to the key-holding seat — which is what makes
+    /// the key-holding seat's per-peer stream bound a bound on this seat, and
+    /// its sweep one teardown. Candidate B is closed unused. Remove the
+    /// canonical-selection arm and this leaves two registry entries and
+    /// consumes B's seeded stream.
+    #[tokio::test]
+    async fn concurrent_cold_agent_candidates_share_one_registered_connection() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snapshot, SnapshotSource::File)
+                .installed()
+        );
+
+        let (_a_far_one, a_near_one) = tokio::io::duplex(64);
+        let (_a_far_two, a_near_two) = tokio::io::duplex(64);
+        let (_b_far, b_near) = tokio::io::duplex(64);
+        let candidate_a = SeededConn::with_alpn(
+            id_d,
+            crate::AGENT_ALPN,
+            vec![
+                Box::new(PlainMeshStream::new(a_near_one)) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(a_near_two)) as Box<dyn MeshStream>,
+            ],
+        );
+        let candidate_b = SeededConn::with_alpn(
+            id_d,
+            crate::AGENT_ALPN,
+            vec![Box::new(PlainMeshStream::new(b_near)) as Box<dyn MeshStream>],
+        );
+        let conn_a: Arc<dyn MeshConn> = Arc::new(candidate_a.clone());
+        let conn_b: Arc<dyn MeshConn> = Arc::new(candidate_b.clone());
+        let (loop_tx, mut loop_rx) = mpsc::channel(2);
+
+        let open_a = {
+            let conn = conn_a.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::agent::open_registered_stream(conn, None, &tx).await })
+        };
+        let event_a = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("candidate A reaches the registration boundary")
+            .expect("the synthetic supervisor channel stays open");
+        let open_b = {
+            let conn = conn_b.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::agent::open_registered_stream(conn, None, &tx).await })
+        };
+        let event_b = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("candidate B reaches the registration boundary")
+            .expect("the synthetic supervisor channel stays open");
+        assert!(!open_a.is_finished() && !open_b.is_finished());
+        assert_eq!(candidate_a.streams.lock().unwrap().len(), 2);
+        assert_eq!(candidate_b.streams.lock().unwrap().len(), 1);
+
+        core.on_event(event_a);
+        core.on_event(event_b);
+        let (selected_a, stream_a) = tokio::time::timeout(Duration::from_secs(5), open_a)
+            .await
+            .expect("candidate A opens after registration")
+            .unwrap()
+            .unwrap();
+        let (selected_b, stream_b) = tokio::time::timeout(Duration::from_secs(5), open_b)
+            .await
+            .expect("candidate B reuses A without serializing behind its stream")
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&selected_a, &conn_a));
+        assert!(Arc::ptr_eq(&selected_b, &conn_a));
+        drop((stream_a, stream_b));
+
+        let outbound: Vec<_> = core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Agent && c.direction == Direction::WeDialed)
+            .collect();
+        assert_eq!(outbound.len(), 1, "one canonical outbound agent entry");
+        assert!(Arc::ptr_eq(&outbound[0].conn, &conn_a));
+        assert!(
+            candidate_a.streams.lock().unwrap().is_empty(),
+            "both independent opens multiplex on candidate A"
+        );
+        assert_eq!(
+            candidate_b.streams.lock().unwrap().len(),
+            1,
+            "the losing physical candidate is never used"
+        );
+        assert_eq!(
+            candidate_b.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"agent-cache-coalesced".to_vec())]
+        );
+    }
+
     /// A canonical can die after it is selected but before `open_stream`.
     /// Keep the fresh candidate alive until that open succeeds; on failure,
     /// re-submit it with the exact failed Arc. The loop then removes only
@@ -9302,8 +12361,8 @@ mod tests {
         let candidate = SeededConn::new(
             id_d,
             vec![
-                Box::new(near_one) as Box<dyn MeshStream>,
-                Box::new(near_two) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(near_one)) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(near_two)) as Box<dyn MeshStream>,
             ],
         );
         let candidate_conn: Arc<dyn MeshConn> = Arc::new(candidate.clone());
@@ -9365,8 +12424,10 @@ mod tests {
         // Arc identity must select the newer canonical, never evict it merely
         // because the event carries SOME stale token.
         let (_late_far, late_near) = tokio::io::duplex(64);
-        let late_candidate =
-            SeededConn::new(id_d, vec![Box::new(late_near) as Box<dyn MeshStream>]);
+        let late_candidate = SeededConn::new(
+            id_d,
+            vec![Box::new(PlainMeshStream::new(late_near)) as Box<dyn MeshStream>],
+        );
         let late_conn: Arc<dyn MeshConn> = Arc::new(late_candidate.clone());
         let late_open = {
             let conn = late_conn.clone();
@@ -9405,6 +12466,175 @@ mod tests {
         let outbound: Vec<_> = core.registry[&id_d]
             .iter()
             .filter(|c| c.kind == ConnKind::Ssh && c.direction == Direction::WeDialed)
+            .collect();
+        assert_eq!(outbound.len(), 1);
+        assert!(Arc::ptr_eq(&outbound[0].conn, &candidate_conn));
+    }
+
+    /// gortyn/4.6 review F-57: the AGENT dial leg's twin of
+    /// `a_fresh_candidate_replaces_the_exact_canonical_that_fails_to_open` —
+    /// the agent leg carries its own copy of the ssh leg's logic
+    /// (`crate::agent::open_registered_stream`, `select_dialed_agent`), which
+    /// only liveness tests reached. The ssh test's doc, verbatim:
+    ///
+    /// A canonical can die after it is selected but before `open_stream`.
+    /// Keep the fresh candidate alive until that open succeeds; on failure,
+    /// re-submit it with the exact failed Arc. The loop then removes only
+    /// that stale entry and registers the candidate before opening it. A
+    /// mutant that closes the candidate at first selection, or that ignores
+    /// the stale token and keeps reselecting the dead entry, fails this pin.
+    /// The second half sends the OLD stale token after replacement and proves
+    /// pointer identity protects the newer canonical from a late retry.
+    #[tokio::test]
+    async fn a_fresh_agent_candidate_replaces_the_exact_canonical_that_fails_to_open() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (id_d, "00000000-0000-4000-8000-0000000000dd"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(
+            core.try_install(&snapshot, SnapshotSource::File)
+                .installed()
+        );
+
+        let stale = SeededConn::with_alpn(id_d, crate::AGENT_ALPN, vec![]);
+        let stale_conn: Arc<dyn MeshConn> = Arc::new(stale.clone());
+        assert!(core.register(stale_conn.clone(), Direction::WeDialed));
+        let (_far_one, near_one) = tokio::io::duplex(64);
+        let (_far_two, near_two) = tokio::io::duplex(64);
+        let candidate = SeededConn::with_alpn(
+            id_d,
+            crate::AGENT_ALPN,
+            vec![
+                Box::new(PlainMeshStream::new(near_one)) as Box<dyn MeshStream>,
+                Box::new(PlainMeshStream::new(near_two)) as Box<dyn MeshStream>,
+            ],
+        );
+        let candidate_conn: Arc<dyn MeshConn> = Arc::new(candidate.clone());
+        let (loop_tx, mut loop_rx) = mpsc::channel(2);
+        let open = {
+            let conn = candidate_conn.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move { crate::agent::open_registered_stream(conn, None, &tx).await })
+        };
+
+        let first = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("the fresh candidate reaches its first selection")
+            .expect("the synthetic supervisor channel stays open");
+        assert!(
+            matches!(&first, Event::AgentOutbound { stale: None, .. }),
+            "the candidate has not sampled the current canonical yet"
+        );
+        core.on_event(first);
+
+        let retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("failed canonical open re-submits the candidate")
+            .expect("the synthetic supervisor channel stays open");
+        match &retry {
+            Event::AgentOutbound { conn, stale, .. } => {
+                assert!(Arc::ptr_eq(conn, &candidate_conn));
+                assert!(
+                    stale
+                        .as_ref()
+                        .is_some_and(|failed| Arc::ptr_eq(failed, &stale_conn)),
+                    "replacement evidence names the exact failed canonical"
+                );
+            }
+            _ => panic!("expected the retried AgentOutbound"),
+        }
+        assert_eq!(
+            candidate.streams.lock().unwrap().len(),
+            2,
+            "the fallback remains unused until replacement registration"
+        );
+        core.on_event(retry);
+
+        let (selected, stream) = tokio::time::timeout(Duration::from_secs(5), open)
+            .await
+            .expect("the registered fallback opens within the bound")
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&selected, &candidate_conn));
+        drop(stream);
+        assert_eq!(
+            stale.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"agent-cache-stale".to_vec())]
+        );
+        assert!(candidate.closes.lock().unwrap().is_empty());
+
+        // A second leg was already carrying evidence that stale_conn failed,
+        // but its retry arrives only after candidate_conn replaced it. Exact
+        // Arc identity must select the newer canonical, never evict it merely
+        // because the event carries SOME stale token.
+        let (_late_far, late_near) = tokio::io::duplex(64);
+        let late_candidate = SeededConn::with_alpn(
+            id_d,
+            crate::AGENT_ALPN,
+            vec![Box::new(PlainMeshStream::new(late_near)) as Box<dyn MeshStream>],
+        );
+        let late_conn: Arc<dyn MeshConn> = Arc::new(late_candidate.clone());
+        let late_open = {
+            let conn = late_conn.clone();
+            let stale = stale_conn.clone();
+            let tx = loop_tx.clone();
+            tokio::spawn(async move {
+                crate::agent::open_registered_stream(conn, Some(stale), &tx).await
+            })
+        };
+        let late_retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
+            .await
+            .expect("the late retry reaches canonical selection")
+            .expect("the synthetic supervisor channel stays open");
+        core.on_event(late_retry);
+        let (late_selected, late_stream) = tokio::time::timeout(Duration::from_secs(5), late_open)
+            .await
+            .expect("the late retry joins the newer canonical")
+            .unwrap()
+            .unwrap();
+        assert!(
+            Arc::ptr_eq(&late_selected, &candidate_conn),
+            "an old stale token cannot replace the newer canonical"
+        );
+        drop(late_stream);
+        assert!(candidate.streams.lock().unwrap().is_empty());
+        assert_eq!(
+            late_candidate.streams.lock().unwrap().len(),
+            1,
+            "the late physical candidate is never used"
+        );
+        assert_eq!(
+            late_candidate.closes.lock().unwrap().as_slice(),
+            &[(CLOSE_SHUTDOWN, b"agent-cache-coalesced".to_vec())]
+        );
+        assert!(candidate.closes.lock().unwrap().is_empty());
+        let outbound: Vec<_> = core.registry[&id_d]
+            .iter()
+            .filter(|c| c.kind == ConnKind::Agent && c.direction == Direction::WeDialed)
             .collect();
         assert_eq!(outbound.len(), 1);
         assert!(Arc::ptr_eq(&outbound[0].conn, &candidate_conn));
@@ -9455,7 +12685,10 @@ mod tests {
         // The live cached conn: injected directly (the raced-insert idiom),
         // seeded with one duplex stream whose far end serves the handshake.
         let (mut theirs, ours) = tokio::io::duplex(64 * 1024);
-        let cached = SeededConn::new(id_d, vec![Box::new(ours) as Box<dyn MeshStream>]);
+        let cached = SeededConn::new(
+            id_d,
+            vec![Box::new(PlainMeshStream::new(ours)) as Box<dyn MeshStream>],
+        );
         let far_end = tokio::spawn(async move {
             let open: crate::ssh::SshOpenFrame =
                 crate::coord::read_frame(&mut theirs).await.unwrap();
@@ -9489,6 +12722,8 @@ mod tests {
             kind: ConnKind::Ssh,
             machine,
             admitted_services: Vec::new(),
+            served_keys: Vec::new(),
+            seat_closing: CancellationToken::new(),
             last_rtt: None,
         });
 
@@ -9765,7 +13000,8 @@ mod tests {
         });
         assert!(
             ssh_conn.closes().is_empty(),
-            "nothing closed yet — the wake, not admission or registration, is              what is under test"
+            "nothing closed yet — the wake, not admission or registration, is \
+             what is under test"
         );
 
         core.ssh_handler = Some(Arc::new(StubSsh {
@@ -9777,11 +13013,13 @@ mod tests {
         assert_eq!(
             ssh_conn.closes(),
             vec![(CLOSE_REVOKED, b"grant-revoked".to_vec())],
-            "the wake sweeps immediately — a signed revocation never waits              out a poll tick"
+            "the wake sweeps immediately — a signed revocation never waits \
+             out a poll tick"
         );
         assert!(
             coord_conn.closes().is_empty(),
-            "the wake runs THE sweep, scoping included — a non-ssh conn              survives it exactly as it survives the tick's"
+            "the wake runs THE sweep, scoping included — a non-ssh conn \
+             survives it exactly as it survives the tick's"
         );
     }
 
@@ -11010,6 +14248,9 @@ mod tests {
                 a2a_handler: None,
                 inference_handler: None,
                 ssh_handler: None,
+                agent_handler: None,
+                agent_slots: HashMap::new(),
+                agent_dial_flights: AgentDialFlights::default(),
                 capability_key: None,
                 capability_key_path: PathBuf::new(),
                 last_snapshot_bytes: None,

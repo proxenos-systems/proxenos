@@ -14,19 +14,27 @@
 //! whose wire is the per-sandbox `agent.sock` door (`crate::agent`, Unix-only;
 //! gortyn/3.2).
 //!
-//! The three entry points ask DIFFERENT predicates, and the split is the one
-//! thing a reviewer should check hardest:
+//! The entry points ask DIFFERENT predicates, and the split is the one thing a
+//! reviewer should check hardest:
 //!
 //! | | predicate | membership set | ledger | staleness | audits |
 //! |---|---|---|---|---|---|
 //! | [`SshHandler::admit`] | `verify_against` | the stream's | SPENT | enforced | yes |
 //! | [`SshHandler::retains`] | `covered_against` | the live one, per sweep tick | skipped | skipped | no |
-//! | [`crate::grants::signing::signing_verdict`] | `verify` | LIVE | SPENT | enforced | yes |
+//! | `signing_verdict`, LOCAL door | `verify` | LIVE | SPENT | enforced | yes |
+//! | `signing_verdict`, agent TENANT | `verify_against` | the REQUEST's | SPENT | enforced | yes |
 //!
-//! Signing takes the LIVE membership handle because a SIGN_REQUEST arrives on
-//! an agent socket rather than on a mesh stream: there is no per-stream
-//! snapshot it could answer against, so the current set is both the right one
-//! and the only one available. Retention reads the live set too — the sweep
+//! [`crate::grants::signing::signing_verdict`] takes the LIVE membership
+//! handle for the local door because a SIGN_REQUEST arrives on an agent
+//! socket rather than on a mesh stream: there is no per-request snapshot it
+//! could answer against, so the current set is both the right one and the only
+//! one available. The `proxenos/agent/1` key-holding seat (gortyn/4.2) DOES
+//! have one — the same snapshot its requester was resolved from — and hands it
+//! in, because re-reading the live handle there would judge a set the
+//! requester was not resolved in. Which of the two runs is the caller's
+//! choice, carried explicitly by
+//! [`crate::grants::signing::SigningRequest::set`].
+//! Retention reads the live set too — the sweep
 //! passes what it holds at each tick — and for the opposite reason: it
 //! re-checks a standing stream against CURRENT authority, and answering
 //! against the set the stream was admitted under would let revocation never
@@ -53,7 +61,7 @@ use proxenos_mesh::ssh::{SshAdmission, SshHandler, SshOpen, SshStreamClosed};
 use proxenos_proto::audit as audit_proto;
 
 #[cfg(test)]
-use crate::grants::signing::{SigningVerdict, signing_verdict};
+use crate::grants::signing::{SigningDecision, SigningRequest, SigningVerdict, signing_verdict};
 use crate::mesh::hex;
 #[cfg(test)]
 use proxenos_grants::{Requester, SignKind};
@@ -212,6 +220,7 @@ impl SshHandler for KernelSshHandler {
             return self
                 .record_admission(
                     Verdict::Deny(DenyReason::PeerNotMember),
+                    false,
                     advisory,
                     String::new(),
                     peer,
@@ -229,9 +238,9 @@ impl SshHandler for KernelSshHandler {
         let target_service = open.target_service.clone();
         let dialer_owned = dialer.clone();
         let now = now_unix();
-        let verdict = match tokio::spawn(async move {
+        let (verdict, spent) = match tokio::spawn(async move {
             plane
-                .verify_against(
+                .verify_against_with_spend(
                     &ClassOperation::SshAdmission {
                         dialer: &dialer_owned,
                         target_service: &target_service,
@@ -243,17 +252,17 @@ impl SshHandler for KernelSshHandler {
         })
         .await
         {
-            Ok(v) => v,
+            Ok(answered) => answered,
             Err(e) => {
                 tracing::error!(
                     target: "grants",
                     error = %e,
                     "the ssh admission verdict task did not complete; refusing"
                 );
-                Verdict::Deny(DenyReason::LedgerUnavailable)
+                (Verdict::Deny(DenyReason::LedgerUnavailable), false)
             }
         };
-        self.record_admission(verdict, advisory, dialer, peer, &open.target_service)
+        self.record_admission(verdict, spent, advisory, dialer, peer, &open.target_service)
             .await
     }
 
@@ -306,9 +315,14 @@ impl KernelSshHandler {
     /// verdict is computed and any counted use already spent, so refusing on
     /// an audit-write failure would refuse a stream the seat authorized AND
     /// still have burned the budget.
+    ///
+    /// `spent` is the verdict's own spend report, from the set it judged —
+    /// never a re-read of the live set after the ledger await (gortyn/4.6
+    /// review F-38; `GrantEgressAuthorizer::record` has the scenario).
     async fn record_admission(
         &self,
         verdict: Verdict,
+        spent: bool,
         advisory: bool,
         dialer: String,
         peer: MeshId,
@@ -316,11 +330,6 @@ impl KernelSshHandler {
     ) -> SshAdmission {
         match verdict {
             Verdict::Allow { grant_id } => {
-                let counted = self.plane.installed().is_some_and(|set| {
-                    set.records()
-                        .iter()
-                        .any(|r| r.grant_id() == grant_id && r.use_count().is_some())
-                });
                 self.audit
                     .append_or_log(proxenos_audit::build_event(
                         audit_proto::GrantAllowedPayload {
@@ -329,7 +338,7 @@ impl KernelSshHandler {
                                 .as_str()
                                 .to_owned(),
                             enforcement_point: ADMISSION_POINT.to_owned(),
-                            counted,
+                            counted: spent,
                             advisory,
                             peer_device_uuid: dialer,
                         },
@@ -379,6 +388,10 @@ impl KernelSshHandler {
                                 // denial is attributable even when the name did
                                 // not resolve.
                                 presenting_endpoint_id: hex(&peer),
+                                // No refusal budget on this path: suppression accounting is the
+                                // agent tenant's alone, and ABSENT says "not reported" rather
+                                // than "none".
+                                suppressed: None,
                             },
                             None,
                             None,
@@ -873,6 +886,7 @@ mod tests {
         SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBindingV1, SshSigningBindingV1,
     };
     use proxenos_grants::{Binding, GrantClass, GrantLedger, LedgerError, encode_binding};
+    use proxenos_ipc::PlainMeshStream;
     use proxenos_mesh_cert::{
         CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
         GRANT_SSH_SIGNING_PROFILE_V1, GrantRecord, GrantRecordPayload, MeshRoot, VerifierPolicy,
@@ -978,7 +992,16 @@ mod tests {
         fn sole<P: proxenos_audit::AuditPayload + Default>(&self) -> P {
             let events = self.0.lock().unwrap();
             let [event] = events.as_slice() else {
-                panic!("expected exactly one audit row, got {:?}", self.kinds());
+                // The kinds are read from the guard we already hold, NOT
+                // through `self.kinds()`: `std::sync::Mutex` is not
+                // reentrant, so the obvious spelling DEADLOCKS on exactly the
+                // path this message exists for — a wrong-row-count failure
+                // would hang the binary until the runner killed it instead of
+                // naming what it found. Found by a gortyn/4.2 splice whose
+                // predicted red was a zero-row assertion (the first caller to
+                // reach this arm with an EMPTY log).
+                let kinds: Vec<_> = events.iter().map(|e| e.kind.clone()).collect();
+                panic!("expected exactly one audit row, got {kinds:?}");
             };
             assert_eq!(event.kind, P::KIND, "wrong kind appended");
             assert!(
@@ -1002,7 +1025,9 @@ mod tests {
         ) -> P {
             let events = self.0.lock().unwrap();
             let [event] = events.as_slice() else {
-                panic!("expected exactly one audit row, got {:?}", self.kinds());
+                // Same non-reentrancy trap as `sole`'s.
+                let kinds: Vec<_> = events.iter().map(|e| e.kind.clone()).collect();
+                panic!("expected exactly one audit row, got {kinds:?}");
             };
             assert_eq!(event.kind, P::KIND, "wrong kind appended");
             assert_eq!(
@@ -1094,6 +1119,10 @@ mod tests {
 
     impl Rig {
         fn new(posture: EnforcePosture) -> Self {
+            Self::with_ledger(posture, Arc::new(BudgetLedger::default()))
+        }
+
+        fn with_ledger(posture: EnforcePosture, ledger: Arc<dyn GrantLedger>) -> Self {
             let root = MeshRoot::generate();
             let certs: Vec<_> = [SEAT, DIALER]
                 .iter()
@@ -1125,7 +1154,7 @@ mod tests {
             )
             .expect("snapshot");
             let plane = Arc::new(GrantPlane::new(
-                Arc::new(BudgetLedger::default()),
+                ledger,
                 Arc::new(RwLock::new(set.clone())),
                 endpoint(1),
                 Some(proxenos_types::UserId(USER.parse().expect("fixture uuid"))),
@@ -1174,6 +1203,12 @@ mod tests {
 
         /// Install one `ssh-admission` grant admitting DIALER for SERVICE.
         fn grant(&self, use_count: Option<u32>) {
+            self.grant_at(1, use_count);
+        }
+
+        /// [`Self::grant`], in a set of sequence `seq` — the handle for
+        /// replacing the set while a verdict is in flight.
+        fn grant_at(&self, seq: u64, use_count: Option<u32>) {
             let binding = encode_binding(&Binding::SshAdmissionV1(SshAdmissionBindingV1 {
                 dialer_device_uuids: vec![DIALER.into()],
                 target_services: vec![SERVICE.into()],
@@ -1197,7 +1232,7 @@ mod tests {
                     },
                 )
                 .expect("mint record");
-            self.install(record);
+            self.install_at(seq, record);
         }
 
         /// Install one uncounted `ssh-signing` grant carrying `binding`.
@@ -1231,11 +1266,16 @@ mod tests {
 
         /// Sign `record` into a seq-1 set and install it.
         fn install(&self, record: GrantRecord) {
+            self.install_at(1, record);
+        }
+
+        /// Sign `record` into a seq-`seq` set and install it.
+        fn install_at(&self, seq: u64, record: GrantRecord) {
             let signed = self
                 .root
                 .sign_grant_set(
                     GRANT_SET_PROFILE_V1,
-                    1,
+                    seq,
                     now_unix(),
                     None,
                     None,
@@ -1263,12 +1303,56 @@ mod tests {
             self.handler.retains(endpoint(2), &self.set, SERVICE)
         }
 
-        /// Ask the signing point about `KEY_FP`.
+        /// Ask the signing point about `KEY_FP` as the LOCAL door does: the
+        /// live membership handle, no presented endpoint, no refusal budget.
         async fn sign(&self, requester: Requester<'_>, kind: SignKind<'_>) -> SigningVerdict {
             let audit: Arc<dyn AuditLog> = self.audit.clone();
-            signing_verdict(&self.plane, &audit, KEY_FP, requester, kind, now_unix())
-                .await
-                .verdict
+            signing_verdict(
+                &self.plane,
+                &audit,
+                &tokio_util::task::TaskTracker::new(),
+                SigningRequest {
+                    key_fp: KEY_FP,
+                    requester,
+                    kind,
+                    now: now_unix(),
+                    set: None,
+                    presenting_endpoint_id: String::new(),
+                    budget: None,
+                    denial_request: None,
+                },
+            )
+            .await
+            .verdict
+        }
+
+        /// Ask the signing point as the `proxenos/agent/1` KEY-HOLDING SEAT
+        /// does: a per-request membership snapshot, the presenting endpoint,
+        /// and a peer requester — so the posture short-circuits are
+        /// unreachable (gortyn/4.2, decision 4).
+        async fn sign_over_the_mesh(
+            &self,
+            peer: MeshId,
+            requester: Requester<'_>,
+            kind: SignKind<'_>,
+        ) -> SigningDecision {
+            let audit: Arc<dyn AuditLog> = self.audit.clone();
+            signing_verdict(
+                &self.plane,
+                &audit,
+                &tokio_util::task::TaskTracker::new(),
+                SigningRequest {
+                    key_fp: KEY_FP,
+                    requester,
+                    kind,
+                    now: now_unix(),
+                    set: Some(self.set.clone()),
+                    presenting_endpoint_id: hex(&peer),
+                    budget: None,
+                    denial_request: None,
+                },
+            )
+            .await
         }
     }
 
@@ -1463,6 +1547,55 @@ mod tests {
         let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
         assert_eq!(row.grant_id, "g-ssh");
         assert!(row.counted, "a count-of-1 grant is recorded as counted");
+    }
+
+    /// A ledger that parks every spend until released — the window in which
+    /// a newer grant set can land between a verdict and its row.
+    #[derive(Default)]
+    struct HeldLedger {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl GrantLedger for HeldLedger {
+        async fn try_spend(&self, _: &str, _: u32, _: u64, _: u64) -> Result<bool, LedgerError> {
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(true)
+        }
+    }
+
+    /// **gortyn/4.6 review F-38** (pre-existing on main). `counted` is the
+    /// VERDICT's spend, from the set it judged. A newer set landing during the
+    /// ledger await that re-uses the grant id UNCOUNTED must not turn a
+    /// consumed use into `counted: false` — the live-set re-read this replaced
+    /// did exactly that (the kernel's
+    /// `counted_verdict_keeps_spend_metadata_across_replacement_during_ledger_await`,
+    /// ported to the admission point).
+    #[tokio::test]
+    async fn a_counted_admission_stays_counted_when_a_newer_set_lands_mid_spend() {
+        let ledger = Arc::new(HeldLedger::default());
+        let rig = Rig::with_ledger(EnforcePosture::On, ledger.clone());
+        rig.grant(Some(1));
+        let replace = async {
+            ledger.entered.notified().await;
+            // The same grant id, now uncounted.
+            rig.grant_at(2, None);
+            ledger.release.notify_one();
+        };
+        let (admission, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(rig.admit(), replace)
+        })
+        .await
+        .expect("the held spend is released");
+        accepted(admission);
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert!(
+            row.counted,
+            "the use was spent under the counted record; a replacement set \
+             installed during the ledger await must not rewrite that"
+        );
     }
 
     /// The stale-denial window suppresses ONLY `grant_set_stale`: every other
@@ -1721,14 +1854,21 @@ mod tests {
     /// advisory denial has no authorizing grant for `Verdict::Allow` to name —
     /// so `audit` posture would refuse signatures while egress and admission
     /// allowed them.
+    ///
+    /// **A LOCAL requester** (gortyn/4.2). The advisory collapse is the local
+    /// door's, and its fixture says so: at gortyn/4.1 this test happened to
+    /// ask as `Requester::Peer(DIALER)`, which decision 4 now makes a
+    /// contradiction — a peer's verdict is ENFORCED at every posture. The
+    /// peer's side of the same posture is
+    /// `a_peer_requesters_verdict_is_enforced_at_every_posture` below.
     #[tokio::test]
     async fn an_audit_posture_signs_and_records_the_denial_as_advisory() {
         let rig = Rig::new(EnforcePosture::Audit);
         assert_eq!(
-            rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
-                .await,
+            rig.sign(Requester::SelfSeat, userauth(Some(HOST_FP))).await,
             SigningVerdict::Sign,
-            "audit posture never refuses; it records what it would have done"
+            "audit posture never refuses a LOCAL request; it records what it \
+             would have done"
         );
         let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
         assert_eq!(row.reason, "no_grant_set");
@@ -1736,8 +1876,120 @@ mod tests {
         assert!(row.advisory);
         assert_eq!(
             row.presenting_endpoint_id, "",
-            "this seam carries no EndpointId; the requester arrives resolved"
+            "the LOCAL path carries no EndpointId; the requester arrives resolved"
         );
+        assert_eq!(
+            row.suppressed, None,
+            "no refusal budget ran, so suppression accounting is NOT REPORTED \
+             rather than reported as none"
+        );
+    }
+
+    /// **gortyn/4.2 P4-16, the two verdict short-circuits.** Enforcement is a
+    /// property of the requester TYPE: for `Requester::Peer(_)` neither
+    /// posture short-circuit exists. A key-holding seat at `off` or `audit`
+    /// reached from the mesh would hand every fleet member a signature from
+    /// every upstream key — `ForwardAgent yes` to the whole fleet, and `off`
+    /// is the fleet's default.
+    ///
+    /// The fixture is deliberately a COVERED key with a DISALLOWED context —
+    /// `any_destination` with `allow_unbound_destination: false`, asked with
+    /// no proved destination (the
+    /// `any_destination_does_not_cover_an_unproved_destination` shape). An
+    /// UNCOVERED key would never reach the verdict at all: the broker's own
+    /// coverage pre-check refuses it first, so such a test would stay red
+    /// under either splice and discriminate neither.
+    ///
+    /// Both postures, in one test, because the two splices are
+    /// posture-DISJOINT: restoring `if !plane.posture().evaluates()` bites
+    /// only at `off`, and restoring `advisory = posture == Audit` bites only
+    /// at `audit`, so a single-posture test lets the other splice through.
+    #[tokio::test]
+    async fn a_peer_requesters_verdict_is_enforced_at_every_posture() {
+        for posture in [
+            EnforcePosture::Off,
+            EnforcePosture::Audit,
+            EnforcePosture::On,
+        ] {
+            let rig = Rig::new(posture);
+            rig.signing_grant(userauth_binding(false, vec![DIALER.into()]));
+
+            let decision = rig
+                .sign_over_the_mesh(endpoint(2), Requester::Peer(DIALER), userauth(None))
+                .await;
+            assert_eq!(
+                decision.verdict,
+                SigningVerdict::Refuse {
+                    reason: DenyReason::NoMatchingGrant
+                },
+                "a peer's uncovered CONTEXT must be refused at posture {}, \
+                 never served unevaluated or advisory",
+                posture.as_str()
+            );
+            assert_eq!(
+                decision.advisory_denial,
+                None,
+                "a peer denial is never advisory at posture {}",
+                posture.as_str()
+            );
+
+            let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+            assert_eq!(row.reason, "no_matching_grant");
+            assert_eq!(row.enforcement_point, SIGNING_POINT);
+            assert!(
+                !row.advisory,
+                "the row must not claim an advisory that did not happen at \
+                 posture {}",
+                posture.as_str()
+            );
+            assert_eq!(row.peer_device_uuid, DIALER);
+            // The mesh path fills what the local path cannot: the
+            // TLS-verified endpoint beside the resolved name (the `admit`
+            // precedent), so a denial stays attributable even when the name
+            // did not resolve.
+            assert_eq!(row.presenting_endpoint_id, hex(&endpoint(2)));
+        }
+    }
+
+    /// The companion half: a peer whose context IS covered still signs at
+    /// every posture. Without it the test above is satisfied by a seam that
+    /// refuses every peer, which would be a fail-CLOSED bug rather than the
+    /// enforcement the decision asks for.
+    #[tokio::test]
+    async fn a_covered_peer_request_signs_at_every_posture() {
+        for posture in [
+            EnforcePosture::Off,
+            EnforcePosture::Audit,
+            EnforcePosture::On,
+        ] {
+            let rig = Rig::new(posture);
+            rig.signing_grant(userauth_binding(false, vec![DIALER.into()]));
+
+            let decision = rig
+                .sign_over_the_mesh(
+                    endpoint(2),
+                    Requester::Peer(DIALER),
+                    userauth(Some(HOST_FP)),
+                )
+                .await;
+            assert_eq!(
+                decision.verdict,
+                SigningVerdict::Sign,
+                "a covered peer request must be SERVED at posture {}",
+                posture.as_str()
+            );
+            // An ALLOW at `off` is the tell that the verdict really RAN: the
+            // local door at `off` returns Sign with no row at all, so the row
+            // is what separates "evaluated and allowed" from "never asked".
+            let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+            assert_eq!(row.enforcement_point, SIGNING_POINT);
+            assert_eq!(row.peer_device_uuid, DIALER);
+            assert!(
+                !row.advisory,
+                "a peer's allow is never advisory at posture {}",
+                posture.as_str()
+            );
+        }
     }
 
     // ---- gortyn/2.1 P2-2: the dialed-direction flow audit ----
@@ -1893,7 +2145,7 @@ mod tests {
         assert!(
             reply_tx
                 .send(Ok(proxenos_mesh::SshDialed {
-                    stream: Box::new(near),
+                    stream: Box::new(PlainMeshStream::new(near)),
                     host_keys: vec!["ssh-ed25519 AAAACancelBoundary".into()],
                     path_open: proxenos_ipc::PathKind::Direct,
                     reused: false,
@@ -1934,7 +2186,7 @@ mod tests {
         let (flow_audit, flow_audit_task) = start_flow_audit(audit.clone());
         let (_far, near) = tokio::io::duplex(64);
         let guard = DialedStreamGuard {
-            inner: Box::new(near),
+            inner: Box::new(PlainMeshStream::new(near)),
             flow_audit: flow_audit.clone(),
             peer_device_uuid: SEAT.into(),
             target_service: SERVICE.into(),
@@ -2014,7 +2266,7 @@ mod tests {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let audit = Arc::new(RecordingAudit::default());
         let (mut far, near) = tokio::io::duplex(4096);
-        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        let mut guard = dialed_guard(audit.clone(), Box::new(PlainMeshStream::new(near)));
 
         bounded(guard.write_all(b"ping")).await.unwrap();
         let mut up = [0u8; 4];
@@ -2052,7 +2304,7 @@ mod tests {
 
         let audit = Arc::new(RecordingAudit::default());
         let (_far, near) = tokio::io::duplex(4096);
-        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        let mut guard = dialed_guard(audit.clone(), Box::new(PlainMeshStream::new(near)));
         guard.dial_kind = DIAL_KIND_WARM;
         guard.dial_us = 1234;
         let traces = Arc::new(Mutex::new(Vec::new()));
@@ -2115,7 +2367,7 @@ mod tests {
         use tokio::io::{AsyncRead as _, AsyncWriteExt as _};
         let audit = Arc::new(RecordingAudit::default());
         let (mut far, near) = tokio::io::duplex(4096);
-        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        let mut guard = dialed_guard(audit.clone(), Box::new(PlainMeshStream::new(near)));
         bounded(far.write_all(b"abc")).await.unwrap();
         // A buffer that already holds two bytes: `pre = 2`.
         let mut backing = [0u8; 8];
@@ -2156,7 +2408,7 @@ mod tests {
         use tokio::io::AsyncWriteExt as _;
         let audit = Arc::new(RecordingAudit::default());
         let (_far, near) = tokio::io::duplex(4096);
-        let mut guard = dialed_guard(audit.clone(), Box::new(near));
+        let mut guard = dialed_guard(audit.clone(), Box::new(PlainMeshStream::new(near)));
         bounded(guard.write_all(b"ping")).await.unwrap();
         drop(guard); // no EOF was ever read
 

@@ -1,0 +1,20 @@
+# P6 install mac-dev (compose host, the one clock) — t_drop 2026-09-21T18:33:16.3NZ
+dropped; 2026-09-21T18:33:16Z
+48044048c08278527b4796252e2643b9844757b36cf306fa15f97e1caca9b05e  /Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin
+8dae2411f39f713e59f81c9625b42b8f13be5e21f30839b7c14e745602da2197  /Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+## read-back (since bookmarks: set_installed 149262, snapshot_installed 149261)
+(eval):6: no such file or directory: /Users/dustin/.proxenos/selfhost/bin/test-client --state-dir /Users/dustin/.proxenos/selfhost/state
+(eval):7: no such file or directory: /Users/dustin/.proxenos/selfhost/bin/test-client --state-dir /Users/dustin/.proxenos/selfhost/state
+## rejected (expect none)
+(eval):8: no such file or directory: /Users/dustin/.proxenos/selfhost/bin/test-client --state-dir /Users/dustin/.proxenos/selfhost/state
+## aging
+(eval):9: no such file or directory: /Users/dustin/.proxenos/selfhost/bin/test-client --state-dir /Users/dustin/.proxenos/selfhost/state
+## read-back re-run (zsh did not word-split the first attempt's $TC; the drop itself succeeded) — 2026-09-21T18:33:51Z
+{"sequence":183040,"timestamp":"2026-09-21T18:33:17.413303Z","payload":{"authority_key_hex":"04e5190c47de9c6a13f7e419edcce852f5ef4be525090448af0f4c605e5a689e876f32cc81d5b249b8a3d44a37dde65afe8a49c1d357829a23858b22ade1050dae","dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790015360,"records_verified":10,"refresh_interval_secs":0,"revoked_grant_ids":["offload-hosted-fallback-mac-dev-2","ssh-frigg-from-mac-dev","ssh-frigg-from-odin-dev","ssh-fulla-from-mac-dev-odin-dev","ssh-odin-dev-from-mac-dev","ssh-signing-mac-dev-github"],"scope_device_uuid":"","seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","seq":5,"source":"file"}}
+{"sequence":183039,"timestamp":"2026-09-21T18:33:16.710234Z","payload":{"authority_key_hex":"04e5190c47de9c6a13f7e419edcce852f5ef4be525090448af0f4c605e5a689e876f32cc81d5b249b8a3d44a37dde65afe8a49c1d357829a23858b22ade1050dae","epoch":23,"members":9,"source":"file"}}
+## rejected (expect 0)
+0
+## aging
+{"sequence":183041,"timestamp":"2026-09-21T18:33:17.413732Z","payload":{"age_secs":237,"ceiling_source":"local","cert_not_after_unix":1792607360,"effective_ceiling_secs":7776000,"issued_at_unix":1790015360,"seq":5}}
+## daemon pid unchanged (no restart)
+95719

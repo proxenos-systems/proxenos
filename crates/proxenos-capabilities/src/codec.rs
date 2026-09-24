@@ -60,8 +60,53 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         MeshInference { .. } => "mesh_inference",
         SshDial { .. } => "ssh_dial",
         AgentBrokering => "agent_brokering",
+        AgentForward { .. } => "agent_forward",
     }
 }
+
+/// Every string [`grant_kind_str`] can return, in that function's own order.
+///
+/// **Append-only**, for the same reason the function is: these are persisted
+/// values. The lockstep is mechanical — `the_grant_kind_string_table_is_the
+/// _whole_match` scrapes `grant_kind_str`'s body and fails if a variant is
+/// added here and not there, or there and not here.
+///
+/// Added at gortyn/4.4 for the `user:live` list scope, whose one query
+/// ([`crate::store::CapabilityStore::list_live_user_bound`]) filters on the
+/// stored `grant_kind` column BEFORE it decodes anything. Passing this table
+/// means "every kind this build knows", which is not the same as "no filter":
+/// a row written by a NEWER daemon, carrying a kind this build has never heard
+/// of, is skipped rather than turning the whole listing into a decode error.
+pub const GRANT_KIND_STRINGS: &[&str] = &[
+    "system_metadata",
+    "task_manage",
+    "capability_issue",
+    "credential_use",
+    "credential_manage",
+    "sandbox_lifecycle",
+    "sandbox_exec",
+    "wasm_module_manage",
+    "wasm_module_exec",
+    "filesystem_read",
+    "filesystem_write",
+    "context_pin",
+    "http_request",
+    "mcp_tool",
+    "mcp_server_manage",
+    "a2a_task",
+    "a2a_peer_manage",
+    "checkpoint",
+    "memory_read",
+    "memory_write",
+    "memory_attest",
+    "network_policy",
+    "pool_manage",
+    "recipe_manage",
+    "mesh_inference",
+    "ssh_dial",
+    "agent_brokering",
+    "agent_forward",
+];
 
 /// Discriminant string for [`BindingKind`], persisted in
 /// `capability_templates.binding_kind` and inferred from
@@ -227,6 +272,11 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
         } => V::SshDial(proto::SshDialGrant {
             target_device_uuids: target_device_uuids.clone(),
         }),
+        CapabilityGrant::AgentForward {
+            target_device_uuids,
+        } => V::AgentForward(proto::AgentForwardGrant {
+            target_device_uuids: target_device_uuids.clone(),
+        }),
     };
     proto::CapabilityGrantProto {
         variant: Some(variant),
@@ -360,20 +410,33 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
             target_device_uuids: g
                 .target_device_uuids
                 .into_iter()
-                .map(decode_device_uuid)
+                .map(|s| decode_device_uuid(s, SSH_DIAL_TARGET_NOT_A_UUID))
+                .collect::<Result<_, _>>()?,
+        },
+        V::AgentForward(g) => CapabilityGrant::AgentForward {
+            target_device_uuids: g
+                .target_device_uuids
+                .into_iter()
+                .map(|s| decode_device_uuid(s, AGENT_FORWARD_TARGET_NOT_A_UUID))
                 .collect::<Result<_, _>>()?,
         },
     })
 }
 
-/// A dial target must be a uuid, and is stored CANONICAL (lowercase,
+/// [`CapabilityError::InvalidBinding`] reasons are static and append-only,
+/// so each target-set variant carries its own.
+const SSH_DIAL_TARGET_NOT_A_UUID: &str = "ssh_dial target_device_uuid is not a uuid";
+const AGENT_FORWARD_TARGET_NOT_A_UUID: &str = "agent_forward target_device_uuid is not a uuid";
+
+/// A target seat must be a uuid, and is stored CANONICAL (lowercase,
 /// hyphenated) so the door's canonicalized target compares equal to a
 /// grant minted with any accepted spelling — validate-at-decode, the
-/// `decode_path_glob` precedent.
-fn decode_device_uuid(s: String) -> Result<String, CapabilityError> {
+/// `decode_path_glob` precedent. `reason` is the caller's variant-specific
+/// static, never a formatted string.
+fn decode_device_uuid(s: String, reason: &'static str) -> Result<String, CapabilityError> {
     Uuid::parse_str(&s)
         .map(|u| u.to_string())
-        .map_err(|_| CapabilityError::InvalidBinding("ssh_dial target_device_uuid is not a uuid"))
+        .map_err(|_| CapabilityError::InvalidBinding(reason))
 }
 
 fn decode_path_glob(s: String) -> Result<PathGlob, CapabilityError> {
@@ -650,6 +713,43 @@ mod tests {
             assert!(!agent.is_at_most_as_permissive_as(&other));
             assert!(!other.is_at_most_as_permissive_as(&agent));
         }
+    }
+
+    /// [`GRANT_KIND_STRINGS`] is exactly the set of strings
+    /// [`grant_kind_str`] can return — scraped from that function's own body,
+    /// so a variant appended to one and not the other reds here rather than
+    /// silently narrowing the `user:live` list scope by one kind.
+    ///
+    /// A scrape rather than an exhaustive `match`: several variants carry
+    /// payloads with non-trivial constructors, and the thing worth pinning is
+    /// the TABLE's completeness, not another round-trip.
+    #[test]
+    fn the_grant_kind_string_table_is_the_whole_match() {
+        // Read from DISK, so a Windows checkout hands this CRLF: normalise, or
+        // the `"\n}\n"` that closes the function below is never found.
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/codec.rs"))
+            .expect("read this module's own source")
+            .replace("\r\n", "\n");
+        let start = src
+            .find("pub fn grant_kind_str(")
+            .expect("grant_kind_str is declared in this file");
+        let body = &src[start..];
+        let end = body
+            .find("\n}\n")
+            .expect("grant_kind_str has a closing brace");
+        let body = &body[..end];
+        let scraped: Vec<&str> = body
+            .lines()
+            .filter_map(|line| line.split_once("=> \""))
+            .map(|(_, rest)| rest.split('"').next().expect("a closed string literal"))
+            .collect();
+        assert_eq!(
+            scraped, GRANT_KIND_STRINGS,
+            "GRANT_KIND_STRINGS must list grant_kind_str's arms, in order"
+        );
+        // The scrape has to have seen something, or an empty body would make
+        // an empty table pass.
+        assert_eq!(scraped.len(), 28, "28 grant kinds at gortyn/4.4");
     }
 
     #[test]
@@ -1000,6 +1100,94 @@ mod tests {
         assert_eq!(
             decoded,
             CapabilityGrant::SshDial {
+                target_device_uuids: vec![UUID_A.into(), UUID_A.into(), UUID_A.into()],
+            }
+        );
+    }
+
+    // ---- gortyn/4.3 (the mesh agent-forwarding dialing seat) ----
+
+    #[test]
+    fn roundtrip_agent_forward() {
+        roundtrip(CapabilityGrant::AgentForward {
+            target_device_uuids: vec![UUID_A.into(), UUID_B.into()],
+        });
+        roundtrip(CapabilityGrant::AgentForward {
+            target_device_uuids: vec![],
+        });
+    }
+
+    #[test]
+    fn agent_forward_discriminant_is_stable() {
+        assert_eq!(
+            grant_kind_str(&CapabilityGrant::AgentForward {
+                target_device_uuids: vec![]
+            }),
+            "agent_forward"
+        );
+    }
+
+    /// The oneof tag is the wire contract: field 29, wire type 2 encodes
+    /// as the varint `0xEA 0x01`. A renumbered `.proto` fails here even
+    /// though every round-trip still passes.
+    #[test]
+    fn agent_forward_encodes_at_oneof_tag_29() {
+        let bytes = encode_grant(&CapabilityGrant::AgentForward {
+            target_device_uuids: vec![UUID_A.into()],
+        });
+        assert_eq!(&bytes[..2], &[0xEA, 0x01], "oneof tag 29, wire type 2");
+    }
+
+    /// The forward target set decodes under its OWN static reason, so a
+    /// malformed tag-29 target is not reported as a dial target.
+    #[test]
+    fn agent_forward_rejects_non_uuid_targets() {
+        for bad in [
+            "mac-dev",
+            "",
+            "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh",
+            "*",
+        ] {
+            let msg = proto::CapabilityGrantProto {
+                variant: Some(proto::capability_grant_proto::Variant::AgentForward(
+                    proto::AgentForwardGrant {
+                        target_device_uuids: vec![UUID_A.into(), bad.into()],
+                    },
+                )),
+            };
+            let err = decode_grant(&msg.encode_to_vec())
+                .expect_err(&format!("{bad:?} must not decode as a forward target"));
+            assert!(
+                matches!(
+                    err,
+                    CapabilityError::InvalidBinding(
+                        "agent_forward target_device_uuid is not a uuid"
+                    )
+                ),
+                "unexpected error for {bad:?}: {err:?}"
+            );
+        }
+    }
+
+    /// Any accepted uuid spelling decodes to the canonical lowercase
+    /// hyphenated form, so a pre-issued grant compares equal to the
+    /// door's canonical target.
+    #[test]
+    fn agent_forward_canonicalizes_targets_at_decode() {
+        let upper = UUID_A.to_uppercase();
+        let braced = format!("{{{UUID_A}}}");
+        let simple = UUID_A.replace('-', "");
+        let msg = proto::CapabilityGrantProto {
+            variant: Some(proto::capability_grant_proto::Variant::AgentForward(
+                proto::AgentForwardGrant {
+                    target_device_uuids: vec![upper, braced, simple],
+                },
+            )),
+        };
+        let decoded = decode_grant(&msg.encode_to_vec()).unwrap();
+        assert_eq!(
+            decoded,
+            CapabilityGrant::AgentForward {
                 target_device_uuids: vec![UUID_A.into(), UUID_A.into(), UUID_A.into()],
             }
         );

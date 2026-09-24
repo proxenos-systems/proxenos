@@ -81,6 +81,13 @@ message CapabilityGrantProto {
     SshDialGrant ssh_dial = 27;
     // gortyn/3.2: presence only; signature scope belongs to the factor grant.
     UnitGrant agent_brokering = 28;
+
+    // ---- gortyn/4.3 (the mesh agent-forwarding dialing seat) ----
+    // Exact uuid-set subset attenuation; never template-seeded —
+    // spec-declared (a recipe's, pre-issued by recipe_launch, or a raw
+    // create's forwarding mount, P4-34b), or owner-issued User-bound to arm
+    // the config-declared host door.
+    AgentForwardGrant agent_forward = 29;
   }
 }
 
@@ -191,6 +198,20 @@ message MeshInferenceGrant {
 // compares equal to the door's canonical target. An empty set is the
 // lattice bottom (dials nothing).
 message SshDialGrant {
+  repeated string target_device_uuids = 1;
+}
+
+// =============================================================================
+// gortyn/4.3 — Mesh agent forwarding
+// =============================================================================
+
+// Authority for a forwarding SSH-agent door to reach the named key-holding
+// seats over `proxenos/agent/1`. Each entry is a canonical lowercase
+// hyphenated device uuid, decoded exactly as `SshDialGrant`'s. An empty set
+// is the lattice bottom (forwards nowhere). This scopes WHICH SEAT may be
+// forwarded to, never which keys: every key the target seat covers for this
+// seat is reachable under it.
+message AgentForwardGrant {
   repeated string target_device_uuids = 1;
 }
 

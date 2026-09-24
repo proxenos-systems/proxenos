@@ -97,7 +97,7 @@ async fn seed_user_session(pool: &SqlitePool) -> (UserId, SessionId) {
 fn ctx_from_session(session: SessionId) -> CheckContext {
     CheckContext {
         calling_task: None,
-        calling_session: session,
+        calling_session: Some(session),
         calling_sandbox: None,
         operation_summary: "engine integration test".into(),
     }
@@ -641,7 +641,7 @@ async fn check_task_bound_capability_requires_matching_task() {
 
     let ok_ctx = CheckContext {
         calling_task: Some(task),
-        calling_session: session,
+        calling_session: Some(session),
         calling_sandbox: None,
         operation_summary: "match".into(),
     };
@@ -652,7 +652,7 @@ async fn check_task_bound_capability_requires_matching_task() {
 
     let wrong_ctx = CheckContext {
         calling_task: Some(other_task),
-        calling_session: session,
+        calling_session: Some(session),
         calling_sandbox: None,
         operation_summary: "mismatch".into(),
     };
@@ -663,7 +663,7 @@ async fn check_task_bound_capability_requires_matching_task() {
 
     let none_ctx = CheckContext {
         calling_task: None,
-        calling_session: session,
+        calling_session: Some(session),
         calling_sandbox: None,
         operation_summary: "absent".into(),
     };
@@ -1268,4 +1268,334 @@ async fn denial_fails_closed_when_audit_append_fails() {
         matches!(result, Err(CapabilityError::Revoked)),
         "denial must fail closed even when the audit append fails; got {result:?}"
     );
+}
+
+/// The BASELINE for gortyn/4.4's `calling_session: Option` change: every row a
+/// SESSIONED caller writes must stay byte-identical, actor columns included.
+///
+/// Written and greened BEFORE the field became an `Option`. Widening the deny
+/// path's attribution for sessioned callers would pin a cross-user attempt on
+/// its victim, so the one thing this test must never tolerate is
+/// `capability.denied` acquiring an `actor_user` when a session is present.
+#[tokio::test]
+async fn a_sessioned_check_writes_the_rows_it_always_wrote() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+
+    let cap = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "baseline".into(),
+        )
+        .await
+        .unwrap();
+
+    // ---- the PASS row ----
+    engine
+        .check(
+            cap.id,
+            &CapabilityGrant::SystemMetadata,
+            ctx_from_session(session),
+        )
+        .await
+        .expect("a sessioned check of its own session-bound capability passes");
+
+    let checked: Vec<AuditEntry> = audit
+        .query(AuditQuery {
+            event_kind: Some("capability.checked".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(checked.len(), 1);
+    let row = &checked[0];
+    assert_eq!(row.actor_user, Some(user), "the owner names the pass");
+    assert_eq!(row.actor_session, Some(session));
+    assert_eq!(row.actor_task, None);
+    assert_eq!(row.actor_sandbox, None);
+    assert_eq!(
+        row.payload,
+        audit_proto::CapabilityCheckedPayload {
+            capability_id: cap.id.0.to_string(),
+            required_grant_kind: "system_metadata".to_string(),
+            calling_task: String::new(),
+            calling_session: session.0.to_string(),
+            calling_sandbox: String::new(),
+            operation_summary: "engine integration test".to_string(),
+        }
+        .encode_to_vec(),
+        "the checked payload is byte-identical"
+    );
+
+    // ---- the DENIAL row ----
+    engine
+        .revoke(cap.id, "baseline".into(), session)
+        .await
+        .unwrap();
+    let denied_result = engine
+        .check(
+            cap.id,
+            &CapabilityGrant::SystemMetadata,
+            ctx_from_session(session),
+        )
+        .await;
+    assert!(matches!(denied_result, Err(CapabilityError::Revoked)));
+
+    let denied: Vec<AuditEntry> = audit
+        .query(AuditQuery {
+            event_kind: Some("capability.denied".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(denied.len(), 1);
+    let row = &denied[0];
+    assert_eq!(
+        row.actor_user, None,
+        "a SESSIONED denial names no user — a cross-user attempt must never be \
+         pinned on its victim"
+    );
+    assert_eq!(row.actor_session, Some(session));
+    assert_eq!(row.actor_task, None);
+    assert_eq!(row.actor_sandbox, None);
+    assert_eq!(
+        row.payload,
+        audit_proto::CapabilityDeniedPayload {
+            capability_id: cap.id.0.to_string(),
+            required_grant_kind: "system_metadata".to_string(),
+            reason: "revoked".to_string(),
+            calling_task: String::new(),
+            calling_session: session.0.to_string(),
+            calling_sandbox: String::new(),
+        }
+        .encode_to_vec(),
+        "the denied payload is byte-identical"
+    );
+}
+
+/// The session-less context gortyn/4.4's host-side agent door presents: the
+/// caller reached a uid-checked socket, not a session-opening handshake.
+fn ctx_without_session() -> CheckContext {
+    CheckContext {
+        calling_task: None,
+        calling_session: None,
+        calling_sandbox: None,
+        operation_summary: "engine integration test".into(),
+    }
+}
+
+/// Absence never satisfies a binding. This is the one line in the change where
+/// a wrong edit is a security bug rather than a compile error: writing
+/// `if let Some(c) = ctx.calling_session && c != bound_session` would let a
+/// session-less caller pass a capability bound to someone's live session.
+///
+/// It also pins the other half of P4-49: a session-less denial about an
+/// EXISTING capability names that capability's owner, because there is no
+/// other local principal to name and its ownership is what reached the door.
+#[tokio::test]
+async fn a_session_bound_capability_checked_with_no_session_is_a_binding_mismatch() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+
+    let cap = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "session-bound".into(),
+        )
+        .await
+        .unwrap();
+
+    let result = engine
+        .check(
+            cap.id,
+            &CapabilityGrant::SystemMetadata,
+            ctx_without_session(),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(CapabilityError::BindingMismatch)),
+        "a session-bound capability must not be usable without a session"
+    );
+
+    let denied: Vec<AuditEntry> = audit
+        .query(AuditQuery {
+            event_kind: Some("capability.denied".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(denied.len(), 1);
+    assert_eq!(
+        denied[0].actor_user,
+        Some(user),
+        "a SESSION-LESS denial about an existing capability names its owner"
+    );
+    assert_eq!(denied[0].actor_session, None);
+    let payload = audit_proto::CapabilityDeniedPayload::decode(&denied[0].payload[..]).unwrap();
+    assert_eq!(payload.reason, "binding_mismatch");
+    assert_eq!(payload.capability_id, cap.id.0.to_string());
+    assert_eq!(
+        payload.calling_session, "",
+        "the absent session is the empty string, as `calling_task` and \
+         `calling_sandbox` already are"
+    );
+}
+
+/// The User-bound arm of `check_binding` had NO coverage before this commit —
+/// no test in the repo had ever issued a User-bound capability and checked it.
+/// It is the arm gortyn/4.4's owner-armed pair rides.
+#[tokio::test]
+async fn a_user_bound_capability_checked_with_no_session_passes_attributed_to_its_owner() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+
+    let cap = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::User(user),
+            user,
+            session,
+            None,
+            "user-bound".into(),
+        )
+        .await
+        .unwrap();
+
+    engine
+        .check(
+            cap.id,
+            &CapabilityGrant::SystemMetadata,
+            ctx_without_session(),
+        )
+        .await
+        .expect("a user-bound capability is usable without a session");
+
+    let checked: Vec<AuditEntry> = audit
+        .query(AuditQuery {
+            event_kind: Some("capability.checked".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0].actor_user, Some(user));
+    assert_eq!(checked[0].actor_session, None);
+    let payload = audit_proto::CapabilityCheckedPayload::decode(&checked[0].payload[..]).unwrap();
+    assert_eq!(
+        payload.calling_session, "",
+        "an absent session must not render as a nil UUID — the column is empty"
+    );
+}
+
+/// The same capability through the ordinary IPC path is unchanged: the pass
+/// row still carries the session. A `None` in the payload builder would have
+/// silently dropped it for EVERY caller.
+#[tokio::test]
+async fn a_user_bound_capability_checked_with_a_session_is_unchanged() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+
+    let cap = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::User(user),
+            user,
+            session,
+            None,
+            "user-bound".into(),
+        )
+        .await
+        .unwrap();
+
+    engine
+        .check(
+            cap.id,
+            &CapabilityGrant::SystemMetadata,
+            ctx_from_session(session),
+        )
+        .await
+        .unwrap();
+
+    let checked: Vec<AuditEntry> = audit
+        .query(AuditQuery {
+            event_kind: Some("capability.checked".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0].actor_session, Some(session));
+    let payload = audit_proto::CapabilityCheckedPayload::decode(&checked[0].payload[..]).unwrap();
+    assert_eq!(payload.calling_session, session.0.to_string());
+}
+
+/// The task arm is orthogonal to the session arm: dropping the session must
+/// not turn a task binding into a free pass.
+#[tokio::test]
+async fn a_task_bound_capability_checked_with_no_session_still_binds_on_its_task() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let task = TaskId(Uuid::new_v4());
+    let other_task = TaskId(Uuid::new_v4());
+
+    let cap = engine
+        .issue(
+            CapabilityGrant::TaskManage,
+            CapabilityBinding::Task(task),
+            user,
+            session,
+            None,
+            "task-bound".into(),
+        )
+        .await
+        .unwrap();
+
+    engine
+        .check(
+            cap.id,
+            &CapabilityGrant::TaskManage,
+            CheckContext {
+                calling_task: Some(task),
+                calling_session: None,
+                calling_sandbox: None,
+                operation_summary: "match, no session".into(),
+            },
+        )
+        .await
+        .expect("a matching task passes without a session");
+
+    for (label, calling_task) in [("wrong task", Some(other_task)), ("no task", None)] {
+        let result = engine
+            .check(
+                cap.id,
+                &CapabilityGrant::TaskManage,
+                CheckContext {
+                    calling_task,
+                    calling_session: None,
+                    calling_sandbox: None,
+                    operation_summary: label.into(),
+                },
+            )
+            .await;
+        assert!(
+            matches!(result, Err(CapabilityError::BindingMismatch)),
+            "{label} must still be a binding mismatch with no session"
+        );
+    }
 }
