@@ -1,19 +1,21 @@
 # gortyn — generation Γ phase plan (the factor-grant plane + fleet SSH)
 
-> **Status:** OPEN — track opened 2026-08-08. Phases 1–3 authored, vetted
+> **Status:** OPEN — track opened 2026-08-08. Phases 1–4 authored, vetted
 > against the tree, and landed (recast from the 2026-07-29 / 2026-08-06
-> drafts); phases 1–3 CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on
-> 2026-09-01, `0.26.0` on 2026-09-15), phase 4 OPEN (re-partitioned out of
-> phase 3 on 2026-09-04: phase 3 is the sandbox door, phase 4 is mesh agent
-> forwarding + the joint demo). `gortyn/phase-1` is the producer both SSH
-> phases consume; both consumed it on the real fleet — phase 2's admission
-> class and phase 3's signing class, the latter under the seq-4 ceremony that
-> first carried `ssh-signing` grants; phase 4 is building (4.1–4.5 closed,
-> 4.6 open; its entry gate MET and its decisions locked at its planning
-> session, 2026-09-17).
+> drafts; phase 4 re-partitioned out of phase 3 on 2026-09-04: phase 3 is the
+> sandbox door, phase 4 is mesh agent forwarding + the joint demo); phases 1–4
+> CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on
+> 2026-09-15, `0.27.0` on 2026-09-23); no phase is open. `gortyn/phase-1` is
+> the producer every SSH phase consumes, and each consumed it on the real
+> fleet — phase 2's admission class, phase 3's signing class under the seq-4
+> ceremony that first carried `ssh-signing` grants, and phase 4's forwarded
+> signing and first live counted budget under the seq-5 ceremony, then G6's
+> in-flight revocation under the epoch-24 and epoch-25 ceremonies. The live
+> factor channel is the next candidate, unplanned; its ADR takes phase 4's
+> as-built requester model and counted-budget evidence as inputs.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
-> to ten) — phase-3 is NOT the generation close. Stated intent: gortyn stays
+> to ten) — phase-4 is NOT the generation close. Stated intent: gortyn stays
 > materially smaller than byzantion.
 >
 > **Related:**
@@ -114,14 +116,16 @@ PR #299 before the merge that freezes the reason/detail vocabularies and the
 driver API): forty adjudicated clusters over the crate and its fuzz package,
 thirty-two addressed across seven commits, three handed to gortyn/3.2.
 
-### gortyn/phase-4 — mesh agent forwarding — **OPEN** ([PRD](phase-4-mesh-agent-forwarding.md))
+### gortyn/phase-4 — mesh agent forwarding — **CLOSED (`0.27.0`)** ([PRD](phase-4-mesh-agent-forwarding.md))
 
 Phase 3's former Increment 2, carved out on 2026-09-04: the agent endpoint
 as the iroh ALPN tenant `proxenos/agent/1`, so any seat's sandboxes and
 shells sign through the key-holding seat's upstream agent under the same
 per-signature policy — enforcement at the key-holding seat, `ForwardAgent
 yes` retired — plus the joint demo phase 2 deferred at its close. Built as
-gortyn/4.1–4.6 on one feature branch (`gortyn/phase-4`), closing at `0.27.0`.
+gortyn/4.1–4.6 on one feature branch (`gortyn/phase-4`), closed at `0.27.0` on
+2026-09-23 with verdict FINDINGS (G5 RETAINED at 5,482 µs; every hard
+criterion met — `results/M4.6.jsonl` + `M4.6-real-fleet.md`).
 **4.3a** is a point milestone inserted after 4.3 (the byzantion `M10.5a`
 precedent — it renumbers nothing): convert the phase's evidence records to the
 referenced schema `M4.3.jsonl` introduced, add their validator
@@ -236,4 +240,9 @@ such fix. No track reshape, so no ADR.
 
 Recorded milestone evidence lands under `results/` as
 `M<phase>.<milestone>.jsonl` with raw transcripts beside it — the byzantion
-`results/` convention.
+`results/` convention. The gortyn capstone — phase 2's deferred joint demo, run
+at phase 4's close — is `results/M4.6-real-fleet.md` §The joint demo: from
+mac-dev, `ssh <frigg's uuid>.mesh` signed at odin-dev under phase-3 policy,
+surviving a Wi-Fi → tether flip; driven by `tools/gortyn-m46/demo.sh`,
+recorded as `results/transcripts/M4.6-demo.cast` (+ the rendered
+`M4.6-demo-typescript.txt`).
