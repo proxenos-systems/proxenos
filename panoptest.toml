@@ -303,6 +303,13 @@ expect = "pass"
 timeout = "10m"
 description = "the gortyn/2.4 collectors' hermetic self-tests (shimmed clients, canned rows, a fake log; no fleet, no root) — incl. the settle predicate's negative case: a peer tag 98 does not report `up` never settles. Nothing in CI runs these (node is not a gate prerequisite), so this suite is the recorded 'did it run'"
 
+[suite.m46-evidence]
+cmd = ["node", "tools/gortyn-m46/validate-m46-evidence.mjs"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the committed M4.6 record re-derives byte-equal from its transcripts (every DERIVED_KEYS entry: legs, frigg_flip, ceremonies, fleet_ops, head, content_root, hard_criteria), with the 14 criteria ids and the verdict equal: G5's forwarding overhead as a (correlation_id, request_index) join less K's path RTT — RETAINED at p95 5,482 µs, the verdict's FINDINGS — beside P4-55b's non-requester refusal; the counted budget (twenty served, the twenty-first budget_exhausted, the connection up); the Checkpoint's scheduled N = 40 on both tiers and the 134-sign all-phase aggregate over three harvests; G6 omission and detach in flight — K's attributed mesh_closed between the hold's rename and release, the dialer's named code-2 close, the omission's control sign twinned on both seats; the joint demo's survival reads; frigg's reopen and re-close; both ceremonies and B's cert deadline; the content root over the partitioned payloads, sidecars and witnesses"
+
 [suite.m46-selftest]
 cmd = ["sh", "-c", "set -e; for s in m46-common g5-fleet budget-fleet g6-fleet checkpoint-fleet hold-proxy validate-m46-evidence demo-extract; do node tools/gortyn-m46/$s.mjs --self-test; done; for b in hold-agent run-m46 demo; do bash tools/gortyn-m46/$b.sh --self-test; done"]
 parser = "generic"
@@ -338,8 +345,10 @@ description = "workspace tests followed by a package mutation sweep"
 # at the gortyn/3.1 G2 record, m32-evidence at the gortyn/3.2 S8 record, and
 # m33-evidence at the gortyn/3.3 S8b record (the two VM tiers), and
 # m34-evidence at the gortyn/3.4 S9c record (the real fleet: mac-dev armed on,
-# both dogfood tiers, the G4 denial, G3 at both postures).
-suites = ["m23-evidence", "m24-evidence", "m31-evidence", "m32-evidence", "m33-evidence", "m34-evidence"]
+# both dogfood tiers, the G4 denial, G3 at both postures), and m46-evidence
+# at the gortyn/4.6 S7e record (2026-09-24, built at H1 78368ac4: G5 RETAINED,
+# G6 in flight on the real fleet, the first live counted budget).
+suites = ["m23-evidence", "m24-evidence", "m31-evidence", "m32-evidence", "m33-evidence", "m34-evidence", "m46-evidence"]
 description = "every committed gortyn evidence record still agrees with its own transcripts; no Rust build, so it runs in seconds"
 
 [gate.integrity-ssh-agent-broker]
