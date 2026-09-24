@@ -35,7 +35,14 @@ arm, `proxenos/ssh/1` admission, and the ssh-agent signing path.
   verdict is enforced; only a newly signed set changes the verdict itself, and
   only the phone can sign one.
 - **A change of posture takes effect at daemon restart.** `[grants]` is
-  launch-defaults only, like the rest of `config.toml`.
+  launch-defaults only, like the rest of `config.toml`. **A seat you reach
+  over the mesh restarts DETACHED:** an `ssh <seat>.mesh` (or `-mesh` alias)
+  session rides that seat's own daemon, so the stop cuts it, and a
+  `selfhost stop` then `selfhost start` typed there never reaches the start
+  (gortyn/4.6: odin-dev, finished at its console). Run the pair as one job
+  that outlives the session — `nohup sh -c 'selfhost stop; selfhost start'
+  >restart.log 2>&1 &`, or inside tmux — or restart from a LAN or console
+  session, then reconnect.
 - **Setting `[mesh] serve_agent = true` turns every installed `ssh-signing`
   record naming a PEER requester into live authority — review them FIRST.**
   §4a. It applies at every posture: a peer's verdict is enforced at `off` too.
@@ -271,8 +278,12 @@ the destination fields, `human_in_loop`, the window, and `valid_now`. **They
 must match the list you reviewed, one for one.** Three other shapes are not
 that list and mean the review has not happened yet:
 
-- `serve_agent is set but NO grant set is installed` — the set has not landed
-  (or the first poll tick has not run). Review once it does.
+- `serve_agent is set but NO grant set is installed`, with no
+  `grant_set_installed … source=file` line after it — the set has not landed
+  (or the first poll tick has not run). Review once it does. The same line
+  followed by that install is the normal startup order, not this case: at
+  gortyn/4.6 both seats logged it 14–57 ms before the file-sourced install
+  and their per-record WARNs.
 - `serve_agent is set but this seat resolves no device_uuid` / `has no subject
   user` — the seat authorizes nothing yet.
 - An INFO, `serve_agent: no installed ssh-signing record names a peer
@@ -281,6 +292,21 @@ that list and mean the review has not happened yet:
 A later install repeats the WARN only for the authority that install ADDED or
 CHANGED, so a sequence-only refresh is quiet by design; the full inventory is
 the startup read.
+
+*As run (gortyn/4.6, 2026-09-23 —
+`results/transcripts/M4.6-{odin-dev,mac-dev}-preserve-review.txt`).* Read 2's
+filter printed a JSON array with one object per record — `grant_id`,
+`requesters`, `keys`, `kinds`, `human_in_loop`, `not_before_unix`,
+`expires_at_unix` — three on odin-dev (the `control`, `counted` and `demo`
+records, each naming mac-dev) and one on mac-dev (naming odin-dev); the
+cross-check's last `grant.set_installed` row read `seq 5` on both. Read 3
+found no door on either requester seat: odin-dev never sets one (its
+container tier dials through the per-sandbox door), and mac-dev's was opened
+only after odin-dev's review. After the restart the per-record WARNs matched
+the list one for one, and the seat whose own door was configured (mac-dev)
+also logged `the host agent door is OPEN`. Nothing in the log names the
+`proxenos/agent/1` tenant as served; that is observed from the dialing seat's
+first sign.
 
 ## 5. Rollback — four tiers
 
