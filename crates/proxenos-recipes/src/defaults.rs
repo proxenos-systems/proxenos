@@ -930,17 +930,27 @@ fi
     // `network.*` rows), all HTTPS:443:
     // - `astral.sh` and `releases.astral.sh`: the uv installer, the uv binary,
     //   and uv's managed CPython;
-    // - `github.com`: the clone; `*.github.com`: `api.github.com`;
+    // - `github.com`: the clone; `api.github.com`: uv's GitHub API calls;
     // - `pypi.org` and `files.pythonhosted.org`: the locked Python deps.
     // Not the brokered base's `registry.npmjs.org` (no Node step), nor
     // `*.githubusercontent.com` (never used), nor the installer's website (the
     // tag's own copy runs). `nodejs.org` (the skipped node-deps stage) and
     // `duckduckgo.com` (Hermes's web search) stay denied on purpose.
+    //
+    // `api.github.com` is EXACT, not the base's `*.github.com`. Egress enforces
+    // host and port only (ADR 0037), so `*.github.com:443` also admits
+    // `ssh.github.com:443`, GitHub's SSH-over-443 endpoint, which presents
+    // github.com's host keys. With `--agent-brokering` (the demo needs it for
+    // its test sshd) and a seat grant for GitHub userauth, an agent that
+    // accepts an unknown host key, as Hermes's SSH backend does, could
+    // authenticate to GitHub with the operator's key. Measured 2026-09-24: the
+    // sandbox reached `ssh.github.com:443` and saw a host key in mac-dev's
+    // GitHub signing grant.
     let dests = [
         "astral.sh",
         "releases.astral.sh",
         "github.com",
-        "*.github.com",
+        "api.github.com",
         "pypi.org",
         "files.pythonhosted.org",
     ]
@@ -1615,8 +1625,10 @@ mod tests {
     /// The egress list is EXACTLY the hosts the install used in the
     /// 2026-09-24 probe — the brokered base's npm row is gone, and neither the
     /// hosts the probe never used nor the ones it denied on purpose are
-    /// reachable. Brokered inference is not egress, so no cloud inference host
-    /// is either.
+    /// reachable. GitHub is `github.com` + `api.github.com` exactly, never the
+    /// base's `*.github.com`: that wildcard admits `ssh.github.com:443`, where
+    /// agent brokering plus a seat's GitHub grant would sign the operator in.
+    /// Brokered inference is not egress, so no cloud inference host is either.
     #[test]
     fn hermes_egress_is_exactly_the_install_hosts() {
         let dests = hermes_broker_recipe().network_policy.allowed_destinations;
@@ -1624,7 +1636,7 @@ mod tests {
             "astral.sh",
             "releases.astral.sh",
             "github.com",
-            "*.github.com",
+            "api.github.com",
             "pypi.org",
             "files.pythonhosted.org",
         ]
@@ -1640,6 +1652,12 @@ mod tests {
         .collect();
         assert_eq!(dests, expected);
         for host in [
+            // GitHub's SSH-over-443 endpoint: with agent brokering and a seat
+            // grant for GitHub userauth, reaching it would let an agent sign
+            // in to GitHub as the operator.
+            "ssh.github.com",
+            "gist.github.com",
+            "codeload.github.com",
             "registry.npmjs.org",
             "objects.githubusercontent.com",
             "hermes-agent.nousresearch.com",

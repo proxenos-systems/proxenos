@@ -897,7 +897,8 @@ place, from the injected env:
   - `astral.sh` and `releases.astral.sh`: the uv installer, the uv binary, and
     uv's managed CPython;
   - `github.com`: the clone;
-  - `*.github.com`: `api.github.com`;
+  - `api.github.com`: uv's GitHub API calls. It is exactly this host, not the
+    brokered base's `*.github.com` (see "SSH over port 443" below);
   - `pypi.org` and `files.pythonhosted.org`: the locked dependencies.
 - **Not in the list.** The brokered base's `registry.npmjs.org` (there is no
   Node step), `*.githubusercontent.com` (never used), and the installer's
@@ -945,6 +946,24 @@ sshd declared with `--ssh localhost:2222`):
   `agent.request` row with outcome `refused`. So under Hermes the host-key check
   moves from the client to the grant plane. An impostor sshd on a declared
   host:port gets its host key accepted, but no signature.
+- **SSH over port 443: why GitHub is two exact hosts.** Egress enforces host
+  and port only (ADR 0037). A `*.github.com:443` rule therefore also admits
+  `ssh.github.com:443`, GitHub's SSH-over-443 endpoint, which presents
+  github.com's host keys. Combine that with `--agent-brokering` and a seat
+  grant for GitHub userauth (mac-dev's grant set has one), and an agent that
+  accepts an unknown host key, as Hermes's SSH backend does, could sign in to
+  GitHub as the operator. It never had to declare `github.com:22`.
+  - **Measured 2026-09-24, without signing:** a Hermes sandbox reached
+    `ssh.github.com:443`, and the host key it saw is one the GitHub grant
+    names.
+  - **This recipe** allows `github.com` and `api.github.com` exactly.
+  - **The shared brokered base** behind `claude-code`, `pi` and `opencode`
+    still allows `*.github.com`, so a registered copy with `--agent-brokering`
+    has the same reach.
+- **Allowed hosts stay reachable at runtime.** The allow-list covers the
+  sandbox's whole life, not just its setup. Asked to search the web, Hermes
+  found its search and extract backends denied, then fetched the answer from
+  `api.github.com` with `curl`.
 
 ### Runbook
 
