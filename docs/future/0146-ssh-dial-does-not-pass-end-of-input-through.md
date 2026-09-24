@@ -7,11 +7,12 @@
 > stdin reaches EOF, because the `proxenos/ssh/1` wire has no half-close
 > frame, so `dial` is not a netcat — a piped client (`… | dial host`) never
 > sees the far side close, and a tool that signals "done sending" by closing
-> its write half hangs. The sandbox → mesh SSH candidate needs half-close
-> across its egress branch, and rsync-over-ssh drivers such as `remote-gate`
-> are exactly the tools that notice.
-> **Trigger:** the sandbox → mesh SSH candidate (`docs/prds/gortyn/README.md`),
-> or any non-OpenSSH driver of `dial`.
+> its write half hangs. Not on ssh's own path: ssh (and rsync or
+> `remote-gate` over it) carries end-of-input inside its encrypted stream, so
+> gortyn/phase-5's egress branch does not need transport half-close
+> (corrected 2026-09-24 at the phase-5 draft; this item first said it did).
+> **Trigger:** any non-OpenSSH driver of `dial` (a piped tool, a netcat-style
+> use).
 > **Related:** `crates/proxenos-ssh/src/dial.rs` (module docs, and the
 > `CLOSE_EOF` handling in the relay pump); the crate README ("`dial` is not a
 > netcat"); [future/0134](0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md).
@@ -27,8 +28,8 @@ closing on stdin EOF would truncate the reply. The gap is the wire.
 
 A half-close frame on `proxenos/ssh/1` (a new body on the stream's framing,
 refused by name on a peer that predates it), mapped to `shutdown(SHUT_WR)` on
-the target's loopback socket and to EOF on the dialer's stdout. The CONNECT
-egress branch the seam adds needs the same mapping on its side, which is why
-the seam draft names half-close as its own item. A wire change on a frozen
+the target's loopback socket and to EOF on the dialer's stdout. gortyn/phase-5's
+egress branch would get the same mapping for free if the frame existed, but
+it carries only ssh and does not need it (the PRD's P5-8). A wire change on a frozen
 ALPN is its own decision: either a `/1` extension that old peers ignore
 safely (they would keep today's behaviour) or a `/2`.
