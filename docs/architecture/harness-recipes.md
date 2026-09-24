@@ -933,9 +933,15 @@ sshd declared with `--ssh localhost:2222`):
   (`proxenos-agent-entrypoint --egress-connect %h %p`) and offers the key
   through the brokered agent. At `on`, the agent lists only granted keys. An
   undeclared port is refused `403` (`destination_not_in_policy`).
-- **A Unix socket binds on the virtio-fs `/harness`**, so `ControlMaster`
-  under `TMPDIR=/harness` should need no tmpfs. Full confirmation waits for the
-  first granted login.
+- **`ControlMaster` needs tmpfs; the setup links it there.** A Unix socket
+  binds on the virtio-fs `/harness`, but OpenSSH puts a master's socket in
+  place with `link()`, which virtio-fs refuses (`EBADF` on `/harness` and
+  `/workspace`; measured 2026-09-24 after the first granted login). Every
+  connection authenticated, then died at `muxserver_listen: link mux listener
+  … Bad file descriptor`, and Hermes retried: 12 served signatures for two
+  commands. The setup therefore makes `/harness/hermes-ssh` a symlink to
+  `/run/hermes-ssh` on the guest's `/run` tmpfs, fresh each launch. `TMPDIR`
+  stays on `/harness`, and `/tmp` is on the read-only rootfs.
 - **`accept-new` weakens host-key checking, and the grant is the backstop.**
   `accept-new` on Hermes's command line overrides the injected
   `StrictHostKeyChecking yes`, so an unknown host key is accepted. It is

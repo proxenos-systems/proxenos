@@ -894,7 +894,18 @@ os.replace(tmp, path)
 ///      bug), `repository` (cloned above) and `node-deps` (browser tools: it
 ///      needs a compiler and a Hermes-managed Node from `nodejs.org`, which
 ///      stays denied).
-/// 2. **Configure:** `HERMES_CONFIG_PY` rewrites the recipe-owned keys of
+/// 2. **SSH control sockets on tmpfs:** `/harness/hermes-ssh` becomes a
+///    symlink to `/run/hermes-ssh`, made fresh on the guest's `/run` tmpfs
+///    each launch. Hermes's SSH backend puts its `ControlMaster` sockets in
+///    `$TMPDIR/hermes-ssh` (no setting moves them), and OpenSSH creates a
+///    master's socket under a temporary name, then `link()`s it into place.
+///    virtio-fs refuses that `link()` (`EBADF`, measured 2026-09-24 on
+///    `/harness` and `/workspace`), so every connection authenticated and then
+///    died at `muxserver_listen`, and Hermes retried, each retry a fresh
+///    brokered signature. `TMPDIR` itself stays on `/harness` (the install
+///    needs the disk; `/tmp` is on the read-only rootfs). A per-VM `/run` also
+///    keeps two sandboxes sharing one harness folder off each other's sockets.
+/// 3. **Configure:** `HERMES_CONFIG_PY` rewrites the recipe-owned keys of
 ///    `config.yaml` from the injected env. It runs after the install because
 ///    the file comes from the installer's `config` stage.
 ///
@@ -917,6 +928,8 @@ if [ ! -x /harness/.local/bin/hermes ]; then
     bash /harness/hermes-agent/scripts/install.sh --dir /harness/hermes-agent --hermes-home "$HERMES_HOME" --non-interactive --stage "$stage"
   done
 fi
+mkdir -p /run/hermes-ssh
+[ -L /harness/hermes-ssh ] || {{ rm -rf /harness/hermes-ssh; ln -s /run/hermes-ssh /harness/hermes-ssh; }}
 /harness/hermes-agent/venv/bin/python -c '{HERMES_CONFIG_PY}'
 "#
     );
@@ -1741,6 +1754,40 @@ mod tests {
         assert!(
             script.ends_with(&format!("-c '{HERMES_CONFIG_PY}'\n")),
             "the config program is the last step: {script}"
+        );
+    }
+
+    /// Hermes's `ControlMaster` sockets must land on tmpfs: virtio-fs refuses
+    /// the `link()` OpenSSH uses to put a master's socket in place. Pins the
+    /// symlink into the guest's `/run`, made on EVERY launch (outside the
+    /// install guard, since `/run` is fresh per VM), before Hermes can run, and
+    /// with `TMPDIR` left on the harness mount.
+    #[test]
+    fn hermes_ssh_control_dir_is_a_symlink_into_guest_tmpfs() {
+        let r = hermes_broker_recipe();
+        let script = &r.setup_command.expect("hermes has a setup command")[2];
+        let guard_end = script.find("\nfi\n").expect("the install guard closes");
+        let mkdir = script
+            .find("\nmkdir -p /run/hermes-ssh\n")
+            .expect("the tmpfs dir is made");
+        let link = script
+            .find(
+                "\n[ -L /harness/hermes-ssh ] || { rm -rf /harness/hermes-ssh; \
+                 ln -s /run/hermes-ssh /harness/hermes-ssh; }\n",
+            )
+            .expect("the control dir is a symlink into /run");
+        let config = script
+            .find("/harness/hermes-agent/venv/bin/python -c '")
+            .expect("the config step");
+        assert!(
+            guard_end < mkdir && mkdir < link && link < config,
+            "every launch, after the install, before the config: {script}"
+        );
+        assert!(
+            r.extra_env
+                .iter()
+                .any(|e| e.name == "TMPDIR" && e.value == "/harness"),
+            "TMPDIR stays on the harness mount"
         );
     }
 
