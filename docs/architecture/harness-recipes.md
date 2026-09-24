@@ -850,8 +850,8 @@ Research) on the brokered OpenAI-compatible shape Pi and OpenCode share:
 `proxenos://broker`, keyless, the VM floor, `/workspace` + `/harness`. Hermes
 is an autonomous agent with memory, skills, cron, messaging gateways and an
 SSH terminal backend, so it is the harness that shows the whole containment
-story at once. `recipe register --harness hermes` builds it. It is not seeded:
-OpenCode's precedent is to seed only after a recorded live validation.
+story at once. `recipe register --harness hermes` builds it. It is not seeded
+(the decision and its reasons close this section).
 
 ### Setup: install once, configure every launch
 
@@ -1078,7 +1078,25 @@ while pinned and by the grant (`no_matching_grant`) on a first contact; no
 key material in the guest; and memory surviving a relaunch. The run also
 found and fixed the virtio-fs ControlMaster failure above. Record and
 transcripts: [`docs/prds/gortyn/results/hermes-demo.md`](../prds/gortyn/results/hermes-demo.md);
-the script: `tools/hermes-demo/demo.sh`.
+the script: `tools/hermes-demo/demo.sh` (its test sshd:
+`tools/hermes-demo/sshd/`).
+
+**Seeding decision (2026-09-24): registered, not seeded — for now.**
+OpenCode's precedent gates a seed on a recorded live validation, and the demo
+record above is that validation. `hermes` still stays unseeded, for two
+reasons the validation surfaced rather than answered:
+
+- **The model floor.** A seed uses `proxenos/default`, which routes to
+  whatever the operator has; Hermes refuses a window under 64K and needs
+  native tool calls. A seeded `hermes` on a small model fails at startup,
+  which breaks the rule that a seeded recipe works out of box.
+- **The release cadence.** The recipe pins a tag compiled into proxd, Hermes
+  releases every few days (v0.21.5 appeared during the demo), a seeded row
+  changes only through a reseed generation, and the setup never upgrades a
+  harness folder that already has Hermes.
+
+Hermes is expected to be a major integration, so how to seed it is designed
+first: [`future/0152`](../future/0152-seeding-a-harness-that-releases-faster-than-proxd.md).
 
 ## Guest images
 
