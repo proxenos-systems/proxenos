@@ -236,15 +236,16 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
   outside; other backend-specific awaited cleanup remains inside, including
   Windows helper shutdown (`docs/future/0090`).
-- Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress) holds one
-  spare descriptor across `accept(2)` — best effort, never a guarantee — absorbs
-  transient/exhaustion faults, and ends only on a fatal one, at WARN or above
-  (invariants.md).
+- Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress, the host
+  agent door) holds one spare descriptor across `accept(2)` — best effort, never
+  a guarantee — absorbs transient/exhaustion faults, and ends only on a fatal
+  one, at WARN or above (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;
-  `capability_denied` is single-sited; the presence cap is re-checked per
-  REQUEST before any upstream contact, posture-blind.
+  `capability_denied` is single-sited — tag 28, then a forward's exact-target
+  `AgentForward{[target]}`, at the ONE site every door shares; the presence cap
+  is re-checked per REQUEST before any upstream contact, posture-blind.
 - SSH-agent brokering: attribution is the LISTENER's on every local tier and the
   CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client

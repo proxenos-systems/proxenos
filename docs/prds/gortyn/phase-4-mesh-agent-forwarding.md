@@ -4082,13 +4082,14 @@ items lived in the record. The per-gate rulings close this list.
   in §The invariants delta landed with the build (4.1–4.4) except four sites,
   which the close's `docs(architecture)` commit reconciles — the Peer-signing
   exception in invariants.md's enforcement-posture rules, CLAUDE.md's
-  `agent.*` headline (`capability_denied` single-sited at the ONE site both
-  doors share) and accept-loop list (the host agent door), and mesh.md's
+  `agent.*` headline (`capability_denied` single-sited at the ONE site every
+  door shares) and accept-loop list (the host agent door), and mesh.md's
   heading range with an "Evaluated on the fleet" paragraph. Differs from the
   spec: the `Requestor::Kernel` sentence was corrected earlier, at the 4.6
   review (F-86). Pinned by `tracker.mjs lint` + `cite` (every cited name
-  resolves — an artifact check) and `proto_audited_markers_match_registered_kinds`
-  (60).
+  resolves — an artifact check; the Peer-signing sentence cites its three
+  posture pins after "pinned by", and renaming any one of them turns `cite`
+  red, each spliced) and `proto_audited_markers_match_registered_kinds` (60).
 - **P4-60c — the per-item close texts: the all-sixty audit.** Shipped: every
   P4-1 … P4-60 has a close line — the mechanical check (`for n in $(seq 1
   60) … grep -qE "^- \*\*P4-${n}[a-z]? — "`) reports nothing missing, with
