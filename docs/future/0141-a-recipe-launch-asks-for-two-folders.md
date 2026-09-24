@@ -100,3 +100,11 @@ again.
 2. If persistent, where Proxenos keeps it and when it is removed.
 3. Whether the "all-or-nothing" rule in `harness-recipes.md` and ADR 0026
    decision 6 is revised (B and C both revise it; A and D do not).
+
+**Operator direction, 2026-09-24** (raised during the Hermes demo, whose
+recipe keeps its install and its memory in the harness folder): the harness
+folder should be managed by proxd, not be an everyday user-facing choice, with
+advanced CLI commands or an explicit override for those who need to manage it.
+That leans decision 1 to **B**, persistent and proxd-managed, with the explicit
+folder kept as the override. Decisions 2 and 3 stay open, and the plan still
+settles B's open questions above.
