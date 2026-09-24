@@ -448,7 +448,8 @@ fn split_base_url(base: &str) -> Result<(String, u16), RecipeError> {
 // file and the env identical by construction. The v1.0/phase-11 provisioning
 // decision is setup_command-writes-config-from-env with NO recipe-schema change
 // (a `config_files` descriptor field is the generalization to reach for at the
-// THIRD config-file-driven harness — see `docs/architecture/harness-recipes.md`).
+// THIRD config-file-driven harness — see `docs/architecture/harness-recipes.md`;
+// evaluated when the third, Hermes, arrived: it does not fit, see its block).
 
 /// The stable id of the seeded **brokered** `pi` recipe (v1.0/phase-11).
 const PI_BROKER_RECIPE_ID: u128 = 0x5049_C0DE_0000_4000_8000_0000_0000_0001;
@@ -875,11 +876,13 @@ os.replace(tmp, path)
 ///      launcher is written last and the guard means "install completed".
 ///    - `--dir` is load-bearing: as root the installer defaults to an FHS
 ///      layout under `/usr/local/lib`, on the guest's read-only rootfs.
-///    - Skipped on purpose: `prerequisites` (its C++-compiler check aborts the
-///      stage under `set -e` in a compiler-less guest, an upstream bug; `venv`
-///      and `python-deps` install uv and Python themselves), `repository`
-///      (cloned above) and `node-deps` (browser tools: it needs a compiler and
-///      a Hermes-managed Node from `nodejs.org`, which stays denied).
+///    - Skipped on purpose: `prerequisites` (`venv` and `python-deps` install
+///      uv and Python themselves; the rest of it wants a compiler, Node, apt
+///      packages and a connectivity probe the guest doesn't have or allow; its
+///      compiler check is what aborts the one-command install, an upstream
+///      bug), `repository` (cloned above) and `node-deps` (browser tools: it
+///      needs a compiler and a Hermes-managed Node from `nodejs.org`, which
+///      stays denied).
 /// 2. **Configure:** `HERMES_CONFIG_PY` rewrites the recipe-owned keys of
 ///    `config.yaml` from the injected env. It runs after the install because
 ///    the file comes from the installer's `config` stage.

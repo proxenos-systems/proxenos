@@ -112,6 +112,13 @@ one engine kind) and `context_window_min` (absent when any window is unknown).
   backend-reported window over the pools an exact-id request is eligible for,
   absent when any is unknown — with that recipe as the acceptance consumer and
   an ADR amending ADR 0018 item 4.
+  - *Recorded case, 2026-09: the `hermes` recipe.* Hermes budgets its context
+    from the window and refuses one under 64K. With no metadata on the listing,
+    the recipe claims a fixed `context_length: 131072`. That claim is right
+    only for a model whose window is at least that large; a smaller one
+    overflows mid-task instead of being refused
+    ([`harness-recipes.md`](../architecture/harness-recipes.md) §Hermes). It
+    suffices for the demo's pinned model, so no change is made for it yet.
 - **`future/0027` lands** and the GPU engines carry throughput: revisit "use
   the faster endpoint" router-side — offload names one `PreferFastest` alias
   instead of selecting client-side, with per-model request knobs the open half
