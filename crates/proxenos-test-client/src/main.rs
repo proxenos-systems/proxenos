@@ -3158,24 +3158,25 @@ async fn recipe_register(
                 .map_err(|e| anyhow!("--credential must be a credential UUID: {e}"))
         })
         .transpose()?;
-    // Pi / OpenCode (v1.0/phase-11): brokered, keyless, OpenAI-compatible — they
-    // take none of Claude Code's variant knobs. `--model` overrides the brokered
-    // alias; everything else is rejected loudly. OpenCode is registerable here
-    // but is NOT a seeded default (best-effort local tool-calling).
-    let mut recipe = if let cli::HarnessArg::Pi | cli::HarnessArg::Opencode = harness {
+    // Pi / OpenCode (v1.0/phase-11) / Hermes: brokered, keyless,
+    // OpenAI-compatible — they take none of Claude Code's variant knobs.
+    // `--model` overrides the brokered alias; everything else is rejected
+    // loudly. Hermes is registerable here but is NOT a seeded default.
+    let mut recipe = if let cli::HarnessArg::Pi
+    | cli::HarnessArg::Opencode
+    | cli::HarnessArg::Hermes = harness
+    {
+        let value =
+            clap::ValueEnum::to_possible_value(&harness).expect("no HarnessArg variant is skipped");
+        let flag = value.get_name();
         if base_url.is_some() {
             return Err(anyhow!(
-                "--harness {} is broker-only; do not pass --base-url",
-                if matches!(harness, cli::HarnessArg::Pi) {
-                    "pi"
-                } else {
-                    "opencode"
-                }
+                "--harness {flag} is broker-only; do not pass --base-url"
             ));
         }
         if credential.is_some() {
             return Err(anyhow!(
-                "--harness pi/opencode is keyless (brokered inference strips client \
+                "--harness {flag} is keyless (brokered inference strips client \
                  auth at ingress); do not pass --credential"
             ));
         }
@@ -3185,6 +3186,7 @@ async fn recipe_register(
         let mut r = match harness {
             cli::HarnessArg::Pi => proxenos_recipes::pi_broker_recipe(),
             cli::HarnessArg::Opencode => proxenos_recipes::opencode_broker_recipe(),
+            cli::HarnessArg::Hermes => proxenos_recipes::hermes_broker_recipe(),
             cli::HarnessArg::ClaudeCode => unreachable!("guarded by the outer match"),
         };
         r.name = name.to_string();

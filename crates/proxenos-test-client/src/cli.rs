@@ -629,12 +629,13 @@ pub enum RecipeCommand {
         /// backend recipe (the `claude-code-api` shape).
         #[arg(long)]
         name: String,
-        /// Which built-in harness to register (default: `claude-code`). `pi` and
-        /// `opencode` are the v1.0/phase-11 brokered, keyless, OpenAI-compatible
-        /// recipes — they REJECT `--base-url` / `--credential` / `--interactive`
-        /// (those are claude-code-only); `--model` overrides the brokered alias.
-        /// `opencode` is registerable but NOT a seeded default (best-effort local
-        /// tool-calling — see the harness-recipes runbook).
+        /// Which built-in harness to register (default: `claude-code`). `pi`,
+        /// `opencode` (both seeded, v1.0/phase-11) and `hermes` (registerable
+        /// only) are the brokered, keyless, OpenAI-compatible recipes — they
+        /// REJECT `--base-url` / `--credential` / `--interactive` (those are
+        /// claude-code-only); `--model` overrides the brokered alias. `hermes`
+        /// refuses a model with under 64K context — see the harness-recipes
+        /// runbook.
         #[arg(long, value_enum, default_value = "claude-code")]
         harness: HarnessArg,
         /// Endpoint base-url override (`http(s)://host[:port]`, a host root
@@ -770,8 +771,8 @@ pub enum TierArg {
 }
 
 /// Which built-in harness `recipe register` builds the descriptor for. Clap
-/// renders these kebab-case (`claude-code` / `pi` / `opencode`); the `main.rs`
-/// `recipe_register` mapper picks the matching builder.
+/// renders these kebab-case (`claude-code` / `pi` / `opencode` / `hermes`); the
+/// `main.rs` `recipe_register` mapper picks the matching builder.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum HarnessArg {
     /// Claude Code (the default) — supports `--base-url` / `--credential` /
@@ -780,9 +781,13 @@ pub enum HarnessArg {
     /// Pi — brokered, keyless, OpenAI-compatible (a seeded default; this
     /// registers an operator copy under a fresh `--name`).
     Pi,
-    /// OpenCode — brokered, keyless, OpenAI-compatible. Registerable but NOT a
-    /// seeded default (best-effort local tool-calling).
+    /// OpenCode — brokered, keyless, OpenAI-compatible (a seeded default since
+    /// its local tool-calling validated live; this registers an operator copy
+    /// under a fresh `--name`).
     Opencode,
+    /// Hermes Agent — brokered, keyless, OpenAI-compatible. Registerable but NOT
+    /// a seeded default (seeding waits on a recorded live validation).
+    Hermes,
 }
 
 /// Backend engine / provider identity. Clap renders these kebab-case; the
@@ -1431,6 +1436,60 @@ mod tests {
                 .kind(),
             clap::error::ErrorKind::MissingRequiredArgument
         );
+    }
+
+    /// `--harness hermes` parses together with the rest of the Hermes demo's
+    /// register line (its `--tier` value arrives with the D7 rename).
+    #[test]
+    fn parses_recipe_register_with_harness_hermes() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "register",
+            "--name",
+            "hermes-demo",
+            "--harness",
+            "hermes",
+            "--model",
+            "qwen3.8-27b-vllm",
+            "--agent-brokering",
+            "--ssh",
+            "localhost:2222",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Recipe(RecipeCommand::Register {
+                harness,
+                model,
+                agent_brokering,
+                ssh,
+                ..
+            }) => {
+                assert!(matches!(harness, HarnessArg::Hermes), "{harness:?}");
+                assert_eq!(model.as_deref(), Some("qwen3.8-27b-vllm"));
+                assert!(agent_brokering);
+                assert_eq!(ssh, ["localhost:2222"]);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    /// The `--harness` values are the names operators type and the runbooks
+    /// print; clap derives them from the variant names, so a variant rename
+    /// (`Hermes` → `HermesAgent`) would silently change one. Pin the set.
+    #[test]
+    fn harness_values_are_the_documented_names() {
+        use clap::ValueEnum as _;
+        let names: Vec<String> = HarnessArg::value_variants()
+            .iter()
+            .map(|v| {
+                v.to_possible_value()
+                    .expect("no variant is skipped")
+                    .get_name()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(names, ["claude-code", "pi", "opencode", "hermes"]);
     }
 
     #[test]
