@@ -782,12 +782,17 @@ const HERMES_GIT_TAG: &str = "v2026.9.21";
 /// EVERY launch to point Hermes at the broker. It edits
 /// `$HERMES_HOME/config.yaml` in place.
 ///
-/// - **Recipe-owned keys are rewritten:** `model.{provider, default, base_url,
-///   api_key, context_length}` and `terminal.cwd`. A missing key is appended to
-///   its block, and a missing block to the file. Every other line is the
-///   operator's, so settings made through `hermes config set` or `hermes model`
-///   survive a relaunch. That is why OpenCode's whole-file heredoc is the wrong
-///   tool here.
+/// - **The five `model` keys are re-asserted every launch:** `provider`,
+///   `default`, `base_url`, `api_key`, `context_length`. A missing key is
+///   appended to its block, and a missing block to the file.
+/// - **`terminal.cwd` is only a default.** The program writes `/workspace` while
+///   the key is absent or still holds one of Hermes's placeholders (`.`, `auto`,
+///   `cwd`, empty). Any other value is the operator's and is kept: Hermes
+///   applies `terminal.cwd` to its SSH backend too, as the REMOTE directory, so
+///   re-asserting `/workspace` would break an SSH setup on every relaunch.
+/// - **Every other line is the operator's**, so settings made through
+///   `hermes config set` or `hermes model` survive a relaunch. That is why
+///   OpenCode's whole-file heredoc is the wrong tool here.
 /// - **Values come from the injected env at runtime** (`os.environ`), Pi's
 ///   `node -e` mechanism: `$OPENAI_MODEL` / `$OPENAI_BASE_URL` stay the single
 ///   source of truth, and the broker sentinel's launch-time translation never
@@ -800,7 +805,7 @@ const HERMES_GIT_TAG: &str = "v2026.9.21";
 ///   carries ids only (`docs/future/0115`), and Hermes's own fallback for an
 ///   unknown custom endpoint is 256K. 131072 is the demo model's window (odin's
 ///   `qwen3.8-27b-vllm`). Hermes refuses a window under 64K.
-/// - **`terminal.cwd: /workspace`:** otherwise Hermes's local tools work in
+/// - **The `/workspace` default:** otherwise Hermes's local tools work in
 ///   `/harness`, not the project (seen in the 2026-09-24 probe).
 ///
 /// Shape rules, each load-bearing:
@@ -825,6 +830,11 @@ want = {
     },
     "terminal": {"cwd": json.dumps("/workspace")},
 }
+def owned(key, rest):
+    if key != "cwd":
+        return True
+    value = re.match(r"\s*(\"[^\"]*\"|[^\s#]*)", rest).group(1)
+    return value.strip("\"" + chr(39)) in ("", ".", "auto", "cwd")
 out, block, seen, found = [], None, set(), set()
 def close():
     if block:
@@ -839,12 +849,13 @@ for line in text.splitlines():
             found.add(block)
             line = block + ":"
     elif block:
-        key = re.match(r"  ([A-Za-z_][A-Za-z0-9_]*):", line)
+        key = re.match(r"  ([A-Za-z_][A-Za-z0-9_]*):(.*)", line)
         if key and key.group(1) in want[block]:
             if key.group(1) in seen:
                 continue
             seen.add(key.group(1))
-            line = "  %s: %s" % (key.group(1), want[block][key.group(1)])
+            if owned(key.group(1), key.group(2)):
+                line = "  %s: %s" % (key.group(1), want[block][key.group(1)])
     out.append(line)
 close()
 for name in want:
@@ -1742,6 +1753,25 @@ mod tests {
             !py.contains("OPENAI_API_KEY"),
             "keyless: the placeholder key is not written into the config: {py}"
         );
+    }
+
+    /// `terminal.cwd` is a DEFAULT, not an override: the program writes
+    /// `/workspace` only while the key is absent or holds one of Hermes's
+    /// placeholders, and keeps any other value. Hermes applies `terminal.cwd`
+    /// to its SSH backend as the REMOTE directory, so re-asserting it would
+    /// break an operator's SSH setup on every relaunch. Pins the gate and the
+    /// placeholder set; the five `model` keys stay unconditional (the gate
+    /// passes every key but `cwd`).
+    #[test]
+    fn hermes_terminal_cwd_is_a_default_not_an_override() {
+        let py = HERMES_CONFIG_PY;
+        for token in [
+            "def owned(key, rest):\n    if key != \"cwd\":\n        return True\n",
+            "in (\"\", \".\", \"auto\", \"cwd\")",
+            "            if owned(key.group(1), key.group(2)):\n                line = ",
+        ] {
+            assert!(py.contains(token), "missing {token:?}: {py}");
+        }
     }
 
     /// `HERMES_CONFIG_PY` is embedded as `python -c '<py>'`, so one single

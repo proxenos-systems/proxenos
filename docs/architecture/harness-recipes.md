@@ -510,7 +510,7 @@ Two mechanisms realize that, per harness:
   mutually exclusive, not layered.
 - **Hermes** (registered, not seeded — §"Hermes Agent") uses Pi's mechanism:
   the install's own Python reads `os.environ` at runtime. Its reason differs:
-  it edits six keys inside a file the installer creates, and the operator owns
+  it edits a few keys inside a file the installer creates, and the operator owns
   the rest, so a whole-file heredoc would clobber the operator's settings.
 
 **Provisioning decision (recorded): setup_command-writes-config-from-env, NO
@@ -537,7 +537,7 @@ that resolves to "not yet":
 - **Evaluated at the third harness (Hermes, 2026-09): still "not yet".** A
   `config_files` template writes whole files when the sandbox is created,
   before setup runs. Hermes's config is created by its installer during setup,
-  and the recipe owns only six keys in it. The field would not serve the case
+  and the recipe owns only a few keys in it. The field would not serve the case
   that triggered the review, so `setup_command` stays the mechanism. The second
   trigger, a config a `setup_command` genuinely can't express, has not fired.
 
@@ -838,21 +838,24 @@ fi
   the 600 s setup cap.
 
 **Configure.** `HERMES_CONFIG_PY` runs with the venv's Python on every launch,
-after the install that creates the file. It rewrites the six keys the recipe
-owns in `$HERMES_HOME/config.yaml`, in place, from the injected env:
+after the install that creates the file. It edits `$HERMES_HOME/config.yaml` in
+place, from the injected env:
 
-| Key | Value |
-|---|---|
-| `model.provider` | `"custom"` |
-| `model.default` | `$OPENAI_MODEL` |
-| `model.base_url` | `$OPENAI_BASE_URL` |
-| `model.api_key` | `""` |
-| `model.context_length` | `131072` |
-| `terminal.cwd` | `"/workspace"` |
+| Key | Value | When |
+|---|---|---|
+| `model.provider` | `"custom"` | every launch |
+| `model.default` | `$OPENAI_MODEL` | every launch |
+| `model.base_url` | `$OPENAI_BASE_URL` | every launch |
+| `model.api_key` | `""` | every launch |
+| `model.context_length` | `131072` | every launch |
+| `terminal.cwd` | `"/workspace"` | only while absent or a placeholder (`.`, `auto`, `cwd`, empty) |
 
 - **Every other line is the operator's.** A setting made with
-  `hermes config set` or `hermes model` survives a relaunch, except these six
-  keys, which the env re-asserts.
+  `hermes config set` or `hermes model` survives a relaunch, except the five
+  `model` keys, which the env re-asserts.
+- **`terminal.cwd` is a default, not an override.** Hermes applies it to its
+  SSH backend too, as the remote directory, so a value the operator set (an SSH
+  host's `/home/demo`, say) is kept across relaunches.
 - **A missing key or block is added.** A missing file is re-seeded from the
   install's template.
 - **Values are `json.dumps`-quoted**, so any model id stays valid YAML.
@@ -861,7 +864,7 @@ owns in `$HERMES_HOME/config.yaml`, in place, from the injected env:
 - **Keyless.** `provider: custom` with an empty key is Hermes's
   OpenAI-compatible endpoint. The broker strips client auth at ingress anyway,
   and the injected `OPENAI_API_KEY` placeholder is not written into the file.
-- **`terminal.cwd: /workspace`.** Without it Hermes's local tools work in
+- **Why the `/workspace` default.** Without it Hermes's local tools work in
   `/harness` (its `HOME`), not the project. The probe saw exactly that.
 
 ### The model: at least 64K context and native tool calls
