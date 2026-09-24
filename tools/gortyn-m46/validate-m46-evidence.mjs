@@ -133,9 +133,10 @@ function context(dir, fail) {
   const rows = (seat, window) => {
     const key = `${seat}-${window}`;
     if (cache.has(key)) return cache.get(key);
-    const path = join(dir, `${PREFIX}-${seat}-${window}-audit.jsonl`);
+    const name = window === "demo" ? `${PREFIX}-demo-audit-${seat}.jsonl` : `${PREFIX}-${seat}-${window}-audit.jsonl`;
+    const path = join(dir, name);
     let out = null;
-    if (!existsSync(path)) fail(`the ${seat} ${window} harvest is missing (${PREFIX}-${seat}-${window}-audit.jsonl)`);
+    if (!existsSync(path)) fail(`the ${seat} ${window} harvest is missing (${name})`);
     else {
       try {
         out = readFileSync(path, "utf8").split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l));
@@ -539,7 +540,19 @@ function deriveCheckpoint(ctx) {
   // The Checkpoint's inputs over the whole 4.6 window, per key-holding seat.
   const cross = {};
   for (const seat of ["odin-dev", "mac-dev"]) {
-    const rows = ["w1", "w2"].flatMap((w) => (existsSync(join(ctx.dir, `${PREFIX}-${seat}-${w}-audit.jsonl`)) ? ctx.rows(seat, w) ?? [] : []));
+    // The final demo was harvested separately, after w1's bookmark closed.
+    // Include it, counting a row once if harvests overlap on the same chain.
+    const bySequence = new Map();
+    for (const window of ["w1", "w2", "demo"]) {
+      for (const row of ctx.rows(seat, window) ?? []) {
+        const prior = bySequence.get(row.sequence);
+        if (prior && JSON.stringify(prior) !== JSON.stringify(row)) {
+          fail(`${seat}: two harvests disagree at sequence ${row.sequence}`); return null;
+        }
+        bySequence.set(row.sequence, row);
+      }
+    }
+    const rows = [...bySequence.values()];
     const signs = rows.filter((r) => r.event_kind === "agent.request" && r.payload.direction === "served" && r.payload.message_type === SSH_AGENTC_SIGN_REQUEST);
     const denied = {};
     for (const r of rows) if (r.event_kind === "grant.denied" && r.payload.class === "ssh-signing" && r.payload.presenting_endpoint_id) denied[r.payload.reason] = (denied[r.payload.reason] ?? 0) + 1;

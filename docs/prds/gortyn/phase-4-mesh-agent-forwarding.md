@@ -34,7 +34,7 @@
 > smoothed RTT — `path_report` names no connection kind (`future/0138`).
 > **The relayed-idle residual is answered, not open**: the demo's flipped
 > phase read `relay` on both of R's connections and both survived. **The
-> Checkpoint's N was scheduled, never organic**: all 131 forwarded signs of
+> Checkpoint's N was scheduled, never organic**: all 134 forwarded signs of
 > 4.6 belong to a scheduled leg. **Firecracker was not exercised for
 > forwarding** (decision 13): the fleet legs cover the AVF and container
 > dialing tiers and the host door. **Windows has no tier**: the tenant is not
@@ -3937,7 +3937,7 @@ items lived in the record. The per-gate rulings close this list.
   [future/0138](../../future/0138-path-report-names-no-connection-kind.md)).
   Pinned by `derivation.legs.g5` in `M4.6.jsonl`, re-derived from
   `M4.6-g5-*` and the w1 harvests by the `m46-evidence` suite; the instrument's
-  discrimination is its self-test (155 mutations refused, the count a
+  discrimination is its self-test (156 mutations refused, the count a
   literal) — the record's §G5.
 - **P4-55b — the non-requester refusal, in the same run.** OBSERVED: X — a
   member at epoch 23, armed, named by no record — ran ONE `ssh-add -l`
@@ -4691,10 +4691,10 @@ a stock `ssh-agent`) served 20 of 20 at the key holder's `duration_us`
 p50/p95 929 / 1,372 µs; the container tier (a sandbox on odin-dev, K′ =
 mac-dev through Bitwarden at `on`) served 20 of 20 at 7,622 / 11,466 µs — the
 upstream dominates, as phase 3 measured. **No denial in either tier.** Over
-both 4.6 windows the two key-holding seats served **131 forwarded signs** —
-odin-dev 110 for one requester (mac-dev), mac-dev 21 for one (odin-dev) —
+both 4.6 windows, including the demo's separate harvest, the two key-holding seats served **134 forwarded signs** —
+odin-dev 113 for one requester (mac-dev), mac-dev 21 for one (odin-dev) —
 with two denials, both scheduled (X's `no_matching_grant`, P4-55b; the
-budget's `budget_exhausted`, P4-57a), and every one of the 131 belongs to a
+budget's `budget_exhausted`, P4-57a), and every one of the 134 belongs to a
 scheduled leg. Path kinds are not read per tier: the tiers dialed over the
 LAN, and `path_report` names no connection kind (future/0138). What that
 decides: forwarding works on both dialing tiers and both key-holding seats
@@ -4738,7 +4738,7 @@ fleet-ops window:** `results/M4-fleet-ops.md` + `transcripts/M4-ops-*`
 minors) and `future/0133`–`0137`. **4.6:** the test-client's
 `presenting_endpoint_id` on both `agent.*` decoders; `tools/gortyn-m46/`
 (the drivers, the askpass hold instrument `hold-agent.sh` with its
-`hold-proxy.mjs` fallback, `run-m46.sh`, the validator with its 155-mutation
+`hold-proxy.mjs` fallback, `run-m46.sh`, the validator with its 156-mutation
 self-test, the `m46-selftest` and `m46-evidence` suites); the joint demo's
 `demo.sh` + `demo-extract.mjs` and its asciinema recording; frigg's refresh
 onto the generation layout (`transcripts/M4.6-frigg-refresh-*`) and its

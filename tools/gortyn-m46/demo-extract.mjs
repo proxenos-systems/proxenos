@@ -437,7 +437,7 @@ export function syntheticDemo() {
     [[27, 0], [11, 1], [13, 2]].forEach(([mt, ix]) => {
       rRows.push(row(rs++, at, "agent.request", { direction: "dialed", peer_device_uuid: K, correlation_id: c, message_type: mt, request_index: ix, outcome: "served", presenting_endpoint_id: "" }));
       if (mt === 13) kRows.push(row(ks++, at, "grant.allowed", { grant_id: DEMO_GRANT, class: "ssh-signing", enforcement_point: "ssh_signing", counted: true, advisory: false, peer_device_uuid: R }));
-      kRows.push(row(ks++, at, "agent.request", { direction: "served", peer_device_uuid: R, correlation_id: c, message_type: mt, request_index: ix, outcome: "served", presenting_endpoint_id: ENDPOINT_HEX["mac-dev"] }));
+      kRows.push(row(ks++, at, "agent.request", { direction: "served", peer_device_uuid: R, correlation_id: c, message_type: mt, request_index: ix, outcome: "served", duration_us: 1500, presenting_endpoint_id: ENDPOINT_HEX["mac-dev"] }));
     });
     rRows.push(row(rs++, at, "agent.connection_closed", { direction: "dialed", peer_device_uuid: K, correlation_id: c, reason: "eof", requests: 3, presenting_endpoint_id: "" }));
     kRows.push(row(ks++, at, "agent.connection_closed", { direction: "served", peer_device_uuid: "", correlation_id: c, reason: "eof", requests: 3, presenting_endpoint_id: ENDPOINT_HEX["mac-dev"] }));

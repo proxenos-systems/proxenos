@@ -513,6 +513,11 @@ export const MUTATIONS = [
   ["g6 detach the twin listed nothing", (B) => { B.F["M4.6-g6-detach-twin.json"].stderr = ""; }, "g6 detach: the detach twin exited 1"],
   ["g6 detach X's twin reason", (B) => { find(B, "x-w2", byCorr("c-de-twin", 11)).payload.reason = "no_matching_grant"; }, "expected one refused peer_unreachable"],
   ["g6 detach K still answers X", opt({ kRowForXAfter25: true }), "K row(s) for X after epoch 25"],
+  ["checkpoint conflicting overlapping harvest", (B) => {
+    const ix = B.H["odin-dev-w1"].findIndex((r) => r.event_kind === "agent.request" && r.payload.message_type === 13);
+    const row = B.H["odin-dev-w1"][ix];
+    B.F["M4.6-demo-audit-odin-dev.jsonl"].push({ sequence: 24_200 + ix, ...row, payload: { ...row.payload, duration_us: 0 } });
+  }, "two harvests disagree at sequence"],
   // The demo.
   ["demo a witness missing", (B) => { B.F["M4.6-demo.cast"] = undefined; }, "demo: missing witness file"],
   ["demo the typescript empty", (B) => { B.F["M4.6-demo-typescript.txt"] = "  \n"; }, "the typescript is empty"],
@@ -556,7 +561,7 @@ export const RECORD_MUTATIONS = [
 
 /// A LITERAL: 145 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 155;
+export const EXPECTED_MUTATIONS = 156;
 
 // --- the runner ---------------------------------------------------------------
 
@@ -586,6 +591,22 @@ export function selfTest() {
     assert.equal(rJumped.derivation.legs.g5.net_us.p95, 1000 - 1400, "the path term is K's, untouched by R's jump");
     assert.equal(L.budget.control_signs_incl_g5, 32 + 25 + 20, "window 1's control signs on K: G5's, the budget's, the Checkpoint's AVF tier");
     assert.equal(L.checkpoint.total_forwarded_signs, 40);
+    assert.equal(L.checkpoint.cross_seat_sign_ops["odin-dev"].served_signs, 101,
+      "the whole-window count includes the demo's three signs in its separate harvest");
+    {
+      // A separate harvest may overlap the window's chain; the shared sign
+      // must contribute exactly once, including to its latency distribution.
+      const rows = readFileSync(join(dir, "M4.6-odin-dev-w1-audit.jsonl"), "utf8").trim().split("\n").map((s) => JSON.parse(s));
+      const shared = rows.find((r) => r.event_kind === "agent.request" && r.payload.message_type === 13);
+      const path = join(dir, "M4.6-demo-audit-odin-dev.jsonl");
+      const original = readFileSync(path, "utf8");
+      writeFileSync(path, original + JSON.stringify(shared) + "\n");
+      const overlap = derive(dir);
+      assert.deepEqual(overlap.problems, []);
+      assert.deepEqual(overlap.derivation.legs.checkpoint.cross_seat_sign_ops, L.checkpoint.cross_seat_sign_ops,
+        "overlapping harvests count each chain row once");
+      writeFileSync(path, original);
+    }
     assert.equal(L.g6_omission.k.close_requests, 3, "two rows + the cancelled sign");
     assert.equal(L.g6_omission.k.close_reason, "mesh_closed");
     assert.deepEqual(L.g6_omission.twin.identities_after, { answered: 2, withheld: 2 }, "exactly one key fewer than the held stream's 3/1");
