@@ -723,8 +723,29 @@ function deriveG6(ctx, leg, nonReq) {
     if (after.identities_withheld !== before.identities_withheld + 1 || after.identities_answered !== before.identities_answered - 1) {
       fail(`K's identities answer to the twin is {answered ${after.identities_answered}, withheld ${after.identities_withheld}} against the held stream's {answered ${before.identities_answered}, withheld ${before.identities_withheld}} — expected exactly one key fewer (the omitted one)`); return null;
     }
-    twinBlock = { exit: twin.exit, identities_before: { answered: before.identities_answered, withheld: before.identities_withheld }, identities_after: { answered: after.identities_answered, withheld: after.identities_withheld }, control_exit: twin.control?.exit ?? null };
-    if (twin.control && twin.control.exit !== 0) { fail(`the control sign after the omission exited ${twin.control.exit}`); return null; }
+    // The unaffected key must actually sign after the omission, on a stream
+    // opened after the held connection closed. An exit stamp alone could
+    // describe another authentication path; require its clean R/K twins and
+    // K's enforcing, uncounted control verdict after the install/release.
+    if (!twin.control) { fail("the control sign after the omission is missing"); return null; }
+    if (twin.control.exit !== 0) { fail(`the control sign after the omission exited ${twin.control.exit}`); return null; }
+    const controlLo = isoUs(twin.control.t_start), controlHi = isoUs(twin.control.t_end);
+    const twinEnd = isoUs(twin.t_end);
+    if (controlLo == null || controlHi == null || twinEnd == null || controlLo < twinEnd || controlHi < controlLo) { fail("control brackets must follow the omission twin on R's clock"); return null; }
+    const controlStreams = dialedStreamsIn(dRows, K, controlLo, controlHi);
+    if (controlStreams.length !== 1) { fail(`control has ${controlStreams.length} dialed streams, expected one`); return null; }
+    const rProblem = cleanStreamProblem(controlStreams[0]);
+    if (rProblem) { fail(`control on R: ${rProblem}`); return null; }
+    let controlTwins;
+    try { controlTwins = twinsOf(controlStreams, kRows); } catch (e) { fail(`control streams do not join: ${e.message}`); return null; }
+    const controlK = controlTwins.kStreams[0];
+    if (controlTwins.kStreams.length !== 1 || controlK.requests.some((r) => r.payload.peer_device_uuid !== R || r.sequence <= inst.sequence || tsOf(r) < isoUs(hold.t_release))) { fail("control is not R's post-release stream on K"); return null; }
+    const kProblem = cleanStreamProblem(controlK);
+    if (kProblem) { fail(`control on K: ${kProblem}`); return null; }
+    const controlSign = streamShape(controlK).sign[0];
+    const verdictProblem = allowProblem(kRows, controlSign, FORWARDING_RECORDS.control.grant_id, false);
+    if (verdictProblem) { fail(`control on K: ${verdictProblem}`); return null; }
+    twinBlock = { exit: twin.exit, identities_before: { answered: before.identities_answered, withheld: before.identities_withheld }, identities_after: { answered: after.identities_answered, withheld: after.identities_withheld }, control_exit: twin.control.exit, control_sign_sequence: controlSign.sequence };
   } else {
     if (twin.exit !== 1 || !/agent refused operation/.test(twin.stderr ?? "")) { fail(`the detach twin exited ${twin.exit} saying ${JSON.stringify(twin.stderr)}, expected 1 with "agent refused operation"`); return null; }
     const xRefused = dRows.filter((r) => r.event_kind === "agent.request" && within(tsOf(r), isoUs(twin.t_start), isoUs(twin.t_end) + CLOSE_SLACK_US));

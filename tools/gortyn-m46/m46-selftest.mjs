@@ -502,6 +502,22 @@ export const MUTATIONS = [
   ["g6 omission the twin signed", (B) => { B.F["M4.6-g6-omission-twin.json"].exit = 0; }, "the omission twin exited 0"],
   ["g6 omission the twin was offered the key", (B) => { find(B, "odin-dev-w2", byCorr("c-om-twin", 11)).payload.identities_withheld = 0; }, "expected exactly one key fewer"],
   ["g6 omission the control sign failed", (B) => { B.F["M4.6-g6-omission-twin.json"].control.exit = 255; }, "the control sign after the omission exited 255"],
+  ["g6 omission no control run", (B) => { delete B.F["M4.6-g6-omission-twin.json"].control; }, "the control sign after the omission is missing"],
+  ["g6 omission control exit without rows", (B) => {
+    for (const seat of ["mac-dev-w2", "odin-dev-w2"]) B.H[seat] = B.H[seat].filter((r) => r.payload.correlation_id !== "c-om-ctrl");
+  }, "control has 0 dialed streams"],
+  ["g6 omission control before the twin", (B) => { B.F["M4.6-g6-omission-twin.json"].control.t_start = iso(at(W2, 29)); }, "control brackets must follow the omission twin"],
+  ["g6 omission control refused on R", (B) => { find(B, "mac-dev-w2", byCorr("c-om-ctrl", 13)).payload.outcome = "refused"; }, "control on R: stream c-om-ctrl has a request not served"],
+  ["g6 omission control without K's twin", (B) => { B.H["odin-dev-w2"] = B.H["odin-dev-w2"].filter((r) => r.payload.correlation_id !== "c-om-ctrl"); }, "control streams do not join"],
+  ["g6 omission control for another requester", (B) => { find(B, "odin-dev-w2", byCorr("c-om-ctrl", 11)).payload.peer_device_uuid = X; }, "control is not R's post-release stream on K"],
+  ["g6 omission control before the install", (B) => {
+    const rows = B.H["odin-dev-w2"], control = rows.filter((r) => r.payload.correlation_id === "c-om-ctrl");
+    B.H["odin-dev-w2"] = [...control, ...rows.filter((r) => r.payload.correlation_id !== "c-om-ctrl")];
+  }, "control is not R's post-release stream on K"],
+  ["g6 omission control counted", (B) => {
+    const rows = B.H["odin-dev-w2"], sign = find(B, "odin-dev-w2", byCorr("c-om-ctrl", 13));
+    rows[rows.indexOf(sign) - 1].payload.counted = true;
+  }, "control on K: served sign"],
   // G6 detach.
   ["g6 detach no close this seat dialed", (B) => { B.F["M4.6-g6-detach-mesh-log-x.txt"] = B.F["M4.6-g6-detach-mesh-log-x.txt"].replace("direction=we_dialed", "direction=they_dialed"); B.F["M4.6-g6-detach-dial.json"].close_line = B.F["M4.6-g6-detach-mesh-log-x.txt"].split("\n")[0]; }, "no attributed close of a connection this seat dialed"],
   ["g6 detach X tore itself down", (B) => { B.F["M4.6-g6-detach-mesh-log-x.txt"] = B.F["M4.6-g6-detach-mesh-log-x.txt"].replaceAll('reason=peer_closed(code=2, reason="revoked")', "reason=revoked"); }, "shows no peer_closed(code=2, reason=\"revoked\")"],
@@ -561,7 +577,7 @@ export const RECORD_MUTATIONS = [
 
 /// A LITERAL: 145 transcript mutations + 8 record mutations + the two-line
 /// record + an edited witness. Move it only together with the tables, never to make a red go away.
-export const EXPECTED_MUTATIONS = 156;
+export const EXPECTED_MUTATIONS = 164;
 
 // --- the runner ---------------------------------------------------------------
 

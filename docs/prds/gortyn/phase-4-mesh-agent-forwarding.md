@@ -3937,7 +3937,7 @@ items lived in the record. The per-gate rulings close this list.
   [future/0138](../../future/0138-path-report-names-no-connection-kind.md)).
   Pinned by `derivation.legs.g5` in `M4.6.jsonl`, re-derived from
   `M4.6-g5-*` and the w1 harvests by the `m46-evidence` suite; the instrument's
-  discrimination is its self-test (156 mutations refused, the count a
+  discrimination is its self-test (164 mutations refused, the count a
   literal) — the record's §G5.
 - **P4-55b — the non-requester refusal, in the same run.** OBSERVED: X — a
   member at epoch 23, armed, named by no record — ran ONE `ssh-add -l`
@@ -4738,7 +4738,7 @@ fleet-ops window:** `results/M4-fleet-ops.md` + `transcripts/M4-ops-*`
 minors) and `future/0133`–`0137`. **4.6:** the test-client's
 `presenting_endpoint_id` on both `agent.*` decoders; `tools/gortyn-m46/`
 (the drivers, the askpass hold instrument `hold-agent.sh` with its
-`hold-proxy.mjs` fallback, `run-m46.sh`, the validator with its 156-mutation
+`hold-proxy.mjs` fallback, `run-m46.sh`, the validator with its 164-mutation
 self-test, the `m46-selftest` and `m46-evidence` suites); the joint demo's
 `demo.sh` + `demo-extract.mjs` and its asciinema recording; frigg's refresh
 onto the generation layout (`transcripts/M4.6-frigg-refresh-*`) and its
