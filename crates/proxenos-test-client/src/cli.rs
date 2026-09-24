@@ -670,8 +670,8 @@ pub enum RecipeCommand {
         /// tier (role mounts are guest tmpfs scratch unless `--workspace` /
         /// `--harness` supply host paths at launch — byzantion/9.5); on
         /// macOS/Windows the platform sandbox is already a VM, so both values
-        /// run the same VM there. Rejected with `--interactive` (that runbook
-        /// is recorded container-only).
+        /// run the same VM there. Applies to `--interactive` too (the
+        /// subscription runbook was widened to the VM tier on 2026-09-24).
         #[arg(long, value_enum, default_value = "container")]
         tier: TierArg,
         /// Broker the operator's SSH agent into this recipe's sandbox (every

@@ -441,24 +441,94 @@ pipeline is the arbitrage pattern the enforcement targets. The refusal is
 conservative by construction — if the posture relaxes, the refusal is one
 guard to lift; the reverse migration would be a breach cleanup.)
 
-The compliant pattern is a **mount, not a credential**:
+The compliant pattern is a **mount, not a credential**: Claude Code's own
+login state lives in its `HOME`, which is the recipe's `harness` folder, and
+Claude Code manages its own token lifecycle from its own files. Proxenos never
+reads them, and there are **no `credential_handles`** — nothing for the broker
+to hold.
 
-- Mount a host config dir carrying Claude Code's own state (its `~/.claude*`
-  OAuth/refresh material) at the recipe's `HOME` — e.g. bind the dir as the
-  Work mount, or add a dedicated mount role. Claude Code manages its own
-  token lifecycle from its own files; Proxenos never reads them.
-- Allow-list the OAuth/refresh + API hosts in the recipe's egress policy
-  (as of 2026-06-10: `api.anthropic.com`, `console.anthropic.com`,
-  `claude.ai` — verify against the official client's current docs when
-  registering). CONNECT passthrough means the egress proxy never sees the
-  token either.
-- **No `credential_handles`** — there is nothing for the broker to hold.
+**Decision (2026-09-24, operator): the runbook covers the VM tier.** It was
+recorded container-only at byzantion/8.3, and since byzantion/9.3 that was a
+normative choice rather than a capability limit (invariants.md §Sandboxing,
+the VM-floor bullet). The operator widened it: a subscription dev sandbox runs
+on the virtualized tier like every other harness, and
+`recipe register --interactive --tier virtualized` is accepted. What persists
+depends on how the tier realizes the `harness` role:
+
+| Tier | `harness` folder | The login |
+|---|---|---|
+| Linux container, macOS AVF | a host folder (bind / virtio-fs) | persists across launches |
+| Linux Firecracker, Windows HCS | VM-private scratch, always | per launch — `/login` again each time |
+
+**The dev-sandbox recipe** (a documented shape; **not yet live-validated**):
+
+- **`proxenos://broker` with `api_flavor: openai_compatible`.** The OpenAI
+  flavor is the trick. A brokered recipe injects its flavor's three variables
+  and `extra_env` cannot override them, so the Anthropic flavor would set
+  `ANTHROPIC_BASE_URL` and repoint Claude Code's own inference at the broker.
+  The OpenAI flavor injects none of `ANTHROPIC_*`: Claude Code talks to
+  Anthropic on the subscription, its OAuth bearer never reaches proxd, and
+  the per-sandbox channel still exists (it depends on the base URL, not the
+  flavor), so tools inside the sandbox — `tools/offload` — can reach local and
+  fleet models at `127.0.0.1:52002`. `OPENAI_MODEL` is injected unless the
+  model is cleared; nothing reads it.
+- **Setup** `npm install -g @anthropic-ai/claude-code`; **entrypoint** `claude`.
+- **`extra_env`**: `PROXENOS_ENDPOINT=http://127.0.0.1:52002` (no `/v1`; nothing
+  injects it — `tools/offload/README.md`) and
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (turns off telemetry and other
+  optional traffic). Keep `extra_env` short: every entry rides the kernel
+  command line on the VM tiers (`future/0144`).
+- **Egress** (per Claude Code's network-config documentation, read
+  2026-09-24; re-check when registering): required `api.anthropic.com`,
+  `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;
+  `console.anthropic.com` is gone), on top of the brokered base's npm and
+  GitHub hosts. Optional: `mcp-proxy.anthropic.com` (claude.ai connectors),
+  `*.frame.claudeusercontent.com` (Artifacts), `code.claude.com` (docs),
+  `raw.githubusercontent.com` (changelog), `downloads.claude.ai` (plugins).
+  CONNECT passthrough means the egress proxy never sees the token.
+- **Registering it.** The CLI builds the OpenAI-flavor brokered shape
+  (`recipe register --harness pi --tier virtualized`, plus any `--ssh` rows and
+  `--agent-brokering`, which only the CLI sets); the app then edits the
+  entrypoint, setup, `extra_env` and hosts. Do it in that order: a CLI
+  re-register discards the app's edits (`future/0142`).
+
+**Logging in: `/login` inside the guest.** On macOS, Claude Code keeps its
+token in the Keychain item `Claude Code-credentials`, and there is no
+`~/.claude/.credentials.json` to mount, so the host's login cannot be carried
+in. Launch the recipe, attach (the app's terminal pane), run `claude`, and
+complete `/login` in the browser; the file lands in
+`/harness/.claude/.credentials.json`, which on a binding tier is the host
+folder. **That folder now holds a subscription token in plaintext**: treat it
+as a secret, do not put it inside a project tree, and do not share it between
+recipes.
+
+**Known gaps**, each a reason a guest session differs from the host one:
+
+- User-level config does not carry over: host hooks name `/Users/…` paths and
+  `exec python3` (the guest has no Python), so they fail open; the statusline
+  command is a host path; memory is keyed by project path (`-workspace` in the
+  guest, not the host's checkout path); plugins such as `rust-analyzer-lsp`
+  need their binary inside the guest.
+- Toolchains install into the `harness` folder as userland — rustup (hosts
+  `static.rust-lang.org`, `sh.rustup.rs`, `index.crates.io`,
+  `static.crates.io`, `*.githubusercontent.com`) and pixi/conda-forge for the
+  C toolchain, `protoc`, z3, libseccomp, dbus, Python, rsync and tmux. The
+  pixi route is unverified.
+- tmux, and any ssh ControlMaster, need a writable tmpfs the AVF guest does
+  not provide (`future/0151`).
+- `remote-gate` cannot run from a sandbox until fleet seats are reachable from
+  one (the sandbox → mesh SSH candidate, `docs/prds/gortyn/README.md`) and the
+  guest has rsync.
 
 **Normative: subscription auth is interactive-recipe-only — NEVER
 strategos/automation-driven.** A flat-rate subscription token driving
 automated agent loops is precisely the pattern the upstream enforcement
 targets; Proxenos will not route automation through it. Automation uses
-`claude-code-api` (metered, brokered) or local inference.
+`claude-code-api` (metered, brokered) or local inference. **Ruling
+(2026-09-24, operator):** a headless `claude -p` that the interactive
+session itself spawns — `/draft-critic`, `offload stage` — is allowed only
+when the operator initiated it from that session; nothing schedules, loops or
+fans out `claude -p` on the subscription.
 
 ## Additional brokered harnesses — Pi and OpenCode (v1.0/phase-11)
 

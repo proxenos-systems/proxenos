@@ -29,6 +29,16 @@ it. The commit that bumps the workspace version moves those entries under a new
   already registered are unaffected, because they store the tier, not the
   word. The wire and code identifiers (`ISOLATION_TIER_SEPARATE_KERNEL`,
   `IsolationTier::SeparateKernel`) are unchanged.
+- **`recipe register --interactive --tier virtualized` is accepted.** The
+  Claude Code subscription runbook now covers the VM tier (operator decision,
+  2026-09-24), so the interactive-broker variant can request the VM floor; it
+  still defaults to the container tier. The runbook itself is rewritten: log
+  in with `/login` inside the guest (on macOS the host's login is in the
+  Keychain and cannot be mounted), use the OpenAI flavor so Claude Code keeps
+  its own inference on the subscription, and allow `api.anthropic.com`,
+  `claude.ai` and `platform.claude.com`. See
+  [`harness-recipes.md`](docs/architecture/harness-recipes.md)
+  §`claude-code-subscription`.
 
 ### Fixed
 

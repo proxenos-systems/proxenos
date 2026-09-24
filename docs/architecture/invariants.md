@@ -1987,11 +1987,12 @@ See also `docs/architecture/sandboxing.md`,
   builders set `kind_requested: NativeVm`; the interactive-broker variant and the
   `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
   silently inherit the floor; `--tier virtualized` is the explicit opt-in,
-  `--interactive --tier virtualized` is refused — the Bind-mount runbook is
-  recorded container-only. Since byzantion/9.3 that refusal is a NORMATIVE choice
-  about the runbook, not a capability limit: a writable config-dir Bind would in
-  fact realize on the VM tier as a 9p share, so widening the runbook is its own
-  decision rather than a consequence of the share plane existing). Existing installs flip via the `default-recipes-vm-floor.seeded`
+  `--interactive` included. The Bind-mount runbook was recorded container-only
+  and `--interactive --tier virtualized` refused until **2026-09-24**, when the
+  operator widened the subscription runbook to the VM tier as its own decision
+  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the
+  refusal had been a normative choice, not a capability limit; the widening is
+  pinned by `register_tier_lands_on_every_branch_including_interactive`). Existing installs flip via the `default-recipes-vm-floor.seeded`
   generation calling `reseed_recipes` — the update-only companion to the insert-only
   `seed_recipes`: a row is replaced IFF it still equals the prior default's exact shape
   (by the seeds' stable UUIDs); operator-modified rows (disabling included) are skipped

@@ -363,13 +363,12 @@ pub fn claude_code_interactive_broker_variant(
 ) -> Result<HarnessRecipe, RecipeError> {
     let mut r = claude_code_broker_recipe();
     r.name = name.into();
-    // byzantion/8.3 (ledger 11): the interactive variant STAYS on the
-    // container tier — its runbook is the config-dir Bind-mount pattern
-    // (`claude-code-subscription`), recorded container-only. The VM tier
-    // does carry host mounts as of byzantion/9.3 (9p shares), so this is
-    // now a normative choice about the runbook rather than a capability
-    // limit; widening it is a decision, not a consequence. Pinned
-    // explicitly so the clone never silently inherits the base's VM floor.
+    // byzantion/8.3 (ledger 11): the interactive variant DEFAULTS to the
+    // container tier, pinned explicitly so the clone never silently
+    // inherits the base's VM floor. The VM tier is an explicit opt-in
+    // (`recipe register --interactive --tier virtualized`): the runbook was
+    // recorded container-only until the operator widened it on 2026-09-24
+    // (harness-recipes.md §`claude-code-subscription`).
     r.kind_requested = SandboxKindRequest::Native;
     // The brokered base's npm+github policy, plus the two hosts interactive
     // claude's hardcoded startup preflight + auth gate require (HTTPS — v1.0
