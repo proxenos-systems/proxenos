@@ -42,3 +42,24 @@ being writable, which is not a property the platform promises.
 
 Firecracker and the container tier need checking for the same `link()`
 behaviour on their share planes (9p; OCI bind) before (1) is scoped to AVF.
+
+## Measured in the subscription dev sandbox (2026-09-25, mac-dev AVF)
+
+From a CLI-launched sandbox of the `claude-code-subscription` recipe
+(`harness-recipes.md`):
+
+- Guest root owns what it creates on the virtio-fs `/harness`: `mkdir -m 700`
+  shows `0:0 700` in the guest (`dustin:staff 700` on the host), and a `chmod
+  600` file shows `0:0 600`. tmux's check that its socket directory is owned by
+  the running uid and closed to others should therefore pass under
+  `TMUX_TMPDIR=/harness`, and `bind()` already works there (the Hermes probe).
+  tmux itself is absent from the guest image, so this is unrun.
+- Guest root can `mount -t tmpfs` on the baked `/scratch` (`0:0 700` inside);
+  `/tmp` stays read-only.
+- Session loss is smaller than the tmux gap suggested: closing the terminal pane
+  ends the running `claude`, but attaching again and running `/resume` reopened
+  the conversation.
+
+So for tmux the remaining question may be only the binary (`future/0015`, or
+the guest image). ControlMaster's `link()` still needs a real tmpfs, so options
+1 and 2 above stand for sockets generally.

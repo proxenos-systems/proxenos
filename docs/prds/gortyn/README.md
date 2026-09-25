@@ -182,6 +182,11 @@ that the live channel's prompt should be designed with in hand, the
   count, never as a `prompt_unavailable` denial (the advisory denial does
   record under `audit`). Demand is therefore read from withheld prompt-class
   identities or from the operator's own stated need.
+  *Demand recorded 2026-09-25* (`future/0153`): a harness spent the brokered
+  agent unprompted in the subscription dev sandbox. ADR 0034's screenless
+  (touch) tier needs no live channel — the phone signs the allowance through
+  the file ceremony, and the touch happens at the seat — so it may be scoped
+  ahead of the standing-egress channel rather than with it.
 - **`privileged-command` class** — sudo approval-phase enforcement; designed
   first-class in the phase-1 registry, demand-triggered.
 - **Windows fleet-SSH parity** (recorded 2026-09-17 at the phase-4 planning) —

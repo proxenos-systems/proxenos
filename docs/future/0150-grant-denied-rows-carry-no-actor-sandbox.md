@@ -39,3 +39,12 @@ exists, so no payload, kind or hash-format change. Check the egress site the
 same way: its `grant.allowed`/`grant.denied` rows may have the same gap. The
 pinning test: a refused sandbox sign writes a `grant.denied` whose
 `actor_sandbox` equals the sandbox id, proved to fail against the `None`.
+
+## Seen again: the signing site's `grant.allowed` too (2026-09-25)
+
+The subscription dev-sandbox run (`harness-recipes.md` §`claude-code-subscription`)
+logged three served GitHub signatures from sandboxes. Each `grant.allowed{ssh-signing,
+ssh-signing-mac-dev-github-2}` row (257436, 257719, 257739) has an empty
+`actor_sandbox`; the adjacent `agent.request{served, userauth}` names the sandbox. So
+the gap covers allowed verdicts at the signing site as well as denials, and the fix
+above should stamp both.

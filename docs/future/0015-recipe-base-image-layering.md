@@ -35,6 +35,15 @@ A second digest-pinned image — a lean base plus Node (and possibly the harness
 
 If the harness binary itself is pre-baked into this layer, the per-launch `npm install -g` cold-start that v1's Claude Code recipe pays (its `setup_command`) disappears — provisioning becomes mount-and-run instead of install-on-every-launch.
 
+### A second payoff: no install beside a live credential (2026-09-25)
+
+The `claude-code-subscription` dev sandbox keeps a subscription token in its
+harness folder, and the setup's `npm install -g` reruns on every launch beside
+it. `--ignore-scripts` cannot remove the exposure: Claude Code's own postinstall
+places its native binary (`harness-recipes.md` §`claude-code-subscription`). The
+recipe pins the version instead. A pre-baked harness would install at build time,
+away from any token.
+
 ### What "addressed" looks like
 
 - A `base_image` selector on `HarnessRecipe` (additive; defaults to the lean base).
