@@ -239,8 +239,10 @@ its local tool-calling validated live (AVF, 2026-06-25).
   [`endpoint.md`](endpoint.md)), `model_override: "proxenos/default"` (the
   `AliasTarget::Any` alias — "my best available", so a fresh install routes
   with **zero operator action**, unclassified pools included), and a
-  setup+git-only egress policy (brokered inference rides the per-sandbox
-  channel, not egress, so no inference destination exists in the policy).
+  setup+git-only egress policy of two exact hosts, `registry.npmjs.org` and
+  `github.com`, HTTPS:443 (brokered inference rides the per-sandbox channel,
+  not egress, so no inference destination exists in the policy; no
+  `*.github.com` glob — see "SSH over port 443" under Hermes).
   This is the recorded-flagship recipe.
 - **`pi`** (v1.0/phase-11; stable id `5049c0de-…`) — the same brokered shape in
   the **OpenAI-compatible** flavor (Pi, `@earendil-works/pi-coding-agent`), the
@@ -295,6 +297,30 @@ generation (`claude-code-local`) was RETIRED (`future/0016`), but its sentinel
 is left untouched on existing state dirs so an already-seeded `...0001` row
 survives. The route-alias seeds follow the same pattern
 (`default-route-aliases{,-v2}.seeded`).
+
+**A generation that CHANGES a seeded default is a reseed**, since
+`seed_recipes` is insert-only: `reseed_recipes` replaces a row only while it
+still equals a known stock shape, skips an operator-modified row loudly (the
+log line names the remedy), and never resurrects a removed one. Its sentinel
+is written even when a row is skipped, so each reseed gets one attempt and its
+prior-shape list must hold every stock shape an install can carry. Three have
+run: `default-recipes-vm-floor.seeded` (byzantion/8.3, the VM floor),
+`default-recipes-pi-enumerate.seeded` (Pi's enumerated models, below), and
+`default-recipes-exact-github.seeded` (`future/0148`, 2026-09-24).
+
+The exact-github generation moves the three seeds' egress from
+`registry.npmjs.org` + `github.com` + `*.github.com` to the two exact hosts.
+Its priors, enumerated from the builders' git history, live in
+`exact_github_reseed_pairs()`: `claude-code` at `NativeVm`, pre-8.3 `Native`,
+and the `/work`-era `Native` row a vm-floor binary before `e8e2e586` skipped;
+`pi` enumerating at `NativeVm` and `pi_broker_recipe_pinned_v1()` at both
+tiers; `opencode` at both tiers — each with the frozen
+`harness_egress_policy_glob_v1()`. The tests drive that same function
+(`every_stock_shape_flips_to_exact_github`,
+`exact_github_pairs_cover_every_enumerated_stock_shape`). **Registered copies
+keep the glob:** a recipe registered before 2026-09-24 from the `claude-code`
+base (`recipe register`, including `--interactive`) still allows
+`*.github.com` until it is removed and registered again.
 
 ## The recipe arc (v1.0/phase-5 → completed at phase-7)
 
@@ -477,7 +503,9 @@ depends on how the tier realizes the `harness` role:
   injects it — `tools/offload/README.md`) and
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (turns off telemetry and other
   optional traffic). Keep `extra_env` short: every entry rides the kernel
-  command line on the VM tiers (`future/0144`).
+  command line on the VM tiers, and a launch whose line passes the guest
+  kernel's 2,047-byte ceiling (1,952 on Firecracker, which appends 95) is
+  refused `bad_request` with the byte count (`future/0144`).
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;
@@ -967,8 +995,8 @@ place, from the injected env:
   - `astral.sh` and `releases.astral.sh`: the uv installer, the uv binary, and
     uv's managed CPython;
   - `github.com`: the clone;
-  - `api.github.com`: uv's GitHub API calls. It is exactly this host, not the
-    brokered base's `*.github.com` (see "SSH over port 443" below);
+  - `api.github.com`: uv's GitHub API calls. It is exactly this host, never a
+    `*.github.com` glob (see "SSH over port 443" below);
   - `pypi.org` and `files.pythonhosted.org`: the locked dependencies.
 - **Not in the list.** The brokered base's `registry.npmjs.org` (there is no
   Node step), `*.githubusercontent.com` (never used), and the installer's
@@ -1038,8 +1066,11 @@ sshd declared with `--ssh localhost:2222`):
     names.
   - **This recipe** allows `github.com` and `api.github.com` exactly.
   - **The shared brokered base** behind `claude-code`, `pi` and `opencode`
-    still allows `*.github.com`, so a registered copy with `--agent-brokering`
-    has the same reach.
+    allowed `*.github.com` until `future/0148` (2026-09-24); it now allows
+    `registry.npmjs.org` and `github.com` exactly, and existing seeded rows
+    flip through the exact-github reseed. A copy registered before then keeps
+    the glob, and with `--agent-brokering` the same reach, until it is
+    re-registered.
 - **Allowed hosts stay reachable at runtime.** The allow-list covers the
   sandbox's whole life, not just its setup. Asked to search the web, Hermes
   found its search and extract backends denied, then fetched the answer from

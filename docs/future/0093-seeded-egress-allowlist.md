@@ -1,11 +1,12 @@
-# future/0093 — The seeded harness egress allow-list is three destinations
+# future/0093 — The seeded harness egress allow-list is two destinations
 
 > **Status:** Open
 > **Kind:** hardening
 > **Blocking:** Not blocking a release; blocking the first-run experience of
-> every seeded recipe. `harness_egress_destinations()` returns exactly three
-> `AllowedDestination`s — `registry.npmjs.org`, `github.com`, `*.github.com`,
-> all HTTPS:443 — and a test fixes that number at 3. Any harness that installs
+> every seeded recipe. `harness_egress_destinations()` returns exactly two
+> `AllowedDestination`s — `registry.npmjs.org` and `github.com`, HTTPS:443 (the
+> third, `*.github.com`, went in `future/0148`) — and a test fixes that number
+> at 2. Any harness that installs
 > a Python, Rust, Go, Ruby, Java, or container dependency fails on first use
 > inside a seeded sandbox, and the failure surfaces as a bodiless 403
 > (`future/0096`). Two halves: the missing **vocabulary** (named composable host
@@ -25,14 +26,21 @@
 
 ```rust
 fn harness_egress_destinations() -> Vec<AllowedDestination> {
-    vec![ /* registry.npmjs.org, github.com, *.github.com — all [443], Https */ ]
+    vec![ /* registry.npmjs.org, github.com — both [443], Https */ ]
 }
 ```
 
 and the fixing test, `harness_egress_policy_is_a_closed_setup_only_allowlist`:
 
-> `// Exactly the three setup/git hosts on 443 — nothing else.`
-> `"the brokered-harness allow-list is npm + github (apex + subdomains) only"`
+> `// Exactly the two setup/git hosts on 443 — nothing else.`
+> `"the brokered-harness allow-list is npm + the github.com apex only"`
+
+Until 2026-09-24 the list also held `*.github.com`; `future/0148` removed it
+because egress enforces host and port only (ADR 0037), so the glob admitted
+`ssh.github.com:443`. Any group this item adds must list exact hosts under
+`github.com`, never the glob, and the same test now refuses `ssh.github.com`,
+`api.github.com`, `codeload.github.com` and `gist.github.com`. The glob
+semantics below still describe how a `*.` pattern matches.
 
 `DnsHostPattern::parse` gives `"*.github.com"` → `SubdomainGlob("github.com")`
 and `"github.com"` → `Exact`, which is why both are listed. The glob is a

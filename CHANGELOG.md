@@ -42,6 +42,32 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ### Fixed
 
+- **Security: the seeded recipes no longer allow `*.github.com`.** The
+  `claude-code`, `pi` and `opencode` seeds' egress was `registry.npmjs.org`,
+  `github.com` and `*.github.com`. Egress checks host and port, not the
+  protocol inside the tunnel, so the glob also allowed `ssh.github.com:443`,
+  GitHub's SSH endpoint on port 443. A sandbox launched with
+  `--agent-brokering` from one of these recipes could therefore sign in to
+  GitHub with a key a seat grant authorizes for GitHub, without the recipe
+  declaring `github.com:22`. The seeds now allow `registry.npmjs.org` and
+  `github.com` only (their installs use nothing else), and existing installs
+  flip their unmodified seeded rows on the next daemon start.
+  **What to do:** a recipe you registered from the `claude-code` base
+  (`recipe register`, including `--interactive`) before this release keeps
+  `*.github.com`; if it matters to you (above all if it has
+  `--agent-brokering`), `recipe remove` it and register it again. A seeded
+  recipe you edited is left alone, and the daemon logs a warning naming it.
+  ([`future/0148`](docs/future/0148-the-brokered-bases-github-glob-admits-github-ssh-on-443.md))
+- **A sandbox that would boot without its mounts is now refused.** On the VM
+  tiers each recipe `extra_env` entry rides the guest kernel's command line,
+  and the kernel keeps only 2,047 bytes of it, dropping the rest from the end,
+  where the mount tokens are. A longer line used to boot without its
+  workspace or harness folder and report nothing (on Linux's micro-VM tier,
+  where Firecracker adds 95 bytes of its own, it failed to start with an
+  unclear error instead). Launching one now fails with `bad_request`, naming
+  the line's length and `extra_env` as the thing to shorten. Every recipe
+  Proxenos builds fits with at least 500 bytes to spare.
+  ([`future/0144`](docs/future/0144-a-guest-kernel-command-line-past-2048-bytes-loses-its-mount-tokens.md))
 - [`tools/offload/README.md`](tools/offload/README.md) no longer says a
   brokered recipe injects `PROXENOS_ENDPOINT`; nothing does. To run `offload`
   inside a sandbox, set `PROXENOS_ENDPOINT=http://127.0.0.1:52002` in the
