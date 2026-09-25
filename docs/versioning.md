@@ -37,9 +37,14 @@ Within `0.x`:
   `proxd-artifact-macos`, `guest-image-windows` → `proxd-artifact-windows`) run on
   every merge to main; on the merge that carries a version bump, the close is not
   claimed until that run's three producers are green. GitHub cannot gate the merge on
-  post-merge jobs, so this is procedural: a failed producer means fix-forward, and the
-  close text records the fix commit. The point is that every version the ledger names
-  has installable, attested bundles behind it.
+  post-merge jobs, so the close is CHECKED, not recorded:
+  `tools/release/verify-close.sh <version>` finds the bump's merge commit from git and
+  its CI run, and exits 0 only when all three producers succeeded (a failed or
+  cancelled producer: fix forward, or re-run it on that run). Each `main` commit has
+  its own CI concurrency group, so a later merge can never cancel a bump's producers —
+  it did before (2026-09-25: merging #396 cancelled 0.27.1's merge run, closed by
+  re-running its producers). The point is that every version the ledger names has
+  installable, attested bundles behind it.
 - **A phase close's docs commit runs `tools/context-footprint/measure.py --claude-md`
   and moves that phase's subtree headlines into its `.claude/rules/` file** (rule
   added 2026-09-16), so CLAUDE.md sheds a closed subsystem's rules instead of growing.
