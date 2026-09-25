@@ -342,12 +342,13 @@ async fn get_unknown_is_none() {
 // =============================================================================
 
 /// The (prior default, new default) pair exactly as the daemon's vm-floor
-/// generation builds it: the new builder, and the same shape with the one
-/// flipped field restored.
+/// generation builds it: the new builder, and the same shape with the flipped
+/// tier and the pre-`future/0148` glob egress restored.
 fn vm_floor_pair() -> (HarnessRecipe, HarnessRecipe) {
     let new = proxenos_recipes::claude_code_broker_recipe();
     let mut old = new.clone();
     old.kind_requested = SandboxKindRequest::Native;
+    old.network_policy = proxenos_recipes::harness_egress_policy_glob_v1();
     (old, new)
 }
 

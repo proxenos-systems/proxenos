@@ -1205,8 +1205,8 @@ async fn main() -> anyhow::Result<()> {
     let vm_floor_sentinel = state_dir.join("default-recipes-vm-floor.seeded");
     if !vm_floor_sentinel.exists() {
         // Per recipe: every KNOWN shape a stock (never-touched) install may
-        // hold. Base = today's builder with the one 8.3-flipped field
-        // restored. claude-code additionally has the pre-v1.0/8.6 `/work`
+        // hold. Base = today's builder with the 8.3-flipped tier and the
+        // pre-0148 egress restored. claude-code additionally has the pre-v1.0/8.6 `/work`
         // era: the 7672cc9 rename amended the builder IN PLACE under the
         // already-tripped `default-recipes-v2` sentinel, so an install
         // first seeded in the [v1.0/7.4, v1.0/8.6) window still carries
@@ -1214,9 +1214,13 @@ async fn main() -> anyhow::Result<()> {
         // without that shape here, the flip would mislabel such a stock
         // row "operator-modified" and permanently skip it. pi/opencode
         // postdate the rename (v1.0/phase-11): exactly one prior shape.
+        // Every pre-8.3 row also carries the pre-`future/0148` glob egress:
+        // today's builders hold the exact hosts, so restoring the tier alone
+        // would reconstruct a shape no install ever stored.
         let unflip = |new: &proxenos_recipes::HarnessRecipe| {
             let mut old = new.clone();
             old.kind_requested = proxenos_sandbox::SandboxKindRequest::Native;
+            old.network_policy = proxenos_recipes::harness_egress_policy_glob_v1();
             old
         };
         let work_era = |base: &proxenos_recipes::HarnessRecipe| {

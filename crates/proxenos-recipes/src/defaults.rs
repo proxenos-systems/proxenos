@@ -208,12 +208,26 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
     }
 }
 
-/// The harness-lifecycle egress destinations every Claude Code recipe
-/// needs: npm (setup) and GitHub apex + subdomains (git flows:
-/// `api.`/`codeload.github.com`). All HTTPS (v1.0 egress is
-/// CONNECT-passthrough only). This is the seeded `claude-code` recipe's whole
-/// policy ([`harness_egress_policy`]); a direct [`claude_code_variant`] adds
-/// its backend's host on top (derived from the override URL).
+/// The harness-lifecycle egress destinations every brokered base recipe
+/// needs, as EXACT hosts, all HTTPS:443 (v1.0 egress is CONNECT-passthrough
+/// only):
+///
+/// - `registry.npmjs.org`: the setup's `npm install`. Measured 2026-09-24
+///   (`future/0148`): launched from empty harness folders, the `claude-code`,
+///   `pi` and `opencode` installs reached this host and no other.
+/// - `github.com`: in-session HTTPS git (clone, fetch and push hit the apex).
+///
+/// No `*.github.com`. Egress enforces host and port, never the protocol
+/// inside the tunnel (ADR 0037), so that glob also admitted
+/// `ssh.github.com:443`, GitHub's SSH-over-443 endpoint, which presents
+/// github.com's host keys: a sandbox with `--agent-brokering` could sign in to
+/// GitHub through a seat grant without declaring `github.com:22`. The old
+/// three-host shape survives only as [`harness_egress_policy_glob_v1`], the
+/// reseed fixture.
+///
+/// This is the seeded recipes' whole policy ([`harness_egress_policy`]); a
+/// direct [`claude_code_variant`] adds its backend's host on top (derived from
+/// the override URL).
 fn harness_egress_destinations() -> Vec<AllowedDestination> {
     vec![
         AllowedDestination::new(
@@ -228,12 +242,6 @@ fn harness_egress_destinations() -> Vec<AllowedDestination> {
             vec![Protocol::Https],
         )
         .expect("valid destination"),
-        AllowedDestination::new(
-            DnsHostPattern::parse("*.github.com").expect("valid host"),
-            vec![443],
-            vec![Protocol::Https],
-        )
-        .expect("valid destination"),
     ]
 }
 
@@ -242,6 +250,37 @@ fn harness_egress_destinations() -> Vec<AllowedDestination> {
 fn harness_egress_policy() -> NetworkPolicy {
     NetworkPolicy::new(harness_egress_destinations(), false, false, None)
         .expect("valid default policy")
+}
+
+/// The **pre-`future/0148`** base policy: `registry.npmjs.org`, `github.com`
+/// and `*.github.com`, all HTTPS:443, as every seeded recipe carried it from
+/// v1.0/7.4 until the exact-host fix.
+///
+/// Retained for exactly one purpose — the prior-shape fixture the
+/// `default-recipes-exact-github` reseed generation matches a stock row
+/// against, so a stock seed flips once and an operator-modified one is skipped
+/// instead of clobbered. It is frozen: never derive it from
+/// `harness_egress_destinations`, never seed or register it.
+pub fn harness_egress_policy_glob_v1() -> NetworkPolicy {
+    let dest = |host: &str| {
+        AllowedDestination::new(
+            DnsHostPattern::parse(host).expect("valid host"),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .expect("valid destination")
+    };
+    NetworkPolicy::new(
+        vec![
+            dest("registry.npmjs.org"),
+            dest("github.com"),
+            dest("*.github.com"),
+        ],
+        false,
+        false,
+        None,
+    )
+    .expect("valid prior policy")
 }
 
 /// An operator variant cloned from the seeded `claude-code` recipe — the
@@ -682,6 +721,11 @@ pub fn pi_broker_recipe() -> HarnessRecipe {
 /// against, so an install seeded before enumeration flips exactly once and an
 /// operator-modified row is skipped instead of clobbered. It is NOT seeded and
 /// NOT registerable; nothing else may call it.
+///
+/// Its egress is the frozen [`harness_egress_policy_glob_v1`], not today's
+/// base: every stored row of this era carries the glob, and a fixture derived
+/// from the live base would stop matching them the moment the base changed
+/// (`future/0148`).
 pub fn pi_broker_recipe_pinned_v1() -> HarnessRecipe {
     let setup = config_write_then_install(
         "$HOME/.pi/agent",
@@ -691,7 +735,10 @@ pub fn pi_broker_recipe_pinned_v1() -> HarnessRecipe {
          \"models\":[{\"id\":\"$OPENAI_MODEL\"}]}}}",
         &format!("npm install -g --ignore-scripts {PI_NPM_PACKAGE}"),
     );
-    openai_broker_recipe(PI_BROKER_RECIPE_ID, "pi", setup, vec!["pi".into()])
+    HarnessRecipe {
+        network_policy: harness_egress_policy_glob_v1(),
+        ..openai_broker_recipe(PI_BROKER_RECIPE_ID, "pi", setup, vec!["pi".into()])
+    }
 }
 
 /// The stable id of the **brokered** `opencode` recipe (v1.0/phase-11). NOT
@@ -949,7 +996,8 @@ mkdir -p /run/hermes-ssh
     // tag's own copy runs). `nodejs.org` (the skipped node-deps stage) and
     // `duckduckgo.com` (Hermes's web search) stay denied on purpose.
     //
-    // `api.github.com` is EXACT, not the base's `*.github.com`. Egress enforces
+    // `api.github.com` is EXACT, never a `*.github.com` glob (the base carried
+    // one until `future/0148`). Egress enforces
     // host and port only (ADR 0037), so `*.github.com:443` also admits
     // `ssh.github.com:443`, GitHub's SSH-over-443 endpoint, which presents
     // github.com's host keys. With `--agent-brokering` (the demo needs it for
@@ -1123,27 +1171,45 @@ mod tests {
 
     /// (v1.0/phase-11) The shared brokered-harness egress policy
     /// (`harness_egress_policy` — `claude-code`, `pi`, AND `opencode` all use
-    /// it) is a CLOSED setup/git-only allow-list. Pin its exact contents and
-    /// assert NO cloud inference host is reachable, so a future edit can't
-    /// silently add an egress path to a cloud model: brokered inference rides the
+    /// it) is a CLOSED setup/git-only allow-list. Pin its exact contents, assert
+    /// no name under `github.com` is reachable (`future/0148`), and assert NO
+    /// cloud inference host is reachable, so a future edit can't silently add
+    /// an egress path to a cloud model: brokered inference rides the
     /// per-sandbox channel (never egress) and the endpoint strips client auth at
     /// ingress, so a cloud destination here would be a pointless, egress-shaped
     /// hole. (The live e2e proves the deny end-to-end; this is the cheap guard.)
     #[test]
     fn harness_egress_policy_is_a_closed_setup_only_allowlist() {
         let dests = harness_egress_policy().allowed_destinations;
-        // Exactly the three setup/git hosts on 443 — nothing else.
+        // Exactly the two setup/git hosts on 443 — nothing else.
         assert_eq!(
             dests.len(),
-            3,
-            "the brokered-harness allow-list is npm + github (apex + subdomains) only"
+            2,
+            "the brokered-harness allow-list is npm + the github.com apex only"
         );
-        for host in ["registry.npmjs.org", "github.com", "api.github.com"] {
+        for host in ["registry.npmjs.org", "github.com"] {
             assert!(
                 dests
                     .iter()
                     .any(|d| d.host_pattern.matches(host) && d.ports == vec![443]),
                 "{host}:443 must be allowed (setup/git egress)"
+            );
+        }
+        // future/0148: no name UNDER github.com is reachable. Egress enforces
+        // host and port only (ADR 0037), so a `*.github.com:443` rule admits
+        // `ssh.github.com:443` — GitHub's SSH-over-443 endpoint, which serves
+        // github.com's host keys — and a brokered sandbox could sign in to
+        // GitHub through a seat grant. The seeds' installs use none of these
+        // (measured 2026-09-24).
+        for host in [
+            "ssh.github.com",
+            "api.github.com",
+            "codeload.github.com",
+            "gist.github.com",
+        ] {
+            assert!(
+                !dests.iter().any(|d| d.host_pattern.matches(host)),
+                "{host} must NOT be in the brokered-harness egress allow-list"
             );
         }
         // The negative guard: no cloud inference endpoint is reachable, on any
@@ -1206,7 +1272,7 @@ mod tests {
             "inference stays brokered to a local pool via the Any alias"
         );
         // The two hardcoded startup-preflight hosts are allowed (HTTPS:443) on
-        // top of the npm+github base.
+        // top of the npm + github.com base.
         for host in ["api.anthropic.com", "platform.claude.com"] {
             assert!(
                 r.network_policy
@@ -1438,8 +1504,9 @@ mod tests {
             script.contains("<<EOF") && script.contains("\nEOF\n"),
             "v1 wrote the config through the unquoted heredoc: {script}"
         );
-        // Same identity and same everything-else as today's recipe: the ONLY
-        // difference between the fixture and the live builder is the script.
+        // Same identity and same everything-else as today's recipe except the
+        // script and the frozen pre-0148 egress.
+        assert_eq!(v1.network_policy, harness_egress_policy_glob_v1());
         let now = pi_broker_recipe();
         assert_eq!(v1.id, now.id);
         assert_eq!(v1.name, now.name);
@@ -1637,8 +1704,8 @@ mod tests {
     /// The egress list is EXACTLY the hosts the install used in the
     /// 2026-09-24 probe — the brokered base's npm row is gone, and neither the
     /// hosts the probe never used nor the ones it denied on purpose are
-    /// reachable. GitHub is `github.com` + `api.github.com` exactly, never the
-    /// base's `*.github.com`: that wildcard admits `ssh.github.com:443`, where
+    /// reachable. GitHub is `github.com` + `api.github.com` exactly, never a
+    /// `*.github.com` glob: that wildcard admits `ssh.github.com:443`, where
     /// agent brokering plus a seat's GitHub grant would sign the operator in.
     /// Brokered inference is not egress, so no cloud inference host is either.
     #[test]
