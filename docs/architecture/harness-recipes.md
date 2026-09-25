@@ -499,15 +499,20 @@ recorded run below):
   flavor), so tools inside the sandbox — `tools/offload` — can reach local and
   fleet models at `127.0.0.1:52002`. `OPENAI_MODEL` is injected unless the
   model is cleared; nothing reads it.
-- **Setup** `npm install -g @anthropic-ai/claude-code@<version>`, **pinned**
-  (bump it by editing the setup); **entrypoint** `claude`. The setup reruns on
-  every launch while the token sits in `/harness`, so the pin is what keeps an
-  unreviewed release from landing beside it. `--ignore-scripts` does not work:
-  the package's own `install.cjs` postinstall puts the native binary in place,
-  and without it `claude` exits "claude native binary not installed". It would
-  buy nothing anyway — the install is two packages, `claude-code` and its
-  platform binary, both Anthropic's, and the one script has the same reach as
-  the binary that holds the token. Baking the harness into an image layer
+- **Setup** `npm install -g @anthropic-ai/claude-code@stable`; **entrypoint**
+  `claude`. The setup reruns on every launch, so a fresh sandbox picks up the
+  newest release on Anthropic's `stable` npm tag, which trails `latest` (on
+  2026-09-25, `stable` was 2.1.274 and `latest` 2.1.283). The install lands
+  beside the token in `/harness`, and the lag means a release has had time on
+  `latest` before it gets there. A running sandbox never updates; destroy it
+  and launch again.
+  To hold a version (a regression, a rollback), replace `stable` with an exact
+  version until the tag moves past it. `--ignore-scripts` does not work: the
+  package's own `install.cjs` postinstall puts the native binary in place, and
+  without it `claude` exits "claude native binary not installed". It would buy
+  nothing anyway — the install is two packages, `claude-code` and its platform
+  binary, both Anthropic's, and the one script has the same reach as the
+  binary that holds the token. Baking the harness into an image layer
   (`future/0015`) is what takes the install away from the token.
 - **`extra_env`**: `PROXENOS_ENDPOINT=http://127.0.0.1:52002` (no `/v1`; nothing
   injects it — `tools/offload/README.md`) and
@@ -558,16 +563,27 @@ in. The guest login is a separate grant; the host's stays as it is.
    never a project tree and never shared between recipes; `chmod 700`; and on
    a Mac, `tmutil addexclusion <folder>`. Time Machine backs up `~/.proxenos`,
    and a token in a backup or local snapshot outlives deleting the folder.
-2. **Launch and attach** (the app's terminal pane runs `claude`), choose the
+2. **Use a dedicated clone as the workspace**, never your main checkout:
+   `git clone <main checkout> <dir>` on the host (a local clone hardlinks the
+   objects, so it is cheap), then `git -C <dir> remote set-url origin <the
+   GitHub URL>`. `/workspace` is a live read-write host folder, so a `git
+   clean -fdx` or an `rm -rf` in the guest destroys uncommitted work in it at
+   once; a separate clone keeps that away from your main checkout. Not a
+   `git worktree`: its `.git` is a file naming a path in the main repository
+   that the guest cannot see, so git fails inside the sandbox. Commits made in
+   the guest are unsigned (no key there); commit or re-sign and push from the
+   host side of the clone (the daily recipe has no agent brokering). Keep the
+   clone in Time Machine (only the harness folder is excluded).
+3. **Launch and attach** (the app's terminal pane runs `claude`), choose the
    subscription login, open the printed URL in the host browser, and paste the
-   code back into the terminal.
-3. The file lands in `/harness/.claude/.credentials.json`, which on a binding
+   code back into the terminal. Later launches start logged in.
+4. The file lands in `/harness/.claude/.credentials.json`, which on a binding
    tier is the host folder: mode `600` in the guest and on the host, owned by
    the daemon user. **That folder now holds a subscription token in
    plaintext.** What bounds it: the egress allow-list reaches only the token's
    issuer, the npm registry and GitHub (anonymous over 443), and no `ANTHROPIC_*`
    variable exists in the guest, so no part of the session reaches the broker.
-4. **Retiring the login:** `/logout` in the guest, destroy the sandbox, delete
+5. **Retiring the login:** `/logout` in the guest, destroy the sandbox, delete
    the folder. Revoke the session from the claude.ai account if the folder
    may have leaked.
 
@@ -590,10 +606,6 @@ in. The guest login is a separate grant; the host's stays as it is.
   well work — guest root owns its virtio-fs files (`0:0 700` as created) and
   a socket binds there — but ssh ControlMaster needs a real tmpfs
   (`future/0151`).
-- `/workspace` is a live read-write host folder: a `git clean -fdx` or an
-  `rm -rf` in the guest destroys uncommitted host work at once. Give the
-  sandbox its own git worktree, and keep the workspace in Time Machine (only
-  the harness folder is excluded).
 - `remote-gate` cannot run from a sandbox until fleet seats are reachable from
   one (the sandbox → mesh SSH candidate, `docs/prds/gortyn/README.md`) and the
   guest has rsync.

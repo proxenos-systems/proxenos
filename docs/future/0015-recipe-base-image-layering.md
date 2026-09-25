@@ -41,7 +41,7 @@ The `claude-code-subscription` dev sandbox keeps a subscription token in its
 harness folder, and the setup's `npm install -g` reruns on every launch beside
 it. `--ignore-scripts` cannot remove the exposure: Claude Code's own postinstall
 places its native binary (`harness-recipes.md` §`claude-code-subscription`). The
-recipe pins the version instead. A pre-baked harness would install at build time,
+recipe follows the lagging `stable` npm tag instead. A pre-baked harness would install at build time,
 away from any token.
 
 ### What "addressed" looks like
