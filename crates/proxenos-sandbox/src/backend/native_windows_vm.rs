@@ -50,8 +50,8 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
-    ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
-    orphan_active_rows, read_bound_control_hello,
+    ControlHost, PeerAttribution, PendingCredentials, ReconcileReport, orphan_active_rows,
+    read_bound_control_hello,
 };
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
@@ -60,7 +60,7 @@ use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::inference::InferenceConnectionSink;
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
+use crate::spec::{Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -388,62 +388,28 @@ impl NativeWindowsVmBackend {
         let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
 
-        // Split env into literal (rides the cmdline) and credential (deferred to
-        // post-handshake `CredentialEnv` delivery) — verbatim from the AVF twin.
-        let mut literal_env: Vec<String> = Vec::new();
-        let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
-        for entry in &spec.env {
-            match &entry.value {
-                EnvValue::Literal(v) => {
-                    // R24: refuse before it can reach a kernel command line.
-                    super::validate_cmdline_env_literal(&entry.name, v)?;
-                    literal_env.push(format!("{}={v}", entry.name));
-                }
-                EnvValue::Credential {
-                    handle_id,
-                    operation,
-                } => pending_creds.push(PendingCredentialEntry {
-                    name: entry.name.clone(),
-                    handle_id: *handle_id,
-                    operation: operation.clone(),
-                }),
-            }
-        }
-
-        // v1.0/3.5 + 7.4 (M12.5a): when egress / inference are wired, inject the
-        // same relay env the AVF twin does so it reaches the entrypoint + every
-        // exec child via the kernel cmdline (the `proxenos.env.<i>=` tokens below).
-        // The data-plane HvSocket listeners are bound + their accept loops spawned
-        // further down (per-UVM => the listener is the attribution, nonce-free).
+        // v1.0/3.5 + 7.4 (M12.5a): egress / inference env is injected iff each
+        // channel is wired; the data-plane HvSocket listeners are bound + their
+        // accept loops spawned further down (per-UVM => the listener is the
+        // attribution, nonce-free). The inference channel exists iff the recipe
+        // targets `proxenos://broker` (the spec carries `Mount::InferenceSocket`)
+        // AND the sink is wired — fail-closed, matching the listener install. No
+        // agent channel: HCS refuses `Mount::AgentSocket` (the translator below).
+        // Literal env rides the cmdline; credentials are deferred to the
+        // post-handshake `CredentialEnv` frame, verbatim from the AVF twin.
         let egress_wired =
             self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_));
-        if egress_wired {
-            literal_env.push(format!(
-                "PROXENOS_EGRESS_PROXY={}",
-                crate::egress::EGRESS_RELAY_ADDR
-            ));
-            let proxy_url = format!("http://{}", crate::egress::EGRESS_RELAY_ADDR);
-            for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
-                literal_env.push(format!("{key}={proxy_url}"));
-            }
-            // Guest-loopback must NEVER route through the relay (the v1.0/7.4
-            // 127.0.0.1 inference-pump finding — inject NO_PROXY, never assume it).
-            for key in ["NO_PROXY", "no_proxy"] {
-                literal_env.push(format!("{key}=localhost,127.0.0.1,::1"));
-            }
-        }
-        // The inference channel exists iff the recipe targets `proxenos://broker`
-        // (the spec carries `Mount::InferenceSocket`) AND the sink is wired —
-        // fail-closed, matching the listener install below.
         let inference_wired =
             self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket);
-        if inference_wired {
-            literal_env.push(format!(
-                "{}={}",
-                crate::inference::INFERENCE_LISTEN_ENV,
-                crate::inference::INFERENCE_GUEST_ADDR
-            ));
-        }
+        let (literal_env, pending_creds) = super::cmdline::guest_env_literals(
+            super::cmdline::GuestCmdlineShape::WindowsVm,
+            &spec,
+            super::cmdline::GuestChannels {
+                egress: egress_wired,
+                inference: inference_wired,
+                agent: false,
+            },
+        )?;
 
         // Translate spec mounts into cmdline tokens + Plan9 shares (byzantion/9.7).
         // `Tmpfs` -> a guest-side `proxenos.tmpfs.<n>` token; a writable/ro `Bind`
@@ -458,34 +424,17 @@ impl NativeWindowsVmBackend {
         let (mount_tokens, plan9_shares) =
             crate::codec::translate_windows_mounts(&spec.mounts, proxenos_hcs::PLAN9_PORT)?;
 
-        // Kernel cmdline. `console=ttyS0` pairs with the COM0 named pipe (vs AVF's
-        // virtio `hvc0`); `proxenos.transport=hvsock` (vs AVF's `=vsock`) — the
-        // guest's `hv_sock` driver still presents `AF_VSOCK` dialing host CID
-        // 2:52000, so the dial is identical to AVF, but the token lets the
-        // entrypoint branch on platform. Literal env rides as namespaced
-        // `proxenos.env.<i>=` tokens (the AVF v1.0/4.7 fix — raw `NAME=value`
-        // never reaches PID 1).
-        //
-        // Boot mechanism (byzantion/9.9): the guest mounts the read-only SCSI VHDX
-        // rootdisk as the real root and execs proxenos-init directly (no initramfs,
-        // no switch_root — the trampoline self-mounts /proc /dev /sys; `rootwait`
-        // covers the storvsc async probe). The fat-initramfs arm was retired at
-        // byzantion/9.10.
-        let boot_tokens = "root=/dev/sda ro rootwait init=/sbin/proxenos-init";
-        let mut cmdline = format!(
-            "console=ttyS0 proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
-             proxenos.transport=hvsock {boot_tokens}"
-        );
-        for (i, lit) in literal_env.iter().enumerate() {
-            cmdline.push(' ');
-            cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
-        }
-        for tok in &mount_tokens {
-            cmdline.push(' ');
-            cmdline.push_str(tok);
-        }
-        // R24: bound the assembled command line before the VM exists.
-        super::check_kernel_cmdline_budget(&cmdline)?;
+        // Kernel cmdline, bounded before the VM exists (R24, `future/0144`).
+        // The boot tokens (`console=ttyS0` for the COM0 pipe,
+        // `proxenos.transport=hvsock`, the SCSI VHDX root) are in
+        // `assemble_guest_cmdline`.
+        let cmdline = super::cmdline::assemble_guest_cmdline(
+            super::cmdline::GuestCmdlineShape::WindowsVm,
+            sandbox_id,
+            &nonce_hex,
+            &literal_env,
+            &mount_tokens,
+        )?;
 
         // Build the SchemaVersion-2.1 compute-system document. The control service
         // descriptors are scoped to `self.control_service_principals` (default

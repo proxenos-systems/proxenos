@@ -48,6 +48,9 @@ pub mod control_channel;
 // the three platform backends (`docs/future/0047` remedy 1). Always
 // compiled, like `control_channel`/`gate`.
 pub mod control_host;
+// future/0144: the guest kernel command line every VM backend boots with,
+// assembled in ONE cfg-free place so any host can measure any backend's line.
+pub mod cmdline;
 // byzantion/8.1: the Firecracker machine-API client (five JSON PUTs
 // over the VMM's UDS) — used only by the sibling `firecracker` module.
 #[cfg(target_os = "linux")]
@@ -223,7 +226,6 @@ pub(crate) const MAX_KERNEL_CMDLINE_BYTES: usize = 4096;
 /// tmpfs, [`guest_run_dir_tmpfs_token`], mounted by the entrypoint's
 /// pre-MAC prelude over the image's empty mountpoint (`mount` is not in
 /// the guest seccomp allow-list, so nothing later could).
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
 
 /// The size of the guest run dir's tmpfs (`size=` — a ceiling, allocated
@@ -256,13 +258,11 @@ pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
 /// third limit below either. Realistic stores (ed25519, exact hosts)
 /// sit two to three orders of magnitude under the ceiling; a tmpfs
 /// `size=` costs nothing until written.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const GUEST_RUN_DIR_TMPFS_BYTES: u64 = proxenos_ipc::MAX_FRAME_BYTES as u64 + 2 * 4096;
 
 /// The `proxenos.tmpfs.<index>` prelude token that mounts the guest run
 /// dir — platform plumbing the VM backends synthesize after the spec's
 /// own tmpfs tokens (never recipe content, never in `mount_records`).
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn guest_run_dir_tmpfs_token(index: usize) -> String {
     format!("proxenos.tmpfs.{index}={GUEST_RUN_DIR}:{GUEST_RUN_DIR_TMPFS_BYTES}")
 }

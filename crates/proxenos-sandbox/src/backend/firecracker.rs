@@ -52,8 +52,8 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
-    ControlHost, PeerAttribution, PendingClientFiles, PendingCredentialEntry, PendingCredentials,
-    ReconcileReport, orphan_active_rows, read_bound_control_hello,
+    ControlHost, PeerAttribution, PendingClientFiles, PendingCredentials, ReconcileReport,
+    orphan_active_rows, read_bound_control_hello,
 };
 use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
@@ -66,7 +66,7 @@ use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
+use crate::spec::{Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -234,68 +234,6 @@ pub fn read_proc_starttime(pid: i32) -> Option<u64> {
         .ok()
         .flatten()
         .map(|stat| stat.starttime)
-}
-
-/// The two `PROXENOS_LANDLOCK_{RO,RW}_PATHS` env entries (as
-/// `NAME=colon:joined:paths` literals) the guest entrypoint reads to arm
-/// its in-guest landlock ruleset (byzantion/8.2, ADR 0023 decision 5): the
-/// RO surface is the rootfs `/` (the RO ext4 rootdisk is `EROFS`); the RW
-/// surfaces are the tmpfs mounts and (byzantion/9.3) the writable-`Bind`
-/// 9p-share mountpoints.
-///
-/// This deliberately does NOT reuse the container tier's
-/// `landlock::compute_paths`: that helper pushes `/run/proxenos` into the
-/// RW set for `Mount::DaemonSocket` / `Mount::InferenceSocket`, because on
-/// the container tier those are realized as real bind-mounts that CREATE
-/// the directory. On the micro-VM tier they are vsock channels, NOT
-/// filesystem mounts. Every path emitted here is one the FC guest actually
-/// has at landlock time — a grant on a path the guest lacks would make the
-/// entrypoint's `PathFd::new` fail FATALLY (`exit 64`): `/` is the rootfs,
-/// each tmpfs is mounted (at a pre-baked guest mountpoint) before the
-/// landlock pass runs, and (gortyn/3.3) `/run/proxenos` is the guest run
-/// dir every VM sandbox gets as this backend's OWN tmpfs (the
-/// `proxenos.tmpfs.<i>` token `create()` synthesizes, mounted over the
-/// rootdisk's baked empty dir). It is RW for PID 1 — the RW rights are
-/// `AccessFs::from_all` — because the entrypoint must `bind(2)` the agent
-/// socket there (`MAKE_SOCK`) and write the delivered SSH client files
-/// (`MAKE_REG`, `WRITE_FILE`, the temp+rename). Unconditional, like the
-/// tmpfs itself.
-///
-/// RO is always non-empty (`/`), so the entrypoint's env-gated landlock pass
-/// always arms. The AVF/HCS backends emit neither var, keeping their
-/// VM-boundary-only posture.
-fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
-    let ro = [PathBuf::from("/")];
-    let mut rw: Vec<PathBuf> = spec
-        .mounts
-        .iter()
-        .filter_map(|m| match m {
-            Mount::Tmpfs { guest, .. } => Some(guest.clone()),
-            // byzantion/9.3: a writable Bind mounts a 9p share at `guest`;
-            // its mountpoint joins the RW set so the in-guest landlock pass
-            // admits writes. A read-only Bind is refused at create on this
-            // tier and never reaches here. DaemonSocket / InferenceSocket /
-            // AgentSocket are vsock channels, not filesystem mounts.
-            Mount::Bind {
-                guest,
-                readonly: false,
-                ..
-            } => Some(guest.clone()),
-            _ => None,
-        })
-        .collect();
-    rw.push(PathBuf::from(super::GUEST_RUN_DIR));
-    let join = |paths: &[PathBuf]| {
-        paths
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect::<Vec<_>>()
-            .join(":")
-    };
-    [
-        format!("PROXENOS_LANDLOCK_RO_PATHS={}", join(&ro)),
-        format!("PROXENOS_LANDLOCK_RW_PATHS={}", join(&rw)),
-    ]
 }
 
 /// Send SIGKILL to a whole process group, preserving the syscall result. The ONLY kill
@@ -716,80 +654,15 @@ impl FirecrackerBackend {
         // control-directory bind.
         let agent = crate::agent::plan_agent_channel(&spec, self.agent.as_deref(), false)?;
 
-        let mut mount_tokens: Vec<String> = Vec::new();
-        let mut tmpfs_n = 0usize;
-        // Each writable Bind: (share index, host root). Bound + served
-        // after the socket dir exists, below; the guest mountpoint is
-        // consumed inline into the cmdline token.
-        let mut p9_shares: Vec<(usize, PathBuf)> = Vec::new();
-        for m in &spec.mounts {
-            match m {
-                Mount::Bind {
-                    host,
-                    guest,
-                    readonly,
-                } => {
-                    if *readonly {
-                        return Err(SandboxError::FeatureUnsupported(format!(
-                            "read-only host Bind mounts are not supported under the Linux \
-                             micro-VM 9p tier (byzantion/phase-9 PRD): the request binds {} \
-                             read-only. Writable Binds are served as 9p shares; keep read-only \
-                             Bind recipes on the container tier.",
-                            host.display()
-                        )));
-                    }
-                    let index = p9_shares.len();
-                    if index >= super::fc_shares::MAX_P9_SHARES as usize {
-                        return Err(SandboxError::FeatureUnsupported(format!(
-                            "too many writable Bind shares for the Linux micro-VM 9p tier: the \
-                             maximum is {} per sandbox (ports 52003–52006)",
-                            super::fc_shares::MAX_P9_SHARES
-                        )));
-                    }
-                    if !landlock_for_shares {
-                        return Err(SandboxError::FeatureUnsupported(
-                            "writable host Bind shares require a working Landlock LSM on the \
-                             Linux micro-VM tier: the daemon's 9p share server relies on a \
-                             per-thread landlock restriction for filesystem confinement, so a \
-                             host without it is refused rather than served unconfined. \
-                             landlock_create_ruleset(2) failed on this host — the LSM is \
-                             compiled out, absent from the boot `lsm=` list, or blocked by an \
-                             outer sandbox's seccomp filter. Run `proxenos-doctor` for the \
-                             specific cause; keep writable-Bind recipes on the container tier \
-                             until it is resolved"
-                                .to_string(),
-                        ));
-                    }
-                    let port = super::fc_shares::P9_SHARE_PORT_BASE + index as u32;
-                    mount_tokens.push(format!(
-                        "proxenos.mount9p.{index}={port}:proxenos_share_{index}:{}:rw",
-                        guest.display(),
-                    ));
-                    p9_shares.push((index, host.clone()));
-                }
-                Mount::Tmpfs { guest, size_bytes } => {
-                    mount_tokens.push(format!(
-                        "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
-                        guest.display(),
-                    ));
-                    tmpfs_n += 1;
-                }
-                Mount::DaemonSocket => {}
-                Mount::InferenceSocket => {}
-                // The agent directive (gortyn/3.3) is a mux, not a mount:
-                // it passed the gate above, binds `_52007` below, and its
-                // guest socket lives on the backend's `/run/proxenos` tmpfs.
-                Mount::AgentSocket { .. } => {}
-            }
-        }
-        // gortyn/3.3 (P3-30c): the guest run dir — every VM sandbox gets
-        // `/run/proxenos` as its own tmpfs, after the spec's tmpfs tokens
-        // (platform plumbing: never recipe content, never in
-        // `mount_records`), mounted by the prelude over the rootdisk's
-        // baked empty dir before landlock arms (its RW grant is in
-        // `landlock_env_tokens`). The agent socket is bound there and the
-        // client files land there.
-        mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
+        // Each writable Bind: (share index, host root). Bound + served after
+        // the socket dir exists, below; the guest mountpoint is consumed into
+        // the cmdline token. The guest run dir's tmpfs token comes last
+        // (gortyn/3.3): every VM sandbox gets `/run/proxenos` as its own
+        // tmpfs, mounted by the prelude before landlock arms (its RW grant is
+        // in the landlock env). The agent socket is bound there and the client
+        // files land there.
+        let (mount_tokens, p9_shares) =
+            super::cmdline::firecracker_mount_tokens(&spec.mounts, landlock_for_shares)?;
 
         let p9_fd_reservation = if p9_shares.is_empty() {
             None
@@ -825,114 +698,37 @@ impl FirecrackerBackend {
             &self.operator_known_hosts,
         )?;
 
-        // Env split: literal entries ride the cmdline as namespaced
-        // `proxenos.env.<i>` tokens; credentials NEVER touch the
-        // cmdline — deferred to the post-handshake `CredentialEnv`
-        // frame (H.3), verbatim from the AVF twin.
-        let mut literal_env: Vec<String> = Vec::new();
-        let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
-        for entry in &spec.env {
-            match &entry.value {
-                EnvValue::Literal(v) => {
-                    // R24: refuse before it can reach a kernel command line.
-                    super::validate_cmdline_env_literal(&entry.name, v)?;
-                    literal_env.push(format!("{}={v}", entry.name));
-                }
-                EnvValue::Credential {
-                    handle_id,
-                    operation,
-                } => pending_creds.push(PendingCredentialEntry {
-                    name: entry.name.clone(),
-                    handle_id: *handle_id,
-                    operation: operation.clone(),
-                }),
-            }
-        }
-
-        // Egress proxy env for `DnsAllowList` sandboxes — the AVF
-        // injection verbatim. `egress_wired` also gates the policy
-        // registration + the `_52001` serving loop below (one flag,
-        // three consumers — env, registration, loop — so the guest
-        // relay, the proxy policy, and the mux feed arm together).
+        // `egress_wired` also gates the policy registration + the `_52001`
+        // serving loop below (one flag, three consumers — env, registration,
+        // loop — so the guest relay, the proxy policy, and the mux feed arm
+        // together); `inference_wired` likewise gates `_52002`.
         let egress_wired =
             self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_));
-        if egress_wired {
-            literal_env.push(format!(
-                "PROXENOS_EGRESS_PROXY={}",
-                crate::egress::EGRESS_RELAY_ADDR
-            ));
-            let proxy_url = format!("http://{}", crate::egress::EGRESS_RELAY_ADDR);
-            for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
-                literal_env.push(format!("{key}={proxy_url}"));
-            }
-            for key in ["NO_PROXY", "no_proxy"] {
-                literal_env.push(format!("{key}=localhost,127.0.0.1,::1"));
-            }
-        }
         let inference_wired =
             self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket);
-        if inference_wired {
-            literal_env.push(format!(
-                "{}={}",
-                crate::inference::INFERENCE_LISTEN_ENV,
-                crate::inference::INFERENCE_GUEST_ADDR
-            ));
-        }
-        // gortyn/3.3 (P3-30b): the agent channel's env iff the directive
-        // passed the gate — `PROXENOS_AGENT_LISTEN` gates the entrypoint's
-        // relay arm and names the guest socket it binds, `SSH_AUTH_SOCK`
-        // points every exec child at it; retain-then-push (the container
-        // tier's `oci_spec` shape, the AVF twin verbatim) so each name
-        // appears exactly once.
-        if agent.is_some() {
-            literal_env.retain(|entry| {
-                !entry.starts_with("SSH_AUTH_SOCK=") && !entry.starts_with("PROXENOS_AGENT_LISTEN=")
-            });
-            literal_env.push(format!(
-                "PROXENOS_AGENT_LISTEN={}",
-                crate::agent::AGENT_GUEST_SOCKET
-            ));
-            literal_env.push(format!(
-                "SSH_AUTH_SOCK={}",
-                crate::agent::AGENT_GUEST_SOCKET
-            ));
-        }
+        // Literal entries ride the cmdline as namespaced `proxenos.env.<i>`
+        // tokens, then the channel env and the landlock paths; credentials
+        // NEVER touch the cmdline — deferred to the post-handshake
+        // `CredentialEnv` frame (H.3), verbatim from the AVF twin.
+        let (literal_env, pending_creds) = super::cmdline::guest_env_literals(
+            super::cmdline::GuestCmdlineShape::Firecracker,
+            &spec,
+            super::cmdline::GuestChannels {
+                egress: egress_wired,
+                inference: inference_wired,
+                agent: agent.is_some(),
+            },
+        )?;
 
-        // byzantion/8.2: arm the in-guest landlock ruleset. The Firecracker
-        // guest runs the FULL in-guest MAC stack (ADR 0023 decision 5), so —
-        // unlike the AVF guest, which leaves these unset (the VM boundary is
-        // the isolation there) — the backend emits the same landlock
-        // allow-list paths the container tier computes, via the shared pure
-        // `landlock::compute_paths`. The guest entrypoint reads them and
-        // applies `restrict_self` (gated on the `proxenos.seccomp=allowlist`
-        // token, which also sets no_new_privs first). Every RW path is a
-        // pre-baked guest mountpoint or a tmpfs mounted before landlock, so
-        // the ruleset's `PathFd::new` opens succeed.
-        literal_env.extend(landlock_env_tokens(&spec));
-
-        // The kernel cmdline: the AVF identity/env/tmpfs token scheme
-        // verbatim, with Firecracker's serial console + the microVM
-        // boot flags the spike validated (`reboot=k panic=1 pci=off`).
-        // `proxenos.seccomp=allowlist` (byzantion/8.2) tells the guest
-        // entrypoint to arm the full in-guest MAC stack (no_new_privs +
-        // landlock + the seccomp allow-list) — there is no OCI runtime
-        // inside the VM to do it (ADR 0023 decision 5). Only this backend
-        // emits the token; the AVF/HCS backends never do.
-        let mut cmdline = format!(
-            "proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
-             proxenos.transport=vsock proxenos.seccomp=allowlist console=ttyS0 \
-             reboot=k panic=1 pci=off root=/dev/vda ro init=/sbin/proxenos-init",
-        );
-        for (i, lit) in literal_env.iter().enumerate() {
-            cmdline.push(' ');
-            cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
-        }
-        for tok in &mount_tokens {
-            cmdline.push(' ');
-            cmdline.push_str(tok);
-        }
-        // R24: bound the assembled command line before the VM exists.
-        super::check_kernel_cmdline_budget(&cmdline)?;
+        // The kernel cmdline, bounded before the VM exists (R24,
+        // `future/0144`).
+        let cmdline = super::cmdline::assemble_guest_cmdline(
+            super::cmdline::GuestCmdlineShape::Firecracker,
+            sandbox_id,
+            &nonce_hex,
+            &literal_env,
+            &mount_tokens,
+        )?;
 
         // The per-sandbox socket dir + the mux trio, bound BEFORE the
         // VMM exists (plain UDS paths need no VM — even simpler than
@@ -2853,7 +2649,7 @@ mod tests {
         ];
         for (label, mounts, expected) in rows {
             assert_eq!(
-                rw_of(landlock_env_tokens(&spec(mounts))),
+                rw_of(super::super::cmdline::landlock_env_tokens(&spec(mounts))),
                 expected,
                 "{label}"
             );
