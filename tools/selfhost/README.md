@@ -151,7 +151,11 @@ deploy itself reported success. The build belongs in CI.
    splitting them would prove only that *some* attestation matches the lane and
    *some* attestation matches the commit — possibly two different ones. This
    forces a single attestation to carry the whole claim.
-5. **Smoke** — the existing isolated boot, exactly as for a local build.
+5. **No downgrade** — the attested commit must not be an ancestor of the
+   running build's (GitHub compare API); `latest` resolves through a run
+   listing that has returned weeks-old runs. Skipped, with a warning, when the
+   comparison is unavailable; overridden per run by `SELFHOST_ALLOW_DOWNGRADE=1`.
+6. **Smoke** — the existing isolated boot, exactly as for a local build.
 
 Any failure aborts and the running daemon keeps serving. Two details worth
 being exact about, because both are easy to overstate:
@@ -418,6 +422,7 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | `SELFHOST_ARTIFACT_TAG` | _(unset)_ | Env twin of `--tag` (names the release a local file came from) |
 | `SELFHOST_GH_REPO` | `proxenos-systems/proxenos` | Repo to fetch bundles + verify provenance against |
 | `SELFHOST_ALLOW_UNATTESTED` | `0` | `1` accepts a bundle **you built yourself** with no attestation. Does NOT cover branch bundles — their ack is `--accept-unattested`, flag-only by design (no env twin). |
+| `SELFHOST_ALLOW_DOWNGRADE` | `0` | `1` accepts an attested bundle whose commit is OLDER than the running build. Refused otherwise: the bundle's attested commit is compared with the running build's (GitHub compare API), because `--from latest` resolves through a run listing that can be stale. `selfhost rollback` is the usual way back. |
 | `SELFHOST_BASE_IMAGE` | _(unset)_ | Real Linux base image → a **sandbox-capable** proxd (unset = routing-only). Must live outside `target/`. |
 | `SELFHOST_MACOS_GUEST_IMAGE` | _(unset)_ | Real macOS/AVF guest image → sandbox-capable on macOS (unset = routing-only). |
 | `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = none registered). |
