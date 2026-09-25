@@ -5,16 +5,16 @@
 > drafts; phase 4 re-partitioned out of phase 3 on 2026-09-04: phase 3 is the
 > sandbox door, phase 4 is mesh agent forwarding + the joint demo); phases 1–4
 > CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on
-> 2026-09-15, `0.27.0` on 2026-09-23); **phase 5 (sandbox → mesh SSH) is a
+> 2026-09-15, `0.27.0` on 2026-09-23); **gortyn/phase-5 (sandbox → mesh SSH) is a
 > DRAFT**, chosen 2026-09-24 and not yet planned. `gortyn/phase-1` is
 > the producer every SSH phase consumes, and each consumed it on the real
 > fleet — phase 2's admission class, phase 3's signing class under the seq-4
 > ceremony that first carried `ssh-signing` grants, and phase 4's forwarded
 > signing and first live counted budget under the seq-5 ceremony, then G6's
 > in-flight revocation under the epoch-24 and epoch-25 ceremonies. The live
-> factor channel is the next candidate after phase 5, unplanned; its ADR takes
+> factor channel is the next candidate after gortyn/phase-5, unplanned; its ADR takes
 > phase 4's as-built requester model and counted-budget evidence as inputs,
-> and phase 5's sandbox requester shape.
+> and gortyn/phase-5's sandbox requester shape.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
 > to ten) — phase-4 is NOT the generation close. Stated intent: gortyn stays

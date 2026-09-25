@@ -27,7 +27,7 @@ A sandbox cannot reach a fleet seat over SSH today. Every seat's sshd listens
 on loopback only (the Windows seats still answer on :22), the only way in is
 the `.mesh` dial door (IPC tag 102), and that door is host-only: the sandbox's
 one off-box byte path is the CONNECT egress proxy, which resolves names on the
-host and dials TCP, and phase 2 recorded that the proxy "is not on this path
+host and dials TCP, and gortyn/phase-2 recorded that the proxy "is not on this path
 and is never modified" (decision 8's note). So an agent in a sandbox can SSH
 to a Docker sshd on the Mac's loopback (the Hermes demo) and to GitHub, but not
 to `odin`, and the dev-sandbox runbook's `remote-gate` cannot run from one.
@@ -53,7 +53,7 @@ unevaluated and at `audit` advisory (§Risks).
   IPC-tag, capability-tag or audit-kind change, and no proto change under
   O8's proposed answer. The live channel revises Proxenos Root's
   bounded-egress invariant and carries its own ADR (0034).
-- **The 2026-09-17 sequencing logic, again.** Phase 4 ran before the live
+- **The 2026-09-17 sequencing logic, again.** gortyn/phase-4 ran before the live
   channel because forwarding defined what a prompt must render about the
   requester. This phase adds a requester shape — a sandbox on the seat itself,
   signing for a fleet hop — and its standing per-destination grants are the
@@ -207,7 +207,7 @@ stream, each observed through the fake dialer, with the byte-count caveat
 
 **P5-9 — Backends.** AVF, Firecracker and the Linux container tier: the branch
 lives in the shared proxy, so tiers differ only in the ssh client files'
-delivery, which phase 3 covers. HCS is out: the proxy's `serve` is
+delivery, which gortyn/phase-3 covers. HCS is out: the proxy's `serve` is
 transport-neutral and the Windows loop calls it, so the HCS tier refuses a
 `.mesh` destination typed at create (the agent directive's precedent), never
 a runtime 502 (the Windows fleet-SSH parity candidate owns it).
