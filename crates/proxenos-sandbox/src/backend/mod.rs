@@ -206,16 +206,36 @@ pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
     None
 }
 
-/// Daemon-side ceiling on a guest kernel command line, in bytes.
+/// Daemon-side budget on a guest kernel command line, in bytes — the R24
+/// bound on attacker-influenced GROWTH, set when a line could carry
+/// unvalidated literals.
 ///
-/// NOT the kernel's own `COMMAND_LINE_SIZE` (2048 on x86_64 and arm64) — this
-/// is a budget that bounds attacker-influenced GROWTH, deliberately set above
-/// the kernel's ceiling so it cannot refuse a sandbox that boots today. The gap
-/// between the two is a pre-existing silent-truncation hazard (an over-long
-/// cmdline loses its TRAILING tokens, which on every backend are the mount
-/// tokens): recorded, not fixed here, because tightening this to 2048 would be
-/// a behaviour change against working sandboxes rather than a defect fix.
+/// There are two numbers, and this is the looser. The binding one is
+/// [`KERNEL_COMMAND_LINE_BYTES`], what the guest kernel actually keeps; this
+/// budget stays as the growth bound `docs/prds/repo-correctness-hardening.md`
+/// records, and the assertion below keeps it at or above the kernel's so the
+/// kernel ceiling is always the refusal that fires.
 pub(crate) const MAX_KERNEL_CMDLINE_BYTES: usize = 4096;
+
+/// The most bytes of command line the guest kernel keeps: its
+/// `COMMAND_LINE_SIZE` buffer (2048 on x86_64 and arm64, which covers the
+/// AVF, Firecracker and HCS guests) less the terminating NUL — x86's boot
+/// protocol advertises `cmdline_size = COMMAND_LINE_SIZE - 1`, and arm64's
+/// device-tree path copies with `strscpy(…, COMMAND_LINE_SIZE)`.
+///
+/// Measured 2026-09-24 on mac-dev (AVF, arm64): a 2,047-byte line reached
+/// the guest's `/proc/cmdline` whole; a 2,048-byte line arrived as 2,047,
+/// its last byte gone without an error. A longer line loses more of its
+/// TRAILING tokens, which on every backend are the mount tokens, so the
+/// sandbox boots without its workspace or harness (`future/0144`). Hence a
+/// line longer than this is refused at create.
+///
+/// A backend whose VMM appends tokens of its own refuses earlier, by that
+/// many bytes (`cmdline::GuestCmdlineShape::cmdline_ceiling`; Firecracker
+/// appends 95).
+pub(crate) const KERNEL_COMMAND_LINE_BYTES: usize = 2048 - 1;
+
+const _: () = assert!(KERNEL_COMMAND_LINE_BYTES <= MAX_KERNEL_CMDLINE_BYTES);
 
 /// The VM guest's run directory (gortyn/3.3): where the in-guest relay
 /// binds the SSH-agent socket (`agent.sock`) and the delivered SSH client
@@ -369,13 +389,21 @@ pub(crate) fn validate_cmdline_env_literal(name: &str, value: &str) -> Result<()
     Ok(())
 }
 
-/// Refuse a guest kernel command line that exceeds
-/// [`MAX_KERNEL_CMDLINE_BYTES`] (R24). Called once per backend, on the
-/// assembled string, before the VM is created.
-pub(crate) fn check_kernel_cmdline_budget(cmdline: &str) -> Result<(), SandboxError> {
-    if cmdline.len() > MAX_KERNEL_CMDLINE_BYTES {
+/// Refuse a guest kernel command line longer than `ceiling` — the bytes the
+/// guest kernel keeps ([`KERNEL_COMMAND_LINE_BYTES`]) less whatever the
+/// backend's VMM appends (`future/0144`; the R24 growth budget is the looser
+/// bound). Called once per backend, on the assembled string, before the VM
+/// is created. Typed `InvalidLimits` → `bad_request`.
+pub(crate) fn check_kernel_cmdline_budget(
+    cmdline: &str,
+    ceiling: usize,
+) -> Result<(), SandboxError> {
+    if cmdline.len() > ceiling {
         return Err(SandboxError::InvalidLimits(format!(
-            "guest kernel command line is {} bytes, over the {MAX_KERNEL_CMDLINE_BYTES}-byte budget",
+            "guest kernel command line is {} bytes, over this backend's {ceiling}-byte \
+             ceiling; the kernel would drop its trailing mount tokens, so the sandbox would \
+             boot without its mounts. Every recipe `extra_env` entry rides this line: shorten \
+             or remove entries",
             cmdline.len()
         )));
     }
@@ -610,9 +638,11 @@ mod tests {
         );
     }
 
-    /// The cmdline budget refuses over-long lines and admits real ones.
+    /// The refusal boundary is the kernel's: a line it keeps whole passes,
+    /// one byte more is refused, and the refusal names the byte count and
+    /// the thing to trim. A realistic line sits well inside.
     #[test]
-    fn the_cmdline_budget_bounds_growth() {
+    fn the_cmdline_ceiling_is_what_the_kernel_keeps() {
         let realistic = format!(
             "proxenos.sandbox_id={id} proxenos.nonce={nonce} proxenos.transport=vsock \
              proxenos.seccomp=allowlist console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda \
@@ -621,10 +651,16 @@ mod tests {
             id = "00000000-0000-0000-0000-000000000000",
             nonce = "00".repeat(32),
         );
-        assert!(check_kernel_cmdline_budget(&realistic).is_ok());
-        assert!(realistic.len() < MAX_KERNEL_CMDLINE_BYTES / 2);
+        assert!(check_kernel_cmdline_budget(&realistic, KERNEL_COMMAND_LINE_BYTES).is_ok());
+        assert!(realistic.len() < KERNEL_COMMAND_LINE_BYTES / 2);
 
-        assert!(check_kernel_cmdline_budget(&"a".repeat(MAX_KERNEL_CMDLINE_BYTES)).is_ok());
-        assert!(check_kernel_cmdline_budget(&"a".repeat(MAX_KERNEL_CMDLINE_BYTES + 1)).is_err());
+        assert_eq!(KERNEL_COMMAND_LINE_BYTES, 2047);
+        assert!(check_kernel_cmdline_budget(&"a".repeat(2047), KERNEL_COMMAND_LINE_BYTES).is_ok());
+        let err = check_kernel_cmdline_budget(&"a".repeat(2048), KERNEL_COMMAND_LINE_BYTES)
+            .expect_err("2048 is truncated");
+        assert!(matches!(err, SandboxError::InvalidLimits(_)));
+        let rendered = err.to_string();
+        assert!(rendered.contains("2048 bytes"), "{rendered}");
+        assert!(rendered.contains("extra_env"), "{rendered}");
     }
 }

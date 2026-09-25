@@ -53,6 +53,36 @@ pub enum GuestCmdlineShape {
     WindowsVm,
 }
 
+impl GuestCmdlineShape {
+    /// The longest line this backend may hand its VMM: the kernel's
+    /// [`super::KERNEL_COMMAND_LINE_BYTES`], less what the VMM appends.
+    pub fn cmdline_ceiling(self) -> usize {
+        match self {
+            GuestCmdlineShape::Firecracker => {
+                super::KERNEL_COMMAND_LINE_BYTES - FIRECRACKER_APPENDED_CMDLINE_BYTES
+            }
+            GuestCmdlineShape::MacOsVm | GuestCmdlineShape::WindowsVm => {
+                super::KERNEL_COMMAND_LINE_BYTES
+            }
+        }
+    }
+}
+
+/// The bytes Firecracker appends to `boot_args` for this backend's device
+/// set (a read-only root drive + vsock), measured 2026-09-24 on odin (x86_64,
+/// Firecracker v1.16.1) from the guest kernel's own `Command line:` print:
+/// ` pci=off root=/dev/vda ro virtio_mmio.device=4K@0xc0001000:5
+/// virtio_mmio.device=4K@0xc0002000:6` — 95 bytes.
+///
+/// Firecracker's command-line buffer holds the same 2,047 bytes as the
+/// kernel's, and on overflow it refuses the VM (`Cmdline(TooLarge)`, exit 1)
+/// rather than truncating: 1,952 bytes of `boot_args` boot, 1,953 do not.
+/// Reserving the 95 here turns that late VMM failure into the same typed
+/// create-time refusal every other backend gives. A device added to the VM
+/// (a drive, a net interface) appends another `virtio_mmio.device=` token and
+/// must grow this.
+pub(crate) const FIRECRACKER_APPENDED_CMDLINE_BYTES: usize = 95;
+
 /// Which per-sandbox data-plane channels are wired. Each one adds env
 /// literals; a backend passes what its `create` actually wires.
 #[doc(hidden)]
@@ -362,8 +392,8 @@ pub(crate) fn macos_vm_mount_tokens(mounts: &[Mount]) -> (Vec<String>, Vec<Virti
 
 /// The assembled line: the shape's identity/boot tokens, then
 /// `proxenos.env.<i>=<literal>` per env literal, then the mount tokens —
-/// refused, typed, if the kernel would not keep all of it
-/// ([`super::check_kernel_cmdline_budget`]). The mount tokens are LAST on
+/// refused, typed, if the kernel would not keep all of it once the VMM has
+/// appended its own tokens ([`GuestCmdlineShape::cmdline_ceiling`]). The mount tokens are LAST on
 /// every shape, so they are what a truncating kernel drops first.
 ///
 /// Literal env rides as NAMESPACED `proxenos.env.<i>` tokens: a raw
@@ -417,7 +447,7 @@ pub(crate) fn assemble_guest_cmdline(
         cmdline.push(' ');
         cmdline.push_str(tok);
     }
-    super::check_kernel_cmdline_budget(&cmdline)?;
+    super::check_kernel_cmdline_budget(&cmdline, shape.cmdline_ceiling())?;
     Ok(cmdline)
 }
 
@@ -593,6 +623,22 @@ mod tests {
         let avf =
             guest_kernel_cmdline(GuestCmdlineShape::MacOsVm, &spec, EGRESS_AND_INFERENCE).unwrap();
         assert!(!avf.contains("LANDLOCK") && !avf.contains("seccomp"));
+    }
+
+    /// Firecracker's reserve is exactly the string it was measured appending,
+    /// and its shape refuses at 1,953 bytes, where Firecracker itself would
+    /// have refused the VM; the other shapes run to the kernel's 2,047.
+    #[test]
+    fn the_firecracker_ceiling_reserves_what_it_appends() {
+        let appended = " pci=off root=/dev/vda ro virtio_mmio.device=4K@0xc0001000:5 \
+                        virtio_mmio.device=4K@0xc0002000:6";
+        assert_eq!(appended.len(), FIRECRACKER_APPENDED_CMDLINE_BYTES);
+        assert_eq!(GuestCmdlineShape::Firecracker.cmdline_ceiling(), 1952);
+        assert_eq!(GuestCmdlineShape::MacOsVm.cmdline_ceiling(), 2047);
+        assert_eq!(GuestCmdlineShape::WindowsVm.cmdline_ceiling(), 2047);
+        let ceiling = GuestCmdlineShape::Firecracker.cmdline_ceiling();
+        assert!(super::super::check_kernel_cmdline_budget(&"a".repeat(1952), ceiling).is_ok());
+        assert!(super::super::check_kernel_cmdline_budget(&"a".repeat(1953), ceiling).is_err());
     }
 
     /// The agent channel's env appears exactly once even when the spec

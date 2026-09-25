@@ -1299,6 +1299,119 @@ mod tests {
         }
     }
 
+    /// `future/0144`: every recipe this crate builds — the three seeds, the
+    /// registerable `hermes`, the registered variants — boots with a kernel
+    /// command line the guest kernel keeps whole, on every VM backend and
+    /// every role realization, brokering off and on. The kernel drops a long
+    /// line's TRAILING tokens, the mount tokens, so a recipe or env entry that
+    /// crosses the ceiling would boot without its mounts; this fails CI
+    /// instead. The line is built by the backends' own assembly
+    /// (`guest_kernel_cmdline`) with every channel wired, the worst case.
+    #[test]
+    fn every_built_recipe_fits_the_guest_kernel_command_line() {
+        use crate::{LaunchParams, MountRealization, resolve_launch};
+        use proxenos_sandbox::backend::cmdline::{
+            GuestChannels, GuestCmdlineShape, guest_kernel_cmdline,
+        };
+
+        let abs = |p: &str| {
+            if cfg!(windows) {
+                PathBuf::from(format!("C:{}", p.replace('/', "\\")))
+            } else {
+                PathBuf::from(p)
+            }
+        };
+        let mut recipes = vec![
+            claude_code_broker_recipe(),
+            pi_broker_recipe(),
+            opencode_broker_recipe(),
+            hermes_broker_recipe(),
+            claude_code_variant(
+                "claude-code-registered",
+                None,
+                Some("proxenos/default"),
+                None,
+            )
+            .unwrap(),
+            claude_code_interactive_broker_variant(
+                "claude-code-interactive",
+                None,
+                CredentialId(Uuid::from_u128(9)),
+            )
+            .unwrap(),
+        ];
+        // The operator's `--agent-brokering` copies add the agent env.
+        let brokered: Vec<HarnessRecipe> = recipes
+            .iter()
+            .map(|r| HarnessRecipe {
+                agent_brokering: true,
+                ..r.clone()
+            })
+            .collect();
+        recipes.extend(brokered);
+
+        // (Workspace, Harness) realization: AVF binds both; Firecracker and
+        // HCS keep the harness VM-private and bind the workspace only when
+        // a path is supplied (byzantion/9.5).
+        let realizations = [
+            (MountRealization::HostBind, MountRealization::HostBind),
+            (MountRealization::HostBind, MountRealization::GuestTmpfs),
+            (MountRealization::GuestTmpfs, MountRealization::GuestTmpfs),
+        ];
+        let mut tightest: Option<(usize, String)> = None;
+        for recipe in &recipes {
+            for (ws, harness) in realizations {
+                let mut host_paths = Vec::new();
+                if ws == MountRealization::HostBind {
+                    host_paths.push((MountRole::Workspace, abs("/home/operator/workspace")));
+                }
+                if harness == MountRealization::HostBind {
+                    host_paths.push((MountRole::Harness, abs("/home/operator/harness")));
+                }
+                let spec =
+                    resolve_launch(recipe, &LaunchParams { host_paths }, |role| match role {
+                        MountRole::Workspace => ws,
+                        MountRole::Harness => harness,
+                    })
+                    .expect("resolves")
+                    .spec;
+                for shape in [
+                    GuestCmdlineShape::Firecracker,
+                    GuestCmdlineShape::MacOsVm,
+                    GuestCmdlineShape::WindowsVm,
+                ] {
+                    // HCS refuses agent brokering outright (a typed
+                    // FeatureUnsupported, not a length question).
+                    if shape == GuestCmdlineShape::WindowsVm && recipe.agent_brokering {
+                        continue;
+                    }
+                    let channels = GuestChannels {
+                        egress: true,
+                        inference: true,
+                        agent: recipe.agent_brokering,
+                    };
+                    let line = guest_kernel_cmdline(shape, &spec, channels).unwrap_or_else(|e| {
+                        panic!(
+                            "{} ({ws:?}/{harness:?}) on {shape:?} must fit the guest kernel's \
+                             command line: {e}",
+                            recipe.name
+                        )
+                    });
+                    let headroom = shape.cmdline_ceiling() - line.len();
+                    if tightest.as_ref().is_none_or(|(h, _)| headroom < *h) {
+                        tightest = Some((
+                            headroom,
+                            format!("{} ({ws:?}/{harness:?}) on {shape:?}", recipe.name),
+                        ));
+                    }
+                }
+            }
+        }
+        // The measured headroom, for whoever next grows a recipe's env.
+        let (headroom, which) = tightest.expect("at least one line");
+        eprintln!("tightest built-recipe guest command line: {which}, {headroom} bytes to spare");
+    }
+
     /// A broker-targeted variant derives NO egress destination and refuses a
     /// credential (the endpoint strips client auth — a launch-issued key
     /// would be pointless exposure).
