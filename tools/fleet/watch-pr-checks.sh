@@ -31,6 +31,14 @@
 # and one that lists three defects are the same green check. Watching only
 # checks means reading the verdict and missing the content.
 #
+# There are THREE comment sources, and a finding can live in any of them: a
+# top-level comment (issues/<n>/comments), an INLINE review comment on a line
+# of the diff (pulls/<n>/comments), and a review's own body
+# (pulls/<n>/reviews). The Claude review lane files a line-level finding as a
+# review whose body is EMPTY plus one inline comment, so a watcher reading
+# only top-level comments (`gh pr view --json comments`, this script's first
+# version) sees nothing at all — which is how PR #395's finding went unseen.
+#
 # GREEN IS DECIDED BY THE RUNS, not by the lanes seen so far. A dependent
 # job's check appears only once it is queued, so a sweep landing just after
 # `preflight` passes sees nothing pending and one green lane. The verdict
@@ -68,11 +76,38 @@ seen=""
 failed=0
 started="$(date +%s)"
 
-# Comments already present when the watch starts are the baseline: only ones
-# that ARRIVE while watching are news. Recorded by id, because a comment can
-# be edited and an edit is worth seeing too.
-comments_seen="$(gh pr view "$pr" --json comments \
-  --jq '.comments[] | (.id|tostring) + ":" + ((.body|length)|tostring)' 2>/dev/null || true)"
+# Every comment on the PR, from all three sources, as sorted "kind:id:length"
+# lines. Comments already present when the watch starts are the baseline:
+# only ones that ARRIVE while watching are news. Recorded by id and length,
+# because a comment can be edited and an edit is worth seeing too. A review
+# with an empty body carries no text of its own (its inline comments do), so
+# only non-empty review bodies are listed.
+comment_index() {
+  {
+    gh api --paginate "repos/{owner}/{repo}/issues/${pr}/comments" \
+      --jq '.[] | "top:" + (.id|tostring) + ":" + ((.body // "")|length|tostring)'
+    gh api --paginate "repos/{owner}/{repo}/pulls/${pr}/comments" \
+      --jq '.[] | "inline:" + (.id|tostring) + ":" + ((.body // "")|length|tostring)'
+    gh api --paginate "repos/{owner}/{repo}/pulls/${pr}/reviews" \
+      --jq '.[] | select((.body // "") != "") | "review:" + (.id|tostring) + ":" + ((.body // "")|length|tostring)'
+  } 2>/dev/null | sort
+}
+
+# One line naming who said what, and where for an inline comment.
+show_comment() {
+  local kind="$1" id="$2" first
+  first='(.body // "" | split("\n") | map(select(length > 0)) | .[0:2] | join(" / "))[0:220]'
+  case "$kind" in
+    top) gh api "repos/{owner}/{repo}/issues/comments/${id}" \
+      --jq "\"  COMMENT from \" + .user.login + \" — \" + ${first}" 2>/dev/null ;;
+    inline) gh api "repos/{owner}/{repo}/pulls/comments/${id}" \
+      --jq "\"  REVIEW COMMENT from \" + .user.login + \" on \" + .path + \":\" + ((.line // .original_line // 0)|tostring) + \" — \" + ${first}" 2>/dev/null ;;
+    review) gh api "repos/{owner}/{repo}/pulls/${pr}/reviews/${id}" \
+      --jq "\"  REVIEW (\" + .state + \") from \" + .user.login + \" — \" + ${first}" 2>/dev/null ;;
+  esac
+}
+
+comments_seen="$(comment_index)"
 merge_seen=""
 no_checks_sweeps=0
 run_list_failures=0
@@ -165,19 +200,18 @@ while :; do
   done <<<"$rows"
 
   # Any comment that arrived (or changed length — an edit) since the last
-  # sweep. `gh` gives no "since" filter, so the id:length pairs are diffed.
-  comments_now="$(gh pr view "$pr" --json comments \
-    --jq '.comments[] | (.id|tostring) + ":" + ((.body|length)|tostring)' 2>/dev/null || true)"
-  if [[ "$comments_now" != "$comments_seen" ]]; then
+  # sweep, from any of the three sources. `gh` gives no "since" filter, so
+  # the kind:id:length lines are diffed. An empty read (a transient `gh`
+  # failure) is not "every comment was deleted": it is skipped, so the next
+  # good read does not re-announce the whole baseline.
+  comments_now="$(comment_index)"
+  if [[ -n "$comments_now" && "$comments_now" != "$comments_seen" ]]; then
     while IFS= read -r entry; do
       [[ -z "$entry" ]] && continue
       if ! printf '%s\n' "$comments_seen" | grep -qxF "$entry"; then
-        id="${entry%%:*}"
-        gh pr view "$pr" --json comments --jq \
-          ".comments[] | select((.id|tostring) == \"${id}\") |
-             \"  COMMENT from \" + .author.login + \" — \" +
-             ((.body | split(\"\n\") | map(select(length > 0)) | .[0:2] | join(\" / \"))[0:220])" \
-          2>/dev/null
+        kind="${entry%%:*}"
+        rest="${entry#*:}"
+        show_comment "$kind" "${rest%%:*}"
       fi
     done <<<"$comments_now"
     comments_seen="$comments_now"

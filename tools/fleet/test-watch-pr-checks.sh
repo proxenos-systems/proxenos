@@ -7,8 +7,10 @@
 # a sweep that sees only the lanes that exist so far (dependent jobs appear
 # once queued), a bucket it does not know, `cancel`, and a PR whose workflow
 # runs have not been found yet, a lane cancelled and re-run, runs gh cannot
-# read, and a head that moves mid-sweep. Each fake poll serves the next
-# checks/runs file; the last one repeats. Registered in panoptest.toml.
+# read, and a head that moves mid-sweep — plus a comment arriving from each of
+# the three sources (top-level, inline review comment, review body). Each fake
+# poll serves the next checks/runs file; the last one repeats. Registered in
+# panoptest.toml.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -21,8 +23,23 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -uo pipefail
+comments() {
+  local polls k best=""
+  polls="$(cat "$FAKE/polls")"
+  for k in $(seq 0 "$polls"); do [ -e "$FAKE/$1.$k" ] && best="$FAKE/$1.$k"; done
+  [ -n "$best" ] && cat "$best"
+  return 0
+}
 case "$*" in
-  'pr view 1 --json comments '*) exit 0 ;;
+  # Comments: a scenario's `top.N` / `inline.N` / `review.N` hold what the
+  # index filter prints once N lane reads have happened (the highest N not
+  # past the current poll wins; poll 0 is the baseline read before any lanes).
+  'api --paginate repos/{owner}/{repo}/issues/1/comments '*) comments top ;;
+  'api --paginate repos/{owner}/{repo}/pulls/1/comments '*) comments inline ;;
+  'api --paginate repos/{owner}/{repo}/pulls/1/reviews '*) comments review ;;
+  'api repos/{owner}/{repo}/issues/comments/'*) echo "  COMMENT from someone — top-level ${2##*/}" ;;
+  'api repos/{owner}/{repo}/pulls/comments/'*) echo "  REVIEW COMMENT from claude[bot] on docs/x.md:130 — inline ${2##*/}" ;;
+  'api repos/{owner}/{repo}/pulls/1/reviews/'*) echo "  REVIEW (COMMENTED) from claude[bot] — body ${2##*/}" ;;
   'pr view 1 --json mergeable,mergeStateStatus '*) echo 'MERGEABLE/CLEAN' ;;
   'pr view 1 --json headRefOid '*)
     # A scenario's `heads` file is the head each successive read returns
@@ -149,6 +166,37 @@ put head-moves runs.1 "completed${T}CI\n"
 put head-moves runs.2 "in_progress${T}CI\n"
 put head-moves runs.3 "completed${T}CI\n"
 row head-moves 0 3 'the head moved'
+
+# A line-level review finding arrives while a lane is still running: a review
+# with an EMPTY body plus one inline comment. PR #395's finding had exactly
+# this shape, and a watcher that read only top-level comments never printed
+# it. The review itself (empty body) is not listed, so only the inline line
+# must appear.
+scenario inline-review-comment
+put inline-review-comment checks.1 "preflight${T}pass${T}SUCCESS${T}u\nlinux${T}pending${T}IN_PROGRESS${T}u\n"
+put inline-review-comment checks.2 "preflight${T}pass${T}SUCCESS${T}u\nlinux${T}pass${T}SUCCESS${T}u\n"
+put inline-review-comment runs.1 "in_progress${T}CI\n"
+put inline-review-comment runs.2 "completed${T}CI\n"
+put inline-review-comment inline.1 "inline:77:40\n"
+row inline-review-comment 0 2 'REVIEW COMMENT from claude[bot] on docs/x.md:130 — inline 77'
+
+# A review whose own body carries the finding (no inline comment).
+scenario review-body
+put review-body checks.1 "preflight${T}pass${T}SUCCESS${T}u\nlinux${T}pending${T}IN_PROGRESS${T}u\n"
+put review-body checks.2 "preflight${T}pass${T}SUCCESS${T}u\nlinux${T}pass${T}SUCCESS${T}u\n"
+put review-body runs.1 "in_progress${T}CI\n"
+put review-body runs.2 "completed${T}CI\n"
+put review-body review.1 "review:88:12\n"
+row review-body 0 2 'REVIEW (COMMENTED) from claude[bot] — body 88'
+
+# A top-level comment still reports (the source the first version had).
+scenario top-level-comment
+put top-level-comment checks.1 "preflight${T}pass${T}SUCCESS${T}u\nlinux${T}pending${T}IN_PROGRESS${T}u\n"
+put top-level-comment checks.2 "preflight${T}pass${T}SUCCESS${T}u\nlinux${T}pass${T}SUCCESS${T}u\n"
+put top-level-comment runs.1 "in_progress${T}CI\n"
+put top-level-comment runs.2 "completed${T}CI\n"
+put top-level-comment top.1 "top:99:5\n"
+row top-level-comment 0 2 'COMMENT from someone — top-level 99'
 
 if [ "$fails" -ne 0 ]; then echo "test-watch-pr-checks: $fails row(s) FAILED"; exit 1; fi
 echo 'test-watch-pr-checks: every row PASSED'
