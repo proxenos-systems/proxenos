@@ -1355,6 +1355,55 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    // The exact-github generation (`future/0148`): flip the seeded rows'
+    // egress from `*.github.com` to exact hosts. The glob admitted
+    // `ssh.github.com:443` (egress checks host and port, never the protocol —
+    // ADR 0037), so a brokered sandbox could reach GitHub SSH and sign in
+    // through a seat grant without declaring `github.com:22`.
+    //
+    // A reseed with the vm-floor contract: replaced IFF the row still matches
+    // a known stock shape, operator-modified rows skipped (loudly), removed
+    // rows never resurrected. The prior shapes live in
+    // `exact_github_reseed_pairs`, which the pinning tests drive directly.
+    // Runs AFTER the vm-floor and pi-enumerate blocks, so every prior is a
+    // shape an unmodified row can hold once those have run; on a fresh
+    // install the insert loop already seeded the exact-host builders and
+    // every pair reports AlreadyNew. Operator-REGISTERED recipes keep the
+    // glob until re-registered (the CHANGELOG says so).
+    let exact_github_sentinel = state_dir.join("default-recipes-exact-github.seeded");
+    if !exact_github_sentinel.exists() {
+        let pairs = proxenos_recipes::exact_github_reseed_pairs();
+        match recipe_registry_concrete.reseed_recipes(&pairs).await {
+            Ok(outcomes) => {
+                if let Err(e) = std::fs::write(&exact_github_sentinel, "claude-code pi opencode\n")
+                {
+                    tracing::warn!(
+                        error = %e,
+                        "failed to write the exact-github reseed sentinel; the reseed will be \
+                         re-attempted next start (it is idempotent)"
+                    );
+                } else {
+                    tracing::info!(?outcomes, "exact-github default-recipe reseed complete");
+                }
+                for (name, outcome) in &outcomes {
+                    if *outcome == proxenos_recipes::ReseedOutcome::Skipped {
+                        tracing::warn!(
+                            recipe = %name,
+                            "exact-github reseed skipped an operator-modified default recipe, \
+                             which may still allow *.github.com (and so ssh.github.com:443); \
+                             `recipe remove <id>` the modified row and re-register it, or \
+                             replace any `*.github.com` destination with exact hosts"
+                        );
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "exact-github default-recipe reseed failed; will retry on next start"
+            ),
+        }
+    }
+
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
 

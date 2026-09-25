@@ -31,8 +31,8 @@ pub mod types;
 
 pub use defaults::{
     claude_code_broker_recipe, claude_code_interactive_broker_variant, claude_code_variant,
-    harness_egress_policy_glob_v1, hermes_broker_recipe, opencode_broker_recipe, pi_broker_recipe,
-    pi_broker_recipe_pinned_v1,
+    exact_github_reseed_pairs, harness_egress_policy_glob_v1, hermes_broker_recipe,
+    opencode_broker_recipe, pi_broker_recipe, pi_broker_recipe_pinned_v1,
 };
 pub use error::RecipeError;
 pub use launch::{

@@ -741,6 +741,78 @@ pub fn pi_broker_recipe_pinned_v1() -> HarnessRecipe {
     }
 }
 
+/// The `default-recipes-exact-github` reseed generation (`future/0148`): per
+/// seeded recipe, `(every prior stock shape, today's builder)`, for
+/// [`SqliteRecipeRegistry::reseed_recipes`]. The daemon runs it AFTER the
+/// vm-floor and pi-enumerate generations; the pinning tests call this same
+/// function, so the list the daemon uses is the list that is tested.
+///
+/// Every prior carries the frozen [`harness_egress_policy_glob_v1`], and each
+/// is a shape an unmodified install can still hold once those earlier
+/// generations have run, enumerated from the builders' git history. Their
+/// sentinels are written even when a row is Skipped, so a gap here strands a
+/// stock row permanently:
+///
+/// - `claude-code`: the `NativeVm` row (the normal case); the pre-byzantion/8.3
+///   `Native` row; and the pre-v1.0/8.6 `/work`-era `Native` row, which a
+///   vm-floor binary built before its `/work` prior was added (`e8e2e586`)
+///   skipped and then burned its sentinel on.
+/// - `pi`: the enumerating `NativeVm` row; the single-model
+///   [`pi_broker_recipe_pinned_v1`] row at both tiers, in case pi-enumerate or
+///   vm-floor left one behind.
+/// - `opencode`: the `NativeVm` row and the pre-8.3 `Native` row.
+///
+/// No other builder change since v1.0/7.4 creates a new stored shape:
+/// `agent_brokering` / `agent_forward_target` decode to their defaults, the
+/// mount-role rename kept its wire tags, and the npm pins never moved.
+///
+/// [`SqliteRecipeRegistry::reseed_recipes`]: crate::SqliteRecipeRegistry::reseed_recipes
+pub fn exact_github_reseed_pairs() -> Vec<(Vec<HarnessRecipe>, HarnessRecipe)> {
+    let glob = |r: &HarnessRecipe, kind: SandboxKindRequest| HarnessRecipe {
+        kind_requested: kind,
+        network_policy: harness_egress_policy_glob_v1(),
+        ..r.clone()
+    };
+    let cc = claude_code_broker_recipe();
+    let mut cc_work_era = glob(&cc, SandboxKindRequest::Native);
+    for m in &mut cc_work_era.mount_spec {
+        if m.guest_path == std::path::Path::new("/harness") {
+            m.guest_path = "/work".into();
+        }
+    }
+    for e in &mut cc_work_era.extra_env {
+        e.value = e.value.replace("/harness", "/work");
+    }
+    let pi = pi_broker_recipe();
+    let pi_v1 = pi_broker_recipe_pinned_v1();
+    let oc = opencode_broker_recipe();
+    vec![
+        (
+            vec![
+                glob(&cc, SandboxKindRequest::NativeVm),
+                glob(&cc, SandboxKindRequest::Native),
+                cc_work_era,
+            ],
+            cc,
+        ),
+        (
+            vec![
+                glob(&pi, SandboxKindRequest::NativeVm),
+                glob(&pi_v1, SandboxKindRequest::NativeVm),
+                glob(&pi_v1, SandboxKindRequest::Native),
+            ],
+            pi,
+        ),
+        (
+            vec![
+                glob(&oc, SandboxKindRequest::NativeVm),
+                glob(&oc, SandboxKindRequest::Native),
+            ],
+            oc,
+        ),
+    ]
+}
+
 /// The stable id of the **brokered** `opencode` recipe (v1.0/phase-11). NOT
 /// seeded by default — OpenCode is built on the Vercel AI SDK, whose
 /// self-hosted-model tool-calling is unreliable (the load-bearing risk —
