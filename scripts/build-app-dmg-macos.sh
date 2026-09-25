@@ -132,8 +132,10 @@ echo "==> bundled app: ${APP}"
 #    re-seal the app wrapper over it (no --deep — that would re-sign proxd
 #    WITHOUT the entitlements, the exact bug we are avoiding).
 echo "==> signing proxd (virtualization entitlement)"
+# --identifier proxd: what the path gives it anyway, pinned so it stays in
+# lockstep with scripts/codesign-proxd-macos.sh (one app to the keychain).
 codesign --force --options runtime --entitlements "${ENTITLEMENTS}" \
-         -s "${SIGN_IDENTITY}" "${APP}/Contents/MacOS/proxd"
+         --identifier proxd -s "${SIGN_IDENTITY}" "${APP}/Contents/MacOS/proxd"
 echo "==> re-sealing the app bundle"
 codesign --force --options runtime -s "${SIGN_IDENTITY}" "${APP}"
 echo "==> verifying the bundle seal"

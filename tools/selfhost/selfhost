@@ -590,6 +590,42 @@ acquire() {
     fi
 }
 
+# An attested install only moves FORWARD. The candidate's commit is the one the
+# attestation just bound cryptographically; the running build's comes from its
+# stamp. If the candidate is an ancestor of what is running, refuse: `latest`
+# resolves through GitHub's run listing, which has returned weeks-old runs
+# (2026-09-25 on the Mac seat: the newest "completed" run on main it offered
+# was from 2026-08-27). That time it failed safely only because the old run's
+# artifacts had expired; an unexpired stale answer would have installed an
+# OLDER attested build without a word. The check covers every attested source
+# (latest, a path, a tag), since each can name an older commit by mistake.
+# `selfhost rollback` is the way back to an older build;
+# SELFHOST_ALLOW_DOWNGRADE=1 is the per-run override for a deliberate one.
+#
+# Fails OPEN when the comparison itself is unavailable (no running build, a
+# local `-dirty` stamp, an API error): the attestation has already pinned the
+# candidate to main or its tag, and refusing every install whenever GitHub's
+# compare endpoint blinks would trade a rare hazard for a common outage.
+refuse_downgrade() {
+    local candidate="$1" running rel
+    running="$(link_sha "$CURRENT")"
+    case "$running" in
+        "(none)" | *-dirty) return 0 ;;
+    esac
+    rel="$(gh api "repos/${GH_REPO}/compare/${running}...${candidate}" --jq .status 2>/dev/null || true)"
+    case "$rel" in
+        ahead | diverged) return 0 ;;
+        identical) info "the bundle is the running build (${running}); reinstalling it" ;;
+        behind)
+            if [ "${SELFHOST_ALLOW_DOWNGRADE:-0}" = 1 ]; then
+                warn "SELFHOST_ALLOW_DOWNGRADE=1 — installing ${candidate:0:7}, which is OLDER than the running ${running}"
+            else
+                die "the bundle's commit ${candidate:0:7} is OLDER than the running build ${running} — refusing to downgrade. If this came from --from latest, GitHub's run listing was stale: retry. For an older build use 'selfhost rollback', or set SELFHOST_ALLOW_DOWNGRADE=1 for a deliberate downgrade"
+            fi ;;
+        *) warn "could not compare the running build ${running} with ${candidate:0:7} (${rel:-no answer from the compare API}); installing without the downgrade check" ;;
+    esac
+}
+
 # Verify a bundle and unpack it, then point BUILT/TEST_CLIENT at its contents.
 # Nothing is stamped, swapped, or restarted until every check below passes.
 #
@@ -697,6 +733,7 @@ prepare_artifact() {
             --signer-workflow "$ATT_WORKFLOW" --source-ref "$ATT_REF" \
             --source-digest "$m_sha_full" >/dev/null 2>&1 \
             || die "no single attestation binds this bundle to ${ATT_WORKFLOW} @ ${ATT_REF} at commit ${m_sha_full} — refusing to install"
+        refuse_downgrade "$m_sha_full"
     elif [ "$ARTIFACT_UNATTESTED" = 1 ]; then
         # The attested path binds the manifest's commit to the provenance
         # certificate; here the binding is the run's headSha from the GitHub
@@ -1437,7 +1474,8 @@ Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
   Bundles: SELFHOST_ARTIFACT (a path) / SELFHOST_ARTIFACT_REF (latest|tag) are
   the env twins of --from, SELFHOST_ARTIFACT_TAG of --tag; SELFHOST_GH_REPO
   overrides the source repo; SELFHOST_ALLOW_UNATTESTED=1 accepts a bundle with
-  no provenance attestation.
+  no provenance attestation; SELFHOST_ALLOW_DOWNGRADE=1 accepts an attested
+  bundle OLDER than the running build (refused otherwise; see rollback).
   Sandbox-capable: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE = real prebuilt
   images (unset = routing-only). SELFHOST_BACKENDS = newline-separated
   `backend register` arg-strings, one backend per line (unset = none registered).
