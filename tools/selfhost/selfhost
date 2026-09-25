@@ -1245,9 +1245,18 @@ cmd_update() {
     ok "updated $old -> $new"
     # Keep the UI in-sync: if the control app is up, rebuild + relaunch it so
     # it matches the new proxd. If it's not running, skip (keeps update fast).
+    # A seat that installs from bundles has no checkout to build the app from,
+    # and the daemon update above has ALREADY succeeded — so failing here
+    # would report a finished update as a failure (and skip the seeded-recipe
+    # check and the status below). The running app is an ordinary IPC client
+    # and keeps working against the new proxd; say so and leave it.
     if app_running; then
-        info "control app is running; rebuilding it to stay in-sync with proxd..."
-        launch_app
+        if [ "$HAVE_REPO" = 1 ]; then
+            info "control app is running; rebuilding it to stay in-sync with proxd..."
+            launch_app
+        else
+            warn "control app is running but this seat has no checkout to rebuild it from — leaving it as is (it talks to the new proxd over IPC). Rebuild it from a checkout with 'selfhost app' to bring it in-sync."
+        fi
     fi
     [ "$(link_sha "$CURRENT")" != "$(link_sha "$LKG")" ] \
         && warn "running an UNPROMOTED build ($new); 'selfhost promote' once you trust it, or 'selfhost rollback'."
