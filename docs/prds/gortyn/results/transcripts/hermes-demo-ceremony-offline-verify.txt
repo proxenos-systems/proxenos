@@ -1,0 +1,55 @@
+# offline verify — 2026-09-24T21:04:12Z
+c8f9747c73c2978e14ea7d76014e2a1aca586782f23f1b2c04c1a976f9857007  /Users/dustin/grant-evidence/hermes-s3/snapshot-26.bin
+d1614e54df46124f9b085e834e06f86133e0207a9cbbcebb7fb6b841500b413d  /Users/dustin/grant-evidence/hermes-s3/grant-set-8.bin
+{
+  "admitted": [
+    {
+      "confirmation_words": "bulldog-oranges-vermont-oregon",
+      "device_uuid": "23ce9d5d-e370-4b66-94c0-76ee83475710"
+    },
+    {
+      "confirmation_words": "jersey-stairway-georgia-oregon",
+      "device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    },
+    {
+      "confirmation_words": "sweet-delaware-hot-earth",
+      "device_uuid": "605462cd-ae0f-474f-8e31-a2f4e9b9c8c2"
+    },
+    {
+      "confirmation_words": "venus-white-robin-seven",
+      "device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4"
+    },
+    {
+      "confirmation_words": "india-queen-paris-summer",
+      "device_uuid": "9b412944-0cff-47cc-a1d8-9da529b81d41"
+    },
+    {
+      "confirmation_words": "georgia-high-cola-sweet",
+      "device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+    },
+    {
+      "confirmation_words": "edward-mississippi-kitten-wolfram",
+      "device_uuid": "cf1ebff8-bbb2-4092-9e15-757a3ee240bf"
+    },
+    {
+      "confirmation_words": "cola-twenty-tango-bulldog",
+      "device_uuid": "e1f22cd0-d1a9-400d-96c3-15a3c756f2bf"
+    }
+  ],
+  "epoch": 26,
+  "member_count": 8,
+  "policy": "production",
+  "verified": true
+}
+exit=0
+cf1ebff8-bbb2-4092-9e15-757a3ee240bf exit=0
+23ce9d5d-e370-4b66-94c0-76ee83475710 exit=0
+e1f22cd0-d1a9-400d-96c3-15a3c756f2bf exit=0
+605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 exit=0
+47a22b92-ecae-4dfc-8e0b-028ea98c47c9 exit=0
+c41d6486-5f89-4b3e-9e51-357baef8e1da exit=0
+6060a0f4-f377-446e-bf5f-0258acbb48f4 exit=0
+9b412944-0cff-47cc-a1d8-9da529b81d41 exit=0
+## grant set: verified true, seq 8, scope null (fleet-wide), record_count 7, dropped_unverifiable 0, dropped_duplicate_ids []; the 8 per-member reads are byte-identical
+## decoded records == grants-seq8.json (all 7, field by field; use_count null ≡ absent) — and == the approval screen
+## issued_at 2026-09-24T21:03:51Z (1790283831); cert not_after = +30 d → 2026-10-24T21:03:51Z (1792875831); next certs-only ceremony owed by lapse − 7 d = 2026-10-17

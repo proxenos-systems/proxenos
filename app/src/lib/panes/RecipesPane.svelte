@@ -380,14 +380,18 @@
       : r.endpoint_config.base_url;
   }
 
-  /** Friendly isolation-tier labels. An unknown discriminant renders
-   * verbatim — no silent fold at the display layer (the DTO already
-   * sends a placeholder for future recipe kinds). */
-  const RECIPE_KIND_LABELS: Record<string, string> = {
-    native: "container",
-    native_vm: "micro-VM",
+  /** Friendly isolation-tier labels, named for what the recipe gets on THIS
+   * host: `native_vm` is the CLI's `virtualized` (a micro-VM on Linux, the
+   * AVF or HCS VM elsewhere), and off Linux `native` runs that same VM, so
+   * a "container" label there would describe a tier the host doesn't have.
+   * An unknown discriminant renders verbatim — no silent fold at the
+   * display layer (the DTO already sends a placeholder for future recipe
+   * kinds). */
+  const RECIPE_KIND_LABELS: Record<string, string> = $derived({
+    native: hostPlatform === "linux" ? "container" : "virtualized",
+    native_vm: "virtualized",
     wasm: "wasm",
-  };
+  });
   const SANDBOX_KIND_LABELS: Record<string, string> = {
     native_linux: "container",
     native_linux_vm: "micro-VM",

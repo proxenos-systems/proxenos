@@ -1,0 +1,11 @@
+PASS no uncommitted code under crates/ (the recipe was built at HEAD)
+     daemon proxd-6ee6d92
+     head 81fc5ef9
+PASS test-client present
+PASS recipe 942e8ce2-b649-452f-831e-4f8300b72e13 registered
+PASS grant set seq 8 installed
+PASS agent holds key K (Bitwarden unlocked, proxenos vault)
+PASS demo sshd presents SHA256:SLePlX/KGZYmUPMOM1jFqfsWdp6aCgXkcbQ3ahsivyo
+PASS known_hosts pins the demo sshd
+PASS route qwen3.8-27b-vllm decides to a remote pool
+{"outcome":"decided","preset":"prefer_local","chain":[{"pool_id":"154d48bc-b345-45e8-ab5a-28510eb13fce","remote_node_name":"odin","score":0.8737301587301589}]}

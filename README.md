@@ -21,7 +21,7 @@ daemon stands between it and everything it needs:
 
 - **It runs the harness inside an OS-enforced sandbox.** On Linux that is an OCI
   container (`libcontainer`/youki) or a Firecracker micro-VM — the seeded recipes
-  request the separate-kernel micro-VM floor by default; on macOS an Apple
+  request the virtualized (micro-VM) floor by default; on macOS an Apple
   Virtualization Framework VM (Apple Silicon only); on Windows a Hyper-V Linux micro-VM
   via the Host Compute Service. Per-sandbox daemon channels (control, network egress,
   inference) are the harness's only outbound surface: no ambient network, filesystem,
@@ -130,7 +130,7 @@ guidelines the code tries to honor.
    code and run contained from the first launch on all four backends (containers and
    Firecracker micro-VMs on Linux, AVF VMs on macOS, HCS Linux-UVMs on Windows) —
    containment is the defense, not a hardening toggle. On Linux the seeded recipes
-   request the separate-kernel micro-VM floor; the tier itself is capability-mediated
+   request the virtualized (micro-VM) floor; the tier itself is capability-mediated
    (a grant can make the VM floor mandatory for its holder), and a tier never moves
    silently in either direction — an unsupported request is a typed refusal, never a
    quiet downgrade.
@@ -275,8 +275,8 @@ LM Studio is the proven local engine there.
 | macOS | `brew install protobuf z3` |
 | Windows | `protoc` on `PATH`; system Z3 only if building `proxenos-prover` |
 
-One Linux *runtime* prerequisite is separate from the build: the separate-kernel
-micro-VM tier runs an external `firecracker` binary (v1.16.x — version-checked at
+One Linux *runtime* prerequisite is separate from the build: the virtualized
+(micro-VM) tier runs an external `firecracker` binary (v1.16.x — version-checked at
 daemon startup, checksum-verified at install; resolved via
 `PROXENOS_FIRECRACKER_BINARY`, then the daemon config's `firecracker_binary`, then
 `PATH`). Without it — or without `/dev/kvm` — micro-VM launches refuse with a typed

@@ -466,7 +466,7 @@ allowed syscall set"). Proxenos's default tier is, if anything, ahead:
   a human approval prompt instead of an `EPERM`. A genuinely different
   answer to the day-two denial problem, worth recording whether or not
   we ever want it.
-- **The separate-kernel tier — a gap when first written, closed since.**
+- **The virtualized tier — a gap when first written, closed since.**
   MXC (micro-VM / Hyperlight) and OpenShell (MicroVM backend) can dial
   up to a KVM micro-VM — the Linux mirror of what AVF gives us on macOS.
   Proxenos was container-only on Linux when this section was first
@@ -483,7 +483,7 @@ unsupported off Linux/macOS), so the gap widens rather than narrows.
 **Net:** macOS → Proxenos's AVF choice is the stronger primitive, full
 stop. Linux → Proxenos owns the strongest *default-tier* hardening
 (allow-list seccomp + Landlock + cgroups + userns + capability-gated
-egress) and, since ADR 0023, the same separate-kernel micro-VM
+egress) and, since ADR 0023, the same virtualized (micro-VM)
 escalation tier the substrate rivals reach.
 
 ## Sources

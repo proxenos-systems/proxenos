@@ -29,13 +29,13 @@ Maintainer notes (stripped from agent context; visible on Read):
 ## Status (snapshot — `git log --oneline` is authoritative)
 
 **Open: none** — gortyn phases 1–4 CLOSED (`0.24.0`–`0.27.0`;
-`docs/prds/gortyn/`); the live factor channel (ADR 0034) is the next
-candidate, unplanned. Fleet at epoch 25 / grant seq 7 / 8 members, proxd seats
-loopback-only behind the mesh (the Windows seats still answer on :22);
-enforcement `on` at mac-dev — STANDING — off elsewhere, so the certs-only
-re-mint before the certs lapse 2026-10-23 (owed by 2026-10-16; every grant
-2026-12-20) is load-bearing: under `on` a lapse is a silent git outage in
-sandboxes.
+`docs/prds/gortyn/`); gortyn/phase-5 (sandbox → mesh SSH) is a DRAFT, not
+yet planned, and the live factor channel (ADR 0034) the candidate after it.
+Fleet at epoch 26 / grant seq 8 / 8 members, proxd seats loopback-only behind
+the mesh (the Windows seats still answer on :22); enforcement `on` at mac-dev
+— STANDING — off elsewhere, so the certs-only re-mint before the certs lapse
+2026-10-24 (owed by 2026-10-17; the six standing grants 2026-12-20) is
+load-bearing: under `on` a lapse is a silent git outage in sandboxes.
 
 Registered audit kinds total **60**; workspace version **0.27.0** (the
 gortyn/phase-4 close). Closed phases: `docs/versioning.md` (phase↔version

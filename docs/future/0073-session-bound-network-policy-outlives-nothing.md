@@ -92,3 +92,23 @@ Assessing whether the seeded `pi` recipe is usable for real development work
 the egress event log distinguished `capability_revoked` from
 `destination_not_in_policy` and separated the defect from the intended
 allow-list.
+
+## Seen again, and the lifecycle half (Hermes demo, 2026-09-24)
+
+The same session binding also strands the sandbox's **lifecycle**
+capability, and that half is not merely inconvenient. A `proxenos-test-client`
+whose tool call was cancelled mid-launch left sandbox `a4ba40c3` ACTIVE; its
+`SandboxLifecycle` capability died with the client's session, so
+`sandbox destroy` answers `code=revoked`, and nothing can stop it short of its
+`wall_time` (24 h, `future/0143`) or a daemon restart. The app has the same
+property on a larger scale: every capability a launch pre-issues is bound to
+the app's main connection, so an app quit or reconnect leaves the VM running
+with egress and the agent refused (the plan's "don't quit the app during the
+demo" risk).
+
+So the question in "Options" is wider than egress: a sandbox that outlives its
+creator's session has no holder for ANY of its authority, including the
+authority to end it. An owner-scoped destroy (the `UserBound` owner reaching
+its own sandboxes, audited) would fix the orphan without widening what a
+running sandbox may do. This is an input to ADR 0031, whose durable agent
+principal is the other answer to "whose authority outlives the session".

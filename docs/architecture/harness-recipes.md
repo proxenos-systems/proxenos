@@ -441,24 +441,94 @@ pipeline is the arbitrage pattern the enforcement targets. The refusal is
 conservative by construction — if the posture relaxes, the refusal is one
 guard to lift; the reverse migration would be a breach cleanup.)
 
-The compliant pattern is a **mount, not a credential**:
+The compliant pattern is a **mount, not a credential**: Claude Code's own
+login state lives in its `HOME`, which is the recipe's `harness` folder, and
+Claude Code manages its own token lifecycle from its own files. Proxenos never
+reads them, and there are **no `credential_handles`** — nothing for the broker
+to hold.
 
-- Mount a host config dir carrying Claude Code's own state (its `~/.claude*`
-  OAuth/refresh material) at the recipe's `HOME` — e.g. bind the dir as the
-  Work mount, or add a dedicated mount role. Claude Code manages its own
-  token lifecycle from its own files; Proxenos never reads them.
-- Allow-list the OAuth/refresh + API hosts in the recipe's egress policy
-  (as of 2026-06-10: `api.anthropic.com`, `console.anthropic.com`,
-  `claude.ai` — verify against the official client's current docs when
-  registering). CONNECT passthrough means the egress proxy never sees the
-  token either.
-- **No `credential_handles`** — there is nothing for the broker to hold.
+**Decision (2026-09-24, operator): the runbook covers the VM tier.** It was
+recorded container-only at byzantion/8.3, and since byzantion/9.3 that was a
+normative choice rather than a capability limit (invariants.md §Sandboxing,
+the VM-floor bullet). The operator widened it: a subscription dev sandbox runs
+on the virtualized tier like every other harness, and
+`recipe register --interactive --tier virtualized` is accepted. What persists
+depends on how the tier realizes the `harness` role:
+
+| Tier | `harness` folder | The login |
+|---|---|---|
+| Linux container, macOS AVF | a host folder (bind / virtio-fs) | persists across launches |
+| Linux Firecracker, Windows HCS | VM-private scratch, always | per launch — `/login` again each time |
+
+**The dev-sandbox recipe** (a documented shape; **not yet live-validated**):
+
+- **`proxenos://broker` with `api_flavor: openai_compatible`.** The OpenAI
+  flavor is the trick. A brokered recipe injects its flavor's three variables
+  and `extra_env` cannot override them, so the Anthropic flavor would set
+  `ANTHROPIC_BASE_URL` and repoint Claude Code's own inference at the broker.
+  The OpenAI flavor injects none of `ANTHROPIC_*`: Claude Code talks to
+  Anthropic on the subscription, its OAuth bearer never reaches proxd, and
+  the per-sandbox channel still exists (it depends on the base URL, not the
+  flavor), so tools inside the sandbox — `tools/offload` — can reach local and
+  fleet models at `127.0.0.1:52002`. `OPENAI_MODEL` is injected unless the
+  model is cleared; nothing reads it.
+- **Setup** `npm install -g @anthropic-ai/claude-code`; **entrypoint** `claude`.
+- **`extra_env`**: `PROXENOS_ENDPOINT=http://127.0.0.1:52002` (no `/v1`; nothing
+  injects it — `tools/offload/README.md`) and
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (turns off telemetry and other
+  optional traffic). Keep `extra_env` short: every entry rides the kernel
+  command line on the VM tiers (`future/0144`).
+- **Egress** (per Claude Code's network-config documentation, read
+  2026-09-24; re-check when registering): required `api.anthropic.com`,
+  `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;
+  `console.anthropic.com` is gone), on top of the brokered base's npm and
+  GitHub hosts. Optional: `mcp-proxy.anthropic.com` (claude.ai connectors),
+  `*.frame.claudeusercontent.com` (Artifacts), `code.claude.com` (docs),
+  `raw.githubusercontent.com` (changelog), `downloads.claude.ai` (plugins).
+  CONNECT passthrough means the egress proxy never sees the token.
+- **Registering it.** The CLI builds the OpenAI-flavor brokered shape
+  (`recipe register --harness pi --tier virtualized`, plus any `--ssh` rows and
+  `--agent-brokering`, which only the CLI sets); the app then edits the
+  entrypoint, setup, `extra_env` and hosts. Do it in that order: a CLI
+  re-register discards the app's edits (`future/0142`).
+
+**Logging in: `/login` inside the guest.** On macOS, Claude Code keeps its
+token in the Keychain item `Claude Code-credentials`, and there is no
+`~/.claude/.credentials.json` to mount, so the host's login cannot be carried
+in. Launch the recipe, attach (the app's terminal pane), run `claude`, and
+complete `/login` in the browser; the file lands in
+`/harness/.claude/.credentials.json`, which on a binding tier is the host
+folder. **That folder now holds a subscription token in plaintext**: treat it
+as a secret, do not put it inside a project tree, and do not share it between
+recipes.
+
+**Known gaps**, each a reason a guest session differs from the host one:
+
+- User-level config does not carry over: host hooks name `/Users/…` paths and
+  `exec python3` (the guest has no Python), so they fail open; the statusline
+  command is a host path; memory is keyed by project path (`-workspace` in the
+  guest, not the host's checkout path); plugins such as `rust-analyzer-lsp`
+  need their binary inside the guest.
+- Toolchains install into the `harness` folder as userland — rustup (hosts
+  `static.rust-lang.org`, `sh.rustup.rs`, `index.crates.io`,
+  `static.crates.io`, `*.githubusercontent.com`) and pixi/conda-forge for the
+  C toolchain, `protoc`, z3, libseccomp, dbus, Python, rsync and tmux. The
+  pixi route is unverified.
+- tmux, and any ssh ControlMaster, need a writable tmpfs the AVF guest does
+  not provide (`future/0151`).
+- `remote-gate` cannot run from a sandbox until fleet seats are reachable from
+  one (the sandbox → mesh SSH candidate, `docs/prds/gortyn/README.md`) and the
+  guest has rsync.
 
 **Normative: subscription auth is interactive-recipe-only — NEVER
 strategos/automation-driven.** A flat-rate subscription token driving
 automated agent loops is precisely the pattern the upstream enforcement
 targets; Proxenos will not route automation through it. Automation uses
-`claude-code-api` (metered, brokered) or local inference.
+`claude-code-api` (metered, brokered) or local inference. **Ruling
+(2026-09-24, operator):** a headless `claude -p` that the interactive
+session itself spawns — `/draft-critic`, `offload stage` — is allowed only
+when the operator initiated it from that session; nothing schedules, loops or
+fans out `claude -p` on the subscription.
 
 ## Additional brokered harnesses — Pi and OpenCode (v1.0/phase-11)
 
@@ -508,6 +578,10 @@ Two mechanisms realize that, per harness:
   which is enumerated from the broker rather than expanded from one variable
   (below). Inside the `'…'` the shell expands nothing, so the two mechanisms are
   mutually exclusive, not layered.
+- **Hermes** (registered, not seeded — §"Hermes Agent") uses Pi's mechanism:
+  the install's own Python reads `os.environ` at runtime. Its reason differs:
+  it edits a few keys inside a file the installer creates, and the operator owns
+  the rest, so a whole-file heredoc would clobber the operator's settings.
 
 **Provisioning decision (recorded): setup_command-writes-config-from-env, NO
 recipe-schema change.** Both harnesses force a config file, which the phase-11
@@ -530,6 +604,12 @@ that resolves to "not yet":
   can't express (a binary file, a non-shell-expressible value). At that point
   `config_files` is a clean additive field and these two recipes migrate their
   heredoc body into a `template` with no behavior change.
+- **Evaluated at the third harness (Hermes, 2026-09): still "not yet".** A
+  `config_files` template writes whole files when the sandbox is created,
+  before setup runs. Hermes's config is created by its installer during setup,
+  and the recipe owns only a few keys in it. The field would not serve the case
+  that triggered the review, so `setup_command` stays the mechanism. The second
+  trigger, a config a `setup_command` genuinely can't express, has not fired.
 
 ### Pi (`pi`) — seeded
 
@@ -761,6 +841,262 @@ Other operator open questions: the `models`-map key form (does OpenCode forward
 the bare model id the broker's alias router expects?); the native-binary variant
 on the guest base (Debian-trixie/glibc → the glibc `opencode-linux-{x64,arm64}`
 optional dep must resolve; an Apple-silicon AVF guest needs `-arm64`).
+
+## Hermes Agent (`hermes`) — registered, not seeded
+
+`hermes_broker_recipe()` (stable id `4845c0de-0000-4000-8000-000000000001`)
+runs [Hermes Agent](https://github.com/NousResearch/hermes-agent) (Nous
+Research) on the brokered OpenAI-compatible shape Pi and OpenCode share:
+`proxenos://broker`, keyless, the VM floor, `/workspace` + `/harness`. Hermes
+is an autonomous agent with memory, skills, cron, messaging gateways and an
+SSH terminal backend, so it is the harness that shows the whole containment
+story at once. `recipe register --harness hermes` builds it. It is not seeded
+(the decision and its reasons close this section).
+
+### Setup: install once, configure every launch
+
+```sh
+set -e
+if [ ! -x /harness/.local/bin/hermes ]; then
+  if [ ! -d /harness/hermes-agent ]; then
+    rm -rf /harness/hermes-agent.partial
+    git clone --depth 1 --branch v2026.9.21 https://github.com/NousResearch/hermes-agent.git /harness/hermes-agent.partial
+    mv /harness/hermes-agent.partial /harness/hermes-agent
+  fi
+  for stage in venv python-deps config path; do
+    bash /harness/hermes-agent/scripts/install.sh --dir /harness/hermes-agent --hermes-home "$HERMES_HOME" --non-interactive --stage "$stage"
+  done
+fi
+/harness/hermes-agent/venv/bin/python -c '<HERMES_CONFIG_PY>'
+```
+
+- **The install is pinned, installer included.** The tag `v2026.9.21` is Hermes
+  Agent v0.21.4. The setup runs the tag's own `scripts/install.sh`, never the
+  website's `install.sh`: that one is mutable, and it already differed from the
+  tag's copy on the day the tag was pinned. `--branch` pins the code, not the
+  installer logic.
+- **The `--stage` protocol** is the surface Hermes's desktop app drives. Four
+  stages run:
+  - `venv`: installs uv and uv's managed CPython if missing, then creates the
+    venv;
+  - `python-deps`: the locked dependencies (`uv sync --locked`);
+  - `config`: the `config.yaml` template, `SOUL.md` and the bundled skills;
+  - `path`: the launchers in `$HOME/.local/bin`.
+- **The root-layout trap.** As root on Linux the installer defaults to an FHS
+  layout under `/usr/local/lib`, which is the guest's read-only rootfs. `--dir`
+  overrides it (the installer prints `(explicit)`).
+- **Stages skipped on purpose.**
+  - `prerequisites`: `venv` and `python-deps` already install uv and CPython.
+    The rest of the stage wants a C++ compiler, a Hermes-managed Node, apt
+    packages and a connectivity probe to `duckduckgo.com`, none of which the
+    guest has or allows. Its compiler check is also why the installer's
+    one-command mode fails in the guest: the check returns 1 unguarded under
+    `main()`'s `set -e`, an upstream bug (the function's own comment says it
+    should only warn). The `--stage` runner turns `errexit` off around each
+    stage, so a stage run doesn't abort on it.
+  - `repository`: the setup clones the tag itself.
+  - `node-deps`: the browser tools need a compiler and a Hermes-managed Node
+    from `nodejs.org`, which stays denied. Hermes's browser tools are
+    unavailable; the Python CLI does not need them.
+- **The launcher is the install guard, so it is written last.** `config` runs
+  before `path`, the reverse of upstream's order, so the guard means "install
+  completed". A clone interrupted mid-way leaves only `.partial`, which the next
+  launch discards. A failed stage fails the launch, and the next launch retries
+  from the checkout. A warm launch skips the install. A tag bump never reaches
+  an installed folder: that takes `hermes update` or a fresh harness folder.
+- **Cost:** the cold install took ≈31 s in the 2026-09-24 probe, well inside
+  the 600 s setup cap.
+
+**Configure.** `HERMES_CONFIG_PY` runs with the venv's Python on every launch,
+after the install that creates the file. It edits `$HERMES_HOME/config.yaml` in
+place, from the injected env:
+
+| Key | Value | When |
+|---|---|---|
+| `model.provider` | `"custom"` | every launch |
+| `model.default` | `$OPENAI_MODEL` | every launch |
+| `model.base_url` | `$OPENAI_BASE_URL` | every launch |
+| `model.api_key` | `""` | every launch |
+| `model.context_length` | `131072` | every launch |
+| `terminal.cwd` | `"/workspace"` | only while absent or a placeholder (`.`, `auto`, `cwd`, empty) |
+
+- **Every other line is the operator's.** A setting made with
+  `hermes config set` or `hermes model` survives a relaunch, except the five
+  `model` keys, which the env re-asserts.
+- **`terminal.cwd` is a default, not an override.** Hermes applies it to its
+  SSH backend too, as the remote directory, so a value the operator set (an SSH
+  host's `/home/demo`, say) is kept across relaunches.
+- **A missing key or block is added.** A missing file is re-seeded from the
+  install's template.
+- **Values are `json.dumps`-quoted**, so any model id stays valid YAML.
+- **The write is safe.** It goes to a temp file and then `os.replace`, so a
+  crash can't truncate the config. The file stays `0600`, Hermes's own policy.
+- **Keyless.** `provider: custom` with an empty key is Hermes's
+  OpenAI-compatible endpoint. The broker strips client auth at ingress anyway,
+  and the injected `OPENAI_API_KEY` placeholder is not written into the file.
+- **Why the `/workspace` default.** Without it Hermes's local tools work in
+  `/harness` (its `HOME`), not the project. The probe saw exactly that.
+
+### The model: at least 64K context and native tool calls
+
+- **Hermes refuses a window under 64K** (Hermes's own
+  `MINIMUM_CONTEXT_LENGTH`, 64,000 tokens) and needs native tool calling. The
+  builder's default model is the `proxenos/default` Any alias, which may route
+  to a smaller model or one without tool calls. **Register with `--model`.**
+  The demo uses odin's
+  `qwen3.8-27b-vllm`: a 131,072-token window and vLLM's `qwen3_xml` tool
+  parser.
+- **`context_length` is a claim the recipe makes, fixed at 131072.** The
+  broker's `/v1/models` carries ids only
+  ([`future/0115`](../future/0115-model-listing-metadata-for-client-side-selection.md)),
+  and Hermes's own fallback for an unknown custom endpoint is 256K. The explicit
+  claim also satisfies Hermes's 64K check whatever the model really serves. A
+  model with a smaller window is therefore not refused at startup; it
+  overflows mid-task. So the `--model` must have a window of at least 131,072
+  tokens. `future/0115`'s first trigger records this case.
+- **Parser note.** Hermes's config warns that vLLM's `qwen3_xml` tool parser
+  combined with a reasoning parser can leak tool calls as plain text (upstream
+  #72901; the escape hatch is `model.streaming: false`). The probe saw real tool
+  calls with streaming on. A wrong parser fails silently, so match it to the
+  model family.
+
+### Egress and env
+
+- **Egress is exactly the hosts the install used**, taken from the probe's
+  allowed `network.*` rows, all HTTPS:443:
+  - `astral.sh` and `releases.astral.sh`: the uv installer, the uv binary, and
+    uv's managed CPython;
+  - `github.com`: the clone;
+  - `api.github.com`: uv's GitHub API calls. It is exactly this host, not the
+    brokered base's `*.github.com` (see "SSH over port 443" below);
+  - `pypi.org` and `files.pythonhosted.org`: the locked dependencies.
+- **Not in the list.** The brokered base's `registry.npmjs.org` (there is no
+  Node step), `*.githubusercontent.com` (never used), and the installer's
+  website (the tag's copy runs).
+- **Denied on purpose:**
+  - `nodejs.org`: the skipped `node-deps` stage;
+  - `duckduckgo.com`: Hermes's web search. A denied search is a visible
+    containment beat (`network.connection_denied`,
+    `destination_not_in_policy`);
+  - every cloud inference host: inference rides the per-sandbox channel, never
+    egress.
+- **Env:**
+  - `HOME` and `TMPDIR` are `/harness`;
+  - `HERMES_HOME=/harness/.hermes` holds config, memory, skills and sessions on
+    the persistent harness mount;
+  - `PATH` is led by `/harness/.local/bin`.
+
+  There is no npm prefix. Every entry rides the guest kernel command line, so
+  nothing else belongs in `extra_env`.
+- **Memory persists across relaunches** because `HERMES_HOME` is on the harness
+  mount. In the probe, one sandbox saved a fact and a fresh sandbox recalled it.
+
+### SSH through the brokered agent
+
+Hermes's SSH terminal backend (`terminal.backend: ssh`) spawns the system
+`ssh` with `ControlMaster` sockets under `$TMPDIR/hermes-ssh`, `BatchMode=yes`
+and `StrictHostKeyChecking=accept-new`. The remote needs bash, tar, mkdir, rm
+and echo. Findings from the 2026-09-24 probe (AVF, enforcement `on`, a test
+sshd declared with `--ssh localhost:2222`):
+
+- **The injected client config applies.** Hermes's `ssh` runs the ProxyCommand
+  (`proxenos-agent-entrypoint --egress-connect %h %p`) and offers the key
+  through the brokered agent. At `on`, the agent lists only granted keys. An
+  undeclared port is refused `403` (`destination_not_in_policy`).
+- **`ControlMaster` needs tmpfs; the setup links it there.** A Unix socket
+  binds on the virtio-fs `/harness`, but OpenSSH puts a master's socket in
+  place with `link()`, which virtio-fs refuses (`EBADF` on `/harness` and
+  `/workspace`; measured 2026-09-24 after the first granted login). Every
+  connection authenticated, then died at `muxserver_listen: link mux listener
+  … Bad file descriptor`, and Hermes retried: 12 served signatures for two
+  commands. The setup therefore makes `/harness/hermes-ssh` a symlink to
+  `/run/hermes-ssh` on the guest's `/run` tmpfs, fresh each launch. `TMPDIR`
+  stays on `/harness`, and `/tmp` is on the read-only rootfs.
+- **`accept-new` weakens host-key checking on a first contact, and the grant
+  is the backstop.** `accept-new` on Hermes's command line overrides the
+  injected `StrictHostKeyChecking yes`, but it accepts only an UNKNOWN host
+  key. A host pinned in the guest's `known_hosts` (derived at create from the
+  daemon user's) still refuses a changed key — `Host key verification failed`,
+  before any signature is asked for. With no pin, the unknown key is accepted
+  and recorded in `/dev/null` (`UserKnownHostsFile` points there), and the
+  destination-bound grant refuses the signature: the broker checks the
+  session-bind's destination host key against the grant set, and with no
+  matching record logs `grant.denied` (`ssh-signing`, `no_matching_grant`),
+  then an `agent.request` row with outcome `refused`. So an impostor sshd on a
+  declared host:port is refused by ssh when the host is pinned, and on a first
+  contact gets its host key accepted, but no signature. Both layers are
+  recorded in the demo run below.
+- **SSH over port 443: why GitHub is two exact hosts.** Egress enforces host
+  and port only (ADR 0037). A `*.github.com:443` rule therefore also admits
+  `ssh.github.com:443`, GitHub's SSH-over-443 endpoint, which presents
+  github.com's host keys. Combine that with `--agent-brokering` and a seat
+  grant for GitHub userauth (mac-dev's grant set has one), and an agent that
+  accepts an unknown host key, as Hermes's SSH backend does, could sign in to
+  GitHub as the operator. It never had to declare `github.com:22`.
+  - **Measured 2026-09-24, without signing:** a Hermes sandbox reached
+    `ssh.github.com:443`, and the host key it saw is one the GitHub grant
+    names.
+  - **This recipe** allows `github.com` and `api.github.com` exactly.
+  - **The shared brokered base** behind `claude-code`, `pi` and `opencode`
+    still allows `*.github.com`, so a registered copy with `--agent-brokering`
+    has the same reach.
+- **Allowed hosts stay reachable at runtime.** The allow-list covers the
+  sandbox's whole life, not just its setup. Asked to search the web, Hermes
+  found its search and extract backends denied, then fetched the answer from
+  `api.github.com` with `curl`.
+
+### Runbook
+
+```console
+# Register (not seeded). --model: a tool-calling model with a window of at
+# least 131,072 tokens; --tier virtualized: the VM floor; --ssh and
+# --agent-brokering only for the SSH backend.
+proxenos-test-client recipe register --name hermes --harness hermes \
+  --model qwen3.8-27b-vllm --tier virtualized
+
+# Launch from the app, or:
+proxenos-test-client recipe launch <id> --workspace <dir> --harness <dir>
+
+# Inside the sandbox — one-shot; --yolo skips the tool-approval prompts (the
+# sandbox is the containment):
+hermes -z "List the files here, read README.md, and summarize it." --yolo
+```
+
+**Probe record (2026-09-24, mac-dev, AVF).** Hermes v0.21.4 ran in a sandbox on
+an app-edited Pi recipe. It answered a tool-using task (ls, write, read)
+through the channel in 36 s, and its `route.decided` rows carried
+`actor_sandbox` and routed to odin's `qwen3.8-27b-vllm` over the mesh. The
+seeding decision follows the builder's live validation, below.
+
+**Demo record (2026-09-24, mac-dev, AVF, grant seq 8).** The registered
+`hermes` recipe (built at `81fc5ef9`) ran six beats, each a fresh sandbox:
+a tool-using task on odin's model with `route.decided` attributed to the
+sandbox; web search refused at CONNECT while the install's `api.github.com`
+stayed reachable; Hermes's SSH backend logged in to the granted test sshd
+under `ssh-signing-mac-dev-hermes-demo-1`; an impostor sshd refused by ssh
+while pinned and by the grant (`no_matching_grant`) on a first contact; no
+key material in the guest; and memory surviving a relaunch. The run also
+found and fixed the virtio-fs ControlMaster failure above. Record and
+transcripts: [`docs/prds/gortyn/results/hermes-demo.md`](../prds/gortyn/results/hermes-demo.md);
+the script: `tools/hermes-demo/demo.sh` (its test sshd:
+`tools/hermes-demo/sshd/`).
+
+**Seeding decision (2026-09-24): registered, not seeded — for now.**
+OpenCode's precedent gates a seed on a recorded live validation, and the demo
+record above is that validation. `hermes` still stays unseeded, for two
+reasons the validation surfaced rather than answered:
+
+- **The model floor.** A seed uses `proxenos/default`, which routes to
+  whatever the operator has; Hermes refuses a window under 64K and needs
+  native tool calls. A seeded `hermes` on a small model fails at startup,
+  which breaks the rule that a seeded recipe works out of box.
+- **The release cadence.** The recipe pins a tag compiled into proxd, Hermes
+  releases every few days (v0.21.5 appeared during the demo), a seeded row
+  changes only through a reseed generation, and the setup never upgrades a
+  harness folder that already has Hermes.
+
+Hermes is expected to be a major integration, so how to seed it is designed
+first: [`future/0152`](../future/0152-seeding-a-harness-that-releases-faster-than-proxd.md).
 
 ## Guest images
 

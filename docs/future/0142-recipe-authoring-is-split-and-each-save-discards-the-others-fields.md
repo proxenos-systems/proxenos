@@ -1,0 +1,60 @@
+# future/0142 — Recipe authoring is split between the CLI and the app, and each save discards what the other set
+
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** minor
+> **Blocking:** Not blocking. Building any non-seeded recipe takes both
+> surfaces — the CLI for Ssh destinations, `--agent-brokering` and
+> `--agent-forward`; the app for setup, entrypoint, `extra_env`, limits and
+> HTTPS hosts — and each surface saves by re-registering the whole
+> descriptor from its own view. A CLI re-register drops the app's edits; an
+> app older than a field drops that field on save (app 0.24.1 silently set
+> `agent_brokering = false`). Every app save also mints a new recipe id.
+> **Trigger:** the next recipe-authoring work in the app or CLI, or the
+> first operator-authored recipe that loses a field in the wild.
+> **Related:** [future/0141](0141-a-recipe-launch-asks-for-two-folders.md),
+> [future/0015](0015-recipe-base-image-layering.md),
+> `docs/architecture/harness-recipes.md` §The IPC surface and the CLI.
+
+## What the operator meets
+
+Found building the Hermes probe and demo recipes (2026-09-24, S1–S3):
+
+- **The CLI** (`recipe register`) takes `--name --harness --base-url --model
+  --credential --interactive --tier --agent-brokering --agent-forward --ssh`.
+  It has no flags for setup, entrypoint, `extra_env`, limits or HTTPS hosts,
+  and it always builds from a built-in harness.
+- **The app's editor** edits flavor, HTTPS hosts (443 only), `extra_env`,
+  setup and entrypoint (split on whitespace, so quoting breaks) and limits. It
+  cannot add Ssh rows; it preserves rows the CLI added. Its limits are fixed
+  lists: memory 1–64 GiB in powers of two, 1/2/4/8/16 cores, up to 24 h.
+- **Saving is remove-then-register** from the saver's own view of the
+  descriptor. So:
+  - a CLI re-register discards every app edit (the recon's standing warning);
+  - an app built before a field existed drops it on save — the installed
+    0.24.1 app dropped `agent_brokering` (it predates `c5c6c917`) and would
+    drop `agent_forward_target` (`707e3d7d`);
+  - every save is a new recipe id, so an id recorded in a session is stale
+    after the next save (S2's `hermes-probe` was `b00f1957`, not the recorded
+    `35ce6a09`).
+- `recipe register` and `recipe get` print JSON that omits `extra_env` and
+  `limits`, so the operator cannot read back what the app set.
+
+The working order today is CLI first, app second, and never re-register
+after an app edit (`harness-recipes.md` §`claude-code-subscription`).
+
+## Options, none chosen
+
+1. **An update RPC that preserves unknown fields**: the app edits the stored
+   descriptor, not its own form's projection of it. Removes the version-skew
+   loss at the root; needs a new IPC body (append-only tag).
+2. **One authoring surface**: give the CLI the app's fields (or the app the
+   CLI's), so neither is required. Removes the order dependence, not the skew.
+3. **A recipe file**: register from a declarative file the operator keeps in
+   version control; both surfaces become viewers. Pairs with future/0103's
+   devcontainer input.
+4. **Stable ids across saves**: an in-place update rather than
+   remove-then-register, so sessions and scripts keep a valid id.
+
+`recipe get` printing the full descriptor is a small fix that stands on its
+own.

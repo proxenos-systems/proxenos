@@ -1,0 +1,41 @@
+# future/0150 — `grant.denied` rows for a sandbox's sign carry no `actor_sandbox`
+
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** minor
+> **Blocking:** Not blocking; the attribution is recoverable, just not
+> structural. When the agent broker refuses a sandbox's sign, it writes two
+> rows: `agent.request{outcome refused, reason no_matching_grant,
+> sandbox_id …}` and `grant.denied{ssh-signing, no_matching_grant}`. The
+> `grant.denied` envelope's four actor columns are all empty, so the denial
+> joins to the sandbox only by sequence adjacency to the `agent.request` row.
+> Seen on every refusal in the Hermes demo (S1, S2, and S3 beat 4B:
+> `grant.denied` 244355 beside `agent.request` 244356). The invariant is
+> "every consequential audit event carries a requestor"; a grant denial is
+> consequential, and the requestor is known at the site.
+> **Trigger:** any tool that reads grant denials per sandbox (the app's
+> Grants pane, an evidence validator), or the ADR 0031 `Requestor::Agent`
+> work, which threads this same seam.
+> **Related:** [future/0040](0040-typed-requestor-and-delegation-attribution.md),
+> [future/0107](0107-grant-deny-reasons-per-dimension.md) (the deny reason's
+> own legibility), [future/0114](0114-grant-plane-audit-row-lost-to-a-cancelled-caller.md),
+> `docs/architecture/invariants.md` §Audit & identity.
+
+## As built
+
+`crates/proxenos-daemon/src/grants/signing.rs` builds the `GrantDeniedPayload`
+and passes `None` for all four actor arguments of `build_event`. The same
+shape holds at the egress (`grants/egress.rs`), ssh-admission
+(`daemon/src/ssh.rs`) and mesh-agent (`mesh_agent.rs`) sites; on the mesh
+plane the payload's `peer_device_uuid` and `presenting_endpoint_id` carry the
+remote requester, but the local sandbox is never named.
+
+## The shape of a fix
+
+Thread the requesting sandbox into the verdict call (the signing door already
+knows it: the listener is per-sandbox, and the `agent.request` row carries
+it) and stamp `actor_sandbox` on the envelope — an envelope column that
+exists, so no payload, kind or hash-format change. Check the egress site the
+same way: its `grant.allowed`/`grant.denied` rows may have the same gap. The
+pinning test: a refused sandbox sign writes a `grant.denied` whose
+`actor_sandbox` equals the sandbox id, proved to fail against the `None`.

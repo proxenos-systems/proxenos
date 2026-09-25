@@ -1,0 +1,35 @@
+# future/0146 — `proxenos-ssh dial` does not pass end-of-input through
+
+> **Status:** Open
+> **Kind:** limitation
+> **Blocking:** Not blocking OpenSSH, which ends a `ProxyCommand` by signal at
+> session end. It blocks every other driver: `dial` keeps relaying after its
+> stdin reaches EOF, because the `proxenos/ssh/1` wire has no half-close
+> frame, so `dial` is not a netcat — a piped client (`… | dial host`) never
+> sees the far side close, and a tool that signals "done sending" by closing
+> its write half hangs. Not on ssh's own path: ssh (and rsync or
+> `remote-gate` over it) carries end-of-input inside its encrypted stream, so
+> gortyn/phase-5's egress branch does not need transport half-close
+> (corrected 2026-09-24 at the phase-5 draft; this item first said it did).
+> **Trigger:** any non-OpenSSH driver of `dial` (a piped tool, a netcat-style
+> use).
+> **Related:** `crates/proxenos-ssh/src/dial.rs` (module docs, and the
+> `CLOSE_EOF` handling in the relay pump); the crate README ("`dial` is not a
+> netcat"); [future/0134](0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md).
+
+## As built
+
+The module docs state it: the pump "KEEPS relaying after local stdin EOF: the
+wire has no half-close frame, and tearing down on EOF would discard the
+target's last bytes for a piped driver." The choice is right given the wire —
+closing on stdin EOF would truncate the reply. The gap is the wire.
+
+## The shape of a fix
+
+A half-close frame on `proxenos/ssh/1` (a new body on the stream's framing,
+refused by name on a peer that predates it), mapped to `shutdown(SHUT_WR)` on
+the target's loopback socket and to EOF on the dialer's stdout. gortyn/phase-5's
+egress branch would get the same mapping for free if the frame existed, but
+it carries only ssh and does not need it (the PRD's P5-8). A wire change on a frozen
+ALPN is its own decision: either a `/1` extension that old peers ignore
+safely (they would keep today's behaviour) or a `/2`.

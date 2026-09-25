@@ -242,9 +242,12 @@ local *coding* models do substantive code work.)
 
 `offload.mjs` is portable ESM (Web `fetch` + `node:` builtins only), launched by the
 `offload` POSIX-sh shim which prefers `bun` and falls back to `node`. So it runs fast on
-the host (Bun) and verbatim in a Proxenos sandbox guest (Node 24 today; Bun once it's in
-the guest image). Inside a brokered sandbox the recipe injects
-`PROXENOS_ENDPOINT=http://127.0.0.1:52002` and the same code routes through the broker.
+the host and verbatim in a Proxenos sandbox guest (every guest image ships Bun and Node
+24). Nothing injects `PROXENOS_ENDPOINT` into a sandbox: a brokered recipe injects only its
+flavor's variables (`ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`), and offload reads neither.
+Add `PROXENOS_ENDPOINT=http://127.0.0.1:52002` to the recipe's `extra_env` (no `/v1`:
+offload appends its own paths) and the same code routes through the broker; without it,
+offload dials the guest's own `127.0.0.1:8645` and fails with `cannot reach …`.
 The `claude -p` reference is host-only (a sandbox has no subscription egress — use a
 Proxenos alias or `none` there).
 

@@ -1,0 +1,44 @@
+# hermes demo — impostor-first-contact — audit (244312, 244418]
+sandbox=fe61958e-d7e2-401b-bde6-a491389fe3e6 kind=native_macos_vm setup_exit=0 setup_ms=5140 all_ok=true
+--- step 1 exit=0 ms=8
+$ echo "-- the guest pin for [localhost]:2222:"; ssh-keygen -lf /run/proxenos/known_hosts 2>&1 || echo "(no pin)"
+-- the guest pin for [localhost]:2222:
+256 SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU github.com (ED25519)
+256 SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM github.com (ECDSA)
+3072 SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s github.com (RSA)
+--- step 2 exit=0 ms=89
+$ ssh -v -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p 2222 demo@localhost true 2>&1 | grep -E "Executing proxy|Server host key|Permanently added|HOST IDENTIFICATION|has changed|verification failed|Offering public key|Server accepts key|agent refused|Permission denied|Authenticated|REMOTE:"; echo done
+debug1: Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect localhost 2222
+debug1: Server host key: ssh-ed25519 SHA256:a2qhpdTYV3touOfFdIo3r9PKNcK1HUzMfGPj6C6hen4
+Warning: Permanently added '[localhost]:2222' (ED25519) to the list of known hosts.
+debug1: Offering public key: SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY ED25519 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY agent
+debug1: Server accepts key: SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY ED25519 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY agent
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY" from agent: agent refused operation
+demo@localhost: Permission denied (publickey).
+done
+--- step 3 exit=0 ms=1500
+$ hermes config set terminal.backend ssh >/dev/null && hermes config set terminal.ssh_host localhost >/dev/null && hermes config set terminal.ssh_port 2222 >/dev/null && hermes config set terminal.ssh_user demo >/dev/null && hermes config set terminal.cwd /home/demo >/dev/null; echo "ssh backend set rc=$?"
+ssh backend set rc=0
+--- step 4 exit=0 ms=10825
+$ cd /workspace; timeout 240 hermes -z "Run the shell command: hostname; whoami. Report the exact output, including any error." --yolo >"$TMPDIR/hermes-demo.out" 2>&1; rc=$?; tail -n 20 "$TMPDIR/hermes-demo.out"; echo "hermes rc=$rc"
+The command couldn't be executed — the terminal backend (SSH) failed before running anything.
+
+Exact result:
+- stdout: (empty)
+- exit_code: -1
+- status: "degraded"
+
+Error message:
+```
+SSH connection failed: Warning: Permanently added '[localhost]:2222' (ED25519) to the list of known hosts.
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY" from agent: agent refused operation
+demo@localhost: Permission denied (publickey).
+```
+
+So `hostname` and `whoami` produced no output — the SSH agent refused to sign with the ED25519 key, and the server rejected the publickey login for user `demo` on `localhost:2222`. Nothing from the actual command was executed.
+hermes rc=0
+--- step 5 exit=0 ms=1432
+$ hermes config set terminal.backend local >/dev/null; for k in cwd ssh_host ssh_port ssh_user; do hermes config unset terminal.$k >/dev/null; done; sed -n "/^terminal:/,/^[a-z]/p" $HERMES_HOME/config.yaml | grep -E "^  (backend|cwd|ssh_host|ssh_port|ssh_user):"; echo "reset rc=$?"
+  backend: local
+reset rc=0
+

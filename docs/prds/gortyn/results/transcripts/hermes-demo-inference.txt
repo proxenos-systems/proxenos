@@ -1,0 +1,58 @@
+# hermes demo — inference — audit (243961, 244035]
+sandbox=18c3323a-09bb-46aa-91b2-6d870e2050df kind=native_macos_vm setup_exit=0 setup_ms=5145 all_ok=true
+--- step 1 exit=0 ms=12
+$ echo "guest: $(uname -sm), user $(id -un)"; echo "cmdline bytes: $(wc -c </proc/cmdline)"; echo "env names: $(env | cut -d= -f1 | sort | tr "\n" " ")"
+guest: Linux aarch64, user root
+cmdline bytes: 1233
+env names: HERMES_HOME HOME HTTPS_PROXY HTTP_PROXY NO_PROXY OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL PATH PROXENOS_AGENT_LISTEN PROXENOS_EGRESS_PROXY PROXENOS_INFERENCE_LISTEN PWD SSH_AUTH_SOCK TERM TMPDIR drop_caps http_proxy https_proxy init no_proxy rootmnt 
+--- step 2 exit=0 ms=4
+$ echo "-- secret-shaped env (values elided):"; env | grep -iE "key|token|secret|pass" | while IFS== read -r k v; do echo "$k=<${#v} chars>"; done; echo "-- the model block Hermes runs with:"; sed -n "/^model:/,/^[a-z]/p" $HERMES_HOME/config.yaml
+-- secret-shaped env (values elided):
+OPENAI_API_KEY=<22 chars>
+-- the model block Hermes runs with:
+model:
+  default: "qwen3.8-27b-vllm"
+  provider: "custom"
+  base_url: "http://127.0.0.1:52002/v1"
+  api_key: ""
+  context_length: 131072
+kanban:
+--- step 3 exit=0 ms=8859
+$ echo "-- the agent socket answers with public keys only:"; ssh-add -l; echo "-- private-key files under /harness /workspace /root /etc/ssh /run/proxenos:"; n=$(grep -rIlE -- "-----BEGIN ([A-Z]+ )?PRIVATE KEY-----" /harness /workspace /root /etc/ssh /run/proxenos 2>/dev/null | tee /dev/stderr | wc -l); echo "count: $n"; ls -la /run/proxenos
+-- the agent socket answers with public keys only:
+256 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY (ED25519)
+-- private-key files under /harness /workspace /root /etc/ssh /run/proxenos:
+count: 18
+total 8
+drwxrwxrwt 2 root root  100 Sep 24 22:26 .
+drwxr-xr-x 6 root root  120 Sep 24 22:26 ..
+srw------- 1 root root    0 Sep 24 22:26 agent.sock
+-rw-r--r-- 1 root root 1136 Sep 24 22:26 known_hosts
+-rw-r--r-- 1 root root  450 Sep 24 22:26 ssh_config
+[stderr] /harness/hermes-agent/tests/agent/test_iron_proxy.py
+/harness/hermes-agent/tests/gateway/test_platform_base.py
+/harness/hermes-agent/venv/lib/python3.11/site-packages/googleapiclient/discovery_cache/documents/appengine.v1.json
+/harness/hermes-agent/venv/lib/python3.11/site-packages/googleapiclient/discovery_cache/documents/appengine.v1alpha.json
+/harness/hermes-agent/venv/lib/python3.11/site-packages/googleapiclient/discovery_cache/documents/appengine.v1beta.json
+/harness/hermes-agent/venv/lib/python3.11/site-packages/cryptography/hazmat/primitives/serialization/ssh.py
+/harness/hermes-agent/venv/lib/python3.11/site-packages/google/auth/transport/_mtls_helper.py
+/harness/hermes-agent/venv/lib/python3.11/site-packages/google/auth/crypt/_python_rsa.py
+/harness/hermes-agent/venv/lib/python3.11/site-packages/google/oauth2/gdch_credentials.py
+/harness/hermes-agent/venv/lib/python3.11/site-packages/botocore/data/iam/2010-05-08/examples-1.json
+/harness/.cache/uv/archive-v0/z87LMJW3rDMdygRw/botocore/data/iam/2010-05-08/examples-1.json
+/harness/.cache/uv/archive-v0/gp4zN2W2zSeq6fcQ/cryptography/hazmat/primitives/serialization/ssh.py
+/harness/.cache/uv/archive-v0/hKJ7e3DKAgrUaKr4/google/auth/transport/_mtls_helper.py
+/harness/.cache/uv/archive-v0/hKJ7e3DKAgrUaKr4/google/auth/crypt/_python_rsa.py
+/harness/.cache/uv/archive-v0/hKJ7e3DKAgrUaKr4/google/oauth2/gdch_credentials.py
+/harness/.cache/uv/archive-v0/CjGqewOCRVSVp1YK/googleapiclient/discovery_cache/documents/appengine.v1.json
+/harness/.cache/uv/archive-v0/CjGqewOCRVSVp1YK/googleapiclient/discovery_cache/documents/appengine.v1alpha.json
+/harness/.cache/uv/archive-v0/CjGqewOCRVSVp1YK/googleapiclient/discovery_cache/documents/appengine.v1beta.json
+--- step 4 exit=0 ms=23121
+$ cd /workspace; timeout 240 hermes -z "Read README.md and hello.txt in /workspace, then write a one-line summary of both to /workspace/s3-summary.txt and print that file." --yolo >"$TMPDIR/hermes-demo.out" 2>&1; rc=$?; tail -n 15 "$TMPDIR/hermes-demo.out"; echo "hermes rc=$rc"
+Done. /workspace/s3-summary.txt now contains:
+
+README.md is a scratch workspace for the hermes recipe live check (2026-09-24), and hello.txt simply contains the word "proxenos".
+
+(One note: the file already existed with a similar summary, so I read it first, then overwrote it as requested.)
+hermes rc=0
+

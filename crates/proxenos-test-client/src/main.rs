@@ -3132,19 +3132,40 @@ async fn recipe_register(
     ssh: &[String],
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
-    // byzantion/8.3: the interactive runbook is the config-dir Bind-mount
-    // pattern (ledger 11) — recorded container-only. (The micro-VM tier
-    // does now carry host mounts, over 9p — byzantion/9.3 — but the
-    // runbook itself is normative and interactive-only; widening it is a
-    // decision, not a side effect of the share plane existing.)
-    if interactive && tier == cli::TierArg::SeparateKernel {
-        return Err(anyhow!(
-            "--interactive is container-tier only (its config-dir Bind-mount \
-             runbook is recorded container-only — see the \
-             claude-code-subscription runbook in harness-recipes.md); drop \
-             --tier separate-kernel"
-        ));
-    }
+    let recipe = build_registered_recipe(
+        name,
+        harness,
+        base_url,
+        model,
+        credential,
+        interactive,
+        tier,
+        agent_brokering,
+        agent_forward,
+        ssh,
+    )?;
+    register_built_recipe(conn, &capability_id, &recipe).await
+}
+
+/// The pure half of `recipe register`: the flags → the validated descriptor.
+/// Split out so the flag mapping is testable without a daemon.
+#[allow(clippy::too_many_arguments)] // a 1:1 CLI-flag mapper, not an API
+fn build_registered_recipe(
+    name: &str,
+    harness: cli::HarnessArg,
+    base_url: Option<&str>,
+    model: Option<&str>,
+    credential: Option<&str>,
+    interactive: bool,
+    tier: cli::TierArg,
+    agent_brokering: bool,
+    agent_forward: Option<&str>,
+    ssh: &[String],
+) -> anyhow::Result<proxenos_recipes::HarnessRecipe> {
+    // `--interactive --tier virtualized` is accepted since 2026-09-24: the
+    // operator widened the subscription runbook to the VM tier
+    // (harness-recipes.md §`claude-code-subscription`). Before that it was
+    // refused as "recorded container-only" (byzantion/8.3).
     let kind_for_tier = match tier {
         cli::TierArg::Container => proxenos_recipes::SandboxKindRequest::Native,
         cli::TierArg::SeparateKernel => proxenos_recipes::SandboxKindRequest::NativeVm,
@@ -3158,24 +3179,25 @@ async fn recipe_register(
                 .map_err(|e| anyhow!("--credential must be a credential UUID: {e}"))
         })
         .transpose()?;
-    // Pi / OpenCode (v1.0/phase-11): brokered, keyless, OpenAI-compatible — they
-    // take none of Claude Code's variant knobs. `--model` overrides the brokered
-    // alias; everything else is rejected loudly. OpenCode is registerable here
-    // but is NOT a seeded default (best-effort local tool-calling).
-    let mut recipe = if let cli::HarnessArg::Pi | cli::HarnessArg::Opencode = harness {
+    // Pi / OpenCode (v1.0/phase-11) / Hermes: brokered, keyless,
+    // OpenAI-compatible — they take none of Claude Code's variant knobs.
+    // `--model` overrides the brokered alias; everything else is rejected
+    // loudly. Hermes is registerable here but is NOT a seeded default.
+    let mut recipe = if let cli::HarnessArg::Pi
+    | cli::HarnessArg::Opencode
+    | cli::HarnessArg::Hermes = harness
+    {
+        let value =
+            clap::ValueEnum::to_possible_value(&harness).expect("no HarnessArg variant is skipped");
+        let flag = value.get_name();
         if base_url.is_some() {
             return Err(anyhow!(
-                "--harness {} is broker-only; do not pass --base-url",
-                if matches!(harness, cli::HarnessArg::Pi) {
-                    "pi"
-                } else {
-                    "opencode"
-                }
+                "--harness {flag} is broker-only; do not pass --base-url"
             ));
         }
         if credential.is_some() {
             return Err(anyhow!(
-                "--harness pi/opencode is keyless (brokered inference strips client \
+                "--harness {flag} is keyless (brokered inference strips client \
                  auth at ingress); do not pass --credential"
             ));
         }
@@ -3185,6 +3207,7 @@ async fn recipe_register(
         let mut r = match harness {
             cli::HarnessArg::Pi => proxenos_recipes::pi_broker_recipe(),
             cli::HarnessArg::Opencode => proxenos_recipes::opencode_broker_recipe(),
+            cli::HarnessArg::Hermes => proxenos_recipes::hermes_broker_recipe(),
             cli::HarnessArg::ClaudeCode => unreachable!("guarded by the outer match"),
         };
         r.name = name.to_string();
@@ -3224,12 +3247,19 @@ async fn recipe_register(
              local pool; the terminal pane is not sealed. Use the keyless `claude -p` recipe for \
              a fully-sealed flagship."
         );
-        proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
-            .map_err(|e| anyhow!("could not build the interactive recipe variant: {e}"))?
+        let mut r =
+            proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
+                .map_err(|e| anyhow!("could not build the interactive recipe variant: {e}"))?;
+        // The variant pins the container tier; `--tier virtualized` opts in
+        // to the VM floor, as for the other registered copies.
+        r.kind_requested = kind_for_tier;
+        r.validate()
+            .map_err(|e| anyhow!("the interactive recipe variant is invalid: {e}"))?;
+        r
     } else {
         let mut r = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
             .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?;
-        // The builder pins the container tier; `--tier separate-kernel`
+        // The builder pins the container tier; `--tier virtualized`
         // opts a registered claude-code copy back onto the VM floor.
         r.kind_requested = kind_for_tier;
         r.validate()
@@ -3248,7 +3278,7 @@ async fn recipe_register(
         .allowed_destinations
         .extend(ssh_destinations(ssh)?);
     recipe.validate()?;
-    register_built_recipe(conn, &capability_id, &recipe).await
+    Ok(recipe)
 }
 
 /// `--ssh HOST[:PORT]` → one `Ssh` destination each (gortyn/3.4). A bare
@@ -4387,6 +4417,59 @@ mod arm_agent_forward_tests {
             judge_half(&unrelated, is_brokering_half),
             Half::Reuse(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod register_tier_tests {
+    //! `recipe register --tier` lands on the built descriptor on every
+    //! harness branch — `--interactive` included since the 2026-09-24
+    //! widening, which must neither refuse it nor silently keep the
+    //! interactive variant's container pin.
+
+    use super::*;
+    use cli::{HarnessArg, TierArg};
+    use proxenos_recipes::SandboxKindRequest;
+
+    fn kind(harness: HarnessArg, interactive: bool, tier: TierArg) -> SandboxKindRequest {
+        // The interactive variant requires an enrolled credential's id.
+        let credential = interactive.then_some("00000000-0000-4000-8000-000000000001");
+        build_registered_recipe(
+            "t",
+            harness,
+            None,
+            None,
+            credential,
+            interactive,
+            tier,
+            false,
+            None,
+            &[],
+        )
+        .unwrap_or_else(|e| panic!("{harness:?} interactive={interactive} {tier:?}: {e}"))
+        .kind_requested
+    }
+
+    #[test]
+    fn register_tier_lands_on_every_branch_including_interactive() {
+        for (harness, interactive) in [
+            (HarnessArg::ClaudeCode, false),
+            (HarnessArg::ClaudeCode, true),
+            (HarnessArg::Pi, false),
+            (HarnessArg::Opencode, false),
+            (HarnessArg::Hermes, false),
+        ] {
+            assert_eq!(
+                kind(harness, interactive, TierArg::Container),
+                SandboxKindRequest::Native,
+                "{harness:?} interactive={interactive}"
+            );
+            assert_eq!(
+                kind(harness, interactive, TierArg::SeparateKernel),
+                SandboxKindRequest::NativeVm,
+                "{harness:?} interactive={interactive}"
+            );
+        }
     }
 }
 

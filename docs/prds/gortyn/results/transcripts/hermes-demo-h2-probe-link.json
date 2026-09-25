@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "hermes"
+    ],
+    "exec_capability_id": "f6d53186-7006-4717-a915-32a51fd43bea",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "a497da1f-462d-415e-9eea-06ad455990f7",
+    "network_policy_capability_id": "6edcaf09-c1bd-4bde-ba81-fd70c53ba684",
+    "sandbox_id": "50147735-d755-429b-9590-68ba9cf2bc0a",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5140
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "touch /tmp/w 2>&1; mount | grep \" on / \"; /harness/.local/bin/python3.11 /workspace/.linktest.py /harness /tmp /run /run/proxenos /workspace"
+      ],
+      "ended_ns": 1790286443596730000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790286443570469000,
+      "stderr_base64": "",
+      "stdout_base64": "dG91Y2g6IGNhbm5vdCB0b3VjaCAnL3RtcC93JzogUmVhZC1vbmx5IGZpbGUgc3lzdGVtCi9kZXYvdmRhIG9uIC8gdHlwZSBleHQ0IChybyxyZWxhdGltZSkKL2hhcm5lc3MgRkFJTCBbRXJybm8gOV0gQmFkIGZpbGUgZGVzY3JpcHRvcjogJy9oYXJuZXNzL2x0LnNvY2sudG1wJyAtPiAnL2hhcm5lc3MvbHQuc29jaycKL3RtcCBGQUlMIFtFcnJubyAzMF0gUmVhZC1vbmx5IGZpbGUgc3lzdGVtCi9ydW4gYmluZCtsaXN0ZW4rbGluayBPSwovcnVuL3Byb3hlbm9zIGJpbmQrbGlzdGVuK2xpbmsgT0sKL3dvcmtzcGFjZSBGQUlMIFtFcnJubyA5XSBCYWQgZmlsZSBkZXNjcmlwdG9yOiAnL3dvcmtzcGFjZS9sdC5zb2NrLnRtcCcgLT4gJy93b3Jrc3BhY2UvbHQuc29jaycK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 24
+    }
+  ]
+}

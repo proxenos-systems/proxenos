@@ -5,14 +5,16 @@
 > drafts; phase 4 re-partitioned out of phase 3 on 2026-09-04: phase 3 is the
 > sandbox door, phase 4 is mesh agent forwarding + the joint demo); phases 1–4
 > CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on
-> 2026-09-15, `0.27.0` on 2026-09-23); no phase is open. `gortyn/phase-1` is
+> 2026-09-15, `0.27.0` on 2026-09-23); **gortyn/phase-5 (sandbox → mesh SSH) is a
+> DRAFT**, chosen 2026-09-24 and not yet planned. `gortyn/phase-1` is
 > the producer every SSH phase consumes, and each consumed it on the real
 > fleet — phase 2's admission class, phase 3's signing class under the seq-4
 > ceremony that first carried `ssh-signing` grants, and phase 4's forwarded
 > signing and first live counted budget under the seq-5 ceremony, then G6's
 > in-flight revocation under the epoch-24 and epoch-25 ceremonies. The live
-> factor channel is the next candidate, unplanned; its ADR takes phase 4's
-> as-built requester model and counted-budget evidence as inputs.
+> factor channel is the next candidate after gortyn/phase-5, unplanned; its ADR takes
+> phase 4's as-built requester model and counted-budget evidence as inputs,
+> and gortyn/phase-5's sandbox requester shape.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
 > to ten) — phase-4 is NOT the generation close. Stated intent: gortyn stays
@@ -146,9 +148,25 @@ forward risk (a `/1` wire that a prompt later invalidates) is closed by five
 normative conditions in the PRD's locked decision 1; the reverse risk has no
 such fix. No track reshape, so no ADR.
 
+### gortyn/phase-5 — sandbox → mesh SSH — **DRAFT** ([PRD](phase-5-sandbox-mesh-ssh.md))
+
+A sandboxed agent reaches a fleet seat over SSH: a recipe declares
+`<uuid>.mesh`, the CONNECT egress proxy hands it to the same mesh dialer the
+host door uses, under the same ladder, and the sandbox's ssh verifies the seat
+against the host's pin store. No new wire or format; admission stays the
+dialing seat's. Drafted from the Hermes demo's roadmap (2026-09-24,
+`results/hermes-demo.md`); planned next.
+
+*Sequencing decided 2026-09-24, ahead of the live factor channel:* the
+dev-sandbox runbook and the Hermes demo are live demand for it, the live
+channel's entry gate has not fired, it changes no frozen surface, and it adds
+a requester shape — a sandbox on the seat itself signing for a fleet hop —
+that the live channel's prompt should be designed with in hand, the
+2026-09-17 argument again.
+
 ## Candidate later phases (unnumbered — candidates, not commitments)
 
-- **Live factor channel** — the prompt-class / mint-on-demand round trip to
+- **Live factor channel** (next after gortyn/phase-5) — the prompt-class / mint-on-demand round trip to
   the phone. Deliberately NOT in phases 1–3: Proxenos Root's bounded egress
   and file-based ceremony I/O are load-bearing invariants, so a live channel
   is its own designed phase with its own ADR. Entry gate: the standing-grant

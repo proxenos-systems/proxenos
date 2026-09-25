@@ -851,7 +851,7 @@ See also `docs/architecture/sandboxing.md`,
 - **v1.0 ships harnesses in sandboxes by default.** Per Amendment 06 (extends
   Principle 17), agentic harnesses (Claude Code, OpenCode, Open WebUI) run inside
   libcontainer-managed Linux containers or Firecracker micro-VMs (native Linux —
-  the capability-scoped separate-kernel tier, ADR 0023), Apple Virtualization
+  the capability-scoped virtualized tier, ADR 0023), Apple Virtualization
   Framework VMs (macOS), or HCS Linux UVMs (Windows, ADR 0013), with
   the daemon socket bind-mounted in as the only outbound surface. The
   harness-neutral platform commitment from Amendment 04 (Principle 17) stays
@@ -1923,7 +1923,7 @@ See also `docs/architecture/sandboxing.md`,
   `RecipeManage`.** It issues `SandboxLifecycle` (direct scoped `issue`, grant attenuated
   to EXACTLY the recipe's declared isolation tier — byzantion/8.3; formerly
   `issue_from_template` from the maximal owner template, recast so a VM-floor recipe's
-  holder is BOUND to the separate-kernel tier) and `NetworkPolicy` (direct scoped `issue`,
+  holder is BOUND to the virtualized tier) and `NetworkPolicy` (direct scoped `issue`,
   grant = EXACTLY the recipe's
   declared policy) *before* calling the shared create core, which validates them — the
   `requested ⊆ grant` lattice check holds by construction and the caller cannot widen the
@@ -1986,12 +1986,13 @@ See also `docs/architecture/sandboxing.md`,
   update-only-if-unmodified (byzantion/8.3, ledger 12).** `claude-code`/`pi`/`opencode`
   builders set `kind_requested: NativeVm`; the interactive-broker variant and the
   `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
-  silently inherit the floor; `--tier separate-kernel` is the explicit opt-in,
-  `--interactive --tier separate-kernel` is refused — the Bind-mount runbook is
-  recorded container-only. Since byzantion/9.3 that refusal is a NORMATIVE choice
-  about the runbook, not a capability limit: a writable config-dir Bind would in
-  fact realize on the VM tier as a 9p share, so widening the runbook is its own
-  decision rather than a consequence of the share plane existing). Existing installs flip via the `default-recipes-vm-floor.seeded`
+  silently inherit the floor; `--tier virtualized` is the explicit opt-in,
+  `--interactive` included. The Bind-mount runbook was recorded container-only
+  and `--interactive --tier virtualized` refused until **2026-09-24**, when the
+  operator widened the subscription runbook to the VM tier as its own decision
+  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the
+  refusal had been a normative choice, not a capability limit; the widening is
+  pinned by `register_tier_lands_on_every_branch_including_interactive`). Existing installs flip via the `default-recipes-vm-floor.seeded`
   generation calling `reseed_recipes` — the update-only companion to the insert-only
   `seed_recipes`: a row is replaced IFF it still equals the prior default's exact shape
   (by the seeds' stable UUIDs); operator-modified rows (disabling included) are skipped
@@ -2831,7 +2832,9 @@ following are normative.
 
 ## Linux micro-VM sandbox — Firecracker backend (byzantion/phase-8)
 
-The Linux separate-kernel sandbox tier: `proxd` drives one external
+The Linux virtualized sandbox tier (the spec's separate-kernel tier,
+`IsolationTier::SeparateKernel`; renamed for users in 2026-09, identifiers
+unchanged): `proxd` drives one external
 `firecracker` micro-VM per sandbox over the five-PUT API UDS, behind the frozen
 `SandboxRegistry` — the third VM twin (AVF · HCS · Firecracker; ADR 0023,
 Accepted) and the FIRST runtime two-backend registry composition on one target

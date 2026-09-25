@@ -1,0 +1,90 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "hermes"
+    ],
+    "exec_capability_id": "90f245c1-1366-40c9-b8a8-4cc150cb84d2",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "d6fc5faf-ddb9-454d-b7d7-76b2aa4a9054",
+    "network_policy_capability_id": "adc51410-e7fb-4508-9682-7f2d4f0577a8",
+    "sandbox_id": "18c3323a-09bb-46aa-91b2-6d870e2050df",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5145
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"guest: $(uname -sm), user $(id -un)\"; echo \"cmdline bytes: $(wc -c </proc/cmdline)\"; echo \"env names: $(env | cut -d= -f1 | sort | tr \"\\n\" \" \")\""
+      ],
+      "ended_ns": 1790288782113312000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288782099669000,
+      "stderr_base64": "",
+      "stdout_base64": "Z3Vlc3Q6IExpbnV4IGFhcmNoNjQsIHVzZXIgcm9vdApjbWRsaW5lIGJ5dGVzOiAxMjMzCmVudiBuYW1lczogSEVSTUVTX0hPTUUgSE9NRSBIVFRQU19QUk9YWSBIVFRQX1BST1hZIE5PX1BST1hZIE9QRU5BSV9BUElfS0VZIE9QRU5BSV9CQVNFX1VSTCBPUEVOQUlfTU9ERUwgUEFUSCBQUk9YRU5PU19BR0VOVF9MSVNURU4gUFJPWEVOT1NfRUdSRVNTX1BST1hZIFBST1hFTk9TX0lORkVSRU5DRV9MSVNURU4gUFdEIFNTSF9BVVRIX1NPQ0sgVEVSTSBUTVBESVIgZHJvcF9jYXBzIGh0dHBfcHJveHkgaHR0cHNfcHJveHkgaW5pdCBub19wcm94eSByb290bW50IAo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 12
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"-- secret-shaped env (values elided):\"; env | grep -iE \"key|token|secret|pass\" | while IFS== read -r k v; do echo \"$k=<${#v} chars>\"; done; echo \"-- the model block Hermes runs with:\"; sed -n \"/^model:/,/^[a-z]/p\" $HERMES_HOME/config.yaml"
+      ],
+      "ended_ns": 1790288782120050000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288782113362000,
+      "stderr_base64": "",
+      "stdout_base64": "LS0gc2VjcmV0LXNoYXBlZCBlbnYgKHZhbHVlcyBlbGlkZWQpOgpPUEVOQUlfQVBJX0tFWT08MjIgY2hhcnM+Ci0tIHRoZSBtb2RlbCBibG9jayBIZXJtZXMgcnVucyB3aXRoOgptb2RlbDoKICBkZWZhdWx0OiAicXdlbjMuOC0yN2ItdmxsbSIKICBwcm92aWRlcjogImN1c3RvbSIKICBiYXNlX3VybDogImh0dHA6Ly8xMjcuMC4wLjE6NTIwMDIvdjEiCiAgYXBpX2tleTogIiIKICBjb250ZXh0X2xlbmd0aDogMTMxMDcyCmthbmJhbjoK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 4
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"-- the agent socket answers with public keys only:\"; ssh-add -l; echo \"-- private-key files under /harness /workspace /root /etc/ssh /run/proxenos:\"; n=$(grep -rIlE -- \"-----BEGIN ([A-Z]+ )?PRIVATE KEY-----\" /harness /workspace /root /etc/ssh /run/proxenos 2>/dev/null | tee /dev/stderr | wc -l); echo \"count: $n\"; ls -la /run/proxenos"
+      ],
+      "ended_ns": 1790288790982254000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288782120085000,
+      "stderr_base64": "L2hhcm5lc3MvaGVybWVzLWFnZW50L3Rlc3RzL2FnZW50L3Rlc3RfaXJvbl9wcm94eS5weQovaGFybmVzcy9oZXJtZXMtYWdlbnQvdGVzdHMvZ2F0ZXdheS90ZXN0X3BsYXRmb3JtX2Jhc2UucHkKL2hhcm5lc3MvaGVybWVzLWFnZW50L3ZlbnYvbGliL3B5dGhvbjMuMTEvc2l0ZS1wYWNrYWdlcy9nb29nbGVhcGljbGllbnQvZGlzY292ZXJ5X2NhY2hlL2RvY3VtZW50cy9hcHBlbmdpbmUudjEuanNvbgovaGFybmVzcy9oZXJtZXMtYWdlbnQvdmVudi9saWIvcHl0aG9uMy4xMS9zaXRlLXBhY2thZ2VzL2dvb2dsZWFwaWNsaWVudC9kaXNjb3ZlcnlfY2FjaGUvZG9jdW1lbnRzL2FwcGVuZ2luZS52MWFscGhhLmpzb24KL2hhcm5lc3MvaGVybWVzLWFnZW50L3ZlbnYvbGliL3B5dGhvbjMuMTEvc2l0ZS1wYWNrYWdlcy9nb29nbGVhcGljbGllbnQvZGlzY292ZXJ5X2NhY2hlL2RvY3VtZW50cy9hcHBlbmdpbmUudjFiZXRhLmpzb24KL2hhcm5lc3MvaGVybWVzLWFnZW50L3ZlbnYvbGliL3B5dGhvbjMuMTEvc2l0ZS1wYWNrYWdlcy9jcnlwdG9ncmFwaHkvaGF6bWF0L3ByaW1pdGl2ZXMvc2VyaWFsaXphdGlvbi9zc2gucHkKL2hhcm5lc3MvaGVybWVzLWFnZW50L3ZlbnYvbGliL3B5dGhvbjMuMTEvc2l0ZS1wYWNrYWdlcy9nb29nbGUvYXV0aC90cmFuc3BvcnQvX210bHNfaGVscGVyLnB5Ci9oYXJuZXNzL2hlcm1lcy1hZ2VudC92ZW52L2xpYi9weXRob24zLjExL3NpdGUtcGFja2FnZXMvZ29vZ2xlL2F1dGgvY3J5cHQvX3B5dGhvbl9yc2EucHkKL2hhcm5lc3MvaGVybWVzLWFnZW50L3ZlbnYvbGliL3B5dGhvbjMuMTEvc2l0ZS1wYWNrYWdlcy9nb29nbGUvb2F1dGgyL2dkY2hfY3JlZGVudGlhbHMucHkKL2hhcm5lc3MvaGVybWVzLWFnZW50L3ZlbnYvbGliL3B5dGhvbjMuMTEvc2l0ZS1wYWNrYWdlcy9ib3RvY29yZS9kYXRhL2lhbS8yMDEwLTA1LTA4L2V4YW1wbGVzLTEuanNvbgovaGFybmVzcy8uY2FjaGUvdXYvYXJjaGl2ZS12MC96ODdMTUpXM3JETWR5Z1J3L2JvdG9jb3JlL2RhdGEvaWFtLzIwMTAtMDUtMDgvZXhhbXBsZXMtMS5qc29uCi9oYXJuZXNzLy5jYWNoZS91di9hcmNoaXZlLXYwL2dwNHpOMlcyelNlcTZmY1EvY3J5cHRvZ3JhcGh5L2hhem1hdC9wcmltaXRpdmVzL3NlcmlhbGl6YXRpb24vc3NoLnB5Ci9oYXJuZXNzLy5jYWNoZS91di9hcmNoaXZlLXYwL2hLSjdlM0RLQWdyVWFLcjQvZ29vZ2xlL2F1dGgvdHJhbnNwb3J0L19tdGxzX2hlbHBlci5weQovaGFybmVzcy8uY2FjaGUvdXYvYXJjaGl2ZS12MC9oS0o3ZTNES0FnclVhS3I0L2dvb2dsZS9hdXRoL2NyeXB0L19weXRob25fcnNhLnB5Ci9oYXJuZXNzLy5jYWNoZS91di9hcmNoaXZlLXYwL2hLSjdlM0RLQWdyVWFLcjQvZ29vZ2xlL29hdXRoMi9nZGNoX2NyZWRlbnRpYWxzLnB5Ci9oYXJuZXNzLy5jYWNoZS91di9hcmNoaXZlLXYwL0NqR3Fld09DUlZTVnAxWUsvZ29vZ2xlYXBpY2xpZW50L2Rpc2NvdmVyeV9jYWNoZS9kb2N1bWVudHMvYXBwZW5naW5lLnYxLmpzb24KL2hhcm5lc3MvLmNhY2hlL3V2L2FyY2hpdmUtdjAvQ2pHcWV3T0NSVlNWcDFZSy9nb29nbGVhcGljbGllbnQvZGlzY292ZXJ5X2NhY2hlL2RvY3VtZW50cy9hcHBlbmdpbmUudjFhbHBoYS5qc29uCi9oYXJuZXNzLy5jYWNoZS91di9hcmNoaXZlLXYwL0NqR3Fld09DUlZTVnAxWUsvZ29vZ2xlYXBpY2xpZW50L2Rpc2NvdmVyeV9jYWNoZS9kb2N1bWVudHMvYXBwZW5naW5lLnYxYmV0YS5qc29uCg==",
+      "stdout_base64": "LS0gdGhlIGFnZW50IHNvY2tldCBhbnN3ZXJzIHdpdGggcHVibGljIGtleXMgb25seToKMjU2IFNIQTI1NjpkMEFGT1R3MWU5TjkzcDk5T0FUT1M0RXE0clMyNjIrU2oxQXB2TmpBQ0JZIFNIQTI1NjpkMEFGT1R3MWU5TjkzcDk5T0FUT1M0RXE0clMyNjIrU2oxQXB2TmpBQ0JZIChFRDI1NTE5KQotLSBwcml2YXRlLWtleSBmaWxlcyB1bmRlciAvaGFybmVzcyAvd29ya3NwYWNlIC9yb290IC9ldGMvc3NoIC9ydW4vcHJveGVub3M6CmNvdW50OiAxOAp0b3RhbCA4CmRyd3hyd3hyd3QgMiByb290IHJvb3QgIDEwMCBTZXAgMjQgMjI6MjYgLgpkcnd4ci14ci14IDYgcm9vdCByb290ICAxMjAgU2VwIDI0IDIyOjI2IC4uCnNydy0tLS0tLS0gMSByb290IHJvb3QgICAgMCBTZXAgMjQgMjI6MjYgYWdlbnQuc29jawotcnctci0tci0tIDEgcm9vdCByb290IDExMzYgU2VwIDI0IDIyOjI2IGtub3duX2hvc3RzCi1ydy1yLS1yLS0gMSByb290IHJvb3QgIDQ1MCBTZXAgMjQgMjI6MjYgc3NoX2NvbmZpZwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 8859
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cd /workspace; timeout 240 hermes -z \"Read README.md and hello.txt in /workspace, then write a one-line summary of both to /workspace/s3-summary.txt and print that file.\" --yolo >\"$TMPDIR/hermes-demo.out\" 2>&1; rc=$?; tail -n 15 \"$TMPDIR/hermes-demo.out\"; echo \"hermes rc=$rc\""
+      ],
+      "ended_ns": 1790288814105659000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288790982305000,
+      "stderr_base64": "",
+      "stdout_base64": "RG9uZS4gL3dvcmtzcGFjZS9zMy1zdW1tYXJ5LnR4dCBub3cgY29udGFpbnM6CgpSRUFETUUubWQgaXMgYSBzY3JhdGNoIHdvcmtzcGFjZSBmb3IgdGhlIGhlcm1lcyByZWNpcGUgbGl2ZSBjaGVjayAoMjAyNi0wOS0yNCksIGFuZCBoZWxsby50eHQgc2ltcGx5IGNvbnRhaW5zIHRoZSB3b3JkICJwcm94ZW5vcyIuCgooT25lIG5vdGU6IHRoZSBmaWxlIGFscmVhZHkgZXhpc3RlZCB3aXRoIGEgc2ltaWxhciBzdW1tYXJ5LCBzbyBJIHJlYWQgaXQgZmlyc3QsIHRoZW4gb3Zlcndyb3RlIGl0IGFzIHJlcXVlc3RlZC4pCmhlcm1lcyByYz0wCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 23121
+    }
+  ]
+}

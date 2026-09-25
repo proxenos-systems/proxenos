@@ -357,7 +357,7 @@ pub enum SandboxCommand {
         #[arg(long)]
         lifecycle_cap: String,
         /// Requested kind: "native" | "native-vm" | "wasm". `native-vm`
-        /// requests the separate-kernel floor (byzantion/8.3 — Linux:
+        /// requests the virtualized floor (byzantion/8.3 — Linux:
         /// Firecracker, or `unavailable` on a KVM-less host; macOS/Windows:
         /// resolves to the platform VM). (wasm is rejected until milestone
         /// 4.6 — useful for exercising the FeatureUnsupported path.)
@@ -629,12 +629,13 @@ pub enum RecipeCommand {
         /// backend recipe (the `claude-code-api` shape).
         #[arg(long)]
         name: String,
-        /// Which built-in harness to register (default: `claude-code`). `pi` and
-        /// `opencode` are the v1.0/phase-11 brokered, keyless, OpenAI-compatible
-        /// recipes — they REJECT `--base-url` / `--credential` / `--interactive`
-        /// (those are claude-code-only); `--model` overrides the brokered alias.
-        /// `opencode` is registerable but NOT a seeded default (best-effort local
-        /// tool-calling — see the harness-recipes runbook).
+        /// Which built-in harness to register (default: `claude-code`). `pi`,
+        /// `opencode` (both seeded, v1.0/phase-11) and `hermes` (registerable
+        /// only) are the brokered, keyless, OpenAI-compatible recipes — they
+        /// REJECT `--base-url` / `--credential` / `--interactive` (those are
+        /// claude-code-only); `--model` overrides the brokered alias. `hermes`
+        /// refuses a model with under 64K context — see the harness-recipes
+        /// runbook.
         #[arg(long, value_enum, default_value = "claude-code")]
         harness: HarnessArg,
         /// Endpoint base-url override (`http(s)://host[:port]`, a host root
@@ -664,12 +665,13 @@ pub enum RecipeCommand {
         /// Isolation tier the registered recipe requests (byzantion/8.3).
         /// `container` (the default) is the platform's default primitive —
         /// the pre-8.3 posture, and ledger 12's recorded remedy on VM-less
-        /// Linux hosts. `separate-kernel` requests the micro-VM floor (the
-        /// seeded defaults' posture): on Linux it requires the Firecracker
+        /// Linux hosts. `virtualized` requests the VM floor (the seeded
+        /// defaults' posture): on Linux it requires the Firecracker micro-VM
         /// tier (role mounts are guest tmpfs scratch unless `--workspace` /
-        /// `--harness` supply host paths at launch — byzantion/9.5), on
-        /// macOS/Windows it resolves to the platform VM. Rejected with
-        /// `--interactive` (that runbook is recorded container-only).
+        /// `--harness` supply host paths at launch — byzantion/9.5); on
+        /// macOS/Windows the platform sandbox is already a VM, so both values
+        /// run the same VM there. Applies to `--interactive` too (the
+        /// subscription runbook was widened to the VM tier on 2026-09-24).
         #[arg(long, value_enum, default_value = "container")]
         tier: TierArg,
         /// Broker the operator's SSH agent into this recipe's sandbox (every
@@ -710,7 +712,7 @@ pub enum RecipeCommand {
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
     /// mount's host path; `--harness` supplies the harness mount's host path.
     /// Each is required iff the recipe declares that role — EXCEPT on Linux
-    /// for a VM-floor (`separate-kernel`) recipe (byzantion/9.5), where
+    /// for a VM-floor (`virtualized`) recipe (byzantion/9.5), where
     /// `--workspace` is OPTIONAL (omit it for VM-private tmpfs scratch,
     /// supply it to share the directory in over 9p) and `--harness` is
     /// REFUSED: that role is always VM-private there, because harness
@@ -757,21 +759,26 @@ pub enum RecipeCommand {
 }
 
 /// Isolation tier a registered recipe requests (byzantion/8.3). Clap renders
-/// these kebab-case (`container` / `separate-kernel`); the `main.rs` mapper
-/// sets the built descriptor's `kind_requested`.
+/// `container` / `virtualized`; the `main.rs` mapper sets the built
+/// descriptor's `kind_requested`. `virtualized` is the user-facing name of
+/// the spec's separate-kernel tier, whose identifiers stay
+/// (`IsolationTier::SeparateKernel`, proto `ISOLATION_TIER_SEPARATE_KERNEL`).
+/// It replaced the value `separate-kernel` in 2026-09 with no alias: the old
+/// value is refused (see the CHANGELOG).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum TierArg {
     /// The platform's default sandbox primitive (Linux: the youki
     /// container) — the register default.
     Container,
-    /// The micro-VM floor ("at least a separate kernel"; Linux:
-    /// Firecracker — refused `unavailable` on a KVM-less host).
+    /// The VM floor ("at least a separate kernel"; Linux: a Firecracker
+    /// micro-VM — refused `unavailable` on a KVM-less host).
+    #[value(name = "virtualized")]
     SeparateKernel,
 }
 
 /// Which built-in harness `recipe register` builds the descriptor for. Clap
-/// renders these kebab-case (`claude-code` / `pi` / `opencode`); the `main.rs`
-/// `recipe_register` mapper picks the matching builder.
+/// renders these kebab-case (`claude-code` / `pi` / `opencode` / `hermes`); the
+/// `main.rs` `recipe_register` mapper picks the matching builder.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum HarnessArg {
     /// Claude Code (the default) — supports `--base-url` / `--credential` /
@@ -780,9 +787,13 @@ pub enum HarnessArg {
     /// Pi — brokered, keyless, OpenAI-compatible (a seeded default; this
     /// registers an operator copy under a fresh `--name`).
     Pi,
-    /// OpenCode — brokered, keyless, OpenAI-compatible. Registerable but NOT a
-    /// seeded default (best-effort local tool-calling).
+    /// OpenCode — brokered, keyless, OpenAI-compatible (a seeded default since
+    /// its local tool-calling validated live; this registers an operator copy
+    /// under a fresh `--name`).
     Opencode,
+    /// Hermes Agent — brokered, keyless, OpenAI-compatible. Registerable but NOT
+    /// a seeded default (seeding waits on a recorded live validation).
+    Hermes,
 }
 
 /// Backend engine / provider identity. Clap renders these kebab-case; the
@@ -1431,6 +1442,117 @@ mod tests {
                 .kind(),
             clap::error::ErrorKind::MissingRequiredArgument
         );
+    }
+
+    /// The Hermes demo's whole register line parses: `--harness hermes`
+    /// with its model, the brokered agent, the declared test sshd and the
+    /// VM floor.
+    #[test]
+    fn parses_recipe_register_with_harness_hermes() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "recipe",
+            "register",
+            "--name",
+            "hermes-demo",
+            "--harness",
+            "hermes",
+            "--model",
+            "qwen3.8-27b-vllm",
+            "--agent-brokering",
+            "--ssh",
+            "localhost:2222",
+            "--tier",
+            "virtualized",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Recipe(RecipeCommand::Register {
+                harness,
+                model,
+                agent_brokering,
+                ssh,
+                tier,
+                ..
+            }) => {
+                assert!(matches!(harness, HarnessArg::Hermes), "{harness:?}");
+                assert_eq!(model.as_deref(), Some("qwen3.8-27b-vllm"));
+                assert!(agent_brokering);
+                assert_eq!(ssh, ["localhost:2222"]);
+                assert_eq!(tier, TierArg::SeparateKernel);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    /// `--tier virtualized` selects the VM floor, the default stays
+    /// `container`, and the pre-rename value `separate-kernel` is REFUSED —
+    /// the rename took no alias. The refusal's KIND is pinned: `is_err()`
+    /// alone would also pass on a typo in the argv.
+    #[test]
+    fn tier_virtualized_parses_and_separate_kernel_is_refused() {
+        let register = |tier: Option<&str>| {
+            let mut argv = vec!["proxenos-test-client", "recipe", "register", "--name", "x"];
+            if let Some(t) = tier {
+                argv.extend(["--tier", t]);
+            }
+            Args::try_parse_from(argv)
+        };
+        let tier_of = |args: Args| match args.command {
+            Command::Recipe(RecipeCommand::Register { tier, .. }) => tier,
+            other => panic!("unexpected: {other:?}"),
+        };
+        assert_eq!(
+            tier_of(register(Some("virtualized")).unwrap()),
+            TierArg::SeparateKernel
+        );
+        assert_eq!(
+            tier_of(register(Some("container")).unwrap()),
+            TierArg::Container
+        );
+        assert_eq!(tier_of(register(None).unwrap()), TierArg::Container);
+        assert_eq!(
+            register(Some("separate-kernel"))
+                .expect_err("the old value must not parse")
+                .kind(),
+            clap::error::ErrorKind::InvalidValue
+        );
+    }
+
+    /// The `--tier` values are exactly the user-facing names — no alias
+    /// left behind for `separate-kernel`.
+    #[test]
+    fn tier_values_are_container_and_virtualized() {
+        use clap::ValueEnum as _;
+        let names: Vec<String> = TierArg::value_variants()
+            .iter()
+            .flat_map(|v| {
+                let value = v.to_possible_value().expect("no variant is skipped");
+                value
+                    .get_name_and_aliases()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(names, ["container", "virtualized"]);
+    }
+
+    /// The `--harness` values are the names operators type and the runbooks
+    /// print; clap derives them from the variant names, so a variant rename
+    /// (`Hermes` → `HermesAgent`) would silently change one. Pin the set.
+    #[test]
+    fn harness_values_are_the_documented_names() {
+        use clap::ValueEnum as _;
+        let names: Vec<String> = HarnessArg::value_variants()
+            .iter()
+            .map(|v| {
+                v.to_possible_value()
+                    .expect("no variant is skipped")
+                    .get_name()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(names, ["claude-code", "pi", "opencode", "hermes"]);
     }
 
     #[test]

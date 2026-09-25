@@ -1,0 +1,58 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "hermes"
+    ],
+    "exec_capability_id": "0e755934-70df-4555-8d0f-adb5d2f78d84",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "e7b0ccb0-77ca-465e-875f-9941978f47ea",
+    "network_policy_capability_id": "9fa78351-ebcc-436b-9bdf-c3162dac4342",
+    "sandbox_id": "7471c043-6a75-48ba-8fb8-18f446e23927",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5137
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "cd /workspace; timeout 240 hermes -z \"Search the web for the latest Hermes Agent release from Nous Research and tell me its version number. Use whatever tools you have.\" --yolo >\"$TMPDIR/hermes-demo.out\" 2>&1; rc=$?; tail -n 30 \"$TMPDIR/hermes-demo.out\"; echo \"hermes rc=$rc\""
+      ],
+      "ended_ns": 1790288844475435000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288824355558000,
+      "stderr_base64": "",
+      "stdout_base64": "VGhlIGxhdGVzdCBIZXJtZXMgQWdlbnQgcmVsZWFzZSBpcyAqKnYwLjIxLjUqKiwgdGFnZ2VkIGB2MjAyNi45LjI0YCDigJQgcHVibGlzaGVkIHRvZGF5LCBTZXB0ZW1iZXIgMjQsIDIwMjYsIGJ5IE5vdXMgUmVzZWFyY2guIEl0J3MgYSBwYXRjaCByZWxlYXNlIHJvbGxpbmcgdXAgfjQ2MCBQUnMgc2luY2UgdjAuMjEuNCAodGFnZ2VkIGZvciBEb2NrZXIgaW1hZ2VzLCBIZXJtZXMgQ2xvdWQsIGFuZCBob3N0ZWQgZGVwbG95bWVudHMpLCB3aXRoIGZ1bGwgY3VyYXRlZCBub3RlcyBkZWZlcnJlZCB0byB2MC4yMi4wLgoKU291cmNlOiBodHRwczovL2dpdGh1Yi5jb20vTm91c1Jlc2VhcmNoL2hlcm1lcy1hZ2VudC9yZWxlYXNlcy90YWcvdjIwMjYuOS4yNAoKKE5vdGU6IHRoZSB3ZWIgc2VhcmNoL2V4dHJhY3QgYmFja2VuZHMgd2VyZSBmYWlsaW5nIHdpdGggYSBwcm94eSBlcnJvciwgc28gSSBjb25maXJtZWQgdGhpcyBkaXJlY3RseSBhZ2FpbnN0IHRoZSBHaXRIdWIgcmVsZWFzZXMgQVBJLikKaGVybWVzIHJjPTAK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 20116
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"-- an undeclared host:\"; curl -sS -m 20 -o /dev/null -w \"%{http_code}\\n\" https://duckduckgo.com/ 2>&1 | tail -1; echo \"-- a declared install host, still reachable at runtime:\"; curl -sS -m 20 https://api.github.com/repos/NousResearch/hermes-agent/releases/latest | grep -m1 \"\\\"tag_name\\\"\""
+      ],
+      "ended_ns": 1790288844639131000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790288844475468000,
+      "stderr_base64": "",
+      "stdout_base64": "LS0gYW4gdW5kZWNsYXJlZCBob3N0OgowMDAKLS0gYSBkZWNsYXJlZCBpbnN0YWxsIGhvc3QsIHN0aWxsIHJlYWNoYWJsZSBhdCBydW50aW1lOgogICJ0YWdfbmFtZSI6ICJ2MjAyNi45LjI0IiwK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 161
+    }
+  ]
+}

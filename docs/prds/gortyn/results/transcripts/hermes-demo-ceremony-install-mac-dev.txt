@@ -1,0 +1,6 @@
+# install s3 — mac-dev (compose host) snapshot then set — t_drop 2026-09-24T21:06:21.329550Z
+dropped; 2026-09-24T21:06:21.361659Z
+c8f9747c73c2978e14ea7d76014e2a1aca586782f23f1b2c04c1a976f9857007  /Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin
+d1614e54df46124f9b085e834e06f86133e0207a9cbbcebb7fb6b841500b413d  /Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+## daemon pid (no restart)
+86584

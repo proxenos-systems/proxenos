@@ -1,0 +1,6 @@
+# tools — 2026-09-24T20:59:49Z
+built from hermes-demo @ 956a7d407ccd405e5cf6117c592997c735c98fa8 (worktree clean): cargo build --manifest-path spikes/iroh-mesh/Cargo.toml --bin mesh-root --example verify_snapshot --example verify_grant_set --example dump_members
+40737d3c10afe94799f9da60c56b6e86632ef7a1df3929852e37119b7911d978  /Users/dustin/workspace/proxenos/.claude/worktrees/hermes-demo/spikes/iroh-mesh/target/debug/mesh-root
+ab1cb4eac63596acdcfaf8e41e0b139431dc437277d988d298b6de42d9d44ab5  /Users/dustin/workspace/proxenos/.claude/worktrees/hermes-demo/spikes/iroh-mesh/target/debug/examples/verify_snapshot
+7a35752d88eb20116284dec93cce9e26f4399240ff8d85e3f07818cbbc34d442  /Users/dustin/workspace/proxenos/.claude/worktrees/hermes-demo/spikes/iroh-mesh/target/debug/examples/verify_grant_set
+7b9618f12143226ee87b5226238d92a3a7860f557f760d344f4dfa2282a04306  /Users/dustin/workspace/proxenos/.claude/worktrees/hermes-demo/spikes/iroh-mesh/target/debug/examples/dump_members

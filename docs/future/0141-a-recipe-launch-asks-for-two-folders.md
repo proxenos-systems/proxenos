@@ -100,3 +100,23 @@ again.
 2. If persistent, where Proxenos keeps it and when it is removed.
 3. Whether the "all-or-nothing" rule in `harness-recipes.md` and ADR 0026
    decision 6 is revised (B and C both revise it; A and D do not).
+
+**Operator direction, 2026-09-24** (raised during the Hermes demo, whose
+recipe keeps its install and its memory in the harness folder): the harness
+folder should be managed by proxd, not be an everyday user-facing choice, with
+advanced CLI commands or an explicit override for those who need to manage it.
+That leans decision 1 to **B**, persistent and proxd-managed, with the explicit
+folder kept as the override. Decisions 2 and 3 stay open, and the plan still
+settles B's open questions above.
+
+**Concurrent launches sharing a harness folder race, seen live (Hermes demo,
+2026-09-24).** Two `hermes` sandboxes on one harness folder — an operator's
+app session and the demo's scripted beats — shared Hermes's
+`$HERMES_HOME/config.yaml`. A burst of `hermes config set/unset` in one made
+the other report "Your settings file … has a formatting error … No such file
+or directory" and save a "corrupt" copy byte-identical to the good one: Hermes
+writes its config non-atomically across processes. This answers B's open
+question about two concurrent launches of one recipe sharing a `HOME`: they
+must not, silently. A managed harness folder should be per-sandbox-exclusive
+(a lock at launch, refusing or queueing the second), or per-launch copies of a
+shared install.
