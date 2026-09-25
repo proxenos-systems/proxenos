@@ -55,7 +55,7 @@ cmd = ["tools/fleet/test-watch-pr-checks.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "watch-pr-checks.sh calls a head green only once every pull_request run for it has completed (never on the lanes seen so far), and counts cancel and an unknown bucket as failures, with a mocked gh"
+description = "watch-pr-checks.sh calls a head green only once every pull_request run for it has completed (never on the lanes seen so far), and counts cancel and an unknown bucket as failures, and reports a new comment from each of the three sources (top-level, inline review comment, review body), with a mocked gh"
 
 [suite.workspace-tests]
 cmd = ["cargo", "nextest", "run", "--workspace"]
