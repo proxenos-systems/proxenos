@@ -12,7 +12,8 @@
 > shipped 2026-08-21**: CI publishes a standalone `proxd` bundle per merge to
 > main and per tag, and `tools/selfhost/selfhost --from` installs one on a seat
 > with no toolchain and no checkout. What remains is the macOS and Windows
-> lanes, the container image, and the headless install story below.
+> lanes, credential-free on-seat verification, the container image, and the
+> headless install story below.
 > Recorded at v1.0/phase-10 (the Linux app + AppImage) so the resolution
 > precedence already shipped isn't re-derived, and so the mesh-era shape of a
 > headless `proxd` is written down while it's fresh.
@@ -78,6 +79,21 @@ release cadence of its own. Detail: `tools/selfhost/README.md`.
   platform-parameterized; each needs its CI runner, and Windows additionally
   needs `proxenos-hcs-helper.exe` in the bundle. Signing is settled in
   principle — the SEAT signs, no CI runner holds an identity.
+- **Credential-free on-seat verification.** `selfhost` verifies a bundle with
+  `gh attestation verify`, which needs `gh` and a GitHub credential on the
+  seat. That suits our dogfood seats and nothing else: a headless customer has
+  neither, and neither does our own CI-only seat, fulla (no `gh` by posture).
+  There the only install path today is `SELFHOST_ALLOW_UNATTESTED=1`, with the
+  attestation checked on another machine and the hand-over trusted by SHA-256
+  alone — as at fulla's `0.27.1` update (2026-09-25). The customer-shaped fix
+  verifies ON the seat with no GitHub credential, so that
+  `SELFHOST_ALLOW_UNATTESTED` goes back to meaning only "a bundle I built
+  myself". Two candidates, undecided: (a) ship each tarball's Sigstore
+  attestation bundle beside it and verify offline against the pinned
+  signer-workflow and source-ref; (b) sign bundles with a Proxenos release key
+  and verify the signature in `selfhost` — the app updater's trust model. The
+  desktop app never meets this: its updater checks a signature against a key
+  embedded in the app.
 - A **container image** for headless deployment.
 - A **headless install/run story** — a system unit template (vs. the app's
   per-user one), a documented `PROXENOS_STATE_DIR`/config posture for a server,
