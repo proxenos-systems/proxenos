@@ -12,7 +12,8 @@
 # code-signing identity (your "Developer ID Application: ..." or a
 # self-signed "code signing" cert). Sign once with it, click "Always Allow"
 # on the next keychain prompt, and later rebuilds re-signed with the same
-# identity are recognized without prompting. Full Developer ID signing for
+# identity are recognized without prompting (the pinned --identifier below is
+# what makes that hold across differently-named builds). Full Developer ID signing for
 # release/notarization remains a separate release-engineering item.
 #
 # Usage:
@@ -56,8 +57,19 @@ if [[ ! -f "${BINARY}" ]]; then
     exit 1
 fi
 
+# --identifier is pinned, never derived. codesign otherwise takes the
+# identifier from the FILENAME, and selfhost stamps each build as
+# `proxd-<sha>` — so the designated requirement named a different app on
+# every build, the keychain re-prompted for every update, and `selfhost
+# update`'s health wait rolled the build back while the prompt sat open.
+# `proxd` is the identifier the DMG's embedded daemon gets
+# (scripts/build-app-dmg-macos.sh), so a seat-signed and a shipped proxd
+# are one app to the keychain. (Irrelevant to an ad-hoc signature, whose
+# requirement is its cdhash.)
+PROXD_CODESIGN_IDENTIFIER="proxd"
 codesign \
     --sign "${SIGN_ID}" \
+    --identifier "${PROXD_CODESIGN_IDENTIFIER}" \
     --entitlements "${ENTITLEMENTS}" \
     --force \
     --options runtime \
