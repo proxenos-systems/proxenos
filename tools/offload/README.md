@@ -248,8 +248,10 @@ flavor's variables (`ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`), and offload read
 Add `PROXENOS_ENDPOINT=http://127.0.0.1:52002` to the recipe's `extra_env` (no `/v1`:
 offload appends its own paths) and the same code routes through the broker; without it,
 offload dials the guest's own `127.0.0.1:8645` and fails with `cannot reach …`.
-The `claude -p` reference is host-only (a sandbox has no subscription egress — use a
-Proxenos alias or `none` there).
+The `claude -p` reference needs the subscription, which a sandbox has only in the
+`claude-code-subscription` dev sandbox (`docs/architecture/harness-recipes.md`), and
+there only when the operator starts it from that session. Elsewhere use a Proxenos
+alias or `none`.
 
 ## Troubleshooting
 

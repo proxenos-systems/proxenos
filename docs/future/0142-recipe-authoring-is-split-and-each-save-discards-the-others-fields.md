@@ -40,6 +40,16 @@ Found building the Hermes probe and demo recipes (2026-09-24, S1–S3):
 - `recipe register` and `recipe get` print JSON that omits `extra_env` and
   `limits`, so the operator cannot read back what the app set.
 
+Seen again building the subscription dev sandbox (2026-09-25):
+
+- **The app's Recipes pane does not reload on its own.** After a CLI remove and
+  re-register under the same name, the editor still showed the removed recipe.
+  Its save failed `not_found` at the remove step and registered nothing — safe,
+  but only because the stale id was gone. The auto-refresh setting ticks the
+  pane's clock only; the list reloads on connect, on the pane's own actions, or
+  on **Refresh**.
+- Each app save minted a new id again (three saves, three ids in one session).
+
 The working order today is CLI first, app second, and never re-register
 after an app edit (`harness-recipes.md` §`claude-code-subscription`).
 

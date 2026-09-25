@@ -336,7 +336,7 @@ alias resolves to, whether an `allow_hosted` alias opens the gate):
 | ~~`claude-code-local`~~ | **RETIRED** (v1.0/0.10.5) — no longer a recipe; direct-to-local-plain-HTTP is non-functional in-sandbox (`future/0016`). Use brokered `claude-code` for local models | — |
 | `claude-code-api` | **documented + operator-registered** (`claude_code_variant` / `recipe register --base-url`); NOT seeded — a direct-to-HTTPS-backend recipe | brokered API key via a launch-issued handle |
 | `claude-code-interactive-broker` | **documented + operator-registered** (`claude_code_interactive_broker_variant` / `recipe register --interactive`); NOT seeded — a **brokered** recipe (local inference) carrying an API key for the interactive TUI's own startup gate (`future/0030`) | `sk-ant-api` key via a launch-issued handle — for claude's hardcoded preflight/auth gate, NOT the inference hop (still keyless-to-local) |
-| `claude-code-subscription` | **runbook mount pattern only** (below); no recipe artifact ships | Claude Code's own OAuth, untouched |
+| `claude-code-subscription` | **runbook mount pattern** (below): operator-registered from the Pi base, live-validated 2026-09-25; no recipe artifact ships | Claude Code's own OAuth, logged in inside the guest |
 
 A broker-targeted `claude_code_variant` (e.g. an OpenAI-flavor brokered
 recipe via `recipe register --base-url proxenos://broker`) derives **no**
@@ -486,7 +486,8 @@ depends on how the tier realizes the `harness` role:
 | Linux container, macOS AVF | a host folder (bind / virtio-fs) | persists across launches |
 | Linux Firecracker, Windows HCS | VM-private scratch, always | per launch — `/login` again each time |
 
-**The dev-sandbox recipe** (a documented shape; **not yet live-validated**):
+**The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25 — the
+recorded run below):
 
 - **`proxenos://broker` with `api_flavor: openai_compatible`.** The OpenAI
   flavor is the trick. A brokered recipe injects its flavor's three variables
@@ -498,37 +499,77 @@ depends on how the tier realizes the `harness` role:
   flavor), so tools inside the sandbox — `tools/offload` — can reach local and
   fleet models at `127.0.0.1:52002`. `OPENAI_MODEL` is injected unless the
   model is cleared; nothing reads it.
-- **Setup** `npm install -g @anthropic-ai/claude-code`; **entrypoint** `claude`.
+- **Setup** `npm install -g @anthropic-ai/claude-code@<version>`, **pinned**
+  (bump it by editing the setup); **entrypoint** `claude`. The setup reruns on
+  every launch while the token sits in `/harness`, so the pin is what keeps an
+  unreviewed release from landing beside it. `--ignore-scripts` does not work:
+  the package's own `install.cjs` postinstall puts the native binary in place,
+  and without it `claude` exits "claude native binary not installed". It would
+  buy nothing anyway — the install is two packages, `claude-code` and its
+  platform binary, both Anthropic's, and the one script has the same reach as
+  the binary that holds the token. Baking the harness into an image layer
+  (`future/0015`) is what takes the install away from the token.
 - **`extra_env`**: `PROXENOS_ENDPOINT=http://127.0.0.1:52002` (no `/v1`; nothing
   injects it — `tools/offload/README.md`) and
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (turns off telemetry and other
   optional traffic). Keep `extra_env` short: every entry rides the kernel
   command line on the VM tiers, and a launch whose line passes the guest
   kernel's 2,047-byte ceiling (1,952 on Firecracker, which appends 95) is
-  refused `bad_request` with the byte count (`future/0144`).
+  refused `bad_request` with the byte count (`future/0144`). This recipe's line
+  measured 1,364 bytes with agent brokering on.
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;
-  `console.anthropic.com` is gone), on top of the brokered base's npm and
-  GitHub hosts. Optional: `mcp-proxy.anthropic.com` (claude.ai connectors),
+  `console.anthropic.com` is gone), on top of the brokered base's
+  `registry.npmjs.org` and `github.com`. The run used `platform.claude.com`
+  (the token exchange at `/login`) and `api.anthropic.com` (everything else);
+  it never contacted `claude.ai`, whose authorize page opens in the HOST
+  browser. Keep it anyway: a flow the run did not exercise may need it.
+  Optional, and denied unless added: `mcp-proxy.anthropic.com` (claude.ai
+  connectors — about 16 denied attempts at every `claude` start),
   `*.frame.claudeusercontent.com` (Artifacts), `code.claude.com` (docs),
-  `raw.githubusercontent.com` (changelog), `downloads.claude.ai` (plugins).
-  CONNECT passthrough means the egress proxy never sees the token.
+  `raw.githubusercontent.com` (changelog), `downloads.claude.ai` (plugins —
+  one denied attempt per session). CONNECT passthrough means the egress proxy
+  never sees the token.
 - **Registering it.** The CLI builds the OpenAI-flavor brokered shape
-  (`recipe register --harness pi --tier virtualized`, plus any `--ssh` rows and
-  `--agent-brokering`, which only the CLI sets); the app then edits the
-  entrypoint, setup, `extra_env` and hosts. Do it in that order: a CLI
-  re-register discards the app's edits (`future/0142`).
+  (`recipe register --name claude-code-subscription --harness pi --tier
+  virtualized`); the app then edits the entrypoint, setup, `extra_env` and
+  hosts. Do it in that order: a CLI re-register discards the app's edits, and
+  every app save mints a new recipe id (`future/0142`). After any CLI change,
+  press **Refresh** in the app's Recipes pane before editing — the pane does
+  not reload on its own, and a save from a stale form fails `not_found`.
+- **No agent brokering in the daily recipe.** `--agent-brokering` (CLI-only)
+  works — the run pushed nothing but authenticated to GitHub through a seat
+  grant — but anything in the guest may spend it, and Claude Code does so
+  unprompted: right after `/login` it cloned its plugin marketplace over
+  `git@github.com`, and the broker served two signatures with no operator
+  action (`future/0153`). The workspace is a host folder, so push from the
+  host's own checkout instead. If a harness must push, give it a second recipe
+  with brokering, a per-repo deploy key and its grant, and a GitHub ruleset on
+  the default branch (require a pull request, block force-push and deletion).
+  Opening the pull request is an API call with a token, not an SSH act.
 
 **Logging in: `/login` inside the guest.** On macOS, Claude Code keeps its
 token in the Keychain item `Claude Code-credentials`, and there is no
 `~/.claude/.credentials.json` to mount, so the host's login cannot be carried
-in. Launch the recipe, attach (the app's terminal pane), run `claude`, and
-complete `/login` in the browser; the file lands in
-`/harness/.claude/.credentials.json`, which on a binding tier is the host
-folder. **That folder now holds a subscription token in plaintext**: treat it
-as a secret, do not put it inside a project tree, and do not share it between
-recipes.
+in. The guest login is a separate grant; the host's stays as it is.
+
+1. **Prepare the folder before the first launch.** A dedicated harness folder,
+   never a project tree and never shared between recipes; `chmod 700`; and on
+   a Mac, `tmutil addexclusion <folder>`. Time Machine backs up `~/.proxenos`,
+   and a token in a backup or local snapshot outlives deleting the folder.
+2. **Launch and attach** (the app's terminal pane runs `claude`), choose the
+   subscription login, open the printed URL in the host browser, and paste the
+   code back into the terminal.
+3. The file lands in `/harness/.claude/.credentials.json`, which on a binding
+   tier is the host folder: mode `600` in the guest and on the host, owned by
+   the daemon user. **That folder now holds a subscription token in
+   plaintext.** What bounds it: the egress allow-list reaches only the token's
+   issuer, the npm registry and GitHub (anonymous over 443), and no `ANTHROPIC_*`
+   variable exists in the guest, so no part of the session reaches the broker.
+4. **Retiring the login:** `/logout` in the guest, destroy the sandbox, delete
+   the folder. Revoke the session from the claude.ai account if the folder
+   may have leaked.
 
 **Known gaps**, each a reason a guest session differs from the host one:
 
@@ -542,11 +583,49 @@ recipes.
   `static.crates.io`, `*.githubusercontent.com`) and pixi/conda-forge for the
   C toolchain, `protoc`, z3, libseccomp, dbus, Python, rsync and tmux. The
   pixi route is unverified.
-- tmux, and any ssh ControlMaster, need a writable tmpfs the AVF guest does
-  not provide (`future/0151`).
+- The guest image has no tmux. Closing the terminal pane ends the running
+  `claude` (no PTY reattach, `docs/future/0019`), but the conversation
+  survives: attach again and `/resume` reopens it. What tmux would add is an
+  in-flight turn and split windows. A socket under `TMUX_TMPDIR=/harness` may
+  well work — guest root owns its virtio-fs files (`0:0 700` as created) and
+  a socket binds there — but ssh ControlMaster needs a real tmpfs
+  (`future/0151`).
+- `/workspace` is a live read-write host folder: a `git clean -fdx` or an
+  `rm -rf` in the guest destroys uncommitted host work at once. Give the
+  sandbox its own git worktree, and keep the workspace in Time Machine (only
+  the harness folder is excluded).
 - `remote-gate` cannot run from a sandbox until fleet seats are reachable from
   one (the sandbox → mesh SSH candidate, `docs/prds/gortyn/README.md`) and the
   guest has rsync.
+
+**Recorded run (2026-09-25, mac-dev, AVF, proxd `928e69b` / 0.27.1, app
+`1755b2da`, enforcement `on`, Claude Code 2.1.282).** The recipe was registered
+from the Pi base with `--agent-brokering --ssh github.com` for the run, then
+edited in the app as above.
+
+- *Before any token existed*, a CLI-launched sandbox of the same recipe on the
+  same folders (`recipe launch --exec`) checked: no `ANTHROPIC_*` in the guest;
+  `OPENAI_BASE_URL`, `PROXENOS_ENDPOINT`, the traffic switch and
+  `SSH_AUTH_SOCK` present; a 1,364-byte command line; `offload` reaching
+  frigg's `gpt-oss-20b` through the channel, with a sandbox-attributed
+  `route.decided`; `ssh -T git@github.com` answered through the brokered agent,
+  which offered exactly the granted key (`grant.allowed` for the GitHub
+  signing grant, posture `on`); and a read-only `/tmp`, guest-owned files on
+  `/harness`, and a tmpfs guest root can mount on `/scratch`. Setup took 7–9 s.
+  The first setup used `--ignore-scripts` and failed, as described above.
+- *Login*: a subscription `/login` through the host browser; the token
+  exchange went to `platform.claude.com`, the file landed at
+  `/harness/.claude/.credentials.json` (`600`, host folder `700`, excluded from
+  Time Machine), and nothing appeared in the workspace. One prompt was answered
+  on the subscription. `/status` first reported "Failed to load usage data" and
+  loaded after that first turn, with no egress denial involved.
+- *No broker contact*: zero `route.decided` rows for either app-launched
+  sandbox, and the terminal attach's audit rows carry only an argv hash.
+- *Persistence*: closing the pane and attaching again, `/resume` reopened the
+  conversation; a fresh sandbox on the same folder started logged in, with no
+  token exchange, and answered a prompt.
+- *Finding*: Claude Code spent the brokered agent unprompted (`future/0153`),
+  which is why the daily recipe was re-registered without brokering.
 
 **Normative: subscription auth is interactive-recipe-only — NEVER
 strategos/automation-driven.** A flat-rate subscription token driving
