@@ -13,7 +13,7 @@
 > signing and first live counted budget under the seq-5 ceremony, then G6's
 > in-flight revocation under the epoch-24 and epoch-25 ceremonies. The live
 > factor channel is the next candidate after gortyn/phase-5, unplanned; its ADR takes
-> phase 4's as-built requester model and counted-budget evidence as inputs,
+> gortyn/phase-4's as-built requester model and counted-budget evidence as inputs,
 > and gortyn/phase-5's sandbox requester shape.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
@@ -173,7 +173,7 @@ that the live channel's prompt should be designed with in hand, the
   workflow demonstrably failing the operator, or scheduling the
   phone-resident-keys increment (retained in the phase-3 PRD, re-homed with
   this phase). *Sequenced AFTER gortyn/phase-4 (decided 2026-09-17); its ADR
-  takes phase 4's as-built requester model and counted-budget evidence as
+  takes gortyn/phase-4's as-built requester model and counted-budget evidence as
   inputs. Gate wording corrected the same day:* the earlier text read
   "prompt-class demand recorded in audit denials", which cannot fire for
   `ssh-signing` under `on` — a key covered only by a prompt-marked record is
