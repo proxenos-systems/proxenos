@@ -27,12 +27,27 @@ env:
 
 # Per-ref concurrency: runs on different branches/PRs are independent
 # (parallel sessions don't cancel each other's CI); a newer push to the
-# SAME ref still cancels that ref's stale in-flight run. Trade-off: a
+# SAME PR ref still cancels that ref's stale in-flight run. Trade-off: a
 # merge to main no longer cancels the merged PR's now-stale run — it
 # just finishes redundantly. (Was workflow-global newest-run-wins,
 # from the one-PR-at-a-time era.)
+#
+# A `main` run is never cancelled or displaced by another: each `main`
+# commit is its OWN group. Every merge's run carries the bundle producers
+# (`proxd-artifact-*`, `guest-image-*`), and a version-bump merge's
+# producers are its release's artifacts (docs/versioning.md;
+# tools/release/verify-close.sh checks them). A shared `main` group
+# cancelled them: merging a second PR moments after a bump cancelled the
+# bump's producers (0.27.1's merge run, 36102765719). Turning only
+# cancel-in-progress off would not be enough — GitHub keeps ONE pending
+# run per group and cancels the older pending one, so the middle of three
+# quick merges would still lose its run. The cost is a redundant run when
+# merges land back to back; preflight already skips the test lanes on a
+# post-merge run whose tree CI has seen, so it is mostly the producers.
+# (Cancelling on `main` dates from limited hosted minutes and no
+# self-hosted runners for the heavy lanes.)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
