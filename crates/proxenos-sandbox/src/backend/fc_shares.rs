@@ -97,20 +97,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::UnixListener;
 
-/// The first per-VM 9p share mux port — one after the inference port
-/// (52002). Each writable `Bind` binds `v.sock_5200{3+i}`. The
-/// 52003–52006 range is a documented data-plane decision (invariants.md:
-/// bulk file I/O would head-of-line-block control frames — the same
-/// justification as egress/inference, and the same no-nonce attribution:
-/// the per-(VM, share) listener *is* the share binding).
-pub(super) const P9_SHARE_PORT_BASE: u32 = 52003;
-
-/// The maximum number of writable `Bind` shares per sandbox (ports
-/// 52003–52006). Each listener admits one live connection — the
-/// `trans=fd` client opens exactly one connection per mount, so a
-/// bounded accept never starves. More than this at create is a typed
-/// refusal ([`crate::backend::firecracker`]).
-pub(super) const MAX_P9_SHARES: u32 = 4;
+// The share ports and the share ceiling live beside the cmdline token that
+// names them (`super::cmdline`), which builds on every host.
+pub(super) use super::cmdline::{MAX_P9_SHARES, P9_SHARE_PORT_BASE};
 
 /// Per-connection ceiling on the 9p server's fid table (the vendored
 /// crate's `Config.max_fids`; upstream's default is unbounded).

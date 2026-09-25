@@ -35,6 +35,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
+use crate::backend::cmdline::VirtioShare;
 use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingClientFiles, PendingCredentialEntry, PendingCredentials,
     ReconcileReport, orphan_active_rows, read_bound_control_hello,
@@ -46,7 +47,7 @@ use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
+use crate::spec::{Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -260,21 +261,6 @@ impl CreatePlan {
         }
         ports
     }
-}
-
-/// A spec [`Mount::Bind`] resolved into an arcbox-vz virtio-fs share:
-/// the host directory `host` is exposed to the guest under the
-/// virtio-fs `tag`, which the guest entrypoint mounts at the bind's
-/// guest path (`mount -t virtiofs <tag> <guest>`; see
-/// `proxenos-agent-entrypoint::mount_shares_from_cmdline`). `readonly`
-/// flows through to `SharedDirectory`, which rejects guest writes
-/// host-side. Built in `create()` (so the matching `proxenos.mount.<i>`
-/// cmdline token can be emitted) and consumed by `build_vm_config`
-/// (which materializes the AVF device).
-struct VirtioShare {
-    tag: String,
-    host: PathBuf,
-    readonly: bool,
 }
 
 /// Constructor inputs for [`NativeMacOsVmBackend::new`]. Bundled
@@ -842,163 +828,31 @@ impl NativeMacOsVmBackend {
         // control-channel frame (see `accept_control_handshake`).
         // The cmdline carries only literal env entries plus the
         // standard proxenos identity tokens.
-        let mut literal_env: Vec<String> = Vec::new();
-        let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
-        for entry in &spec.env {
-            match &entry.value {
-                EnvValue::Literal(v) => {
-                    // R24: refuse before it can reach a kernel command line.
-                    super::validate_cmdline_env_literal(&entry.name, v)?;
-                    literal_env.push(format!("{}={v}", entry.name));
-                }
-                EnvValue::Credential {
-                    handle_id,
-                    operation,
-                } => {
-                    pending_creds.push(PendingCredentialEntry {
-                        name: entry.name.clone(),
-                        handle_id: *handle_id,
-                        operation: operation.clone(),
-                    });
-                }
-            }
-        }
-
-        // v1.0/3.5: when mediated egress is wired for a `DnsAllowList`
-        // sandbox, inject the same proxy env the Linux backend's
-        // `oci_spec` puts in the OCI process env — `PROXENOS_EGRESS_PROXY`
-        // (which both addresses the in-guest relay's loopback bind and
-        // gates the entrypoint's relay startup) plus the conventional
-        // `http(s)_proxy` vars the harness's HTTP clients read. They ride
-        // the kernel cmdline as literal env, exactly like `spec.env`, so
-        // they reach the entrypoint and every exec child identically. The
-        // address is the single shared `EGRESS_RELAY_ADDR` const. One
-        // flag, two consumers — the env here and the 52001 listener in
-        // `create()` — so the guest relay and the mux feed arm together.
+        // v1.0/3.5: `egress_wired` has two consumers — the proxy env here
+        // and the 52001 listener in `create()` — so the guest relay and the
+        // mux feed arm together. v1.0/phase-7: the inference channel is
+        // injected iff the spec carries the directive AND the sink is wired,
+        // matching the listener install in `create()`.
         let egress_wired =
             self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_));
-        if egress_wired {
-            literal_env.push(format!(
-                "PROXENOS_EGRESS_PROXY={}",
-                crate::egress::EGRESS_RELAY_ADDR
-            ));
-            let proxy_url = format!("http://{}", crate::egress::EGRESS_RELAY_ADDR);
-            for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
-                literal_env.push(format!("{key}={proxy_url}"));
-            }
-            // Guest-loopback targets must NEVER route through the egress
-            // relay: proxying 127.0.0.1 is meaningless at best, and for the
-            // v1.0/phase-7 inference pump it is fatal — the harness's HTTP
-            // client would send the brokered request as an absolute-form
-            // plain-HTTP request the CONNECT-only proxy answers with a
-            // bodyless 400 (live-found at the 7.4 AVF flagship: claude
-            // honors `http_proxy` even for 127.0.0.1; the decision-1
-            // "NO_PROXY bypass" must be injected, not assumed). Both
-            // spellings: clients differ on case.
-            for key in ["NO_PROXY", "no_proxy"] {
-                literal_env.push(format!("{key}=localhost,127.0.0.1,::1"));
-            }
-        }
-
-        // v1.0/phase-7: the inference channel rides the same literal-env
-        // mechanism — `PROXENOS_INFERENCE_LISTEN` both gates the
-        // entrypoint's pump startup and tells it where to bind (the
-        // `PROXENOS_EGRESS_PROXY` precedent). Injected iff the spec
-        // carries the directive AND the sink is wired, matching the
-        // listener install in `create()`.
         let inference_wired =
             self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket);
-        if inference_wired {
-            literal_env.push(format!(
-                "{}={}",
-                crate::inference::INFERENCE_LISTEN_ENV,
-                crate::inference::INFERENCE_GUEST_ADDR
-            ));
-        }
+        let (literal_env, pending_creds) = super::cmdline::guest_env_literals(
+            super::cmdline::GuestCmdlineShape::MacOsVm,
+            spec,
+            super::cmdline::GuestChannels {
+                egress: egress_wired,
+                inference: inference_wired,
+                agent: agent.is_some(),
+            },
+        )?;
 
-        // gortyn/3.3 (P3-30a): the agent channel's env, iff the directive
-        // passed the gate above — `PROXENOS_AGENT_LISTEN` gates the
-        // entrypoint's relay arm and names the guest socket it binds (the
-        // `PROXENOS_INFERENCE_LISTEN` precedent); `SSH_AUTH_SOCK` points
-        // every exec child at it (the container tier's `oci_spec` shape:
-        // retain-then-push, so each name appears exactly once — a
-        // caller-supplied `SSH_AUTH_SOCK` was already refused at the
-        // daemon door; this is belt-and-braces).
-        if agent.is_some() {
-            literal_env.retain(|entry| {
-                !entry.starts_with("SSH_AUTH_SOCK=") && !entry.starts_with("PROXENOS_AGENT_LISTEN=")
-            });
-            literal_env.push(format!(
-                "PROXENOS_AGENT_LISTEN={}",
-                crate::agent::AGENT_GUEST_SOCKET
-            ));
-            literal_env.push(format!(
-                "SSH_AUTH_SOCK={}",
-                crate::agent::AGENT_GUEST_SOCKET
-            ));
-        }
-
-        // Translate spec mounts into AVF guest mounts. `Bind` → a
-        // per-share virtio-fs device (the host dir exposed under a
-        // generated tag) plus a `proxenos.mount.<i>` cmdline token the
-        // guest entrypoint mounts at the bind's guest path. `Tmpfs` →
-        // a `proxenos.tmpfs.<i>` token (a guest-side tmpfs; no host
-        // device). `DaemonSocket` is intentionally skipped: the AVF
-        // guest reaches the daemon over vsock (CID=2, port 52000),
-        // never a bind-mounted socket — the host socket is NEVER
-        // exposed inside a sandbox (ADR-0007 D1). The tag↔token pairing
-        // here must stay in lockstep with `build_vm_config`, which
-        // materializes the device for the same tag.
-        let mut shares: Vec<VirtioShare> = Vec::new();
-        let mut mount_tokens: Vec<String> = Vec::new();
-        let mut tmpfs_n = 0usize;
-        for m in &spec.mounts {
-            match m {
-                Mount::Bind {
-                    host,
-                    guest,
-                    readonly,
-                } => {
-                    let tag = format!("proxenos_mount_{}", shares.len());
-                    mount_tokens.push(format!(
-                        "proxenos.mount.{}={tag}:{}:{}",
-                        shares.len(),
-                        guest.display(),
-                        if *readonly { "ro" } else { "rw" }
-                    ));
-                    shares.push(VirtioShare {
-                        tag,
-                        host: host.clone(),
-                        readonly: *readonly,
-                    });
-                }
-                Mount::Tmpfs { guest, size_bytes } => {
-                    mount_tokens.push(format!(
-                        "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
-                        guest.display(),
-                    ));
-                    tmpfs_n += 1;
-                }
-                Mount::DaemonSocket => {}
-                // The inference-channel directive (v1.0/phase-7) is not a
-                // guest mount on AVF: it gates the third per-VM vsock
-                // listener (INFERENCE_VSOCK_PORT) installed in `create()`,
-                // the same way control + egress ride vsock rather than
-                // bind-mounted sockets.
-                Mount::InferenceSocket => {}
-                // The agent directive (gortyn/3.3) is the same shape: it
-                // gated the fourth listener + the env above, and the guest
-                // socket lives on the backend's own `/run/proxenos` tmpfs.
-                Mount::AgentSocket { .. } => {}
-            }
-        }
-        // gortyn/3.3 (P3-30c): the guest run dir — every VM sandbox gets
-        // `/run/proxenos` as its own tmpfs, after the spec's tmpfs tokens
-        // (platform plumbing: never recipe content, never in
-        // `mount_records`). The agent socket is bound there and the
-        // client files below land there; the image only provides the
-        // empty mountpoint.
-        mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
+        // Spec mounts → virtio-fs shares + `proxenos.mount.<i>` /
+        // `proxenos.tmpfs.<i>` tokens, then the guest run dir's tmpfs token
+        // (gortyn/3.3: the agent socket is bound there and the client files
+        // below land there). The tag↔token pairing must stay in lockstep with
+        // `build_vm_config`, which materializes the device for the same tag.
+        let (mount_tokens, shares) = super::cmdline::macos_vm_mount_tokens(&spec.mounts);
 
         // gortyn/3.3 (P3-30c): the per-sandbox SSH client plumbing — the
         // stanza + the derived known_hosts, the container tier's
@@ -1055,44 +909,16 @@ impl NativeMacOsVmBackend {
         // listener set (gortyn/3.3 P3-30a, the create-plan seam).
         let mut plan = self.plan_create(sandbox_id, &spec)?;
 
-        // `proxenos.transport=vsock` tells the entrypoint to ignore
-        // the env-var identity path and connect via AF_VSOCK to
-        // (CID=2, port=52000) instead. Required by 4.5d's
-        // entrypoint dispatch.
-        //
-        // `init=/sbin/proxenos-init` is a trampoline shell script
-        // (see `assets/macos-guest/Containerfile`) that modprobes
-        // vsock + vmw_vsock_virtio_transport before exec'ing the
-        // real entrypoint. Debian's `linux-image-cloud-arm64` ships
-        // these as modules but doesn't auto-load them at boot —
-        // without the trampoline, the entrypoint's
-        // `socket(AF_VSOCK, ...)` fails before the handshake can
-        // start.
-        let mut cmdline = format!(
-            "proxenos.sandbox_id={} proxenos.nonce={} proxenos.transport=vsock \
-             console=hvc0 root=/dev/vda ro \
-             init=/sbin/proxenos-init",
-            sandbox_id, nonce_hex
-        );
-        // Literal env rides as NAMESPACED `proxenos.env.<i>=` tokens, the
-        // same scheme as the mount plan. Raw `NAME=value` cmdline entries
-        // are consumed by the guest's initramfs boot and never reach PID
-        // 1's environment (found at v1.0/4.7: the recipe-injected env —
-        // PATH, the endpoint vars — silently vanished, while the prior
-        // live suites masked it by passing per-exec env explicitly);
-        // `proxenos.*` tokens survive in /proc/cmdline, where the
-        // entrypoint's `apply_env_from_cmdline` applies them before any
-        // exec.
-        for (i, lit) in plan.literal_env.iter().enumerate() {
-            cmdline.push(' ');
-            cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
-        }
-        for tok in &plan.mount_tokens {
-            cmdline.push(' ');
-            cmdline.push_str(tok);
-        }
-        // R24: bound the assembled command line before the VM exists.
-        super::check_kernel_cmdline_budget(&cmdline)?;
+        // The kernel cmdline, bounded before the VM exists (R24,
+        // `future/0144`). Credentials never ride it: AVF copies the string
+        // into its own Objective-C memory, out of Rust's reach (H.3).
+        let cmdline = super::cmdline::assemble_guest_cmdline(
+            super::cmdline::GuestCmdlineShape::MacOsVm,
+            sandbox_id,
+            &nonce_hex,
+            &plan.literal_env,
+            &plan.mount_tokens,
+        )?;
 
         let (config, effective_cpu_millicores, console_output) = match Self::build_vm_config(
             &spec,
@@ -2044,7 +1870,7 @@ async fn control_handshake(
 mod tests {
     use super::*;
     use crate::backend::NativeSandboxBackend;
-    use crate::spec::{NetworkingMode, ResourceLimits, WasiFeatures};
+    use crate::spec::{EnvValue, NetworkingMode, ResourceLimits, WasiFeatures};
     use proxenos_audit::SqliteAuditLog;
     use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl};
     use proxenos_credentials::BrokerImpl;

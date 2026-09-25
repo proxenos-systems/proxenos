@@ -208,12 +208,26 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
     }
 }
 
-/// The harness-lifecycle egress destinations every Claude Code recipe
-/// needs: npm (setup) and GitHub apex + subdomains (git flows:
-/// `api.`/`codeload.github.com`). All HTTPS (v1.0 egress is
-/// CONNECT-passthrough only). This is the seeded `claude-code` recipe's whole
-/// policy ([`harness_egress_policy`]); a direct [`claude_code_variant`] adds
-/// its backend's host on top (derived from the override URL).
+/// The harness-lifecycle egress destinations every brokered base recipe
+/// needs, as EXACT hosts, all HTTPS:443 (v1.0 egress is CONNECT-passthrough
+/// only):
+///
+/// - `registry.npmjs.org`: the setup's `npm install`. Measured 2026-09-24
+///   (`future/0148`): launched from empty harness folders, the `claude-code`,
+///   `pi` and `opencode` installs reached this host and no other.
+/// - `github.com`: in-session HTTPS git (clone, fetch and push hit the apex).
+///
+/// No `*.github.com`. Egress enforces host and port, never the protocol
+/// inside the tunnel (ADR 0037), so that glob also admitted
+/// `ssh.github.com:443`, GitHub's SSH-over-443 endpoint, which presents
+/// github.com's host keys: a sandbox with `--agent-brokering` could sign in to
+/// GitHub through a seat grant without declaring `github.com:22`. The old
+/// three-host shape survives only as [`harness_egress_policy_glob_v1`], the
+/// reseed fixture.
+///
+/// This is the seeded recipes' whole policy ([`harness_egress_policy`]); a
+/// direct [`claude_code_variant`] adds its backend's host on top (derived from
+/// the override URL).
 fn harness_egress_destinations() -> Vec<AllowedDestination> {
     vec![
         AllowedDestination::new(
@@ -228,12 +242,6 @@ fn harness_egress_destinations() -> Vec<AllowedDestination> {
             vec![Protocol::Https],
         )
         .expect("valid destination"),
-        AllowedDestination::new(
-            DnsHostPattern::parse("*.github.com").expect("valid host"),
-            vec![443],
-            vec![Protocol::Https],
-        )
-        .expect("valid destination"),
     ]
 }
 
@@ -242,6 +250,37 @@ fn harness_egress_destinations() -> Vec<AllowedDestination> {
 fn harness_egress_policy() -> NetworkPolicy {
     NetworkPolicy::new(harness_egress_destinations(), false, false, None)
         .expect("valid default policy")
+}
+
+/// The **pre-`future/0148`** base policy: `registry.npmjs.org`, `github.com`
+/// and `*.github.com`, all HTTPS:443, as every seeded recipe carried it from
+/// v1.0/7.4 until the exact-host fix.
+///
+/// Retained for exactly one purpose — the prior-shape fixture the
+/// `default-recipes-exact-github` reseed generation matches a stock row
+/// against, so a stock seed flips once and an operator-modified one is skipped
+/// instead of clobbered. It is frozen: never derive it from
+/// `harness_egress_destinations`, never seed or register it.
+pub fn harness_egress_policy_glob_v1() -> NetworkPolicy {
+    let dest = |host: &str| {
+        AllowedDestination::new(
+            DnsHostPattern::parse(host).expect("valid host"),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .expect("valid destination")
+    };
+    NetworkPolicy::new(
+        vec![
+            dest("registry.npmjs.org"),
+            dest("github.com"),
+            dest("*.github.com"),
+        ],
+        false,
+        false,
+        None,
+    )
+    .expect("valid prior policy")
 }
 
 /// An operator variant cloned from the seeded `claude-code` recipe — the
@@ -682,6 +721,11 @@ pub fn pi_broker_recipe() -> HarnessRecipe {
 /// against, so an install seeded before enumeration flips exactly once and an
 /// operator-modified row is skipped instead of clobbered. It is NOT seeded and
 /// NOT registerable; nothing else may call it.
+///
+/// Its egress is the frozen [`harness_egress_policy_glob_v1`], not today's
+/// base: every stored row of this era carries the glob, and a fixture derived
+/// from the live base would stop matching them the moment the base changed
+/// (`future/0148`).
 pub fn pi_broker_recipe_pinned_v1() -> HarnessRecipe {
     let setup = config_write_then_install(
         "$HOME/.pi/agent",
@@ -691,7 +735,82 @@ pub fn pi_broker_recipe_pinned_v1() -> HarnessRecipe {
          \"models\":[{\"id\":\"$OPENAI_MODEL\"}]}}}",
         &format!("npm install -g --ignore-scripts {PI_NPM_PACKAGE}"),
     );
-    openai_broker_recipe(PI_BROKER_RECIPE_ID, "pi", setup, vec!["pi".into()])
+    HarnessRecipe {
+        network_policy: harness_egress_policy_glob_v1(),
+        ..openai_broker_recipe(PI_BROKER_RECIPE_ID, "pi", setup, vec!["pi".into()])
+    }
+}
+
+/// The `default-recipes-exact-github` reseed generation (`future/0148`): per
+/// seeded recipe, `(every prior stock shape, today's builder)`, for
+/// [`SqliteRecipeRegistry::reseed_recipes`]. The daemon runs it AFTER the
+/// vm-floor and pi-enumerate generations; the pinning tests call this same
+/// function, so the list the daemon uses is the list that is tested.
+///
+/// Every prior carries the frozen [`harness_egress_policy_glob_v1`], and each
+/// is a shape an unmodified install can still hold once those earlier
+/// generations have run, enumerated from the builders' git history. Their
+/// sentinels are written even when a row is Skipped, so a gap here strands a
+/// stock row permanently:
+///
+/// - `claude-code`: the `NativeVm` row (the normal case); the pre-byzantion/8.3
+///   `Native` row; and the pre-v1.0/8.6 `/work`-era `Native` row, which a
+///   vm-floor binary built before its `/work` prior was added (`e8e2e586`)
+///   skipped and then burned its sentinel on.
+/// - `pi`: the enumerating `NativeVm` row; the single-model
+///   [`pi_broker_recipe_pinned_v1`] row at both tiers, in case pi-enumerate or
+///   vm-floor left one behind.
+/// - `opencode`: the `NativeVm` row and the pre-8.3 `Native` row.
+///
+/// No other builder change since v1.0/7.4 creates a new stored shape:
+/// `agent_brokering` / `agent_forward_target` decode to their defaults, the
+/// mount-role rename kept its wire tags, and the npm pins never moved.
+///
+/// [`SqliteRecipeRegistry::reseed_recipes`]: crate::SqliteRecipeRegistry::reseed_recipes
+pub fn exact_github_reseed_pairs() -> Vec<(Vec<HarnessRecipe>, HarnessRecipe)> {
+    let glob = |r: &HarnessRecipe, kind: SandboxKindRequest| HarnessRecipe {
+        kind_requested: kind,
+        network_policy: harness_egress_policy_glob_v1(),
+        ..r.clone()
+    };
+    let cc = claude_code_broker_recipe();
+    let mut cc_work_era = glob(&cc, SandboxKindRequest::Native);
+    for m in &mut cc_work_era.mount_spec {
+        if m.guest_path == std::path::Path::new("/harness") {
+            m.guest_path = "/work".into();
+        }
+    }
+    for e in &mut cc_work_era.extra_env {
+        e.value = e.value.replace("/harness", "/work");
+    }
+    let pi = pi_broker_recipe();
+    let pi_v1 = pi_broker_recipe_pinned_v1();
+    let oc = opencode_broker_recipe();
+    vec![
+        (
+            vec![
+                glob(&cc, SandboxKindRequest::NativeVm),
+                glob(&cc, SandboxKindRequest::Native),
+                cc_work_era,
+            ],
+            cc,
+        ),
+        (
+            vec![
+                glob(&pi, SandboxKindRequest::NativeVm),
+                glob(&pi_v1, SandboxKindRequest::NativeVm),
+                glob(&pi_v1, SandboxKindRequest::Native),
+            ],
+            pi,
+        ),
+        (
+            vec![
+                glob(&oc, SandboxKindRequest::NativeVm),
+                glob(&oc, SandboxKindRequest::Native),
+            ],
+            oc,
+        ),
+    ]
 }
 
 /// The stable id of the **brokered** `opencode` recipe (v1.0/phase-11). NOT
@@ -949,7 +1068,8 @@ mkdir -p /run/hermes-ssh
     // tag's own copy runs). `nodejs.org` (the skipped node-deps stage) and
     // `duckduckgo.com` (Hermes's web search) stay denied on purpose.
     //
-    // `api.github.com` is EXACT, not the base's `*.github.com`. Egress enforces
+    // `api.github.com` is EXACT, never a `*.github.com` glob (the base carried
+    // one until `future/0148`). Egress enforces
     // host and port only (ADR 0037), so `*.github.com:443` also admits
     // `ssh.github.com:443`, GitHub's SSH-over-443 endpoint, which presents
     // github.com's host keys. With `--agent-brokering` (the demo needs it for
@@ -1123,27 +1243,45 @@ mod tests {
 
     /// (v1.0/phase-11) The shared brokered-harness egress policy
     /// (`harness_egress_policy` — `claude-code`, `pi`, AND `opencode` all use
-    /// it) is a CLOSED setup/git-only allow-list. Pin its exact contents and
-    /// assert NO cloud inference host is reachable, so a future edit can't
-    /// silently add an egress path to a cloud model: brokered inference rides the
+    /// it) is a CLOSED setup/git-only allow-list. Pin its exact contents, assert
+    /// no name under `github.com` is reachable (`future/0148`), and assert NO
+    /// cloud inference host is reachable, so a future edit can't silently add
+    /// an egress path to a cloud model: brokered inference rides the
     /// per-sandbox channel (never egress) and the endpoint strips client auth at
     /// ingress, so a cloud destination here would be a pointless, egress-shaped
     /// hole. (The live e2e proves the deny end-to-end; this is the cheap guard.)
     #[test]
     fn harness_egress_policy_is_a_closed_setup_only_allowlist() {
         let dests = harness_egress_policy().allowed_destinations;
-        // Exactly the three setup/git hosts on 443 — nothing else.
+        // Exactly the two setup/git hosts on 443 — nothing else.
         assert_eq!(
             dests.len(),
-            3,
-            "the brokered-harness allow-list is npm + github (apex + subdomains) only"
+            2,
+            "the brokered-harness allow-list is npm + the github.com apex only"
         );
-        for host in ["registry.npmjs.org", "github.com", "api.github.com"] {
+        for host in ["registry.npmjs.org", "github.com"] {
             assert!(
                 dests
                     .iter()
                     .any(|d| d.host_pattern.matches(host) && d.ports == vec![443]),
                 "{host}:443 must be allowed (setup/git egress)"
+            );
+        }
+        // future/0148: no name UNDER github.com is reachable. Egress enforces
+        // host and port only (ADR 0037), so a `*.github.com:443` rule admits
+        // `ssh.github.com:443` — GitHub's SSH-over-443 endpoint, which serves
+        // github.com's host keys — and a brokered sandbox could sign in to
+        // GitHub through a seat grant. The seeds' installs use none of these
+        // (measured 2026-09-24).
+        for host in [
+            "ssh.github.com",
+            "api.github.com",
+            "codeload.github.com",
+            "gist.github.com",
+        ] {
+            assert!(
+                !dests.iter().any(|d| d.host_pattern.matches(host)),
+                "{host} must NOT be in the brokered-harness egress allow-list"
             );
         }
         // The negative guard: no cloud inference endpoint is reachable, on any
@@ -1159,6 +1297,119 @@ mod tests {
                 "{host} must NOT be in the brokered-harness egress allow-list"
             );
         }
+    }
+
+    /// `future/0144`: every recipe this crate builds — the three seeds, the
+    /// registerable `hermes`, the registered variants — boots with a kernel
+    /// command line the guest kernel keeps whole, on every VM backend and
+    /// every role realization, brokering off and on. The kernel drops a long
+    /// line's TRAILING tokens, the mount tokens, so a recipe or env entry that
+    /// crosses the ceiling would boot without its mounts; this fails CI
+    /// instead. The line is built by the backends' own assembly
+    /// (`guest_kernel_cmdline`) with every channel wired, the worst case.
+    #[test]
+    fn every_built_recipe_fits_the_guest_kernel_command_line() {
+        use crate::{LaunchParams, MountRealization, resolve_launch};
+        use proxenos_sandbox::backend::cmdline::{
+            GuestChannels, GuestCmdlineShape, guest_kernel_cmdline,
+        };
+
+        let abs = |p: &str| {
+            if cfg!(windows) {
+                PathBuf::from(format!("C:{}", p.replace('/', "\\")))
+            } else {
+                PathBuf::from(p)
+            }
+        };
+        let mut recipes = vec![
+            claude_code_broker_recipe(),
+            pi_broker_recipe(),
+            opencode_broker_recipe(),
+            hermes_broker_recipe(),
+            claude_code_variant(
+                "claude-code-registered",
+                None,
+                Some("proxenos/default"),
+                None,
+            )
+            .unwrap(),
+            claude_code_interactive_broker_variant(
+                "claude-code-interactive",
+                None,
+                CredentialId(Uuid::from_u128(9)),
+            )
+            .unwrap(),
+        ];
+        // The operator's `--agent-brokering` copies add the agent env.
+        let brokered: Vec<HarnessRecipe> = recipes
+            .iter()
+            .map(|r| HarnessRecipe {
+                agent_brokering: true,
+                ..r.clone()
+            })
+            .collect();
+        recipes.extend(brokered);
+
+        // (Workspace, Harness) realization: AVF binds both; Firecracker and
+        // HCS keep the harness VM-private and bind the workspace only when
+        // a path is supplied (byzantion/9.5).
+        let realizations = [
+            (MountRealization::HostBind, MountRealization::HostBind),
+            (MountRealization::HostBind, MountRealization::GuestTmpfs),
+            (MountRealization::GuestTmpfs, MountRealization::GuestTmpfs),
+        ];
+        let mut tightest: Option<(usize, String)> = None;
+        for recipe in &recipes {
+            for (ws, harness) in realizations {
+                let mut host_paths = Vec::new();
+                if ws == MountRealization::HostBind {
+                    host_paths.push((MountRole::Workspace, abs("/home/operator/workspace")));
+                }
+                if harness == MountRealization::HostBind {
+                    host_paths.push((MountRole::Harness, abs("/home/operator/harness")));
+                }
+                let spec =
+                    resolve_launch(recipe, &LaunchParams { host_paths }, |role| match role {
+                        MountRole::Workspace => ws,
+                        MountRole::Harness => harness,
+                    })
+                    .expect("resolves")
+                    .spec;
+                for shape in [
+                    GuestCmdlineShape::Firecracker,
+                    GuestCmdlineShape::MacOsVm,
+                    GuestCmdlineShape::WindowsVm,
+                ] {
+                    // HCS refuses agent brokering outright (a typed
+                    // FeatureUnsupported, not a length question).
+                    if shape == GuestCmdlineShape::WindowsVm && recipe.agent_brokering {
+                        continue;
+                    }
+                    let channels = GuestChannels {
+                        egress: true,
+                        inference: true,
+                        agent: recipe.agent_brokering,
+                    };
+                    let line = guest_kernel_cmdline(shape, &spec, channels).unwrap_or_else(|e| {
+                        panic!(
+                            "{} ({ws:?}/{harness:?}) on {shape:?} must fit the guest kernel's \
+                             command line: {e}",
+                            recipe.name
+                        )
+                    });
+                    let headroom = shape.cmdline_ceiling() - line.len();
+                    if tightest.as_ref().is_none_or(|(h, _)| headroom < *h) {
+                        tightest = Some((
+                            headroom,
+                            format!("{} ({ws:?}/{harness:?}) on {shape:?}", recipe.name),
+                        ));
+                    }
+                }
+            }
+        }
+        // The measured headroom, for whoever next grows a recipe's env.
+        let (headroom, which) = tightest.expect("at least one line");
+        eprintln!("tightest built-recipe guest command line: {which}, {headroom} bytes to spare");
     }
 
     /// A broker-targeted variant derives NO egress destination and refuses a
@@ -1206,7 +1457,7 @@ mod tests {
             "inference stays brokered to a local pool via the Any alias"
         );
         // The two hardcoded startup-preflight hosts are allowed (HTTPS:443) on
-        // top of the npm+github base.
+        // top of the npm + github.com base.
         for host in ["api.anthropic.com", "platform.claude.com"] {
             assert!(
                 r.network_policy
@@ -1438,8 +1689,9 @@ mod tests {
             script.contains("<<EOF") && script.contains("\nEOF\n"),
             "v1 wrote the config through the unquoted heredoc: {script}"
         );
-        // Same identity and same everything-else as today's recipe: the ONLY
-        // difference between the fixture and the live builder is the script.
+        // Same identity and same everything-else as today's recipe except the
+        // script and the frozen pre-0148 egress.
+        assert_eq!(v1.network_policy, harness_egress_policy_glob_v1());
         let now = pi_broker_recipe();
         assert_eq!(v1.id, now.id);
         assert_eq!(v1.name, now.name);
@@ -1637,8 +1889,8 @@ mod tests {
     /// The egress list is EXACTLY the hosts the install used in the
     /// 2026-09-24 probe — the brokered base's npm row is gone, and neither the
     /// hosts the probe never used nor the ones it denied on purpose are
-    /// reachable. GitHub is `github.com` + `api.github.com` exactly, never the
-    /// base's `*.github.com`: that wildcard admits `ssh.github.com:443`, where
+    /// reachable. GitHub is `github.com` + `api.github.com` exactly, never a
+    /// `*.github.com` glob: that wildcard admits `ssh.github.com:443`, where
     /// agent brokering plus a seat's GitHub grant would sign the operator in.
     /// Brokered inference is not egress, so no cloud inference host is either.
     #[test]

@@ -37,10 +37,10 @@ the mesh (the Windows seats still answer on :22); enforcement `on` at mac-dev
 2026-10-24 (owed by 2026-10-17; the six standing grants 2026-12-20) is
 load-bearing: under `on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.27.0** (the
-gortyn/phase-4 close). Closed phases: `docs/versioning.md` (phase↔version
-table) + the PRD as-builts (`docs/prds/*/`,
-`docs/foundation/phase-N-summary.md`).
+Registered audit kinds total **60**; workspace version **0.27.1** (a patch:
+the seeds' exact GitHub hosts + the guest-cmdline ceiling). Closed phases:
+`docs/versioning.md` (phase↔version table) + the PRD as-builts
+(`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
 
 ## Release-engineering follow-ups (pre-1.0)
 

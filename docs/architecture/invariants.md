@@ -1999,7 +1999,10 @@ See also `docs/architecture/sandboxing.md`,
   loudly with the re-register remedy, removed rows are never resurrected, and a fresh
   install's same-boot ordering converges (insert generations seed the flipped builders →
   the reseed reports `AlreadyNew`). Silent like `seed_recipes` (a startup system action;
-  no audit kind — kinds stay 51).
+  no audit kind — kinds stay 51). Later reseed generations keep this contract:
+  `default-recipes-pi-enumerate.seeded` and `default-recipes-exact-github.seeded`
+  (`future/0148`: the seeds' egress to exact hosts, its priors in
+  `exact_github_reseed_pairs()`, which the pinning tests drive).
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
   `recipe_launch` issues the `NetworkPolicy` capability from the stored descriptor field and
   `get_network_policy_for_recipe` (tag 60) returns the same field — they can never diverge.

@@ -831,7 +831,8 @@ mutex held across a bounded send — the mechanism that makes R21 reachable),
 - **C:** the ~200-line window between an AVF start and the `sandboxes` insert
   (a plain crash there leaves an untracked VM; wants an insert-before-start
   restructure). The gap between `MAX_KERNEL_CMDLINE_BYTES = 4096` and the
-  kernel's own 2048. A broker-side credential reservation — R25 makes a charged
+  kernel's own 2048 (closed 2026-09-24 by `future/0144`: a line past the
+  kernel's 2,047 usable bytes, less 95 on Firecracker, is refused at create). A broker-side credential reservation — R25 makes a charged
   use *deliver*, it does not make resolution atomic.
 - **D:** R41's mechanism is not what the sweep recorded. Measured against a raw
   tokio `UnixListener`, a failed `accept` *consumes* the readiness edge, so the

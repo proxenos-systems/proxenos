@@ -342,12 +342,13 @@ async fn get_unknown_is_none() {
 // =============================================================================
 
 /// The (prior default, new default) pair exactly as the daemon's vm-floor
-/// generation builds it: the new builder, and the same shape with the one
-/// flipped field restored.
+/// generation builds it: the new builder, and the same shape with the flipped
+/// tier and the pre-`future/0148` glob egress restored.
 fn vm_floor_pair() -> (HarnessRecipe, HarnessRecipe) {
     let new = proxenos_recipes::claude_code_broker_recipe();
     let mut old = new.clone();
     old.kind_requested = SandboxKindRequest::Native;
+    old.network_policy = proxenos_recipes::harness_egress_policy_glob_v1();
     (old, new)
 }
 
@@ -519,4 +520,180 @@ async fn every_stock_pi_era_is_covered_by_a_reseed_prior() {
             .expect("row kept");
         assert_eq!(row, enumerating, "{era} converges on the enumerating shape");
     }
+}
+
+// =============================================================================
+// future/0148 — the exact-github reseed generation
+// =============================================================================
+
+/// The pairs exactly as the daemon runs them — one source, no hand copy.
+fn exact_github_pair(name: &str) -> (Vec<HarnessRecipe>, HarnessRecipe) {
+    proxenos_recipes::exact_github_reseed_pairs()
+        .into_iter()
+        .find(|(_, new)| new.name == name)
+        .unwrap_or_else(|| panic!("no exact-github pair for {name}"))
+}
+
+/// The prior-shape inventory is the enumerated one: claude-code's three eras,
+/// pi's three, opencode's two. Dropping a prior (the stranding failure: the
+/// sentinel is written even on Skipped) fails here before any install sees it.
+/// Every prior carries the glob and differs from the new shape, which holds
+/// no name under `github.com` but the apex.
+#[test]
+fn exact_github_pairs_cover_every_enumerated_stock_shape() {
+    let pairs = proxenos_recipes::exact_github_reseed_pairs();
+    let shape: Vec<(String, usize)> = pairs
+        .iter()
+        .map(|(olds, new)| (new.name.clone(), olds.len()))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            ("claude-code".to_string(), 3),
+            ("pi".to_string(), 3),
+            ("opencode".to_string(), 2),
+        ]
+    );
+    let glob = proxenos_recipes::harness_egress_policy_glob_v1();
+    for (olds, new) in &pairs {
+        for old in olds {
+            assert_eq!(old.id, new.id, "{}: one id across every shape", new.name);
+            assert_eq!(
+                old.network_policy, glob,
+                "{}: priors carry the glob",
+                new.name
+            );
+            assert_ne!(old, new, "{}: a prior equal to new is a no-op", new.name);
+        }
+        assert!(
+            !new.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("ssh.github.com")),
+            "{}: the new shape must not reach ssh.github.com",
+            new.name
+        );
+    }
+}
+
+/// One case per enumerated prior: a stock row of that shape flips to today's
+/// builder (same id), never reads as operator-modified.
+#[tokio::test]
+async fn every_stock_shape_flips_to_exact_github() {
+    let pi_v1 = proxenos_recipes::pi_broker_recipe_pinned_v1();
+    let pi_v1_native = HarnessRecipe {
+        kind_requested: SandboxKindRequest::Native,
+        ..pi_v1.clone()
+    };
+    let with_glob = |name: &str, kind: SandboxKindRequest| {
+        let (_, new) = exact_github_pair(name);
+        HarnessRecipe {
+            kind_requested: kind,
+            network_policy: proxenos_recipes::harness_egress_policy_glob_v1(),
+            ..new
+        }
+    };
+    let mut cc_work_era = with_glob("claude-code", SandboxKindRequest::Native);
+    for m in &mut cc_work_era.mount_spec {
+        if m.guest_path == std::path::Path::new("/harness") {
+            m.guest_path = "/work".into();
+        }
+    }
+    for e in &mut cc_work_era.extra_env {
+        e.value = e.value.replace("/harness", "/work");
+    }
+    // Built independently of `exact_github_reseed_pairs`, so a prior dropped
+    // from (or mangled in) the daemon's list fails its own case here.
+    let cases = [
+        (
+            "claude-code NativeVm",
+            "claude-code",
+            with_glob("claude-code", SandboxKindRequest::NativeVm),
+        ),
+        (
+            "claude-code pre-8.3 Native",
+            "claude-code",
+            with_glob("claude-code", SandboxKindRequest::Native),
+        ),
+        ("claude-code /work-era Native", "claude-code", cc_work_era),
+        (
+            "pi enumerating NativeVm",
+            "pi",
+            with_glob("pi", SandboxKindRequest::NativeVm),
+        ),
+        ("pi pinned_v1 NativeVm", "pi", pi_v1),
+        ("pi pinned_v1 Native", "pi", pi_v1_native),
+        (
+            "opencode NativeVm",
+            "opencode",
+            with_glob("opencode", SandboxKindRequest::NativeVm),
+        ),
+        (
+            "opencode pre-8.3 Native",
+            "opencode",
+            with_glob("opencode", SandboxKindRequest::Native),
+        ),
+    ];
+    for (era, name, stock) in cases {
+        let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+        reg.seed_recipes(std::slice::from_ref(&stock))
+            .await
+            .unwrap();
+        let pair = exact_github_pair(name);
+        let new = pair.1.clone();
+        let outcomes = reg.reseed_recipes(&[pair]).await.unwrap();
+        assert_eq!(
+            outcomes[0].1,
+            proxenos_recipes::ReseedOutcome::Replaced,
+            "the {era} stock row must flip, not read as operator-modified"
+        );
+        let row = reg.get_recipe(&new.id).await.unwrap().expect("row kept");
+        assert_eq!(row, new, "{era} converges on the exact-host shape");
+    }
+}
+
+/// An operator-modified seed keeps its edit AND its glob — the daemon logs
+/// the skip with the remedy; it never clobbers.
+#[tokio::test]
+async fn exact_github_reseed_skips_an_operator_modified_row() {
+    let (olds, new) = exact_github_pair("claude-code");
+    let mut modified = olds[0].clone();
+    modified.agent_brokering = true;
+    let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+    reg.seed_recipes(std::slice::from_ref(&modified))
+        .await
+        .unwrap();
+    let outcomes = reg.reseed_recipes(&[(olds, new.clone())]).await.unwrap();
+    assert_eq!(outcomes[0].1, proxenos_recipes::ReseedOutcome::Skipped);
+    let row = reg.get_recipe(&new.id).await.unwrap().expect("row kept");
+    assert_eq!(
+        row, modified,
+        "an operator-modified row is never overwritten"
+    );
+}
+
+/// Fresh install (the insert generation already seeded the exact builders)
+/// reports AlreadyNew; a removed seed stays removed.
+#[tokio::test]
+async fn exact_github_reseed_is_a_noop_when_fresh_and_never_resurrects() {
+    let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+    let pairs = proxenos_recipes::exact_github_reseed_pairs();
+    let news: Vec<HarnessRecipe> = pairs.iter().map(|(_, n)| n.clone()).collect();
+    reg.seed_recipes(&news[..2]).await.unwrap();
+    let outcomes = reg.reseed_recipes(&pairs).await.unwrap();
+    assert_eq!(
+        outcomes
+            .iter()
+            .map(|(n, o)| (n.as_str(), *o))
+            .collect::<Vec<_>>(),
+        vec![
+            ("claude-code", proxenos_recipes::ReseedOutcome::AlreadyNew),
+            ("pi", proxenos_recipes::ReseedOutcome::AlreadyNew),
+            ("opencode", proxenos_recipes::ReseedOutcome::Absent),
+        ]
+    );
+    assert!(
+        reg.get_recipe(&news[2].id).await.unwrap().is_none(),
+        "a reseed must never insert"
+    );
 }

@@ -1,0 +1,674 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The guest kernel command line the three VM backends boot with, assembled
+//! in ONE place (`future/0144`).
+//!
+//! Firecracker, AVF and HCS each put the sandbox's literal env and mount plan
+//! on a Linux kernel command line: identity tokens, then `proxenos.env.<i>`,
+//! then the mount tokens. Each backend's `create` is compiled on one OS only,
+//! so the line used to be assembled inline three times and nothing could
+//! measure it off that OS. These functions are cfg-free: each `create` calls
+//! them for its line, and [`guest_kernel_cmdline`] composes the same calls
+//! for any shape on any host, which is how a recipe's line is measured
+//! against the kernel's ceiling in CI instead of in a guest.
+
+use super::control_host::PendingCredentialEntry;
+use crate::error::SandboxError;
+use crate::spec::{EnvValue, Mount, SandboxSpec};
+use proxenos_types::SandboxId;
+use std::path::PathBuf;
+
+/// The first per-VM 9p share mux port on the Firecracker tier — one after
+/// the inference port (52002). Each writable `Bind` binds `v.sock_5200{3+i}`.
+/// The 52003–52006 range is a documented data-plane decision (invariants.md:
+/// bulk file I/O would head-of-line-block control frames — the same
+/// justification as egress/inference, and the same no-nonce attribution: the
+/// per-(VM, share) listener *is* the share binding). It lives here, beside
+/// the token that names it, so the command line builds on every host.
+pub(crate) const P9_SHARE_PORT_BASE: u32 = 52003;
+
+/// The maximum number of writable `Bind` shares per Firecracker sandbox
+/// (ports 52003–52006). Each listener admits one live connection — the
+/// `trans=fd` client opens exactly one connection per mount, so a bounded
+/// accept never starves. More than this at create is a typed refusal
+/// ([`firecracker_mount_tokens`]).
+pub(crate) const MAX_P9_SHARES: u32 = 4;
+
+/// The HvSocket port Windows' vp9fs serves Plan9 shares on — the value of
+/// `proxenos_hcs::PLAN9_PORT`, which only links on Windows; the assertion
+/// below keeps the two in lockstep there.
+const HCS_PLAN9_PORT: u32 = 564;
+#[cfg(windows)]
+const _: () = assert!(HCS_PLAN9_PORT == proxenos_hcs::PLAN9_PORT);
+
+/// Which backend's line to build. The shapes differ in their identity/boot
+/// tokens, their mount-token grammar, and whether the in-guest landlock
+/// paths ride along (Firecracker only).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuestCmdlineShape {
+    Firecracker,
+    MacOsVm,
+    WindowsVm,
+}
+
+impl GuestCmdlineShape {
+    /// The longest line this backend may hand its VMM: the kernel's
+    /// [`super::KERNEL_COMMAND_LINE_BYTES`], less what the VMM appends.
+    pub fn cmdline_ceiling(self) -> usize {
+        match self {
+            GuestCmdlineShape::Firecracker => {
+                super::KERNEL_COMMAND_LINE_BYTES - FIRECRACKER_APPENDED_CMDLINE_BYTES
+            }
+            GuestCmdlineShape::MacOsVm | GuestCmdlineShape::WindowsVm => {
+                super::KERNEL_COMMAND_LINE_BYTES
+            }
+        }
+    }
+}
+
+/// The bytes Firecracker appends to `boot_args` for this backend's device
+/// set (a read-only root drive + vsock), measured 2026-09-24 on odin (x86_64,
+/// Firecracker v1.16.1) from the guest kernel's own `Command line:` print:
+/// ` pci=off root=/dev/vda ro virtio_mmio.device=4K@0xc0001000:5
+/// virtio_mmio.device=4K@0xc0002000:6` — 95 bytes.
+///
+/// Firecracker's command-line buffer holds the same 2,047 bytes as the
+/// kernel's, and on overflow it refuses the VM (`Cmdline(TooLarge)`, exit 1)
+/// rather than truncating: 1,952 bytes of `boot_args` boot, 1,953 do not.
+/// Reserving the 95 here turns that late VMM failure into the same typed
+/// create-time refusal every other backend gives. A device added to the VM
+/// (a drive, a net interface) appends another `virtio_mmio.device=` token and
+/// must grow this.
+pub(crate) const FIRECRACKER_APPENDED_CMDLINE_BYTES: usize = 95;
+
+/// Which per-sandbox data-plane channels are wired. Each one adds env
+/// literals; a backend passes what its `create` actually wires.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GuestChannels {
+    pub egress: bool,
+    pub inference: bool,
+    pub agent: bool,
+}
+
+/// The `proxenos.env.<i>` payloads in cmdline order, plus the credential
+/// entries deferred to the post-handshake `CredentialEnv` frame (credentials
+/// NEVER touch the command line).
+///
+/// Order: the spec's literals, then the egress proxy vars, the inference
+/// listen address, the agent socket (retain-then-push, so each name appears
+/// once), and on Firecracker the landlock paths.
+pub(crate) fn guest_env_literals(
+    shape: GuestCmdlineShape,
+    spec: &SandboxSpec,
+    channels: GuestChannels,
+) -> Result<(Vec<String>, Vec<PendingCredentialEntry>), SandboxError> {
+    let mut literal_env: Vec<String> = Vec::new();
+    let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
+    for entry in &spec.env {
+        match &entry.value {
+            EnvValue::Literal(v) => {
+                // R24: refuse before it can reach a kernel command line.
+                super::validate_cmdline_env_literal(&entry.name, v)?;
+                literal_env.push(format!("{}={v}", entry.name));
+            }
+            EnvValue::Credential {
+                handle_id,
+                operation,
+            } => pending_creds.push(PendingCredentialEntry {
+                name: entry.name.clone(),
+                handle_id: *handle_id,
+                operation: operation.clone(),
+            }),
+        }
+    }
+
+    // The proxy env the container tier's `oci_spec` puts in the OCI process
+    // env: `PROXENOS_EGRESS_PROXY` addresses the in-guest relay's loopback
+    // bind and gates its startup; the `http(s)_proxy` vars are what harness
+    // HTTP clients read. Guest-loopback must NEVER route through the relay
+    // (the v1.0/7.4 AVF flagship: claude honours `http_proxy` even for
+    // 127.0.0.1, and the CONNECT-only proxy answers the brokered request with
+    // a bodyless 400), so NO_PROXY is injected, never assumed — both
+    // spellings, since clients differ on case.
+    if channels.egress {
+        literal_env.push(format!(
+            "PROXENOS_EGRESS_PROXY={}",
+            crate::egress::EGRESS_RELAY_ADDR
+        ));
+        let proxy_url = format!("http://{}", crate::egress::EGRESS_RELAY_ADDR);
+        for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
+            literal_env.push(format!("{key}={proxy_url}"));
+        }
+        for key in ["NO_PROXY", "no_proxy"] {
+            literal_env.push(format!("{key}=localhost,127.0.0.1,::1"));
+        }
+    }
+    // `PROXENOS_INFERENCE_LISTEN` gates the entrypoint's pump and names its
+    // bind (the `PROXENOS_EGRESS_PROXY` precedent).
+    if channels.inference {
+        literal_env.push(format!(
+            "{}={}",
+            crate::inference::INFERENCE_LISTEN_ENV,
+            crate::inference::INFERENCE_GUEST_ADDR
+        ));
+    }
+    // gortyn/3.3: `PROXENOS_AGENT_LISTEN` gates the entrypoint's relay arm
+    // and names the guest socket it binds; `SSH_AUTH_SOCK` points every exec
+    // child at it. Retain-then-push (the container tier's shape) so each
+    // name appears exactly once — a caller-supplied `SSH_AUTH_SOCK` was
+    // already refused at the daemon door; this is belt-and-braces.
+    if channels.agent {
+        literal_env.retain(|entry| {
+            !entry.starts_with("SSH_AUTH_SOCK=") && !entry.starts_with("PROXENOS_AGENT_LISTEN=")
+        });
+        literal_env.push(format!(
+            "PROXENOS_AGENT_LISTEN={}",
+            crate::agent::AGENT_GUEST_SOCKET
+        ));
+        literal_env.push(format!(
+            "SSH_AUTH_SOCK={}",
+            crate::agent::AGENT_GUEST_SOCKET
+        ));
+    }
+    // byzantion/8.2: the Firecracker guest runs the FULL in-guest MAC stack
+    // (ADR 0023 decision 5), so it arms landlock from these; the AVF and HCS
+    // guests leave them unset (the VM boundary is the isolation there).
+    if shape == GuestCmdlineShape::Firecracker {
+        literal_env.extend(landlock_env_tokens(spec));
+    }
+    Ok((literal_env, pending_creds))
+}
+
+/// The two `PROXENOS_LANDLOCK_{RO,RW}_PATHS` env entries (as
+/// `NAME=colon:joined:paths` literals) the guest entrypoint reads to arm
+/// its in-guest landlock ruleset (byzantion/8.2, ADR 0023 decision 5): the
+/// RO surface is the rootfs `/` (the RO ext4 rootdisk is `EROFS`); the RW
+/// surfaces are the tmpfs mounts and (byzantion/9.3) the writable-`Bind`
+/// 9p-share mountpoints.
+///
+/// This deliberately does NOT reuse the container tier's
+/// `landlock::compute_paths`: that helper pushes `/run/proxenos` into the
+/// RW set for `Mount::DaemonSocket` / `Mount::InferenceSocket`, because on
+/// the container tier those are realized as real bind-mounts that CREATE
+/// the directory. On the micro-VM tier they are vsock channels, NOT
+/// filesystem mounts. Every path emitted here is one the FC guest actually
+/// has at landlock time — a grant on a path the guest lacks would make the
+/// entrypoint's `PathFd::new` fail FATALLY (`exit 64`): `/` is the rootfs,
+/// each tmpfs is mounted (at a pre-baked guest mountpoint) before the
+/// landlock pass runs, and (gortyn/3.3) `/run/proxenos` is the guest run
+/// dir every VM sandbox gets as this backend's OWN tmpfs (the
+/// `proxenos.tmpfs.<i>` token `create()` synthesizes, mounted over the
+/// rootdisk's baked empty dir). It is RW for PID 1 — the RW rights are
+/// `AccessFs::from_all` — because the entrypoint must `bind(2)` the agent
+/// socket there (`MAKE_SOCK`) and write the delivered SSH client files
+/// (`MAKE_REG`, `WRITE_FILE`, the temp+rename). Unconditional, like the
+/// tmpfs itself.
+///
+/// RO is always non-empty (`/`), so the entrypoint's env-gated landlock pass
+/// always arms. The AVF/HCS backends emit neither var, keeping their
+/// VM-boundary-only posture.
+pub(crate) fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
+    let ro = [PathBuf::from("/")];
+    let mut rw: Vec<PathBuf> = spec
+        .mounts
+        .iter()
+        .filter_map(|m| match m {
+            Mount::Tmpfs { guest, .. } => Some(guest.clone()),
+            // byzantion/9.3: a writable Bind mounts a 9p share at `guest`;
+            // its mountpoint joins the RW set so the in-guest landlock pass
+            // admits writes. A read-only Bind is refused at create on this
+            // tier and never reaches here. DaemonSocket / InferenceSocket /
+            // AgentSocket are vsock channels, not filesystem mounts.
+            Mount::Bind {
+                guest,
+                readonly: false,
+                ..
+            } => Some(guest.clone()),
+            _ => None,
+        })
+        .collect();
+    rw.push(PathBuf::from(super::GUEST_RUN_DIR));
+    let join = |paths: &[PathBuf]| {
+        paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(":")
+    };
+    [
+        format!("PROXENOS_LANDLOCK_RO_PATHS={}", join(&ro)),
+        format!("PROXENOS_LANDLOCK_RW_PATHS={}", join(&rw)),
+    ]
+}
+
+/// A writable `Bind` the Firecracker tier serves as a 9p share: its share
+/// index (the port offset and the `proxenos_share_<i>` aname) and host root.
+pub(crate) type P9Share = (usize, PathBuf);
+
+/// The Firecracker mount tokens, in `spec.mounts` order, and the writable
+/// `Bind`s to serve as 9p shares (`(share index, host root)`).
+///
+/// A writable Bind is `proxenos.mount9p.<i>=<port>:proxenos_share_<i>:<guest>:rw`,
+/// a tmpfs `proxenos.tmpfs.<n>=<guest>:<size>`; the channel directives emit
+/// nothing. The guest run dir's tmpfs token comes last (gortyn/3.3: platform
+/// plumbing, never recipe content). Refuses, typed, a read-only Bind, more
+/// than [`MAX_P9_SHARES`] shares, and any writable share when
+/// `landlock_for_shares` is false — the per-thread landlock restriction is
+/// the share server's SOLE filesystem-confinement boundary, so a host that
+/// cannot arm it is refused rather than served unconfined.
+pub(crate) fn firecracker_mount_tokens(
+    mounts: &[Mount],
+    landlock_for_shares: bool,
+) -> Result<(Vec<String>, Vec<P9Share>), SandboxError> {
+    let mut mount_tokens: Vec<String> = Vec::new();
+    let mut tmpfs_n = 0usize;
+    let mut p9_shares: Vec<P9Share> = Vec::new();
+    for m in mounts {
+        match m {
+            Mount::Bind {
+                host,
+                guest,
+                readonly,
+            } => {
+                if *readonly {
+                    return Err(SandboxError::FeatureUnsupported(format!(
+                        "read-only host Bind mounts are not supported under the Linux \
+                         micro-VM 9p tier (byzantion/phase-9 PRD): the request binds {} \
+                         read-only. Writable Binds are served as 9p shares; keep read-only \
+                         Bind recipes on the container tier.",
+                        host.display()
+                    )));
+                }
+                let index = p9_shares.len();
+                if index >= MAX_P9_SHARES as usize {
+                    return Err(SandboxError::FeatureUnsupported(format!(
+                        "too many writable Bind shares for the Linux micro-VM 9p tier: the \
+                         maximum is {MAX_P9_SHARES} per sandbox (ports 52003–52006)"
+                    )));
+                }
+                if !landlock_for_shares {
+                    return Err(SandboxError::FeatureUnsupported(
+                        "writable host Bind shares require a working Landlock LSM on the \
+                         Linux micro-VM tier: the daemon's 9p share server relies on a \
+                         per-thread landlock restriction for filesystem confinement, so a \
+                         host without it is refused rather than served unconfined. \
+                         landlock_create_ruleset(2) failed on this host — the LSM is \
+                         compiled out, absent from the boot `lsm=` list, or blocked by an \
+                         outer sandbox's seccomp filter. Run `proxenos-doctor` for the \
+                         specific cause; keep writable-Bind recipes on the container tier \
+                         until it is resolved"
+                            .to_string(),
+                    ));
+                }
+                let port = P9_SHARE_PORT_BASE + index as u32;
+                mount_tokens.push(format!(
+                    "proxenos.mount9p.{index}={port}:proxenos_share_{index}:{}:rw",
+                    guest.display(),
+                ));
+                p9_shares.push((index, host.clone()));
+            }
+            Mount::Tmpfs { guest, size_bytes } => {
+                mount_tokens.push(format!(
+                    "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
+                    guest.display(),
+                ));
+                tmpfs_n += 1;
+            }
+            Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => {}
+        }
+    }
+    mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
+    Ok((mount_tokens, p9_shares))
+}
+
+/// A spec [`Mount::Bind`] resolved into an arcbox-vz virtio-fs share:
+/// the host directory `host` is exposed to the guest under the
+/// virtio-fs `tag`, which the guest entrypoint mounts at the bind's
+/// guest path (`mount -t virtiofs <tag> <guest>`; see
+/// `proxenos-agent-entrypoint::mount_shares_from_cmdline`). `readonly`
+/// flows through to `SharedDirectory`, which rejects guest writes
+/// host-side. Built in `create()` (so the matching `proxenos.mount.<i>`
+/// cmdline token can be emitted) and consumed by `build_vm_config`
+/// (which materializes the AVF device).
+// Read only by the AVF backend's `build_vm_config`; built everywhere so any
+// host can measure the AVF line.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) struct VirtioShare {
+    pub(crate) tag: String,
+    pub(crate) host: PathBuf,
+    pub(crate) readonly: bool,
+}
+
+/// The AVF mount tokens, in `spec.mounts` order, and the virtio-fs shares
+/// `build_vm_config` materializes for the same tags (the tag↔token pairing is
+/// load-bearing: the guest mounts by tag).
+///
+/// A Bind is `proxenos.mount.<i>=proxenos_mount_<i>:<guest>:<ro|rw>` — RO
+/// comes from the host share (`EROFS`), so both modes are admitted — and a
+/// tmpfs `proxenos.tmpfs.<n>=<guest>:<size>`. `DaemonSocket` is skipped: the
+/// guest reaches the daemon over vsock, and the host socket is NEVER exposed
+/// inside a sandbox (ADR 0007 D1); the inference and agent directives gate
+/// vsock listeners, not mounts. The guest run dir's tmpfs token comes last.
+pub(crate) fn macos_vm_mount_tokens(mounts: &[Mount]) -> (Vec<String>, Vec<VirtioShare>) {
+    let mut shares: Vec<VirtioShare> = Vec::new();
+    let mut mount_tokens: Vec<String> = Vec::new();
+    let mut tmpfs_n = 0usize;
+    for m in mounts {
+        match m {
+            Mount::Bind {
+                host,
+                guest,
+                readonly,
+            } => {
+                let tag = format!("proxenos_mount_{}", shares.len());
+                mount_tokens.push(format!(
+                    "proxenos.mount.{}={tag}:{}:{}",
+                    shares.len(),
+                    guest.display(),
+                    if *readonly { "ro" } else { "rw" }
+                ));
+                shares.push(VirtioShare {
+                    tag,
+                    host: host.clone(),
+                    readonly: *readonly,
+                });
+            }
+            Mount::Tmpfs { guest, size_bytes } => {
+                mount_tokens.push(format!(
+                    "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
+                    guest.display(),
+                ));
+                tmpfs_n += 1;
+            }
+            Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => {}
+        }
+    }
+    mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
+    (mount_tokens, shares)
+}
+
+/// The assembled line: the shape's identity/boot tokens, then
+/// `proxenos.env.<i>=<literal>` per env literal, then the mount tokens —
+/// refused, typed, if the kernel would not keep all of it once the VMM has
+/// appended its own tokens ([`GuestCmdlineShape::cmdline_ceiling`]). The mount tokens are LAST on
+/// every shape, so they are what a truncating kernel drops first.
+///
+/// Literal env rides as NAMESPACED `proxenos.env.<i>` tokens: a raw
+/// `NAME=value` on the cmdline is consumed by the guest's boot and never
+/// reaches PID 1 (found at v1.0/4.7); `proxenos.*` tokens survive in
+/// `/proc/cmdline`, where the entrypoint applies them before any exec.
+pub(crate) fn assemble_guest_cmdline(
+    shape: GuestCmdlineShape,
+    sandbox_id: SandboxId,
+    nonce_hex: &str,
+    literal_env: &[String],
+    mount_tokens: &[String],
+) -> Result<String, SandboxError> {
+    let mut cmdline = match shape {
+        // Firecracker's serial console + the microVM boot flags the spike
+        // validated (`reboot=k panic=1 pci=off`). `proxenos.seccomp=allowlist`
+        // (byzantion/8.2) tells the entrypoint to arm the full in-guest MAC
+        // stack — there is no OCI runtime inside the VM to do it (ADR 0023
+        // decision 5); only this shape emits it.
+        GuestCmdlineShape::Firecracker => format!(
+            "proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
+             proxenos.transport=vsock proxenos.seccomp=allowlist console=ttyS0 \
+             reboot=k panic=1 pci=off root=/dev/vda ro init=/sbin/proxenos-init",
+        ),
+        // `proxenos.transport=vsock` tells the entrypoint to dial the daemon
+        // over AF_VSOCK (CID 2, port 52000). `init=/sbin/proxenos-init` is a
+        // trampoline that modprobes vsock + vmw_vsock_virtio_transport,
+        // which Debian's cloud-arm64 kernel ships as modules but does not
+        // auto-load.
+        GuestCmdlineShape::MacOsVm => format!(
+            "proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
+             proxenos.transport=vsock console=hvc0 root=/dev/vda ro \
+             init=/sbin/proxenos-init",
+        ),
+        // `console=ttyS0` pairs with the COM0 named pipe (AVF uses virtio
+        // `hvc0`); `proxenos.transport=hvsock` lets the entrypoint branch on
+        // platform, though `hv_sock` still presents the AF_VSOCK ABI. The
+        // guest mounts the read-only SCSI VHDX rootdisk and execs
+        // proxenos-init directly (byzantion/9.9); `rootwait` covers the
+        // storvsc async probe.
+        GuestCmdlineShape::WindowsVm => format!(
+            "console=ttyS0 proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
+             proxenos.transport=hvsock root=/dev/sda ro rootwait init=/sbin/proxenos-init",
+        ),
+    };
+    for (i, lit) in literal_env.iter().enumerate() {
+        cmdline.push(' ');
+        cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
+    }
+    for tok in mount_tokens {
+        cmdline.push(' ');
+        cmdline.push_str(tok);
+    }
+    super::check_kernel_cmdline_budget(&cmdline, shape.cmdline_ceiling())?;
+    Ok(cmdline)
+}
+
+/// The command line `shape`'s `create` would build for `spec` with
+/// `channels` wired — the same three calls, with a fixed-width placeholder
+/// sandbox id and nonce (the real ones are a UUID and 32 random bytes in
+/// hex, so the length is exact). Refuses exactly as `create` would.
+///
+/// For measurement: the seeded-recipe fit test builds each recipe's line
+/// with this, so a recipe that crosses the kernel's ceiling fails CI rather
+/// than booting a guest without its mounts. Not an API.
+#[doc(hidden)]
+pub fn guest_kernel_cmdline(
+    shape: GuestCmdlineShape,
+    spec: &SandboxSpec,
+    channels: GuestChannels,
+) -> Result<String, SandboxError> {
+    let (literal_env, _) = guest_env_literals(shape, spec, channels)?;
+    let mount_tokens = match shape {
+        GuestCmdlineShape::Firecracker => firecracker_mount_tokens(&spec.mounts, true)?.0,
+        GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
+        GuestCmdlineShape::WindowsVm => {
+            crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)?.0
+        }
+    };
+    assemble_guest_cmdline(
+        shape,
+        SandboxId(uuid::Uuid::max()),
+        &"ff".repeat(32),
+        &literal_env,
+        &mount_tokens,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spec::{EnvEntry, NetworkingMode, ResourceLimits, SandboxKindRequest, WasiFeatures};
+    use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+    use std::time::Duration;
+
+    /// The spec `recipe_launch` built for the seeded `claude-code` shape with
+    /// `ANTHROPIC_MODEL=m`, both role paths supplied (the AVF realization).
+    fn brokered_claude_code_spec() -> SandboxSpec {
+        let env = [
+            ("ANTHROPIC_BASE_URL", "http://127.0.0.1:52002"),
+            ("ANTHROPIC_API_KEY", "proxenos-keyless-local"),
+            ("ANTHROPIC_MODEL", "m"),
+            ("HOME", "/harness"),
+            ("TMPDIR", "/harness"),
+            ("npm_config_prefix", "/harness/.npm-global"),
+            (
+                "PATH",
+                "/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            ),
+        ];
+        SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 4 << 30,
+                cpu_millicores: 2000,
+                pids_max: Some(512),
+                wall_time: Duration::from_secs(4 * 60 * 60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![
+                Mount::Bind {
+                    host: "/tmp/ws".into(),
+                    guest: "/workspace".into(),
+                    readonly: false,
+                },
+                Mount::Bind {
+                    host: "/tmp/h".into(),
+                    guest: "/harness".into(),
+                    readonly: false,
+                },
+                Mount::DaemonSocket,
+                Mount::InferenceSocket,
+            ],
+            env: env
+                .into_iter()
+                .map(|(name, value)| EnvEntry {
+                    name: name.into(),
+                    value: EnvValue::Literal(value.into()),
+                })
+                .collect(),
+            networking: NetworkingMode::DnsAllowList(
+                NetworkPolicy::new(
+                    vec![
+                        AllowedDestination::new(
+                            DnsHostPattern::parse("registry.npmjs.org").unwrap(),
+                            vec![443],
+                            vec![Protocol::Https],
+                        )
+                        .unwrap(),
+                    ],
+                    false,
+                    false,
+                    None,
+                )
+                .unwrap(),
+            ),
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: Vec::new(),
+                env_vars: Vec::new(),
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: String::new(),
+            name_hint: String::new(),
+            recipe_content_hash: String::new(),
+        }
+    }
+
+    const EGRESS_AND_INFERENCE: GuestChannels = GuestChannels {
+        egress: true,
+        inference: true,
+        agent: false,
+    };
+
+    /// The AVF line is byte-for-byte the one a live guest booted with: the
+    /// `/proc/cmdline` of a seeded-`claude-code`-shaped sandbox on mac-dev
+    /// (2026-09-24, 1,120 bytes), with its random sandbox id and nonce
+    /// swapped for the placeholders.
+    #[test]
+    fn the_macos_vm_line_is_the_one_a_live_guest_booted() {
+        let observed = "proxenos.sandbox_id=38745f3c-7b3f-4c67-878e-a7a545405a77 proxenos.nonce=d5d4b76695fc1ef479ad8d712b2ac1646d559ea806a39b625ab81777b4fa9949 proxenos.transport=vsock console=hvc0 root=/dev/vda ro init=/sbin/proxenos-init proxenos.env.0=ANTHROPIC_BASE_URL=http://127.0.0.1:52002 proxenos.env.1=ANTHROPIC_API_KEY=proxenos-keyless-local proxenos.env.2=ANTHROPIC_MODEL=m proxenos.env.3=HOME=/harness proxenos.env.4=TMPDIR=/harness proxenos.env.5=npm_config_prefix=/harness/.npm-global proxenos.env.6=PATH=/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin proxenos.env.7=PROXENOS_EGRESS_PROXY=127.0.0.2:3128 proxenos.env.8=http_proxy=http://127.0.0.2:3128 proxenos.env.9=https_proxy=http://127.0.0.2:3128 proxenos.env.10=HTTP_PROXY=http://127.0.0.2:3128 proxenos.env.11=HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.12=NO_PROXY=localhost,127.0.0.1,::1 proxenos.env.13=no_proxy=localhost,127.0.0.1,::1 proxenos.env.14=PROXENOS_INFERENCE_LISTEN=127.0.0.1:52002 proxenos.mount.0=proxenos_mount_0:/workspace:rw proxenos.mount.1=proxenos_mount_1:/harness:rw proxenos.tmpfs.0=/run/proxenos:16785408"
+            .replace(
+                "38745f3c-7b3f-4c67-878e-a7a545405a77",
+                &uuid::Uuid::max().to_string(),
+            )
+            .replace(
+                "d5d4b76695fc1ef479ad8d712b2ac1646d559ea806a39b625ab81777b4fa9949",
+                &"ff".repeat(32),
+            );
+        assert_eq!(observed.len(), 1120);
+        let built = guest_kernel_cmdline(
+            GuestCmdlineShape::MacOsVm,
+            &brokered_claude_code_spec(),
+            EGRESS_AND_INFERENCE,
+        )
+        .expect("the seeded shape fits");
+        assert_eq!(built, observed);
+    }
+
+    /// The shapes differ where their backends differ, and the mount tokens are
+    /// last on every one (they are what a truncating kernel drops first).
+    #[test]
+    fn each_shape_carries_its_own_boot_tokens_and_mounts_last() {
+        let spec = brokered_claude_code_spec();
+        let fc = guest_kernel_cmdline(GuestCmdlineShape::Firecracker, &spec, EGRESS_AND_INFERENCE)
+            .unwrap();
+        assert!(fc.contains(" proxenos.seccomp=allowlist "));
+        assert!(fc.contains("PROXENOS_LANDLOCK_RW_PATHS=/workspace:/harness:/run/proxenos"));
+        assert!(fc.ends_with(
+            "proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw \
+             proxenos.mount9p.1=52004:proxenos_share_1:/harness:rw \
+             proxenos.tmpfs.0=/run/proxenos:16785408"
+        ));
+
+        let win = guest_kernel_cmdline(GuestCmdlineShape::WindowsVm, &spec, EGRESS_AND_INFERENCE)
+            .unwrap();
+        assert!(win.starts_with("console=ttyS0 proxenos.sandbox_id="));
+        assert!(!win.contains("LANDLOCK") && !win.contains("/run/proxenos"));
+        assert!(win.ends_with(
+            "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw \
+             proxenos.mount9p.1=564:proxenos_mount_1:/harness:rw"
+        ));
+
+        let avf =
+            guest_kernel_cmdline(GuestCmdlineShape::MacOsVm, &spec, EGRESS_AND_INFERENCE).unwrap();
+        assert!(!avf.contains("LANDLOCK") && !avf.contains("seccomp"));
+    }
+
+    /// Firecracker's reserve is exactly the string it was measured appending,
+    /// and its shape refuses at 1,953 bytes, where Firecracker itself would
+    /// have refused the VM; the other shapes run to the kernel's 2,047.
+    #[test]
+    fn the_firecracker_ceiling_reserves_what_it_appends() {
+        let appended = " pci=off root=/dev/vda ro virtio_mmio.device=4K@0xc0001000:5 \
+                        virtio_mmio.device=4K@0xc0002000:6";
+        assert_eq!(appended.len(), FIRECRACKER_APPENDED_CMDLINE_BYTES);
+        assert_eq!(GuestCmdlineShape::Firecracker.cmdline_ceiling(), 1952);
+        assert_eq!(GuestCmdlineShape::MacOsVm.cmdline_ceiling(), 2047);
+        assert_eq!(GuestCmdlineShape::WindowsVm.cmdline_ceiling(), 2047);
+        let ceiling = GuestCmdlineShape::Firecracker.cmdline_ceiling();
+        assert!(super::super::check_kernel_cmdline_budget(&"a".repeat(1952), ceiling).is_ok());
+        assert!(super::super::check_kernel_cmdline_budget(&"a".repeat(1953), ceiling).is_err());
+    }
+
+    /// The agent channel's env appears exactly once even when the spec
+    /// carries a colliding entry (retain-then-push).
+    #[test]
+    fn the_agent_env_is_retained_then_pushed() {
+        let mut spec = brokered_claude_code_spec();
+        spec.env.push(EnvEntry {
+            name: "SSH_AUTH_SOCK".into(),
+            value: EnvValue::Literal("/elsewhere".into()),
+        });
+        let (env, _) = guest_env_literals(
+            GuestCmdlineShape::MacOsVm,
+            &spec,
+            GuestChannels {
+                agent: true,
+                ..EGRESS_AND_INFERENCE
+            },
+        )
+        .unwrap();
+        let socks: Vec<_> = env
+            .iter()
+            .filter(|e| e.starts_with("SSH_AUTH_SOCK="))
+            .collect();
+        assert_eq!(
+            socks,
+            vec![&format!(
+                "SSH_AUTH_SOCK={}",
+                crate::agent::AGENT_GUEST_SOCKET
+            )]
+        );
+    }
+}

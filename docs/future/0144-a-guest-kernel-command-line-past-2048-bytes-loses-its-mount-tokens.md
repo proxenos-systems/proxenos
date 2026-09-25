@@ -1,6 +1,6 @@
 # future/0144 — A guest kernel command line past 2048 bytes silently loses its mount tokens
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** moderate
 > **Blocking:** Not blocking today: the recipes that exist fit (the Hermes
@@ -18,6 +18,10 @@
 > on `MAX_KERNEL_CMDLINE_BYTES` already records this hazard; this item makes
 > it tracked. `harness-recipes.md` §`claude-code-subscription` (keep
 > `extra_env` short).
+> **Resolved:** 0.27.1 (2026-09-24) — option 1: a guest command line longer
+> than the kernel keeps (2,047 bytes, measured; 1,952 on Firecracker, which
+> appends 95) is refused at create, typed `bad_request`, naming the byte
+> count and `extra_env`; every recipe this crate builds is pinned to fit.
 
 ## Why it was not fixed where it was found
 
@@ -45,3 +49,75 @@ mounts vanish.
    the command line carries only fixed-size tokens.
 
 (1) is the minimum and composes with (3).
+
+## Resolved (2026-09-24, `0.27.1`)
+
+**What shipped.** Option 1, at the three existing call sites.
+- `KERNEL_COMMAND_LINE_BYTES = 2048 - 1` sits beside the unchanged
+  `MAX_KERNEL_CMDLINE_BYTES = 4096`. Its doc comment explains why there are
+  two, and a const assertion keeps the kernel's the tighter.
+- `check_kernel_cmdline_budget` refuses above the kernel's ceiling with
+  `InvalidLimits` (→ `bad_request`), naming the byte count, the ceiling, and
+  `extra_env` as the thing to trim.
+- To measure a line on any host, the three backends' inline assembly moved
+  into one cfg-free module, `backend/cmdline.rs`. Each `create` calls it, and
+  `guest_kernel_cmdline()` composes the same calls for tests. No behaviour
+  change: the AVF line it builds equals a live guest's `/proc/cmdline` byte
+  for byte (`the_macos_vm_line_is_the_one_a_live_guest_booted`).
+
+**Deviation: the ceiling is 2,047, not 2,048.** `COMMAND_LINE_SIZE` is the
+kernel's buffer, and it includes the NUL. Measured on mac-dev (AVF, arm64)
+with probe recipes padded to exact lengths:
+
+| line sent | `/proc/cmdline` | trailing token |
+|---|---|---|
+| 1,120 B (baseline) | 1,120 B | `proxenos.tmpfs.0=/run/proxenos:16785408` |
+| 2,047 B | 2,047 B | intact; tmpfs mounted at 16,392 KiB |
+| 2,048 B | 2,047 B | `…:1678540`; tmpfs mounted at 1,640 KiB, no error |
+
+So the hazard was reproduced: a 2,048-byte line silently shrank the guest's
+run-dir tmpfs, and a longer one drops whole mount tokens.
+
+**Firecracker, measured** on odin (x86_64, Firecracker v1.16.1, this
+backend's device set: a read-only root drive + vsock), by booting the guest
+kernel directly with `boot_args` of exact lengths and reading its
+`Command line:` print. Firecracker appends 95 bytes of its own —
+` pci=off root=/dev/vda ro virtio_mmio.device=4K@0xc0001000:5
+virtio_mmio.device=4K@0xc0002000:6` — into a buffer of the same 2,047 bytes,
+and on overflow refuses the VM rather than truncating:
+
+| `boot_args` sent | result |
+|---|---|
+| 1,952 B | boots (1,952 + 95 = 2,047) |
+| 1,953 B | `Cmdline(TooLarge)`, Firecracker exits 1 |
+| 2,048 B | `Invalid cmdline capacity provided`, exits 1 |
+
+So Firecracker never truncated silently, but a line between 1,953 and 2,047
+bytes passed the daemon and failed later as an opaque VMM start error. The
+Firecracker shape's ceiling is therefore 1,952
+(`FIRECRACKER_APPENDED_CMDLINE_BYTES`, `GuestCmdlineShape::cmdline_ceiling`),
+and every backend now refuses the same way, at create. HCS (x86_64) follows
+from the boot protocol (`cmdline_size = COMMAND_LINE_SIZE - 1`); **it was
+not measured live.**
+
+**Headroom.** Across every built recipe — the three seeds, `hermes`, the
+registered and interactive variants, each also with `--agent-brokering`, on
+every backend shape and role realization with every channel wired — the
+tightest line is the `claude-code` seed on Firecracker, 508 bytes under its
+1,952-byte ceiling.
+
+**Pins, each proved to discriminate:**
+- `the_firecracker_ceiling_reserves_what_it_appends` (the reserve equals the
+  measured appended string; 1,952 passes and 1,953 is refused on
+  Firecracker): dropping the reserve from the Firecracker arm fails it
+  (left 2047, right 1952).
+- `the_cmdline_ceiling_is_what_the_kernel_keeps` (2,047 passes, 2,048
+  refused, the message names the count and `extra_env`): restoring the
+  pre-fix 4,096 check fails it ("2048 is truncated").
+- `every_built_recipe_fits_the_guest_kernel_command_line`: adding a 700-byte
+  `extra_env` entry to the `claude-code` seed fails it ("guest kernel command
+  line is 2054 bytes, over the kernel's 2047-byte ceiling").
+
+Option 3 (deliver `extra_env` over the control channel so the line carries
+only fixed-size tokens) remains open as the structural fix; this item's
+refusal composes with it.

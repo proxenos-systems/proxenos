@@ -1,6 +1,6 @@
 # future/0148 — The brokered base's `*.github.com:443` admits GitHub SSH on 443
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** Not blocking a release; it is the one live exposure the Hermes
 > demo found. Egress enforces host and port, never the protocol inside the
@@ -23,6 +23,10 @@
 > finding 1 (the probe: `ssh.github.com:443` reached with host key
 > `SHA256:+DiY3wvv…`, one of the grant's three; the signature was not
 > exercised).
+> **Resolved:** 0.27.1 (2026-09-24) — fix option 1: the seeds' egress is
+> `registry.npmjs.org` + `github.com` exactly, existing seeded rows flip
+> through the `default-recipes-exact-github.seeded` reseed, and registered
+> copies keep the glob until re-registered (CHANGELOG).
 
 ## Why the glob is there
 
@@ -49,3 +53,50 @@ suffix match at a label boundary, so it reaches every name under
    sandbox rides the seat's grants", and gated on `Requestor::Agent`.
 
 (1) closes this instance now; (3) closes the class.
+
+## Resolved (2026-09-24, `0.27.1`)
+
+**What shipped.** Option 1.
+- `harness_egress_destinations()` is `registry.npmjs.org` and `github.com`,
+  HTTPS:443, no glob.
+- The list was measured, not guessed: on mac-dev's selfhost (AVF), the
+  `claude-code`, `pi` and `opencode` seeds, each launched from an empty
+  harness folder with brokering off, reached `registry.npmjs.org:443` and no
+  other host (2, 15 and 2 allowed `network.*` rows). No `api.` or
+  `codeload.github.com` row appeared, so neither went in; `github.com` stays
+  for in-session HTTPS git.
+- A reseed generation, `default-recipes-exact-github.seeded`, flips existing
+  seeded rows. Its priors live in `exact_github_reseed_pairs()`,
+  which the daemon and the tests both call. They were enumerated from the
+  builders' git history (eight shapes, all with the frozen
+  `harness_egress_policy_glob_v1()`): `claude-code` at `NativeVm`, pre-8.3
+  `Native`, and the `/work`-era `Native` row a vm-floor binary before
+  `e8e2e586` skipped; `pi` enumerating at `NativeVm` and
+  `pi_broker_recipe_pinned_v1()` at both tiers; `opencode` at both tiers.
+
+**Deviation.** The fix also had to freeze the glob into the two older
+generations' priors. `pi_broker_recipe_pinned_v1()` and the vm-floor
+generation's `unflip` rebuilt their prior shapes from today's builders, so
+changing the base would have turned their priors into shapes no install
+stored, and an install that had not yet run them would have had its stock rows
+marked operator-modified. Both now carry `harness_egress_policy_glob_v1()`.
+
+**Registered copies keep the glob.** On mac-dev only `claude-code-interactive`
+(`26dabee9`, brokering off) does; no `--agent-brokering` copy is registered
+there. The remedy, in the CHANGELOG, is `recipe remove` + register again.
+
+**Pins, each proved to discriminate:**
+- `harness_egress_policy_is_a_closed_setup_only_allowlist`: splicing
+  `*.github.com` back fails it at the count check; with the count check also
+  removed it fails on "ssh.github.com must NOT be in the brokered-harness
+  egress allow-list".
+- `exact_github_pairs_cover_every_enumerated_stock_shape` and
+  `every_stock_shape_flips_to_exact_github`: removing the `/work`-era prior
+  from `exact_github_reseed_pairs()` fails both (a count of 2 for
+  claude-code; that row reports `Skipped` instead of `Replaced`).
+- `exact_github_reseed_skips_an_operator_modified_row` and
+  `exact_github_reseed_is_a_noop_when_fresh_and_never_resurrects` pin the
+  rest of the reseed contract.
+
+Option 3 (a per-recipe grant scope, ADR 0031 decision 2) remains the fix for
+the class; this closes the instance.
