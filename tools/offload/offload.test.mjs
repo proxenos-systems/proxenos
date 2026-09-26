@@ -209,6 +209,19 @@ test('the shipped gpt-oss profile names its effort where /v1/messages reads it',
   });
 });
 
+test('profile and inline knobs send numbers as JSON numbers, decimals included', async () => {
+  const config = 'profile gpu-a-vllm temperature=0.7 top_k=20 min_p=-0.5 tag=1.2.3\ntask draft-commit gpu-a-vllm@top_p=0.8\n';
+  await withRig({ 'gpu-a-vllm': ok('ok') }, [], config, async ({ s, run }) => {
+    assert.equal((await run(['run', '--task', 'draft-commit'])).code, 0);
+    const [body] = s.seen;
+    assert.equal(body.temperature, 0.7);
+    assert.equal(body.top_p, 0.8);
+    assert.equal(body.top_k, 20);
+    assert.equal(body.min_p, -0.5);
+    assert.equal(body.tag, '1.2.3');
+  });
+});
+
 test('--model and OFFLOAD_MODEL override the task line', async () => {
   await withRig({ 'b-model': ok('ok') }, [], 'task draft-commit from-config\n', async ({ s, run }) => {
     assert.equal((await run(['run', '--task', 'draft-commit', '--model', 'a-vllm,b-model'])).code, 0);

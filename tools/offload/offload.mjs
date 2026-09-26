@@ -328,7 +328,9 @@ function setKnob(target, dottedKey, raw, label) {
     if (typeof o[seg] !== 'object' || o[seg] === null) o[seg] = {};
     o = o[seg];
   }
-  o[segs[segs.length - 1]] = /^\d+$/.test(raw) ? Number(raw) : raw === 'true' ? true : raw === 'false' ? false : raw;
+  // Numbers go out as JSON numbers, decimals included: sampling knobs (temperature=0.7) are
+  // floats, and an engine is free to reject — or silently mis-handle — a numeric string.
+  o[segs[segs.length - 1]] = /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw === 'true' ? true : raw === 'false' ? false : raw;
 }
 
 // Per-candidate body annotations on a model id: `id@k=v[@k=v…]`, e.g.
