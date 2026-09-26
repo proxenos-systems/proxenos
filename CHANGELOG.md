@@ -11,6 +11,16 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ## Unreleased
 
+### Added
+
+- **proxd logs `host_resumed` when its host was asleep.** A seat on a laptop
+  drops off the mesh while the machine sleeps, and each wake logs a burst of
+  relay and peer resets that read like a relay fault. proxd now logs
+  `INFO mesh: host_resumed slept_secs=… resumed_at=…` at the wake, just before
+  that burst, on macOS and Linux (Windows is likely blind:
+  [future/0154](docs/future/0154-host-resume-detector-is-likely-blind-on-windows.md)).
+  Nothing to do.
+
 ### Changed
 
 - **A model served only by an unreachable mesh peer is a `503`, not a `404`.**

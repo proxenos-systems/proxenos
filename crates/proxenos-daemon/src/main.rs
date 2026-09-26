@@ -37,6 +37,7 @@ mod mesh_agent;
 // the plane exists on every seat, mesh or not, and answers honestly on a
 // mesh-less one rather than being structurally absent.
 mod grants;
+mod host_clock;
 // byzantion/10.5a: the seat's relay-entitlement half — voucher fetch, cache,
 // and the dormancy gate. The `MeshEntitlementConfig` TYPE stays unconditional
 // in `config` beside its siblings, for the same reason.
@@ -1585,6 +1586,10 @@ async fn main() -> anyhow::Result<()> {
         grants::GRANT_PRUNE_INTERVAL,
         shutdown.clone(),
     ));
+
+    // Logs `host_resumed` when the host was asleep, so the relay and peer
+    // resets every wake produces are attributable. On every seat, mesh or not.
+    tasks.spawn(host_clock::resume_watch_task(shutdown.clone()));
 
     // v1.0/phase-2 (2.4): the periodic pool-registry reconcile — the daemon's
     // first background task (cross-platform; plain HTTP, not a sandbox backend).

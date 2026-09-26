@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Noticing that the host was asleep.
+//!
+//! A seat on a laptop drops off the mesh whenever the machine sleeps: peers
+//! time its connections out and the relay drops its session, so the first
+//! writes after a wake meet a TCP reset from the relay and QUIC stateless
+//! resets from peers. Nothing in those lines says "this host was asleep" —
+//! they read as a relay or peer fault (the 2026-09-26 fsn1 investigation spent
+//! a session on exactly that). This task logs one `host_resumed` line at the
+//! wake, so the burst that follows is attributable.
+//!
+//! The detector needs no platform API: the wall clock ([`SystemTime`]) keeps
+//! running while the host sleeps and the monotonic clock ([`Instant`]) does
+//! not — `CLOCK_UPTIME_RAW` on Apple, `CLOCK_MONOTONIC` on Linux — so between
+//! two ticks, wall-elapsed minus monotonic-elapsed is the time spent asleep.
+//! std itself warns that suspend accounting "varies across platforms", and on
+//! Windows `Instant` is `QueryPerformanceCounter`, reported to count sleep —
+//! there the gap stays near zero and this task never fires (`docs/future/0154`).
+
+use std::time::{Duration, Instant, SystemTime};
+
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio_util::sync::CancellationToken;
+
+/// The smallest wall-over-monotonic gap reported as a suspend.
+///
+/// Tick jitter cannot open a gap — both clocks advance while the host is
+/// awake — so a false positive needs a wall-clock step, and NTP steps on a
+/// synced host are sub-second. On the 2026-09-26 mac-dev night, no wake after
+/// a sleep of 17 s or less was followed by relay or peer resets; 10 s keeps
+/// every wake that can cause them.
+pub(crate) const MIN_SUSPEND_GAP: Duration = Duration::from_secs(10);
+
+/// How often the clocks are compared. After a wake the next tick fires within
+/// one period of monotonic time, and the resets land 0–1 s after the wake
+/// (measured), so one second puts the line alongside them.
+pub(crate) const RESUME_WATCH_PERIOD: Duration = Duration::from_secs(1);
+
+/// The time the host spent suspended between two readings, if it clears
+/// [`MIN_SUSPEND_GAP`]. `wall_elapsed` is `None` when the wall clock went
+/// backwards — a clock step, never a suspend.
+pub(crate) fn suspend_gap(
+    wall_elapsed: Option<Duration>,
+    mono_elapsed: Duration,
+) -> Option<Duration> {
+    let gap = wall_elapsed?.checked_sub(mono_elapsed)?;
+    (gap > MIN_SUSPEND_GAP).then_some(gap)
+}
+
+/// Compare the two clocks every [`RESUME_WATCH_PERIOD`] and log
+/// `host_resumed` when the host was suspended in between. Spawned on every
+/// seat, mesh or not.
+pub(crate) async fn resume_watch_task(shutdown: CancellationToken) {
+    let mut ticker = tokio::time::interval(RESUME_WATCH_PERIOD);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut prev = (SystemTime::now(), Instant::now());
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => break,
+            _ = ticker.tick() => {
+                let now = (SystemTime::now(), Instant::now());
+                let wall_elapsed = now.0.duration_since(prev.0).ok();
+                if let Some(gap) = suspend_gap(wall_elapsed, now.1 - prev.1) {
+                    let resumed_at = OffsetDateTime::now_utc()
+                        .format(&Rfc3339)
+                        .unwrap_or_default();
+                    tracing::info!(
+                        target: "mesh",
+                        slept_secs = gap.as_secs(),
+                        resumed_at = %resumed_at,
+                        "host_resumed"
+                    );
+                }
+                prev = now;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: fn(u64) -> Duration = Duration::from_secs;
+
+    #[test]
+    fn suspend_gap_table() {
+        let cases: &[(&str, Option<Duration>, Duration, Option<Duration>)] = &[
+            ("awake: clocks agree", Some(S(1)), S(1), None),
+            ("awake, late tick", Some(S(7)), S(7), None),
+            ("a two-minute sleep", Some(S(121)), S(1), Some(S(120))),
+            (
+                "exactly the threshold is not a suspend",
+                Some(S(11)),
+                S(1),
+                None,
+            ),
+            ("just over the threshold", Some(S(12)), S(1), Some(S(11))),
+            ("a short DarkWake gap", Some(S(9)), S(1), None),
+            ("wall clock stepped backwards", None, S(1), None),
+            ("wall behind monotonic (slew)", Some(S(0)), S(1), None),
+        ];
+        for (name, wall, mono, want) in cases {
+            assert_eq!(suspend_gap(*wall, *mono), *want, "{name}");
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: 1024,
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        /// A gap is reported iff wall ran ahead of monotonic by more than the
+        /// threshold, and then it is exactly that excess.
+        #[test]
+        fn reports_exactly_the_excess_over_the_threshold(
+            mono_ms in 0u64..10_000_000,
+            extra_ms in 0u64..10_000_000,
+        ) {
+            let mono = Duration::from_millis(mono_ms);
+            let wall = mono + Duration::from_millis(extra_ms);
+            let got = suspend_gap(Some(wall), mono);
+            if Duration::from_millis(extra_ms) > MIN_SUSPEND_GAP {
+                proptest::prop_assert_eq!(got, Some(Duration::from_millis(extra_ms)));
+            } else {
+                proptest::prop_assert_eq!(got, None);
+            }
+        }
+    }
+}
