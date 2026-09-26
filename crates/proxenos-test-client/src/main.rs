@@ -430,6 +430,10 @@ fn mesh_status_json(s: &proto::QueryMeshStatusResponse) -> Value {
         "relays": relays,
         "peers": peers,
         "coordinator": coordinator,
+        "last_host_resume": s.last_host_resume.as_ref().map(|r| json!({
+            "resumed_at": r.resumed_at,
+            "slept_secs": r.slept_secs,
+        })),
     })
 }
 
@@ -4835,6 +4839,7 @@ mod pool_discriminant_tests {
             endpoint_id: vec![0xab, 0xcd],
             local_capability_pubkey: vec![],
             bound_addrs: vec![],
+            last_host_resume: None,
             installed_epoch: 2,
             members: vec![],
             relays: None,
@@ -4889,6 +4894,7 @@ mod pool_discriminant_tests {
             // the mid-rotation window.
             local_capability_pubkey: vec![0x22; 32],
             bound_addrs: vec![],
+            last_host_resume: None,
             installed_epoch: 2,
             members: vec![member("dev-self", 0x11), {
                 let mut bare = member("dev-peer", 0x33);

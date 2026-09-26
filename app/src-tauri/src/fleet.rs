@@ -16,9 +16,9 @@
 
 use crate::daemon::DaemonState;
 use crate::types::{
-    AppError, FleetMergeRefusalsView, MeshCoordinatorConnView, MeshCoordinatorView, MeshMemberView,
-    MeshPeerView, MeshRelayAuthorizedView, MeshRelayBootstrapView, MeshRelayEffectiveView,
-    MeshRelaysView, MeshStatusView, RelayGateClass,
+    AppError, FleetMergeRefusalsView, HostResumeView, MeshCoordinatorConnView, MeshCoordinatorView,
+    MeshMemberView, MeshPeerView, MeshRelayAuthorizedView, MeshRelayBootstrapView,
+    MeshRelayEffectiveView, MeshRelaysView, MeshStatusView, RelayGateClass,
 };
 use proxenos_proto::ipc as proto;
 use proxenos_types::hex;
@@ -220,6 +220,10 @@ fn mesh_status_view(s: &proto::QueryMeshStatusResponse) -> MeshStatusView {
         relays: relays_view(s.relays.as_ref()),
         peers: s.peers.iter().map(peer_view).collect(),
         coordinator: coordinator_view(s.coordinator.as_ref()),
+        last_host_resume: s.last_host_resume.as_ref().map(|r| HostResumeView {
+            resumed_at: r.resumed_at.clone(),
+            slept_secs: r.slept_secs,
+        }),
     }
 }
 
@@ -337,6 +341,22 @@ mod tests {
         assert!(!v.coordinator.serving);
         assert_eq!(v.coordinator.served_epoch, 0);
         assert!(v.coordinator.connections.is_empty());
+        assert!(v.last_host_resume.is_none());
+    }
+
+    #[test]
+    fn host_resume_projects_verbatim() {
+        let v = mesh_status_view(&proto::QueryMeshStatusResponse {
+            enabled: true,
+            last_host_resume: Some(proto::HostResumeProto {
+                resumed_at: "2026-09-26T18:33:51Z".to_string(),
+                slept_secs: 34_200,
+            }),
+            ..Default::default()
+        });
+        let r = v.last_host_resume.expect("field 11 projects");
+        assert_eq!(r.resumed_at, "2026-09-26T18:33:51Z");
+        assert_eq!(r.slept_secs, 34_200);
     }
 
     #[test]

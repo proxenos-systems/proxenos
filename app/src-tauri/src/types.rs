@@ -797,6 +797,21 @@ pub struct MeshStatusView {
     /// `device_uuid`.
     pub peers: Vec<MeshPeerView>,
     pub coordinator: MeshCoordinatorView,
+    /// The last time this seat's host woke from sleep; `None` = no
+    /// suspend seen since proxd started. A sleeping seat is offline to
+    /// the mesh, so this explains peers all going `gone` at once.
+    pub last_host_resume: Option<HostResumeView>,
+}
+
+/// This seat's most recent wake from host sleep (tag-98 field 11).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct HostResumeView {
+    /// RFC 3339, the instant proxd detected the wake.
+    pub resumed_at: String,
+    /// How long the host was asleep. Far under 2^53.
+    #[ts(type = "number")]
+    pub slept_secs: u64,
 }
 
 /// One installed-set member, verbatim from the snapshot's cert

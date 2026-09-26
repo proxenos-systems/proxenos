@@ -9,6 +9,33 @@ the commit that makes it: what changed, and what an operator has to do about
 it. The commit that bumps the workspace version moves those entries under a new
 `## <version> — <date>` heading.
 
+## Unreleased
+
+### Added
+
+- **proxd logs `host_resumed` when its host was asleep.** A seat on a laptop
+  drops off the mesh while the machine sleeps, and each wake logs a burst of
+  relay and peer resets that read like a relay fault. proxd now logs
+  `INFO mesh: host_resumed slept_secs=… resumed_at=…` at the wake, just before
+  that burst, on macOS and Linux (Windows is likely blind:
+  [future/0154](docs/future/0154-host-resume-detector-is-likely-blind-on-windows.md)).
+  Nothing to do.
+- **The Fleet pane shows when this seat's host last woke.** A new "Host last
+  woke" row reads, for example, "3m ago (asleep 9h)", so peers all going
+  `gone` at once can be matched to the Mac having slept. It rides a new
+  mesh-status field (tag 98, field 11), which `proxenos-test-client fleet
+  status` also prints.
+
+### Changed
+
+- **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
+  When every pool for the requested model sits on a peer that is asleep or
+  offline, the inference endpoint answers `503` naming the peer (for example
+  "model `qwen` is served only by mesh peer odin (c41d6486), unreachable right
+  now"). The old `404 no eligible pool for this model` read as a pool-config
+  fault, and clients never retry a 404; they do retry a 503. The remaining
+  `404`'s count now covers only pools for the requested model. Nothing to do.
+
 ## 0.27.1 — 2026-09-24
 
 ### Added

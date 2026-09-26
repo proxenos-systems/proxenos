@@ -52,8 +52,9 @@ impl EndpointError {
         )
     }
 
-    /// `404` — the requested model/alias resolved to no eligible pool, or is
-    /// unknown.
+    /// `404` — the requested model/alias is unknown, or resolved to no pool
+    /// that could ever serve it here (a pool only on an unreachable peer is
+    /// [`Self::service_unavailable`] instead).
     pub fn not_found(flavor: ApiFlavor, message: impl Into<String>) -> Self {
         Self::new(flavor, StatusCode::NOT_FOUND, "not_found_error", message)
     }
@@ -99,9 +100,11 @@ impl EndpointError {
         Self::new(flavor, StatusCode::BAD_GATEWAY, "api_error", message)
     }
 
-    /// `503` — a surface that exists but is not yet wired. The streaming path
-    /// (`"stream": true`) returns this until milestone 7.3.
-    pub fn not_yet_available(flavor: ApiFlavor, message: impl Into<String>) -> Self {
+    /// `503` — a pool for the model exists but cannot serve right now: every
+    /// one is on a mesh peer that is unreachable (asleep or offline). Distinct
+    /// from a `404` on purpose — clients retry a 5xx and never a 404, and this
+    /// clears on its own once the peer reconnects.
+    pub fn service_unavailable(flavor: ApiFlavor, message: impl Into<String>) -> Self {
         Self::new(
             flavor,
             StatusCode::SERVICE_UNAVAILABLE,
@@ -159,7 +162,7 @@ mod tests {
 
     #[test]
     fn openai_shape_is_error_object() {
-        let e = EndpointError::not_yet_available(ApiFlavor::OpenAiCompatible, "nope");
+        let e = EndpointError::service_unavailable(ApiFlavor::OpenAiCompatible, "nope");
         let b = e.body();
         // OpenAI: top-level `error` object with message/type.
         assert_eq!(b["error"]["message"], "nope");
@@ -170,7 +173,7 @@ mod tests {
 
     #[test]
     fn anthropic_shape_is_typed_error() {
-        let e = EndpointError::not_yet_available(ApiFlavor::Anthropic, "nope");
+        let e = EndpointError::service_unavailable(ApiFlavor::Anthropic, "nope");
         let b = e.body();
         // Anthropic: top-level `"type":"error"` + nested error.
         assert_eq!(b["type"], "error");

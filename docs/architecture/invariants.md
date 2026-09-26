@@ -4281,6 +4281,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   — so a same-host peer discovers this seat's port from the read instead of
   from logs (pinned by `mesh_status_adapter_fills_bound_addrs_at_construction`
   and the two-seat e2e's non-empty assertion).
+  **Field 11 `last_host_resume` is appended the same way** (2026-09-26):
+  the host's most recent wake from sleep as proxd detected it
+  (`resumed_at`, `slept_secs`: wall-clock time the monotonic clock did not
+  see), absent until a suspend is seen and forgotten at restart. It is filled
+  by the same adapter, read per call from the `host_clock` watch task's
+  slot — never by the supervisor loop. Advisory and display-only: it
+  explains a burst of peers going `gone` after a laptop seat wakes, and
+  nothing branches on it (pinned by
+  `mesh_status_adapter_reports_the_last_host_resume`).
 - **The NodeAddr directory is advisory — never authorization, never
   identity.** Entries are self-published about-self by members —
   `{endpoint_id, services (ALPN-segment strings; the service-string registry

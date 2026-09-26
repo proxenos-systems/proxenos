@@ -193,7 +193,9 @@ async fn dispatch_inner(
     // 4. Act on the outcome.
     let chain = match &outcome {
         RouteOutcome::Decided(d) => &d.chain,
-        RouteOutcome::NoEligible(n) => return Err(no_eligible_error(flavor, n)),
+        RouteOutcome::NoEligible(n) => {
+            return Err(no_eligible_error(flavor, &model, n, &snapshot));
+        }
         RouteOutcome::Unresolved => {
             return Err(EndpointError::not_found(
                 flavor,
@@ -514,10 +516,51 @@ async fn emit_route_decided(
     }
 }
 
-/// Map a `NoEligiblePool` outcome to a flavor-correct 404, naming the
-/// `allow_hosted` escape when a hosted pool matched but was gated (single-operator
-/// v1: topology disclosure to the operator's own sandboxes is acceptable).
-fn no_eligible_error(flavor: ApiFlavor, n: &NoEligiblePool) -> EndpointError {
+/// Map a `NoEligiblePool` outcome to a flavor-correct error.
+///
+/// A [`FilterStage::PeerUnreachable`] near-miss passed every filter that asks
+/// "could this pool serve the request" (target, flavor, context, modality) and
+/// was held back only because its peer is gone or its view is stale — so when
+/// nothing survived, the model is served ONLY by unreachable peers. That is a
+/// `503` naming them, not a `404`: a client retries a 5xx, the condition clears
+/// when the peer reconnects (a laptop seat waking up is the common case), and
+/// "no eligible pool" would send the operator to debug their pool config.
+/// Otherwise a `404`, naming the `allow_hosted` escape when a hosted pool
+/// matched but was gated. Single-operator v1: topology disclosure to the
+/// operator's own sandboxes is acceptable and useful.
+fn no_eligible_error(
+    flavor: ApiFlavor,
+    model: &str,
+    n: &NoEligiblePool,
+    snapshot: &RegistrySnapshot,
+) -> EndpointError {
+    let unreachable: BTreeSet<(String, String)> = n
+        .near_misses
+        .iter()
+        .filter(|m| m.eliminated_by == FilterStage::PeerUnreachable)
+        .filter_map(|m| snapshot.pools.iter().find(|p| p.id == m.pool_id))
+        .filter_map(|p| snapshot.remote_backends.get(&p.backend_instance))
+        .map(|r| (r.view.node.to_string(), r.origin_device_uuid.clone()))
+        .collect();
+    if !unreachable.is_empty() {
+        let peers = unreachable
+            .iter()
+            .map(|(node, uuid)| format!("{node} ({})", uuid.get(..8).unwrap_or(uuid)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let noun = if unreachable.len() == 1 {
+            "mesh peer"
+        } else {
+            "mesh peers"
+        };
+        return EndpointError::service_unavailable(
+            flavor,
+            format!(
+                "model `{model}` is served only by {noun} {peers}, unreachable right now \
+                 (asleep or offline); retry once it reconnects"
+            ),
+        );
+    }
     let hosted_gated = n
         .near_misses
         .iter()
@@ -529,12 +572,16 @@ fn no_eligible_error(flavor: ApiFlavor, n: &NoEligiblePool) -> EndpointError {
              route an alias whose `allow_hosted` is set to use it",
         )
     } else {
+        // A `TargetMatch` near-miss is a pool for some OTHER model; counting it
+        // inflated the number by every unrelated pool in the fleet.
+        let matching = n
+            .near_misses
+            .iter()
+            .filter(|m| m.eliminated_by != FilterStage::TargetMatch)
+            .count();
         EndpointError::not_found(
             flavor,
-            format!(
-                "no eligible pool for this model ({} candidate(s) filtered out)",
-                n.near_misses.len()
-            ),
+            format!("no eligible pool for this model ({matching} matching pool(s) filtered out)"),
         )
     }
 }

@@ -509,6 +509,18 @@ message QueryMeshStatusResponse {
   // same-host dial hint the two-real-proxd E2E discovers its peer by.
   // RAM-only advisory, append-only like every field here.
   repeated string bound_addrs = 10;
+  // The last time this seat's HOST woke from sleep, as proxd saw it (the
+  // `host_resumed` log line). Absent = no suspend seen since proxd started.
+  // Filled by the DAEMON's adapter like field 10. A sleeping seat is offline
+  // to the mesh, so this is the fact that explains a burst of peers going
+  // `gone` right after it. RAM-only advisory.
+  HostResumeProto last_host_resume = 11;
+}
+
+// The seat's most recent wake from host sleep (tag-98 field 11).
+message HostResumeProto {
+  string resumed_at = 1;  // RFC 3339 'Z', the detection instant
+  uint64 slept_secs = 2;  // wall time the monotonic clock did not see
 }
 
 message QueryInstalledGrantsRequest {}

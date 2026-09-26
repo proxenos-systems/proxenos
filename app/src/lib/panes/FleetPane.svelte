@@ -19,6 +19,7 @@
   import { connect, daemon, refresh } from "../daemon.svelte";
   import {
     canonRelayUrl,
+    durationLabel,
     goneReasonLabel,
     pathLabel,
     relTime,
@@ -580,6 +581,17 @@
         {:else}
           {shortId(status.endpoint_id)}
           <span class="muted not-mono">not yet in the installed set</span>
+        {/if}
+      </dd>
+      <!-- Always rendered (no-CLS). A sleeping seat is offline to the
+           mesh, so a recent wake explains peers going `gone` at once. -->
+      <dt>Host last woke</dt>
+      <dd title={status.last_host_resume?.resumed_at ?? ""}>
+        {#if status.last_host_resume}
+          {relTime(status.last_host_resume.resumed_at, now)}
+          <span class="muted">(asleep {durationLabel(String(status.last_host_resume.slept_secs))})</span>
+        {:else}
+          <span class="muted">no sleep seen since proxd started</span>
         {/if}
       </dd>
     </dl>
@@ -1182,9 +1194,10 @@
 
   /* Reserved slot: min-height covers the tallest content (the facts
      grid + its note line) so daemon-down / mesh-off / loading / facts
-     mode flips never shift the sections below (no-CLS). */
+     mode flips never shift the sections below (no-CLS). Four fact rows
+     since the host-wake row. */
   .status-slot {
-    min-height: 108px;
+    min-height: 134px;
   }
 
   .facts {
