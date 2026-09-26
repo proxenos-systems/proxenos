@@ -527,6 +527,7 @@ mod tests {
                 served_epoch: 0,
                 connections: Vec::new(),
             },
+            last_host_resume: None,
         }
     }
 

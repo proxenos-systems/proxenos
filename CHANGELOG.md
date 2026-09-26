@@ -20,6 +20,11 @@ it. The commit that bumps the workspace version moves those entries under a new
   that burst, on macOS and Linux (Windows is likely blind:
   [future/0154](docs/future/0154-host-resume-detector-is-likely-blind-on-windows.md)).
   Nothing to do.
+- **The Fleet pane shows when this seat's host last woke.** A new "Host last
+  woke" row reads, for example, "3m ago (asleep 9h)", so peers all going
+  `gone` at once can be matched to the Mac having slept. It rides a new
+  mesh-status field (tag 98, field 11), which `proxenos-test-client fleet
+  status` also prints.
 
 ### Changed
 

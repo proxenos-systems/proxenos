@@ -19,6 +19,7 @@
 //! Windows `Instant` is `QueryPerformanceCounter`, reported to count sleep —
 //! there the gap stays near zero and this task never fires (`docs/future/0154`).
 
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use time::OffsetDateTime;
@@ -39,6 +40,26 @@ pub(crate) const MIN_SUSPEND_GAP: Duration = Duration::from_secs(10);
 /// (measured), so one second puts the line alongside them.
 pub(crate) const RESUME_WATCH_PERIOD: Duration = Duration::from_secs(1);
 
+/// The seat's most recent wake from host sleep, as the mesh-status read
+/// (tag 98, field 11) reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HostResume {
+    /// RFC 3339 `Z`, the instant the wake was detected.
+    pub(crate) resumed_at: String,
+    /// Wall time the monotonic clock did not see.
+    pub(crate) slept_secs: u64,
+}
+
+/// The last [`HostResume`], shared between the watch task (the one writer)
+/// and the mesh-status adapter. RAM-only: a restart forgets it.
+pub(crate) type HostResumeSlot = Arc<Mutex<Option<HostResume>>>;
+
+/// Read the slot. A poisoned lock still holds a whole value — the writer
+/// only ever replaces it — so reading through the poison is safe.
+pub(crate) fn last_resume(slot: &HostResumeSlot) -> Option<HostResume> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 /// The time the host spent suspended between two readings, if it clears
 /// [`MIN_SUSPEND_GAP`]. `wall_elapsed` is `None` when the wall clock went
 /// backwards — a clock step, never a suspend.
@@ -51,9 +72,9 @@ pub(crate) fn suspend_gap(
 }
 
 /// Compare the two clocks every [`RESUME_WATCH_PERIOD`] and log
-/// `host_resumed` when the host was suspended in between. Spawned on every
-/// seat, mesh or not.
-pub(crate) async fn resume_watch_task(shutdown: CancellationToken) {
+/// `host_resumed` when the host was suspended in between, recording it in
+/// `slot`. Spawned on every seat, mesh or not.
+pub(crate) async fn resume_watch_task(slot: HostResumeSlot, shutdown: CancellationToken) {
     let mut ticker = tokio::time::interval(RESUME_WATCH_PERIOD);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut prev = (SystemTime::now(), Instant::now());
@@ -74,6 +95,10 @@ pub(crate) async fn resume_watch_task(shutdown: CancellationToken) {
                         resumed_at = %resumed_at,
                         "host_resumed"
                     );
+                    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(HostResume {
+                        resumed_at,
+                        slept_secs: gap.as_secs(),
+                    });
                 }
                 prev = now;
             }

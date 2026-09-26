@@ -452,24 +452,28 @@ impl PeerAuditDialer for MeshPeerAuditDialer {
 /// installed into `Kernel::mesh_status` after mesh startup — beside the
 /// dialer, and like the dialer NOT gated on `use_fleet_inference`. The
 /// report is assembled inside the supervisor loop; this adapter only
-/// carries it across the kernel's mesh-free boundary — plus ONE field of
-/// its own (gortyn/2.2): the transport's bound sockets (tag-98 field 10),
-/// captured at construction because they are fixed for the daemon's life
-/// and the loop never carries them.
+/// carries it across the kernel's mesh-free boundary — plus TWO fields of
+/// its own, daemon facts the loop never carries: the transport's bound
+/// sockets (gortyn/2.2, tag-98 field 10), captured at construction because
+/// they are fixed for the daemon's life, and the host's last wake from sleep
+/// (field 11), read per call from the `host_clock` watch task's slot.
 pub(crate) struct MeshStatusAdapter {
     client: proxenos_mesh::MeshStatusClient,
     /// `bound_sockets()` rendered once, "ip:port" exactly as bound.
     bound: Vec<String>,
+    host_resume: crate::host_clock::HostResumeSlot,
 }
 
 impl MeshStatusAdapter {
     pub(crate) fn new(
         client: proxenos_mesh::MeshStatusClient,
         bound: Vec<std::net::SocketAddr>,
+        host_resume: crate::host_clock::HostResumeSlot,
     ) -> Self {
         Self {
             client,
             bound: bound.iter().map(ToString::to_string).collect(),
+            host_resume,
         }
     }
 }
@@ -484,6 +488,12 @@ impl MeshStatusSource for MeshStatusAdapter {
             message: e.to_string(),
         })?;
         report.bound_addrs = self.bound.clone();
+        report.last_host_resume = crate::host_clock::last_resume(&self.host_resume).map(|r| {
+            proxenos_proto::ipc::HostResumeProto {
+                resumed_at: r.resumed_at,
+                slept_secs: r.slept_secs,
+            }
+        });
         Ok(report)
     }
 }
@@ -642,6 +652,8 @@ mod tests {
         bound: Vec<std::net::SocketAddr>,
         /// The daemon's tag-98 source, built the main.rs way (gortyn/2.2).
         mesh_status: MeshStatusAdapter,
+        /// The adapter's host-resume slot — the watch task's side of it.
+        host_resume: crate::host_clock::HostResumeSlot,
     }
 
     /// Bring up one full seat: kernel + supervisor (handler configured, a2a
@@ -726,7 +738,12 @@ mod tests {
         let client = supervisor.a2a_client();
         let status = supervisor.peer_status_client();
         let bound = supervisor.bound_sockets();
-        let mesh_status = MeshStatusAdapter::new(supervisor.mesh_status_client(), bound.clone());
+        let host_resume = crate::host_clock::HostResumeSlot::default();
+        let mesh_status = MeshStatusAdapter::new(
+            supervisor.mesh_status_client(),
+            bound.clone(),
+            host_resume.clone(),
+        );
         let token = CancellationToken::new();
         let run = tokio::spawn(supervisor.run(token.clone()));
         Seat {
@@ -740,6 +757,7 @@ mod tests {
             run,
             bound,
             mesh_status,
+            host_resume,
         }
     }
 
@@ -1147,7 +1165,11 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{addr:?} is not ip:port as bound: {e}"));
         }
 
-        let empty = MeshStatusAdapter::new(s.mesh_status.client.clone(), vec![]);
+        let empty = MeshStatusAdapter::new(
+            s.mesh_status.client.clone(),
+            vec![],
+            crate::host_clock::HostResumeSlot::default(),
+        );
         let none = tokio::time::timeout(PATIENCE, empty.status())
             .await
             .unwrap()
@@ -1158,6 +1180,52 @@ mod tests {
             "nothing captured ⇒ nothing reported: the loop never fills field 10"
         );
         assert_eq!(none.installed_epoch, filled.installed_epoch);
+
+        s.token.cancel();
+        s.run.await.unwrap();
+    }
+
+    /// Tag-98 field 11 is the ADAPTER's too, and read per CALL, not captured:
+    /// absent until the watch task records a wake, then exactly what it
+    /// recorded — on the same live adapter, with no rebuild in between.
+    #[tokio::test]
+    async fn mesh_status_adapter_reports_the_last_host_resume() {
+        let root = MeshRoot::generate();
+        let dir = tempfile::tempdir().unwrap();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let seed = [9u8; 32];
+        let members = vec![member_payload(
+            id,
+            "00000000-0000-4000-8000-0000000000da",
+            CapabilityKey::from_seed(&seed).public_bytes().to_vec(),
+        )];
+        let snap = snapshot_bytes(&root, 1, &members);
+        let s = seat(dir.path(), &root, &snap, Some(seed), vec![], false).await;
+
+        let before = tokio::time::timeout(PATIENCE, s.mesh_status.status())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(before.enabled);
+        assert_eq!(before.last_host_resume, None, "no wake seen yet");
+
+        *s.host_resume.lock().unwrap() = Some(crate::host_clock::HostResume {
+            resumed_at: "2026-09-26T18:33:51Z".to_string(),
+            slept_secs: 34_200,
+        });
+        let after = tokio::time::timeout(PATIENCE, s.mesh_status.status())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            after.last_host_resume,
+            Some(proxenos_proto::ipc::HostResumeProto {
+                resumed_at: "2026-09-26T18:33:51Z".to_string(),
+                slept_secs: 34_200,
+            })
+        );
 
         s.token.cancel();
         s.run.await.unwrap();

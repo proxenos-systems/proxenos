@@ -1881,6 +1881,7 @@ async fn query_mesh_status_gates_and_relays_the_report() {
         endpoint_id: vec![0xaa; 32],
         local_capability_pubkey: vec![],
         bound_addrs: vec![],
+        last_host_resume: None,
         installed_epoch: 3,
         members: vec![proto::MeshMemberProto {
             device_uuid: "dev-odin".to_string(),

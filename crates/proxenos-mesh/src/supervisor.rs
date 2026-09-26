@@ -3795,6 +3795,8 @@ impl SupervisorCore {
             // loop never carries them (they are transport facts fixed at
             // start, not loop state).
             bound_addrs: Vec::new(),
+            // The host's last wake is the daemon adapter's too (field 11).
+            last_host_resume: None,
             device_uuid: set
                 .device_uuid_of(&self.local_id)
                 .unwrap_or_default()

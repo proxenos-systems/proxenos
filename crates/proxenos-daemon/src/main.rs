@@ -1589,7 +1589,11 @@ async fn main() -> anyhow::Result<()> {
 
     // Logs `host_resumed` when the host was asleep, so the relay and peer
     // resets every wake produces are attributable. On every seat, mesh or not.
-    tasks.spawn(host_clock::resume_watch_task(shutdown.clone()));
+    let host_resume = host_clock::HostResumeSlot::default();
+    tasks.spawn(host_clock::resume_watch_task(
+        host_resume.clone(),
+        shutdown.clone(),
+    ));
 
     // v1.0/phase-2 (2.4): the periodic pool-registry reconcile — the daemon's
     // first background task (cross-platform; plain HTTP, not a sandbox backend).
@@ -1836,6 +1840,9 @@ async fn main() -> anyhow::Result<()> {
                 // same-host peer can discover this seat's port without
                 // scraping logs.
                 supervisor.bound_sockets(),
+                // The last host wake rides tag 98 (field 11), so the app can
+                // show why this seat's peers all went `gone` at once.
+                host_resume.clone(),
             )));
         // gortyn/2.1 P2-2: the outbound ssh dial seam — wired whenever mesh
         // is on (the mesh_status discipline, NOT gated on serve_ssh: a
