@@ -488,11 +488,16 @@ impl MeshStatusSource for MeshStatusAdapter {
             message: e.to_string(),
         })?;
         report.bound_addrs = self.bound.clone();
-        report.last_host_resume = crate::host_clock::last_resume(&self.host_resume).map(|r| {
-            proxenos_proto::ipc::HostResumeProto {
-                resumed_at: r.resumed_at,
-                slept_secs: r.slept_secs,
-            }
+        // A poisoned lock still holds a whole value — the watch task only
+        // ever replaces it — so reading through the poison is safe.
+        let last = self
+            .host_resume
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        report.last_host_resume = last.map(|r| proxenos_proto::ipc::HostResumeProto {
+            resumed_at: r.resumed_at,
+            slept_secs: r.slept_secs,
         });
         Ok(report)
     }

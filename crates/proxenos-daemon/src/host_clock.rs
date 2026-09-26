@@ -54,12 +54,6 @@ pub(crate) struct HostResume {
 /// and the mesh-status adapter. RAM-only: a restart forgets it.
 pub(crate) type HostResumeSlot = Arc<Mutex<Option<HostResume>>>;
 
-/// Read the slot. A poisoned lock still holds a whole value — the writer
-/// only ever replaces it — so reading through the poison is safe.
-pub(crate) fn last_resume(slot: &HostResumeSlot) -> Option<HostResume> {
-    slot.lock().unwrap_or_else(PoisonError::into_inner).clone()
-}
-
 /// The time the host spent suspended between two readings, if it clears
 /// [`MIN_SUSPEND_GAP`]. `wall_elapsed` is `None` when the wall clock went
 /// backwards — a clock step, never a suspend.
