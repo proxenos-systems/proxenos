@@ -493,8 +493,9 @@ async function resolveCandidates(opts, config, endpoint) {
 }
 
 // Whether a failed candidate hands over to the next. Proxenos answers "not servable here"
-// with 404 (no eligible pool / not a known model — a stopped unit, in milliseconds) or 502
-// (every candidate backend unreachable, a peer refusal); an engine's own 5xx, a 403 grant
+// with 404 (no eligible pool / not a known model — a stopped unit, in milliseconds), 503
+// (served only by a mesh peer that is asleep or offline) or 502 (every candidate backend
+// unreachable, a peer refusal); an engine's own 5xx, a 403 grant
 // denial, a 429, or a context-window refusal mean THIS model can't take the request. The
 // window refusal is matched on its text whatever the status: vLLM's /v1/messages relays it
 // as a 500 `internal_error` (measured 2026-09-15), other engines as a 400. 413 is proxd's

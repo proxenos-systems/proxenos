@@ -9,6 +9,18 @@ the commit that makes it: what changed, and what an operator has to do about
 it. The commit that bumps the workspace version moves those entries under a new
 `## <version> — <date>` heading.
 
+## Unreleased
+
+### Changed
+
+- **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
+  When every pool for the requested model sits on a peer that is asleep or
+  offline, the inference endpoint answers `503` naming the peer (for example
+  "model `qwen` is served only by mesh peer odin (c41d6486), unreachable right
+  now"). The old `404 no eligible pool for this model` read as a pool-config
+  fault, and clients never retry a 404; they do retry a 503. The remaining
+  `404`'s count now covers only pools for the requested model. Nothing to do.
+
 ## 0.27.1 — 2026-09-24
 
 ### Added

@@ -41,7 +41,10 @@ Error bodies are flavor-correct everywhere (`EndpointError` is the single
 source: OpenAI `{"error":{...}}` vs Anthropic `{"type":"error",...}`), and a
 `NoEligiblePool` whose near-misses include hosted pools names the
 `allow_hosted` escape (single-operator v1: topology disclosure to the
-operator's own sandboxes is acceptable and useful).
+operator's own sandboxes is acceptable and useful). A model whose only
+eligible pools sit on mesh peers that are gone or stale
+(`FilterStage::PeerUnreachable`) is a `503` naming those peers, not a `404`:
+the condition clears when the peer reconnects, and clients retry a 5xx.
 
 ## Two ingress sources, one seam
 

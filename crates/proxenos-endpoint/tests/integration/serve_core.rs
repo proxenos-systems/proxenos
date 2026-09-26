@@ -1085,6 +1085,78 @@ async fn dialer_none_makes_the_remote_arm_structurally_dead() {
     shutdown.cancel();
 }
 
+/// A model served ONLY by a peer that has gone (a laptop seat asleep, a box
+/// offline) is a retryable 503 naming the peer — never the "no eligible pool"
+/// 404, which reads as a pool-config fault and which clients never retry. The
+/// same fleet PRESENT dials and serves (the control): only presence differs.
+#[tokio::test]
+async fn a_model_only_on_a_gone_peer_is_a_503_naming_the_peer() {
+    let h = Harness::new().await;
+    let remote_bid = bid(6);
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        remote_bid,
+        &[(pid(6), "odin-only-model", (0.0, 0.0))],
+    );
+    let dialer = Arc::new(FakeDialer {
+        behavior: DialBehavior::Ok(vec![Ok(b"{\"ok\":true}")]),
+        recorded: Mutex::new(None),
+        router_state: h.router_state.clone(),
+        remote_backend: remote_bid,
+        dials: AtomicU32::new(0),
+    });
+    let mut state = h.state(PolicyPreset::PreferLocal);
+    state.fleet_view = Some(fleet.clone());
+    state = state.with_mesh_dialer(dialer.clone());
+    let (base, shutdown, _h1) = serve(state).await;
+    let client = reqwest::Client::new();
+
+    // Control: present, it routes to the peer.
+    let resp = client
+        .post(format!("{base}/v1/chat/completions"))
+        .body(body_bytes("odin-only-model", false))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(dialer.dials.load(Ordering::SeqCst), 1);
+
+    // The peer goes: its slice stays (never pruned) but is not present.
+    fleet.sync_presence(&std::collections::HashMap::new());
+    for (path, message_of) in [
+        (
+            "/v1/chat/completions",
+            (|b: &serde_json::Value| b["error"]["message"].clone()) as fn(&_) -> _,
+        ),
+        ("/v1/messages", |b: &serde_json::Value| {
+            assert_eq!(b["type"], "error");
+            b["error"]["message"].clone()
+        }),
+    ] {
+        let resp = client
+            .post(format!("{base}{path}"))
+            .body(body_bytes("odin-only-model", false))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 503, "{path}");
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["error"]["type"], "api_error", "{path}");
+        let message = message_of(&body);
+        let message = message.as_str().unwrap();
+        assert!(
+            message.contains("`odin-only-model`") && message.contains("odin (0d3f-odi)"),
+            "{path}: {message}"
+        );
+    }
+    // Refused at routing: the gone peer was never dialed.
+    assert_eq!(dialer.dials.load(Ordering::SeqCst), 1);
+    assert_eq!(h.router_state.in_flight(&remote_bid), 0);
+
+    shutdown.cancel();
+}
+
 #[tokio::test]
 async fn remote_mid_buffer_death_is_the_same_502_never_a_retry() {
     let h = Harness::new().await;

@@ -25,7 +25,7 @@ const ok = (text) => (body) => ({
   json: { type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 3, output_tokens: 5 } },
 });
 const refuse = (status, type, message) => () => ({ status, json: { type: 'error', error: { type, message } } });
-const noPool = refuse(404, 'not_found_error', 'no eligible pool for this model (7 candidate(s) filtered out)');
+const noPool = refuse(404, 'not_found_error', 'no eligible pool for this model (1 matching pool(s) filtered out)');
 
 // A stub endpoint: `routes` maps a wire model id to a handler returning the response;
 // every POSTed body is recorded in `seen`, and GET /v1/models lists `listed`.
