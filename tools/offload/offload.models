@@ -43,16 +43,32 @@ profile *qwen3*          chat_template_kwargs.enable_thinking=false
 profile local/draft      chat_template_kwargs.enable_thinking=false
 profile local/digest     chat_template_kwargs.enable_thinking=false
 
+# Qwen3.8-Flash-Next on odin's vLLM: the model card's NON-thinking sampling. Without it
+# the engine applies the checkpoint's generation_config, which carries the THINKING-mode
+# values (temperature 1.0, top_p 0.95) while thinking is off. Measured 2026-09-26 (blinded
+# Opus critic, 11 inputs x 3 samples): +0.6 to +0.85 on the critic scale, and a tighter
+# sample-to-sample spread (output-length SD 252 -> 186 tokens over 5 samples an input).
+# The card's presence_penalty=1.5 is left out: vLLM's /v1/messages drops it. Exact id on
+# purpose: the Mac's oMLX copy would match a *flash-next* glob, and whether oMLX accepts
+# top_k is unmeasured.
+profile qwen3.8-flash-next-vllm  temperature=0.7 top_p=0.8 top_k=20
+
 # --- tasks -------------------------------------------------------------------------
-# GPU first: the named ids are the calibrated picks (gpt-oss-120b runs solo on odin's
-# card, so it and the Qwen pair are never up together — their order is moot); *-vllm
-# catches any other vLLM unit the fleet serves; the Mac's oMLX alias is the floor.
+# GPU first: the named ids are the calibrated picks; *-vllm catches any other vLLM unit
+# the fleet serves; the Mac's oMLX alias is the floor. Flash-Next and gpt-oss-120b each
+# run solo on odin's card, so they and the Qwen pair (27B + 35B-A3B) are never up
+# together and their order is moot; within the pair, order decides. Calibrated
+# 2026-09-26 on the current templates (blinded Opus critic; scores relative to an Opus
+# draft of the same input, 0 = Opus): drafts: Flash-Next -0.7, qwen3.8-27B -1.2,
+# qwen3.6-35B -2.4, gpt-oss-120b -3.2; summaries: qwen3.8-27B -1.1, Flash-Next -1.9,
+# gpt-oss-120b -2.4, qwen3.6-35B -2.6. So the 27B summarizes ahead of the 35B, which it
+# beat on all five summary inputs.
 # frigg's llama.cpp gpt-oss-20b (Arc B50) is absent on purpose: measured 2026-09-15 it
 # lost to the floor on critic score for every task and on speed for large inputs, and it
 # runs 2–8× slower than the Mac's own gpt-oss-20b. To keep load off a laptop anyway, put
 # it in the per-machine layer, e.g. `task draft-commit … gpt-oss-20b local/draft`.
 
-task draft-commit    gpt-oss-120b-vllm  qwen3.8-27b-vllm  *-vllm  local/draft
-task draft-pr        gpt-oss-120b-vllm  qwen3.8-27b-vllm  *-vllm  local/draft
-task summarize       qwen3.6-35b-a3b-vllm  *-vllm  local/digest
+task draft-commit    qwen3.8-flash-next-vllm  qwen3.8-27b-vllm  gpt-oss-120b-vllm  *-vllm  local/draft
+task draft-pr        qwen3.8-flash-next-vllm  qwen3.8-27b-vllm  gpt-oss-120b-vllm  *-vllm  local/draft
+task summarize       qwen3.8-27b-vllm  qwen3.8-flash-next-vllm  qwen3.6-35b-a3b-vllm  *-vllm  local/digest
 task summarize.long  local/digest-long
