@@ -55,7 +55,7 @@ Nothing model-specific lives in the CLI or in the commands that call it. **`offl
 (beside the CLI) is the one place model names live, in two kinds of line:
 
 ```
-profile gpt-oss-*-vllm   reasoning_effort=high max_tokens=4096
+profile gpt-oss-*-vllm   output_config.effort=medium max_tokens=4096
 profile *qwen3*          chat_template_kwargs.enable_thinking=false
 task    draft-commit     gpt-oss-120b-vllm  qwen3.8-27b-vllm  *-vllm  local/draft
 ```

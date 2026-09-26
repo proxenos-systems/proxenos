@@ -328,11 +328,13 @@ function setKnob(target, dottedKey, raw, label) {
     if (typeof o[seg] !== 'object' || o[seg] === null) o[seg] = {};
     o = o[seg];
   }
-  o[segs[segs.length - 1]] = /^\d+$/.test(raw) ? Number(raw) : raw === 'true' ? true : raw === 'false' ? false : raw;
+  // Numbers go out as JSON numbers, decimals included: sampling knobs (temperature=0.7) are
+  // floats, and an engine is free to reject — or silently mis-handle — a numeric string.
+  o[segs[segs.length - 1]] = /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw === 'true' ? true : raw === 'false' ? false : raw;
 }
 
 // Per-candidate body annotations on a model id: `id@k=v[@k=v…]`, e.g.
-// `gpt-oss-120b-vllm@reasoning_effort=high`. The bare id goes on the wire as `model`;
+// `gpt-oss-120b-vllm@output_config.effort=low`. The bare id goes on the wire as `model`;
 // each k=v lands in the request body, so a one-off run can carry an engine knob without
 // touching offload.models. A part WITHOUT '=' stays part of the id — LM Studio variant
 // ids legitimately contain '@' (`…@4bit`). `suffix` is the annotation text, re-attached

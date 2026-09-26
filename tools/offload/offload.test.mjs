@@ -198,6 +198,30 @@ test('profiles stack by glob; inline beats a profile; a profile max_tokens is a 
   });
 });
 
+// vLLM's /v1/messages reads reasoning effort only from output_config.effort; a top-level
+// reasoning_effort is dropped without an error, so a profile that sets it changes nothing.
+test('the shipped gpt-oss profile names its effort where /v1/messages reads it', async () => {
+  await withRig({ 'gpt-oss-120b-vllm': ok('ok') }, [], null, async ({ s, run }) => {
+    const r = await run(['run', '--task', 'draft-commit', '--model', 'gpt-oss-120b-vllm'], { env: { OFFLOAD_MODELS_FILE: path.join(HERE, 'offload.models') } });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(s.seen[0].output_config, { effort: 'medium' });
+    assert.equal('reasoning_effort' in s.seen[0], false);
+  });
+});
+
+test('profile and inline knobs send numbers as JSON numbers, decimals included', async () => {
+  const config = 'profile gpu-a-vllm temperature=0.7 top_k=20 min_p=-0.5 tag=1.2.3\ntask draft-commit gpu-a-vllm@top_p=0.8\n';
+  await withRig({ 'gpu-a-vllm': ok('ok') }, [], config, async ({ s, run }) => {
+    assert.equal((await run(['run', '--task', 'draft-commit'])).code, 0);
+    const [body] = s.seen;
+    assert.equal(body.temperature, 0.7);
+    assert.equal(body.top_p, 0.8);
+    assert.equal(body.top_k, 20);
+    assert.equal(body.min_p, -0.5);
+    assert.equal(body.tag, '1.2.3');
+  });
+});
+
 test('--model and OFFLOAD_MODEL override the task line', async () => {
   await withRig({ 'b-model': ok('ok') }, [], 'task draft-commit from-config\n', async ({ s, run }) => {
     assert.equal((await run(['run', '--task', 'draft-commit', '--model', 'a-vllm,b-model'])).code, 0);
