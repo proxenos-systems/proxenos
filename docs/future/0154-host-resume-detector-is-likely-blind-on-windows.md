@@ -12,7 +12,8 @@
 > line, so the relay and peer resets after its wake stay unattributed.
 > **Trigger:** a Windows laptop seat, or a Windows seat whose resets need
 > attributing.
-> **Related:** `docs/architecture/endpoint.md` (the unreachable-peer `503`).
+> **Related:** `tools/selfhost/README.md` §A laptop seat and sleep,
+> `docs/architecture/endpoint.md` (the unreachable-peer `503`).
 
 ## What is known
 

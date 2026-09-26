@@ -82,6 +82,41 @@ the service definition itself never changes:
   Note a `--user` service runs only while you're logged in unless you enable
   lingering (`loginctl enable-linger $USER`) — fine for a dev dogfood box.
 
+## A laptop seat and sleep
+
+A seat is only on the mesh while its host is awake. When a laptop sleeps, its
+peers time out its connections and the relay drops its session; nothing is
+wrong with either. Each wake then logs a burst that reads like a relay fault:
+
+```
+INFO mesh: host_resumed slept_secs=482 resumed_at=2026-09-26T17:06:21Z
+WARN … relay-actor: Lost connection to relay server: … Connection reset by peer (os error 54)
+INFO mesh: conn_closed peer=… reason=transport_error("reset by peer")
+```
+
+The `host_resumed` line is the cause; the resets are the peers and the relay
+refusing connections they already gave up on. The seat reconnects within a
+few seconds of each wake. A lid-closed Mac also makes short scheduled
+"DarkWake"s through the night, so expect a burst every few minutes, some on a
+fixed minute of the hour. The Fleet pane's "Host last woke" row shows the
+same fact, and while a seat sleeps, other seats' requests for a model only it
+serves get a `503` naming it rather than a `404`. Windows seats may not log
+the line ([future/0154](../../docs/future/0154-host-resume-detector-is-likely-blind-on-windows.md)).
+
+To confirm on macOS, match the times in `pmset -g log | grep -E 'DarkWake|Wake from|Entering Sleep'`
+(local time) against the log (UTC).
+
+To keep a Mac seat online with the lid closed:
+
+- **Clamshell mode**: power, an external display, and an external keyboard or
+  mouse keep a closed MacBook awake. A Thunderbolt connection that powers the
+  Mac but drives no display does not.
+- `caffeinate -i` (which some tools, Claude Code among them, run while busy)
+  only blocks *idle* sleep and does not stop lid-closed sleep.
+- `sudo pmset -a disablesleep 1` blocks all sleep, lid-closed included. It is
+  undocumented, applies to the whole machine, and stays set until
+  `sudo pmset -a disablesleep 0`.
+
 ## Test isolation (no cargo-nextest collision)
 
 The dogfood daemon runs from the *real* per-user environment, so it shares some
