@@ -25,10 +25,15 @@
 
 # --- profiles ----------------------------------------------------------------------
 
-# gpt-oss on vLLM: harmony reasoning lands in a separate field, and HIGH effort needs
-# room left to answer. Scoped to -vllm ids: whether oMLX honors reasoning_effort is
+# gpt-oss on vLLM: harmony reasoning lands in a separate field. vLLM's /v1/messages (the
+# route offload calls) reads effort ONLY from output_config.effort — a top-level
+# reasoning_effort is dropped without an error — so the effort is named where it is read.
+# MEDIUM, not HIGH: measured 2026-09-26 over 110 drafts each, HIGH truncated 35% of them
+# at this budget with a 44 s median; MEDIUM truncated none at 12 s. MEDIUM is also what
+# every earlier calibration of this arm actually ran, since the old top-level knob never
+# reached the engine. Scoped to -vllm ids: whether oMLX honors an effort knob is
 # unmeasured, so its gpt-oss arm keeps its old request shape.
-profile gpt-oss-*-vllm   reasoning_effort=high max_tokens=4096
+profile gpt-oss-*-vllm   output_config.effort=medium max_tokens=4096
 
 # Qwen3.x thinking models: the nested template switch is the one oMLX honors (top-level
 # enable_thinking is silently ignored). Harmless on the non-thinking Qwen3 instructs.

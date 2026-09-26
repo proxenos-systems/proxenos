@@ -332,7 +332,7 @@ function setKnob(target, dottedKey, raw, label) {
 }
 
 // Per-candidate body annotations on a model id: `id@k=v[@k=v…]`, e.g.
-// `gpt-oss-120b-vllm@reasoning_effort=high`. The bare id goes on the wire as `model`;
+// `gpt-oss-120b-vllm@output_config.effort=low`. The bare id goes on the wire as `model`;
 // each k=v lands in the request body, so a one-off run can carry an engine knob without
 // touching offload.models. A part WITHOUT '=' stays part of the id — LM Studio variant
 // ids legitimately contain '@' (`…@4bit`). `suffix` is the annotation text, re-attached

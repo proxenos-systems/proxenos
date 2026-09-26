@@ -198,6 +198,17 @@ test('profiles stack by glob; inline beats a profile; a profile max_tokens is a 
   });
 });
 
+// vLLM's /v1/messages reads reasoning effort only from output_config.effort; a top-level
+// reasoning_effort is dropped without an error, so a profile that sets it changes nothing.
+test('the shipped gpt-oss profile names its effort where /v1/messages reads it', async () => {
+  await withRig({ 'gpt-oss-120b-vllm': ok('ok') }, [], null, async ({ s, run }) => {
+    const r = await run(['run', '--task', 'draft-commit', '--model', 'gpt-oss-120b-vllm'], { env: { OFFLOAD_MODELS_FILE: path.join(HERE, 'offload.models') } });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(s.seen[0].output_config, { effort: 'medium' });
+    assert.equal('reasoning_effort' in s.seen[0], false);
+  });
+});
+
 test('--model and OFFLOAD_MODEL override the task line', async () => {
   await withRig({ 'b-model': ok('ok') }, [], 'task draft-commit from-config\n', async ({ s, run }) => {
     assert.equal((await run(['run', '--task', 'draft-commit', '--model', 'a-vllm,b-model'])).code, 0);
