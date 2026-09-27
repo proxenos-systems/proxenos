@@ -541,21 +541,33 @@ state at the pre-check comes before step 7 and writes `denied`. A pin removed
 or a store fault arising later is a step-8 refusal, not a retroactive denial.
 
 **Two doors, one dialer.** The branch reuses the host door's (tag 102) dialer,
-capability class and pin store. It differs in exactly **one behaviour**: an
-unpinned seat is refused, before any mesh contact, instead of being dialed and
-pinned. That holds because P5-15 gives the host door the self-target rung it
-lacked (the 2026-09-27 design review's F4). The table below is pinned against
-both doors (P5-2c):
+capability class and pin store. Their trust policy differs in exactly **one
+behaviour**: an unpinned seat is refused, before any mesh contact, instead of
+being dialed and pinned. That holds because P5-15 gives the host door the
+self-target rung it lacked (the 2026-09-27 design review's F4).
+
+Two further differences are not trust policy, and are recorded as such (the
+Codex review's Q2; the operator's ruling):
+- **Rung order.** The host door checks the seam before the capability; the
+  branch checks its capabilities first. This changes only which refusal wins,
+  and only when two faults coincide. Neither ladder is reordered; each door's
+  own precedence is pinned.
+- **The cap** is the branch's alone (decision 5). Its untrusted caller is the
+  sandbox, not the operator's own door.
+
+The table below is pinned against both doors (P5-2c):
 
 | Rung | Host door (tag 102) | Egress branch |
 |---|---|---|
+| rung order | uuid → service → self (P5-15) → seam → pin store → capability → dial → pin | policy → capabilities (6, 6a) → seam → self → pin read → cap → `allowed` → dial → verify |
 | capability | client-supplied `SshDial`, ownership pre-check, `calling_sandbox: None` | registry-held pre-issued `SshDial`, `calling_sandbox` set |
 | seam unset | `unavailable` | 403 `mesh_unavailable` |
 | self target | `bad_request`, before the seam (P5-15) | 403 `mesh_self_target` |
-| **unpinned** | **dial, then pin on first contact (host-side TOFU)** | **403 `mesh_seat_unpinned`, no mesh contact — the one divergence** |
+| **unpinned** | **dial, then pin on first contact (host-side TOFU)** | **403 `mesh_seat_unpinned`, no mesh contact — the one trust-policy divergence** |
 | dial errors | the documented map (`not_found` / `unavailable` / `permission_denied` / `internal`) | 502 |
 | mismatch | `permission_denied` with the `ssh-keygen -R`-style remedy | 502 |
 | pin-store fault | `internal` after the dial | 403 `internal` at the local read; 502 if verification faults after the dial |
+| per-sandbox cap | none | 403 `mesh_stream_limit` (4; decision 5) |
 
 **Audit.**
 - **No new kind:** registered kinds stay **60**.
@@ -850,8 +862,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       yields 502 plus an unclean zero-byte close, with no pin write; include
       invalid served material and assert the admitted stream is dropped;
     - a declared seat splices both ways;
-    - **the two-door table above, run against both doors, with its single
-      divergence row.**
+    - **the two-door table above, run against both doors:** its one
+      trust-policy divergence row, the branch-only cap, and each door's own
+      precedence where two faults coincide.
 
 - **P5-4 — attribution.**
   - **The dialer's row.** `SshDialer::open_ssh` gains `actor_sandbox`.
@@ -1179,12 +1192,15 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
   are refused at use; the general protocol examples do not admit them.
 - **§Mesh, "The fleet-SSH dial door":** "The dial ladder runs from two doors —
   tag 102 and the egress branch — with one dialer, one capability class and
-  one pin store, and ONE behavioural divergence: the branch refuses an
-  unpinned seat before any mesh contact, where the door dials and pins." The
-  tag-102 ladder gains a self-target rung after UUID and service validation
-  and before the seam (`bad_request`), preserving the other rungs' order,
-  codes and messages. Update the mirrored refusal ladder in
-  `proto/ipc.proto` in the same close-text change; no wire field changes.
+  one pin store, and ONE trust-policy divergence: the branch refuses an
+  unpinned seat before any mesh contact, where the door dials and pins. The
+  branch alone carries the per-sandbox cap, and it checks its capabilities
+  before the seam, where the door checks the seam first; each door's
+  precedence is its own, and pinned." The tag-102 ladder gains a self-target
+  rung after UUID and service validation and before the seam
+  (`bad_request`), preserving the other rungs' order, codes and messages.
+  Update the mirrored refusal ladder in `proto/ipc.proto` in the same
+  close-text change; no wire field changes.
 - **§Mesh, "The ssh host-key pin store":** scope "no entry → pinned" and
   "entry removed → the next dial re-pins" to the host dial door. The branch
   refuses an absent pin at its local pre-check and never writes. A pin
@@ -1219,7 +1235,9 @@ Each is stated under its decision. In summary:
   - F4: documenting two divergences instead of P5-15.
 - **Codex review rulings (2026-09-27):**
   - Q1: a slot that follows the caller, bounding only the CONNECTs being
-    served.
+    served;
+  - Q2: reordering one door's ladder, or giving the host door a cap, to make
+    "one divergence" literally true.
 
 ## Risks
 
@@ -1235,8 +1253,9 @@ Each is stated under its decision. In summary:
   - The target's sweep reacts only to admission revocation.
 - **A resolver fallback would make `.mesh` a DNS name.** P5-1a and P5-2a are
   the guards, and 5.1 closes today's exposure.
-- **The ladder forks.** Two doors, one table, one divergence (P5-2c), kept
-  true by P5-15.
+- **The ladder forks.** Two doors, one table, one trust-policy divergence
+  (P5-2c), kept true by P5-15. The rung order and the cap differ by design
+  (the Codex review's Q2), and each is pinned.
 - **A sandbox can crowd a seat:** the cap and its residuals (P5-7).
 - **The leg-B arming window.** At `on`, odin-dev refuses every brokered sign
   without a record. The window is scheduled, carries records for anything that
