@@ -5,8 +5,10 @@
 > drafts; phase 4 re-partitioned out of phase 3 on 2026-09-04: phase 3 is the
 > sandbox door, phase 4 is mesh agent forwarding + the joint demo); phases 1–4
 > CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on
-> 2026-09-15, `0.27.0` on 2026-09-23); **gortyn/phase-5 (sandbox → mesh SSH) is a
-> DRAFT**, chosen 2026-09-24 and not yet planned. `gortyn/phase-1` is
+> 2026-09-15, `0.27.0` on 2026-09-23); **gortyn/phase-5 (sandbox → mesh SSH)
+> is
+> PLANNED**: chosen 2026-09-24, decisions locked 2026-09-26, nothing built.
+> `gortyn/phase-1` is
 > the producer every SSH phase consumes, and each consumed it on the real
 > fleet — phase 2's admission class, phase 3's signing class under the seq-4
 > ceremony that first carried `ssh-signing` grants, and phase 4's forwarded
@@ -62,8 +64,11 @@ phase-1  capability grant model  (producer: record family, verifier, ledger, reg
    ├──────────────► phase-2  SSH stream bridge   (consumer: ssh-admission class)
    └──────────────► phase-3  ssh-agent brokering (consumer: ssh-signing class)
                         │
-                        └──► phase-4  mesh agent forwarding + the joint demo
-                                      (the shared phase-2/3 capstone artifact)
+                        ├──► phase-4  mesh agent forwarding + the joint demo
+                        │             (the shared phase-2/3 capstone artifact)
+                        └──► phase-5  sandbox → mesh SSH (phase-2's dialer and
+                                      pins behind the egress proxy; phase-3's
+                                      brokered signature)
 ```
 
 Phase-1's increment-0 spike (gates G1–G6) proves one shared verify path across
@@ -148,18 +153,41 @@ forward risk (a `/1` wire that a prompt later invalidates) is closed by five
 normative conditions in the PRD's locked decision 1; the reverse risk has no
 such fix. No track reshape, so no ADR.
 
-### gortyn/phase-5 — sandbox → mesh SSH — **DRAFT** ([PRD](phase-5-sandbox-mesh-ssh.md))
+### gortyn/phase-5 — sandbox → mesh SSH — **PLANNED** ([PRD](phase-5-sandbox-mesh-ssh.md))
 
-A sandboxed agent reaches a fleet seat over SSH: a recipe declares
-`<uuid>.mesh`, the CONNECT egress proxy hands it to the same mesh dialer the
-host door uses, under the same ladder, and the sandbox's ssh verifies the seat
-against the host's pin store. No new wire or format; admission stays the
-dialing seat's. Drafted from the Hermes demo's roadmap (2026-09-24,
-`results/hermes-demo.md`); planned next.
+A sandboxed agent reaches a fleet seat over SSH:
+- a recipe declares `<uuid>.mesh`;
+- the CONNECT egress proxy hands it to the same mesh dialer the host door
+  uses, never to the resolver;
+- the branch and the sandbox's ssh both verify the seat against the host's pin
+  store, and the branch never writes a pin;
+- admission stays the dialing seat's `ssh-admission` grant.
+
+Drafted from the Hermes demo's roadmap (2026-09-24, `results/hermes-demo.md`).
+
+*Decisions locked 2026-09-26* (the PRD's §Locked decisions):
+- **Surface.** No new wire field, IPC tag, capability tag, audit kind or proto
+  field; four appended network reasons (the `mesh_*` refusals).
+- **Gating.**
+  - Recipe-only: a raw create is refused.
+  - Launch is refused unless the dialing seat is armed `on`, so the
+    per-destination signing record binds wherever the path exists.
+- **Bounds.** A per-sandbox cap of 4 concurrent `.mesh` streams.
+- **Grants.**
+  - Every standing `ssh-admission` record is re-approved once, at ONE ceremony
+    that also carries the certs refresh owed by 2026-10-17.
+  - Seat-scoped admission is accepted; ADR 0031 decision 2 is the successor.
+- **Milestones.**
+  - gortyn/5.1: the declaration, inert.
+  - gortyn/5.2: pins.
+  - gortyn/5.3: the branch, whose ship gate is a code-complete security
+    review.
+  - gortyn/5.4: live legs on AVF (mac-dev) and the container tier (odin-dev,
+    armed for a window), then the close at `0.28.0`.
 
 *Sequencing decided 2026-09-24, ahead of the live factor channel:* the
 dev-sandbox runbook and the Hermes demo are live demand for it, the live
-channel's entry gate has not fired, it changes no frozen surface, and it adds
+channel's entry gate has not fired, it changes no wire surface, and it adds
 a requester shape — a sandbox on the seat itself signing for a fleet hop —
 that the live channel's prompt should be designed with in hand, the
 2026-09-17 argument again.
@@ -195,8 +223,10 @@ that the live channel's prompt should be designed with in hand, the
   phase 2's Windows-TARGET carve-out (the Windows seats still answer on :22);
   phase 3's decision 8 (no named-pipe upstream client for
   `\\.\pipe\openssh-ssh-agent`, and the HCS tier refuses the agent directive
-  typed); and phase 4, where a Windows seat neither serves nor dials
-  `proxenos/agent/1`. Smallest first step: a Windows KEY-HOLDING seat needs
+  typed); phase 4, where a Windows seat neither serves nor dials
+  `proxenos/agent/1`; and phase 5, where the HCS tier refuses a `.mesh`
+  destination typed at create. Smallest first step: a Windows KEY-HOLDING seat
+  needs
   only the named-pipe upstream client — the door's driver is already generic
   over its socket. A Windows dialing seat needs the HCS agent door, a
   host-side named-pipe door, and `proxenos-ssh enable` writing a pipe-path
