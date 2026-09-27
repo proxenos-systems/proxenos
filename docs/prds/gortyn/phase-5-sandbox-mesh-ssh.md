@@ -270,6 +270,14 @@ draft's open-call number is in brackets.
      uses the existing `internal` reason. The dial's errors and post-dial
      verification refusals stay at step 8, including a pin removed or a store
      fault arising after the pre-check.
+   - *Amended 2026-09-27 (the Codex review's Q1; the operator's ruling).* The
+     slot belongs to the dial's WORK, not to its caller.
+     - A caller cancelled before the dial is enqueued frees it at once.
+     - After enqueue, it frees only when the dial fails or the stream it
+       produced drops, even a stream orphaned by a cancelled caller.
+     - Otherwise a dial timeout or a teardown abort, both plausible later
+       additions, would free slots while their dials still ran. The cap would
+       then stop bounding the shared connection it exists for.
    - **Evidence.** The number is a hypothesis until 5.4 measures
      `remote-gate`'s peak live (clause 2).
    - **Rejected:** a 502 after the `allowed` row: no new string, but the audit
@@ -521,7 +529,7 @@ one trailing dot stripped.
 | 6b | the seam unset (mesh off) | 403 `denied{mesh_unavailable}` |
 | 6c | the target is the local seat (a RAM read; an absent seat uuid skips the rung and subsequent rungs determine the outcome) | 403 `denied{mesh_self_target}` |
 | 6d | local pin read: the store holds no key for the uuid, or cannot be read/parsed (a fault is never an absent pin; no mesh contact) | 403 `denied{mesh_seat_unpinned}` for no key; 403 `denied{internal}` for a fault |
-| 6e | the per-sandbox cap (4), held for the stream's life | 403 `denied{mesh_stream_limit}` |
+| 6e | the per-sandbox cap (4), held by the dial's work and then the stream, never by the caller (decision 5) | 403 `denied{mesh_stream_limit}` |
 | 7 | `network.connection_allowed` + the `network_connections` row | — |
 | 8 | **never the resolver.** The dial and its error map, then verify-only served keys vs freshly read pins; a mismatch, now-absent pin or verification fault drops the stream pre-splice | 502 + `network.connection_closed{clean_close = false}`, zero bytes |
 | 9 | the 200, `copy_bidirectional` | as TCP egress |
@@ -803,9 +811,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       dialer is installed. Only the dialer needs it; the pin store exists
       before the proxies.
     - It exposes a LOCAL pre-check (self target, unpinned, pin-read fault),
-      which makes no mesh contact, and the dial. The adapter maps kernel pin
-      errors to the sandbox-facing local `internal` refusal; the sandbox
-      crate does not import kernel types.
+      which makes no mesh contact, and the dial, which takes the cap's owned
+      permit (P5-7). The adapter maps kernel pin errors to the sandbox-facing
+      local `internal` refusal; the sandbox crate does not import kernel
+      types.
     - "Seam unset" is the slot being empty.
   - **The adapter.** The daemon's adapter wraps:
     - `MeshSshDialer`;
@@ -867,18 +876,31 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P5-7 — the per-sandbox `.mesh` stream cap** (row 6e; decision 5).
   - **The constant.** A per-sandbox count of concurrent `.mesh` streams,
     capped at **4**. It is acquired after the capability and local rungs, the
-    last rung before step 7, and held for the stream's whole life, tunnel
-    included.
-  - **Release.** On close, on a step-8 refusal, on a failed 200, and on task
-    cancellation.
-  - **The shape** (the design review's F8; a hypothesis).
+    last rung before step 7, and held for the dial's work and then the
+    stream's whole life, tunnel included.
+  - **Release** (decision 5's Q1 amendment). On close, on a step-8 refusal,
+    and on a failed 200. A caller cancelled BEFORE the dial is enqueued
+    releases at once. One cancelled AFTER enqueue releases only when the
+    orphaned dial fails or its stream drops.
+    - `MeshSshDialer` deliberately moves the post-enqueue reply and the
+      stream guard into a detached task (`daemon/src/ssh.rs:622-691`), so the
+      slot travels with that work instead of staying beside `serve`'s
+      `_permit`.
+    - Nothing cancels `serve` mid-dial today: each connection is a detached
+      spawn, and the dial is not raced against the client. The rule keeps
+      the bound true once a dial timeout or a teardown abort is added.
+  - **The shape** (the design review's F8, amended by Q1; a hypothesis).
     - `PolicyRegistry::get` returns a CLONE of `RegisteredPolicy` per CONNECT,
       so a by-value counter would never enforce.
     - The slots are shared per sandbox: an `Arc`'d semaphore of 4, taken with
       an owned permit.
-    - The permit is held as an RAII guard beside `serve`'s `_permit`, so every
-      exit path releases it.
-    - `unregister` at destroy leaves live guards harmless.
+    - The permit moves into the seam call. The adapter carries it into the
+      post-enqueue task and then into the returned stream's wrapper, so the
+      dial's work and then the stream own it.
+    - The build chooses the mechanism (kickoff 5.3, Q9). The permit can ride
+      `open_ssh` as an opaque value the host door leaves empty, or the
+      adapter can own the task that awaits the dial.
+    - `unregister` at destroy leaves live permits harmless.
   - **Over the cap.** The 5th CONNECT gets a 403 +
     `denied{mesh_stream_limit}`, never queued. Non-`.mesh` egress is
     unaffected.
@@ -894,6 +916,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - *Pin:*
     - the 4th concurrent stream is served and the 5th refused with the reason;
     - a closed stream frees a slot;
+    - a caller cancelled after enqueue, with the fake dial held open, keeps
+      its slot: the 5th CONNECT is still refused until the fake resolves and
+      its stream drops. One cancelled before enqueue frees its slot at once.
+      Proved against a splice that drops the permit with the caller;
     - a second sandbox is unaffected;
     - a destroyed sandbox with a live stream leaks no slot and panics nothing;
     - proved against a splice that removes the cap.
@@ -1191,6 +1217,9 @@ Each is stated under its decision. In summary:
   - F3: 502s at step 8 plus a `rung=` WARN, or reusing
     `destination_unreachable`;
   - F4: documenting two divergences instead of P5-15.
+- **Codex review rulings (2026-09-27):**
+  - Q1: a slot that follows the caller, bounding only the CONNECTs being
+    served.
 
 ## Risks
 
