@@ -531,7 +531,7 @@ one trailing dot stripped.
 |---|---|---|
 | 1–3 | attribution, registry lookup, the head read | unchanged |
 | 4 | the policy read (`admitting_protocol`), `network.connection_attempted` | — |
-| 5 | no admitting protocol (an undeclared seat), or a `.mesh` host that fails the shape check (a legacy row can admit one) | 403 `denied{destination_not_in_policy}` |
+| 5 | no admitting protocol (an undeclared seat); or, for a `.mesh` host, anything short of ALL of: a canonical `<uuid>.mesh`, port 22, `Ssh` admitting, and every `.mesh` row of the registered policy passing P5-1a's check (P5-2a) | 403 `denied{destination_not_in_policy}` |
 | 6 | the `NetworkPolicy` re-check | 403 via `denial_reason()` (+ P5-14's WARN on `capability_revoked`) |
 | 6a | the `SshDial` re-check: required value exactly `SshDial{[that uuid]}`, never empty (the empty set is the lattice bottom); `calling_sandbox` set; no ownership pre-check (the id comes from the registry, minted for this sandbox's owner). No id registered ⇒ `policy_disagrees_with_capability` | 403 via `denial_reason()` (+ P5-14's WARN) |
 | 6b | the seam unset (mesh off) | 403 `denied{mesh_unavailable}` |
@@ -654,7 +654,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       persistence. Keep the existing caller/ownership gates and grant decode;
       attenuation's subset check does not establish the new shape rule;
     - `recipe_launch`, through `resolve_launch`, before any mint;
-    - the proxy, at every CONNECT (P5-2a).
+    - the proxy, at every `.mesh` CONNECT, over every `.mesh` row of the
+      registered policy plus the request itself (P5-2a).
 
     Raw create cannot write or use a `.mesh` row: P5-12 refuses all of them.
   - **Decode is unchanged.**
@@ -723,8 +724,24 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     admitting label:
     mesh or refuse (gortyn/phase-2 decision 8's "mesh or nothing"). This is
     defence in depth behind P5-1a.
-  - The branch receives the normalized label. A host that fails the shape
-    check is refused 403 `destination_not_in_policy` (row 5).
+  - **Row 5 for a `.mesh` host** (the Codex review's Q4). The check must
+    judge the whole request, for two reasons:
+    - `admitting_protocol` returns a protocol, not the row that admitted it;
+    - the mesh dial carries no port, so `K.mesh:2222` would reach the same
+      sshd as `:22`.
+
+    A `.mesh` CONNECT passes row 5 only if ALL of these hold:
+    - the normalized host is a canonical `<uuid>.mesh`;
+    - the request's port is 22;
+    - the admitting protocol is `Ssh`;
+    - EVERY `.mesh` row in the registered policy passes P5-1a's named check.
+
+    Otherwise it is refused 403 `destination_not_in_policy`.
+  - **A policy holding any malformed `.mesh` row refuses every `.mesh`
+    CONNECT.** Launch (P5-1a) and raw create (P5-12) cannot register such a
+    policy, so meeting one means a bypass. The branch then fails closed rather
+    than judging the well-formed rows alone.
+  - The branch receives the normalized label.
   - At 5.1 the seam does not exist, so every `.mesh` CONNECT reaching row 6b
     answers 403 `denied{mesh_unavailable}` before step 7. Earlier policy and
     capability refusals keep their outcomes. The reason is appended in 5.1;
@@ -732,9 +749,16 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - *Pin:* a resolver-never test over a non-uuid `.mesh`, a `.mesh:2222`, an
     `Https`-labelled `.mesh` host, and `<uuid>.mesh.` and `<UUID>.MESH.` (the
     trailing-dot forms `matches` admits), each admitted by a policy built
-    around
-    P5-1a. It is proved against a splice that removes the claim: the resolver
-    is reached.
+    around P5-1a. It is proved against a splice that removes the claim: the
+    resolver is reached.
+  - *Pin (Q4):* the row-5 cases each assert the exact
+    `destination_not_in_policy`. The cases: `[Https]` on 22, `[Ssh]` on 2222,
+    a `*.mesh` glob admitting K, and a valid K row beside a malformed row.
+    - At 5.1 a request that passed row 5 would answer `mesh_unavailable`, so
+      the reason discriminates. A resolver-never assertion alone does not
+      prove a refusal.
+    - 5.3 re-runs the rows through the fake dialer and asserts zero opens.
+    - Proved against a splice that checks the host alone.
 
 - **P5-9 — HCS refuses a `.mesh` destination at create.**
   - **The gate.** A sibling of `agent_socket_refused_by_platform` inside
@@ -1280,7 +1304,9 @@ Each is stated under its decision. In summary:
   - Q2: reordering one door's ladder, or giving the host door a cap, to make
     "one divergence" literally true;
   - Q3: the pin file joined to the merged operator text (a union), which
-    lets the guest trust keys the proxy never verified.
+    lets the guest trust keys the proxy never verified;
+  - Q4: judging a `.mesh` CONNECT by the well-formed rows alone, which needs
+    a new matcher and silently tolerates a bypass.
 
 ## Risks
 
