@@ -67,8 +67,16 @@ profile qwen3.8-flash-next-vllm  temperature=0.7 top_p=0.8 top_k=20
 # lost to the floor on critic score for every task and on speed for large inputs, and it
 # runs 2–8× slower than the Mac's own gpt-oss-20b. To keep load off a laptop anyway, put
 # it in the per-machine layer, e.g. `task draft-commit … gpt-oss-20b local/draft`.
+# summarize.long (`--variant long`, inputs of ~100k+ chars) is GPU-first too, since the
+# long-context units serve 262K (Flash-Next, qwen3.6-35B) and 131K (qwen3.8-27B).
+# Calibrated 2026-09-27 on three 65-98K-token inputs x 5 samples, same critic: Flash-Next
+# -0.8 (best local in 12 of 14 batches), qwen3.8-27B -2.6, qwen3.6-35B -3.2, the Mac's
+# local/digest-long -5.6. Only measured ids are listed (no *-vllm): a 32K unit would just
+# refuse the input and hand over. The floor stays last but is slow at this size: its
+# first pass over a 98K input took 147 s on a rested Mac, and one run under load outlasted
+# the client's fetch timeout (~300 s).
 
 task draft-commit    qwen3.8-flash-next-vllm  qwen3.8-27b-vllm  gpt-oss-120b-vllm  *-vllm  local/draft
 task draft-pr        qwen3.8-flash-next-vllm  qwen3.8-27b-vllm  gpt-oss-120b-vllm  *-vllm  local/draft
 task summarize       qwen3.8-27b-vllm  qwen3.8-flash-next-vllm  qwen3.6-35b-a3b-vllm  *-vllm  local/digest
-task summarize.long  local/digest-long
+task summarize.long  qwen3.8-flash-next-vllm  qwen3.8-27b-vllm  qwen3.6-35b-a3b-vllm  local/digest-long
