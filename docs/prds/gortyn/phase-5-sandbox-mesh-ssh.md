@@ -9,6 +9,10 @@
 > - A second Fable design review, of the locked text, on 2026-09-26/27: ten
 >   findings, including four majors; the operator ruled on three of the majors
 >   (§Review).
+> - A Codex correctness review, also on 2026-09-27: seven corrections (Codex's
+>   own commits, each verified against the tree) and six questions. The
+>   operator ruled on four; the planning session answered the other two
+>   (§Review).
 > - Planning session 2026-09-26 locked every open call, **each discussed and
 >   greenlit one at a time with the operator** (reasoning in §Locked
 >   decisions). The same session re-verified the draft against `main` @
@@ -1410,6 +1414,11 @@ Each is stated under its decision. In summary:
 
 Plus ~250–450 lines of docs and ~150–300 of evidence tooling.
 
+The 2026-09-27 Codex round adds obligations: ~+70–130 production and
+~+200–340 test lines, a hypothesis like the rest. F2, Q4 and Q5 land in 5.1,
+Q3 in 5.2, and F3 and Q1 in 5.3. The totals become ~620–1,080 production and
+~1,400–2,240 test.
+
 **Sessions.** Every kickoff is drafted at planning, with HANDOFF SLOTS the
 previous session fills; the models are suggestions.
 
@@ -1592,6 +1601,73 @@ The findings, each verified against the tree, and their dispositions:
     multi-line calls).
 
     → Softened to "dozens".
+
+### Codex correctness review, 2026-09-27 (against `2c1a1ea2`)
+
+The code was read at `1d16806c`.
+
+**Verdict:** BLOCK at round 1, on seven corrections and six questions. Codex
+made the corrections itself, as six docs-only commits. Each was verified
+against the tree before it was accepted.
+
+The corrections (Codex's commits, accepted):
+- **F1** — recipe decode calls `HarnessRecipe::validate`
+  (`recipes/src/codec.rs:44-48`), so a check placed there would still break
+  listings. → The check moved to the store's insert/reseed and to
+  `resolve_launch` (`cdab17e6`).
+- **F2** — `AttenuateCapability` is a writer the door list missed: a legacy
+  `*.mesh` parent could persist a malformed child. → Added to P5-1a
+  (`cdab17e6`).
+- **F3** — a pin-store fault, and a pin removed after the pre-check, had no
+  outcome. → A local fault is 403 `denied{internal}`; one after the dial is
+  the step-8 502; neither writes a pin (`5f3f0a2d`).
+- **F4** — "every `.mesh` CONNECT answers `mesh_unavailable`" and "rows on
+  both seats for every refusal" contradicted the ladder. → Qualified to row
+  6b; P5-11's evidence is stated by outcome and seat (`0bb9d810`).
+- **F5** — a session-bound grant persists: the capability row survives its
+  revocation. → Decision 6's reversibility and the data inventory corrected
+  (`402ccd24`).
+- **F6** — a missing own-seat uuid does not imply a failed target lookup. →
+  The self rung is skipped and later rungs decide (`240ed41b`).
+- **F7** — P5-10 missed existing normative wording: the every-protocol
+  examples, the pin store's TOFU sentences, and `proto/ipc.proto`'s mirror of
+  the tag-102 ladder. → Added; P5-1b owns the `SshDial` doc update
+  (`118ecf92`).
+- **Outside the PRD:** the proxy is not the only production check that sets
+  `calling_sandbox`; the agent door's `AgentBrokering` check does too
+  (`daemon/src/agent.rs:556-571`). The recon and the 5.3 kickoff are
+  corrected.
+
+The questions and their dispositions:
+1. **Q1 (blocking)** — the cap's permit would free when a cancelled caller
+   dropped, while `MeshSshDialer`'s detached post-enqueue task kept dialing.
+
+   → **Ruled (the operator):** the slot follows the dial's work (decision 5's
+   amendment; P5-7).
+2. **Q2 (blocking)** — "exactly one divergence" also missed the rung order
+   and the branch-only cap.
+
+   → **Ruled:** the claim is scoped to trust policy; the order and the cap
+   are recorded and pinned per door.
+3. **Q3 (blocking)** — the merged `known_hosts` sources lose provenance. The
+   operator's own lines could vouch for an unpinned seat, and the WARN could
+   not be derived.
+
+   → **Ruled:** the pins are the only positive source for `.mesh` (decision
+   4's amendment; P5-3b).
+4. **Q4 (blocking)** — row 5 did not say which declaration it checks.
+
+   → Answered by the planning session, without operator objection: the
+   whole request plus every `.mesh` row of the policy, failing closed
+   (P5-2a).
+5. **Q5 (compatibility)** — the app's remove → register replace could lose a
+   legacy recipe.
+
+   → **Ruled:** the app checks the original and the replacement before any
+   removal (P5-1a).
+6. **Q6 (handoff)** — the kickoffs kept superseded text.
+
+   → Reconciled in the gitignored kickoffs, with these rulings folded in.
 
 ## References
 
