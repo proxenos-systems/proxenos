@@ -291,8 +291,9 @@ draft's open-call number is in brackets.
      0031's durable principal is the other answer. Taking it inside this phase
      would add 50–80% scope, change behaviour for every recipe, and need its
      own evidence.
-   - **Reversibility.** Two-way: a binding is chosen at issue, and
-     session-bound grants persist nothing.
+   - **Reversibility.** Two-way: a binding is chosen at issue, with no format
+     change. Session close revokes the authority; it does not delete the
+     capability or its audit history. Both remain durable.
    - **Rejected:**
      - fold 0073 fully;
      - wait for 0073;
@@ -1047,7 +1048,7 @@ S8 precedent):
 |---|---|---|---|---|
 | SSH session bytes | Encrypted ssh transport; content invisible to Proxenos | guest ssh → in-guest relay → egress proxy → mesh stream → target proxd → loopback sshd | Not stored | None |
 | Egress rows | Sandbox, `<uuid>.mesh`, port, protocol, decision, reason (now including the four `mesh_*` reasons) | Dialing daemon's audit | `audit_entries` + `network_connections` | Permanent (hash chain) |
-| Capability rows | The `SshDial` mint (`capability.issued`, label, binding), its revocation at session close | Dialing daemon's audit | `audit_entries` | Permanent |
+| Capability rows | The `SshDial` id, grant, owner, label, binding and revocation state; `capability.issued` and `capability.revoked` history | Dialing daemon's capability store and audit | `capabilities` + `audit_entries` | Indefinite; session-close revocation retains the rows, audit history permanent |
 | Flow rows | Stream open/close, bytes; `actor_sandbox` on the dialer's row (new) | Both seats' audit | `audit_entries` | Permanent |
 | Sign rows | Key, user, destination fingerprint, verdict; `actor_sandbox` on the signing site's `grant.*` (new) | Dialing seat's broker | `agent.*`, `grant.*` rows | Permanent |
 | Pins | Seat host-key lines | Pin store → per-sandbox `known_hosts` (tag 17 or the control dir) | `<state_dir>/ssh/host-pins`; guest tmpfs copy | Store: until removed; copy: sandbox life |
