@@ -675,6 +675,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `RegisteredPolicy` in-process (decision 3).
   - **Audit.** `recipe.launched` is unchanged; `capability.issued` records the
     mint.
+  - **Documentation.** Update `grant.rs`'s `SshDial` documentation and
+    `proto/capabilities.proto`'s tag-27 comment for both the host's per-dial
+    mint and this session-bound recipe pre-issue. `AgentBound` remains ADR
+    0031's deferred successor; no wire field changes.
   - *Pin:* the P4-34a shape:
     - the issued count moves by exactly one over a measured non-`.mesh`
       baseline;
@@ -920,8 +924,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P5-15 — the host door refuses its own seat** (the 2026-09-27 design
   review's F4; the operator's ruling).
   - **The rung.** The fleet-SSH dial door (tag 102) refuses a
-    `target_device_uuid` equal to this seat's uuid with `bad_request`, before
-    the seam. An absent seat uuid skips the rung.
+    `target_device_uuid` equal to this seat's uuid with `bad_request`, after
+    UUID and service validation and before the seam. An absent seat uuid
+    skips the rung. Existing rungs keep their order, codes and messages.
     - The precedent is the agent door's `refuse_forward_seat_if_local`, and
       gortyn/phase-4's doctrine that a seat dialing itself is refused at both
       ends.
@@ -962,10 +967,16 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   below):
   - **invariants §Sandboxing:** the byte-stream bullet gains the `.mesh`
     branch's argument, each reason pinned, plus the cap in the bounds bullet;
-  - **invariants §Mesh:** the two-door ladder;
+  - the same section's "EVERY declared protocol" paragraph scopes its
+    general protocol/port examples to non-`.mesh` destinations; `.mesh`
+    declarations must satisfy P5-1a, including the `Ssh`/22 restriction;
+  - **invariants §Mesh:** the two-door ladder and the pin-store paragraph's
+    TOFU/re-pin wording, scoped to the host door; the branch never writes;
   - the "frozen `SandboxRegistry`" sentences' dated notes: invariants §Windows
     HCS and §Firecracker, and `.claude/rules/vm-backends.md` (twice);
-  - invariants §Mesh's tag-102 ladder gains P5-15's self rung;
+  - invariants §Mesh's tag-102 ladder and its mirror in `proto/ipc.proto`
+    gain P5-15's self rung after UUID/service validation and before the seam;
+    the proto edit is a comment update, with no wire change;
   - **ADR 0037's dated amendment;**
   - **gortyn/phase-2 decision 8's pointer note;**
   - **CLAUDE.md's egress headline,** in the same commit as the invariants (≤ 4
@@ -1134,11 +1145,26 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
   > the local pre-check refuses at verify, pre-splice, with the step-8 502.
 
   The bounds bullet gains the per-sandbox `.mesh` cap.
+- **§Sandboxing, "The one path carries EVERY declared protocol":** scope
+  the general admission paragraph and its `Https` on explicit port 22 and
+  nonstandard SSH-port examples to non-`.mesh` destinations. Add the
+  `.mesh` exception: declarations satisfy P5-1a's exact UUID, protocol,
+  port and no-glob shape. Legacy invalid declarations remain readable but
+  are refused at use; the general protocol examples do not admit them.
 - **§Mesh, "The fleet-SSH dial door":** "The dial ladder runs from two doors —
   tag 102 and the egress branch — with one dialer, one capability class and
   one pin store, and ONE behavioural divergence: the branch refuses an
   unpinned seat before any mesh contact, where the door dials and pins." The
-  tag-102 ladder gains a self-target rung before the seam (`bad_request`).
+  tag-102 ladder gains a self-target rung after UUID and service validation
+  and before the seam (`bad_request`), preserving the other rungs' order,
+  codes and messages. Update the mirrored refusal ladder in
+  `proto/ipc.proto` in the same close-text change; no wire field changes.
+- **§Mesh, "The ssh host-key pin store":** scope "no entry → pinned" and
+  "entry removed → the next dial re-pins" to the host dial door. The branch
+  refuses an absent pin at its local pre-check and never writes. A pin
+  removed after that check, a mismatch or a verification fault is a step-8
+  refusal; a local read fault uses the existing `internal` reason. Retain
+  the shared format, canonical key-set comparison and served-key bounds.
 - **The HCS and Firecracker "frozen `SandboxRegistry`" sentences, and
   `.claude/rules/vm-backends.md`'s two:** a dated note that `create` gained
   the `SshDial` id at gortyn/phase-5, by the operator's ruling of 2026-09-26.
