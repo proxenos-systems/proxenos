@@ -11,9 +11,11 @@
 >   (§Review).
 > - A Codex correctness review, also on 2026-09-27: seven corrections (Codex's
 >   own commits, each verified against the tree) and six questions. The
->   operator ruled on four; the planning session answered the other two. A
->   read-only second round raised two more, both answered under those
->   rulings (§Review).
+>   operator ruled on four; the planning session answered the other two.
+>   Read-only rounds 2 and 3 raised four more. Two were answered under those
+>   rulings; for the other two the operator ruled on the known_hosts guard
+>   and re-confirmed the canonical-only seat line on corrected facts
+>   (§Review).
 > - Planning session 2026-09-26 locked every open call, **each discussed and
 >   greenlit one at a time with the operator** (reasoning in §Locked
 >   decisions). The same session re-verified the draft against `main` @
@@ -732,6 +734,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
         proceeds and removes the row. Forcing the replacement's registration
         to fail then shows the loss: the writer refuses to restore the
         malformed original.
+      - The forced failure is a name collision. The valid replacement takes
+        the name of another ENABLED recipe, which hits the partial unique
+        index (`store/migrations/0005_harness_recipes.sql:36`). Assert that
+        the original DESCRIPTOR is gone, not just its id, because a
+        successful restore gets a new id.
 
 - **P5-1b — `recipe_launch` pre-issues exactly `SshDial{declared uuids}`.**
   - **The mint.** A recipe with ≥ 1 `.mesh` row gets ONE `issue` of `SshDial {
@@ -936,11 +943,19 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     - **Scope.** A policy with NO `.mesh` declaration derives byte for byte
       as today; in one that declares a seat, the only difference is the
       appended guard on seat-matching lines.
-    - **The dotted spelling fails closed.** The guest's line for a seat
-      names `<uuid>.mesh` only, so a guest lookup of `<uuid>.mesh.` finds no
-      key and host-key verification fails. That matches an ordinary exact
-      destination today: the derivation carries dotted aliases only for
-      `@revoked` lines. The host-pins store's format is unchanged.
+    - **The dotted spelling fails closed** (the operator's ruling,
+      re-confirmed on corrected facts at round 3's Q9).
+      - The guest's line for a seat is the pin line as written,
+        `<uuid>.mesh`. A guest lookup of `<uuid>.mesh.` therefore finds no
+        key, and host-key verification fails.
+      - An operator's LITERAL line behaves the same way today:
+        `api.github.com` does not match `api.github.com.`. The derivation
+        never invents a dotted alias for a literal source line. It emits
+        dotted tokens only where a source pattern matches them, positive or
+        revoked alike, e.g. a `*` or a projected exact token
+        (`ssh_plumbing.rs:509-534`).
+      - Ordinary dotted trust keeps working exactly as today.
+      - The host-pins store's format is unchanged.
   - The existing declared-destination filter yields exactly the declared
     seats' lines; an undeclared pinned seat is absent.
   - **The warning** comes from the pin store's state, never from a missing
@@ -1832,6 +1847,33 @@ The questions and their dispositions:
   cancellable future (P5-7);
 - `network-policy.md`'s account of `destination_not_in_policy` gains row 5's
   `.mesh` exception (P5-10).
+
+**Round 3** (read-only, at `ea8b87f2`): BLOCK, on two new questions. The
+settled rulings needed no reversal.
+
+9. **Q9 (a false statement)** — P5-3b claimed the derivation carries dotted
+   aliases only for `@revoked` lines. Positive lines get them too: tokens
+   are built for both spellings (`ssh_plumbing.rs:509-534`), and tests
+   expect positive dotted tokens.
+
+   → Corrected. The operator's canonical-only seat line stands, on the
+   corrected rationale: the derivation never invents a dotted alias for a
+   LITERAL source line.
+10. **Q10 (blocking)** — withholding a broad line for a glob destination is
+    not fail-closed. Dropping `* A` can turn `HOST_CHANGED` into `HOST_NEW`
+    on a non-22 port. OpenSSH then falls back to the bare name and accepts a
+    key the source refused.
+
+    → **Ruled (the operator):** a guard, never a removal. A seat-matching
+    kept positive crosses with `!<uuid>.mesh,!<uuid>.mesh.` appended for
+    every declared seat. That supersedes round 2's projection and
+    withholding, and the stated glob-loss cost is gone.
+
+**Notes, folded:**
+- budget exhaustion empties the whole file, pins included;
+- the pins gain the no-hash, non-22 verdict case, ordinary dotted and
+  fallback tokens, declaration order, multi-element and hashed lines;
+- Q8's forced failure is a name collision.
 
 ## References
 
