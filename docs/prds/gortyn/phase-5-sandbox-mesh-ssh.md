@@ -11,8 +11,9 @@
 >   (§Review).
 > - A Codex correctness review, also on 2026-09-27: seven corrections (Codex's
 >   own commits, each verified against the tree) and six questions. The
->   operator ruled on four; the planning session answered the other two
->   (§Review).
+>   operator ruled on four; the planning session answered the other two. A
+>   read-only second round raised two more, both answered under those
+>   rulings (§Review).
 > - Planning session 2026-09-26 locked every open call, **each discussed and
 >   greenlit one at a time with the operator** (reasoning in §Locked
 >   decisions). The same session re-verified the draft against `main` @
@@ -713,8 +714,18 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       valid child still attenuates under the existing lattice.
     - Plus the app's replace path: a toggle and an edit of a legacy `*.mesh`
       recipe, and an edit to a malformed replacement, are each refused
-      before any removal, and the stored row survives. Proved against a
-      splice that checks only the replacement: the toggle loses the row.
+      before any removal, and the stored row survives.
+      - **Which test discriminates** (corrected 2026-09-27, the review's
+        round-2 Q8). The toggle cannot prove the original-row check: its
+        replacement carries the same malformed row, so a replacement-only
+        check refuses it too. It stays as a regression test.
+      - The discriminating fixture is an EDIT of a malformed stored original
+        to a VALID replacement. Correct code refuses before any removal, and
+        the stored row is unchanged.
+      - Proved against a splice that checks only the replacement: that splice
+        proceeds and removes the row. Forcing the replacement's registration
+        to fail then shows the loss: the writer refuses to restore the
+        malformed original.
 
 - **P5-1b — `recipe_launch` pre-issues exactly `SshDial{declared uuids}`.**
   - **The mint.** A recipe with ≥ 1 `.mesh` row gets ONE `issue` of `SshDial {
@@ -1037,7 +1048,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       dial's work and then the stream own it.
     - The build chooses the mechanism (kickoff 5.3, Q9). The permit can ride
       `open_ssh` as an opaque value the host door leaves empty, or the
-      adapter can own the task that awaits the dial.
+      adapter can own the task that awaits the dial. Either way, the enqueue
+      stays in the caller's cancellable future and only post-enqueue work
+      moves to a task, as `enqueue_then_guard_dial` splits it today. A task
+      that owned the whole open would keep dialing for a caller cancelled
+      before enqueue (the review's round-2 note).
     - `unregister` at destroy leaves live permits harmless.
   - **Over the cap.** The 5th CONNECT gets a 403 +
     `denied{mesh_stream_limit}`, never queued. Non-`.mesh` egress is
@@ -1139,6 +1154,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     operator's store contributes only `@revoked` lines. The rule holds over
     the whole emitted file, with an ordinary destination's matching
     positives projected;
+  - `network-policy.md`'s account of `destination_not_in_policy` (today "no
+    admitting protocol" only, with no right-host/wrong-protocol case, at
+    :134-140 and :329-332) gains row 5's `.mesh` exception (the review's
+    round-2 note);
   - **invariants §Mesh:** the two-door ladder and the pin-store paragraph's
     TOFU/re-pin wording, scoped to the host door; the branch never writes;
   - the "frozen `SandboxRegistry`" sentences' dated notes: invariants §Windows
@@ -1725,6 +1744,34 @@ The questions and their dispositions:
 6. **Q6 (handoff)** — the kickoffs kept superseded text.
 
    → Reconciled in the gitignored kickoffs, with these rulings folded in.
+
+**Round 2** (read-only, at `09965e7f`): BLOCK, on two new questions.
+- Q1, Q2, Q4 and the inference scoping note held.
+- Codex's OpenSSH lookup probes confirmed that the injected stanza reads
+  only the derived file (`GlobalKnownHostsFile`, `UserKnownHostsFile
+  /dev/null`).
+
+7. **Q7 (blocking)** — the pins-only rule held for each candidate line, but
+   not over the whole file. An ordinary destination's verbatim `*` or
+   `@cert-authority *` line also matches `K.mesh` in the one shared guest
+   file.
+
+   → Answered by the planning session under the operator's Q3 ruling (pins
+   only takes precedence). In a `.mesh`-declaring policy, an operator
+   positive that would match a seat's spelling is projected to the ordinary
+   declaration that admitted it. A policy with no `.mesh` declaration
+   derives byte for byte as today (P5-3b).
+8. **Q8 (blocking)** — the toggle test cannot discriminate the original-row
+   check, because the toggled replacement is equally malformed.
+
+   → The discriminating fixture is an edit of a malformed original to a
+   valid replacement (P5-1a's pin).
+
+**Notes, folded:**
+- an adapter-owned dial task must keep the enqueue in the caller's
+  cancellable future (P5-7);
+- `network-policy.md`'s account of `destination_not_in_policy` gains row 5's
+  `.mesh` exception (P5-10).
 
 ## References
 
