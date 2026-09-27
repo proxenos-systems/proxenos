@@ -14,8 +14,8 @@
 >   operator ruled on four; the planning session answered the other two.
 >   Read-only rounds 2 and 3 raised four more. Two were answered under those
 >   rulings; for the other two the operator ruled on the known_hosts guard
->   and re-confirmed the canonical-only seat line on corrected facts
->   (§Review).
+>   and re-confirmed the canonical-only seat line on corrected facts.
+>   Round 4 answered **CLEAR** (§Review).
 > - Planning session 2026-09-26 locked every open call, **each discussed and
 >   greenlit one at a time with the operator** (reasoning in §Locked
 >   decisions). The same session re-verified the draft against `main` @
@@ -941,8 +941,20 @@ Every "Pin" below is an intent; its exact shape is the build session's.
         (the existing clear-and-return). Pins appended after an exhausted
         pass could revive a key an unprocessed operator revocation refuses.
     - **Scope.** A policy with NO `.mesh` declaration derives byte for byte
-      as today; in one that declares a seat, the only difference is the
-      appended guard on seat-matching lines.
+      as today. In one that declares a seat, an ordinary plain positive
+      changes only by the appended guard. Seat-matching hashed positives
+      are withheld, and the pin source's own lines are added.
+    - **Emission details** (the review's round-4 notes; no new design):
+      - the negatives go into the emitted HOST field, never the key or
+        comment, after today's matching, projection and suppression have
+        finished. Nothing is re-matched on the guarded text;
+      - today's projection modes stay: a seat is a declared exact
+        destination, so a projected operator token can be `k.mesh`, and it
+        is guarded like any other plain positive;
+      - a hashed field never takes appended negatives, because it holds
+        one salt/hash pair: it is withheld;
+      - guarding may make two entries identical, and coalescing them changes
+        no verdict.
     - **The dotted spelling fails closed** (the operator's ruling,
       re-confirmed on corrected facts at round 3's Q9).
       - The guest's line for a seat is the pin line as written,
@@ -970,9 +982,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     - derivation rows: declared + pinned present; undeclared + pinned
       absent; declared + unpinned absent + the variant; and the WARN text;
     - mixed sources: a `K.mesh` line, a `*` line and an `@cert-authority *`
-      line in the operator's files give no guest line for an unpinned K and
-      add no key beside a pinned K's;
-    - an operator `@revoked` line for a pinned key reaches the guest file;
+      line in the operator's files give no effective positive trust for an
+      unpinned K, and add no key beside a pinned K's. A guarded operator
+      line may still name the literal host;
+    - an operator `@revoked` line for a pinned key reaches the guest file,
+      and the composed file REFUSES that pinned key. Assert the refusal,
+      not the text's presence;
     - **mixed destinations, judged over the whole file** (Q7, Q10). A
       policy declaring `K.mesh` and an ordinary SSH destination, as each of
       exact and glob, on 22 and on 2222, in both declaration orders. The
@@ -990,8 +1005,22 @@ Every "Pin" below is an intent; its exact shape is the build session's.
         same-type keys. With `* A` and `*.corp.example B`,
         `api.corp.example:2222` presenting B is refused by the source, and
         refused by the derived file too.
+      - **Fixtures that catch cheaper wrong builds** (round 4):
+        - TWO declared seats, in both orders, each spelling of each seat
+          checked against the complete output;
+        - a star-free `?` pattern, e.g. operator `<uuid>.mes? B` beside an
+          ordinary exact `<uuid>.mesa`: B holds for the ordinary lookup and
+          not for the seat;
+        - separate exact-only and glob-only instantiations;
+        - under `BracketAnchoredOnly` and `Suppressed`, today's ordinary
+          output must not loosen;
+        - for hashed lines, the seat's positive hashed entry is ABSENT and
+          every emitted host field parses. A retained hashed revocation
+          still refuses.
     - a policy with no `.mesh` declaration derives byte for byte unchanged;
-    - pattern-budget exhaustion yields an empty file, with no pin line;
+    - pattern-budget exhaustion yields no host-key or CA entry at all (the
+      header comment may remain), with no pin line. Test it with a pin
+      already collected and with one still pending;
     - proved against four splices:
       - merging the pin file into the operator text;
       - no guard: `* B` then vouches for `K.mesh`;
@@ -1874,6 +1903,24 @@ settled rulings needed no reversal.
 - the pins gain the no-hash, non-22 verdict case, ordinary dotted and
   fallback tokens, declaration order, multi-element and hashed lines;
 - Q8's forced failure is a name collision.
+
+**Round 4** (read-only, at `b1bfb0c8`): **CLEAR**, with no new questions.
+Codex checked four things:
+- the guard leaves every ordinary verdict unchanged, with 120 local
+  matcher assertions;
+- no default seat lookup escapes the two spellings;
+- revocations and CAs compose;
+- the budget and mode interactions are sound.
+
+Its non-blocking notes are folded into P5-3b:
+- emission details: negatives go in the host field after today's matching,
+  a projected seat token is guarded, and a hashed field is withheld, never
+  guarded;
+- the mixed-source pin's wording;
+- a revocation must be asserted as a refusal;
+- fixtures that catch cheaper wrong builds: two seats, a `?` pattern,
+  separate exact-only and glob-only cases, the hazard modes, hashed-field
+  structure, and exhaustion with a collected and a pending pin.
 
 ## References
 
