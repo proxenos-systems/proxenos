@@ -212,9 +212,9 @@ draft's open-call number is in brackets.
      `denied{mesh_seat_unpinned}` (amended by the 2026-09-27 design review,
      F3). An unreadable or malformed store is a fault, never an absent pin:
      it answers 403 `denied{internal}` at the same local rung.
-     - The target writes no `grant.allowed` for a connection that would be
-       dropped.
-     - The dialer's audit shows a positive refusal.
+     - A refusal at this local pre-check never reaches the target, so it
+       produces no target `grant.allowed` for that attempt.
+     - The dialer's audit shows the positive local refusal.
      - A mismatch is refused after the dial, because the host keys arrive with
        admission, as at the door.
      - Verify re-reads the store. If the pin disappears or verification faults
@@ -576,7 +576,7 @@ both doors (P5-2c):
 
 | Milestone | Scope | Gates |
 |---|---|---|
-| **5.1 the declaration, INERT** | The shape rule; the conditional pre-issue with the id + owner threaded to the registered entry; the raw-create and posture refusals; the HCS pre-gate; the proxy claims the whole `.mesh` suffix (with no seam, every `.mesh` CONNECT answers 403 `mesh_unavailable` before step 7 — never the resolver, which closes today's exposure); the `SshDial` doc text. No configuration can reach a seat | P5-1a, P5-1b, P5-2a, P5-9, P5-12, P5-13 |
+| **5.1 the declaration, INERT** | The shape rule; the conditional pre-issue with the id + owner threaded to the registered entry; the raw-create and posture refusals; the HCS pre-gate; the proxy claims the whole `.mesh` suffix (with no seam, every `.mesh` CONNECT reaching row 6b answers 403 `mesh_unavailable` before step 7 — never the resolver, which closes today's exposure); the `SshDial` doc text. No configuration can reach a seat | P5-1a, P5-1b, P5-2a, P5-9, P5-12, P5-13 |
 | **5.2 pins** | The fallible verify-only method; the pin file as a `known_hosts` derivation source; the unpinned WARN | P5-3a, P5-3b |
 | **5.3 the branch** | The `SshDial` rung, the local pre-7 rungs, the cap, the seam + slot + daemon adapter, attribution (+ 0150's signing half), close semantics, the revoked-authority WARN, the host door's self rung. **Ship gate: a code-complete security review of the branch diff (Fable)**, findings dispositioned, before any fleet work | P5-2b, P5-2c, P5-4, P5-7, P5-8, P5-14, P5-15 |
 | *fleet-ops window* (not a milestone) | The one ceremony (decision 8), whichever comes first | P5-6; clause-4 record `results/M5-fleet-ops.md` |
@@ -692,9 +692,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     defence in depth behind P5-1a.
   - The branch receives the normalized label. A host that fails the shape
     check is refused 403 `destination_not_in_policy` (row 5).
-  - At 5.1 the seam does not exist, so every admitted `.mesh` CONNECT answers
-    403 `denied{mesh_unavailable}` before step 7 (row 6b). The reason is
-    appended in 5.1.
+  - At 5.1 the seam does not exist, so every `.mesh` CONNECT reaching row 6b
+    answers 403 `denied{mesh_unavailable}` before step 7. Earlier policy and
+    capability refusals keep their outcomes. The reason is appended in 5.1;
+    the additional `SshDial` check at row 6a lands in 5.3.
   - *Pin:* a resolver-never test over a non-uuid `.mesh`, a `.mesh:2222`, an
     `Https`-labelled `.mesh` host, and `<uuid>.mesh.` and `<UUID>.MESH.` (the
     trailing-dot forms `matches` admits), each admitted by a policy built
@@ -976,8 +977,22 @@ Every "Pin" below is an intent; its exact shape is the build session's.
         contact; the pin is moved aside for one launch);
       - an ungranted user (the sign refused, `no_matching_grant`);
       - the 5th concurrent stream (403, `mesh_stream_limit`);
-    - each with its `network.*`, `agent.*`, `grant.*` and `ssh.stream_closed`
-      rows on both seats (the dialer's flow row carries `actor_sandbox`);
+    - **Rows by outcome**, correlated to the attempted connection:
+      - the undeclared, unpinned and cap refusals have dialing-seat
+        `network.connection_attempted` and `network.connection_denied`
+        rows with their exact reasons. They create no mesh flow or target
+        admission row. The positive denial plus the zero-open fake-dialer
+        pins prove the local refusal; target-side silence alone does not;
+      - the allowed login has dialing-seat `network.*` attempt/allow/close
+        rows, `agent.*` rows and a signing `grant.allowed`, plus
+        `ssh.stream_closed` on both seats and the target's admission
+        `grant.allowed`. The dialer's flow row carries `actor_sandbox`;
+      - the ungranted user reaches target admission before user-auth
+        signing. It has the same transport rows on the dialing seat and
+        flow rows on both seats, the target's admission `grant.allowed`,
+        and dialing-seat `agent.*` refusal plus signing
+        `grant.denied{no_matching_grant}`. Local CONNECT refusals do not
+        require these downstream signing or flow rows;
     - and `remote-gate fast` from the sandbox, with its concurrent-stream peak
       measured live (clause 2 for P5-7's number).
   - **Leg B (container tier on odin-dev → frigg or fulla):**
