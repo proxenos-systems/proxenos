@@ -332,3 +332,58 @@ async fn launch_recipe_over_the_wire() {
     drop(conn);
     h.shutdown().await;
 }
+
+/// gortyn/5.1 P5-1a: `RegisterRecipe` — the CLI's `recipe register --ssh`
+/// and the app's save both land here — refuses a malformed fleet-seat row
+/// `bad_request` with the rule's own message, and nothing is registered.
+#[tokio::test]
+async fn register_refuses_a_malformed_seat_over_the_wire() {
+    let h = Harness::start_with_seams(recipe_seams(None)).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+
+    let mut bad = recipe("seat-glob");
+    bad.network_policy.allowed_destinations.push(
+        proxenos_capabilities::AllowedDestination::new(
+            proxenos_capabilities::DnsHostPattern::parse("*.mesh").unwrap(),
+            vec![],
+            vec![proxenos_capabilities::Protocol::Ssh],
+        )
+        .unwrap(),
+    );
+    conn.send(&proto::ClientFrame {
+        request_id: 3,
+        body: Some(proto::client_frame::Body::RegisterRecipe(
+            proto::RegisterRecipeRequest {
+                capability_id: cap.clone(),
+                recipe: Some(recipe_to_proto(&bad)),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 3, error_codes::BAD_REQUEST).await;
+    assert!(msg.contains("may not be a glob"), "{msg}");
+
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::ListRecipes(
+            proto::ListRecipesRequest {
+                capability_id: cap,
+                include_disabled: true,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::ListRecipes(l)) => {
+            assert!(l.recipes.is_empty(), "nothing registered")
+        }
+        other => panic!("expected ListRecipes, got {other:?}"),
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}

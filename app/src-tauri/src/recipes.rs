@@ -354,6 +354,13 @@ async fn get_on(
 /// re-registering the held original if the register half fails. The
 /// caller validated `next` already, so the common failure left is a
 /// name collision with ANOTHER enabled recipe.
+///
+/// gortyn/5.1 P5-1a (the Codex review's Q5): the daemon's writer refuses a
+/// malformed fleet-seat (`.mesh`) row, and that includes the compensating
+/// re-register. So BOTH descriptors pass the same shape check BEFORE the
+/// remove: a stored pre-rule original that the restore could never write
+/// back is refused here with nothing deleted, instead of being lost to the
+/// first register failure.
 async fn replace_on(
     session: &mut crate::daemon::DaemonSession,
     cap: &str,
@@ -361,6 +368,12 @@ async fn replace_on(
     next: &HarnessRecipe,
 ) -> Result<String, AppError> {
     let original = get_on(session, cap, old_id).await?;
+    refuse_malformed_seat(
+        &original,
+        "this stored recipe cannot be edited or toggled in place; remove it and register a \
+         corrected one",
+    )?;
+    refuse_malformed_seat(next, "fix the fleet-seat destination and save again")?;
     remove_on(session, cap, old_id).await?;
     match register_on(session, cap, next).await {
         Ok(id) => Ok(id),
@@ -382,6 +395,16 @@ async fn replace_on(
             }),
         },
     }
+}
+
+/// The fleet-seat shape rule (`NetworkPolicy::check_mesh_shape`, the daemon
+/// writer's own check) as a pre-mutation refusal naming the fix.
+fn refuse_malformed_seat(recipe: &HarnessRecipe, fix: &str) -> Result<(), AppError> {
+    recipe
+        .network_policy
+        .check_mesh_shape()
+        .map(drop)
+        .map_err(|e| bad(format!("recipe {:?}: {e} — {fix}", recipe.name)))
 }
 
 // ---- commands ---------------------------------------------------------------
@@ -737,5 +760,236 @@ mod tests {
                 "clearing a target is a real edit and must move the hash"
             );
         }
+    }
+
+    // ---- gortyn/5.1 P5-1a: the replace path's shape guard (Codex Q5, Q8) ----
+
+    use std::sync::{Arc, Mutex};
+
+    const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+
+    /// What the stub daemon holds and what it was asked, in order.
+    #[derive(Default)]
+    struct StubState {
+        rows: Vec<HarnessRecipe>,
+        rpcs: Vec<&'static str>,
+    }
+
+    /// A daemon stand-in serving the three recipe RPCs `replace_on` drives.
+    /// Its register half gives the two refusals the real writer
+    /// (`RecipeStore::insert_recipe`) gives a replace: the fleet-seat shape
+    /// rule — the SAME named check — and migration 0005's enabled-name
+    /// uniqueness. Both are pinned against the real store in
+    /// proxenos-recipes' `tests/registry.rs`; the real registry's audit log
+    /// cannot be a dev-dependency here (the app's ts-rs lane builds tests
+    /// with no protoc).
+    async fn stub_daemon(
+        dir: &std::path::Path,
+        rows: Vec<HarnessRecipe>,
+    ) -> (crate::daemon::DaemonSession, Arc<Mutex<StubState>>) {
+        let state = Arc::new(Mutex::new(StubState {
+            rows,
+            rpcs: Vec::new(),
+        }));
+        let socket = dir.join("stub.sock");
+        let listener = proxenos_ipc::Listener::bind(socket.clone(), dir.join("socket-path"))
+            .await
+            .unwrap();
+        let served = state.clone();
+        tokio::spawn(async move {
+            let _listener_lives_with_the_task = &listener;
+            let (_peer, mut conn) = listener.accept().await.unwrap();
+            while let Ok(Some(frame)) = conn.recv::<proto::ClientFrame>().await {
+                let body = stub_answer(&served, frame.body);
+                let _ = conn
+                    .send(&proto::ServerFrame {
+                        request_id: frame.request_id,
+                        body: Some(body),
+                    })
+                    .await;
+            }
+        });
+        let conn = proxenos_ipc::Connection::connect(&socket).await.unwrap();
+        let session = crate::daemon::DaemonSession::over_stub(
+            conn,
+            "stub-session",
+            socket,
+            dir.to_path_buf(),
+        );
+        (session, state)
+    }
+
+    fn stub_answer(
+        state: &Mutex<StubState>,
+        body: Option<proto::client_frame::Body>,
+    ) -> proto::server_frame::Body {
+        use proto::client_frame::Body as C;
+        use proto::server_frame::Body as S;
+        let refuse = |code: &str, message: String| {
+            S::Error(proto::Error {
+                code: code.into(),
+                message,
+            })
+        };
+        let mut st = state.lock().unwrap();
+        match body {
+            Some(C::GetRecipe(r)) => {
+                st.rpcs.push("get");
+                match st.rows.iter().find(|x| x.id.0.to_string() == r.recipe_id) {
+                    Some(x) => S::GetRecipe(proto::GetRecipeResponse {
+                        recipe: Some(recipe_to_proto(x)),
+                    }),
+                    None => refuse("not_found", "recipe not found".into()),
+                }
+            }
+            Some(C::RemoveRecipe(r)) => {
+                st.rpcs.push("remove");
+                st.rows.retain(|x| x.id.0.to_string() != r.recipe_id);
+                S::RemoveRecipe(proto::RemoveRecipeResponse {})
+            }
+            Some(C::RegisterRecipe(r)) => {
+                st.rpcs.push("register");
+                let recipe = proto_to_recipe(r.recipe.unwrap()).unwrap();
+                if let Err(e) = recipe.network_policy.check_mesh_shape() {
+                    return refuse("bad_request", e.to_string());
+                }
+                if recipe.enabled && st.rows.iter().any(|x| x.enabled && x.name == recipe.name) {
+                    return refuse(
+                        "bad_request",
+                        "an enabled recipe with this name already exists".into(),
+                    );
+                }
+                let id = RecipeId(uuid::Uuid::new_v4());
+                st.rows.push(HarnessRecipe { id, ..recipe });
+                S::RegisterRecipe(proto::RegisterRecipeResponse {
+                    recipe_id: id.0.to_string(),
+                })
+            }
+            other => panic!("the replace path sends only get/remove/register, got {other:?}"),
+        }
+    }
+
+    /// The seeded flagship under `name`, with one extra ssh destination.
+    fn with_ssh(name: &str, host: &str) -> HarnessRecipe {
+        let mut r = proxenos_recipes::claude_code_broker_recipe();
+        r.id = RecipeId(uuid::Uuid::new_v4());
+        r.name = name.into();
+        r.network_policy.allowed_destinations.push(
+            AllowedDestination::new(
+                DnsHostPattern::parse(host).unwrap(),
+                vec![],
+                vec![Protocol::Ssh],
+            )
+            .unwrap(),
+        );
+        r
+    }
+
+    /// The DISCRIMINATING fixture (the review's round-2 Q8): an edit of a
+    /// malformed stored original to a VALID replacement. Correct code
+    /// refuses on the ORIGINAL before any removal. A splice that checks only
+    /// the replacement proceeds: it removes the row, the replacement's
+    /// register then fails (it takes the name of another ENABLED recipe),
+    /// and the writer refuses to restore the malformed original — so the
+    /// assertion is on the original DESCRIPTOR surviving, not its id (a
+    /// successful restore would carry a new one).
+    #[tokio::test]
+    async fn an_edit_of_a_malformed_original_to_a_valid_one_deletes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = with_ssh("legacy", "*.mesh");
+        let other = with_ssh("other", "github.com");
+        let (mut session, state) =
+            stub_daemon(dir.path(), vec![legacy.clone(), other.clone()]).await;
+
+        // The edit: the malformed row corrected to a canonical seat, and the
+        // name moved onto another ENABLED recipe's (the forced failure).
+        let mut next = legacy.clone();
+        for d in &mut next.network_policy.allowed_destinations {
+            if d.host_pattern.is_mesh() {
+                d.host_pattern = DnsHostPattern::parse(&format!("{SEAT}.mesh")).unwrap();
+            }
+        }
+        next.name = other.name.clone();
+        assert!(
+            next.network_policy.check_mesh_shape().is_ok(),
+            "a valid replacement"
+        );
+
+        let err = replace_on(&mut session, "cap", &legacy.id.0.to_string(), &next)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        assert!(
+            err.message
+                .contains("remove it and register a corrected one"),
+            "{}",
+            err.message
+        );
+
+        let st = state.lock().unwrap();
+        assert!(
+            st.rows.contains(&legacy),
+            "the stored original descriptor survives; rpcs were {:?}",
+            st.rpcs
+        );
+        assert_eq!(st.rpcs, vec!["get"], "refused before any removal");
+    }
+
+    /// The toggle (`recipe_set_enabled`'s replace): kept as a regression
+    /// test, NOT the discriminator — its replacement carries the same
+    /// malformed row, so a replacement-only check refuses it too.
+    #[tokio::test]
+    async fn toggling_a_malformed_original_deletes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = with_ssh("legacy", "*.mesh");
+        let (mut session, state) = stub_daemon(dir.path(), vec![legacy.clone()]).await;
+        let toggled = HarnessRecipe {
+            enabled: false,
+            ..legacy.clone()
+        };
+        let err = replace_on(&mut session, "cap", &legacy.id.0.to_string(), &toggled)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        let st = state.lock().unwrap();
+        assert_eq!(st.rows, vec![legacy]);
+        assert_eq!(st.rpcs, vec!["get"]);
+    }
+
+    /// An edit of a valid original to a MALFORMED replacement is refused
+    /// before the removal too — the message names the replacement's fix.
+    #[tokio::test]
+    async fn an_edit_to_a_malformed_replacement_deletes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", &format!("{SEAT}.mesh"));
+        let (mut session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let next = with_ssh("mine", "bad.mesh");
+        let err = replace_on(&mut session, "cap", &original.id.0.to_string(), &next)
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("fix the fleet-seat destination"),
+            "{}",
+            err.message
+        );
+        let st = state.lock().unwrap();
+        assert_eq!(st.rows, vec![original]);
+        assert_eq!(st.rpcs, vec!["get"]);
+    }
+
+    /// Positive control: a valid edit still goes remove → register.
+    #[tokio::test]
+    async fn a_valid_seat_edit_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", "github.com");
+        let (mut session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let next = with_ssh("mine", &format!("{SEAT}.mesh"));
+        let new_id = replace_on(&mut session, "cap", &original.id.0.to_string(), &next)
+            .await
+            .unwrap();
+        let st = state.lock().unwrap();
+        assert_eq!(st.rpcs, vec!["get", "remove", "register"]);
+        assert_eq!(st.rows.len(), 1);
+        assert_eq!(st.rows[0].id.0.to_string(), new_id);
     }
 }

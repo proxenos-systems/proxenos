@@ -53,6 +53,18 @@ pub(crate) fn capability_error_wire_code(err: &CapabilityError) -> (&'static str
     }
 }
 
+/// gortyn/5.1 P5-1a: the fleet-seat shape rule at the two doors that WRITE a
+/// grant row — `IssueCapability` and `AttenuateCapability`'s child. Decode
+/// stays lenient (a stored pre-rule row must keep listing and revoking), so
+/// the rule runs here, before persistence. Attenuation's subset check does
+/// not establish it: a legacy `*.mesh` parent admits `bad.mesh` as a child.
+fn check_grant_mesh_shape(grant: &CapabilityGrant) -> Result<(), CapabilityError> {
+    match grant {
+        CapabilityGrant::NetworkPolicy(policy) => policy.check_mesh_shape().map(drop),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn parse_binding_string(
     s: &str,
     session: SessionId,
@@ -286,6 +298,9 @@ pub(crate) async fn handle_issue_capability(
             return Ok(());
         }
     };
+    if let Err(e) = check_grant_mesh_shape(&grant) {
+        return map_capability_error_to_wire(conn, request_id, e).await;
+    }
 
     // ADR 0007: issuance is intentionally NOT delegation-bounded in v1.
     // `CapabilityIssue` is the deliberate primitive for minting SCOPED,
@@ -413,6 +428,9 @@ pub(crate) async fn handle_attenuate_capability(
             return Ok(());
         }
     };
+    if let Err(e) = check_grant_mesh_shape(&child_grant) {
+        return map_capability_error_to_wire(conn, request_id, e).await;
+    }
     let binding = match parse_binding_string(&req.binding, session_id, user_id) {
         Some(b) => b,
         None => {

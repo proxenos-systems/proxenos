@@ -697,3 +697,143 @@ async fn exact_github_reseed_is_a_noop_when_fresh_and_never_resurrects() {
         "a reseed must never insert"
     );
 }
+
+// =============================================================================
+// gortyn/5.1 P5-1a — the fleet-seat shape rule at the recipe writer doors
+// =============================================================================
+
+const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+
+/// `sample_recipe` plus one ssh destination — a seat declaration when `host`
+/// is in the `.mesh` suffix.
+fn recipe_with_ssh(name: &str, host: &str, ports: Vec<u16>) -> HarnessRecipe {
+    let mut r = sample_recipe(name);
+    r.network_policy.allowed_destinations.push(
+        AllowedDestination::new(
+            DnsHostPattern::parse(host).unwrap(),
+            ports,
+            vec![Protocol::Ssh],
+        )
+        .unwrap(),
+    );
+    r
+}
+
+/// Write `r` the way a pre-rule daemon did: the encoded blob straight into
+/// the table, past every writer door (`recipe register --ssh` accepted such
+/// rows from gortyn/3.4 until this rule).
+async fn insert_pre_rule_row(store: &Store, r: &HarnessRecipe) {
+    let blob = proxenos_recipes::codec::encode_recipe(r).unwrap();
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    sqlx::query(
+        "INSERT INTO recipes (id, name, enabled, descriptor_blob, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(r.id.0.to_string())
+    .bind(&r.name)
+    .bind(r.enabled)
+    .bind(&blob)
+    .bind(&now)
+    .bind(&now)
+    .execute(store.pool())
+    .await
+    .unwrap();
+}
+
+fn is_shape_refusal(err: &RecipeError) -> bool {
+    matches!(
+        err,
+        RecipeError::Policy(proxenos_capabilities::CapabilityError::InvalidNetworkPolicy(_))
+    )
+}
+
+/// The listing requirement the rule's placement exists for: a stored row
+/// that violates it still gets AND lists — beside an ordinary recipe, so a
+/// listing that failed whole on one row would red here.
+#[tokio::test]
+async fn a_pre_rule_mesh_row_still_gets_and_lists() {
+    let (_tmp, store, _audit, reg, actor) = open_registry().await;
+    let ordinary = reg
+        .register_recipe(sample_recipe("ordinary"), actor)
+        .await
+        .unwrap();
+    let legacy = HarnessRecipe {
+        id: RecipeId(Uuid::new_v4()),
+        ..recipe_with_ssh("legacy", "*.mesh", vec![])
+    };
+    insert_pre_rule_row(&store, &legacy).await;
+
+    assert_eq!(
+        reg.get_recipe(&legacy.id).await.unwrap(),
+        Some(legacy.clone())
+    );
+    let listed: Vec<RecipeId> = reg
+        .list_recipes(true)
+        .await
+        .expect("one pre-rule row never fails the listing")
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(listed, vec![ordinary, legacy.id]);
+}
+
+/// Registration (the CLI's and the app's `RegisterRecipe`) refuses a
+/// malformed seat before writing — nothing persisted, nothing audited — and
+/// admits a well-formed one.
+#[tokio::test]
+async fn registration_refuses_a_malformed_seat_before_writing() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    for (host, ports) in [("*.mesh", vec![]), (&*format!("{SEAT}.mesh"), vec![2222])] {
+        let err = reg
+            .register_recipe(recipe_with_ssh("bad", host, ports), actor)
+            .await
+            .unwrap_err();
+        assert!(is_shape_refusal(&err), "{host}: {err}");
+    }
+    assert!(reg.list_recipes(true).await.unwrap().is_empty());
+    assert_eq!(count_kind(&audit, "recipe.registered").await, 0);
+
+    reg.register_recipe(
+        recipe_with_ssh("good", &format!("{SEAT}.mesh"), vec![]),
+        actor,
+    )
+    .await
+    .expect("a canonical seat on the default port registers");
+}
+
+/// Default seeding goes through the same writer: a malformed seed is an
+/// error, never a silent insert.
+#[tokio::test]
+async fn seeding_refuses_a_malformed_seat() {
+    let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+    let err = reg
+        .seed_recipes(&[recipe_with_ssh("bad-seed", "*.mesh", vec![])])
+        .await
+        .unwrap_err();
+    assert!(is_shape_refusal(&err), "{err}");
+    assert!(reg.list_recipes(true).await.unwrap().is_empty());
+}
+
+/// The reseed writer checks the NEW shape before it replaces anything: the
+/// unmodified prior default survives untouched.
+#[tokio::test]
+async fn reseed_refuses_a_malformed_new_shape_and_leaves_the_row() {
+    let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+    let (old, mut new) = vm_floor_pair();
+    reg.seed_recipes(std::slice::from_ref(&old)).await.unwrap();
+    new.network_policy.allowed_destinations.push(
+        AllowedDestination::new(
+            DnsHostPattern::parse("*.mesh").unwrap(),
+            vec![],
+            vec![Protocol::Ssh],
+        )
+        .unwrap(),
+    );
+
+    let err = reg
+        .reseed_recipes(&[(vec![old.clone()], new)])
+        .await
+        .unwrap_err();
+    assert!(is_shape_refusal(&err), "{err}");
+    assert_eq!(reg.get_recipe(&old.id).await.unwrap(), Some(old));
+}

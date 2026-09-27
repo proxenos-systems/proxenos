@@ -28,6 +28,15 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ### Changed
 
+- **A `.mesh` destination must name exactly one fleet seat.** The `.mesh`
+  suffix is reserved for fleet seats (gortyn/phase-5). A recipe or a
+  `NetworkPolicy` capability may declare one only as `<uuid>.mesh` (the
+  seat's device uuid, hyphenated), over `ssh`, on port 22. `recipe register
+  --ssh`, the app, `IssueCapability` and attenuation refuse anything else:
+  `*.mesh`, a name such as `odin-dev.mesh`, the 32-hex uuid form, another port
+  or protocol. A recipe stored before this rule still lists but cannot launch,
+  and the app will not edit or toggle it in place: remove it and register a
+  corrected one.
 - **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
   When every pool for the requested model sits on a peer that is asleep or
   offline, the inference endpoint answers `503` naming the peer (for example

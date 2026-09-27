@@ -17,7 +17,10 @@
 //! Layering note: resolution deliberately does NOT re-implement gates the
 //! create path owns. A recipe whose policy sets `mitm_enabled = true`
 //! resolves fine here and is refused by the create-time guardrail
-//! (v1.0/3.9) — one enforcement point, never two.
+//! (v1.0/3.9) — one enforcement point, never two. The fleet-seat shape
+//! rule (gortyn/5.1 P5-1a) is not a create-path gate: the create core
+//! refuses EVERY `.mesh` row on a raw create and judges no shape, so the
+//! recipe path's use door for it is here.
 
 use crate::error::RecipeError;
 use crate::types::{BROKER_BASE_URL, HarnessRecipe, Lifetime, MountRole, endpoint_vars};
@@ -131,6 +134,11 @@ pub fn resolve_launch(
     // validate() also enforces the credential-handle rules (no protected-var
     // target, no duplicate env_name).
     recipe.validate()?;
+    // gortyn/5.1 P5-1a: the USE door for the fleet-seat shape rule. Not a
+    // re-check of a writer's work — a row stored before the rule existed
+    // decodes and lists (decode never runs it), and this is where it is
+    // refused, before `recipe_launch` mints anything.
+    recipe.network_policy.check_mesh_shape()?;
 
     // ---- params ↔ mount_spec reconciliation (loud, never silent) --------
     let mut seen_param_roles: Vec<MountRole> = Vec::new();
@@ -809,6 +817,45 @@ mod tests {
             &e.value,
             EnvValue::Literal(v) if v == KEYLESS_LOCAL_API_KEY
         )));
+    }
+
+    /// gortyn/5.1 P5-1a: `resolve_launch` is the shape rule's use door on
+    /// the recipe path. A pre-rule `*.mesh` row (one no writer door can
+    /// store any more, but a stored one still decodes) is refused here —
+    /// the kernel's `recipe_launch` calls this before it mints anything —
+    /// while a well-formed seat resolves.
+    #[test]
+    fn a_malformed_seat_is_refused_at_resolution_and_a_well_formed_one_resolves() {
+        let seat = |host: &str, ports: Vec<u16>| {
+            let mut r = recipe();
+            r.network_policy.allowed_destinations.push(
+                AllowedDestination::new(
+                    DnsHostPattern::parse(host).unwrap(),
+                    ports,
+                    vec![Protocol::Ssh],
+                )
+                .unwrap(),
+            );
+            r
+        };
+        for legacy in [
+            seat("*.mesh", vec![]),
+            seat("c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh", vec![2222]),
+        ] {
+            let err = resolve_launch(&legacy, &params(), |_| MountRealization::HostBind)
+                .expect_err("a malformed seat never resolves");
+            assert!(
+                matches!(
+                    err,
+                    RecipeError::Policy(
+                        proxenos_capabilities::CapabilityError::InvalidNetworkPolicy(_)
+                    )
+                ),
+                "{err}"
+            );
+        }
+        let good = seat("c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh", vec![]);
+        assert!(resolve_launch(&good, &params(), |_| MountRealization::HostBind).is_ok());
     }
 
     #[test]

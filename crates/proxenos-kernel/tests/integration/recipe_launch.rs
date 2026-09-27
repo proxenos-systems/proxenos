@@ -303,6 +303,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
 
 struct Harness {
     _tmp: TempDir,
+    pool: sqlx::SqlitePool,
     audit: Arc<dyn AuditLog>,
     recipes: Arc<dyn RecipeRegistry>,
     kernel: Kernel,
@@ -359,6 +360,7 @@ async fn harness(sandbox: Option<Arc<FakeSandboxRegistry>>) -> Harness {
     );
     Harness {
         _tmp: tmp,
+        pool: store.pool().clone(),
         audit,
         recipes,
         kernel,
@@ -1359,4 +1361,67 @@ async fn a_forwarding_recipe_preissues_exactly_the_presence_and_one_target_forwa
         matches!(&err, proxenos_capabilities::CapabilityError::GrantExceeded),
         "another seat must fail grant_exceeded, got {err:?}"
     );
+}
+
+// =============================================================================
+// gortyn/5.1 P5-1a — a pre-rule `.mesh` row is refused at launch
+// =============================================================================
+
+/// A pre-rule `*.mesh` recipe — `recipe register --ssh` stored such rows from
+/// gortyn/3.4 until the shape rule; no writer door accepts one now, so it is
+/// written raw — still decodes, and its launch is refused at resolution
+/// before ANY capability is minted: `capability.issued` unchanged and no
+/// create reached the registry.
+#[tokio::test]
+async fn a_pre_rule_mesh_recipe_is_refused_at_launch_before_any_mint() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut legacy = recipe("legacy-seat-glob");
+    legacy.id = RecipeId(Uuid::new_v4());
+    legacy.network_policy.allowed_destinations.push(
+        AllowedDestination::new(
+            DnsHostPattern::parse("*.mesh").unwrap(),
+            vec![],
+            vec![Protocol::Ssh],
+        )
+        .unwrap(),
+    );
+    let blob = proxenos_recipes::codec::encode_recipe(&legacy).unwrap();
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    sqlx::query(
+        "INSERT INTO recipes (id, name, enabled, descriptor_blob, created_at, updated_at) \
+         VALUES (?, ?, 1, ?, ?, ?)",
+    )
+    .bind(legacy.id.0.to_string())
+    .bind(&legacy.name)
+    .bind(&blob)
+    .bind(&now)
+    .bind(&now)
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    assert!(
+        h.recipes.get_recipe(&legacy.id).await.unwrap().is_some(),
+        "the pre-rule row decodes"
+    );
+
+    let before = count_kind(&h.audit, "capability.issued").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, legacy.id, params())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::Recipe(proxenos_recipes::RecipeError::Policy(
+                proxenos_capabilities::CapabilityError::InvalidNetworkPolicy(_)
+            ))
+        ),
+        "{err}"
+    );
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        before,
+        "refused before any mint"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty(), "no create reached");
 }
