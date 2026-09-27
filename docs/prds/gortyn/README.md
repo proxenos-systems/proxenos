@@ -178,11 +178,12 @@ Drafted from the Hermes demo's roadmap (2026-09-24, `results/hermes-demo.md`).
     that also carries the certs refresh owed by 2026-10-17.
   - Seat-scoped admission is accepted; ADR 0031 decision 2 is the successor.
 - **Milestones.**
-  - 5.1: the declaration, inert.
-  - 5.2: pins.
-  - 5.3: the branch, whose ship gate is a code-complete security review.
-  - 5.4: live legs on AVF (mac-dev) and the container tier (odin-dev, armed
-    for a window), then the close at `0.28.0`.
+  - gortyn/5.1: the declaration, inert.
+  - gortyn/5.2: pins.
+  - gortyn/5.3: the branch, whose ship gate is a code-complete security
+    review.
+  - gortyn/5.4: live legs on AVF (mac-dev) and the container tier (odin-dev,
+    armed for a window), then the close at `0.28.0`.
 
 *Sequencing decided 2026-09-24, ahead of the live factor channel:* the
 dev-sandbox runbook and the Hermes demo are live demand for it, the live

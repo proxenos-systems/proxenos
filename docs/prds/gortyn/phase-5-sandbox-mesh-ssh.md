@@ -159,8 +159,8 @@ draft's open-call number is in brackets.
        frigg, with no row written.
      - Admission at the target limits WHICH seats; the signature decides WHO
        you log in as.
-   - **The precedent.** This mirrors phase-4 decision 4, which made the served
-     agent tenant enforce at every posture because a fail-open there is
+   - **The precedent.** This mirrors gortyn/phase-4 decision 4, which made the
+     served agent tenant enforce at every posture because a fail-open there is
      catastrophic.
    - **The read is stable.** Posture is startup-only
      (`daemon/src/ssh.rs:279-280`), so the launch-time read holds for the
@@ -387,8 +387,8 @@ draft's open-call number is in brackets.
       - **Firecracker:** included only if the selfhost gets `firecracker` on
         its PATH for the window. It is at `~/fc-spike/bin`, not on PATH, so
         the selfhost offers no Firecracker tier today.
-    - **Whatever tier is not exercised** is named in the close (the phase-4
-      decision-13 precedent).
+    - **Whatever tier is not exercised** is named in the close (the
+      gortyn/phase-4 decision-13 precedent).
     - **Rejected:** an AVF-only live leg.
 
 11. **No `SandboxLifecycle` attenuation axis [O4].**
@@ -1231,8 +1231,8 @@ Findings and dispositions, all taken into the draft:
     create).
 13. **Minor** — guest scratch and names mis-scoped. → Guest scratch cut to a
     dependency (`future/0151`); P5-5 minimum only.
-14. **Minor** — one path stays one, but the invariant needs the 4.3-style
-    argument. → P5-10.
+14. **Minor** — one path stays one, but the invariant needs the
+    gortyn/4.3-style argument. → P5-10.
 15. **Nit** — bounds and construction order verified; name the trait
     precedent. → §The normative surface.
 16. **Nit** — the seq 7/8 admission claim is not derivable from code. → Cited
