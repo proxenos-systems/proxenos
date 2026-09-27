@@ -465,14 +465,15 @@ corrected in §Review, "Planning corrections".
   - a named `.mesh` shape check, called at the writer and use doors; decode is
     unchanged (P5-1a);
   - the `SshDial` doc text.
-- **`proxenos-recipes`:** `HarnessRecipe::validate` calls the shape check.
+- **`proxenos-recipes`:** the store's insert/reseed and the launch resolver
+  call the shape check; shared structural validation and decode stay unchanged.
 - **`proxenos-kernel`:**
   - `recipe_launch`'s conditional `SshDial` pre-issue and posture refusal
     (P5-1b, P5-13);
   - the create core's raw-create refusal and the in-process threading of the
     id (P5-12);
-  - the `IssueCapability` door calls the shape check on a `NetworkPolicy`
-    grant (P5-1a);
+  - the `IssueCapability` and `AttenuateCapability` doors call the shape check
+    on a new `NetworkPolicy` grant (P5-1a);
   - a verify-only `SshPinStore` method (P5-3a);
   - the host dial door (tag 102) refuses its own seat (P5-15);
   - `SshDialer::open_ssh` gains the requesting sandbox, and `FakeSshDialer`
@@ -605,22 +606,33 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - **Where it runs** (the 2026-09-27 design review's F1; the operator's
     ruling). ONE named check in `proxenos-capabilities`, called at every door
     that WRITES a row or USES one:
-    - `HarnessRecipe::validate`, which both `recipe register --ssh` (the flag
-      exists since gortyn/3.4 and needs no change) and the app's editor
-      register through;
-    - the `IssueCapability` door, which refuses a `NetworkPolicy` grant
-      carrying a malformed `.mesh` row;
-    - `recipe_launch`, which re-validates before any mint;
+    - `RecipeStore::insert_recipe` and `reseed_if_unmodified`, before writing
+      the new descriptor. These cover CLI and app registration, default
+      seeding and the exact-GitHub reseed. `--base-url`-derived rows reach the
+      same writer. `recipe register --ssh` exists since gortyn/3.4 and needs
+      no flag change;
+    - the `IssueCapability` door and the child grant at `AttenuateCapability`,
+      which refuse a `NetworkPolicy` carrying a malformed `.mesh` row before
+      persistence. Keep the existing caller/ownership gates and grant decode;
+      attenuation's subset check does not establish the new shape rule;
+    - `recipe_launch`, through `resolve_launch`, before any mint;
     - the proxy, at every CONNECT (P5-2a).
+
+    Raw create cannot write or use a `.mesh` row: P5-12 refuses all of them.
   - **Decode is unchanged.**
     - Every stored row decodes through `AllowedDestination::new`.
+    - Recipe decode also calls `HarnessRecipe::validate`
+      (`recipes/src/codec.rs:44-48`). Keep that shared structural validation
+      unchanged; the new writer/use check is separate from it.
     - The listings (`list_recipes`, `list_by_session`, `list_by_user`) fail
       whole on one undecodable row.
     - That includes `revoke_session_capabilities` at session close, which
       would then leave that session's capabilities unrevoked.
-    - So the check is never put in `new`. A stored row that violates it
-      (`recipe register --ssh` has accepted such rows since gortyn/3.4) still
-      lists and still revokes. It is refused at launch and at CONNECT.
+    - So the check is never put in `new` or in the shared recipe validation.
+      A stored row that violates it (`recipe register --ssh` has accepted
+      such rows since gortyn/3.4) still lists and still revokes. It is refused
+      at launch and at CONNECT. Existing structural decode failures remain
+      failures; no row-skipping listing or migration is introduced.
   - **Not here:** the own-seat uuid. The capabilities crate has no notion of
     the local seat, so that refusal is P5-2c's runtime rung.
   - *Pin:* a table + proptest over the shape.
@@ -630,10 +642,15 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     - Admitted: `<uuid>.mesh` with `[]` and with `[22]`; an uppercase uuid
       normalizes and passes.
     - Plus the legacy-row tests:
-      - a pre-rule `*.mesh` recipe row still lists, and is refused at launch;
+      - a pre-rule `*.mesh` recipe blob, inserted without the new writer
+        gate, still gets/lists and is refused at launch before any mint;
       - a pre-rule `*.mesh` `NetworkPolicy` capability row still lists, and
         its session's close revokes every capability.
-    - Plus one test per door: each refuses a malformed row.
+    - Plus one test per writer/use door: each refuses a malformed row before
+      writing or using it. Cover seed/reseed and app registration as well as
+      the CLI. At attenuation, a legacy `*.mesh` parent cannot create a
+      malformed child (for example `bad.mesh`); no child row is stored. A
+      valid child still attenuates under the existing lattice.
 
 - **P5-1b — `recipe_launch` pre-issues exactly `SshDial{declared uuids}`.**
   - **The mint.** A recipe with ≥ 1 `.mesh` row gets ONE `issue` of `SshDial {
