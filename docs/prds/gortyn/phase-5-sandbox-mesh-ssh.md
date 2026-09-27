@@ -230,6 +230,10 @@ draft's open-call number is in brackets.
      operator's ruling).
      - The operator's own files contribute only `@revoked` lines to it.
      - No wildcard or `@cert-authority` line vouches for a seat.
+     - The rule holds over the WHOLE emitted file. A line kept for an
+       ordinary destination in the same policy is projected to that
+       destination, never copied verbatim, when it would match a seat (P5-3b;
+       the review's round-2 Q7).
      - The file is read at create, so the remedy is "dial the seat once from
        the host, then relaunch".
    - **A side effect:** `future/0147`'s weak spot (a harness overriding
@@ -859,7 +863,39 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       only narrows);
     - no wildcard, glob or `@cert-authority` line from any source vouches
       for a `.mesh` host;
-    - every other destination derives exactly as today.
+    - every other destination keeps its effective trust; see the composition
+      rule next.
+  - **The composition rule: pins only, over the WHOLE emitted file**
+    (amended 2026-09-27, the Codex review's round-2 Q7).
+    - **The problem.** The guest reads ONE `known_hosts` file
+      (`ssh_plumbing.rs:190-204`). Today an operator positive that an
+      ORDINARY declaration matches crosses verbatim (`GlobPolicy::Verbatim`).
+      A `* B` kept for `github.com`, or an `@cert-authority * CA` kept for a
+      `*.corp.example` declaration, then also matches `K.mesh` in the guest.
+      That restores exactly the operator trust decision 4 excludes.
+    - **The rule.** In a policy that declares a `.mesh` destination, no
+      operator POSITIVE line in the emitted file may match any accepted
+      spelling of a declared seat: `<uuid>.mesh` or `<uuid>.mesh.`.
+      OpenSSH keeps the terminal dot in its lookup token, and `*,!K.mesh`
+      still matches `K.mesh.` (`ssh_plumbing.rs:1315-1328`).
+    - **The mechanism is projection, never a negation guard.** An operator
+      positive element that would match a declared seat's spelling is
+      replaced by the ordinary declaration's own token or pattern that
+      admitted it. An exact destination gets its lookup token, which is the
+      projection `BracketAnchoredOnly` and `Suppressed` already apply; a glob
+      destination gets its declared glob. A projected line trusts a subset of
+      what the operator trusted, so an ordinary destination keeps its
+      effective trust and only the emitted host field narrows. Negated
+      elements and `@revoked` lines are kept, because they only narrow. If a
+      line shape cannot be projected soundly, suppress it (fail closed) and
+      record it in the close text. That is a hypothesis to settle at build.
+    - **Scope.** A policy with NO `.mesh` declaration derives byte for byte
+      as today.
+    - **The dotted spelling fails closed.** The guest's line for a seat
+      names `<uuid>.mesh` only, so a guest lookup of `<uuid>.mesh.` finds no
+      key and host-key verification fails. That matches an ordinary exact
+      destination today: the derivation carries dotted aliases only for
+      `@revoked` lines. The host-pins store's format is unchanged.
   - The existing declared-destination filter yields exactly the declared
     seats' lines; an undeclared pinned seat is absent.
   - **The warning** comes from the pin store's state, never from a missing
@@ -877,9 +913,19 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       line in the operator's files give no guest line for an unpinned K and
       add no key beside a pinned K's;
     - an operator `@revoked` line for a pinned key reaches the guest file;
-    - a non-`.mesh` destination derives unchanged;
-    - proved against a splice that merges the pin file into the operator
-      text.
+    - **mixed destinations, judged over the whole file** (Q7). A policy
+      declaring `K.mesh` and an ordinary SSH destination, exact and then
+      glob, with operator lines `* B`, `*,!K.mesh B` and
+      `@cert-authority * CA`.
+      - Under the derivation's own OpenSSH-equivalent matcher, the emitted
+        file yields EXACTLY the pinned keys for `K.mesh`, and NO key for
+        `K.mesh.`. No operator positive survives for either spelling.
+      - The ordinary destination's effective keys equal today's derivation
+        of the same inputs. Compare lookups, not bytes.
+    - a policy with no `.mesh` declaration derives byte for byte unchanged;
+    - proved against two splices: merging the pin file into the operator
+      text, and copying ordinary positives verbatim in a `.mesh`-declaring
+      policy. The `* B` line then matches `K.mesh`.
 
 **5.3 — the branch**
 
@@ -1089,8 +1135,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     general protocol/port examples to non-`.mesh` destinations; `.mesh`
     declarations must satisfy P5-1a, including the `Ssh`/22 restriction;
   - the same paragraph's derived-`known_hosts` sentence gains the `.mesh`
-    source rule (P5-3b): the pin file is the only positive source, and the
-    operator's store contributes only `@revoked` lines;
+    source rule (P5-3b). The pin file is the only positive source, and the
+    operator's store contributes only `@revoked` lines. The rule holds over
+    the whole emitted file, with an ordinary destination's matching
+    positives projected;
   - **invariants §Mesh:** the two-door ladder and the pin-store paragraph's
     TOFU/re-pin wording, scoped to the host door; the branch never writes;
   - the "frozen `SandboxRegistry`" sentences' dated notes: invariants §Windows
@@ -1284,7 +1332,10 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
   derived-`known_hosts` sentence gains: "for a `<uuid>.mesh` destination the
   daemon's pin store is the only positive source; the operator's trust store
   contributes only its `@revoked` lines, and no wildcard or
-  `@cert-authority` line vouches for a seat."
+  `@cert-authority` line vouches for a seat. The rule holds over the whole
+  emitted file: in a policy declaring a seat, an operator positive kept for
+  another destination is projected to that destination's own token or glob
+  whenever it would match `<uuid>.mesh` or `<uuid>.mesh.`."
 - **§Mesh, "The fleet-SSH dial door":** "The dial ladder runs from two doors —
   tag 102 and the egress branch — with one dialer, one capability class and
   one pin store, and ONE trust-policy divergence: the branch refuses an
@@ -1350,7 +1401,13 @@ Each is stated under its decision. In summary:
     a new matcher and silently tolerates a bypass;
   - Q5: relying on the ops-window probe alone, which leaves the app's toggle
     destructive; or an atomic replace RPC, a wire addition in a phase that
-    ships none.
+    ships none;
+  - round-2 Q7, two alternatives to projection:
+    - a negation guard (`!*.mesh,!*.mesh.` appended to kept positives),
+      which hardens against each spelling instead of excluding them by
+      construction;
+    - a separate seat file behind a `Host *.mesh` block, which needs a
+      third `SshClientFiles` field, a wire addition.
 
 ## Risks
 
