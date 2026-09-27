@@ -207,14 +207,19 @@ draft's open-call number is in brackets.
    - **Who writes.** Trust in a seat's host key is created only by an operator
      action on the host (`ssh <uuid>.mesh`, the host door's first-contact
      pin). The invariants already forbid a sandbox-side TOFU.
-   - **The branch** refuses an unpinned seat **before step 7 and before any
-     mesh contact**: a 403 with `denied{mesh_seat_unpinned}` (amended by the
-     2026-09-27 design review, F3).
+   - **The branch** refuses a seat unpinned at its local pre-check **before
+     step 7 and before any mesh contact**: a 403 with
+     `denied{mesh_seat_unpinned}` (amended by the 2026-09-27 design review,
+     F3). An unreadable or malformed store is a fault, never an absent pin:
+     it answers 403 `denied{internal}` at the same local rung.
      - The target writes no `grant.allowed` for a connection that would be
        dropped.
      - The dialer's audit shows a positive refusal.
      - A mismatch is refused after the dial, because the host keys arrive with
        admission, as at the door.
+     - Verify re-reads the store. If the pin disappears or verification faults
+       after the pre-check, step 8 refuses 502 and drops the stream; it never
+       creates a replacement pin.
    - **The guest's ssh** verifies against the same pins, because the pin file
      joins the derived `known_hosts`. The file is read at create, so the
      remedy is "dial the seat once from the host, then relaunch".
@@ -261,8 +266,10 @@ draft's open-call number is in brackets.
      - the local seat's own uuid, answered `mesh_self_target`;
      - an unpinned seat, answered `mesh_seat_unpinned`.
 
-     The phase therefore appends four reasons, not one. Only the dial's errors
-     and the post-dial mismatch stay at step 8.
+     The phase therefore appends four reasons, not one. A local pin-read fault
+     uses the existing `internal` reason. The dial's errors and post-dial
+     verification refusals stay at step 8, including a pin removed or a store
+     fault arising after the pre-check.
    - **Evidence.** The number is a hypothesis until 5.4 measures
      `remote-gate`'s peak live (clause 2).
    - **Rejected:** a 502 after the `allowed` row: no new string, but the audit
@@ -512,16 +519,17 @@ one trailing dot stripped.
 | 6a | the `SshDial` re-check: required value exactly `SshDial{[that uuid]}`, never empty (the empty set is the lattice bottom); `calling_sandbox` set; no ownership pre-check (the id comes from the registry, minted for this sandbox's owner). No id registered ⇒ `policy_disagrees_with_capability` | 403 via `denial_reason()` (+ P5-14's WARN) |
 | 6b | the seam unset (mesh off) | 403 `denied{mesh_unavailable}` |
 | 6c | the target is the local seat (a RAM read; an absent seat uuid skips the rung, and the dial then fails on the same absent set) | 403 `denied{mesh_self_target}` |
-| 6d | unpinned: the pin store holds no key for the uuid (a local read, no mesh contact) | 403 `denied{mesh_seat_unpinned}` |
+| 6d | local pin read: the store holds no key for the uuid, or cannot be read/parsed (a fault is never an absent pin; no mesh contact) | 403 `denied{mesh_seat_unpinned}` for no key; 403 `denied{internal}` for a fault |
 | 6e | the per-sandbox cap (4), held for the stream's life | 403 `denied{mesh_stream_limit}` |
 | 7 | `network.connection_allowed` + the `network_connections` row | — |
-| 8 | **never the resolver.** The dial and its error map, then the served keys vs the pins (verify-only; a mismatch drops the stream pre-splice) | 502 + `network.connection_closed{clean_close = false}`, zero bytes |
+| 8 | **never the resolver.** The dial and its error map, then verify-only served keys vs freshly read pins; a mismatch, now-absent pin or verification fault drops the stream pre-splice | 502 + `network.connection_closed{clean_close = false}`, zero bytes |
 | 9 | the 200, `copy_bidirectional` | as TCP egress |
 
 The mirror table has no clean-close column, so a step-8 refusal (a dial error
-or a mismatch) reads `allowed`, 0 bytes, ended. Only the audit row
+or verification refusal) reads `allowed`, 0 bytes, ended. Only the audit row
 distinguishes it; recorded, not changed. Every refusal decidable from local
-state comes before step 7 and writes `denied`.
+state at the pre-check comes before step 7 and writes `denied`. A pin removed
+or a store fault arising later is a step-8 refusal, not a retroactive denial.
 
 **Two doors, one dialer.** The branch reuses the host door's (tag 102) dialer,
 capability class and pin store. It differs in exactly **one behaviour**: an
@@ -538,6 +546,7 @@ both doors (P5-2c):
 | **unpinned** | **dial, then pin on first contact (host-side TOFU)** | **403 `mesh_seat_unpinned`, no mesh contact — the one divergence** |
 | dial errors | the documented map (`not_found` / `unavailable` / `permission_denied` / `internal`) | 502 |
 | mismatch | `permission_denied` with the `ssh-keygen -R`-style remedy | 502 |
+| pin-store fault | `internal` after the dial | 403 `internal` at the local read; 502 if verification faults after the dial |
 
 **Audit.**
 - **No new kind:** registered kinds stay **60**.
@@ -568,7 +577,7 @@ both doors (P5-2c):
 | Milestone | Scope | Gates |
 |---|---|---|
 | **5.1 the declaration, INERT** | The shape rule; the conditional pre-issue with the id + owner threaded to the registered entry; the raw-create and posture refusals; the HCS pre-gate; the proxy claims the whole `.mesh` suffix (with no seam, every `.mesh` CONNECT answers 403 `mesh_unavailable` before step 7 — never the resolver, which closes today's exposure); the `SshDial` doc text. No configuration can reach a seat | P5-1a, P5-1b, P5-2a, P5-9, P5-12, P5-13 |
-| **5.2 pins** | The verify-only method; the pin file as a `known_hosts` derivation source; the unpinned WARN | P5-3a, P5-3b |
+| **5.2 pins** | The fallible verify-only method; the pin file as a `known_hosts` derivation source; the unpinned WARN | P5-3a, P5-3b |
 | **5.3 the branch** | The `SshDial` rung, the local pre-7 rungs, the cap, the seam + slot + daemon adapter, attribution (+ 0150's signing half), close semantics, the revoked-authority WARN, the host door's self rung. **Ship gate: a code-complete security review of the branch diff (Fable)**, findings dispositioned, before any fleet work | P5-2b, P5-2c, P5-4, P5-7, P5-8, P5-14, P5-15 |
 | *fleet-ops window* (not a milestone) | The one ceremony (decision 8), whichever comes first | P5-6; clause-4 record `results/M5-fleet-ops.md` |
 | **5.4 evaluate + close** | Legs A and B on a CI-green head; the live cap measurement; the normative text; close texts; `0.28.0`; `tools/release/verify-close.sh 0.28.0` exits 0 | P5-5, P5-10, P5-11 |
@@ -740,13 +749,19 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 **5.2 — pins**
 
 - **P5-3a — a verify-only pin method.**
-  - `SshPinStore` gains a method returning `Verified | Mismatch{pinned_at} |
-    Unpinned` that NEVER writes: no file is created when absent, and no line
-    is appended. It lives in `kernel/src/ssh.rs`, beside the private key-set
-    canonicalizer it must share with `pin_or_verify`.
-  - *Pin:* its table (verified, mismatch, unpinned, absent file), with the
-    store's bytes identical before and after every row. Proved against a
-    splice that routes it through `pin_or_verify`: the file gains a pin.
+  - `SshPinStore` gains a method returning a `Result`: successful verdicts
+    are `Verified | Mismatch{pinned_at} | Unpinned`; failures retain
+    `PinError`. It NEVER writes: no file is created when absent, and no line
+    is appended. It lives in `kernel/src/ssh.rs`, sharing the private key-set
+    canonicalizer and the served-key validation of `pin_or_verify`.
+  - Verification reads the current store under its existing mutex. No entry
+    or no file is `Unpinned`; an unreadable/malformed store is an error,
+    never `Unpinned`. Empty or malformed served sets and the existing
+    size-bound failures remain errors too.
+  - *Pin:* verified, mismatch, unpinned, absent file, unreadable/malformed
+    store and invalid served material; the store's bytes stay identical (or
+    its absence is preserved) on every row. Proved against a splice that
+    routes it through `pin_or_verify`: the file gains a pin.
 
 - **P5-3b — the guest's ssh sees the same pins.**
   - **The source.** `<state_dir>/ssh/host-pins` joins
@@ -781,8 +796,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     - Late binding is needed because the proxies are built before the mesh
       dialer is installed. Only the dialer needs it; the pin store exists
       before the proxies.
-    - It exposes a LOCAL pre-check (self target, unpinned), which makes no
-      mesh contact, and the dial.
+    - It exposes a LOCAL pre-check (self target, unpinned, pin-read fault),
+      which makes no mesh contact, and the dial. The adapter maps kernel pin
+      errors to the sandbox-facing local `internal` refusal; the sandbox
+      crate does not import kernel types.
     - "Seam unset" is the slot being empty.
   - **The adapter.** The daemon's adapter wraps:
     - `MeshSshDialer`;
@@ -793,10 +810,14 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     - the seam unset → `mesh_unavailable`;
     - the local seat's own uuid → `mesh_self_target` (an absent seat uuid
       skips the rung, and the dial then fails on the same absent set);
-    - unpinned → `mesh_seat_unpinned`.
+    - unpinned → `mesh_seat_unpinned`;
+    - a pin-read I/O or parse fault at row 6d → the existing `internal`
+      reason, never `mesh_seat_unpinned`.
   - **At step 8:** the dial's errors, then the served keys vs the pins
-    (verify-only). Each answers 502 + `closed{clean_close = false}`, zero
-    bytes.
+    (verify-only). A mismatch, `Unpinned` after the successful local read, or
+    any verification error drops the stream before the 200/splice. Each
+    failure answers 502 + `closed{clean_close = false}`, zero bytes, never a
+    new pin or a retroactive `denied` row.
   - *Pin:*
     - one discriminating test per rung through the fake dialer, each proved
       against a splice that skips it;
@@ -804,6 +825,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     - an unpinned or self target never reaches the dialer: the fake counts
       zero opens, and on the fleet the dialer's `denied{mesh_seat_unpinned}`
       row is the positive proof (P5-11);
+    - a local pin-read fault writes `denied{internal}` with zero dial opens;
+      a splice treating the error as an absent pin reds the reason;
+    - removal or corruption of the pin file between pre-check and verify
+      yields 502 plus an unclean zero-byte close, with no pin write; include
+      invalid served material and assert the admitted stream is dropped;
     - a declared seat splices both ways;
     - **the two-door table above, run against both doors, with its single
       divergence row.**
@@ -1083,7 +1109,9 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
   >   binds;
   > - it confers no authority beyond the launcher's session-bound pre-issue.
   >
-  > Pins are verified, never written, by the branch.
+  > Pins are verified, never written, by the branch. A pin-read fault is a
+  > local `denied{internal}`, never an absent pin. Removal or a fault after
+  > the local pre-check refuses at verify, pre-splice, with the step-8 502.
 
   The bounds bullet gains the per-sandbox `.mesh` cap.
 - **§Mesh, "The fleet-SSH dial door":** "The dial ladder runs from two doors —
