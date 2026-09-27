@@ -220,9 +220,14 @@ draft's open-call number is in brackets.
      - Verify re-reads the store. If the pin disappears or verification faults
        after the pre-check, step 8 refuses 502 and drops the stream; it never
        creates a replacement pin.
-   - **The guest's ssh** verifies against the same pins, because the pin file
-     joins the derived `known_hosts`. The file is read at create, so the
-     remedy is "dial the seat once from the host, then relaunch".
+   - **The guest's ssh** verifies against the same pins. For a `.mesh`
+     destination the pin file is the ONLY source of positive trust in the
+     derived `known_hosts` (amended 2026-09-27, the Codex review's Q3; the
+     operator's ruling).
+     - The operator's own files contribute only `@revoked` lines to it.
+     - No wildcard or `@cert-authority` line vouches for a seat.
+     - The file is read at create, so the remedy is "dial the seat once from
+       the host, then relaunch".
    - **A side effect:** `future/0147`'s weak spot (a harness overriding
      `StrictHostKeyChecking` to `accept-new`, leaving the grant as the only
      backstop on first contact) cannot arise for a declared seat. The branch
@@ -503,12 +508,15 @@ corrected in §Review, "Planning corrections".
     crate, never the reverse. The precedents are `AgentConnectionSink` +
     `ForwarderSlot`.
   - the HCS pre-gate (P5-9);
-  - the `Skipped::MeshSeatUnpinned` derivation variant (P5-3b).
+  - the `known_hosts` derivation's per-source provenance, with the pin file
+    as the only positive source for `.mesh`, and the
+    `Skipped::MeshSeatUnpinned` variant (P5-3b).
 - **`proxenos-daemon`:**
   - the seam's adapter over `MeshSshDialer` + `SshPinStore` (P5-2c);
   - `FlowAuditRow`'s sandbox (P5-4);
   - the signing site's `actor_sandbox` (P5-4, 0150's signing half);
-  - `operator_known_hosts_sources` gains the pin file (P5-3b).
+  - the pin file handed to the derivation as its own source, beside
+    `operator_known_hosts_sources` (P5-3b).
 - **`proxenos-audit` + `proto/audit_events.proto`'s reason comment:**
   `mesh_stream_limit`, `mesh_unavailable`, `mesh_self_target` and
   `mesh_seat_unpinned` appended.
@@ -598,7 +606,7 @@ The table below is pinned against both doors (P5-2c):
 | Milestone | Scope | Gates |
 |---|---|---|
 | **5.1 the declaration, INERT** | The shape rule; the conditional pre-issue with the id + owner threaded to the registered entry; the raw-create and posture refusals; the HCS pre-gate; the proxy claims the whole `.mesh` suffix (with no seam, every `.mesh` CONNECT reaching row 6b answers 403 `mesh_unavailable` before step 7 — never the resolver, which closes today's exposure); the `SshDial` doc text. No configuration can reach a seat | P5-1a, P5-1b, P5-2a, P5-9, P5-12, P5-13 |
-| **5.2 pins** | The fallible verify-only method; the pin file as a `known_hosts` derivation source; the unpinned WARN | P5-3a, P5-3b |
+| **5.2 pins** | The fallible verify-only method; the pin file as the guest's only positive `known_hosts` source for `.mesh`; the unpinned WARN from the store's state | P5-3a, P5-3b |
 | **5.3 the branch** | The `SshDial` rung, the local pre-7 rungs, the cap, the seam + slot + daemon adapter, attribution (+ 0150's signing half), close semantics, the revoked-authority WARN, the host door's self rung. **Ship gate: a code-complete security review of the branch diff (Fable)**, findings dispositioned, before any fleet work | P5-2b, P5-2c, P5-4, P5-7, P5-8, P5-14, P5-15 |
 | *fleet-ops window* (not a milestone) | The one ceremony (decision 8), whichever comes first | P5-6; clause-4 record `results/M5-fleet-ops.md` |
 | **5.4 evaluate + close** | Legs A and B on a CI-green head; the live cap measurement; the normative text; close texts; `0.28.0`; `tools/release/verify-close.sh 0.28.0` exits 0 | P5-5, P5-10, P5-11 |
@@ -789,18 +797,44 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     its absence is preserved) on every row. Proved against a splice that
     routes it through `pin_or_verify`: the file gains a pin.
 
-- **P5-3b — the guest's ssh sees the same pins.**
-  - **The source.** `<state_dir>/ssh/host-pins` joins
-    `operator_known_hosts_sources`. The existing declared-destination filter
-    yields exactly the declared seats' lines; an undeclared pinned seat is
-    absent.
-  - **The warning.** A declared but unpinned seat yields no line and a
-    `Skipped::MeshSeatUnpinned{uuid}` WARN naming the remedy: "dial it once
-    from the host (`ssh <uuid>.mesh`), then relaunch". The file is read once
-    at create. The WARN reaches proxd's log only; the 403 `mesh_seat_unpinned`
-    at CONNECT is what the sandbox sees.
-  - *Pin:* derivation rows (declared + pinned present; undeclared + pinned
-    absent; declared + unpinned absent + the variant), and the WARN text.
+- **P5-3b — the guest's ssh trusts exactly the pins** (decision 4's Q3
+  amendment).
+  - **Why provenance.** Plumbing concatenates the operator's files into one
+    text today, losing each line's source (`ssh_plumbing.rs:173-190`).
+    Appending the pin file would let a `K.mesh` line, a `*` wildcard or an
+    `@cert-authority *` line in the operator's own files vouch for a seat
+    the store has never pinned.
+  - **The source.** `<state_dir>/ssh/host-pins` becomes a derivation source
+    of its own beside `operator_known_hosts_sources`, and the derivation keeps
+    each line's source:
+    - for a `.mesh` destination, positive lines come from the pin file
+      only;
+    - the operator's files contribute only `@revoked` lines to it, copied as
+      today, so a key revoked there stays refused in the guest (revocation
+      only narrows);
+    - no wildcard, glob or `@cert-authority` line from any source vouches
+      for a `.mesh` host;
+    - every other destination derives exactly as today.
+  - The existing declared-destination filter yields exactly the declared
+    seats' lines; an undeclared pinned seat is absent.
+  - **The warning** comes from the pin store's state, never from a missing
+    line.
+    - A declared seat the store holds no key for yields a
+      `Skipped::MeshSeatUnpinned{uuid}` WARN naming the remedy: "dial it once
+      from the host (`ssh <uuid>.mesh`), then relaunch".
+    - A pin-store read fault is its own WARN, and never reads as unpinned.
+    - The file is read once at create. The WARN reaches proxd's log only;
+      the 403 `mesh_seat_unpinned` at CONNECT is what the sandbox sees.
+  - *Pin:*
+    - derivation rows: declared + pinned present; undeclared + pinned
+      absent; declared + unpinned absent + the variant; and the WARN text;
+    - mixed sources: a `K.mesh` line, a `*` line and an `@cert-authority *`
+      line in the operator's files give no guest line for an unpinned K and
+      add no key beside a pinned K's;
+    - an operator `@revoked` line for a pinned key reaches the guest file;
+    - a non-`.mesh` destination derives unchanged;
+    - proved against a splice that merges the pin file into the operator
+      text.
 
 **5.3 — the branch**
 
@@ -1009,6 +1043,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - the same section's "EVERY declared protocol" paragraph scopes its
     general protocol/port examples to non-`.mesh` destinations; `.mesh`
     declarations must satisfy P5-1a, including the `Ssh`/22 restriction;
+  - the same paragraph's derived-`known_hosts` sentence gains the `.mesh`
+    source rule (P5-3b): the pin file is the only positive source, and the
+    operator's store contributes only `@revoked` lines;
   - **invariants §Mesh:** the two-door ladder and the pin-store paragraph's
     TOFU/re-pin wording, scoped to the host door; the branch never writes;
   - the "frozen `SandboxRegistry`" sentences' dated notes: invariants §Windows
@@ -1189,7 +1226,11 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
   nonstandard SSH-port examples to non-`.mesh` destinations. Add the
   `.mesh` exception: declarations satisfy P5-1a's exact UUID, protocol,
   port and no-glob shape. Legacy invalid declarations remain readable but
-  are refused at use; the general protocol examples do not admit them.
+  are refused at use; the general protocol examples do not admit them. The
+  derived-`known_hosts` sentence gains: "for a `<uuid>.mesh` destination the
+  daemon's pin store is the only positive source; the operator's trust store
+  contributes only its `@revoked` lines, and no wildcard or
+  `@cert-authority` line vouches for a seat."
 - **§Mesh, "The fleet-SSH dial door":** "The dial ladder runs from two doors —
   tag 102 and the egress branch — with one dialer, one capability class and
   one pin store, and ONE trust-policy divergence: the branch refuses an
@@ -1237,7 +1278,9 @@ Each is stated under its decision. In summary:
   - Q1: a slot that follows the caller, bounding only the CONNECTs being
     served;
   - Q2: reordering one door's ladder, or giving the host door a cap, to make
-    "one divergence" literally true.
+    "one divergence" literally true;
+  - Q3: the pin file joined to the merged operator text (a union), which
+    lets the guest trust keys the proxy never verified.
 
 ## Risks
 
