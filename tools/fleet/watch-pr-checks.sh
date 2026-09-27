@@ -7,11 +7,11 @@
 #   tools/fleet/watch-pr-checks.sh <pr> [--interval SEC] [--fail-fast]
 #
 # Why this exists: the obvious loop — "sleep until nothing is pending, then
-# print the result" — hides an early failure behind the slowest lane. On this
-# repo `windows` runs ~20 minutes, so a `linux` red at 5 minutes sits unseen
-# for fifteen. That is fifteen minutes not spent fixing it, and on a session
-# that collects evidence against a green head it is fifteen minutes of work
-# built on a tree that is already known-bad.
+# print the result" — hides an early failure behind the slowest lane. Lane
+# times here differ several-fold (and which lane is slowest moves with the
+# runners), so a red at 5 minutes sits unseen until the slowest lane finishes.
+# That is time not spent fixing it, and on a session that collects evidence
+# against a green head it is work built on a tree that is already known-bad.
 #
 # So this prints a line the moment ANY lane changes state, names a failure the
 # moment it appears (with the job URL), and only then keeps waiting for the
