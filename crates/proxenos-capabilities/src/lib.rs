@@ -54,7 +54,9 @@ pub use grant::{
     IsolationTier, PathGlob, PathGlobError,
 };
 pub use pass::CapabilityCheckPass;
-pub use policy::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+pub use policy::{
+    AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol, is_mesh_host, mesh_seat_of_host,
+};
 
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SandboxId, SessionId, TaskId, UserId};
 use time::OffsetDateTime;

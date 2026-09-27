@@ -1599,3 +1599,76 @@ async fn a_task_bound_capability_checked_with_no_session_still_binds_on_its_task
         );
     }
 }
+
+// =============================================================================
+// gortyn/5.1 P5-1a — decode stays lenient for the fleet-seat shape rule
+// =============================================================================
+
+/// A pre-rule `*.mesh` `NetworkPolicy` row (`recipe register --ssh` and
+/// `IssueCapability` accepted such rows until the rule) still LISTS, and its
+/// session's close revokes EVERY capability in the session — the reason the
+/// rule is kept out of `AllowedDestination::new` and decode. One row that
+/// failed to decode would fail `list_by_session` whole, and session close
+/// would then revoke nothing: fail-open.
+///
+/// The policy is built by struct literal, not through `new`, so the fixture
+/// stays a legacy row even under a splice that moves the rule into `new`.
+#[tokio::test]
+async fn a_pre_rule_mesh_policy_row_lists_and_its_session_close_revokes_everything() {
+    use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let legacy = CapabilityGrant::NetworkPolicy(NetworkPolicy {
+        allowed_destinations: vec![AllowedDestination {
+            host_pattern: DnsHostPattern::parse("*.mesh").unwrap(),
+            ports: vec![],
+            protocols: vec![Protocol::Ssh],
+        }],
+        allow_http: false,
+        mitm_enabled: false,
+        bandwidth_cap_bps: None,
+    });
+    let issue = |grant: CapabilityGrant, label: &str| {
+        engine.issue(
+            grant,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            label.into(),
+        )
+    };
+    let before = issue(CapabilityGrant::SystemMetadata, "before")
+        .await
+        .unwrap();
+    let row = issue(legacy.clone(), "legacy").await.unwrap();
+    let after = issue(CapabilityGrant::SystemMetadata, "after")
+        .await
+        .unwrap();
+
+    let cap_store = CapabilityStore::new(store.pool().clone());
+    let listed = cap_store
+        .list_by_session(session)
+        .await
+        .expect("one pre-rule row never fails the session listing");
+    assert!(listed.iter().any(|c| c.id == row.id && c.grant == legacy));
+    assert_eq!(
+        cap_store.list_by_user(user).await.unwrap().len(),
+        3,
+        "the user listing decodes the row too"
+    );
+
+    assert_eq!(
+        engine
+            .revoke_session_capabilities(session, "session close")
+            .await
+            .unwrap(),
+        3
+    );
+    for id in [before.id, row.id, after.id] {
+        assert!(
+            engine.get(id).await.unwrap().unwrap().revoked_at.is_some(),
+            "{id:?} revoked at session close"
+        );
+    }
+}

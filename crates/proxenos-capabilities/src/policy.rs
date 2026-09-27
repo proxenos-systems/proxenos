@@ -197,6 +197,149 @@ fn is_subdomain_of(child: &str, parent: &str) -> bool {
 }
 
 // =============================================================================
+// Fleet-seat (`.mesh`) destinations — gortyn/phase-5 P5-1a
+// =============================================================================
+
+/// The label a fleet seat's hostname ends in: `<uuid>.mesh` names the seat
+/// whose device uuid it carries. The suffix is RESERVED — a host that is
+/// `mesh` or ends in `.mesh` never goes to a resolver (P5-2a).
+const MESH_APEX: &str = "mesh";
+
+/// `host` normalized exactly as [`DnsHostPattern::matches`] normalizes a
+/// connection target: ASCII-lowercased, ONE trailing `.` stripped.
+fn normalize_host(host: &str) -> String {
+    let mut h = host.to_ascii_lowercase();
+    if h.ends_with('.') {
+        h.pop();
+    }
+    h
+}
+
+/// `true` iff the (already normalized) `name` is `mesh` or ends in `.mesh`.
+fn in_mesh_suffix(name: &str) -> bool {
+    name == MESH_APEX || is_subdomain_of(name, MESH_APEX)
+}
+
+/// `true` iff `host`, normalized exactly as [`DnsHostPattern::matches`]
+/// normalizes it (ASCII-lowercased, one trailing `.` stripped), is `mesh`
+/// or ends in `.mesh` — the whole suffix the egress proxy claims, whatever
+/// the port or the admitting label (gortyn/5.1 P5-2a).
+pub fn is_mesh_host(host: &str) -> bool {
+    in_mesh_suffix(&normalize_host(host))
+}
+
+/// The canonical seat uuid `host` names iff, normalized as in
+/// [`is_mesh_host`], it is exactly ONE canonical hyphenated uuid label
+/// followed by `.mesh`. `None` for any other spelling: the 32-hex form, a
+/// braced uuid, a nested label, the bare `mesh`, or a host outside the
+/// suffix. Case is normalized first, so an uppercase uuid is canonical.
+pub fn mesh_seat_of_host(host: &str) -> Option<String> {
+    canonical_seat_label(&normalize_host(host))
+}
+
+/// [`mesh_seat_of_host`] over an already-normalized name.
+fn canonical_seat_label(name: &str) -> Option<String> {
+    let label = name.strip_suffix(MESH_APEX)?.strip_suffix('.')?;
+    // `Uuid::parse_str` also accepts the simple, braced and URN forms; the
+    // round trip back to the hyphenated lowercase string is what makes the
+    // rule "the canonical spelling", not "anything a uuid parser takes".
+    let uuid = uuid::Uuid::parse_str(label).ok()?;
+    let canonical = uuid.hyphenated().to_string();
+    (canonical == label).then_some(canonical)
+}
+
+impl DnsHostPattern {
+    /// `true` iff this pattern's host — the apex, for a subdomain glob — is
+    /// `mesh` or ends in `.mesh`: the scope of the fleet-seat shape rule
+    /// ([`NetworkPolicy::check_mesh_shape`]). `*.mesh`, `*.<uuid>.mesh`,
+    /// `<anything>.mesh` and the bare `mesh` are all in scope.
+    pub fn is_mesh(&self) -> bool {
+        match self {
+            DnsHostPattern::Exact(host) | DnsHostPattern::SubdomainGlob(host) => {
+                in_mesh_suffix(host)
+            }
+        }
+    }
+}
+
+impl AllowedDestination {
+    /// The fleet-seat shape rule for ONE destination (gortyn/5.1 P5-1a):
+    /// `Ok(None)` for a destination outside the `.mesh` suffix, `Ok(Some(uuid))`
+    /// for a well-formed seat declaration, `Err` for a malformed one.
+    ///
+    /// A `.mesh` destination is well-formed iff it is an exact host of ONE
+    /// canonical hyphenated uuid label before `.mesh`, its protocols are
+    /// exactly `[Ssh]`, and its ports are `[]` or `[22]` — so a well-formed
+    /// row admits exactly one (seat, 22, ssh) triple and nothing else.
+    ///
+    /// Deliberately NOT part of [`AllowedDestination::new`]: every stored row
+    /// decodes through `new`, and one row refused there would fail a whole
+    /// listing — session-close revocation included. The rule runs at the
+    /// doors that WRITE or USE a row (see [`NetworkPolicy::check_mesh_shape`]).
+    pub fn check_mesh_shape(&self) -> Result<Option<String>, CapabilityError> {
+        if !self.host_pattern.is_mesh() {
+            return Ok(None);
+        }
+        let DnsHostPattern::Exact(host) = &self.host_pattern else {
+            return Err(CapabilityError::InvalidNetworkPolicy(
+                "a fleet-seat (.mesh) destination may not be a glob — `*.mesh` would reach \
+                 every seat; declare each seat as `<uuid>.mesh`",
+            ));
+        };
+        let Some(seat) = canonical_seat_label(host) else {
+            return Err(CapabilityError::InvalidNetworkPolicy(
+                "a fleet-seat (.mesh) destination must be exactly `<uuid>.mesh`: one \
+                 canonical hyphenated device uuid before `.mesh`",
+            ));
+        };
+        if self.protocols != [Protocol::Ssh] {
+            return Err(CapabilityError::InvalidNetworkPolicy(
+                "a fleet-seat (.mesh) destination must declare exactly the ssh protocol",
+            ));
+        }
+        if !(self.ports.is_empty() || self.ports == [22]) {
+            return Err(CapabilityError::InvalidNetworkPolicy(
+                "a fleet-seat (.mesh) destination admits only port 22 (declare no ports, \
+                 or exactly 22)",
+            ));
+        }
+        Ok(Some(seat))
+    }
+}
+
+impl NetworkPolicy {
+    /// THE fleet-seat shape check (gortyn/5.1 P5-1a): every `.mesh`
+    /// destination in this policy passes
+    /// [`AllowedDestination::check_mesh_shape`]. Returns the declared seats —
+    /// canonical, deduplicated, sorted — empty for a policy that declares none.
+    ///
+    /// Called at every door that writes a policy row or uses one: the recipe
+    /// store's insert and reseed, the app's replace, `IssueCapability` and
+    /// `AttenuateCapability`'s child, `recipe_launch` (through
+    /// `resolve_launch`), and the egress proxy per `.mesh` CONNECT. Never at
+    /// decode: a stored row that violates it still decodes, lists and
+    /// revokes, and is refused where it would be used.
+    pub fn check_mesh_shape(&self) -> Result<Vec<String>, CapabilityError> {
+        let mut seats = std::collections::BTreeSet::new();
+        for destination in &self.allowed_destinations {
+            if let Some(seat) = destination.check_mesh_shape()? {
+                seats.insert(seat);
+            }
+        }
+        Ok(seats.into_iter().collect())
+    }
+
+    /// `true` iff any destination is in the `.mesh` suffix, well-formed or
+    /// not ([`DnsHostPattern::is_mesh`]) — the scope of the raw-create
+    /// refusal, which admits no `.mesh` row of any shape (gortyn/5.1 P5-12).
+    pub fn declares_mesh(&self) -> bool {
+        self.allowed_destinations
+            .iter()
+            .any(|d| d.host_pattern.is_mesh())
+    }
+}
+
+// =============================================================================
 // Protocol
 // =============================================================================
 
