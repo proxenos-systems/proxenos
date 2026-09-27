@@ -29,8 +29,9 @@ Maintainer notes (stripped from agent context; visible on Read):
 ## Status (snapshot — `git log --oneline` is authoritative)
 
 **Open: none** — gortyn phases 1–4 CLOSED (`0.24.0`–`0.27.0`;
-`docs/prds/gortyn/`); gortyn/phase-5 (sandbox → mesh SSH) is a DRAFT, not
-yet planned, and the live factor channel (ADR 0034) the candidate after it.
+`docs/prds/gortyn/`); gortyn/phase-5 (sandbox → mesh SSH) is PLANNED
+(decisions locked 2026-09-26, nothing built), and the live factor channel
+(ADR 0034) the candidate after it.
 Fleet at epoch 26 / grant seq 8 / 8 members, proxd seats loopback-only behind
 the mesh (the Windows seats still answer on :22); enforcement `on` at mac-dev
 — STANDING — off elsewhere, so the certs-only re-mint before the certs lapse
