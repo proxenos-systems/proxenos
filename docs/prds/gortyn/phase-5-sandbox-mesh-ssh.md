@@ -519,7 +519,7 @@ one trailing dot stripped.
 | 6 | the `NetworkPolicy` re-check | 403 via `denial_reason()` (+ P5-14's WARN on `capability_revoked`) |
 | 6a | the `SshDial` re-check: required value exactly `SshDial{[that uuid]}`, never empty (the empty set is the lattice bottom); `calling_sandbox` set; no ownership pre-check (the id comes from the registry, minted for this sandbox's owner). No id registered ⇒ `policy_disagrees_with_capability` | 403 via `denial_reason()` (+ P5-14's WARN) |
 | 6b | the seam unset (mesh off) | 403 `denied{mesh_unavailable}` |
-| 6c | the target is the local seat (a RAM read; an absent seat uuid skips the rung, and the dial then fails on the same absent set) | 403 `denied{mesh_self_target}` |
+| 6c | the target is the local seat (a RAM read; an absent seat uuid skips the rung and subsequent rungs determine the outcome) | 403 `denied{mesh_self_target}` |
 | 6d | local pin read: the store holds no key for the uuid, or cannot be read/parsed (a fault is never an absent pin; no mesh contact) | 403 `denied{mesh_seat_unpinned}` for no key; 403 `denied{internal}` for a fault |
 | 6e | the per-sandbox cap (4), held for the stream's life | 403 `denied{mesh_stream_limit}` |
 | 7 | `network.connection_allowed` + the `network_connections` row | — |
@@ -811,7 +811,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     a 403 + `denied{…}`, with no mesh contact:
     - the seam unset → `mesh_unavailable`;
     - the local seat's own uuid → `mesh_self_target` (an absent seat uuid
-      skips the rung, and the dial then fails on the same absent set);
+      skips the rung; later rungs determine the outcome). Own-identity
+      resolution and the requested target's lookup are separate: missing
+      the former does not imply that the dial cannot resolve the latter;
     - unpinned → `mesh_seat_unpinned`;
     - a pin-read I/O or parse fault at row 6d → the existing `internal`
       reason, never `mesh_seat_unpinned`.
@@ -829,6 +831,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       row is the positive proof (P5-11);
     - a local pin-read fault writes `denied{internal}` with zero dial opens;
       a splice treating the error as an absent pin reds the reason;
+    - with no resolved own-seat uuid, an otherwise admitted, pinned target
+      reaches the fake dialer; absence alone is not a self-target refusal;
     - removal or corruption of the pin file between pre-check and verify
       yields 502 plus an unclean zero-byte close, with no pin write; include
       invalid served material and assert the admitted stream is dropped;
