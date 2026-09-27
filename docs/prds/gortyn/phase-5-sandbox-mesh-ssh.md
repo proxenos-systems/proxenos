@@ -487,7 +487,11 @@ corrected in §Review, "Planning corrections".
     unchanged (P5-1a);
   - the `SshDial` doc text.
 - **`proxenos-recipes`:** the store's insert/reseed and the launch resolver
-  call the shape check; shared structural validation and decode stay unchanged.
+  call the shape check; shared structural validation and decode stay
+  unchanged.
+- **The app (`app/src-tauri`):** the replace path checks the stored original
+  and the replacement before any removal (P5-1a). It already depends on
+  `proxenos-capabilities`, so no new dependency.
 - **`proxenos-kernel`:**
   - `recipe_launch`'s conditional `SshDial` pre-issue and posture refusal
     (P5-1b, P5-13);
@@ -605,7 +609,7 @@ The table below is pinned against both doors (P5-2c):
 
 | Milestone | Scope | Gates |
 |---|---|---|
-| **5.1 the declaration, INERT** | The shape rule; the conditional pre-issue with the id + owner threaded to the registered entry; the raw-create and posture refusals; the HCS pre-gate; the proxy claims the whole `.mesh` suffix (with no seam, every `.mesh` CONNECT reaching row 6b answers 403 `mesh_unavailable` before step 7 — never the resolver, which closes today's exposure); the `SshDial` doc text. No configuration can reach a seat | P5-1a, P5-1b, P5-2a, P5-9, P5-12, P5-13 |
+| **5.1 the declaration, INERT** | The shape rule at its doors, the app's replace guard included; the conditional pre-issue with the id + owner threaded to the registered entry; the raw-create and posture refusals; the HCS pre-gate; the proxy claims the whole `.mesh` suffix (with no seam, every `.mesh` CONNECT reaching row 6b answers 403 `mesh_unavailable` before step 7 — never the resolver, which closes today's exposure); the `SshDial` doc text. No configuration can reach a seat | P5-1a, P5-1b, P5-2a, P5-9, P5-12, P5-13 |
 | **5.2 pins** | The fallible verify-only method; the pin file as the guest's only positive `known_hosts` source for `.mesh`; the unpinned WARN from the store's state | P5-3a, P5-3b |
 | **5.3 the branch** | The `SshDial` rung, the local pre-7 rungs, the cap, the seam + slot + daemon adapter, attribution (+ 0150's signing half), close semantics, the revoked-authority WARN, the host door's self rung. **Ship gate: a code-complete security review of the branch diff (Fable)**, findings dispositioned, before any fleet work | P5-2b, P5-2c, P5-4, P5-7, P5-8, P5-14, P5-15 |
 | *fleet-ops window* (not a milestone) | The one ceremony (decision 8), whichever comes first | P5-6; clause-4 record `results/M5-fleet-ops.md` |
@@ -649,6 +653,15 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       seeding and the exact-GitHub reseed. `--base-url`-derived rows reach the
       same writer. `recipe register --ssh` exists since gortyn/3.4 and needs
       no flag change;
+    - **the app's replace path** (the Codex review's Q5; the operator's
+      ruling). The app has no update RPC. An edit or an enable toggle is
+      remove → register, restoring the original if the register fails
+      (`app/src-tauri/src/recipes.rs:353-381,444-459`). The writer would
+      refuse that restore for a legacy row, so the recipe would be lost.
+      Before removing anything, the app runs the same named check on BOTH
+      the stored original and the replacement. If either fails, it refuses
+      with a fix-it message and deletes nothing. A legacy row is then removed
+      only by an explicit remove ("remove it and register a corrected one");
     - the `IssueCapability` door and the child grant at `AttenuateCapability`,
       which refuse a `NetworkPolicy` carrying a malformed `.mesh` row before
       persistence. Keep the existing caller/ownership gates and grant decode;
@@ -690,6 +703,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       the CLI. At attenuation, a legacy `*.mesh` parent cannot create a
       malformed child (for example `bad.mesh`); no child row is stored. A
       valid child still attenuates under the existing lattice.
+    - Plus the app's replace path: a toggle and an edit of a legacy `*.mesh`
+      recipe, and an edit to a malformed replacement, are each refused
+      before any removal, and the stored row survives. Proved against a
+      splice that checks only the replacement: the toggle loses the row.
 
 - **P5-1b — `recipe_launch` pre-issues exactly `SshDial{declared uuids}`.**
   - **The mint.** A recipe with ≥ 1 `.mesh` row gets ONE `issue` of `SshDial {
@@ -1203,6 +1220,9 @@ change:
 - a recipe can declare a fleet seat (`--ssh <uuid>.mesh`);
 - `.mesh` destinations are recipe-only;
 - launch refuses them at a seat not armed `on`;
+- a recipe with a pre-rule malformed `.mesh` row lists but cannot launch, and
+  the app refuses to toggle or edit it in place (remove it and register a
+  corrected one);
 - the per-sandbox cap and its reason;
 - the revoked-authority WARN;
 - existing `ssh-admission` records now also admit declaring sandboxes on an
@@ -1306,7 +1326,10 @@ Each is stated under its decision. In summary:
   - Q3: the pin file joined to the merged operator text (a union), which
     lets the guest trust keys the proxy never verified;
   - Q4: judging a `.mesh` CONNECT by the well-formed rows alone, which needs
-    a new matcher and silently tolerates a bypass.
+    a new matcher and silently tolerates a bypass;
+  - Q5: relying on the ops-window probe alone, which leaves the app's toggle
+    destructive; or an atomic replace RPC, a wire addition in a phase that
+    ships none.
 
 ## Risks
 
@@ -1383,8 +1406,8 @@ previous session fills; the models are suggestions.
 
 ## Terminal artifacts
 
-- **5.1:** the shape rule, the pre-issue, the three refusals, the suffix
-  claim, `M5.1.jsonl`.
+- **5.1:** the shape rule and the app's replace guard, the pre-issue, the
+  three refusals, the suffix claim, `M5.1.jsonl`.
 - **5.2:** the verify-only method, the derivation source and its WARN,
   `M5.2.jsonl`.
 - **5.3:**
