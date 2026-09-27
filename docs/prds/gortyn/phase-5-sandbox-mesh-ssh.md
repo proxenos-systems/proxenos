@@ -1096,6 +1096,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     the proto edit is a comment update, with no wire change;
   - **ADR 0037's dated amendment;**
   - **gortyn/phase-2 decision 8's pointer note;**
+  - **invariants §Inference endpoint's "the egress proxy is not on the
+    inference path and is not modified":** a dated scoping note. "Not
+    modified" binds inference work, and the egress proxy's own features
+    change it: gortyn/3.2's port-affine admission (`48004a35`) and this
+    phase's `.mesh` branch. The mirrors are `endpoint.md`'s headline and
+    CLAUDE.md §Routing's "is never modified", in the same commit;
   - **CLAUDE.md's egress headline,** in the same commit as the invariants (≤ 4
     lines);
   - `harness-recipes.md` §"Declaring a fleet seat";
@@ -1292,6 +1298,17 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
   removed after that check, a mismatch or a verification fault is a step-8
   refusal; a local read fault uses the existing `internal` reason. Retain
   the shared format, canonical key-set comparison and served-key bounds.
+- **§Inference endpoint, "The egress proxy is not on the inference path and
+  is not modified":** a dated note after the bullet's first sentence:
+
+  > *Scoped (gortyn/phase-5).* "Not modified" binds INFERENCE work: no
+  > inference feature or fix reaches into `egress/`, and the inference path
+  > never crosses the proxy. The proxy's own egress features do change it:
+  > gortyn/3.2's port-affine admission (ADR 0037) and gortyn/phase-5's `.mesh`
+  > branch.
+
+  `endpoint.md`'s headline and CLAUDE.md §Routing's "is never modified"
+  become "is never modified for inference", in the same commit.
 - **The HCS and Firecracker "frozen `SandboxRegistry`" sentences, and
   `.claude/rules/vm-backends.md`'s two:** a dated note that `create` gained
   the `SshDial` id at gortyn/phase-5, by the operator's ruling of 2026-09-26.
