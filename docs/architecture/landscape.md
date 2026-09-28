@@ -400,13 +400,14 @@ brokering, coordination as the paid layer — remains unoccupied by it.
   is how it offers method/path rules and credential substitution inside
   request bodies. One axis now has three shipped positions: refuse
   (Proxenos), opt-in per route (nono), and on by default (OpenShell).
-- **Runtime approval of new authority: the flow is converging, and the
-  properties differ.**
-  - **OpenShell's policy advisor (2026-09).** A denied connection becomes a
-    proposed rule, which the agent can refine with a rationale. A workspace
-    admin approves it in the CLI or TUI. The approval is bound to a digest
-    of the reviewed inputs, so drift forces a re-review. An approved rule
-    persists until it is undone.
+- **Runtime approval of new authority: OpenShell and nono ship a flow; ADR
+  0034 specifies the properties of Proxenos's.**
+  - **OpenShell's policy advisor.** Its approval loop has shipped since
+    2026-05, and digest-bound review since 2026-08. A denied connection
+    becomes a proposed rule, which the agent can refine with a rationale. A
+    workspace admin approves it in the CLI or TUI. The approval is bound to
+    a digest of the reviewed inputs, so drift forces a re-review. An
+    approved rule persists until it is undone.
   - **nono** ships a second instance: the `openat` user-notification prompt
     below.
   - **Proxenos's ADR 0034** (Draft, 2026-08-18) targets the same moment and
@@ -414,14 +415,18 @@ brokering, coordination as the paid layer — remains unoccupied by it.
     attributed to the approving principal on the audit chain, and it is
     signed on a second device. Today Proxenos ships only the fail-closed
     half: a human-in-loop grant denies with `prompt_unavailable`.
-- **Machine-checked policy: both use SMT, aimed at different objects.**
-  - **Proxenos's prover crate** checks the capability lattice's algebra (the
-    attenuation order and its closure properties) against an independent Z3
-    encoding, at test time.
-  - **OpenShell's prover (2026-09)** checks an operator's *policy change* at
-    runtime: boundary containment, plus a per-proposal risk delta that gates
+- **Machine-checked policy: the same tool, aimed at different objects.**
+  OpenShell shipped a Z3 policy prover first, in 2026-04. Proxenos's prover
+  crate (2026-05-29) was prompted by reviewing it, and aims the solver
+  elsewhere.
+  - **OpenShell's prover** checks an operator's *policy change* at runtime:
+    boundary containment, plus a per-proposal risk delta that gates
     auto-approval.
-  - This is independent adoption of the same tool at different layers.
+  - **Proxenos's prover** checks the capability lattice itself, at test time.
+    It runs a differential check of the attenuation order against a second,
+    SMT-encoded implementation. It also runs a bounded query over delegation
+    chains: can two legal chains recombine a filesystem read with an egress
+    path to an attacker host?
 - **Deny-by-default vs block-the-known-bad.** Proxenos's container tier
   runs a seccomp **allow-list** — `SCMP_ACT_ERRNO(EPERM)` as the default
   action, with 284 named syscalls allowed, so a syscall added by a future
