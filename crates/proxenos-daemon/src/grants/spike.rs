@@ -832,8 +832,15 @@ impl TwoSeatRig {
         let (user, session) = dial_actors();
         tokio::time::timeout(
             PATIENCE,
-            self.dialer
-                .open_ssh(SEAT.into(), "ssh".into(), Some(user), Some(session)),
+            self.dialer.open_ssh(
+                SEAT.into(),
+                "ssh".into(),
+                proxenos_kernel::ssh::SshDialActor {
+                    user: Some(user),
+                    session: Some(session),
+                    sandbox: None,
+                },
+            ),
         )
         .await
         .expect("the dial resolves within the bound")

@@ -14,7 +14,7 @@
 //! `outbound_ready` and no mint-shaped error variants.
 
 use async_trait::async_trait;
-use proxenos_types::{SessionId, UserId};
+use proxenos_types::{SandboxId, SessionId, UserId};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -61,6 +61,24 @@ pub struct SshDialed {
     pub host_keys: Vec<String>,
 }
 
+/// The LOCAL principal driving one dial — the dialed-side
+/// `ssh.stream_closed` row's actor columns, never on the wire: the target
+/// attributes the dialer by its device uuid from its own admission snapshot,
+/// not by anything the dialer asserts.
+///
+/// The host door (tag 102) supplies its session's user and session and no
+/// sandbox; the egress branch (gortyn/5.3 P5-4) supplies the sandbox's owner,
+/// its registered session and the sandbox itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SshDialActor {
+    /// The user the dial acts for.
+    pub user: Option<UserId>,
+    /// The session driving the dial.
+    pub session: Option<SessionId>,
+    /// The sandbox the dial is for; `None` on the host door.
+    pub sandbox: Option<SandboxId>,
+}
+
 /// The outbound ssh seam: implemented by the daemon over the mesh
 /// supervisor's `SshClient` and installed into
 /// [`crate::Kernel::ssh_dialer`] after mesh startup. Never set when mesh is
@@ -71,17 +89,13 @@ pub trait SshDialer: Send + Sync {
     /// `peer_device_uuid` (a live outbound connection is reused when the
     /// supervisor's registry holds one).
     ///
-    /// The actor tuple is the LOCAL session driving the dial (the 2.2 door
-    /// supplies the real caller; tests synthesize one) — it lands in the
-    /// dialed-side `ssh.stream_closed` actor columns, never on the wire:
-    /// the target attributes the dialer by its device uuid from its own
-    /// admission snapshot, not by anything the dialer asserts.
+    /// `actor` is the LOCAL principal driving the dial (the doors supply the
+    /// real caller; tests synthesize one) — see [`SshDialActor`].
     async fn open_ssh(
         &self,
         peer_device_uuid: String,
         target_service: String,
-        actor_user: Option<UserId>,
-        actor_session: Option<SessionId>,
+        actor: SshDialActor,
     ) -> Result<SshDialed, SshDialError>;
 }
 

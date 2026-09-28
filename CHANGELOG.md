@@ -52,6 +52,14 @@ it. The commit that bumps the workspace version moves those entries under a new
   destinations keep working exactly as before. A seat the host has not pinned
   gets a proxd WARN at launch: dial it once from the host (`ssh <uuid>.mesh`),
   then relaunch.
+- **A sandbox's signing verdicts name the sandbox in the audit log.** When a
+  sandbox signs through its brokered SSH agent, the `grant.allowed` and
+  `grant.denied` rows now carry that sandbox in `actor_sandbox`; before, they
+  joined to it only by sitting next to its `agent.request` row. The same
+  column is set on the dialer's `ssh.stream_closed` row for a stream a sandbox
+  opens to a fleet seat. The inference endpoint's egress-grant rows still name
+  no sandbox ([future/0150](docs/future/0150-grant-denied-rows-carry-no-actor-sandbox.md)).
+  Nothing to do.
 - **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
   When every pool for the requested model sits on a peer that is asleep or
   offline, the inference endpoint answers `503` naming the peer (for example

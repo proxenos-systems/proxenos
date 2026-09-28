@@ -18,7 +18,7 @@ use crate::handshake::{
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_ipc::Connection;
 use proxenos_kernel::error_codes;
-use proxenos_kernel::ssh::{SshDialError, SshDialed, SshDialer, SshPinStore};
+use proxenos_kernel::ssh::{SshDialActor, SshDialError, SshDialed, SshDialer, SshPinStore};
 use proxenos_proto::ipc as proto;
 use proxenos_types::{SessionId, UserId};
 use std::sync::{Arc, Mutex};
@@ -49,7 +49,7 @@ const KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyB";
 const HOSTILE_REASON: &str = "\u{1b}[31mpwned\u{1b}[0m";
 const PATIENCE: Duration = Duration::from_secs(5);
 
-type Call = (String, String, Option<UserId>, Option<SessionId>);
+type Call = (String, String, SshDialActor);
 
 /// A scripted dialer: per-uuid outcomes, rotatable host keys, the far end
 /// of every stream it hands out (in dial order), and the recorded calls.
@@ -95,15 +95,12 @@ impl SshDialer for FakeSshDialer {
         &self,
         peer_device_uuid: String,
         target_service: String,
-        actor_user: Option<UserId>,
-        actor_session: Option<SessionId>,
+        actor: SshDialActor,
     ) -> Result<SshDialed, SshDialError> {
-        self.calls.lock().unwrap().push((
-            peer_device_uuid.clone(),
-            target_service,
-            actor_user,
-            actor_session,
-        ));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((peer_device_uuid.clone(), target_service, actor));
         match peer_device_uuid.as_str() {
             UNKNOWN => Err(SshDialError::UnknownPeer(peer_device_uuid)),
             DOWN => Err(SshDialError::Unavailable("supervisor stopped".into())),
@@ -410,11 +407,10 @@ async fn ssh_dial_refusals_come_before_any_mode_switch() {
     // pin-refused one too (its stream was dropped pre-splice).
     let calls = rig.dialer.calls();
     assert_eq!(calls.len(), 7, "{calls:?}");
-    assert!(
-        calls
-            .iter()
-            .all(|c| c.1 == "ssh" && c.2.is_some() && c.3.is_some())
-    );
+    assert!(calls.iter().all(|c| c.1 == "ssh"
+        && c.2.user.is_some()
+        && c.2.session.is_some()
+        && c.2.sandbox.is_none()));
 
     drop(conn);
     rig.h.shutdown().await;
@@ -522,12 +518,14 @@ async fn ssh_dial_switches_relays_both_ways_and_closes_with_counts() {
     assert_eq!(calls[0].1, "ssh");
     assert_eq!(
         calls[0].2,
-        Some(UserId(Uuid::parse_str(&open.user_id).unwrap())),
-        "the door hands the seam the REAL caller"
-    );
-    assert_eq!(
-        calls[0].3,
-        Some(SessionId(Uuid::parse_str(&open.session_id).unwrap()))
+        SshDialActor {
+            user: Some(UserId(Uuid::parse_str(&open.user_id).unwrap())),
+            session: Some(SessionId(Uuid::parse_str(&open.session_id).unwrap())),
+            // gortyn/5.3 P5-4: the host door dials for no sandbox, so its
+            // flow row keeps `actor_sandbox` NULL.
+            sandbox: None,
+        },
+        "the door hands the seam the REAL caller, and no sandbox"
     );
     assert_eq!(rig.pins.pinned_keys(SEAT).unwrap(), vec![KEY_A.to_owned()]);
     rig.h.shutdown().await;

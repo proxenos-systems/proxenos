@@ -1147,6 +1147,8 @@ impl AgentSession for KeyHoldingSession {
                             started,
                             pins: inner.pins.clone(),
                         }),
+                        // A peer seat asks here, never a local sandbox.
+                        sandbox: None,
                     },
                     // Into the detached verdict task and back (F-21): a
                     // request cancelled mid-verdict leaves the permit with

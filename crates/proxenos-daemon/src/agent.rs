@@ -389,6 +389,10 @@ impl AgentBroker {
                                 presenting_endpoint_id: String::new(),
                                 budget: None,
                                 denial_request: None,
+                                // gortyn/5.3 P5-4 (future/0150's signing
+                                // half): the LISTENER's sandbox, fixed at
+                                // create — the verdict rows' actor_sandbox.
+                                sandbox: Some(sandbox),
                             },
                         )
                         .await;

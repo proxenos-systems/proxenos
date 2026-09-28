@@ -11,7 +11,7 @@
 //! transport bytes and counts them; it cannot read them.
 
 use super::*;
-use crate::ssh::{PinError, PinVerdict, SshDialError, SshStream};
+use crate::ssh::{PinError, PinVerdict, SshDialActor, SshDialError, SshStream};
 use std::path::Path;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -131,8 +131,13 @@ pub(crate) async fn handle_ssh_dial(
         .open_ssh(
             target.clone(),
             service.to_owned(),
-            Some(user_id),
-            Some(session_id),
+            SshDialActor {
+                user: Some(user_id),
+                session: Some(session_id),
+                // The host door dials for the operator's session, never for
+                // a sandbox: its flow row keeps `actor_sandbox` NULL.
+                sandbox: None,
+            },
         )
         .await
     {
