@@ -45,7 +45,7 @@ use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{Connection, PeerInfo};
 use proxenos_proto::audit::SandboxCreatedPayload;
-use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
@@ -393,7 +393,7 @@ impl NativeLinuxBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress_caps: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         // gortyn/4.3: the gate's ORDER is unchanged and so is every local
         // refusal; the mount's forward target goes to the sink so it answers
@@ -689,7 +689,7 @@ impl NativeLinuxBackend {
             backend_handle: Some(init_pid.to_string()),
             effective_cpu_millicores: spec.limits.cpu_millicores,
             label: spec.label.clone(),
-            network_policy_capability_id: network_policy_cap,
+            network_policy_capability_id: egress_caps.network_policy,
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
@@ -822,10 +822,15 @@ impl NativeLinuxBackend {
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
-            let np_cap = network_policy_cap
-                .expect("DnsAllowList sandbox reached create without a network-policy capability");
             egress
-                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy.clone(),
+                    egress_caps,
+                    owner,
+                    by_session,
+                    None,
+                )
                 .await;
         }
 
@@ -1669,6 +1674,7 @@ mod tests {
     use crate::{ResourceLimits, WasiFeatures};
     use proxenos_capabilities::CredentialOperation;
     use proxenos_proto::ipc;
+    use proxenos_types::CapabilityId;
     use proxenos_types::HandleId;
 
     fn a_handle_id() -> HandleId {
@@ -2182,7 +2188,17 @@ mod tests {
             .as_ref()
             .expect("fixture wires an egress proxy");
         egress
-            .register_sandbox_policy(sandbox_id, policy, cap, session, None)
+            .register_sandbox_policy(
+                sandbox_id,
+                policy,
+                crate::EgressCapabilities {
+                    network_policy: Some(cap),
+                    ssh_dial: None,
+                },
+                owner,
+                session,
+                None,
+            )
             .await;
         assert!(
             egress.is_registered(sandbox_id).await,
@@ -2433,7 +2449,14 @@ mod tests {
                 teardown_fixture_with_agent(Some(sink.clone())).await;
             let spec = gate_spec(vec![Mount::DaemonSocket, gate_agent_mount(forward)]);
             let err = backend
-                .create(pass, spec, user, None, session, None)
+                .create(
+                    pass,
+                    spec,
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
                 .await
                 .expect_err(&format!("{label}: expected a typed refusal"));
             assert!(
@@ -2464,7 +2487,14 @@ mod tests {
                 teardown_fixture_with_agent(Some(sink.clone())).await;
             let spec = gate_spec(vec![gate_agent_mount(forward)]);
             let err = backend
-                .create(pass, spec, user, None, session, None)
+                .create(
+                    pass,
+                    spec,
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
                 .await
                 .expect_err("expected a typed refusal");
             assert!(

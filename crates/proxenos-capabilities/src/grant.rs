@@ -455,13 +455,20 @@ pub enum CapabilityGrant {
     /// serving seat's `ssh-admission` grant is the authority that matters
     /// (it names the dialer; it lives on the TARGET), so this engine-plane
     /// grant only scopes which seats a local session may ask the daemon
-    /// to dial. Never template-seeded: `proxenos-ssh` mints a
-    /// single-target instance per dial through the session's
-    /// `CapabilityIssue` (the app-attach pattern), so each dial's
-    /// authority is narrow by construction and leaves a
-    /// `capability.issued` row naming the target. ADR 0031's future
-    /// recipe-declared, pre-issued `AgentBound` dial authority attaches
-    /// here — the attenuation axis is exactly what a pre-issue narrows.
+    /// to dial. Never template-seeded, and minted two ways, each narrow by
+    /// construction and leaving a `capability.issued` row naming its
+    /// targets:
+    /// - the HOST door: `proxenos-ssh` mints a single-target instance per
+    ///   dial through the session's `CapabilityIssue` (the app-attach
+    ///   pattern);
+    /// - a RECIPE (gortyn/5.1 P5-1b): `recipe_launch` pre-issues ONE
+    ///   session-bound instance over exactly the recipe's declared
+    ///   `<uuid>.mesh` seats, threaded in-process to the sandbox's egress
+    ///   entry, which the egress proxy's `.mesh` branch re-checks per
+    ///   CONNECT with `calling_sandbox` set.
+    ///
+    /// ADR 0031's `AgentBound` binding (per-agent dial authority) remains
+    /// its deferred successor; the recipe pre-issue is session-bound.
     SshDial {
         /// Canonical lowercase hyphenated device uuids this grant admits
         /// as dial targets. Exact strings, never patterns: a device uuid

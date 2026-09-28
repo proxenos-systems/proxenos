@@ -352,7 +352,17 @@ async fn arm_sandbox_with_policy(
         .register_pid(std::process::id() as i32, sandbox_id)
         .await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial: None,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
     (sandbox_id, user, accept)
@@ -403,7 +413,17 @@ async fn allowed_connection_tunnels_and_audits() {
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial: None,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
 
@@ -479,7 +499,17 @@ async fn denied_when_destination_not_in_policy() {
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial: None,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
 
@@ -651,7 +681,17 @@ async fn denied_when_capability_revoked() {
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial: None,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
 
@@ -735,7 +775,17 @@ async fn revocation_between_connections_denies_next_and_records_both() {
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial: None,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
 
@@ -1070,4 +1120,41 @@ async fn egress_accept_loop_ends_on_a_fatal_fault_instead_of_spinning() {
         .await
         .expect("a fatal accept fault must end the egress loop, not spin")
         .unwrap();
+}
+
+/// gortyn/5.1 P5-1b (decision 3): the ONE registration every backend runs
+/// carries the owner and the pre-issued `SshDial` id into the proxy's entry
+/// beside the network-policy capability — registration used to drop the
+/// owner, and there was no slot for a second capability.
+#[tokio::test]
+async fn registration_carries_the_owner_and_the_ssh_dial_id() {
+    let h = build_harness().await;
+    let sandbox_id = SandboxId(Uuid::new_v4());
+    let (user, session) = seed_user_session(&h.store).await;
+    let (np, dial) = (
+        proxenos_types::CapabilityId(Uuid::new_v4()),
+        proxenos_types::CapabilityId(Uuid::new_v4()),
+    );
+    h.proxy
+        .register_sandbox_policy(
+            sandbox_id,
+            one_dest_policy(443),
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np),
+                ssh_dial: Some(dial),
+            },
+            user,
+            session,
+            None,
+        )
+        .await;
+    let entry = h
+        .proxy
+        .registered_policy(sandbox_id)
+        .await
+        .expect("registered");
+    assert_eq!(entry.capability_id, np);
+    assert_eq!(entry.ssh_dial_capability_id, Some(dial));
+    assert_eq!(entry.owner, user);
+    assert_eq!(entry.session, session);
 }

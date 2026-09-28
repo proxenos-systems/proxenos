@@ -51,7 +51,8 @@
 //! [`issue`]: proxenos_capabilities::CapabilityEngine::issue
 
 use crate::Kernel;
-use crate::sandbox_create::{CreateRefusal, create_sandbox_in_process, tier_of};
+use crate::grant_plane::EnforcePosture;
+use crate::sandbox_create::{CreateOrigin, CreateRefusal, create_sandbox_in_process, tier_of};
 use proxenos_audit::build_event;
 use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext};
 use proxenos_credentials::CredentialError;
@@ -193,6 +194,20 @@ pub enum RecipeLaunchError {
     #[error("recipe is disabled")]
     RecipeDisabled,
 
+    /// The recipe declares a fleet seat (`<uuid>.mesh`) and this seat's
+    /// grant enforcement is not `on` (gortyn/5.1 P5-13, PRD decision 2:
+    /// "born gated"). Checked BEFORE any capability is minted. A seat
+    /// with no grant plane (kernel tests only) reads as `off`.
+    #[error(
+        "a recipe declaring a fleet seat (.mesh) launches only on a seat whose grant \
+         enforcement is `on`; this seat is `{posture}` — arm it first \
+         (docs/prds/gortyn/phase-1-grant-arming-runbook.md)"
+    )]
+    FleetSeatNeedsArmedSeat {
+        /// The seat's posture (`off` or `audit`), as `EnforcePosture::as_str`.
+        posture: &'static str,
+    },
+
     /// The registry read or the launch resolution failed (invalid
     /// descriptor, bad launch params, the v1 `credential_handles`
     /// rejection).
@@ -284,6 +299,27 @@ pub async fn recipe_launch(
         launch_realization(linux, windows, kind, role, supplied(role))
     })?;
 
+    // gortyn/5.1 P5-13 (PRD decision 2, "born gated"): a recipe declaring a
+    // fleet seat launches only where this seat's grant posture is `on`. At
+    // `off` the local agent door signs unevaluated and at `audit` it signs
+    // through an advisory denial, so the per-destination signing record
+    // would bind nothing. Before ANY mint (the backend-availability
+    // precedent above). Posture is startup-only, so the read holds for the
+    // daemon's life. No grant plane — kernel tests only — counts as `off`
+    // (the 2026-09-27 design review's F6). Registering the recipe stays
+    // allowed at any posture: launch is the gate.
+    if !resolved.fleet_seats.is_empty() {
+        let posture = kernel
+            .grants
+            .as_ref()
+            .map_or(EnforcePosture::Off, |plane| plane.posture());
+        if posture != EnforcePosture::On {
+            return Err(RecipeLaunchError::FleetSeatNeedsArmedSeat {
+                posture: posture.as_str(),
+            });
+        }
+    }
+
     // byzantion/9.1: launch-intent mount records for recipe.launched.
     // The codec helper maps the resolved shapes (under HostBind the role
     // mounts are Binds ⇒ "bind"; under GuestTmpfs they are tmpfs ⇒
@@ -356,6 +392,34 @@ pub async fn recipe_launch(
             format!("recipe_launch.{}.network_policy", recipe.name),
         )
         .await?;
+
+    // gortyn/5.1 P5-1b (decision 3): a recipe declaring fleet seats gets ONE
+    // `SshDial` scoped to exactly those seats — canonical and deduplicated
+    // by the shape rule, because construction does neither — session-bound
+    // beside the `NetworkPolicy`. The v1 bound again: exactly the recipe's
+    // declared grants, never a factory. The id reaches the sandbox's egress
+    // entry in-process (`CreateOrigin::Recipe`), never a spec or wire field;
+    // `capability.issued` records the mint and `recipe.launched` is unchanged.
+    let ssh_dial = if resolved.fleet_seats.is_empty() {
+        None
+    } else {
+        Some(
+            kernel
+                .capabilities
+                .issue(
+                    CapabilityGrant::SshDial {
+                        target_device_uuids: resolved.fleet_seats.clone(),
+                    },
+                    CapabilityBinding::Session(session_id),
+                    user_id,
+                    session_id,
+                    None,
+                    format!("recipe_launch.{}.ssh_dial", recipe.name),
+                )
+                .await?
+                .id,
+        )
+    };
 
     if recipe.agent_brokering {
         let agent = kernel
@@ -478,6 +542,7 @@ pub async fn recipe_launch(
         resolved.owning_task,
         &lifecycle_id_str,
         &network_policy_id_str,
+        CreateOrigin::Recipe { ssh_dial },
     )
     .await?
     {

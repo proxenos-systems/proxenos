@@ -24,7 +24,8 @@ use proxenos_capabilities::{
     CapabilityCheckPass, CapabilityError, CapabilityGrant, CheckContext, IsolationTier,
 };
 use proxenos_sandbox::{
-    Mount, NetworkingMode, Sandbox, SandboxError, SandboxKindRequest, SandboxSpec,
+    EgressCapabilities, Mount, NetworkingMode, Sandbox, SandboxError, SandboxKindRequest,
+    SandboxSpec,
 };
 use proxenos_types::{CapabilityId, SessionId, TaskId, UserId};
 use std::ffi::{OsStr, OsString};
@@ -80,6 +81,26 @@ pub enum CreateRefusal {
     /// The registry accepted the request but creation failed.
     #[error("sandbox error: {0}")]
     Sandbox(SandboxError),
+}
+
+/// Which door a create came through — the explicit raw/recipe distinction
+/// fleet-seat destinations need (gortyn/5.1 P5-12; the kickoff's Q3).
+///
+/// A raw `SandboxCreateRequest` cannot declare a fleet seat at all: its spec
+/// carries no `SshDial` id (decision 3 keeps the wire unchanged), and a
+/// `.mesh` row on it is refused. `recipe_launch` is the one door that mints
+/// the seat authority, so it is the one door that may carry a seat.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum CreateOrigin {
+    /// `SandboxCreateRequest` over IPC.
+    Raw,
+    /// `recipe_launch`, carrying the `SshDial` it pre-issued iff the recipe
+    /// declares fleet seats (P5-1b).
+    Recipe {
+        /// The pre-issued `SshDial` capability, or `None` for a recipe
+        /// that declares no seat.
+        ssh_dial: Option<CapabilityId>,
+    },
 }
 
 /// Refusals from [`check_supplied_capability_value`]. Folded into
@@ -412,8 +433,12 @@ fn home_dir() -> Option<PathBuf> {
 ///    `network_policy_capability_id`, and checks it against
 ///    `NetworkPolicy(requested)` (`requested ⊆ grant`); any other
 ///    networking mode refuses a supplied capability id.
+///    gortyn/5.1 P5-12: inside the same arm, a `.mesh` row refuses a RAW
+///    create outright, and on the recipe path the pre-issued `SshDial` is
+///    value-checked against exactly the declared seats.
 /// 3. The backend-availability guard.
 /// 4. `registry.create`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn create_sandbox_in_process(
     kernel: &Kernel,
     user_id: UserId,
@@ -422,6 +447,7 @@ pub(crate) async fn create_sandbox_in_process(
     owning_task: Option<TaskId>,
     lifecycle_capability_id: &str,
     network_policy_capability_id: &str,
+    origin: CreateOrigin,
 ) -> Result<Result<Sandbox, CreateRefusal>, CapabilityError> {
     // Authorize BEFORE the backend-availability guard: an unauthorized
     // caller gets `permission_denied` on every host, never a leak of
@@ -469,7 +495,7 @@ pub(crate) async fn create_sandbox_in_process(
     // egress proxy re-checks the same capability on every connection.
     // Kept before the backend-availability guard so an unauthorized
     // caller never learns whether this host has a sandbox backend.
-    let network_policy_cap = match &spec.networking {
+    let egress = match &spec.networking {
         NetworkingMode::DnsAllowList(requested_policy) => {
             // v1.0/3.9: MITM deep-audit (TLS termination) is deferred to
             // v1.x. The TLS-terminating engine, the CA-on-disk that would
@@ -484,6 +510,32 @@ pub(crate) async fn create_sandbox_in_process(
                     "mitm_enabled is reserved for a future release and not supported in v1.0",
                 )));
             }
+            // gortyn/5.1 P5-12 (decision 3): fleet seats are recipe-only. A
+            // raw create carries no `SshDial` id — there is no wire field
+            // for one — so ANY `.mesh` row, well-formed or not, refuses here
+            // before any backend work. The recipe path declares its seats
+            // through `recipe_launch`, which minted their authority.
+            let ssh_dial = match (origin, requested_policy.declares_mesh()) {
+                (CreateOrigin::Raw, true) => {
+                    return Ok(Err(CreateRefusal::BadRequest(
+                        "fleet-seat (.mesh) destinations are recipe-only: declare the seat in \
+                         a recipe and launch it with recipe_launch",
+                    )));
+                }
+                (CreateOrigin::Raw, false) | (CreateOrigin::Recipe { ssh_dial: None }, false) => {
+                    None
+                }
+                (CreateOrigin::Recipe { ssh_dial: Some(id) }, true) => Some(id),
+                // `recipe_launch` pre-issues iff the resolved policy declares
+                // a seat, so a mismatch is a launch bug: fail closed rather
+                // than register a seat without its authority (or authority
+                // with no seat).
+                (CreateOrigin::Recipe { .. }, _) => {
+                    return Ok(Err(CreateRefusal::BadRequest(
+                        "a recipe's fleet-seat declaration and its SshDial capability disagree",
+                    )));
+                }
+            };
             if network_policy_capability_id.is_empty() {
                 return Ok(Err(CreateRefusal::BadRequest(
                     "a DnsAllowList sandbox requires network_policy_capability_id",
@@ -502,7 +554,44 @@ pub(crate) async fn create_sandbox_in_process(
                 Ok(p) => p,
                 Err(r) => return Ok(Err(r.into())),
             };
-            Some(np_pass.capability_id())
+            // gortyn/5.1 P5-1b: the pre-issued `SshDial` is value-checked
+            // against EXACTLY the declared seats, so the id the backend
+            // registers is one the create gate validated — the NetworkPolicy
+            // precedent above. The required set is never empty: the empty
+            // set is the lattice bottom and would pass against any dial
+            // grant. `resolve_launch` already ran the shape rule, so the
+            // check cannot fail on the recipe path; it stays a refusal.
+            let ssh_dial = match ssh_dial {
+                None => None,
+                Some(id) => {
+                    let seats = match requested_policy.check_mesh_shape() {
+                        Ok(seats) => seats,
+                        Err(CapabilityError::InvalidNetworkPolicy(msg)) => {
+                            return Ok(Err(CreateRefusal::BadRequest(msg)));
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    match check_supplied_capability_value(
+                        kernel,
+                        user_id,
+                        session_id,
+                        &id.0.to_string(),
+                        &CapabilityGrant::SshDial {
+                            target_device_uuids: seats,
+                        },
+                        "sandbox_create_ssh_dial",
+                    )
+                    .await?
+                    {
+                        Ok(pass) => Some(pass.capability_id()),
+                        Err(r) => return Ok(Err(r.into())),
+                    }
+                }
+            };
+            EgressCapabilities {
+                network_policy: Some(np_pass.capability_id()),
+                ssh_dial,
+            }
         }
         // None / DaemonOnly / Host (and any future non-egress mode):
         // no egress policy is requested, so a supplied cap id is an
@@ -515,7 +604,12 @@ pub(crate) async fn create_sandbox_in_process(
                     "network_policy_capability_id is only valid for a DnsAllowList sandbox",
                 )));
             }
-            None
+            if matches!(origin, CreateOrigin::Recipe { ssh_dial: Some(_) }) {
+                return Ok(Err(CreateRefusal::BadRequest(
+                    "a recipe's fleet-seat declaration and its SshDial capability disagree",
+                )));
+            }
+            EgressCapabilities::default()
         }
     };
     let agent_mounts: Vec<_> = spec
@@ -613,14 +707,7 @@ pub(crate) async fn create_sandbox_in_process(
         return Ok(Err(CreateRefusal::Unavailable));
     };
     match registry
-        .create(
-            pass,
-            spec,
-            user_id,
-            owning_task,
-            session_id,
-            network_policy_cap,
-        )
+        .create(pass, spec, user_id, owning_task, session_id, egress)
         .await
     {
         Ok(sandbox) => Ok(Ok(sandbox)),

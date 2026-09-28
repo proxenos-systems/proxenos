@@ -37,7 +37,7 @@ use crate::spec::{SandboxKindRequest, SandboxSpec};
 use crate::store::{NetworkConnectionRow, SandboxStore};
 use async_trait::async_trait;
 use proxenos_capabilities::CapabilityCheckPass;
-use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
@@ -207,7 +207,7 @@ impl SandboxRegistry for SandboxRegistryImpl {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         if let Some(refusal) = agent_socket_refused_by_platform(&spec.mounts) {
             return Err(refusal);
@@ -215,14 +215,7 @@ impl SandboxRegistry for SandboxRegistryImpl {
         match spec.kind_requested {
             SandboxKindRequest::Native => {
                 self.native
-                    .create(
-                        pass,
-                        spec,
-                        owner,
-                        owning_task,
-                        by_session,
-                        network_policy_cap,
-                    )
+                    .create(pass, spec, owner, owning_task, by_session, egress)
                     .await
             }
             // The separate-kernel floor (byzantion/8.1, ADR 0023). On
@@ -236,29 +229,15 @@ impl SandboxRegistry for SandboxRegistryImpl {
                 #[cfg(not(target_os = "linux"))]
                 {
                     self.native
-                        .create(
-                            pass,
-                            spec,
-                            owner,
-                            owning_task,
-                            by_session,
-                            network_policy_cap,
-                        )
+                        .create(pass, spec, owner, owning_task, by_session, egress)
                         .await
                 }
                 #[cfg(target_os = "linux")]
                 {
                     match &self.vm {
                         Some(vm) => {
-                            vm.create(
-                                pass,
-                                spec,
-                                owner,
-                                owning_task,
-                                by_session,
-                                network_policy_cap,
-                            )
-                            .await
+                            vm.create(pass, spec, owner, owning_task, by_session, egress)
+                                .await
                         }
                         None => Err(SandboxError::TierUnavailable(self.vm_absent_message())),
                     }

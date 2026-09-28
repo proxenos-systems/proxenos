@@ -76,8 +76,10 @@ message CapabilityGrantProto {
     // ---- gortyn/2.2 (the fleet-SSH dial door) ----
     // Exact uuid-set subset attenuation (a device uuid is an identity,
     // never a pattern); never template-seeded — minted per dial through
-    // the session's CapabilityIssue, so each dial's authority names its
-    // target and leaves a capability.issued row saying so.
+    // the session's CapabilityIssue (the host door), or pre-issued
+    // session-bound by recipe_launch over exactly a recipe's declared
+    // <uuid>.mesh seats (gortyn/5.1), so each instance names its targets
+    // and leaves a capability.issued row saying so.
     SshDialGrant ssh_dial = 27;
     // gortyn/3.2: presence only; signature scope belongs to the factor grant.
     UnitGrant agent_brokering = 28;

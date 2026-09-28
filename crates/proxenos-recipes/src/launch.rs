@@ -101,6 +101,12 @@ pub struct ResolvedLaunch {
     /// `sandboxes.owning_task` column has no FK in v1 (the tasks table
     /// is a phase-5 item), so the fresh UUID is purely a scoping handle.
     pub owning_task: Option<TaskId>,
+    /// The fleet seats the recipe's policy declares — canonical,
+    /// deduplicated, sorted — exactly as the shape rule returned them
+    /// (gortyn/5.1 P5-1a). Empty for a recipe that declares none. The
+    /// kernel gates the launch on the seat's posture and pre-issues one
+    /// `SshDial` for exactly these (P5-13, P5-1b).
+    pub fleet_seats: Vec<String>,
 }
 
 /// Resolve `recipe` + `params` into a [`SandboxSpec`].
@@ -138,7 +144,7 @@ pub fn resolve_launch(
     // re-check of a writer's work — a row stored before the rule existed
     // decodes and lists (decode never runs it), and this is where it is
     // refused, before `recipe_launch` mints anything.
-    recipe.network_policy.check_mesh_shape()?;
+    let fleet_seats = recipe.network_policy.check_mesh_shape()?;
 
     // ---- params ↔ mount_spec reconciliation (loud, never silent) --------
     let mut seen_param_roles: Vec<MountRole> = Vec::new();
@@ -272,7 +278,11 @@ pub fn resolve_launch(
         // match is exhaustive here; a new variant must extend this arm.
     };
 
-    Ok(ResolvedLaunch { spec, owning_task })
+    Ok(ResolvedLaunch {
+        spec,
+        owning_task,
+        fleet_seats,
+    })
 }
 
 /// The injected endpoint env (per the design-notes table) merged with the

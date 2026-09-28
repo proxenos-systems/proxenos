@@ -143,6 +143,7 @@ pub(crate) async fn handle_sandbox_create(
         owning_task,
         &req.lifecycle_capability_id,
         &req.network_policy_capability_id,
+        CreateOrigin::Raw,
     )
     .await?
     {

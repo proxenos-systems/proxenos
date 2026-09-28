@@ -134,7 +134,7 @@ pub use egress::{EgressError, EgressProxy};
 pub use error::SandboxError;
 pub use exec::{ExecCommand, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};
-pub use registry::SandboxRegistry;
+pub use registry::{EgressCapabilities, SandboxRegistry};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub use registry_impl::SandboxRegistryImpl;
 pub use sandbox::{Sandbox, SandboxKind, TerminationReason};

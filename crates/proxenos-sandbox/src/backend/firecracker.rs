@@ -75,7 +75,7 @@ use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{Connection, PeerInfo};
 use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
-use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -577,7 +577,7 @@ impl FirecrackerBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress_caps: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         self.create_with_placement(
             pass,
@@ -585,7 +585,7 @@ impl FirecrackerBackend {
             owner,
             owning_task,
             by_session,
-            network_policy_cap,
+            egress_caps,
             super::fc_cgroup::place_vmm,
         )
         .await
@@ -599,7 +599,7 @@ impl FirecrackerBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress_caps: crate::EgressCapabilities,
         place: F,
     ) -> Result<Sandbox, SandboxError>
     where
@@ -1051,7 +1051,7 @@ impl FirecrackerBackend {
             backend_handle: Some(handle.format()),
             effective_cpu_millicores,
             label: spec.label.clone(),
-            network_policy_capability_id: network_policy_cap,
+            network_policy_capability_id: egress_caps.network_policy,
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
@@ -1102,10 +1102,15 @@ impl FirecrackerBackend {
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
-            let np_cap = network_policy_cap
-                .expect("DnsAllowList sandbox reached create without a network-policy capability");
             egress
-                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy.clone(),
+                    egress_caps,
+                    owner,
+                    by_session,
+                    None,
+                )
                 .await;
         }
 

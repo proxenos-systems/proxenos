@@ -56,7 +56,7 @@ use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{AsyncVsockStream, Connection, PeerInfo};
 use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
-use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
@@ -886,7 +886,7 @@ impl NativeMacOsVmBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress_caps: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
             return Err(SandboxError::KindMismatch {
@@ -1137,7 +1137,7 @@ impl NativeMacOsVmBackend {
             backend_handle: Some(format!("vm_{cid}")),
             effective_cpu_millicores,
             label: spec.label.clone(),
-            network_policy_capability_id: network_policy_cap,
+            network_policy_capability_id: egress_caps.network_policy,
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
@@ -1182,10 +1182,15 @@ impl NativeMacOsVmBackend {
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
-            let np_cap = network_policy_cap
-                .expect("DnsAllowList sandbox reached create without a network-policy capability");
             egress
-                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy.clone(),
+                    egress_caps,
+                    owner,
+                    by_session,
+                    None,
+                )
                 .await;
         }
         let egress_task =
@@ -1877,6 +1882,7 @@ mod tests {
     use proxenos_credentials::backend::MemoryBackend;
     use proxenos_proto::ipc::{ServerFrame, server_frame};
     use proxenos_store::Store;
+    use proxenos_types::CapabilityId;
     use std::os::fd::IntoRawFd;
     use std::os::unix::net::UnixStream;
     use std::time::Duration as StdDuration;

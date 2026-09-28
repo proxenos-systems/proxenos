@@ -20,6 +20,30 @@ use async_trait::async_trait;
 use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 
+/// The egress authority a create hands its backend to register with the
+/// proxy beside the spec's policy. Each id is one the create gate already
+/// value-checked against the spec, so the proxy's per-CONNECT re-checks
+/// authorize against grants that name exactly what the spec declares.
+///
+/// A struct rather than one more positional `create` argument (gortyn/5.1,
+/// the kickoff's Q2): the v1.0/3.7 precedent added a plain parameter, but a
+/// second one puts `create` past clippy's argument ceiling on the trait and
+/// all four backends, and the named fields read better at every call site.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EgressCapabilities {
+    /// The `NetworkPolicy` capability (v1.0/3.7): `Some` iff
+    /// `spec.networking` is `DnsAllowList`. The backend registers it with
+    /// the egress proxy so the per-connection re-check authorizes against
+    /// the real network-policy grant, not the `SandboxLifecycle` `pass`.
+    pub network_policy: Option<CapabilityId>,
+    /// The `SshDial` capability `recipe_launch` pre-issued for the policy's
+    /// declared fleet seats (gortyn/5.1 P5-1b): `Some` iff the policy
+    /// declares one. A raw create never carries one — it cannot declare a
+    /// seat at all (P5-12). Registered beside the policy; the proxy's
+    /// `.mesh` branch re-checks it per CONNECT (gortyn/5.3).
+    pub ssh_dial: Option<CapabilityId>,
+}
+
 /// Single point of contact for sandbox creation, exec, signal,
 /// destroy, list, and peer-credential attribution.
 ///
@@ -33,13 +57,10 @@ pub trait SandboxRegistry: Send + Sync {
     /// `pass.capability_id()` to attribute the create in the audit
     /// trail.
     ///
-    /// `network_policy_cap` is the `NetworkPolicy` capability the
-    /// create-time gate already validated against the spec's requested
-    /// policy (v1.0/3.7). It is `Some` iff `spec.networking` is
-    /// `DnsAllowList` — the backend registers it with the egress proxy
-    /// so the per-connection re-check authorizes against the real
-    /// network-policy grant (not the `SandboxLifecycle` `pass`). `None`
-    /// for `None`/`DaemonOnly`/`Host` sandboxes.
+    /// `egress` carries the egress capabilities the create-time gate
+    /// already validated against the spec ([`EgressCapabilities`]); both
+    /// are `None` for `None`/`DaemonOnly`/`Host` sandboxes. The backend
+    /// registers them, with `owner`, beside the spec's policy.
     ///
     /// `owning_task = None` produces a session-bound sandbox
     /// (cascades on session close); `Some(...)` produces a
@@ -51,7 +72,7 @@ pub trait SandboxRegistry: Send + Sync {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress: EgressCapabilities,
     ) -> Result<Sandbox, SandboxError>;
 
     /// Run a one-shot command inside an existing native sandbox.

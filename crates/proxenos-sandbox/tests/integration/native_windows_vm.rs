@@ -312,7 +312,14 @@ async fn vm_create_exec_destroy_round_trip() {
     let baseline = crate::lifecycle_parity::TaskBaseline::capture();
     let sandbox = harness
         .backend
-        .create(pass.clone(), minimal_spec(), user, None, session, None)
+        .create(
+            pass.clone(),
+            minimal_spec(),
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .expect("create should boot the UVM and bind the control listener");
 
@@ -416,7 +423,14 @@ async fn vm_registry_create_exec_destroy_round_trip() {
     // Create THROUGH THE REGISTRY (kind-resolves Native -> the backend).
     let sandbox = harness
         .registry
-        .create(pass.clone(), minimal_spec(), user, None, session, None)
+        .create(
+            pass.clone(),
+            minimal_spec(),
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .expect("registry create should boot the UVM");
     assert_eq!(sandbox.kind, SandboxKind::NativeWindowsVm);
@@ -653,7 +667,14 @@ async fn live_hcs_workspace_share_roundtrip() {
     );
     let sandbox = harness
         .backend
-        .create(pass.clone(), spec, user, None, session, None)
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .expect("create a UVM with a rw vp9fs workspace share");
     wait_for_hvsock_handshake(&harness, sandbox.id).await;
@@ -806,7 +827,14 @@ async fn live_hcs_ro_share_host_enforcement() {
     );
     let sandbox = harness
         .backend
-        .create(pass.clone(), spec, user, None, session, None)
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .expect("create a UVM with an ro share + a rw control share");
     wait_for_hvsock_handshake(&harness, sandbox.id).await;
@@ -942,7 +970,14 @@ async fn live_hcs_share_semantics_matrix() {
     );
     let sandbox = harness
         .backend
-        .create(pass.clone(), spec, user, None, session, None)
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .expect("create a UVM with a double-attached share + a tmpfs");
     wait_for_hvsock_handshake(&harness, sandbox.id).await;
@@ -1218,7 +1253,14 @@ async fn live_hcs_vhdx_rootdisk_boot() {
 
     let sandbox = harness
         .backend
-        .create(pass.clone(), spec, user, None, session, None)
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .expect("create should boot the UVM from the VHDX rootdisk");
     assert_eq!(sandbox.kind, SandboxKind::NativeWindowsVm);

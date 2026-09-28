@@ -37,6 +37,13 @@ it. The commit that bumps the workspace version moves those entries under a new
   or protocol. A recipe stored before this rule still lists but cannot launch,
   and the app will not edit or toggle it in place: remove it and register a
   corrected one.
+- **A recipe declaring a fleet seat launches only on a seat armed `on`.** A
+  recipe with a `<uuid>.mesh` destination registers at any grant posture, but
+  `recipe launch` refuses it (`bad_request`, naming the posture and the arming
+  runbook) unless this seat's `[grants] enforce` is `on`. At `on` the launch
+  pre-issues an `SshDial` capability for exactly the declared seats. Such a
+  destination is recipe-only: a raw `SandboxCreate` carrying one is refused.
+  Nothing reaches a seat from a sandbox yet (gortyn/phase-5 wires the dial).
 - **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
   When every pool for the requested model sits on a peer that is asleep or
   offline, the inference endpoint answers `503` naming the peer (for example

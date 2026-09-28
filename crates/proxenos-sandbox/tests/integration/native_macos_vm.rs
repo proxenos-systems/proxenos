@@ -269,7 +269,14 @@ async fn vm_create_destroy_round_trip() {
 
     let sandbox = match harness
         .backend
-        .create(pass.clone(), spec, user, None, session, None)
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
     {
         Ok(s) => s,
@@ -400,7 +407,14 @@ async fn vm_wall_clock_exit_cancels_agent_listener() {
     let baseline = crate::lifecycle_parity::TaskBaseline::capture();
     let sandbox = match harness
         .backend
-        .create(pass, spec, user, None, session, None)
+        .create(
+            pass,
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
     {
         Ok(sandbox) => sandbox,

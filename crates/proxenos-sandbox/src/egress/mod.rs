@@ -42,7 +42,7 @@ use std::time::Duration;
 
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::{CapabilityEngine, NetworkPolicy};
-use proxenos_types::{CapabilityId, SandboxId, SessionId};
+use proxenos_types::{SandboxId, SessionId, UserId};
 #[cfg(unix)]
 use tokio::net::UnixListener;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -50,6 +50,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 
 use crate::attribution::Attribution;
+use crate::registry::EgressCapabilities;
 
 /// In-sandbox address the entrypoint's egress relay binds, and the
 /// value the harness's `http(s)_proxy` env vars point at. Loopback
@@ -212,19 +213,31 @@ impl EgressProxy {
 
     /// Register a sandbox's egress policy.
     ///
-    /// Called by the create-time path when a `DnsAllowList` sandbox
-    /// starts. `session` is the session the `capability_id` is bound to;
-    /// the proxy supplies it to the per-connection capability re-check
-    /// so the binding check passes (and so the connection is denied once
-    /// that session closes).
+    /// Called by every backend's create path when a `DnsAllowList` sandbox
+    /// starts — the ONE registration, so the entry's shape cannot drift per
+    /// tier. `session` is the session the capabilities are bound to; the
+    /// proxy supplies it to the per-connection capability re-checks so the
+    /// binding check passes (and so the connection is denied once that
+    /// session closes). `owner` and `egress.ssh_dial` ride along for the
+    /// `.mesh` branch (gortyn/5.1).
+    ///
+    /// # Panics
+    ///
+    /// When `egress.network_policy` is `None`: the create gate guarantees
+    /// `Some` whenever `networking` is `DnsAllowList`, so an absent cap here
+    /// is a gate bug, not a runtime condition.
     pub async fn register_sandbox_policy(
         &self,
         sandbox_id: SandboxId,
         policy: NetworkPolicy,
-        capability_id: CapabilityId,
+        egress: EgressCapabilities,
+        owner: UserId,
         session: SessionId,
         recipe_id: Option<String>,
     ) {
+        let capability_id = egress
+            .network_policy
+            .expect("DnsAllowList sandbox reached create without a network-policy capability");
         self.registry
             .register(
                 sandbox_id,
@@ -233,9 +246,18 @@ impl EgressProxy {
                     capability_id,
                     session,
                     recipe_id,
+                    owner,
+                    ssh_dial_capability_id: egress.ssh_dial,
                 },
             )
             .await;
+    }
+
+    /// The registered entry for `sandbox_id`, if any — a read for tests and
+    /// diagnostics (the proxy reads its own registry directly).
+    #[doc(hidden)]
+    pub async fn registered_policy(&self, sandbox_id: SandboxId) -> Option<RegisteredPolicy> {
+        self.registry.get(sandbox_id).await
     }
 
     /// Drop a sandbox's egress policy at destroy time. Idempotent.
