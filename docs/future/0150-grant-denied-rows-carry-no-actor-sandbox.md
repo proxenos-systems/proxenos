@@ -1,18 +1,18 @@
-# future/0150 — `grant.denied` rows for a sandbox's sign carry no `actor_sandbox`
+# future/0150 — Egress-grant verdict rows carry no `actor_sandbox`
 
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** Not blocking; the attribution is recoverable, just not
-> structural. When the agent broker refuses a sandbox's sign, it writes two
-> rows: `agent.request{outcome refused, reason no_matching_grant,
-> sandbox_id …}` and `grant.denied{ssh-signing, no_matching_grant}`. The
-> `grant.denied` envelope's four actor columns are all empty, so the denial
-> joins to the sandbox only by sequence adjacency to the `agent.request` row.
-> Seen on every refusal in the Hermes demo (S1, S2, and S3 beat 4B:
-> `grant.denied` 244355 beside `agent.request` 244356). The invariant is
-> "every consequential audit event carries a requestor"; a grant denial is
-> consequential, and the requestor is known at the site.
+> structural. An egress grant verdict's `grant.allowed` / `grant.denied`
+> envelope carries no `actor_sandbox`: `EgressOp`
+> (`crates/proxenos-endpoint/src/egress_grant.rs`) holds no sandbox, it is
+> built on the unauthenticated serve path, and the all-`None` actor shape is
+> pinned by a test in `daemon/src/grants/egress.rs`. The invariant is "every
+> consequential audit event carries a requestor"; a grant denial is
+> consequential. The signing half of this gap (a sandbox's `ssh-signing`
+> verdict rows) was fixed at gortyn/5.3 P5-4; its history, from the Hermes
+> demo, is in the body.
 > **Trigger:** any tool that reads grant denials per sandbox (the app's
 > Grants pane, an evidence validator), or the ADR 0031 `Requestor::Agent`
 > work, which threads this same seam.
@@ -21,7 +21,7 @@
 > own legibility), [future/0114](0114-grant-plane-audit-row-lost-to-a-cancelled-caller.md),
 > `docs/architecture/invariants.md` §Audit & identity.
 
-## As built
+## As built (before gortyn/5.3 P5-4)
 
 `crates/proxenos-daemon/src/grants/signing.rs` builds the `GrantDeniedPayload`
 and passes `None` for all four actor arguments of `build_event`. The same

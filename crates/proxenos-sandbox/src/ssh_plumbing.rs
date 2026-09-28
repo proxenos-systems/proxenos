@@ -32,6 +32,13 @@
 //! and the remedy is on the host, never `StrictHostKeyChecking no`, never
 //! a sandbox-side trust-on-first-use.
 //!
+//! A declared fleet seat (`<uuid>.mesh`, gortyn/5.2 P5-3b) is the one
+//! exception to "derived from the operator's store": proxd's host-key pin
+//! store is its ONLY positive source, the operator's lines contribute only
+//! their `@revoked` refusals for it, and a kept operator line that would
+//! match a seat crosses with the `!<uuid>.mesh,!<uuid>.mesh.` guard. A seat's
+//! remedy is on the host too: `ssh <uuid>.mesh` there pins it, then relaunch.
+//!
 //! Matching is OpenSSH's own (`hostfile.c`, `match.c`, `misc.c`
 //! `put_host_port`): the lookup token is the bare host on port 22 and
 //! `[host]:port` otherwise, lowercased; a plain element matches by the
@@ -127,8 +134,12 @@ pub type SeatPinLookup = Arc<dyn Fn(&str) -> Result<Vec<String>, String> + Send 
 pub(crate) struct Plumbing {
     pub ssh_config: String,
     pub known_hosts: String,
-    /// Lines the derivation kept (the create-time log's headline).
-    pub matched: usize,
+    /// Operator lines that can vouch for an ORDINARY (non-seat) declared
+    /// destination — see [`Derivation::ordinary`] (the create-time log's
+    /// headline, and the empty-store WARN's test).
+    pub ordinary: usize,
+    /// Seat pin lines — see [`Derivation::pins`].
+    pub pins: usize,
     pub skipped: Vec<Skipped>,
 }
 
@@ -176,6 +187,13 @@ pub(crate) enum Skipped {
 pub(crate) struct Derivation {
     pub lines: Vec<String>,
     pub skipped: Vec<Skipped>,
+    /// Emitted operator lines that can vouch for an ORDINARY declared
+    /// destination: unrevoked, and matched by a non-seat lookup token. A
+    /// line kept only for a seat carries the guard and vouches for nothing,
+    /// so it does not count (the gortyn/5.3 security review's U8).
+    pub ordinary: usize,
+    /// Emitted seat pin lines (`<uuid>.mesh <type> <base64>`).
+    pub pins: usize,
 }
 
 /// Plan the plumbing for a sandbox: `None` unless `networking` is
@@ -216,8 +234,11 @@ pub(crate) fn plan_plumbing(
         derive_guest_known_hosts(text.lines(), &policy.allowed_destinations, seat_pins);
     let mut known_hosts = String::from(
         "# Written by proxd for this sandbox (ADR 0037): the operator's known_hosts\n\
-         # filtered to the recipe's declared destinations. Read-only. Empty means\n\
-         # no declared host is trusted on the host yet - fix it there.\n",
+         # filtered to the recipe's declared destinations, and proxd's host-key pins\n\
+         # for a declared fleet seat (<uuid>.mesh) - the seat's only trust source.\n\
+         # Read-only. A declared host nothing here vouches for is not trusted on the\n\
+         # host yet - fix it there (a seat: ssh <uuid>.mesh on the host, then\n\
+         # relaunch).\n",
     );
     for line in &derivation.lines {
         known_hosts.push_str(line);
@@ -226,7 +247,8 @@ pub(crate) fn plan_plumbing(
     Some(Plumbing {
         ssh_config: render_ssh_config(agent_socket),
         known_hosts,
-        matched: derivation.lines.len(),
+        ordinary: derivation.ordinary,
+        pins: derivation.pins,
         skipped: derivation.skipped,
     })
 }
@@ -303,6 +325,7 @@ fn derive_guest_known_hosts_with_budget<'a>(
                     let line = format!("{seat}.mesh {key}");
                     if !out.lines.contains(&line) {
                         out.lines.push(line);
+                        out.pins += 1;
                     }
                 }
             }
@@ -453,6 +476,9 @@ fn derive_known_hosts_with_budget<'a>(
     let mut seen = BTreeSet::new();
     for (line, field) in parsed {
         let mut kept: Vec<String> = Vec::new();
+        // Whether a kept positive answers a NON-seat lookup token — the only
+        // trust an operator line can carry once the seat guard is on it.
+        let mut vouches_ordinary = false;
         match &field {
             HostsField::Hashed { salt, hash } => {
                 if targets.iter().any(|target| match target {
@@ -468,6 +494,9 @@ fn derive_known_hosts_with_budget<'a>(
                             .any(|t| hmac_sha1(salt, t.as_bytes()) == *hash);
                     if !seat_positive {
                         kept.push(line.hosts.to_string());
+                        // One hash names one token, and a seat-naming
+                        // positive was withheld just above.
+                        vouches_ordinary = true;
                     }
                 }
             }
@@ -492,6 +521,7 @@ fn derive_known_hosts_with_budget<'a>(
                                 if !e.negated && glob_match(&e.pattern, token) {
                                     positives.insert(i);
                                     exact_matches.insert(token.clone());
+                                    vouches_ordinary |= !seat_tokens.contains(token);
                                 }
                             }
                         }
@@ -521,10 +551,13 @@ fn derive_known_hosts_with_budget<'a>(
                                     Some(true) => {
                                         positives.insert(i);
                                         glob_positives.insert(i);
+                                        // A seat is never a glob (P5-1a).
+                                        vouches_ordinary = true;
                                     }
                                     Some(false) => {}
                                     None => {
                                         out.lines.clear();
+                                        out.ordinary = 0;
                                         out.skipped.push(Skipped::PatternMatchBudgetExceeded {
                                             pattern: label.clone(),
                                         });
@@ -584,6 +617,9 @@ fn derive_known_hosts_with_budget<'a>(
         emitted.push_str(line.rest);
         if seen.insert(emitted.clone()) {
             out.lines.push(emitted);
+            if vouches_ordinary && line.marker != Some("revoked") {
+                out.ordinary += 1;
+            }
         }
     }
     out
@@ -981,8 +1017,13 @@ pub(crate) fn write_plumbing(
 /// every tier (gortyn/3.3: the container backend writes the files into
 /// the control directory; the VM backends queue them for the control
 /// channel): a WARN per gap the derivation reported, each naming what the
-/// operator can do about it, then the headline — the matched count, or
-/// the empty-store WARN (ssh inside the sandbox fails closed).
+/// operator can do about it, then the headline — the vouching counts, or
+/// the empty-store WARN (ssh inside the sandbox fails closed). The
+/// empty-store WARN is about ORDINARY destinations that can carry ssh (an
+/// `Ssh` or `Tcp` declaration) only: its remedy (the operator's own
+/// known_hosts) cannot help a declared seat, whose unpinned and
+/// unreadable-pin WARNs above name the seat's own remedy, and an HTTPS-only
+/// destination never runs ssh (the gortyn/5.3 security review's U8).
 pub(crate) fn log_derivation(
     sandbox_id: SandboxId,
     networking: &NetworkingMode,
@@ -992,6 +1033,20 @@ pub(crate) fn log_derivation(
         NetworkingMode::DnsAllowList(policy) => policy
             .allowed_destinations
             .iter()
+            .map(crate::ssh_plumbing::destination_label)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let ordinary_destinations: Vec<String> = match networking {
+        NetworkingMode::DnsAllowList(policy) => policy
+            .allowed_destinations
+            .iter()
+            .filter(|d| {
+                !d.host_pattern.is_mesh()
+                    && d.protocols
+                        .iter()
+                        .any(|p| matches!(p, Protocol::Ssh | Protocol::Tcp))
+            })
             .map(crate::ssh_plumbing::destination_label)
             .collect(),
         _ => Vec::new(),
@@ -1059,10 +1114,10 @@ pub(crate) fn log_derivation(
             }
         }
     }
-    if plumbing.matched == 0 {
+    if !ordinary_destinations.is_empty() && plumbing.ordinary == 0 {
         tracing::warn!(
             sandbox_id = %sandbox_id,
-            destinations = ?destinations,
+            destinations = ?ordinary_destinations,
             "known_hosts derivation is empty: nothing in the operator's known_hosts \
              vouches for a declared destination, so ssh inside the sandbox fails \
              closed (\"Host key verification failed\"); connect once from the host or \
@@ -1072,7 +1127,8 @@ pub(crate) fn log_derivation(
     } else {
         tracing::info!(
             sandbox_id = %sandbox_id,
-            matched = plumbing.matched,
+            ordinary = plumbing.ordinary,
+            pins = plumbing.pins,
             destinations = ?destinations,
             "sandbox ssh plumbing prepared (ssh_config stanza + derived known_hosts)"
         );
@@ -2319,8 +2375,48 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(with_agent.matched, 1);
+        assert_eq!(with_agent.ordinary, 1);
+        assert_eq!(with_agent.pins, 0);
         assert!(with_agent.skipped.is_empty());
+
+        // The headline carries the derivation's counts, not the line count:
+        // a seat's pin is a pin, and an operator line kept for the seat alone
+        // (guarded) vouches for nothing.
+        const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+        let seat_source = dir.path().join("seat_known_hosts");
+        std::fs::write(&seat_source, format!("* {KEY}\n{SEAT}.mesh {KEY}\n")).unwrap();
+        let seat_dest = dest(&format!("{SEAT}.mesh"), &[], &[Protocol::Ssh]);
+        let pin: SeatPinLookup = Arc::new(|_| {
+            Ok(vec![
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISeatKPinned".into(),
+            ])
+        });
+        let mixed = plan_plumbing(
+            &NetworkingMode::DnsAllowList(
+                NetworkPolicy::new(
+                    vec![dest("github.com", &[], &[Protocol::Ssh]), seat_dest.clone()],
+                    false,
+                    false,
+                    None,
+                )
+                .unwrap(),
+            ),
+            false,
+            std::slice::from_ref(&seat_source),
+            Some(&pin),
+        )
+        .unwrap();
+        assert_eq!((mixed.ordinary, mixed.pins), (1, 1));
+        let seat_only = plan_plumbing(
+            &NetworkingMode::DnsAllowList(
+                NetworkPolicy::new(vec![seat_dest], false, false, None).unwrap(),
+            ),
+            false,
+            std::slice::from_ref(&seat_source),
+            Some(&pin),
+        )
+        .unwrap();
+        assert_eq!((seat_only.ordinary, seat_only.pins), (0, 1));
         assert!(
             with_agent
                 .known_hosts
@@ -2850,7 +2946,8 @@ mod tests {
         let plumbing = Plumbing {
             ssh_config: String::new(),
             known_hosts: String::new(),
-            matched: 1,
+            ordinary: 0,
+            pins: 1,
             skipped: vec![
                 Skipped::MeshSeatUnpinned {
                     uuid: SEAT_K.into(),
@@ -2875,6 +2972,138 @@ mod tests {
                 (tracing::Level::WARN, id.to_string()),
                 (tracing::Level::WARN, id.to_string())
             ]
+        );
+    }
+
+    /// The headline counts only lines that can VOUCH (the 5.3 security
+    /// review's U8): an operator line kept for a seat alone carries the guard
+    /// and vouches for nothing, so it is not "matched"; a guarded line kept for
+    /// an ordinary destination still vouches for it; a pin counts as a pin.
+    #[test]
+    fn the_headline_counts_only_lines_that_can_vouch() {
+        let none = pin_table(&[]);
+        let pinned = pin_table(&[(SEAT_K, PIN_K)]);
+        let broad = format!("* {OP_A}");
+        let literal_seat = format!("{SEAT_K}.mesh {OP_A}");
+        let github = dest("github.com", &[], &[Protocol::Ssh]);
+
+        // A seat alone: the broad line crosses guarded and vouches for nothing.
+        let got = derive_guest_known_hosts([broad.as_str()], &[seat(SEAT_K)], Some(&none));
+        assert_eq!(got.lines.len(), 1, "kept, guarded: {:?}", got.lines);
+        assert_eq!((got.ordinary, got.pins), (0, 0));
+        let got = derive_guest_known_hosts([broad.as_str()], &[seat(SEAT_K)], Some(&pinned));
+        assert_eq!((got.ordinary, got.pins), (0, 1));
+
+        // A seat plus an ordinary host: the broad line vouches for github.com
+        // (guarded against the seat); a literal seat line vouches for nothing.
+        let dests = [github.clone(), seat(SEAT_K)];
+        let got = derive_guest_known_hosts([broad.as_str()], &dests, Some(&none));
+        assert_eq!((got.ordinary, got.pins), (1, 0));
+        let got = derive_guest_known_hosts([literal_seat.as_str()], &dests, Some(&none));
+        assert_eq!(got.lines.len(), 1, "kept, guarded: {:?}", got.lines);
+        assert_eq!((got.ordinary, got.pins), (0, 0));
+        // A revocation refuses; it never vouches.
+        let revoked = format!("@revoked github.com {OP_A}");
+        let got = derive_guest_known_hosts([revoked.as_str()], &dests, Some(&none));
+        assert_eq!(got.ordinary, 0);
+
+        // The hashed arm: a hashed line naming the ordinary host vouches; one
+        // naming the seat is withheld and counts nothing.
+        let hashed_github = format!("{} {OP_A}", hashed("github.com"));
+        let got = derive_guest_known_hosts([hashed_github.as_str()], &dests, Some(&none));
+        assert_eq!((got.lines.len(), got.ordinary), (1, 1), "{:?}", got.lines);
+        let hashed_seat = format!("{} {OP_A}", hashed(&format!("{SEAT_K}.mesh")));
+        let got = derive_guest_known_hosts([hashed_seat.as_str()], &dests, Some(&none));
+        assert_eq!((got.lines.len(), got.ordinary), (0, 0), "{:?}", got.lines);
+
+        // The glob arm: a line matched through a wildcard destination vouches.
+        let glob_line = format!("*.corp.example {OP_A}");
+        let glob_dests = [dest("*.corp.example", &[], &[Protocol::Ssh]), seat(SEAT_K)];
+        let got = derive_guest_known_hosts([glob_line.as_str()], &glob_dests, Some(&none));
+        assert_eq!((got.lines.len(), got.ordinary), (1, 1), "{:?}", got.lines);
+    }
+
+    /// The empty-store WARN is about ORDINARY destinations that can carry
+    /// ssh: a seat-only policy gets only its seat WARN (whose remedy works),
+    /// never the operator-known_hosts remedy that cannot; a mixed policy with
+    /// nothing vouching for its ordinary host gets the WARN naming that host
+    /// alone; an HTTPS-only host beside a pinned seat gets none.
+    #[test]
+    fn the_empty_store_warning_names_only_ordinary_destinations() {
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let empty = |skipped| Plumbing {
+            ssh_config: String::new(),
+            known_hosts: String::new(),
+            ordinary: 0,
+            pins: 0,
+            skipped,
+        };
+        let seat_only = SandboxId(uuid::Uuid::new_v4());
+        let mixed = SandboxId(uuid::Uuid::new_v4());
+        let https_beside_seat = SandboxId(uuid::Uuid::new_v4());
+        let unpinned = || {
+            vec![Skipped::MeshSeatUnpinned {
+                uuid: SEAT_K.into(),
+            }]
+        };
+        tracing::subscriber::with_default(events.clone(), || {
+            log_derivation(
+                seat_only,
+                &NetworkingMode::DnsAllowList(
+                    NetworkPolicy::new(vec![seat(SEAT_K)], false, false, None).unwrap(),
+                ),
+                &empty(unpinned()),
+            );
+            log_derivation(
+                mixed,
+                &NetworkingMode::DnsAllowList(
+                    NetworkPolicy::new(
+                        vec![dest("github.com", &[], &[Protocol::Ssh]), seat(SEAT_K)],
+                        false,
+                        false,
+                        None,
+                    )
+                    .unwrap(),
+                ),
+                &empty(unpinned()),
+            );
+            log_derivation(
+                https_beside_seat,
+                &NetworkingMode::DnsAllowList(
+                    NetworkPolicy::new(
+                        vec![dest("api.example", &[], &[Protocol::Https]), seat(SEAT_K)],
+                        false,
+                        false,
+                        None,
+                    )
+                    .unwrap(),
+                ),
+                &Plumbing {
+                    pins: 1,
+                    ..empty(vec![])
+                },
+            );
+        });
+        let warns = |id: SandboxId| events.fields_for(tracing::Level::WARN, &id.to_string());
+        let seat_warns = warns(seat_only);
+        assert_eq!(seat_warns.len(), 1, "the seat WARN alone: {seat_warns:?}");
+        assert!(seat_warns[0]["message"].contains(&format!("ssh {SEAT_K}.mesh")));
+        let mixed_warns = warns(mixed);
+        assert_eq!(mixed_warns.len(), 2, "{mixed_warns:?}");
+        let empty_store = &mixed_warns[1];
+        assert!(empty_store["message"].contains("known_hosts derivation is empty"));
+        assert!(empty_store["destinations"].contains("github.com"));
+        assert!(
+            !empty_store["destinations"].contains(".mesh"),
+            "the seat is not the operator store's to fix: {}",
+            empty_store["destinations"]
+        );
+        assert!(
+            warns(https_beside_seat).is_empty(),
+            "HTTPS never runs ssh: {:?}",
+            warns(https_beside_seat)
         );
     }
 }

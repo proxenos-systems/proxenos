@@ -178,6 +178,9 @@ struct Rig {
     engine: Arc<dyn CapabilityEngine>,
     proxy: Arc<EgressProxy>,
     seam: Arc<ScriptedSeam>,
+    /// The proxy's own slot (a clone): production fills it after the proxy
+    /// is built, and a test can do the same.
+    slot: MeshDialSlot,
     shutdown: tokio_util::sync::CancellationToken,
 }
 
@@ -205,7 +208,7 @@ async fn rig(with_seam: bool) -> Rig {
             Arc::new(Attribution::new()),
             Arc::new(SandboxStore::new(store.pool().clone())),
         )
-        .with_mesh_dial(slot, shutdown.clone()),
+        .with_mesh_dial(slot.clone(), shutdown.clone()),
     );
     Rig {
         _tmp: tmp,
@@ -214,6 +217,7 @@ async fn rig(with_seam: bool) -> Rig {
         engine,
         proxy,
         seam,
+        slot,
         shutdown,
     }
 }
@@ -505,6 +509,34 @@ async fn row_6b_refuses_with_no_seam_installed() {
     );
 }
 
+/// The seam is LATE-bound, in production order: `main` builds every proxy
+/// over one empty shared slot and fills it once the mesh dialer exists. A
+/// proxy built before the fill answers `mesh_unavailable`; the same proxy
+/// dials once the slot is set, so the proxy reads the slot per request
+/// rather than snapshotting it at construction (the gortyn/5.3 security review's
+/// U5).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_seam_filled_after_the_proxy_is_built_is_used() {
+    let rig = rig(false).await;
+    let a = arm(&rig, None).await;
+    let (_client, status, task) = connect_seat(&rig, a.sandbox).await;
+    settled(task).await;
+    assert!(status.contains("403"), "{status}");
+    assert_eq!(denial_reasons(&rig, a.sandbox).await, ["mesh_unavailable"]);
+
+    assert!(rig.slot.set(rig.seam.clone()).is_ok(), "the slot was empty");
+    let (_client, status, _task) = connect_seat(&rig, a.sandbox).await;
+    assert!(
+        status.contains("200"),
+        "the late-filled seam serves: {status}"
+    );
+    assert_eq!(
+        rig.seam.dials().len(),
+        1,
+        "exactly the second CONNECT dialed"
+    );
+}
+
 /// Rows 6c and 6d as the proxy sees them: each pre-check refusal is a 403
 /// with its own reason BEFORE step 7 — a `denied` row, never `allowed` — and
 /// nothing is dialed. The pin-store fault is `internal`, never
@@ -734,7 +766,7 @@ async fn a_second_sandbox_is_unaffected_by_the_firsts_cap() {
 /// A sandbox destroyed while it holds a live `.mesh` stream strands no slot
 /// and panics nothing: the stream's slot is an OWNED permit, so it outlives
 /// the unregistered entry and returns to that entry's semaphore when the
-/// stream ends; a re-registration starts from a fresh cap.
+/// stream ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_destroyed_sandbox_with_a_live_stream_leaks_no_slot() {
     let rig = rig(true).await;
@@ -799,12 +831,12 @@ fn warns_for(events: &crate::test_support::SandboxEvents, sandbox: SandboxId) ->
         .count()
 }
 
-/// Decision 6's folded-in fix: a sandbox whose launching session closed is
+/// Decision 6's folded-in fix: a sandbox whose capability was revoked is
 /// refused `capability_revoked` on every CONNECT, and proxd WARNs ONCE per
-/// sandbox naming the cause and the remedy — two revoked CONNECTs, one WARN,
-/// for row 6 (the `NetworkPolicy`, any egress) and row 6a (the `SshDial`)
-/// alike. A refusal for any other reason WARNs nothing. Current-thread, so the
-/// serving tasks log under this test's subscriber.
+/// capability — two revoked CONNECTs, one WARN, for row 6 (the
+/// `NetworkPolicy`, any egress) and row 6a (the `SshDial`) alike. A refusal
+/// for any other reason WARNs nothing. Current-thread, so the serving tasks
+/// log under this test's subscriber.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_revoked_sandbox_warns_once_and_other_refusals_never() {
@@ -857,7 +889,11 @@ async fn a_revoked_sandbox_warns_once_and_other_refusals_never() {
             "capability_revoked"
         ]
     );
-    assert_eq!(warns_for(&events, a.sandbox), 1, "row 6: once per sandbox");
+    assert_eq!(
+        warns_for(&events, a.sandbox),
+        1,
+        "row 6: once per capability"
+    );
 
     // Row 6a: the SshDial revoked, the NetworkPolicy still live.
     let b = arm(&rig, None).await;
@@ -881,7 +917,82 @@ async fn a_revoked_sandbox_warns_once_and_other_refusals_never() {
         denial_reasons(&rig, b.sandbox).await,
         ["capability_revoked", "capability_revoked"]
     );
-    assert_eq!(warns_for(&events, b.sandbox), 1, "row 6a: once per sandbox");
+    assert_eq!(
+        warns_for(&events, b.sandbox),
+        1,
+        "row 6a: once per capability"
+    );
+}
+
+/// The gortyn/5.3 security review's U1 (the operator's ruling, 2026-09-28). The
+/// once-flag is per CAPABILITY: an owner revoking only the `SshDial` (cutting
+/// the sandbox's fleet reach) must not spend the WARN a later session close
+/// owes, when every CONNECT stops. And each WARN states facts — which grant,
+/// what its loss refuses, the recorded revoke reason — never a session close
+/// it cannot know happened.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_revoked_warn_is_once_per_capability_and_states_facts() {
+    let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+        "proxenos_sandbox::egress::proxy",
+    ));
+    let _subscriber = tracing::subscriber::set_default(events.clone());
+    let rig = rig(true).await;
+    let a = arm(&rig, None).await;
+    let dial = rig
+        .proxy
+        .registered_policy(a.sandbox)
+        .await
+        .unwrap()
+        .ssh_dial_capability_id
+        .expect("minted");
+
+    // The owner cuts the fleet reach alone; the session stays open.
+    rig.engine
+        .revoke(dial, "operator cut fleet reach".into(), a.session)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let (_client, status, task) = connect_seat(&rig, a.sandbox).await;
+        settled(task).await;
+        assert!(status.contains("403"), "{status}");
+    }
+    let warns = events.fields_for(tracing::Level::WARN, &a.sandbox.0.to_string());
+    assert_eq!(warns.len(), 1, "row 6a: one WARN for the SshDial");
+    assert_eq!(warns[0]["grant"], "SshDial");
+    assert!(warns[0]["revoke_reason"].contains("operator cut fleet reach"));
+    let message = &warns[0]["message"];
+    assert!(message.contains(".mesh dials are refused"), "{message}");
+    assert!(
+        !message.contains("because its launching session closed"),
+        "no assumed cause: {message}"
+    );
+
+    // Then the launching session closes: every CONNECT is now refused at
+    // row 6, and THAT capability's WARN is still owed.
+    rig.engine
+        .revoke_session_capabilities(a.session, "client_disconnect")
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let (_client, status, task) = connect_seat(&rig, a.sandbox).await;
+        settled(task).await;
+        assert!(status.contains("403"), "{status}");
+    }
+    assert_eq!(
+        denial_reasons(&rig, a.sandbox).await,
+        ["capability_revoked"; 4],
+        "rows 6a, 6a, 6, 6"
+    );
+    let warns = events.fields_for(tracing::Level::WARN, &a.sandbox.0.to_string());
+    assert_eq!(warns.len(), 2, "the session close still WARNs once");
+    assert_eq!(warns[1]["grant"], "NetworkPolicy");
+    assert!(warns[1]["revoke_reason"].contains("client_disconnect"));
+    assert!(
+        warns[1]["message"].contains("all of this sandbox's egress is refused"),
+        "{}",
+        warns[1]["message"]
+    );
 }
 
 /// Every reason the branch's local rungs can write is a registered, append-only

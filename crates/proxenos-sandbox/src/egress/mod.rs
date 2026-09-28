@@ -12,10 +12,13 @@
 //! host:port` line, matches the destination against the sandbox's
 //! [`NetworkPolicy`], re-checks the authorizing capability, audits the
 //! decision, and (on allow) splices an end-to-end-encrypted tunnel to the
-//! real destination.
+//! real destination. A declared fleet seat (`<uuid>.mesh`, gortyn/phase-5)
+//! is never resolved: it is handed to the mesh dial seam ([`mesh`]), the
+//! host's fleet-SSH dialer, and every refusal on that path fails closed.
 //!
 //! DNS needs no in-guest resolver: a proxy-aware client never resolves
-//! in-guest (the daemon resolves the `CONNECT` host), and the empty netns
+//! in-guest (the daemon resolves the `CONNECT` host, except a declared
+//! `.mesh` seat, which is dialed over the mesh), and the empty netns
 //! leaves the sandbox no off-box DNS route, so allow-listing is enforced
 //! here, by hostname. v1.0/3.6 reconciled the originally-planned veth +
 //! nftables + daemon-side resolver away; a DNS-based transparent proxy for
@@ -280,7 +283,8 @@ impl EgressProxy {
                     owner,
                     ssh_dial_capability_id: egress.ssh_dial,
                     mesh_streams: Arc::new(Semaphore::new(MESH_STREAM_LIMIT)),
-                    revoked_warned: Arc::default(),
+                    policy_revoked_warned: Arc::default(),
+                    ssh_dial_revoked_warned: Arc::default(),
                 },
             )
             .await;

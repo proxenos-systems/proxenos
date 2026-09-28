@@ -3,7 +3,10 @@
 
 //! Per-connection egress handling: identify the sandbox, parse the
 //! `CONNECT`, match the policy, re-check the capability, audit, and (on
-//! allow) byte-copy a TLS tunnel through to the real destination.
+//! allow) byte-copy a TLS tunnel through to the real destination. A declared
+//! fleet seat (`<uuid>.mesh`, gortyn/phase-5) is never resolved: it goes to
+//! the mesh dial seam, the host's fleet-SSH dialer, and every refusal on that
+//! path fails closed.
 //!
 //! The proxy is **CONNECT-style passthrough** (locked in the v1.0/3.2 design
 //! note): it reads the destination from the `CONNECT` request line but
@@ -226,7 +229,15 @@ pub(super) async fn serve<S>(
         .await
     {
         let reason = denial_reason(&e);
-        warn_if_revoked(&reg, sandbox_id, reg.capability_id, reason);
+        warn_if_revoked(
+            proxy,
+            &reg,
+            sandbox_id,
+            RevokedGrant::NetworkPolicy,
+            reg.capability_id,
+            reason,
+        )
+        .await;
         emit_denied(
             proxy,
             sandbox_id,
@@ -249,7 +260,7 @@ pub(super) async fn serve<S>(
         && let Some(reason) = ssh_dial_refusal(proxy, sandbox_id, &reg, seat).await
     {
         if let Some(dial) = reg.ssh_dial_capability_id {
-            warn_if_revoked(&reg, sandbox_id, dial, reason);
+            warn_if_revoked(proxy, &reg, sandbox_id, RevokedGrant::SshDial, dial, reason).await;
         }
         emit_denied(
             proxy,
@@ -538,27 +549,62 @@ fn mesh_request_admitted(
         .then_some(seat)
 }
 
+/// The capability a `capability_revoked` refusal names: row 6's
+/// `NetworkPolicy` (every CONNECT) or row 6a's `SshDial` (`.mesh` only).
+#[derive(Clone, Copy)]
+enum RevokedGrant {
+    NetworkPolicy,
+    SshDial,
+}
+
 /// gortyn/5.3 P5-14 (PRD decision 6, `future/0073`'s option 3): the ONE
-/// place a sandbox learns why all its egress stopped. A launch's capabilities
-/// are bound to the launching session, so when that session closes, every
-/// later CONNECT is refused `capability_revoked` — rows 6 and 6a alike, for
-/// any egress, not only `.mesh`. The rows exist; this WARN names the cause and
-/// the remedy, at most ONCE per sandbox however many CONNECTs follow.
-fn warn_if_revoked(
+/// place a sandbox's operator learns why its egress stopped. A launch's
+/// capabilities are bound to the launching session, so a session close
+/// refuses every later CONNECT `capability_revoked`; so does an owner's
+/// `RevokeCapability`. The rows exist; this WARN names the capability, what
+/// its loss refuses, and the recorded revoke reason — facts, never an assumed
+/// cause (the gortyn/5.3 security review's U1) — at most ONCE per capability
+/// however many CONNECTs follow. The stored reason is read only on the first
+/// refusal of each capability, so the refusal path gains at most two reads;
+/// a read that fails is named as such, never shown as an absent reason.
+async fn warn_if_revoked(
+    proxy: &EgressProxy,
     reg: &RegisteredPolicy,
     sandbox_id: SandboxId,
+    grant: RevokedGrant,
     capability: CapabilityId,
     reason: &str,
 ) {
-    if reason != "capability_revoked" || reg.revoked_warned.swap(true, Ordering::Relaxed) {
+    let warned = match grant {
+        RevokedGrant::NetworkPolicy => &reg.policy_revoked_warned,
+        RevokedGrant::SshDial => &reg.ssh_dial_revoked_warned,
+    };
+    if reason != "capability_revoked" || warned.swap(true, Ordering::Relaxed) {
         return;
     }
+    let (revoke_reason, revoke_reason_unreadable) = match proxy.capabilities.get(capability).await {
+        Ok(Some(cap)) => (cap.revoke_reason, None),
+        Ok(None) => (None, Some("the capability row is missing".to_owned())),
+        Err(e) => (None, Some(e.to_string())),
+    };
+    // Only what this CONNECT observed: at 6a the NetworkPolicy passed a
+    // moment ago, which says nothing about the next CONNECT.
+    let (grant_name, refused) = match grant {
+        RevokedGrant::NetworkPolicy => ("NetworkPolicy", "all of this sandbox's egress is refused"),
+        RevokedGrant::SshDial => (
+            "SshDial",
+            "this sandbox's .mesh dials are refused (its NetworkPolicy passed this CONNECT)",
+        ),
+    };
     tracing::warn!(
         sandbox_id = %sandbox_id.0,
         capability_id = %capability.0,
-        "egress refused: this sandbox's capability was revoked because its launching session \
-         closed; relaunch it from a session that stays open (future/0073). Later refusals for \
-         this sandbox are not logged again"
+        grant = grant_name,
+        revoke_reason = ?revoke_reason,
+        revoke_reason_unreadable = revoke_reason_unreadable.as_deref(),
+        "egress refused: this sandbox's {grant_name} capability was revoked; {refused}. If its \
+         launching session closed, relaunch it from a session that stays open (future/0073). \
+         Later refusals for this capability are not logged again"
     );
 }
 

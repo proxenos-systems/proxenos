@@ -154,7 +154,7 @@ forward risk (a `/1` wire that a prompt later invalidates) is closed by five
 normative conditions in the PRD's locked decision 1; the reverse risk has no
 such fix. No track reshape, so no ADR.
 
-### gortyn/phase-5 — sandbox → mesh SSH — **BUILDING** ([PRD](phase-5-sandbox-mesh-ssh.md))
+### gortyn/phase-5 — sandbox → mesh SSH — **BUILDING** ([PRD](phase-5-sandbox-mesh-ssh.md); 5.3's [code security review](phase-5-code-security-review.md))
 
 A sandboxed agent reaches a fleet seat over SSH:
 - a recipe declares `<uuid>.mesh`;
