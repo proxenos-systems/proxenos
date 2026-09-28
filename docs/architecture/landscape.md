@@ -133,8 +133,14 @@ vertically-integrated system.
     development branch.
   - **Stack.** Go services, an Electron desktop app for Windows, macOS and
     Linux, and a TUI.
-  - **Project.** Apache-2.0 + DCO. Beta (v0.1.1, 2026-08-28), developed in
-    the open since 2026-09-21.
+  - **Project.** Apache-2.0 + DCO. Beta. The timeline, in order:
+    - 2026-08-26: first release, v0.1.0.
+    - 2026-08-28: v0.1.1, still the latest release.
+    - 2026-09-03: announced on NVIDIA's developer blog.
+    - Until 2026-09-21: the GitHub repository mirrored internal
+      development.
+    - From 2026-09-21: development happens on GitHub, on the `develop`
+      branch.
   - **Scope limits.** It runs no agents, so it has no sandboxing, and it has
     no WAN or NAT path (Tailscale is on its roadmap).
   - **Relationship to OpenShell.** None is shipped or stated in either
@@ -578,9 +584,11 @@ escalation tier the substrate rivals reach.
   `b77f5ddf` (v0.1.2+11, 2026-09-28): the 0.1.0 upgrade guide, the support
   matrix, RFCs 0011–0014, `crates/` and `proto/`
 - PAIR — <https://github.com/NVIDIA/Personal-AI-Router> (the `develop`
-  branch at `bdd010c`, 2026-09-28; releases v0.1.0–v0.1.1), docs
-  <https://docs.nvidia.com/personal-ai-router>, NVIDIA developer blog
-  2026-09-03
+  branch at `bdd010c`, 2026-09-28). Releases: v0.1.0 on 2026-08-26 and
+  v0.1.1 on 2026-08-28. The move from an internal mirror to open
+  development is recorded in its PR #100 and Discussion #101, both
+  2026-09-21. Docs <https://docs.nvidia.com/personal-ai-router>; NVIDIA
+  developer blog announcement, 2026-09-03.
 - Build 2026 — <https://blogs.windows.com/windowsdeveloper/2026/06/02/build-2026-furthering-windows-as-the-trusted-platform-for-development/>
 - NVIDIA × Microsoft — <https://nvidianews.nvidia.com/news/nvidia-microsoft-windows-pcs-agents-rtx-spark>
 - Coverage — VentureBeat (MXC launch), abhs.in (MXC technical)
