@@ -300,6 +300,7 @@ fn build_fixture_with(
             guest_kernel: deps.guest_kernel,
             guest_rootdisk: deps.guest_rootdisk,
             operator_known_hosts: deps.operator_known_hosts,
+            seat_pins: None,
             egress: egress.clone(),
             inference: sink.clone().map(|s| s as Arc<dyn InferenceConnectionSink>),
             agent: agent.clone().map(|s| s as Arc<dyn AgentConnectionSink>),

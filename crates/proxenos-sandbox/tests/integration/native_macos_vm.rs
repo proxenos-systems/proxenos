@@ -129,6 +129,7 @@ async fn build_harness(agent: Option<Arc<dyn AgentConnectionSink>>) -> Option<Ha
         inference: None,
         agent,
         operator_known_hosts: Vec::new(),
+        seat_pins: None,
     }));
 
     Some(Harness {

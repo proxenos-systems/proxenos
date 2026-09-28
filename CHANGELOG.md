@@ -44,6 +44,14 @@ it. The commit that bumps the workspace version moves those entries under a new
   pre-issues an `SshDial` capability for exactly the declared seats. Such a
   destination is recipe-only: a raw `SandboxCreate` carrying one is refused.
   Nothing reaches a seat from a sandbox yet (gortyn/phase-5 wires the dial).
+- **A sandbox trusts a declared fleet seat's host key only from the host's pin
+  store.** For a `<uuid>.mesh` destination, the sandbox's derived
+  `known_hosts` carries exactly the keys the host pinned for that seat. Your
+  own `known_hosts` lines can still revoke a key for it, but no line of yours,
+  wildcard or `@cert-authority` included, vouches for it. Your lines for other
+  destinations keep working exactly as before. A seat the host has not pinned
+  gets a proxd WARN at launch: dial it once from the host (`ssh <uuid>.mesh`),
+  then relaunch.
 - **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
   When every pool for the requested model sits on a peer that is asleep or
   offline, the inference endpoint answers `503` naming the peer (for example

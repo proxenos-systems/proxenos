@@ -43,6 +43,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use base64::Engine as _;
 use hmac::{Hmac, Mac as _};
@@ -107,6 +108,18 @@ const PROTOCOLS: [Protocol; 4] = [
     Protocol::Tcp,
 ];
 
+/// The host's pin store, read per declared fleet seat (gortyn/5.2 P5-3b):
+/// for a canonical seat uuid, its pinned `"<type> <base64>"` lines — EMPTY
+/// when the seat is unpinned — or the store's fault, rendered. The daemon
+/// supplies it over the kernel's `SshPinStore::pinned_keys`; a function
+/// because this crate cannot name the kernel (the dependency runs the other
+/// way).
+///
+/// It is the guest's ONLY positive trust source for a `.mesh` destination:
+/// the operator's own stores contribute revocations for a seat and nothing
+/// else (the Codex review's Q3, the operator's ruling).
+pub type SeatPinLookup = Arc<dyn Fn(&str) -> Result<Vec<String>, String> + Send + Sync>;
+
 /// The two files, planned for one sandbox. `None` when the sandbox has no
 /// `DnsAllowList` policy — the stanza would route a client that has no
 /// path off-box anyway.
@@ -147,6 +160,14 @@ pub(crate) enum Skipped {
     /// No trust is provisioned if pattern matching cannot finish: a later
     /// unprocessed line could revoke a key an earlier line trusted.
     PatternMatchBudgetExceeded { pattern: String },
+    /// A declared fleet seat the host's pin store holds no key for
+    /// (gortyn/5.2 P5-3b) — read from the STORE's state, never inferred from
+    /// a missing line. Nothing vouches for the seat in the guest, and the
+    /// proxy refuses its CONNECT (`mesh_seat_unpinned`, gortyn/5.3).
+    MeshSeatUnpinned { uuid: String },
+    /// The pin store could not be read for a declared seat — a fault, never
+    /// "unpinned". Nothing vouches for the seat in the guest.
+    MeshSeatPinsUnreadable { uuid: String, error: String },
 }
 
 /// The derived lines plus the gaps, from a pure function over the source
@@ -161,11 +182,15 @@ pub(crate) struct Derivation {
 /// `DnsAllowList`; otherwise the stanza (with `IdentityAgent` iff
 /// `agent_socket`) and the derivation over every readable `sources` file
 /// (a missing file is an empty source — a fresh seat simply has no trust
-/// yet).
+/// yet), plus each declared fleet seat's pins from `seat_pins` — a source
+/// of its OWN, never merged into the operator text (gortyn/5.2 P5-3b), read
+/// once, here, at create. `None` (no pin store wired) reads as a fault for
+/// every declared seat.
 pub(crate) fn plan_plumbing(
     networking: &NetworkingMode,
     agent_socket: bool,
     sources: &[PathBuf],
+    seat_pins: Option<&SeatPinLookup>,
 ) -> Option<Plumbing> {
     let NetworkingMode::DnsAllowList(policy) = networking else {
         return None;
@@ -187,7 +212,8 @@ pub(crate) fn plan_plumbing(
             }
         }
     }
-    let derivation = derive_known_hosts(text.lines(), &policy.allowed_destinations);
+    let derivation =
+        derive_guest_known_hosts(text.lines(), &policy.allowed_destinations, seat_pins);
     let mut known_hosts = String::from(
         "# Written by proxd for this sandbox (ADR 0037): the operator's known_hosts\n\
          # filtered to the recipe's declared destinations. Read-only. Empty means\n\
@@ -229,15 +255,101 @@ pub(crate) fn render_ssh_config(agent_socket: bool) -> String {
     stanza
 }
 
-/// Filter the operator's known_hosts to declared destinations, keeping
-/// matching positive elements and every negation that constrains them.
+/// The guest's whole known_hosts derivation (gortyn/5.2 P5-3b): the
+/// operator's lines through [`derive_known_hosts_with_budget`] (which already guards
+/// them against every declared seat), then each declared seat's pins from
+/// `seat_pins`, as the pin file writes them (`<uuid>.mesh <type> <base64>`
+/// — the canonical spelling only, so a dotted guest lookup finds no key and
+/// fails closed, as an operator's literal line does today).
 ///
-/// A hashed revocation makes wildcard destinations unprovisionable: its
-/// unknown name could revoke ANY member. Exact destinations still work,
-/// but their plain matches are rendered as exact tokens so a retained `*`
-/// cannot accidentally provision one of the suppressed wildcard members.
-/// Exhausting the bounded wildcard search empties the ENTIRE derivation;
-/// dropping just an unprocessed revocation would widen operator trust.
+/// The seat's pin-store STATE is queried per declared uuid whatever else
+/// happens, so the unpinned and fault WARNs never depend on a line's absence.
+/// Budget exhaustion empties the WHOLE file, pins included: a pin appended
+/// after an exhausted pass could revive a key an unprocessed operator
+/// revocation refuses.
+fn derive_guest_known_hosts<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    destinations: &[AllowedDestination],
+    seat_pins: Option<&SeatPinLookup>,
+) -> Derivation {
+    derive_guest_known_hosts_with_budget(lines, destinations, seat_pins, MAX_PATTERN_MATCH_WORK)
+}
+
+fn derive_guest_known_hosts_with_budget<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    destinations: &[AllowedDestination],
+    seat_pins: Option<&SeatPinLookup>,
+    work_left: usize,
+) -> Derivation {
+    let mut out = derive_known_hosts_with_budget(lines, destinations, work_left);
+    let exhausted = out
+        .skipped
+        .iter()
+        .any(|s| matches!(s, Skipped::PatternMatchBudgetExceeded { .. }));
+    for seat in declared_seats(destinations) {
+        let pins = match seat_pins {
+            Some(lookup) => lookup(&seat),
+            None => Err("no host-key pin store is wired to this backend".to_string()),
+        };
+        match pins {
+            Ok(keys) if keys.is_empty() => {
+                out.skipped.push(Skipped::MeshSeatUnpinned { uuid: seat });
+            }
+            Ok(keys) => {
+                if exhausted {
+                    continue;
+                }
+                for key in keys {
+                    let line = format!("{seat}.mesh {key}");
+                    if !out.lines.contains(&line) {
+                        out.lines.push(line);
+                    }
+                }
+            }
+            Err(error) => {
+                out.skipped
+                    .push(Skipped::MeshSeatPinsUnreadable { uuid: seat, error });
+            }
+        }
+    }
+    out
+}
+
+/// The canonical fleet seats the destinations declare, sorted. A malformed
+/// `.mesh` row is not a seat here: it never reaches create (P5-1a's doors,
+/// P5-12's raw refusal), and the proxy refuses every `.mesh` CONNECT for a
+/// policy holding one (P5-2a).
+fn declared_seats(destinations: &[AllowedDestination]) -> Vec<String> {
+    destinations
+        .iter()
+        .filter_map(|d| d.check_mesh_shape().ok().flatten())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Whether a PLAIN hosts field — its elements as emitted — matches `token`
+/// under OpenSSH's rule: some positive element matches and no negated one
+/// does (both sides lowercased).
+fn field_matches(elements: &[String], token: &str) -> bool {
+    let mut positive = false;
+    for element in elements {
+        match element.strip_prefix('!') {
+            Some(negated) => {
+                if glob_match(&negated.to_ascii_lowercase(), token) {
+                    return false;
+                }
+            }
+            None => positive |= glob_match(&element.to_ascii_lowercase(), token),
+        }
+    }
+    positive
+}
+
+/// [`derive_known_hosts_with_budget`] at the production budget — the tests'
+/// entry point (production derives through [`derive_guest_known_hosts`],
+/// which adds the seat pins).
+#[cfg(test)]
 pub(crate) fn derive_known_hosts<'a>(
     lines: impl IntoIterator<Item = &'a str>,
     destinations: &[AllowedDestination],
@@ -245,12 +357,42 @@ pub(crate) fn derive_known_hosts<'a>(
     derive_known_hosts_with_budget(lines, destinations, MAX_PATTERN_MATCH_WORK)
 }
 
+/// Filter the operator's known_hosts to declared destinations, keeping
+/// matching positive elements and every negation that constrains them.
+///
+/// In a policy that declares fleet seats (gortyn/5.2 P5-3b; the mechanism is
+/// the operator's ruling at the Codex review's round-3 Q10): no operator
+/// POSITIVE line in the output may match any accepted spelling of a declared
+/// seat — `<uuid>.mesh` or `<uuid>.mesh.`, the exact pair the proxy's row 5
+/// admits. Keep/drop is decided on the ORIGINAL lines exactly as before; at
+/// emission a kept positive (`@cert-authority` included) that would match a
+/// seat spelling crosses with `!<uuid>.mesh,!<uuid>.mesh.` appended for EVERY
+/// declared seat — a GUARD, never a removal, so its trust and its blocking
+/// effect on every ordinary lookup are unchanged (removing `* A` could turn
+/// `HOST_CHANGED` into `HOST_NEW` and let the bare-name fallback accept a key
+/// the source refused). A hashed positive naming a seat token is withheld: a
+/// hashed field names one token, so no ordinary lookup changes. Negations
+/// and `@revoked` lines cross as today — a seat keeps operator revocations,
+/// never operator trust. A policy declaring no seat derives byte for byte as
+/// before.
+///
+/// A hashed revocation makes wildcard destinations unprovisionable: its
+/// unknown name could revoke ANY member. Exact destinations still work,
+/// but their plain matches are rendered as exact tokens so a retained `*`
+/// cannot accidentally provision one of the suppressed wildcard members.
+/// Exhausting the bounded wildcard search empties the ENTIRE derivation;
+/// dropping just an unprocessed revocation would widen operator trust.
 fn derive_known_hosts_with_budget<'a>(
     lines: impl IntoIterator<Item = &'a str>,
     destinations: &[AllowedDestination],
     mut work_left: usize,
 ) -> Derivation {
     let targets = Target::from_destinations(destinations);
+    let seat_tokens: Vec<String> = declared_seats(destinations)
+        .iter()
+        .flat_map(|seat| [format!("{seat}.mesh"), format!("{seat}.mesh.")])
+        .collect();
+    let seat_guard: Vec<String> = seat_tokens.iter().map(|t| format!("!{t}")).collect();
     // Inspect the whole store first: a revocation after an ordinary trust
     // line must change the result just as one before it does.
     let parsed: Vec<_> = lines
@@ -317,7 +459,16 @@ fn derive_known_hosts_with_budget<'a>(
                     Target::Exact(token) => hmac_sha1(salt, token.as_bytes()) == *hash,
                     Target::Glob { .. } => false,
                 }) {
-                    kept.push(line.hosts.to_string());
+                    // P5-3b: a hashed POSITIVE naming a seat token names
+                    // only that token — withheld, never guarded (one
+                    // salt/hash pair takes no appended negatives).
+                    let seat_positive = line.marker != Some("revoked")
+                        && seat_tokens
+                            .iter()
+                            .any(|t| hmac_sha1(salt, t.as_bytes()) == *hash);
+                    if !seat_positive {
+                        kept.push(line.hosts.to_string());
+                    }
                 }
             }
             HostsField::Plain(elements) => {
@@ -408,6 +559,13 @@ fn derive_known_hosts_with_budget<'a>(
                                 kept.push(token);
                             }
                         }
+                    }
+                    // P5-3b: the guard, on the emitted field after today's
+                    // matching, projection and suppression — never re-matched.
+                    if line.marker != Some("revoked")
+                        && seat_tokens.iter().any(|t| field_matches(&kept, t))
+                    {
+                        kept.extend(seat_guard.iter().cloned());
                     }
                 }
             }
@@ -882,6 +1040,23 @@ pub(crate) fn log_derivation(
                      disappear; declare exact hosts or simplify known_hosts patterns"
                 );
             }
+            crate::ssh_plumbing::Skipped::MeshSeatUnpinned { uuid } => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    seat = %uuid,
+                    "{}",
+                    mesh_seat_unpinned_warning(uuid)
+                );
+            }
+            crate::ssh_plumbing::Skipped::MeshSeatPinsUnreadable { uuid, error } => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    seat = %uuid,
+                    error = %error,
+                    "{}",
+                    mesh_seat_pins_unreadable_warning(uuid)
+                );
+            }
         }
     }
     if plumbing.matched == 0 {
@@ -902,6 +1077,26 @@ pub(crate) fn log_derivation(
             "sandbox ssh plumbing prepared (ssh_config stanza + derived known_hosts)"
         );
     }
+}
+
+/// The unpinned-seat WARN (gortyn/5.2 P5-3b), naming the one remedy: the
+/// host's own first contact is the only thing that pins.
+fn mesh_seat_unpinned_warning(uuid: &str) -> String {
+    format!(
+        "known_hosts derivation: declared fleet seat {uuid}.mesh has no pinned host key on \
+         this host, so nothing vouches for it inside the sandbox (ssh fails closed) and its \
+         CONNECT is refused; dial it once from the host (`ssh {uuid}.mesh`), then relaunch"
+    )
+}
+
+/// The pin-store fault WARN (gortyn/5.2 P5-3b) — its own line, never the
+/// unpinned one.
+fn mesh_seat_pins_unreadable_warning(uuid: &str) -> String {
+    format!(
+        "known_hosts derivation: the host-key pin store could not be read for declared fleet \
+         seat {uuid}.mesh — a fault, not an absent pin — so nothing vouches for it inside the \
+         sandbox; repair the pin store (<state_dir>/ssh/host-pins), then relaunch"
+    )
 }
 
 /// A destination as the create log names it.
@@ -2114,13 +2309,14 @@ mod tests {
             NetworkingMode::DaemonOnly,
             NetworkingMode::Host,
         ] {
-            assert_eq!(plan_plumbing(&mode, true, &sources), None, "{mode:?}");
+            assert_eq!(plan_plumbing(&mode, true, &sources, None), None, "{mode:?}");
         }
 
         let with_agent = plan_plumbing(
             &NetworkingMode::DnsAllowList(policy.clone()),
             true,
             &sources,
+            None,
         )
         .unwrap();
         assert_eq!(with_agent.matched, 1);
@@ -2138,7 +2334,7 @@ mod tests {
         );
 
         let without_agent =
-            plan_plumbing(&NetworkingMode::DnsAllowList(policy), false, &sources).unwrap();
+            plan_plumbing(&NetworkingMode::DnsAllowList(policy), false, &sources, None).unwrap();
         assert!(!without_agent.ssh_config.contains("IdentityAgent"));
         assert_eq!(without_agent.known_hosts, with_agent.known_hosts);
 
@@ -2161,5 +2357,524 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o644);
+    }
+
+    // =========================================================================
+    // gortyn/5.2 P5-3b — the pin store is the guest's only positive source for
+    // a fleet seat, and the whole emitted file keeps every ordinary verdict.
+    // =========================================================================
+
+    const SEAT_K: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+    const SEAT_J: &str = "6060a0f4-f377-446e-bf5f-0258acbb48f4";
+    const PIN_K: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISeatKPinned";
+    const PIN_J: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISeatJPinned";
+    const OP_A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOperatorA";
+    const OP_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOperatorB";
+    const OP_CA: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOperatorCA";
+    const REVOKED_1: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRevokedOne";
+    const REVOKED_2: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRevokedTwo";
+
+    fn seat(uuid: &str) -> AllowedDestination {
+        dest(&format!("{uuid}.mesh"), &[], &[Protocol::Ssh])
+    }
+
+    /// A pin store answering from `table`: each seat's pinned lines, empty
+    /// for any other uuid.
+    fn pin_table(table: &[(&str, &str)]) -> SeatPinLookup {
+        let table: Vec<(String, String)> = table
+            .iter()
+            .map(|(u, k)| (u.to_string(), k.to_string()))
+            .collect();
+        Arc::new(move |uuid| {
+            Ok(table
+                .iter()
+                .filter(|(u, _)| u == uuid)
+                .map(|(_, k)| k.clone())
+                .collect())
+        })
+    }
+
+    /// A `|1|salt|hash` field naming exactly `token`.
+    fn hashed(token: &str) -> String {
+        let engine = base64::engine::general_purpose::STANDARD;
+        let salt = [0x5au8; HASH_SALT_LEN];
+        format!(
+            "|1|{}|{}",
+            engine.encode(salt),
+            engine.encode(hmac_sha1(&salt, token.as_bytes()))
+        )
+    }
+
+    /// Every key each marker class holds for ONE lookup token, under the
+    /// derivation's own OpenSSH-equivalent matching: a plain field matches
+    /// when some positive element does and no negated one does, a hashed
+    /// field when its HMAC names the token.
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct Lookup {
+        trust: BTreeSet<String>,
+        revoked: BTreeSet<String>,
+        ca: BTreeSet<String>,
+    }
+
+    fn lookup(lines: &[String], token: &str) -> Lookup {
+        let mut out = Lookup::default();
+        for raw in lines {
+            let Some(line) = parse_line(raw) else {
+                continue;
+            };
+            let field = parse_hosts_field(line.hosts)
+                .unwrap_or_else(|| panic!("an emitted host field must parse: {raw}"));
+            let hit = match &field {
+                HostsField::Hashed { salt, hash } => hmac_sha1(salt, token.as_bytes()) == *hash,
+                HostsField::Plain(elements) => {
+                    elements
+                        .iter()
+                        .any(|e| !e.negated && glob_match(&e.pattern, token))
+                        && !elements
+                            .iter()
+                            .any(|e| e.negated && glob_match(&e.pattern, token))
+                }
+            };
+            if !hit {
+                continue;
+            }
+            let key = line
+                .rest
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            match line.marker {
+                None => out.trust.insert(key),
+                Some("revoked") => out.revoked.insert(key),
+                Some(_) => out.ca.insert(key),
+            };
+        }
+        out
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Verdict {
+        Revoked,
+        Verified,
+        Changed,
+        Unknown,
+    }
+
+    /// OpenSSH's host-key decision for a plain key: revoked on either lookup
+    /// path refuses; then the primary token decides — OK, CHANGED (a same-type
+    /// key differs), or NEW — and only a NEW on a non-default port falls back
+    /// to the bare name.
+    fn verdict(lines: &[String], host: &str, port: u16, key: &str) -> Verdict {
+        let host = host.to_ascii_lowercase();
+        let primary = lookup(lines, &host_token(&host, port));
+        let fallback = (port != 22).then(|| lookup(lines, &host));
+        if primary.revoked.contains(key)
+            || fallback.as_ref().is_some_and(|b| b.revoked.contains(key))
+        {
+            return Verdict::Revoked;
+        }
+        let key_type = key.split_whitespace().next().unwrap();
+        let status = |l: &Lookup| {
+            if l.trust.contains(key) {
+                Some(Verdict::Verified)
+            } else if l
+                .trust
+                .iter()
+                .any(|k| k.split_whitespace().next() == Some(key_type))
+            {
+                Some(Verdict::Changed)
+            } else {
+                None
+            }
+        };
+        status(&primary)
+            .or_else(|| fallback.as_ref().and_then(status))
+            .unwrap_or(Verdict::Unknown)
+    }
+
+    /// The two spellings the proxy admits for a seat.
+    fn seat_tokens(uuid: &str) -> [String; 2] {
+        [format!("{uuid}.mesh"), format!("{uuid}.mesh.")]
+    }
+
+    fn keys(ks: &[&str]) -> BTreeSet<String> {
+        ks.iter().map(|k| k.to_string()).collect()
+    }
+
+    /// The derivation rows: a declared, pinned seat gets exactly its pins; an
+    /// undeclared pinned seat gets no pin line; a declared, unpinned seat gets
+    /// nothing and the STORE's state names it; a store fault — or no store
+    /// wired — is its own gap, never "unpinned". In every row the operator's
+    /// `K.mesh`, `*` and `@cert-authority *` lines give K no trust and add no
+    /// key beside its pin, while the ordinary destination keeps them.
+    #[test]
+    fn a_declared_seat_is_trusted_by_its_pins_alone() {
+        let operator = [
+            format!("github.com {OP_B}"),
+            format!("{SEAT_K}.mesh {OP_B}"),
+            format!("* {OP_A}"),
+            format!("@cert-authority * {OP_CA}"),
+        ];
+        let lines = || operator.iter().map(String::as_str);
+        let github = dest("github.com", &[], &[Protocol::Ssh]);
+        let dests = [github.clone(), seat(SEAT_K)];
+        let baseline = derive_known_hosts(lines(), std::slice::from_ref(&github));
+
+        let pinned = derive_guest_known_hosts(
+            lines(),
+            &dests,
+            Some(&pin_table(&[(SEAT_K, PIN_K), (SEAT_J, PIN_J)])),
+        );
+        let [k, k_dot] = seat_tokens(SEAT_K);
+        assert_eq!(
+            lookup(&pinned.lines, &k).trust,
+            keys(&[PIN_K]),
+            "{pinned:?}"
+        );
+        assert!(lookup(&pinned.lines, &k).ca.is_empty());
+        assert_eq!(lookup(&pinned.lines, &k_dot), Lookup::default());
+        assert!(
+            !pinned.lines.iter().any(|l| l.starts_with(SEAT_J)),
+            "an undeclared pinned seat is absent: {pinned:?}"
+        );
+        assert_eq!(
+            lookup(&pinned.lines, "github.com"),
+            lookup(&baseline.lines, "github.com"),
+            "the ordinary destination keeps the operator's trust"
+        );
+        assert!(pinned.skipped.is_empty(), "{:?}", pinned.skipped);
+
+        let unpinned = derive_guest_known_hosts(lines(), &dests, Some(&pin_table(&[])));
+        assert_eq!(lookup(&unpinned.lines, &k), Lookup::default());
+        assert_eq!(
+            unpinned.skipped,
+            vec![Skipped::MeshSeatUnpinned {
+                uuid: SEAT_K.into()
+            }]
+        );
+
+        let broken: SeatPinLookup = Arc::new(|_| Err("pin file malformed at line 3".into()));
+        let faulted = derive_guest_known_hosts(lines(), &dests, Some(&broken));
+        assert_eq!(lookup(&faulted.lines, &k), Lookup::default());
+        assert_eq!(
+            faulted.skipped,
+            vec![Skipped::MeshSeatPinsUnreadable {
+                uuid: SEAT_K.into(),
+                error: "pin file malformed at line 3".into()
+            }]
+        );
+        let unwired = derive_guest_known_hosts(lines(), &dests, None);
+        assert!(matches!(
+            unwired.skipped.as_slice(),
+            [Skipped::MeshSeatPinsUnreadable { uuid, .. }] if uuid == SEAT_K
+        ));
+    }
+
+    /// An operator `@revoked` for a pinned key reaches the guest file, and the
+    /// composed file REFUSES that key — a seat keeps operator revocations.
+    #[test]
+    fn an_operator_revocation_refuses_a_pinned_seat_key() {
+        let pins = pin_table(&[(SEAT_K, PIN_K)]);
+        let dests = [seat(SEAT_K)];
+        let clean = derive_guest_known_hosts(std::iter::empty(), &dests, Some(&pins));
+        assert_eq!(
+            verdict(&clean.lines, &format!("{SEAT_K}.mesh"), 22, PIN_K),
+            Verdict::Verified
+        );
+        for revocation in [
+            format!("@revoked {SEAT_K}.mesh {PIN_K}"),
+            format!("@revoked * {PIN_K}"),
+            format!("@revoked {} {PIN_K}", hashed(&format!("{SEAT_K}.mesh"))),
+        ] {
+            let got = derive_guest_known_hosts([revocation.as_str()], &dests, Some(&pins));
+            assert_eq!(
+                verdict(&got.lines, &format!("{SEAT_K}.mesh"), 22, PIN_K),
+                Verdict::Revoked,
+                "{revocation}: {got:?}"
+            );
+        }
+    }
+
+    /// Q7 + Q10, judged over the WHOLE file: a policy declaring seat K beside
+    /// an ordinary ssh destination — exact and glob, on 22 and 2222, in both
+    /// declaration orders — against operator lines that would each vouch for
+    /// K if copied verbatim. K gets EXACTLY its pins on `K.mesh` and NO key on
+    /// `K.mesh.`; no CA vouches for either; an operator revocation for either
+    /// spelling still reaches the file; the seat's hashed positives are
+    /// absent; every emitted field parses; and every ordinary lookup token —
+    /// canonical, dotted, the non-22 bracketed primary and its bare fallback —
+    /// keeps exactly the key sets the same policy WITHOUT the seat derives.
+    #[test]
+    fn mixed_destinations_keep_every_ordinary_lookup_and_trust_seats_only_by_pins() {
+        let [k, k_dot] = seat_tokens(SEAT_K);
+        let operator = [
+            format!("* {OP_B}"),
+            format!("*,!{SEAT_K}.mesh {OP_B}"),
+            format!("@cert-authority * {OP_CA}"),
+            format!("{} {OP_B}", hashed(&k)),
+            format!("{} {OP_B}", hashed(&k_dot)),
+            format!("@revoked {k} {REVOKED_1}"),
+            format!("@revoked {k_dot} {REVOKED_2}"),
+            format!("api.corp.example,{SEAT_K}.mesh,other.example {OP_A}"),
+        ];
+        let pins = pin_table(&[(SEAT_K, PIN_K)]);
+        for ordinary in ["api.corp.example", "*.corp.example"] {
+            for port in [22u16, 2222] {
+                let ordinary_dest = dest(ordinary, &[port], &[Protocol::Ssh]);
+                for seat_first in [true, false] {
+                    let case = format!("{ordinary}:{port} seat_first={seat_first}");
+                    let dests = if seat_first {
+                        vec![seat(SEAT_K), ordinary_dest.clone()]
+                    } else {
+                        vec![ordinary_dest.clone(), seat(SEAT_K)]
+                    };
+                    let lines = operator.iter().map(String::as_str);
+                    let got = derive_guest_known_hosts(lines.clone(), &dests, Some(&pins));
+                    let baseline = derive_known_hosts(lines, std::slice::from_ref(&ordinary_dest));
+
+                    let at_k = lookup(&got.lines, &k);
+                    assert_eq!(at_k.trust, keys(&[PIN_K]), "{case}: {:?}", got.lines);
+                    assert!(at_k.ca.is_empty(), "{case}");
+                    assert_eq!(at_k.revoked, keys(&[REVOKED_1]), "{case}");
+                    let at_k_dot = lookup(&got.lines, &k_dot);
+                    assert!(at_k_dot.trust.is_empty(), "{case}: {:?}", got.lines);
+                    assert!(at_k_dot.ca.is_empty(), "{case}");
+                    assert_eq!(at_k_dot.revoked, keys(&[REVOKED_2]), "{case}");
+                    for spelling in [&k, &k_dot] {
+                        let positive = format!("{} {OP_B}", hashed(spelling));
+                        assert!(!got.lines.contains(&positive), "{case}: {spelling}");
+                    }
+
+                    let member = "api.corp.example";
+                    let mut tokens = vec![];
+                    for name in [member.to_string(), format!("{member}.")] {
+                        tokens.push(host_token(&name, port));
+                        tokens.push(name);
+                    }
+                    for token in tokens {
+                        assert_eq!(
+                            lookup(&got.lines, &token),
+                            lookup(&baseline.lines, &token),
+                            "{case}: ordinary token {token}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The verdict pin (Q10): no hashes, a non-22 glob, distinct same-type
+    /// keys. The source refuses `api.corp.example:2222` presenting B — `* A`
+    /// makes the bracketed lookup CHANGED, which blocks the bare fallback to
+    /// `*.corp.example B` — and so must the derived file. Withholding `* A`
+    /// instead of guarding it would turn CHANGED into NEW and accept B.
+    #[test]
+    fn a_guarded_line_keeps_blocking_the_bare_fallback() {
+        let source = vec![format!("* {OP_A}"), format!("*.corp.example {OP_B}")];
+        let dests = [
+            seat(SEAT_K),
+            dest("*.corp.example", &[2222], &[Protocol::Ssh]),
+        ];
+        let got = derive_guest_known_hosts(
+            source.iter().map(String::as_str),
+            &dests,
+            Some(&pin_table(&[(SEAT_K, PIN_K)])),
+        );
+        assert_eq!(
+            verdict(&source, "api.corp.example", 2222, OP_B),
+            Verdict::Changed,
+            "the source refuses"
+        );
+        assert_eq!(
+            verdict(&got.lines, "api.corp.example", 2222, OP_B),
+            Verdict::Changed,
+            "the derived file refuses too: {:?}",
+            got.lines
+        );
+        assert_eq!(
+            lookup(&got.lines, &format!("{SEAT_K}.mesh")).trust,
+            keys(&[PIN_K])
+        );
+    }
+
+    /// Round-4 fixtures that catch cheaper wrong builds: two seats in both
+    /// orders, every spelling of each; and a star-free `?` pattern whose
+    /// language holds an ordinary exact destination AND a seat.
+    #[test]
+    fn two_seats_and_a_question_mark_pattern_stay_pins_only() {
+        let pins = pin_table(&[(SEAT_K, PIN_K), (SEAT_J, PIN_J)]);
+        let operator = [format!("* {OP_A}")];
+        for seats in [[SEAT_K, SEAT_J], [SEAT_J, SEAT_K]] {
+            let dests = [seat(seats[0]), seat(seats[1])];
+            let got =
+                derive_guest_known_hosts(operator.iter().map(String::as_str), &dests, Some(&pins));
+            for (uuid, pin) in [(SEAT_K, PIN_K), (SEAT_J, PIN_J)] {
+                let [canonical, dotted] = seat_tokens(uuid);
+                assert_eq!(
+                    lookup(&got.lines, &canonical).trust,
+                    keys(&[pin]),
+                    "{seats:?}"
+                );
+                assert_eq!(lookup(&got.lines, &dotted), Lookup::default(), "{seats:?}");
+            }
+        }
+
+        let question = format!("{SEAT_K}.mes? {OP_B}");
+        let mesa = dest(&format!("{SEAT_K}.mesa"), &[], &[Protocol::Ssh]);
+        let got = derive_guest_known_hosts(
+            [question.as_str()],
+            &[mesa.clone(), seat(SEAT_K)],
+            Some(&pin_table(&[(SEAT_K, PIN_K)])),
+        );
+        assert_eq!(
+            lookup(&got.lines, &format!("{SEAT_K}.mesa")).trust,
+            keys(&[OP_B]),
+            "the ordinary exact destination keeps B: {:?}",
+            got.lines
+        );
+        assert_eq!(
+            lookup(&got.lines, &format!("{SEAT_K}.mesh")).trust,
+            keys(&[PIN_K])
+        );
+    }
+
+    /// Under the hazard modes — `BracketAnchoredOnly` (a hashed line beside a
+    /// non-22 wildcard) and `Suppressed` (a hashed revocation beside a
+    /// wildcard) — a declared seat must not loosen today's ordinary output,
+    /// and a projected seat token is guarded like any plain positive.
+    #[test]
+    fn hazard_modes_do_not_loosen_beside_a_seat() {
+        let family = dest("*.corp.example", &[2222], &[Protocol::Ssh]);
+        let exact = dest("api.github.com", &[], &[Protocol::Ssh]);
+        for extra in [
+            format!("{HASHED_GITHUB} {OP_A}"),
+            format!("@revoked {HASHED_GITLAB} {OP_A}"),
+        ] {
+            let operator = [
+                format!("* {OP_B}"),
+                format!("[*.corp.example]:2222 {OP_B}"),
+                extra.clone(),
+            ];
+            let lines = operator.iter().map(String::as_str);
+            let got = derive_guest_known_hosts(
+                lines.clone(),
+                &[family.clone(), exact.clone(), seat(SEAT_K)],
+                Some(&pin_table(&[(SEAT_K, PIN_K)])),
+            );
+            let baseline = derive_known_hosts(lines, &[family.clone(), exact.clone()]);
+            for token in [
+                "[api.corp.example]:2222",
+                "api.corp.example",
+                "api.github.com",
+                "api.github.com.",
+            ] {
+                assert_eq!(
+                    lookup(&got.lines, token),
+                    lookup(&baseline.lines, token),
+                    "{extra}: {token}"
+                );
+            }
+            let [k, k_dot] = seat_tokens(SEAT_K);
+            assert_eq!(
+                lookup(&got.lines, &k).trust,
+                keys(&[PIN_K]),
+                "{extra}: {:?}",
+                got.lines
+            );
+            assert!(lookup(&got.lines, &k_dot).trust.is_empty(), "{extra}");
+        }
+    }
+
+    /// A policy declaring no seat derives byte for byte as before — the pin
+    /// source is never even consulted.
+    #[test]
+    fn a_policy_without_a_seat_is_unchanged_and_never_reads_the_pins() {
+        let operator = [
+            format!("* {OP_B}"),
+            format!("@cert-authority *.example {OP_CA}"),
+            format!("@revoked github.com {OP_A}"),
+            format!("{HASHED_GITHUB} {OP_A}"),
+        ];
+        let dests = [
+            dest("github.com", &[], &[Protocol::Ssh]),
+            dest("*.corp.example", &[2222], &[Protocol::Ssh]),
+        ];
+        let untouchable: SeatPinLookup = Arc::new(|uuid| panic!("pins read for {uuid}"));
+        let lines = operator.iter().map(String::as_str);
+        assert_eq!(
+            derive_guest_known_hosts(lines.clone(), &dests, Some(&untouchable)),
+            derive_known_hosts(lines, &dests)
+        );
+    }
+
+    /// Budget exhaustion empties the WHOLE file, pins included — with the
+    /// seat declared before and after the wildcard that exhausts it.
+    #[test]
+    fn budget_exhaustion_withholds_the_pins_too() {
+        let pins = pin_table(&[(SEAT_K, PIN_K)]);
+        let broad = format!("* {OP_A}");
+        let glob = dest("*.corp.example", &[], &[Protocol::Ssh]);
+        for dests in [
+            vec![seat(SEAT_K), glob.clone()],
+            vec![glob.clone(), seat(SEAT_K)],
+        ] {
+            let got =
+                derive_guest_known_hosts_with_budget([broad.as_str()], &dests, Some(&pins), 0);
+            assert!(got.lines.is_empty(), "no trust entry at all: {got:?}");
+            assert!(
+                got.skipped
+                    .iter()
+                    .any(|g| matches!(g, Skipped::PatternMatchBudgetExceeded { .. }))
+            );
+        }
+    }
+
+    /// The seat WARNs: one per gap at WARN, attributed to the sandbox; the
+    /// unpinned one names its remedy, and the fault one is its own text.
+    #[test]
+    fn the_seat_warnings_name_the_remedy() {
+        assert!(mesh_seat_unpinned_warning(SEAT_K).ends_with(&format!(
+            "dial it once from the host (`ssh {SEAT_K}.mesh`), then relaunch"
+        )));
+        let fault = mesh_seat_pins_unreadable_warning(SEAT_K);
+        assert!(fault.contains("a fault, not an absent pin"), "{fault}");
+
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let id = SandboxId(uuid::Uuid::new_v4());
+        let networking = NetworkingMode::DnsAllowList(
+            NetworkPolicy::new(vec![seat(SEAT_K)], false, false, None).unwrap(),
+        );
+        let plumbing = Plumbing {
+            ssh_config: String::new(),
+            known_hosts: String::new(),
+            matched: 1,
+            skipped: vec![
+                Skipped::MeshSeatUnpinned {
+                    uuid: SEAT_K.into(),
+                },
+                Skipped::MeshSeatPinsUnreadable {
+                    uuid: SEAT_J.into(),
+                    error: "boom".into(),
+                },
+            ],
+        };
+        tracing::subscriber::with_default(events.clone(), || {
+            log_derivation(id, &networking, &plumbing);
+        });
+        let warns: Vec<_> = events
+            .snapshot()
+            .into_iter()
+            .filter(|(level, _)| *level == tracing::Level::WARN)
+            .collect();
+        assert_eq!(
+            warns,
+            vec![
+                (tracing::Level::WARN, id.to_string()),
+                (tracing::Level::WARN, id.to_string())
+            ]
+        );
     }
 }

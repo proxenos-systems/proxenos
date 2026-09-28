@@ -396,6 +396,11 @@ pub struct FirecrackerBackendDeps {
     /// derived files ride the `SshClientFiles` control frame instead of
     /// the control-directory bind.
     pub operator_known_hosts: Vec<PathBuf>,
+    /// The host's pin store, read per declared fleet seat at create
+    /// (gortyn/5.2 P5-3b): the guest's ONLY positive `known_hosts` source for
+    /// a `.mesh` destination, kept apart from `operator_known_hosts`. `None`
+    /// (tests) reads as a pin-store fault for every declared seat.
+    pub seat_pins: Option<crate::SeatPinLookup>,
 }
 
 impl std::fmt::Debug for FirecrackerBackendDeps {
@@ -424,6 +429,8 @@ pub struct FirecrackerBackend {
     agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     /// See [`FirecrackerBackendDeps::operator_known_hosts`].
     operator_known_hosts: Vec<PathBuf>,
+    /// See the deps field of the same name.
+    seat_pins: Option<crate::SeatPinLookup>,
     active_vms: Arc<RwLock<HashMap<SandboxId, ActiveVm>>>,
     /// Monotonically-increasing CID allocator. Starts at 3 (CIDs 0,
     /// 1, 2 are reserved: any, loopback, host). Process-local; daemon
@@ -490,6 +497,7 @@ impl FirecrackerBackend {
             inference: deps.inference,
             agent: deps.agent,
             operator_known_hosts: deps.operator_known_hosts,
+            seat_pins: deps.seat_pins,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             next_cid: Arc::new(AtomicU32::new(3)),
             control: ControlHost::new("native_linux_vm", deps.audit, deps.broker),
@@ -696,6 +704,7 @@ impl FirecrackerBackend {
             &spec.networking,
             agent.is_some(),
             &self.operator_known_hosts,
+            self.seat_pins.as_ref(),
         )?;
 
         // `egress_wired` also gates the policy registration + the `_52001`
@@ -1924,6 +1933,7 @@ mod tests {
             inference: None,
             agent: None,
             operator_known_hosts: Vec::new(),
+            seat_pins: None,
         }));
         BackendRig {
             backend,

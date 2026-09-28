@@ -142,6 +142,7 @@ pub use spec::{
     EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec,
     WasiFeatures,
 };
+pub use ssh_plumbing::SeatPinLookup;
 // Re-exports for callers constructing `NetworkingMode::DnsAllowList`
 // so they don't need a separate `use proxenos_capabilities::...`.
 // Authoritative definitions live in `proxenos-capabilities`.

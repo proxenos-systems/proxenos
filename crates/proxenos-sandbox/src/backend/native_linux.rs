@@ -265,6 +265,11 @@ pub struct NativeLinuxBackendDeps {
     /// `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts`; a missing
     /// file is an empty source. Empty disables the derivation (tests).
     pub operator_known_hosts: Vec<PathBuf>,
+    /// The host's pin store, read per declared fleet seat at create
+    /// (gortyn/5.2 P5-3b): the guest's ONLY positive `known_hosts` source for
+    /// a `.mesh` destination, kept apart from `operator_known_hosts`. `None`
+    /// (tests) reads as a pin-store fault for every declared seat.
+    pub seat_pins: Option<crate::SeatPinLookup>,
 }
 
 impl std::fmt::Debug for NativeLinuxBackendDeps {
@@ -296,6 +301,8 @@ pub struct NativeLinuxBackend {
     inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
     agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     operator_known_hosts: Vec<PathBuf>,
+    /// See the deps field of the same name.
+    seat_pins: Option<crate::SeatPinLookup>,
     active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
     /// The shared control-channel state (nonces, pending
     /// credentials, live channels, exec-id allocator) —
@@ -334,6 +341,7 @@ impl NativeLinuxBackend {
             inference: deps.inference,
             agent: deps.agent,
             operator_known_hosts: deps.operator_known_hosts,
+            seat_pins: deps.seat_pins,
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
         }
@@ -587,6 +595,7 @@ impl NativeLinuxBackend {
                 &spec.networking,
                 agent_channel.is_some(),
                 &self.operator_known_hosts,
+                self.seat_pins.as_ref(),
             )
         {
             if let Err(e) = crate::ssh_plumbing::write_plumbing(&control_socket_dir, &plumbing) {
@@ -1928,6 +1937,7 @@ mod tests {
             inference: None,
             agent: None,
             operator_known_hosts: Vec::new(),
+            seat_pins: None,
         }));
         (backend, tmp, store)
     }
@@ -2106,6 +2116,7 @@ mod tests {
             inference: None,
             agent,
             operator_known_hosts: Vec::new(),
+            seat_pins: None,
         }));
         (backend, tmp, store, pass, user.id, session.id, cap.id)
     }

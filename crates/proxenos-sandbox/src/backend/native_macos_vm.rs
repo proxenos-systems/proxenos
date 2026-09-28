@@ -328,6 +328,11 @@ pub struct NativeMacOsVmBackendDeps {
     /// derived files ride the `SshClientFiles` control frame instead of
     /// the control-directory bind.
     pub operator_known_hosts: Vec<PathBuf>,
+    /// The host's pin store, read per declared fleet seat at create
+    /// (gortyn/5.2 P5-3b): the guest's ONLY positive `known_hosts` source for
+    /// a `.mesh` destination, kept apart from `operator_known_hosts`. `None`
+    /// (tests) reads as a pin-store fault for every declared seat.
+    pub seat_pins: Option<crate::SeatPinLookup>,
 }
 
 impl std::fmt::Debug for NativeMacOsVmBackendDeps {
@@ -376,6 +381,8 @@ pub struct NativeMacOsVmBackend {
     agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     /// See [`NativeMacOsVmBackendDeps::operator_known_hosts`].
     operator_known_hosts: Vec<PathBuf>,
+    /// See the deps field of the same name.
+    seat_pins: Option<crate::SeatPinLookup>,
     /// Per-sandbox runtime state after a successful `create()`.
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
@@ -442,6 +449,7 @@ impl NativeMacOsVmBackend {
             inference: deps.inference,
             agent: deps.agent,
             operator_known_hosts: deps.operator_known_hosts,
+            seat_pins: deps.seat_pins,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             avf_start_lock: Arc::new(tokio::sync::Mutex::new(())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
@@ -864,6 +872,7 @@ impl NativeMacOsVmBackend {
             &spec.networking,
             agent.is_some(),
             &self.operator_known_hosts,
+            self.seat_pins.as_ref(),
         )?;
 
         Ok(CreatePlan {
@@ -2080,6 +2089,7 @@ mod tests {
             inference: None,
             agent: None,
             operator_known_hosts: Vec::new(),
+            seat_pins: None,
         }))
     }
 
@@ -2521,6 +2531,7 @@ mod tests {
                 .agent
                 .map(|s| s as Arc<dyn crate::agent::AgentConnectionSink>),
             operator_known_hosts: wiring.known_hosts.clone(),
+            seat_pins: None,
         }))
     }
 

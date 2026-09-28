@@ -222,6 +222,7 @@ async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
         inference: None,
         agent: None,
         operator_known_hosts: Vec::new(),
+        seat_pins: None,
     }));
 
     Some(Harness {
@@ -768,6 +769,7 @@ async fn reconcile_fixture() -> ReconcileFixture {
         inference: None,
         agent: None,
         operator_known_hosts: Vec::new(),
+        seat_pins: None,
     }));
 
     ReconcileFixture {
