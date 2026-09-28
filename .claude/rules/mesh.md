@@ -40,6 +40,10 @@ only cross-cutting rules.
 - Transport is iroh behind the `MeshTransport` seam — the `mesh` feature ON by
   default, runtime `[mesh]`-table-gated; the membership gate applies
   symmetrically (dial-side too); relays are self-hosted only.
+- iroh is pinned `=1.2.0` and vendored with ONE patch (the path-open dedup,
+  `docs/future/0121` A) — TEMPORARY until upstream ships the fix; each
+  re-vendor is a security review that runs the ignored spin repro both ways;
+  the drift check keeps the patch in the build; advisories are checked by hand.
 - Cert/snapshot formats are v3 (ADRs 0019/0030), strict v3-only verifiers;
   the byzantion/1.2 freeze discipline stands; verifier policy is
   strictness-only.
