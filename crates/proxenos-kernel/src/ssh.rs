@@ -91,11 +91,21 @@ pub trait SshDialer: Send + Sync {
     ///
     /// `actor` is the LOCAL principal driving the dial (the doors supply the
     /// real caller; tests synthesize one) — see [`SshDialActor`].
+    ///
+    /// `slot` is a caller-held bound on concurrent streams — the egress
+    /// branch's per-sandbox cap (gortyn/5.3 P5-7); the host door has none. It
+    /// belongs to the dial's WORK, not to the caller (the Codex review's Q1):
+    /// an implementation drops it at once if the call is cancelled before the
+    /// dial is enqueued, and otherwise moves it into whatever outlives the
+    /// caller — the detached post-enqueue work, then the returned stream — so
+    /// it is released only when the dial fails or that stream (even one a
+    /// cancelled caller orphaned) drops.
     async fn open_ssh(
         &self,
         peer_device_uuid: String,
         target_service: String,
         actor: SshDialActor,
+        slot: Option<tokio::sync::OwnedSemaphorePermit>,
     ) -> Result<SshDialed, SshDialError>;
 }
 

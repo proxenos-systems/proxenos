@@ -569,6 +569,7 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
         peer_device_uuid: String,
         target_service: String,
         actor: proxenos_kernel::ssh::SshDialActor,
+        slot: Option<tokio::sync::OwnedSemaphorePermit>,
     ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError> {
         let client = self.client.clone();
         let dial_peer = peer_device_uuid.clone();
@@ -587,6 +588,7 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
             peer_device_uuid,
             target_service,
             actor,
+            slot,
             dial_started,
         )
         .await
@@ -599,6 +601,7 @@ async fn enqueue_then_guard_dial<E, R>(
     peer_device_uuid: String,
     target_service: String,
     actor: proxenos_kernel::ssh::SshDialActor,
+    slot: Option<tokio::sync::OwnedSemaphorePermit>,
     dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
@@ -611,7 +614,9 @@ where
     // Event::SshDial does the reply + guard construction move to the
     // detached-on-caller-drop task. This split is intentionally a helper (not
     // two careful statements at one call site) so the pre-enqueue cancellation
-    // boundary has a direct discriminating test below.
+    // boundary has a direct discriminating test below. `slot` is a parameter of
+    // THIS future until the enqueue lands, so a caller cancelled before it
+    // releases its stream slot at once (gortyn/5.3 P5-7).
     let reply = enqueue.await.map_err(map_ssh_dial_error)?;
     guard_enqueued_dial_result(
         reply,
@@ -619,6 +624,7 @@ where
         peer_device_uuid,
         target_service,
         actor,
+        slot,
         dial_started,
     )
     .await
@@ -630,6 +636,7 @@ async fn guard_enqueued_dial_result<F>(
     peer_device_uuid: String,
     target_service: String,
     actor: proxenos_kernel::ssh::SshDialActor,
+    slot: Option<tokio::sync::OwnedSemaphorePermit>,
     dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
@@ -644,6 +651,11 @@ where
     // orphaned result is dropped. Without this boundary, cancellation drops
     // the oneshot receiver while the supervisor keeps dialing, and its
     // eventual raw SshDialed can disappear without this END's flow row.
+    //
+    // The stream slot rides the same task (gortyn/5.3 P5-7, the Codex
+    // review's Q1): the dial's WORK holds it, never the caller — a failed
+    // dial drops it with the task, an admitted one hands it to the guard, and
+    // a cancelled caller's orphaned dial keeps it until its stream drops.
     match tokio::spawn(async move {
         let dialed = dial.await.map_err(map_ssh_dial_error)?;
         // Stamped here, not in Drop: `dial_us` is the dial's cost, not the
@@ -663,6 +675,7 @@ where
             dial_kind,
             dial_us,
             actor,
+            _slot: slot,
             bytes_up: 0,
             bytes_down: 0,
             started: std::time::Instant::now(),
@@ -746,6 +759,10 @@ struct DialedStreamGuard {
     /// rides here into the row's `actor_sandbox` (gortyn/5.3 P5-4); the host
     /// door's is `None`.
     actor: proxenos_kernel::ssh::SshDialActor,
+    /// The egress branch's stream slot (gortyn/5.3 P5-7), held for the
+    /// stream's whole life and released by its `Drop`; `None` on the host
+    /// door.
+    _slot: Option<tokio::sync::OwnedSemaphorePermit>,
     bytes_up: u64,
     bytes_down: u64,
     started: std::time::Instant,
@@ -2009,6 +2026,7 @@ mod tests {
             dial_kind: DIAL_KIND_COLD,
             dial_us: 0,
             actor: dial_actors(),
+            _slot: None,
             bytes_up: 0,
             bytes_down: 0,
             started: std::time::Instant::now(),
@@ -2071,6 +2089,7 @@ mod tests {
             SEAT.into(),
             SERVICE.into(),
             dial_actors(),
+            None,
             std::time::Instant::now(),
         ));
 
@@ -2124,6 +2143,7 @@ mod tests {
             SEAT.into(),
             SERVICE.into(),
             dial_actors(),
+            None,
             std::time::Instant::now(),
         ));
 
@@ -2165,6 +2185,194 @@ mod tests {
         assert!(!row.clean, "an orphaned stream never observed target EOF");
     }
 
+    /// A one-slot cap for the gortyn/5.3 P5-7 pins: the "5th CONNECT" is a
+    /// `try_acquire` on the same semaphore while the slot is out.
+    fn one_slot() -> (
+        Arc<tokio::sync::Semaphore>,
+        tokio::sync::OwnedSemaphorePermit,
+    ) {
+        let cap = Arc::new(tokio::sync::Semaphore::new(1));
+        let slot = cap.clone().try_acquire_owned().expect("a fresh slot");
+        (cap, slot)
+    }
+
+    /// Bound a wait for the slot to come back.
+    async fn slot_returns(cap: &tokio::sync::Semaphore) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while cap.available_permits() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the slot is released");
+    }
+
+    /// gortyn/5.3 P5-7, the Codex review's Q1: the stream slot belongs to the
+    /// dial's WORK. A caller cancelled AFTER the enqueue leaves the dial
+    /// running detached, and that orphan keeps the slot — a further CONNECT
+    /// is still refused — until its reply resolves and the orphaned stream
+    /// drops. Driven through the whole `enqueue_then_guard_dial` composition,
+    /// so a slot held at either level of the split, and dropped with the
+    /// caller, turns this red.
+    #[tokio::test]
+    async fn a_slot_cancelled_after_enqueue_stays_held_until_the_orphaned_stream_drops() {
+        let audit = Arc::new(RecordingAudit::default());
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
+        let (cap, slot) = one_slot();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<
+            Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+        >();
+        let caller = tokio::spawn(enqueue_then_guard_dial(
+            async move {
+                // The enqueue lands at once; the reply is held open.
+                Ok(async move {
+                    let _ = started_tx.send(());
+                    reply_rx.await.expect("the synthetic mesh dial replies")
+                })
+            },
+            flow_audit,
+            SEAT.into(),
+            SERVICE.into(),
+            branch_actors(),
+            Some(slot),
+            std::time::Instant::now(),
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+            .await
+            .expect("the post-enqueue dial starts")
+            .expect("the start barrier sender stays live");
+        caller.abort();
+        assert!(
+            matches!(caller.await, Err(ref e) if e.is_cancelled()),
+            "the caller is cancelled while the dial is in flight"
+        );
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            cap.clone().try_acquire_owned().is_err(),
+            "the orphaned dial still holds the slot: the next CONNECT is refused"
+        );
+
+        let (_far, near) = tokio::io::duplex(4096);
+        assert!(
+            reply_tx
+                .send(Ok(proxenos_mesh::SshDialed {
+                    stream: Box::new(PlainMeshStream::new(near)),
+                    host_keys: vec!["ssh-ed25519 AAAAOrphanedSlot".into()],
+                    path_open: proxenos_ipc::PathKind::Direct,
+                    reused: false,
+                }))
+                .is_ok(),
+            "the detached dial is still waiting for its reply"
+        );
+        slot_returns(&cap).await;
+        await_row(&audit).await;
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(branch_actors());
+        assert!(!row.clean, "the orphaned stream never observed target EOF");
+    }
+
+    /// The other side of Q1: a caller cancelled BEFORE the dial is enqueued
+    /// frees its slot at once — nothing is dialing for it, so nothing may
+    /// hold it.
+    #[tokio::test]
+    async fn a_slot_cancelled_before_enqueue_frees_at_once() {
+        let audit = Arc::new(RecordingAudit::default());
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
+        let (cap, slot) = one_slot();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let caller = tokio::spawn(enqueue_then_guard_dial(
+            async move {
+                let _ = started_tx.send(());
+                // The supervisor's channel never takes the event.
+                std::future::pending::<
+                    Result<
+                        std::future::Ready<
+                            Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+                        >,
+                        proxenos_mesh::A2aCallError,
+                    >,
+                >()
+                .await
+            },
+            flow_audit,
+            SEAT.into(),
+            SERVICE.into(),
+            branch_actors(),
+            Some(slot),
+            std::time::Instant::now(),
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+            .await
+            .expect("the enqueue stage starts")
+            .expect("the start barrier sender stays live");
+        assert_eq!(cap.available_permits(), 0, "the enqueue holds the slot");
+        caller.abort();
+        assert!(matches!(caller.await, Err(ref e) if e.is_cancelled()));
+        assert_eq!(
+            cap.available_permits(),
+            1,
+            "a cancellation before enqueue frees the slot at once"
+        );
+        assert!(audit.kinds().is_empty(), "no stream, so no flow row");
+    }
+
+    /// A dial that FAILS after the enqueue releases its slot with the dial's
+    /// work, and an admitted stream holds it until the stream drops.
+    #[tokio::test]
+    async fn a_failed_dial_releases_its_slot_and_an_admitted_stream_holds_it() {
+        let audit = Arc::new(RecordingAudit::default());
+        let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
+        let (cap, slot) = one_slot();
+        let refused = enqueue_then_guard_dial(
+            async move {
+                Ok(async move {
+                    Err(proxenos_mesh::A2aCallError::Refused(
+                        "no_matching_grant".into(),
+                    ))
+                })
+            },
+            flow_audit.clone(),
+            SEAT.into(),
+            SERVICE.into(),
+            branch_actors(),
+            Some(slot),
+            std::time::Instant::now(),
+        )
+        .await;
+        assert!(matches!(
+            refused,
+            Err(proxenos_kernel::ssh::SshDialError::Refused(_))
+        ));
+        assert_eq!(cap.available_permits(), 1, "a failed dial frees its slot");
+
+        let slot = cap.clone().try_acquire_owned().expect("the freed slot");
+        let (_far, near) = tokio::io::duplex(4096);
+        let admitted = enqueue_then_guard_dial(
+            async move {
+                Ok(async move {
+                    Ok(proxenos_mesh::SshDialed {
+                        stream: Box::new(PlainMeshStream::new(near)),
+                        host_keys: vec!["ssh-ed25519 AAAAHeldSlot".into()],
+                        path_open: proxenos_ipc::PathKind::Direct,
+                        reused: true,
+                    })
+                })
+            },
+            flow_audit,
+            SEAT.into(),
+            SERVICE.into(),
+            branch_actors(),
+            Some(slot),
+            std::time::Instant::now(),
+        )
+        .await
+        .expect("the synthetic dial admits");
+        assert_eq!(cap.available_permits(), 0, "the live stream holds the slot");
+        drop(admitted);
+        assert_eq!(cap.available_permits(), 1, "the stream's drop releases it");
+    }
+
     /// gortyn/5.3 P5-4, the dialer's row: a dial the egress branch drives for
     /// a sandbox lands its `ssh.stream_closed` row with that sandbox in
     /// `actor_sandbox`, beside the owner and the registered session — through
@@ -2191,6 +2399,7 @@ mod tests {
             SEAT.into(),
             SERVICE.into(),
             branch_actors(),
+            None,
             std::time::Instant::now(),
         )
         .await
@@ -2233,6 +2442,7 @@ mod tests {
             // the audit table's actor foreign keys. Attribution is pinned by
             // the dialed-row test below; shutdown ordering is independent.
             actor: proxenos_kernel::ssh::SshDialActor::default(),
+            _slot: None,
             bytes_up: 0,
             bytes_down: 0,
             started: std::time::Instant::now(),

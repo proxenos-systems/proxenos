@@ -138,6 +138,9 @@ pub(crate) async fn handle_ssh_dial(
                 // a sandbox: its flow row keeps `actor_sandbox` NULL.
                 sandbox: None,
             },
+            // No per-door stream cap: the cap is the egress branch's alone,
+            // whose untrusted caller is a sandbox (gortyn/phase-5 decision 5).
+            None,
         )
         .await
     {

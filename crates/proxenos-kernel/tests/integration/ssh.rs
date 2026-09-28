@@ -49,18 +49,20 @@ const KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyB";
 const HOSTILE_REASON: &str = "\u{1b}[31mpwned\u{1b}[0m";
 const PATIENCE: Duration = Duration::from_secs(5);
 
-type Call = (String, String, SshDialActor);
+pub(crate) type Call = (String, String, SshDialActor);
 
 /// A scripted dialer: per-uuid outcomes, rotatable host keys, the far end
 /// of every stream it hands out (in dial order), and the recorded calls.
-struct FakeSshDialer {
+/// Shared with the egress-branch rig (`mesh_branch.rs`): ONE fake behind
+/// both doors (gortyn/5.3, the kickoff's Q10).
+pub(crate) struct FakeSshDialer {
     host_keys: Mutex<Vec<String>>,
     far_ends: Mutex<Vec<DuplexStream>>,
     calls: Mutex<Vec<Call>>,
 }
 
 impl FakeSshDialer {
-    fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             host_keys: Mutex::new(vec![KEY_A.to_owned()]),
             far_ends: Mutex::new(Vec::new()),
@@ -69,14 +71,14 @@ impl FakeSshDialer {
     }
 
     /// Rotate the host keys the target serves from now on.
-    fn serve(&self, keys: &[&str]) {
+    pub(crate) fn serve(&self, keys: &[&str]) {
         *self.host_keys.lock().unwrap() = keys.iter().map(|k| k.to_string()).collect();
     }
 
     /// The far end of the MOST RECENT dial. A dial the door refused at
     /// the pin rung still handed out a stream (dropped daemon-side), so its
     /// orphaned far end must never be mistaken for a live session's.
-    fn take_far_end(&self) -> DuplexStream {
+    pub(crate) fn take_far_end(&self) -> DuplexStream {
         self.far_ends
             .lock()
             .unwrap()
@@ -84,8 +86,50 @@ impl FakeSshDialer {
             .expect("a dial handed out a stream")
     }
 
-    fn calls(&self) -> Vec<Call> {
+    pub(crate) fn calls(&self) -> Vec<Call> {
         self.calls.lock().unwrap().clone()
+    }
+}
+
+/// The fake's admitted stream: a duplex half that holds the caller's stream
+/// slot for its whole life, as `MeshSshDialer`'s guard does (gortyn/5.3 P5-7)
+/// — so a rig over this fake sees a slot freed exactly when the stream drops.
+struct SlottedStream {
+    inner: DuplexStream,
+    _slot: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl tokio::io::AsyncRead for SlottedStream {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for SlottedStream {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        data: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, data)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
 
@@ -96,11 +140,13 @@ impl SshDialer for FakeSshDialer {
         peer_device_uuid: String,
         target_service: String,
         actor: SshDialActor,
+        slot: Option<tokio::sync::OwnedSemaphorePermit>,
     ) -> Result<SshDialed, SshDialError> {
         self.calls
             .lock()
             .unwrap()
             .push((peer_device_uuid.clone(), target_service, actor));
+        // A failed dial drops `slot` here, with the dial's work.
         match peer_device_uuid.as_str() {
             UNKNOWN => Err(SshDialError::UnknownPeer(peer_device_uuid)),
             DOWN => Err(SshDialError::Unavailable("supervisor stopped".into())),
@@ -123,7 +169,10 @@ impl SshDialer for FakeSshDialer {
                     self.host_keys.lock().unwrap().clone()
                 };
                 Ok(SshDialed {
-                    stream: Box::new(near),
+                    stream: Box::new(SlottedStream {
+                        inner: near,
+                        _slot: slot,
+                    }),
                     host_keys,
                 })
             }

@@ -840,6 +840,7 @@ impl TwoSeatRig {
                     session: Some(session),
                     sandbox: None,
                 },
+                None,
             ),
         )
         .await
