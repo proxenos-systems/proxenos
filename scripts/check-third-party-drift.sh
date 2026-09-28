@@ -24,6 +24,11 @@
 #       arcbox-vz: LICENSE-APACHE, LICENSE-MIT (the 0.1.6 tarball ships no
 #       license texts; added for redistribution hygiene).
 #   - Everything else must be byte-identical.
+#   - The vendored tree must also be the one in the BUILD: every [[package]]
+#     entry of that name in the root Cargo.lock resolves from the path patch
+#     (no `source =` line). An exact pin keeps it so (iroh `=1.2.0`); this
+#     catches the day a requirement stops matching the vendored version and
+#     cargo quietly falls back to crates.io.
 
 set -euo pipefail
 
@@ -42,6 +47,27 @@ status=0
 for dir in "$repo"/third_party/*/; do
   name="$(basename "$dir")"
   version="$(grep -m1 '^version = ' "$dir/Cargo.toml" | sed 's/version = "\(.*\)"/\1/')"
+
+  # The patch must be IN USE. A [patch.crates-io] path entry resolves with no
+  # `source =` line in Cargo.lock; a registry-sourced entry means cargo
+  # resolved crates.io instead (a requirement the vendored version no longer
+  # satisfies — cargo only warns, and parks the path under [[patch.unused]])
+  # and the vendored fix is silently out of the build. Offline, so it runs
+  # before the fetch.
+  sources="$(awk -v want="name = \"$name\"" '
+    function flush() { if (hit) print (src == "" ? "path" : src) }
+    /^\[/ { flush(); pkg = ($0 == "[[package]]"); hit = 0; src = ""; next }
+    pkg && $0 == want { hit = 1 }
+    pkg && /^source = / { src = $3 }
+    END { flush() }
+  ' "$repo/Cargo.lock")"
+  if [ -z "$sources" ]; then
+    echo "::error::third_party/$name: no [[package]] entry in Cargo.lock — the vendored crate is not in the build" >&2
+    status=1
+  elif grep -qvx path <<<"$sources"; then
+    echo "::error::third_party/$name: Cargo.lock resolves $name from $(grep -vx path <<<"$sources" | head -1) — the [patch.crates-io] path is not in use" >&2
+    status=1
+  fi
 
   patches=("$repo"/third_party/"$name"-*.patch)
   if [ "${#patches[@]}" -ne 1 ] || [ ! -f "${patches[0]}" ]; then

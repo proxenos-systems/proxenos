@@ -13,19 +13,6 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ### Added
 
-- **proxd logs `host_resumed` when its host was asleep.** A seat on a laptop
-  drops off the mesh while the machine sleeps, and each wake logs a burst of
-  relay and peer resets that read like a relay fault. proxd now logs
-  `INFO mesh: host_resumed slept_secs=… resumed_at=…` at the wake, just before
-  that burst, on macOS and Linux (Windows is likely blind:
-  [future/0154](docs/future/0154-host-resume-detector-is-likely-blind-on-windows.md)).
-  Nothing to do.
-- **The Fleet pane shows when this seat's host last woke.** A new "Host last
-  woke" row reads, for example, "3m ago (asleep 9h)", so peers all going
-  `gone` at once can be matched to the Mac having slept. It rides a new
-  mesh-status field (tag 98, field 11), which `proxenos-test-client fleet
-  status` also prints.
-
 - **A sandbox can SSH to a fleet seat its recipe declares.** A sandbox
   launched from a recipe declaring `<uuid>.mesh` (on a seat armed `on`) can
   now run `ssh user@<uuid>.mesh`. proxd's egress proxy hands the connection to
@@ -45,7 +32,6 @@ it. The commit that bumps the workspace version moves those entries under a new
   rotated key: remove the pin on the host (`ssh-keygen -R <uuid>.mesh -f
   <state_dir>/ssh/host-pins`), dial the seat once from the host, then
   relaunch the sandbox.
-
 - **proxd says why a sandbox lost its egress, once per capability.** A
   sandbox's network capabilities are bound to the session that launched it,
   so when that session closes, every connection the sandbox then makes is
@@ -55,7 +41,6 @@ it. The commit that bumps the workspace version moves those entries under a new
   loss refuses and the recorded revoke reason, with the remedy if the
   launching session closed: relaunch it from a session that stays open
   ([future/0073](docs/future/0073-session-bound-network-policy-outlives-nothing.md)).
-
 
 ### Changed
 
@@ -109,6 +94,26 @@ it. The commit that bumps the workspace version moves those entries under a new
   because the mesh cannot connect a seat to itself; it now answers
   `bad_request` ("a seat never dials itself") before anything is dialed. A
   sandbox's CONNECT to its own seat is refused `mesh_self_target`.
+
+## 0.27.2 — 2026-09-28
+
+### Added
+
+- **proxd logs `host_resumed` when its host was asleep.** A seat on a laptop
+  drops off the mesh while the machine sleeps, and each wake logs a burst of
+  relay and peer resets that read like a relay fault. proxd now logs
+  `INFO mesh: host_resumed slept_secs=… resumed_at=…` at the wake, just before
+  that burst, on macOS and Linux (Windows is likely blind:
+  [future/0154](docs/future/0154-host-resume-detector-is-likely-blind-on-windows.md)).
+  Nothing to do.
+- **The Fleet pane shows when this seat's host last woke.** A new "Host last
+  woke" row reads, for example, "3m ago (asleep 9h)", so peers all going
+  `gone` at once can be matched to the Mac having slept. It rides a new
+  mesh-status field (tag 98, field 11), which `proxenos-test-client fleet
+  status` also prints.
+
+### Changed
+
 - **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
   When every pool for the requested model sits on a peer that is asleep or
   offline, the inference endpoint answers `503` naming the peer (for example
@@ -116,6 +121,25 @@ it. The commit that bumps the workspace version moves those entries under a new
   now"). The old `404 no eligible pool for this model` read as a pool-config
   fault, and clients never retry a 404; they do retry a 503. The remaining
   `404`'s count now covers only pools for the requested model. Nothing to do.
+- **Dependencies: iroh 1.0.1 → 1.2.0, vendored with one patch.** The mesh
+  transport now builds from `third_party/iroh`, which is iroh 1.2.0 from
+  crates.io plus the one-line fix below, pinned to exactly `=1.2.0`
+  ([invariants.md](docs/architecture/invariants.md), the iroh pin bullet).
+  The lock also moves `noq` to 1.3.0 and drops `hickory-resolver` for
+  `n0-dns-resolver`. Nothing to do.
+
+### Fixed
+
+- **A mesh seat no longer floods the network and runs out of memory after
+  losing its relay.** When a seat that dials peers lost its relay (a relay
+  outage, or the seat's own network dropping), iroh could start re-queueing
+  the same path-open on every retry. proxd then used several cores, sent tens
+  of thousands of tiny UDP packets a second at one peer, grew to tens of GB,
+  and every new connection to that peer timed out (`fleet-view pull failed …
+  dial timed out`). Until now the only cure was restarting proxd. The vendored
+  iroh queues each such path-open once
+  ([`future/0121`](docs/future/0121-iroh-upstream-path-open-spin-and-relay-token-refresh.md)
+  part A). Nothing to do.
 
 ## 0.27.1 — 2026-09-24
 

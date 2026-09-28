@@ -12,13 +12,19 @@ members = ["crates/*", "app/src-tauri"]
 # lints third-party code. Each carries a sibling .patch file with the diff +
 # rationale: arcbox-vz-queue-affinity.patch (two fixes: the dispatch-queue
 # affinity of the can_* getters, and the listener backlog bound + owned
-# descriptors — gortyn/3.3), p9-server-hardening.patch.
+# descriptors — gortyn/3.3), p9-server-hardening.patch,
+# iroh-pending-open-paths-dedup.patch (future/0121 part A).
 # CI asserts vendored tree == pristine tarball + patch:
 # scripts/check-third-party-drift.sh (ci.yml `license` job).
 # crates/proxenos-ssh-agent-broker/fuzz is the cargo-fuzz package (gortyn/3.1
 # P3-8): nightly + libFuzzer + ASan only, driven by scripts/fuzz.sh, with its
 # own COMMITTED Cargo.lock — never part of the stable gate.
-exclude = ["third_party/arcbox-vz", "third_party/p9", "crates/proxenos-ssh-agent-broker/fuzz"]
+exclude = [
+    "third_party/arcbox-vz",
+    "third_party/iroh",
+    "third_party/p9",
+    "crates/proxenos-ssh-agent-broker/fuzz",
+]
 
 [workspace.package]
 # Per docs/versioning.md (short rule in CLAUDE.md "Versioning conventions"):
@@ -32,7 +38,7 @@ exclude = ["third_party/arcbox-vz", "third_party/p9", "crates/proxenos-ssh-agent
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.27.1"
+version = "0.27.2"
 edition = "2024"
 rust-version = "1.91"
 license = "AGPL-3.0-only"
@@ -380,7 +386,21 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # Known-accepted consequences of adoption: iroh ships
 # its own QUIC stack (`noq`, a quinn fork — does not dedup with the root's
 # quinn) and pre-1.0 dalek RCs; both warn-only under [bans] multiple-versions.
-iroh = "1"
+#
+# Pinned to exact `=1.2.0` and VENDORED with one patch (future/0121 part A):
+# upstream's `RemoteStateActor` re-queues a blocked path-open once per
+# connection, so after a relay loss the queue multiplies every 333 ms tick —
+# a multi-core spin, a PATHS_BLOCKED flood at a healthy peer, every new dial
+# to it timing out, and tens of GB of queue (upstream #4390; mac-dev
+# 2026-09-18 and 2026-09-28). `third_party/iroh` + the `[patch.crates-io]`
+# stanza at the end of this file carry the one-line dedup;
+# `third_party/iroh-pending-open-paths-dedup.patch` is the diff + rationale.
+# The EXACT pin keeps the patch in use: a caret would let `cargo update`
+# resolve a newer registry iroh, and cargo only warns about an unused patch
+# (scripts/check-third-party-drift.sh fails a lock that resolves iroh from
+# a registry). TEMPORARY — drop the vendor and the exact pin at the first
+# upstream release carrying a fix; each re-vendor is a security review.
+iroh = "=1.2.0"
 # byzantion/2.1 (ADR 0010 / fork 1): the embedded relay half of proxenos-agora —
 # the spike's relay-server graduated into the workspace. Server-side only (the
 # `server` feature is enabled at the consumer); optional/feature-gated exactly
@@ -454,8 +474,12 @@ proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 # version 0.1.6, so the `=0.1.6` requirement above is satisfied by the
 # patched source. Remove this stanza when bumping to a fixed upstream
 # release (see the dep comment above re: upstream divergence from 0.1.6).
+# iroh 1.2.0: the path-open dedup (future/0121 part A) — see the iroh dep
+# comment above; its entry goes with the `=1.2.0` pin at a fixed upstream
+# release.
 [patch.crates-io]
 arcbox-vz = { path = "third_party/arcbox-vz" }
+iroh = { path = "third_party/iroh" }
 p9 = { path = "third_party/p9" }
 
 # byzantion/2.1: optimize the P-256 arithmetic in DEV builds. Debug-mode

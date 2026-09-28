@@ -1520,6 +1520,8 @@ jobs:
         # version) + (the committed sibling .patch) — the .patch files stay
         # the diff-of-record, and a stray vendored edit cannot ride along
         # unreviewed. Needs network, so it lives here and not in gate.sh.
+        # The same script fails a Cargo.lock that resolves a vendored crate
+        # from a registry: the [patch.crates-io] path must be the one in use.
         run: scripts/check-third-party-drift.sh
 
   ee:

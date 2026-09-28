@@ -3,11 +3,13 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** medium
-> **Blocking:** Not today's single-operator fleet (operator ruling, 2026-09-18: not catastrophic, one customer, a restart cures it). It IS a gate on the first externally-operated seat: before one ships, either a released iroh carries the part-A fix and the workspace pins it, or the workspace carries the three-line dedup as a vendored `third_party/` patch (the `arcbox-vz` / `p9` pattern — a security-review-class pin). Part B already ships with a working cure (the endpoint rebind) and gates nothing.
+> **Blocking:** Nothing now. Part A was a gate on the first externally-operated seat until 0.27.2 vendored the dedup (`third_party/iroh`, pinned `=1.2.0`; operator ruling 2026-09-28 after the second incident reversed the 2026-09-18 wait-for-upstream ruling). It stays Open while the fix is a vendored patch rather than a released iroh. Part B already ships with a working cure (the endpoint rebind) and gates nothing.
 > **First flagged:** Part A — the mac-dev selfhost incident of 2026-09-18 (proxd at 340 % CPU and a 135 GB footprint). Part B — byzantion/10.5a (the voucher-refresh rebind), measured by `proxenos-agora`'s `local_twin` pair.
 > **Owner:** founder — both halves are an upstream follow-up with n0.
 
-Both defects live in the pinned `iroh 1.0.1` (`noq 1.0.1`), not in Proxenos.
+Both defects live in upstream iroh, not in Proxenos: first measured on
+`iroh 1.0.1` (`noq 1.0.1`), both still present in 1.2.0 (`noq 1.3.0`), which
+the workspace has built against since 0.27.2 — vendored with the part-A fix.
 They are folded into one note because they are one conversation with n0.
 
 ## Part A — a blocked path-open is re-queued once per connection, and the retry loop never ends
@@ -42,6 +44,50 @@ fleet-view pulls succeeding.
 The raw evidence (stack sample, full `vmmap`, the pcap, the since-start log
 slice, both capture scripts) is operator-local at
 `~/.proxenos/selfhost/logs/spin-evidence-2026-09-18/` on mac-dev.
+
+### The second incident (mac-dev selfhost, 2026-09-28)
+
+`proxd` at `5de83ef7`, still iroh 1.0.1, up since 2026-09-26 23:26Z. The
+trigger was NOT a relay outage. At 04:42:07Z mac-dev's own link dropped
+(`Lost connection to relay server: Local IP no longer valid`, an empty system
+DNS config, `ENETUNREACH`); fsn1 was up. So the exposure is **any relay loss on
+a dialing seat**, the seat's own network included — a far commoner event than
+an fsn1 outage. A two-minute relay loss the evening before (three `Ping
+timeout` losses 20:26:53–20:28:36Z on 2026-09-27) left no spin: not every relay
+loss arms it.
+
+The order matched 2026-09-18: fleet-view pulls to odin-dev (`c41d6486`) began
+failing `dial timed out` at 04:44:40Z, seven minutes BEFORE the first
+`sendmsg … No buffer space available` (`ENOBUFS`, 04:52:05Z). Connections
+already held kept working: a warm ssh stream to the same seat moved 26.5 MB at
+06:06:50Z while fresh dials to it still timed out. At 06:26:03Z the peer
+`ac34b590…` dialed in ~20 connections in a burst (22 registrations in two
+minutes; not explained).
+
+Measured before the restart:
+
+| measure | value |
+|---|---|
+| CPU | 227 % at 06:51Z; 113 % at 07:15Z |
+| memory | physical footprint **22 GB** at 06:51Z, almost all `Malloc Large` (~2 h after the first `ENOBUFS`) |
+| host UDP out | ~52,600 datagrams/s |
+| packet capture (4.2 s, 200k packets) | 47,815 packets/s, 192k of them to ONE LAN peer (odin-dev `192.168.1.107:41923`), 191.5k exactly 30 bytes of UDP payload; **27.7 Mbit/s on the wire** |
+| flooding connections | **two**, DCID prefixes `de47b9…` (103k packets) and `7bab91…` (89k) |
+
+The evidence (stack sample, `vmmap` summary, footprint, pcap and the capture
+script, the since-start log) is operator-local at
+`~/.proxenos/selfhost/logs/spin-evidence-2026-09-28/` on mac-dev. A restart
+cured it again.
+
+### Why a detect-and-rebind watchdog cannot cure it
+
+Considered and rejected on 2026-09-28. The wedged `RemoteStateActor` sits in
+the retry's synchronous drain (`while let Some(addr) = addrs.pop_front()` over
+a queue that grows while it drains, with no `.await` in the loop), so no
+cancellation token, `select!` arm or endpoint close reaches it. An endpoint
+rebind (the part-B cure) would build a new endpoint beside it and leave the old
+actor burning its core and holding its memory, and every seat would reconnect
+at once. Only a process restart, or not entering the loop, ends it.
 
 ### Mechanism (read from the pinned source, then reproduced)
 
@@ -103,17 +149,32 @@ dial every 0.5 s, then the relay is shut down.
 | iroh 1.0.1 (pinned) | **spins** — 45 % then 244 % of one core, 60–70 s into the outage |
 | iroh 1.2.0 / noq 1.3.0 (latest, temporary bump) | **spins** — 190 %, 145–150 s into the outage |
 | iroh 1.0.1 + `if !pending_open_paths.contains(addr)` around the push | **holds ≤ 6 %** through a 3-minute outage and the recovery |
+| iroh 1.2.0 pristine (2026-09-28, the bump commit) | **spins** — 191 %, 145–150 s into the outage (10 % the window before) |
+| iroh 1.2.0 vendored + the dedup (0.27.2) | **holds ≤ 4 %** through the outage and the recovery; 213–286 s wall |
+| the same, the one-line guard reverted in `third_party/iroh` | **spins** — 178 %, 145–150 s into the outage (11 % the window before) |
+| iroh 1.2.0 + upstream PR #4522 at `eaca51d4` (report-only, never committed) | **holds ≤ 3 %**; 218 s wall |
 
-The test is committed `#[ignore]`d — it fails on every published iroh — and is
-the discriminating test for whichever change lands a fixed iroh.
+#4522 against 1.2.0: nine of its ten hunks apply; the tenth (its two new
+constants, `OPEN_PATH_RETRY_DELAY` and `MAX_PENDING_OPEN_PATHS`) rejects on
+context only — upstream `main` has constants 1.2.0 lacks — and was inserted
+verbatim. Its own unit-test hunk applied.
 
-### Upstream state (checked 2026-09-18)
+The test stays `#[ignore]`d (operator ruling, 2026-09-28): it takes 3.5–5
+minutes, and between re-vendors the drift check holds the patched source
+byte-for-byte, so a per-PR run would re-prove an unchanged tree. It is run by
+hand at every re-vendor, both ways (patch in, patch reverted), and against any
+upstream release that claims the fix.
+
+### Upstream state (checked 2026-09-28)
 
 Tracked, unfixed, nothing merged: n0-computer/iroh **#4390** (open since
 2026-07-03, `bug`; attributes the regression to v1.0.0 via #4296 wiring
 `MaxPathIdReached` into the requeue branch) and **#4509** (Windows, 160 GB);
-open PR **#4522** (bound at 64 + dedup, unreviewed); two earlier community PRs
-(#4398, #4414) closed unmerged by their authors.
+open PR **#4522** (bound at 64 + dedup + a restructured retry path, +210/−15,
+a community author; still no review, last touched 2026-09-10); two earlier
+community PRs (#4398, #4414) closed unmerged by their authors. The latest
+release, **1.2.0** (2026-09-11), is still affected (the bug site is
+`remote_state.rs:1063`, `open_addr` renamed `open_4tuple`).
 
 What the upstream reports do NOT yet carry, and this incident adds:
 
@@ -123,9 +184,146 @@ What the upstream reports do NOT yet carry, and this incident adds:
 - the consequences beyond memory: the multi-core spin, the **PATHS_BLOCKED
   flood at a healthy peer** (~43k packets/s here), and the wedged actor turning
   every new dial to that remote into a timeout;
-- a standalone repro that fails on **1.2.0**.
+- a standalone repro that fails on **1.2.0**;
+- the second trigger (2026-09-28): the seat's OWN link dropping, with the
+  relay healthy — any relay loss on a dialing seat, not only a relay outage;
+- that the flood comes from as few as two connections, and that fresh dials
+  time out minutes before the flood fills the send buffer;
+- #4522's numbers on the same repro (above).
 
-### Until it is fixed
+### As built: the vendored fix (0.27.2)
+
+Operator ruling 2026-09-28, after the second incident (a commoner trigger, 10
+days after the first): vendor rather than wait. iroh 1.2.0 is vendored
+pristine under `third_party/iroh` with ONE patch,
+`third_party/iroh-pending-open-paths-dedup.patch` — `if
+!self.pending_open_paths.contains(open_4tuple)` around the single `push_back`,
+the 333 ms retry schedule untouched — wired through `[patch.crates-io]` and
+pinned `iroh = "=1.2.0"`. Not #4522: ~70× the diff, unreviewed upstream, a
+bigger security review and a harder re-roll. Kept in the build three ways: the
+exact pin (a caret plus an unused patch is only a cargo warning), the drift
+check (`scripts/check-third-party-drift.sh`: vendored tree == crates.io
+tarball + the patch), and that script's lock-source guard (any `iroh` entry in
+`Cargo.lock` with a `source =` line fails CI). Normative text:
+`docs/architecture/invariants.md`, the iroh pin bullet.
+
+**Advisories are blind to it.** `cargo deny check advisories` does not match a
+path-patched crate: on 2026-09-28 (cargo-deny 0.19.8) a local fixture
+advisory-db naming iroh < 1.2.1 flagged the registry iroh 1.2.0 and went
+silent once iroh resolved from `third_party/iroh`. While the vendor stands,
+check each iroh release's advisories BY HAND (the RustSec entries for `iroh`,
+`iroh-relay`, `iroh-base` and `noq*` — only `iroh` is vendored, so the rest
+stay visible to the lane). `arcbox-vz` and `p9` share the blind spot.
+
+### As built: the 0.27.2 rollout (2026-09-28)
+
+Every leg ran on head `cdd25b1a` (PR #413). The seats run the
+`branch-bundles.yml` artifacts from run `36401267728` (green on that head, all
+five jobs). These are unattested by design: the seats move to the attested
+release build after the close. Raw output is operator-local on mac-dev under
+`~/.proxenos/selfhost/logs/drop-test-2026-09-28/`.
+
+| seat / box | build | installed | how |
+|---|---|---|---|
+| mac-dev (canary) | `proxd-cdd25b1` | 09:35:17Z | `selfhost update --from run:36401267728 --accept-unattested`; lkg `5de83ef7` kept as the rollback |
+| odin-dev | `proxd-cdd25b1` | 18:48:34Z | the same, detached on the seat; lkg `595e12f` |
+| frigg | `proxd-cdd25b1` | 18:50:48Z | the same; lkg `595e12f` |
+| fulla | `proxd-cdd25b1` | 18:52:33Z | the run's macOS bundle, hash-checked on mac-dev (`ca889862…`), then `SELFHOST_ALLOW_UNATTESTED=1 PROXD_SIGN_ID=-` (no `gh`, no signing identity by posture, as at 0.27.1); lkg `595e12f` |
+| fsn1 agora | sha256 `899dcc9337a62d75fc4cdfe2542a12a98562d7ae77cccf5016ec5e8e5e1e07b1` | 18:57:44Z | built on odin from a clean detached worktree at `cdd25b1a` (`cargo build --release -p proxenos-agora`, iroh from `third_party/iroh`); max GLIBC symbol 2.34 against fsn1's 2.41 |
+
+The canary's first build was a local `selfhost update` (`cdd25b1a`,
+09:25:39Z). It was replaced by the bundle because a local build embeds no
+guest image, and mac-dev had been sandbox-capable. The matrix ran on both.
+
+**Interop matrix: mac-dev on iroh 1.2.0 / noq 1.3.0 against the 0.27.1
+seats on iroh 1.0.1 / noq 1.0.1.** Every row passed on both canary builds.
+
+- mac-dev's fleet-view pulls of odin-dev and frigg: both present and ~23 s
+  fresh, 0 `fleet-view pull failed`. The served side logged mac-dev's 30 s
+  dials closing `a2a-done`. Not applicable to fulla: it does not advertise
+  inference.
+- The old seats saw mac-dev `presence_changed … to=up` within 1 s of its
+  start. Their own pulls of mac-dev are not applicable: none of them sets
+  `use_fleet_inference`, and mac-dev advertises no inference.
+- Mesh ssh from mac-dev to odin-dev, frigg and fulla: all fine. No grant
+  names mac-dev as a destination, so there is no reverse row.
+- Inference to odin's `qwen3.8-flash-next-vllm` answered; `route.decided`
+  seqs 366010 and 366826 name device `c41d6486`, node `odin`.
+- mac-dev reached `coordinator_connected` 0.8 s after `mesh_started`, with no
+  repeating relay loss.
+
+As each further seat moved, the same checks ran between every updated pair.
+odin-dev, now on 1.2.0, dialed ssh to frigg and fulla while they were still
+on 1.0.1; frigg and fulla saw each updated seat `up` within 1–2 s. After
+step 4 all four seats showed the coordinator connected and all 12 peer
+paths `direct`.
+
+**The drop test: a real Wi-Fi drop on mac-dev.** The script sampled every
+5 s: 2 min baseline, 3 min off, then recovery. The UDP figure is the whole
+machine's datagrams out per second; the idle reference above is ~28/s.
+
+| run | build | CPU mean / max % (baseline → off → after) | UDP/s mean (baseline → off → after) | ENOBUFS |
+|---|---|---|---|---|
+| `run-20260928T174039Z` | 0.27.2 | 0.1/0.4 → 0.5/11.7 → 0.3–0.6/≤12.3 | 8.7 → 0.4 → 7.9–17.3 | 0 |
+| `run-20260928T181238Z` | 0.27.1 (control) | 0.9/5.1 → 2.6/6.7 → 0.6–0.7/≤4.9 | 14.1 → 0.4 → 14.4–28.6 | 0 |
+| `run-20260928T183109Z` | 0.27.2 | 0.5/2.0 → 0.6/9.4 → 0.1–0.3/≤6.7 | 10.7 → 0.3 → 10.4–33.6 | 0 |
+
+- **No run spun, including the unpatched control.** As expected, a drop
+  does not reliably arm the spin; the repro above is the proof, not this
+  test.
+- **The first 0.27.2 run never got its mesh back.** The relay came back 17 s
+  after the network, but the coordinator and peer dials did not, until a
+  restart. The control and the repeat recovered in 16–18 s. Filed as
+  future/0157; not blocking, by operator ruling.
+
+**fsn1.**
+- **Swap:** the running binary (sha256 `33f556f9…3b71`, the 2026-08-10 b4
+  build) was kept as `/root/proxenos-agora-pre-0272`, and the new one
+  installed `proxenos:proxenos 0755`. `systemctl restart` ran at
+  18:57:44.061Z.
+- **Config untouched:** `agora.toml`, `transport.key`, `snapshot.bin`,
+  `issuer.pub` and `root-pub.sec1` were fingerprinted before the install and
+  checked `OK` after the restart.
+- **Boot:** `boot-seeded slot loaded (hosted) members=8 epoch=26
+  policy=Production`.
+- **Relay:** all four house seats re-admitted 0.48–0.54 s after the restart,
+  with zero denies for any endpoint. The scratch tenant `13043389…` was not
+  online.
+- **Coordinator:** the seats saw their old coordinator connections die at the
+  30 s QUIC idle timeout (18:58:14–17Z) and reconnected 1.2–1.4 s after that.
+  Seat-to-seat presence never dropped.
+- **Rollback:** reinstall `/root/proxenos-agora-pre-0272`, then
+  `systemctl restart proxenos-agora`.
+
+**Soak, 18:58:41–19:28:10Z.** Quiet on every seat. CPU is proxd's CPU time
+over the window; UDP is the whole machine's datagrams out per second, from
+counters read at both ends.
+
+| seat | CPU | UDP/s |
+|---|---|---|
+| mac-dev | 0.5 % | 11.7 |
+| odin-dev | 0.5 % | 10.4 |
+| frigg | 0.5 % | 8.0 |
+| fulla | 0.4 % | 8.6 |
+
+- Zero `dial timed out` and zero ENOBUFS on any seat.
+- fsn1's agora sat at 0.9 % CPU and 40 MB RSS.
+- **fulla's own link dropped** at 19:02:03Z for ~2 min, unplanned
+  (`Local IP no longer valid`, then `Network is unreachable`). It is the
+  soak's only event: fulla's peers went `gone` and came back `up` at
+  19:04:10Z; its coordinator reconnected at 19:04:16Z. That makes a second
+  patched seat that rode a real local link drop, with no spin and no stall.
+- At the end, all four seats had the coordinator connected and all 12 peer
+  paths `direct`.
+
+**macOS Local Network permission.** Every new proxd build on a macOS seat
+raised the Local Network prompt again. That held on mac-dev (Developer ID)
+and on fulla (ad-hoc), even with an unchanged `identifier proxd`. Until the
+prompt was answered, the seat reached its LAN peers only through the relay
+(~310–390 ms instead of ~5 ms). Nothing in proxd's own log shows this; the
+system log's `LocalNetwork` lines do.
+
+### On a seat older than 0.27.2
 
 Detection on a seat: proxd CPU in the hundreds of percent with
 `netstat -s -p udp` showing tens of thousands of datagrams/s out, typically
@@ -170,6 +368,9 @@ Measured on 1.0.1 (the relevant symbols byte-identical in 1.0.2), pinned by
 `local_twin::a_live_relay_auth_swap_never_re_authenticates` and
 `local_twin::a_relay_side_disconnect_reconnects_with_the_original_token`; the
 control is a FRESH endpoint with the same token, admitted immediately.
+Unchanged on 1.2.0 (2026-09-28): the whole `local_twin` suite, both pins
+included, passes on the vendored 1.2.0 — the vendored patch does not touch
+the relay actor.
 
 ### What we ship instead
 
@@ -201,9 +402,11 @@ snippet, or trim it to prose, before posting.
 
 ## Closing this note
 
-- Part A closes when the workspace builds against an iroh (released or
-  vendored-patched) on which `relay_outage_does_not_spin` passes UN-ignored,
-  and a selfhost seat has ridden a real relay outage quietly.
+- Part A closes when an upstream iroh release carries the fix, the repro
+  passes on it (run by hand — it stays `#[ignore]`d by the 2026-09-28 ruling),
+  the vendor, its `[patch.crates-io]` entry and the exact pin are dropped, and
+  a selfhost seat has ridden a real relay outage quietly. The vendored fix
+  alone does not close it.
 - Part B closes when a live token swap re-authenticates without a rebind
   (`a_live_relay_auth_swap_never_re_authenticates` starts failing — its own
   doc says to re-evaluate the rebind then), or is Declined if upstream rules
