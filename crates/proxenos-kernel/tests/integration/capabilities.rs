@@ -13,7 +13,8 @@ use crate::handshake::{
     Harness, expect_error, issue_capability_frame, open_session, recv_frame, seed_user_b,
 };
 use proxenos_capabilities::{
-    CapabilityBinding, CapabilityGrant, CredentialOperation, decode_grant,
+    AllowedDestination, CapabilityBinding, CapabilityGrant, CredentialOperation, DnsHostPattern,
+    NetworkPolicy, Protocol, decode_grant,
 };
 use proxenos_kernel::error_codes;
 use proxenos_proto::ipc as proto;
@@ -421,6 +422,128 @@ async fn revoke_cross_user_capability_reads_not_found_and_changes_nothing() {
         .unwrap()
         .expect("B's capability still exists");
     assert!(still.revoked_at.is_none(), "A's probe revoked nothing");
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+// =============================================================================
+// gortyn/5.1 P5-1a — the fleet-seat shape rule at the grant writer doors
+// =============================================================================
+
+const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+
+/// A one-destination ssh policy; the rows below are built with
+/// `DnsHostPattern::parse` + `AllowedDestination::new`, which accept every
+/// shape — the rule under test lives at the doors, not the constructors.
+fn ssh_policy(host: &str) -> CapabilityGrant {
+    CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![
+                AllowedDestination::new(
+                    DnsHostPattern::parse(host).unwrap(),
+                    vec![],
+                    vec![Protocol::Ssh],
+                )
+                .unwrap(),
+            ],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+}
+
+/// `IssueCapability` refuses a malformed seat policy before persisting — the
+/// user's capability list is unchanged — and mints a well-formed one.
+#[tokio::test]
+async fn issue_refuses_a_malformed_seat_policy_before_persisting() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let before = list_scope(&mut conn, 2, "user").await.len();
+
+    conn.send(&issue_capability_frame(
+        3,
+        &ssh_policy("*.mesh"),
+        "session",
+        "",
+        "bad",
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 3, error_codes::BAD_REQUEST).await;
+    assert!(msg.contains("may not be a glob"), "{msg}");
+    assert_eq!(
+        list_scope(&mut conn, 4, "user").await.len(),
+        before,
+        "nothing persisted"
+    );
+
+    wire_issue(&mut conn, 5, &ssh_policy(&format!("{SEAT}.mesh")), "good").await;
+    assert_eq!(list_scope(&mut conn, 6, "user").await.len(), before + 1);
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// `AttenuateCapability`'s child is a writer too (the Codex review's F2):
+/// under a legacy `*.mesh` parent the LATTICE admits `bad.mesh` (an exact
+/// host under the glob, 22 ⊆ 22) — only the shape rule refuses it, and no
+/// child row is stored. A well-formed seat still attenuates under the same
+/// parent.
+#[tokio::test]
+async fn attenuate_under_a_legacy_parent_refuses_a_malformed_child() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    let session = open_session(&mut conn).await;
+    let user = proxenos_types::UserId(Uuid::parse_str(&session.user_id).unwrap());
+    let session_id = proxenos_types::SessionId(Uuid::parse_str(&session.session_id).unwrap());
+
+    // The pre-rule row: minted through the engine, past the door that now
+    // refuses it — as `IssueCapability` did before this rule.
+    let parent = h
+        .kernel
+        .capabilities
+        .issue(
+            ssh_policy("*.mesh"),
+            CapabilityBinding::Session(session_id),
+            user,
+            session_id,
+            None,
+            "legacy-parent".into(),
+        )
+        .await
+        .unwrap()
+        .id
+        .0
+        .to_string();
+    let before = list_scope(&mut conn, 2, "user").await.len();
+
+    conn.send(&attenuate_frame(3, &parent, &ssh_policy("bad.mesh"), "bad"))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 3, error_codes::BAD_REQUEST).await;
+    assert!(msg.contains("exactly `<uuid>.mesh`"), "{msg}");
+    assert_eq!(
+        list_scope(&mut conn, 4, "user").await.len(),
+        before,
+        "no child row stored"
+    );
+
+    conn.send(&attenuate_frame(
+        5,
+        &parent,
+        &ssh_policy(&format!("{SEAT}.mesh")),
+        "good",
+    ))
+    .await
+    .unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::AttenuateCapability(_)) => {}
+        other => panic!("a well-formed seat attenuates under the lattice, got {other:?}"),
+    }
 
     drop(conn);
     h.shutdown().await;

@@ -300,6 +300,7 @@ fn build_fixture_with(
             guest_kernel: deps.guest_kernel,
             guest_rootdisk: deps.guest_rootdisk,
             operator_known_hosts: deps.operator_known_hosts,
+            seat_pins: None,
             egress: egress.clone(),
             inference: sink.clone().map(|s| s as Arc<dyn InferenceConnectionSink>),
             agent: agent.clone().map(|s| s as Arc<dyn AgentConnectionSink>),
@@ -638,7 +639,7 @@ async fn create_spawns_configures_and_destroy_reaps() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect("create over the fake VMM");
@@ -714,7 +715,7 @@ async fn create_api_failure_discards_pending_client_files() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect_err("the fake VMM refuses InstanceStart");
@@ -741,7 +742,7 @@ async fn supervisor_discards_pending_client_files_before_handshake() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap();
@@ -796,7 +797,7 @@ async fn create_emits_the_in_guest_mac_tokens() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect("create over the fake VMM");
@@ -987,7 +988,10 @@ async fn create_registers_egress_policy_iff_dns_allowlist() {
             fx.user,
             None,
             fx.session,
-            Some(np_cap),
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap),
+                ssh_dial: None,
+            },
         )
         .await
         .unwrap();
@@ -1004,7 +1008,7 @@ async fn create_registers_egress_policy_iff_dns_allowlist() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap();
@@ -1045,7 +1049,10 @@ async fn egress_mux_serves_connect_allow_and_deny() {
             fx.user,
             None,
             fx.session,
-            Some(np_cap),
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap),
+                ssh_dial: None,
+            },
         )
         .await
         .unwrap();
@@ -1097,7 +1104,14 @@ async fn inference_mux_opens_sink_and_delivers_stream() {
     spec.mounts.push(Mount::InferenceSocket);
     let sandbox = fx
         .backend
-        .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .unwrap();
 
@@ -1144,7 +1158,7 @@ async fn inference_mux_stays_dropped_without_the_mount() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap();
@@ -1183,7 +1197,10 @@ async fn create_injects_data_plane_env_iff_wired_and_gated() {
             fx.user,
             None,
             fx.session,
-            Some(np_cap),
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap),
+                ssh_dial: None,
+            },
         )
         .await
         .unwrap();
@@ -1214,7 +1231,7 @@ async fn create_injects_data_plane_env_iff_wired_and_gated() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap();
@@ -1319,7 +1336,7 @@ async fn create_binds_the_agent_mux_iff_the_directive() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect("a resolved directive on an available sink is admitted");
@@ -1360,7 +1377,7 @@ async fn create_binds_the_agent_mux_iff_the_directive() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap();
@@ -1430,7 +1447,7 @@ async fn create_opens_the_forward_door_with_the_mounts_target() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect("a mesh-configured seat admits a forwarding create");
@@ -1523,7 +1540,14 @@ async fn create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_ca
         };
         let err = fx
             .backend
-            .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
             .await
             .unwrap_err();
         assert!(
@@ -1590,7 +1614,14 @@ async fn create_refuses_mounts_overlapping_the_guest_run_dir() {
             spec.mounts = vec![mount];
             let result = fx
                 .backend
-                .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+                .create(
+                    fx.mint_pass().await,
+                    spec,
+                    fx.user,
+                    None,
+                    fx.session,
+                    proxenos_sandbox::EgressCapabilities::default(),
+                )
                 .await;
             // A removed create gate must fail this assertion without leaving
             // the fake VMM alive after the discrimination run.
@@ -1636,7 +1667,7 @@ async fn create_refuses_mounts_overlapping_the_guest_run_dir() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect("a neighboring path must remain admitted");
@@ -1743,7 +1774,10 @@ async fn create_delivers_the_client_files_after_ready_iff_dns_allow_list() {
             fx.user,
             None,
             fx.session,
-            Some(np_cap),
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap),
+                ssh_dial: None,
+            },
         )
         .await
         .unwrap();
@@ -1805,7 +1839,7 @@ async fn create_delivers_the_client_files_after_ready_iff_dns_allow_list() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap();
@@ -1879,7 +1913,7 @@ async fn control_mux_rejects_non_hello_first_frame() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap();
@@ -1929,7 +1963,7 @@ async fn control_mux_rejects_wrong_nonce() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap();
@@ -2003,7 +2037,7 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap_err();
@@ -2040,7 +2074,7 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect("writable Bind create over the fake VMM");
@@ -2107,7 +2141,7 @@ async fn create_refuses_writable_bind_when_landlock_is_unenforceable() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .unwrap_err();
@@ -2145,7 +2179,7 @@ async fn create_refuses_writable_bind_when_landlock_is_unenforceable() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect("a spec with no writable Bind must still create without landlock");
@@ -2373,7 +2407,14 @@ async fn live_fc_writable_bind_roundtrip() {
     };
     let sandbox = fx
         .backend
-        .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .expect("create a real Firecracker sandbox with a writable 9p Bind");
     wait_for_handshake(&fx, sandbox.id).await;
@@ -2478,7 +2519,7 @@ async fn live_boot_handshake_exec_and_mac_stack() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect("create a real Firecracker sandbox");
@@ -2664,7 +2705,10 @@ async fn live_egress_git_clone_allow_and_deny() {
             fx.user,
             None,
             fx.session,
-            Some(np_cap),
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap),
+                ssh_dial: None,
+            },
         )
         .await
         .expect("create a real Firecracker sandbox");
@@ -2784,7 +2828,7 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
             fx.user,
             None,
             fx.session,
-            None,
+            proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
         .expect("create a real Firecracker sandbox");
@@ -2941,7 +2985,14 @@ async fn live_fc_share_link_semantics_and_installers() {
     };
     let sandbox = fx
         .backend
-        .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .expect("create a Firecracker sandbox with a 9p share + a tmpfs");
     wait_for_handshake(&fx, sandbox.id).await;

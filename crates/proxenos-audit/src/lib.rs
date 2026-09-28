@@ -589,6 +589,9 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
     "dns_resolution_failed",
     "destination_unreachable",
     "internal",
+    // gortyn/5.1 P5-2a: a `.mesh` CONNECT that passed the policy has no
+    // seam to dial through (the mesh dialer unset, or before gortyn/5.3).
+    "mesh_unavailable",
 ];
 
 /// Append-only reason-string set for

@@ -110,10 +110,16 @@ record cannot edit about itself:
   it from a normative `- **P4-11** …` item sharing the list.
 - `require_registered` — filenames in the directory that MUST appear under
   `records`. A record nobody registered is a record nothing checks.
+- A record entry may carry its OWN `file` and `id_pattern`, which then replace
+  the registry's for that record (and its `criteria_source.file` must name
+  that file). This is how one results directory indexes more than one phase's
+  PRD: gortyn/phase-5's `M5.x` records sit beside phase-4's `M4.x` in
+  `docs/prds/gortyn/results/`, each entry naming
+  `phase-5-sandbox-mesh-ssh.md` and `P5-\\d+[a-z]?`, and the directory's
+  `require_registered` covers both prefixes.
 
 A new results directory joins by carrying a registry and being added to
-`SCOPES` in `evidence.mjs` (one PRD per registry; a second PRD in one
-directory is the change that would grow this format).
+`SCOPES` in `evidence.mjs`.
 
 ## What `validate` refuses
 

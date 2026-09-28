@@ -122,6 +122,7 @@ async fn build_fixture() -> Fixture {
         inference: None,
         agent: None,
         operator_known_hosts: Vec::new(),
+        seat_pins: None,
     }));
 
     let registry = SandboxRegistryImpl::new(
@@ -245,7 +246,14 @@ async fn create_wasm_request_is_feature_unsupported() {
     let pass = fx.mint_pass().await;
     let err = fx
         .registry
-        .create(pass, wasm_spec(), fx.user, None, fx.session, None)
+        .create(
+            pass,
+            wasm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .unwrap_err();
     assert!(
@@ -267,7 +275,14 @@ async fn create_native_vm_request_refuses_tier_unavailable() {
     };
     let err = fx
         .registry
-        .create(pass, spec, fx.user, None, fx.session, None)
+        .create(
+            pass,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
         .unwrap_err();
     assert!(

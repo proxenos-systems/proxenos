@@ -340,6 +340,30 @@ pub async fn daemon_disconnect(
 }
 
 #[cfg(test)]
+impl DaemonSession {
+    /// A session over an already-connected `conn` to a test's own stub peer
+    /// (this module's `live_session_stub`, `recipes`' registry stub).
+    pub(crate) fn over_stub(
+        conn: Connection,
+        session_id: &str,
+        socket_path: PathBuf,
+        state_dir: PathBuf,
+    ) -> Self {
+        DaemonSession {
+            conn,
+            next_request_id: 0,
+            session_id: session_id.to_string(),
+            user_handle: "stub".into(),
+            capabilities_issued: 7,
+            socket_path,
+            state_dir,
+            daemon_version: "0.0.0-stub".into(),
+            cap_cache: HashMap::new(),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -383,17 +407,7 @@ mod tests {
             let _ = listener.accept().await;
         });
         let conn = Connection::connect(&socket).await.unwrap();
-        DaemonSession {
-            conn,
-            next_request_id: 0,
-            session_id: id.to_string(),
-            user_handle: "stub".into(),
-            capabilities_issued: 7,
-            socket_path: socket,
-            state_dir: dir.to_path_buf(),
-            daemon_version: "0.0.0-stub".into(),
-            cap_cache: HashMap::new(),
-        }
+        DaemonSession::over_stub(conn, id, socket, dir.to_path_buf())
     }
 
     /// R38's cause. A reconnect that fails to RESOLVE its target must leave

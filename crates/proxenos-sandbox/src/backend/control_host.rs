@@ -833,8 +833,10 @@ impl PendingClientFiles {
         networking: &NetworkingMode,
         agent_socket: bool,
         sources: &[std::path::PathBuf],
+        seat_pins: Option<&crate::SeatPinLookup>,
     ) -> Result<Option<Self>, SandboxError> {
-        let Some(plumbing) = crate::ssh_plumbing::plan_plumbing(networking, agent_socket, sources)
+        let Some(plumbing) =
+            crate::ssh_plumbing::plan_plumbing(networking, agent_socket, sources, seat_pins)
         else {
             return Ok(None);
         };
@@ -2174,7 +2176,7 @@ mod tests {
         ] {
             for agent in [false, true] {
                 assert!(
-                    PendingClientFiles::plan(id, &mode, agent, &sources)
+                    PendingClientFiles::plan(id, &mode, agent, &sources, None)
                         .unwrap()
                         .is_none(),
                     "{mode:?} agent={agent}"
@@ -2182,7 +2184,7 @@ mod tests {
             }
         }
 
-        let with_agent = PendingClientFiles::plan(id, &dns, true, &sources)
+        let with_agent = PendingClientFiles::plan(id, &dns, true, &sources, None)
             .unwrap()
             .expect("DnsAllowList plans both files");
         let stanza = std::str::from_utf8(with_agent.ssh_config()).unwrap();
@@ -2196,7 +2198,7 @@ mod tests {
         assert!(trust.contains("\ngithub.com ssh-ed25519 "));
         assert!(!trust.contains("gitlab.com"));
 
-        let without_agent = PendingClientFiles::plan(id, &dns, false, &sources)
+        let without_agent = PendingClientFiles::plan(id, &dns, false, &sources, None)
             .unwrap()
             .unwrap();
         assert!(
@@ -2207,7 +2209,7 @@ mod tests {
         assert_eq!(without_agent.known_hosts(), with_agent.known_hosts());
 
         // No sources at all: the header alone, still both files.
-        let fresh = PendingClientFiles::plan(id, &dns, true, &[])
+        let fresh = PendingClientFiles::plan(id, &dns, true, &[], None)
             .unwrap()
             .unwrap();
         let trust = std::str::from_utf8(fresh.known_hosts()).unwrap();

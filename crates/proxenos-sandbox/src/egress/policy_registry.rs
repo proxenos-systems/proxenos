@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 
 use proxenos_capabilities::NetworkPolicy;
-use proxenos_types::{CapabilityId, SandboxId, SessionId};
+use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
 use tokio::sync::RwLock;
 
 /// A sandbox's registered egress policy plus everything the proxy needs
@@ -35,6 +35,16 @@ pub struct RegisteredPolicy {
     /// Originating recipe, recorded for audit attribution. `None` for
     /// sandboxes not launched from a recipe.
     pub recipe_id: Option<String>,
+    /// The sandbox's owner (gortyn/5.1). Every backend received it at
+    /// create; registration used to drop it. The `.mesh` branch attributes
+    /// its dialer flow row to (owner, `session`, sandbox) (gortyn/5.3 P5-4).
+    pub owner: UserId,
+    /// The `SshDial` capability pre-issued for the policy's declared fleet
+    /// seats (gortyn/5.1 P5-1b; `crate::EgressCapabilities::ssh_dial`),
+    /// minted for this sandbox's owner and bound to `session`. `None` when
+    /// the policy declares no seat. The `.mesh` branch re-checks it per
+    /// CONNECT (gortyn/5.3 P5-2b); none registered refuses.
+    pub ssh_dial_capability_id: Option<CapabilityId>,
 }
 
 /// Concurrent sandbox → [`RegisteredPolicy`] map. A tokio `RwLock` lets

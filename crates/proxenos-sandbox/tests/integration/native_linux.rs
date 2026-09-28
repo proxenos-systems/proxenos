@@ -222,6 +222,7 @@ async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
         inference: None,
         agent: None,
         operator_known_hosts: Vec::new(),
+        seat_pins: None,
     }));
 
     Some(Harness {
@@ -399,7 +400,17 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
 
     let sandbox = match harness
         .backend
-        .create(pass, spec, user_id, None, session_id, Some(np_cap.id))
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap.id),
+                ssh_dial: None,
+            },
+        )
         .await
     {
         Ok(s) => s,
@@ -456,7 +467,14 @@ async fn create_destroy_round_trip() {
     let spec = fixture_spec();
     let create_result = harness
         .backend
-        .create(pass, spec, user_id, None, session_id, None)
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await;
     let sandbox = match create_result {
         Ok(s) => s,
@@ -566,7 +584,14 @@ async fn exec_in_echo_hello() {
     let spec = fixture_spec();
     let sandbox = match harness
         .backend
-        .create(pass, spec, user_id, None, session_id, None)
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
     {
         Ok(s) => s,
@@ -631,7 +656,14 @@ async fn signal_sent_audited() {
     let spec = fixture_spec();
     let sandbox = match harness
         .backend
-        .create(pass, spec, user_id, None, session_id, None)
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
     {
         Ok(s) => s,
@@ -737,6 +769,7 @@ async fn reconcile_fixture() -> ReconcileFixture {
         inference: None,
         agent: None,
         operator_known_hosts: Vec::new(),
+        seat_pins: None,
     }));
 
     ReconcileFixture {
@@ -1022,7 +1055,14 @@ async fn credential_injection_writes_env() {
     let (u2, _s2, sandbox_pass) = issue_sandbox_lifecycle(&harness).await;
     match harness
         .backend
-        .create(sandbox_pass, spec, u2, None, session_id, None)
+        .create(
+            sandbox_pass,
+            spec,
+            u2,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
     {
         Ok(_) => {
@@ -1203,7 +1243,14 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
     let (u2, _s2, sandbox_pass) = issue_sandbox_lifecycle(&harness).await;
     let sandbox = match harness
         .backend
-        .create(sandbox_pass, spec, u2, None, session_id, None)
+        .create(
+            sandbox_pass,
+            spec,
+            u2,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
     {
         Ok(s) => s,
@@ -1317,7 +1364,14 @@ async fn exec_probe(
     spec_overrides(&mut spec);
     let sandbox = match harness
         .backend
-        .create(pass, spec, user_id, None, session_id, None)
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await
     {
         Ok(s) => s,
@@ -1512,7 +1566,14 @@ async fn wall_clock_terminates() {
     spec.limits.wall_time = Duration::from_secs(3);
     let create_result = harness
         .backend
-        .create(pass, spec, user_id, None, session_id, None)
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
         .await;
     let sandbox = match create_result {
         Ok(s) => s,

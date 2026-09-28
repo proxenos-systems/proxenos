@@ -814,6 +814,7 @@ async fn main() -> anyhow::Result<()> {
             inference: Some(inference_sink.clone()),
             agent: Some(agent_sink.clone()),
             operator_known_hosts: operator_known_hosts_sources(),
+            seat_pins: Some(seat_pin_lookup(&ssh_pins)),
         }));
         let report = backend
             .reconcile_at_startup()
@@ -896,6 +897,7 @@ async fn main() -> anyhow::Result<()> {
                         // stores, delivered over the control channel.
                         agent: Some(agent_sink.clone()),
                         operator_known_hosts: operator_known_hosts_sources(),
+                        seat_pins: Some(seat_pin_lookup(&ssh_pins)),
                     }));
                     let fc_report = fc
                         .reconcile_at_startup()
@@ -996,6 +998,7 @@ async fn main() -> anyhow::Result<()> {
                 // delivered over the control channel.
                 agent: Some(agent_sink.clone()),
                 operator_known_hosts: operator_known_hosts_sources(),
+                seat_pins: Some(seat_pin_lookup(&ssh_pins)),
             }));
             let report = backend
                 .reconcile_at_startup()
@@ -2359,6 +2362,19 @@ fn operator_known_hosts_sources() -> Vec<std::path::PathBuf> {
     }
     sources.push(std::path::PathBuf::from("/etc/ssh/ssh_known_hosts"));
     sources
+}
+
+/// The host-key pin store as every Unix backend's per-seat `known_hosts`
+/// source (gortyn/5.2 P5-3b): the guest's ONLY positive trust for a declared
+/// fleet seat, read per seat at create and never merged into the operator's
+/// text. The store's own read, so the derivation's unpinned/fault state is
+/// exactly what the egress branch's pin rung will see.
+#[cfg(unix)]
+fn seat_pin_lookup(
+    pins: &Arc<proxenos_kernel::ssh::SshPinStore>,
+) -> proxenos_sandbox::SeatPinLookup {
+    let pins = pins.clone();
+    Arc::new(move |seat: &str| pins.pinned_keys(seat).map_err(|e| e.to_string()))
 }
 
 /// `main.rs` with every `//` comment removed, for the source scrapes that pin

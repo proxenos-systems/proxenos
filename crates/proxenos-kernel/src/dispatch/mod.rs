@@ -45,7 +45,8 @@ use crate::error_codes;
 use crate::jobs::{JobFailure, JobSnapshot, job_state_str};
 use crate::recipe_launch::{RecipeLaunchError, recipe_launch};
 use crate::sandbox_create::{
-    CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value, create_sandbox_in_process,
+    CreateOrigin, CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value,
+    create_sandbox_in_process,
 };
 use crate::{Kernel, KernelError};
 

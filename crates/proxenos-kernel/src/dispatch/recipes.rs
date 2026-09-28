@@ -163,6 +163,11 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
         RecipeLaunchError::RecipeDisabled => {
             (error_codes::BAD_REQUEST, "recipe is disabled".to_string())
         }
+        // Client-correctable at the seat (arm it, or launch elsewhere): the
+        // message names the posture and the arming runbook (P5-13).
+        e @ RecipeLaunchError::FleetSeatNeedsArmedSeat { .. } => {
+            (error_codes::BAD_REQUEST, e.to_string())
+        }
         RecipeLaunchError::Recipe(e) => recipe_error_wire_code(e),
         RecipeLaunchError::Capability(e) => capability_error_wire_code(e),
         // A recipe-declared credential handle could not be issued (missing /
