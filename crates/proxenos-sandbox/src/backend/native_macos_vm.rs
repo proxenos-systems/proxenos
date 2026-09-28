@@ -1175,7 +1175,7 @@ impl NativeMacOsVmBackend {
         // connection that arrives the instant the guest relay dials 52001
         // finds a registered policy. v1.0/3.7: the authorizing capability
         // is the `NetworkPolicy` capability the create-time gate validated
-        // against this spec's requested policy (`network_policy_cap`), not
+        // against this spec's requested policy (`egress_caps.network_policy`), not
         // the `SandboxLifecycle` `pass` — mirroring the Linux backend, the
         // proxy's per-connection re-check now passes on the allow path. The
         // gate guarantees `Some` whenever `networking` is `DnsAllowList`.

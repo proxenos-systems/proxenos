@@ -2096,7 +2096,7 @@ mod tests {
                 user,
                 None,
                 session,
-                None,
+                crate::EgressCapabilities::default(),
                 move |id, pid, memory| {
                     *capture.lock().unwrap() = Some((id, pid, None));
                     if !partial {

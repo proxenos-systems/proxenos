@@ -813,7 +813,7 @@ impl NativeLinuxBackend {
         //
         // v1.0/3.7: the authorizing capability is the `NetworkPolicy`
         // capability the create-time gate already validated against this
-        // spec's requested policy (`network_policy_cap`), NOT the
+        // spec's requested policy (`egress_caps.network_policy`), NOT the
         // `SandboxLifecycle` `pass`. The proxy re-checks it as a
         // `NetworkPolicy` grant on every connection, so the allow path
         // now passes (the deny path was already live in 3.4/3.5). The
