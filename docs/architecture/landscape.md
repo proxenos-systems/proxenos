@@ -16,7 +16,8 @@ the comparison instead of re-deriving it.
 > "divergence" gets resolved — by us adopting it or by it failing — move
 > it to the ledger with a note rather than deleting it.
 
-**Last reviewed:** 2026-08-21 (the nono entry from the Proxenos × nono
+**Last reviewed:** 2026-09-28 (OpenShell refreshed and NVIDIA PAIR added in
+the 2026-09 landscape review; the nono entry from the Proxenos × nono
 assessment, 2026-08-18; the vLLM server-class confirmation folded into
 the dual-flavor-consolidation entry at the byzantion-arc 0.19.1 patch item;
 the LM Studio entry + the consolidation note from v1.0/9, 2026-06-20; oMLX
@@ -25,7 +26,7 @@ MXC/OpenShell from 2026-06-03).
 
 ## The systems
 
-Five systems are tracked. The first two are **substrate-layer**
+Six systems are tracked. The first two are **substrate-layer**
 (they occupy the same stack position as proxd); the third is
 **runtime-layer** (it occupies the position `strategos` will occupy in
 the v2/v3 era, and is therefore validation for a *deferred* bet rather
@@ -36,7 +37,10 @@ grown an overlapping *launcher* surface, so it is tracked for **territory**
 fifth (**nono**) is **substrate-layer and the closest comparable that
 exists** — a single-purpose agent sandbox occupying the narrowest
 overlap with proxd's own job, from a vendor with no platform of its own
-to defend.
+to defend. The sixth (**PAIR**) is an **inference router**. Like oMLX it
+is tracked for territory, not isolation primitives: it overlaps the fleet
+inference-routing plane (byzantion) for the same multi-machine,
+local-model user.
 
 Two relevant substrate systems launched at Microsoft Build 2026
 (2026-06-02). They are **cooperating layers, not competitors**, and
@@ -50,12 +54,27 @@ vertically-integrated system.
   one TypeScript SDK**. Rust core (~71%). Windows-first; on Linux it is
   Bubblewrap (default) / LXC, on macOS it is Seatbelt. Binds agent
   activity to a local or Entra-backed identity. Early preview.
-- **OpenShell (NVIDIA).** An agent *runtime / control plane*: a **Gateway**
-  (durable control-plane state, credential custody, policy authority), a
-  per-sandbox **Supervisor** (the local enforcement anchor), a **Policy
-  Engine**, and a **Privacy Router** (inference routing + context/PII
-  control). Rust (~89%). Linux-first; on Windows it *rides on MXC*.
-  Alpha, single-player.
+- **OpenShell (NVIDIA).** An agent *runtime / control plane*. Since 0.1.0
+  (2026-09-25) it describes itself as a runtime "for fleets of autonomous AI
+  agents".
+  - **Components.** A **gateway** holds control-plane state, credential
+    custody and policy authority, and offers workspaces with roles, OIDC,
+    and active-active HA on PostgreSQL. A **supervisor** has run *outside*
+    the workload boundary since RFC 0012, and reaches a capability-free
+    runtime inside the workload over one mTLS connection.
+  - **Compute drivers.** Docker, Podman, Kubernetes (Helm), and an opt-in
+    libkrun micro-VM with VFIO GPU passthrough. A native-Windows MXC driver
+    is in the tree, documented as coming soon.
+  - **Policy.** Declarative YAML policy evaluated in Rego, a Z3 **policy
+    prover**, and a **policy advisor** through which an agent proposes new
+    access for a human to approve.
+  - **Extension and export.** OCSF and OpenTelemetry export. Extension
+    points for drivers, middleware and interceptors. SDKs in Python,
+    TypeScript, Go and Rust.
+  - **Removed.** The **Privacy Router** recorded here on 2026-06-03 was
+    removed in 0.1.0.
+  - **Project.** Rust (~85%), Apache-2.0 + DCO, 13 maintainers across NVIDIA
+    and Red Hat. 0.1.0 is framed as leaving alpha.
 - **IronClaw (NEAR AI).** A personal AI **agent runtime** — the agent
   itself, not the substrate. A Rust reimplementation of OpenClaw
   (launched 2026-02, v0.29.x as of this review, MIT/Apache): agent loop
@@ -101,6 +120,29 @@ vertically-integrated system.
   months, self-described **alpha** ("use in production is not
   recommended"), OSTIF audit scheduled. Built by the Sigstore team; bus
   factor effectively 1 (1,410 of 1,640 commits from one author).
+- **PAIR — NVIDIA Personal AI Router.** A **LAN inference router**, not an
+  agent runtime.
+  - **How it works.** Machines on one subnet discover each other over mDNS
+    and pair through an out-of-band PIN exchange (an in-tree RFC 9140
+    EAP-NOOB implementation). Paired nodes talk over pinned mutual TLS.
+    Each independent request goes to one node running Ollama or LM Studio,
+    chosen by model availability and GPU load, with retry before the first
+    byte.
+  - **Endpoints.** It exposes Ollama-compatible and OpenAI-compatible
+    endpoints on loopback, plus an Anthropic-compatible one on its
+    development branch.
+  - **Stack.** Go services, an Electron desktop app for Windows, macOS and
+    Linux, and a TUI.
+  - **Project.** Apache-2.0 + DCO. Beta (v0.1.1, 2026-08-28), developed in
+    the open since 2026-09-21.
+  - **Scope limits.** It runs no agents, so it has no sandboxing, and it has
+    no WAN or NAT path (Tailscale is on its roadmap).
+  - **Relationship to OpenShell.** None is shipped or stated in either
+    project's code, docs, or launch coverage.
+  - **What it touches.** The fleet inference-routing plane (pools,
+    `decide()`, mesh dispatch), for the same multi-machine local-model user.
+    Its desktop app's plain-language state and error handling is a useful
+    reference for operator UX.
 
 **Where Proxenos sits relative to the substrate systems:** it is *both
 layers fused* — its own substrate (`libcontainer`/youki on Linux, Apple
@@ -192,11 +234,11 @@ Arrived at separately, these are the same load-bearing decisions:
 
 | Bet | Proxenos | MXC / OpenShell |
 | --- | --- | --- |
-| Agent has **no direct control-plane authority**; a broker mediates all of it | ADR 0007 D1: per-sandbox control-channel-only listener; the shared host socket is never bind-mounted in | OpenShell: *"the agent process itself has no direct authority to call the gateway… all gateway communication flows through the supervisor"* |
+| Agent has **no direct control-plane authority**; a broker mediates all of it | ADR 0007 D1: per-sandbox control-channel-only listener; the shared host socket is never bind-mounted in | OpenShell: *"the agent process itself has no direct authority to call the gateway… all gateway communication flows through the supervisor"*; since RFC 0012 the supervisor runs outside the workload boundary |
 | **No raw secret in the sandbox**; the broker holds custody | Control-frame resolution post-handshake (`CredentialEnv`, tag 12), zeroized; `use_handle_from_sandbox` | OpenShell: placeholder env + proxy-time header substitution; provider keys stay at the gateway |
-| **Default-deny / sole brokered egress** | `NetworkingMode::None`, or a capability-gated `CONNECT` proxy with per-connection capability re-check | OpenShell: all outbound denied by default, mandatory L7 proxy |
+| **Default-deny / sole brokered egress** | `NetworkingMode::None`, or a capability-gated `CONNECT` proxy with per-connection capability re-check | OpenShell: all outbound denied by default at L4, mediated by seccomp user-notification; L7 rules default to allow-and-log (`audit`) unless set to `enforce` |
 | **Multi-backend behind one abstraction** | `SandboxRegistry` composing youki + AVF | MXC: composable spectrum behind one SDK/schema |
-| **Rust** for the security substrate | whole workspace | MXC ~71%, OpenShell ~89% |
+| **Rust** for the security substrate | whole workspace | MXC ~71%, OpenShell ~85% (2026-09) |
 | **Harness-neutral via transparent interception**, not a mandated agent protocol | Principle 17; OCI env + control frames | OpenShell runs agents as ordinary child processes; Claude Code/Codex "out of the box"; notably **no MCP coupling** |
 | **Sandbox-by-default** for harnesses | Amendment 06 | MXC frames *unsandboxed* agents as the threat |
 | **Every action attributed to a principal** | `Requestor` on every consequential audit event | MXC: local/Entra identity attribution |
@@ -307,16 +349,23 @@ brokering, coordination as the paid layer — remains unoccupied by it.
   the same product lineage. Configuration discipline vs structural
   elimination (ADR 0002's UDS-only boundary). Validation that the
   boundary decision still differentiates.
-- **Inference privacy / context-redaction — the clearest substrate gap.**
-  OpenShell's **Privacy Router** (force model traffic through
-  `inference.local`, keep provider keys broker-side, disguise PII before
-  cloud calls) is a first-class component; Proxenos has the right
-  substrate (daemon = sole egress; broker custody) but frames the
-  problem as *credential custody*, not *inference governance*. IronClaw's
-  TEE pitch ("not even the cloud provider can see your data") attacks the
-  same buyer anxiety from the hosted side. The v1.0 inference proxy
-  (phases 6–7) is the natural place to elevate this. Validated as a
-  top-tier concern, now from two directions.
+- **Inference privacy / context redaction: an open problem on both
+  sides.**
+  - **When first recorded (2026-06-03)**, OpenShell's **Privacy Router**
+    made this the clearest substrate gap. It forced model traffic through
+    `inference.local`, held provider keys broker-side, and disguised PII
+    before cloud calls.
+  - **OpenShell removed the Privacy Router** and its managed inference
+    routes in 0.1.0 (its upgrade guide; PR #3195). Inference is now ordinary
+    provider-profile egress, model selection is a client concern, and
+    content handling moved to optional supervisor middleware.
+  - **Proxenos** keeps a *routed* inference plane, with a structural hosted
+    gate, daemon-side key attachment, and envelope-gated mesh dispatch. Like
+    every tracked system, it implements no content governance.
+  - **IronClaw's TEE pitch** still addresses the same concern from the
+    hosted side.
+  - **Net:** this is a shared open problem, not a gap against a shipped
+    comparator.
 - **OS-vendor advantages we structurally cannot match.** MXC's
   kernel-enforced session isolation, Entra IdP binding, and cloud-PC
   containment exist because Microsoft owns the kernel and the identity
@@ -340,6 +389,33 @@ brokering, coordination as the paid layer — remains unoccupied by it.
   This is the first shipped, credible instance of the other side of
   `future/0013`, and the clearest thing we could adopt without adopting
   anything — see `future/0099`.
+  OpenShell (2026-09) takes a third position. It terminates TLS **by
+  default** with a per-sandbox ephemeral CA, and `tls: skip` opts out. That
+  is how it offers method/path rules and credential substitution inside
+  request bodies. One axis now has three shipped positions: refuse
+  (Proxenos), opt-in per route (nono), and on by default (OpenShell).
+- **Runtime approval of new authority: the flow is converging, and the
+  properties differ.**
+  - **OpenShell's policy advisor (2026-09).** A denied connection becomes a
+    proposed rule, which the agent can refine with a rationale. A workspace
+    admin approves it in the CLI or TUI. The approval is bound to a digest
+    of the reviewed inputs, so drift forces a re-review. An approved rule
+    persists until it is undone.
+  - **nono** ships a second instance: the `openat` user-notification prompt
+    below.
+  - **Proxenos's ADR 0034** (Draft, 2026-08-18) targets the same moment and
+    specifies three properties: an approval is a time-bounded grant, it is
+    attributed to the approving principal on the audit chain, and it is
+    signed on a second device. Today Proxenos ships only the fail-closed
+    half: a human-in-loop grant denies with `prompt_unavailable`.
+- **Machine-checked policy: both use SMT, aimed at different objects.**
+  - **Proxenos's prover crate** checks the capability lattice's algebra (the
+    attenuation order and its closure properties) against an independent Z3
+    encoding, at test time.
+  - **OpenShell's prover (2026-09)** checks an operator's *policy change* at
+    runtime: boundary containment, plus a per-proposal risk delta that gates
+    auto-approval.
+  - This is independent adoption of the same tool at different layers.
 - **Deny-by-default vs block-the-known-bad.** Proxenos's container tier
   runs a seccomp **allow-list** — `SCMP_ACT_ERRNO(EPERM)` as the default
   action, with 284 named syscalls allowed, so a syscall added by a future
@@ -399,7 +475,7 @@ brain/limbs decomposition (0017 §"Brain/limbs"):
   install-heavy) vs SQLite (+ Litestream) — their choice reflects
   cloud-deployment intent; ours reflects local-first. Not a gap to close.
 
-## Sandbox-hardening primitives, per platform (corrected 2026-06-03; updated 2026-08-21)
+## Sandbox-hardening primitives, per platform (corrected 2026-06-03; updated 2026-09-28)
 
 A primitives-level read of who has the stronger isolation boundary
 *at the substrate layer* (IronClaw is excluded: its host process is
@@ -414,9 +490,11 @@ XNU kernel, full host syscall surface reachable, custom-profile path
 deprecated) and a hardware VM. MXC uses **Seatbelt**; Proxenos uses
 **AVF** (separate guest kernel behind the Apple-Silicon hypervisor;
 guest→host surface collapses to the VMM's virtio/vsock devices). For
-untrusted code that is a different *class* of boundary. OpenShell has no
-native macOS hardening (it would run inside a Linux VM via Docker/Podman
-Desktop). The VM tax (weight, Apple-Silicon-only) is the correct price
+untrusted code that is a different *class* of boundary. OpenShell (2026-09)
+runs its gateway natively on macOS. Its sandboxes default to the Docker
+Desktop Linux VM, and an opt-in libkrun micro-VM on Hypervisor.framework
+offers the same class of boundary as AVF, as an option rather than the
+default. The VM tax (weight, Apple-Silicon-only) is the correct price
 because macOS offers a third party nothing better in-kernel.
 
 nono is a second data point for the same verdict: like MXC it uses
@@ -439,11 +517,16 @@ allowed syscall set"). Proxenos's default tier is, if anything, ahead:
   denied unless named. Explicitly denies `io_uring_*`, `clone3`,
   `unshare`, `setns`, `keyctl`/`add_key`/`request_key`, `bpf`, `ptrace`,
   `mount`/`pivot_root`, and kexec/module ops, guarded by a negative test
-  (`default_profile_does_not_allow_keyctl`). This is the single
+  (`default_profile_does_not_allow_keyctl`). One known gap: `clone` is
+  allow-listed without an argument filter, so its namespace flags reach the
+  surface the `unshare` denial closes (`future/0159`). This is the single
   highest-leverage primitive and the strongest posture of the three
-  (MXC-via-bwrap and OpenShell read as denylists — "block dangerous
-  syscalls" — which are fragile against kernel evolution; *medium
-  confidence*, inferred from their docs).
+  (MXC-via-bwrap reads as a denylist, which is fragile against kernel
+  evolution; *medium confidence*, inferred from its docs. OpenShell's own
+  workload filters are default-allow with targeted blocks, read in code at
+  `b77f5ddf`, 2026-09. Under its Docker and Kubernetes drivers, the
+  runtime's default allow-list profile still applies beneath them, so the
+  deny-list stands alone only inside its micro-VM guest.)
 - **Landlock** (`backend/landlock.rs`) — already integrated at ABI V2:
   RO/RW path partitioning applied by `proxenos-agent-entrypoint` (PID 1)
   via `landlock_create_ruleset` / `restrict_self`, fail-closed at the
@@ -467,7 +550,8 @@ allowed syscall set"). Proxenos's default tier is, if anything, ahead:
   answer to the day-two denial problem, worth recording whether or not
   we ever want it.
 - **The virtualized tier — a gap when first written, closed since.**
-  MXC (micro-VM / Hyperlight) and OpenShell (MicroVM backend) can dial
+  MXC (micro-VM / Hyperlight) and OpenShell (a libkrun micro-VM driver,
+  opt-in rather than auto-detected) can dial
   up to a KVM micro-VM — the Linux mirror of what AVF gives us on macOS.
   Proxenos was container-only on Linux when this section was first
   corrected; the **Firecracker micro-VM backend** (ADR 0023, 0.20.0)
@@ -490,7 +574,13 @@ escalation tier the substrate rivals reach.
 
 - MXC — <https://github.com/microsoft/mxc>
 - OpenShell — <https://github.com/NVIDIA/OpenShell>, docs
-  <https://docs.nvidia.com/openshell/home> (and `llms-full.txt`)
+  <https://docs.nvidia.com/openshell/home> (and `llms-full.txt`); re-read at
+  `b77f5ddf` (v0.1.2+11, 2026-09-28): the 0.1.0 upgrade guide, the support
+  matrix, RFCs 0011–0014, `crates/` and `proto/`
+- PAIR — <https://github.com/NVIDIA/Personal-AI-Router> (the `develop`
+  branch at `bdd010c`, 2026-09-28; releases v0.1.0–v0.1.1), docs
+  <https://docs.nvidia.com/personal-ai-router>, NVIDIA developer blog
+  2026-09-03
 - Build 2026 — <https://blogs.windows.com/windowsdeveloper/2026/06/02/build-2026-furthering-windows-as-the-trusted-platform-for-development/>
 - NVIDIA × Microsoft — <https://nvidianews.nvidia.com/news/nvidia-microsoft-windows-pcs-agents-rtx-spark>
 - Coverage — VentureBeat (MXC launch), abhs.in (MXC technical)
