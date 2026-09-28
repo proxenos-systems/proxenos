@@ -198,6 +198,33 @@ pub(crate) fn agent_socket_refused_by_platform(mounts: &[crate::Mount]) -> Optio
     })
 }
 
+/// The text the Windows door answers a fleet-seat destination with
+/// (gortyn/5.1 P5-9). Pinned verbatim by the registry table below.
+pub(crate) const WINDOWS_MESH_DESTINATION_REFUSAL: &str =
+    "fleet-seat (.mesh) destinations are not available on the Windows backend";
+
+/// The platform door for fleet-seat destinations (gortyn/5.1 P5-9), the
+/// sibling of [`agent_socket_refused_by_platform`]: a `DnsAllowList` policy
+/// declaring ANY `.mesh` row is refused on Windows HCS, typed at create and
+/// never a runtime 502. HCS registers the egress policy and its HvSocket
+/// loop runs the shared `serve`, so without this door the proxy's `.mesh`
+/// branch would be reachable from a tier with no fleet-SSH parity (the
+/// Windows fleet-SSH candidate's fourth gap). Every other tier admits the
+/// declaration here; the kernel's gates decide (recipe-only, posture `on`).
+///
+/// On the recipe path the `SshDial` is minted before this fires — harmless:
+/// it is session-bound, the tag-28 precedent.
+pub(crate) fn mesh_destination_refused_by_platform(
+    networking: &crate::NetworkingMode,
+) -> Option<SandboxError> {
+    let declared = matches!(
+        networking,
+        crate::NetworkingMode::DnsAllowList(policy) if policy.declares_mesh()
+    );
+    (declared && cfg!(target_os = "windows"))
+        .then(|| SandboxError::FeatureUnsupported(WINDOWS_MESH_DESTINATION_REFUSAL.into()))
+}
+
 #[async_trait]
 impl SandboxRegistry for SandboxRegistryImpl {
     async fn create(
@@ -210,6 +237,9 @@ impl SandboxRegistry for SandboxRegistryImpl {
         egress: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         if let Some(refusal) = agent_socket_refused_by_platform(&spec.mounts) {
+            return Err(refusal);
+        }
+        if let Some(refusal) = mesh_destination_refused_by_platform(&spec.networking) {
             return Err(refusal);
         }
         match spec.kind_requested {
@@ -436,5 +466,49 @@ mod tests {
         }
         assert!(agent_socket_refused_by_platform(&without).is_none());
         assert!(agent_socket_refused_by_platform(&[]).is_none());
+    }
+
+    /// gortyn/5.1 P5-9: the fleet-seat door refuses on Windows ONLY, typed
+    /// with the pinned text, for any `.mesh` row (well-formed or not); every
+    /// other lane pins that its tiers admit the declaration here. The arm
+    /// that refuses runs on CI's Windows lane (and `gate.sh win` compiles
+    /// it); a non-`.mesh` policy and a non-egress spec are never its
+    /// business.
+    #[test]
+    fn mesh_destination_platform_door_refuses_on_windows_only() {
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+        let policy = |host: &str| {
+            crate::NetworkingMode::DnsAllowList(
+                NetworkPolicy::new(
+                    vec![
+                        AllowedDestination::new(
+                            DnsHostPattern::parse(host).unwrap(),
+                            vec![],
+                            vec![Protocol::Ssh],
+                        )
+                        .unwrap(),
+                    ],
+                    false,
+                    false,
+                    None,
+                )
+                .unwrap(),
+            )
+        };
+        let refuses_here = cfg!(target_os = "windows");
+        for host in ["c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh", "*.mesh"] {
+            let verdict = mesh_destination_refused_by_platform(&policy(host));
+            assert_eq!(verdict.is_some(), refuses_here, "{host}: {verdict:?}");
+            if let Some(refusal) = verdict {
+                match refusal {
+                    SandboxError::FeatureUnsupported(text) => {
+                        assert_eq!(text, WINDOWS_MESH_DESTINATION_REFUSAL);
+                    }
+                    other => panic!("{host}: unexpected {other:?}"),
+                }
+            }
+        }
+        assert!(mesh_destination_refused_by_platform(&policy("github.com")).is_none());
+        assert!(mesh_destination_refused_by_platform(&crate::NetworkingMode::None).is_none());
     }
 }
