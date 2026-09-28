@@ -77,6 +77,7 @@ pub(crate) struct BranchRig {
     pub(crate) sandbox: SandboxId,
     pub(crate) user: UserId,
     pub(crate) session: SessionId,
+    pub(crate) ssh_dial: Option<CapabilityId>,
     _accept: tokio::task::JoinHandle<()>,
 }
 
@@ -284,6 +285,7 @@ pub(crate) async fn branch_rig(
         sandbox,
         user,
         session,
+        ssh_dial,
         _accept: accept,
     }
 }
@@ -798,5 +800,309 @@ async fn an_errored_splice_zeroes_the_proxys_counts() {
         (0, 0),
         "the proxy's counts are zeroed on an errored close (7 bytes crossed)"
     );
+    rig.shutdown().await;
+}
+
+// =============================================================================
+// The two-door table (PRD §The normative surface; P5-2c's last pin)
+// =============================================================================
+//
+// Every row runs against BOTH doors in ONE rig over ONE fake dialer and ONE
+// pin store: the host's tag-102 door on a fresh IPC connection, and the
+// egress branch on the rig's sandbox. The table's one trust-policy divergence
+// (unpinned) is its own test; the rest pin that the doors otherwise agree, and
+// each door's own precedence where two faults coincide.
+
+/// One host-door dial (tag 102) on a fresh connection and session, with an
+/// `SshDial` minted there for `cap_for`: `Ok(conn)` once switched,
+/// `Err((code, message))` on a refusal — after which the connection is
+/// still in RPC mode.
+async fn host_dial(
+    rig: &BranchRig,
+    target: &str,
+    cap_for: &[&str],
+) -> Result<Connection, (String, String)> {
+    let mut conn = rig.h.connect().await;
+    open_session(&mut conn).await;
+    let cap = crate::ssh::mint(&mut conn, 2, &crate::ssh::dial_grant(cap_for)).await;
+    conn.send(&crate::ssh::dial_frame(3, target, "", &cap))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    match frame.body {
+        Some(proto::server_frame::Body::SshDial(_)) => Ok(conn),
+        Some(proto::server_frame::Body::Error(e)) => {
+            crate::ssh::ping_answers(&mut conn, 4).await;
+            Err((e.code, e.message))
+        }
+        other => panic!("expected the switch or an Error, got {other:?}"),
+    }
+}
+
+fn refused(result: Result<Connection, (String, String)>) -> (String, String) {
+    match result {
+        Ok(_) => panic!("the host door switched where it should have refused"),
+        Err(refusal) => refusal,
+    }
+}
+
+/// THE divergence — the one row where the doors' TRUST POLICY differs. An
+/// unpinned seat: the branch refuses it `mesh_seat_unpinned` with no mesh
+/// contact and writes no pin; the host door dials it and pins on first
+/// contact (host-side TOFU). Which is the branch's documented remedy: after
+/// the host's dial, the same branch CONNECT is admitted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_door_unpinned_is_the_one_trust_policy_divergence() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert_refused_locally(&rig, "branch: unpinned", &status, "mesh_seat_unpinned").await;
+    assert_eq!(rig.pin_file(), None, "the branch never pins");
+
+    let _relay = host_dial(&rig, SEAT, &[SEAT])
+        .await
+        .expect("host door: dials an unpinned seat");
+    assert_eq!(rig.dialer.calls().len(), 1, "host door: one dial");
+    assert_eq!(
+        rig.pins.pinned_keys(SEAT).unwrap(),
+        [KEY_A],
+        "host door: pinned on first contact"
+    );
+
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert!(
+        status.contains("200"),
+        "branch: admitted once the host pinned: {status}"
+    );
+    rig.shutdown().await;
+}
+
+/// Self target: the host door answers `bad_request` before the seam; the
+/// branch answers `mesh_self_target` before any dial. Neither door dials.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_door_self_target() {
+    let rig = declared(
+        Shape {
+            enrolled: true,
+            ..Shape::default()
+        },
+        &[GRANT_LOCAL_SEAT],
+    )
+    .await;
+    rig.pin(GRANT_LOCAL_SEAT, &[KEY_A]);
+    let (code, message) = refused(host_dial(&rig, GRANT_LOCAL_SEAT, &[GRANT_LOCAL_SEAT]).await);
+    assert_eq!(code, proxenos_kernel::error_codes::BAD_REQUEST, "{message}");
+    let (_client, status) = rig.connect_seat(GRANT_LOCAL_SEAT).await;
+    assert_refused_locally(&rig, "branch: self", &status, "mesh_self_target").await;
+    rig.shutdown().await;
+}
+
+/// Seam unset (no mesh on this seat): the host door answers `unavailable`,
+/// the branch `mesh_unavailable`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_door_seam_unset() {
+    let rig = declared(
+        Shape {
+            mesh: false,
+            ..Shape::default()
+        },
+        &[SEAT],
+    )
+    .await;
+    rig.pin(SEAT, &[KEY_A]);
+    let (code, _) = refused(host_dial(&rig, SEAT, &[SEAT]).await);
+    assert_eq!(code, proxenos_kernel::error_codes::UNAVAILABLE);
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert_refused_locally(&rig, "branch: no seam", &status, "mesh_unavailable").await;
+    rig.shutdown().await;
+}
+
+/// Dial errors: the host door answers its documented map (here an
+/// unreachable seat, `unavailable`); the branch answers `502` after
+/// `allowed`. Both dialed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_door_dial_errors() {
+    let rig = declared(Shape::default(), &[DOWN]).await;
+    rig.pin(DOWN, &[KEY_A]);
+    let (_client, status) = rig.connect_seat(DOWN).await;
+    assert_refused_after_dial(&rig, "branch: unreachable", &status).await;
+    let (code, message) = refused(host_dial(&rig, DOWN, &[DOWN]).await);
+    assert_eq!(code, proxenos_kernel::error_codes::UNAVAILABLE);
+    assert_eq!(message, "supervisor stopped");
+    assert_eq!(rig.dialer.calls().len(), 2, "each door dialed once");
+    rig.shutdown().await;
+}
+
+/// A mismatch: the host door answers `permission_denied` with the
+/// `ssh-keygen -R` remedy; the branch answers `502`. Neither writes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_door_mismatch() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    rig.pin(SEAT, &[KEY_B]);
+    let before = rig.pin_file();
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert_refused_after_dial(&rig, "branch: mismatch", &status).await;
+    let (code, message) = refused(host_dial(&rig, SEAT, &[SEAT]).await);
+    assert_eq!(code, proxenos_kernel::error_codes::PERMISSION_DENIED);
+    assert!(
+        message.starts_with(&format!("host key pin mismatch for {SEAT}.mesh:")),
+        "{message}"
+    );
+    assert_eq!(rig.pin_file(), before, "neither door writes on a mismatch");
+    rig.shutdown().await;
+}
+
+/// A pin-store fault: the host door answers `internal` AFTER its dial; the
+/// branch answers 403 `internal` at its LOCAL read, before any dial.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_door_pin_store_fault() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    std::fs::create_dir_all(rig.pins.path().parent().unwrap()).unwrap();
+    std::fs::write(rig.pins.path(), b"not a pin line\n").unwrap();
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert_refused_locally(&rig, "branch: store fault", &status, "internal").await;
+    let (code, _) = refused(host_dial(&rig, SEAT, &[SEAT]).await);
+    assert_eq!(code, proxenos_kernel::error_codes::INTERNAL);
+    assert_eq!(
+        rig.dialer.calls().len(),
+        1,
+        "the host door faulted after its dial"
+    );
+    rig.shutdown().await;
+}
+
+/// The per-sandbox cap is the branch's alone: the host door holds five
+/// concurrent relays to one seat, where the branch refuses its fifth stream
+/// `mesh_stream_limit` without dialing it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_door_the_cap_is_the_branchs_alone() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    rig.pin(SEAT, &[KEY_A]);
+    let mut relays = Vec::new();
+    for n in 1..=5 {
+        relays.push(
+            host_dial(&rig, SEAT, &[SEAT])
+                .await
+                .unwrap_or_else(|e| panic!("host door dial {n}: {e:?}")),
+        );
+    }
+    let mut tunnels = Vec::new();
+    for n in 1..=4 {
+        let (client, status) = rig.connect_seat(SEAT).await;
+        assert!(status.contains("200"), "branch stream {n}: {status}");
+        tunnels.push(client);
+    }
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert!(status.contains("403"), "branch stream 5: {status}");
+    rig.await_rows("network.connection_denied", 1).await;
+    assert_eq!(rig.denial_reasons().await, ["mesh_stream_limit"]);
+    assert_eq!(
+        rig.dialer.calls().len(),
+        9,
+        "five host dials and four branch dials"
+    );
+    rig.shutdown().await;
+}
+
+/// The capability row: the host door checks the CLIENT-supplied `SshDial`
+/// with no sandbox (`calling_sandbox` empty, `actor_sandbox` NULL); the
+/// branch checks the REGISTRY-held one for the sandbox.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_door_the_capability_each_door_checks() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    rig.pin(SEAT, &[KEY_A]);
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert!(status.contains("200"), "{status}");
+    let _relay = host_dial(&rig, SEAT, &[SEAT]).await.expect("switched");
+    let dial_checks: Vec<_> = rig
+        .h
+        .kernel
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("capability.checked".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| {
+            let p = audit_proto::CapabilityCheckedPayload::decode(e.payload.as_slice()).unwrap();
+            (p.required_grant_kind == "ssh_dial").then_some((p, e.actor_sandbox))
+        })
+        .collect();
+    assert_eq!(dial_checks.len(), 2, "one SshDial check per door");
+    let branch_id = rig.ssh_dial.expect("minted").0.to_string();
+    let (branch, host): (Vec<_>, Vec<_>) = dial_checks
+        .into_iter()
+        .partition(|(p, _)| p.capability_id == branch_id);
+    assert_eq!(branch.len(), 1, "the branch checked its registered id");
+    assert_eq!(branch[0].0.calling_sandbox, rig.sandbox.0.to_string());
+    assert_eq!(branch[0].1, Some(rig.sandbox));
+    assert_eq!(host.len(), 1, "the host door checked the client's own id");
+    assert!(host[0].0.calling_sandbox.is_empty());
+    assert_eq!(host[0].1, None);
+    rig.shutdown().await;
+}
+
+/// Rung ORDER, where two faults coincide — recorded, not reconciled (the
+/// Codex review's Q2): the host door checks self and the seam BEFORE the
+/// capability; the branch checks its capabilities FIRST.
+/// - self + a capability that does not cover the target: host `bad_request`
+///   (self wins); branch `policy_disagrees_with_capability` (6a wins).
+/// - seam unset + the same: host `unavailable` (the seam wins); branch
+///   `policy_disagrees_with_capability`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_door_each_doors_precedence_where_two_faults_coincide() {
+    // Self, with the dial authority naming another seat.
+    let rig = branch_rig(
+        Shape {
+            enrolled: true,
+            ..Shape::default()
+        },
+        seats_policy(&[GRANT_LOCAL_SEAT]),
+        Some(&[SEAT]),
+    )
+    .await;
+    rig.pin(GRANT_LOCAL_SEAT, &[KEY_A]);
+    let (code, _) = refused(host_dial(&rig, GRANT_LOCAL_SEAT, &[SEAT]).await);
+    assert_eq!(
+        code,
+        proxenos_kernel::error_codes::BAD_REQUEST,
+        "host: self wins"
+    );
+    let (_client, status) = rig.connect_seat(GRANT_LOCAL_SEAT).await;
+    assert_refused_locally(
+        &rig,
+        "branch: the capability wins",
+        &status,
+        "policy_disagrees_with_capability",
+    )
+    .await;
+    rig.shutdown().await;
+
+    // No seam, with no dial authority at all on the branch and a
+    // non-covering one on the host door.
+    let rig = branch_rig(
+        Shape {
+            mesh: false,
+            ..Shape::default()
+        },
+        seats_policy(&[SEAT]),
+        None,
+    )
+    .await;
+    let (code, _) = refused(host_dial(&rig, SEAT, &[DOWN]).await);
+    assert_eq!(
+        code,
+        proxenos_kernel::error_codes::UNAVAILABLE,
+        "host: the seam wins"
+    );
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert_refused_locally(
+        &rig,
+        "branch: the capability wins",
+        &status,
+        "policy_disagrees_with_capability",
+    )
+    .await;
     rig.shutdown().await;
 }
