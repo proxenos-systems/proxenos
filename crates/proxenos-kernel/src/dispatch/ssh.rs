@@ -320,7 +320,7 @@ pub(crate) fn pin_mismatch_message(target: &str, pinned_at: &str, path: &Path) -
     )
 }
 
-fn pin_fault_message(err: &PinError) -> String {
+pub(crate) fn pin_fault_message(err: &PinError) -> String {
     format!("ssh host-key pin store fault: {err}")
 }
 

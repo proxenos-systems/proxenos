@@ -1,0 +1,699 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The egress proxy's `.mesh` branch over the kernel's adapter (gortyn/5.3
+//! P5-2c): a real `EgressProxy` whose dial seam is `EgressMeshAdapter` over
+//! the SAME `FakeSshDialer` and `SshPinStore` the host's tag-102 door uses in
+//! this harness — one rig, both doors (the kickoff's Q10).
+//!
+//! The proxy's own rungs (6a's capability, 6b's unset seam, 6e's cap) are
+//! pinned in `proxenos-sandbox` over a scripted seam; this file pins what the
+//! ADAPTER decides: the self-target and pin rungs before any mesh contact,
+//! and step 8's verify-only check after the dial.
+
+#![cfg(unix)]
+
+use crate::handshake::{
+    GRANT_LOCAL_SEAT, Harness, enrol_harness_seat, grant_now, issue_capability_frame, open_session,
+    recv_frame,
+};
+use crate::ssh::{DOWN, FakeSshDialer, KEY_A, KEY_B, MALFORMED_KEYS, SEAT};
+use prost::Message as _;
+use proxenos_audit::{AuditEntry, AuditQuery};
+use proxenos_capabilities::{
+    AllowedDestination, CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol,
+};
+use proxenos_ipc::Connection;
+use proxenos_kernel::ssh::{SshDialActor, SshDialer, SshPinStore};
+use proxenos_kernel::ssh_egress::EgressMeshAdapter;
+use proxenos_proto::audit as audit_proto;
+use proxenos_proto::ipc as proto;
+use proxenos_sandbox::egress::{EgressProxy, MeshDialSlot};
+use proxenos_sandbox::{Attribution, EgressCapabilities, SandboxStore};
+use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::UnixStream;
+use uuid::Uuid;
+
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// How a branch rig is built.
+#[derive(Clone, Copy)]
+pub(crate) struct Shape {
+    /// The fake dialer installed: into the kernel (the host door's seam) AND,
+    /// through the adapter, into the proxy's slot — one dialer, both doors.
+    pub(crate) mesh: bool,
+    /// A grant plane on the kernel (and so the adapter)…
+    pub(crate) plane: bool,
+    /// …whose snapshot names this seat [`GRANT_LOCAL_SEAT`].
+    pub(crate) enrolled: bool,
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Self {
+            mesh: true,
+            plane: false,
+            enrolled: false,
+        }
+    }
+}
+
+/// The kernel harness, the shared fake and pin store, and one armed sandbox
+/// behind a real egress proxy on a UDS (attributed to this process's pid).
+pub(crate) struct BranchRig {
+    pub(crate) h: Harness,
+    pub(crate) dialer: Arc<FakeSshDialer>,
+    pub(crate) pins: Arc<SshPinStore>,
+    _pins_dir: tempfile::TempDir,
+    _sock_dir: tempfile::TempDir,
+    socket: PathBuf,
+    /// The session the sandbox's capabilities are bound to; dropping it
+    /// would close the session and revoke them.
+    _owner_conn: Connection,
+    pub(crate) sandbox: SandboxId,
+    pub(crate) user: UserId,
+    pub(crate) session: SessionId,
+    _accept: tokio::task::JoinHandle<()>,
+}
+
+/// A policy with one well-formed `[Ssh]` row per seat.
+pub(crate) fn seats_policy(seats: &[&str]) -> NetworkPolicy {
+    NetworkPolicy::new(
+        seats
+            .iter()
+            .map(|seat| seat_row(&format!("{seat}.mesh"), &[], &[Protocol::Ssh]))
+            .collect(),
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+pub(crate) fn seat_row(host: &str, ports: &[u16], protocols: &[Protocol]) -> AllowedDestination {
+    AllowedDestination::new(
+        DnsHostPattern::parse(host).unwrap(),
+        ports.to_vec(),
+        protocols.to_vec(),
+    )
+    .unwrap()
+}
+
+/// Mint `grant` on `conn`'s session over the wire. The shape rule runs at
+/// this door, so a malformed `.mesh` policy (row 5's legacy cases) is minted
+/// by [`mint_direct`] instead.
+async fn mint(conn: &mut Connection, req_id: u64, grant: &CapabilityGrant) -> CapabilityId {
+    conn.send(&issue_capability_frame(
+        req_id,
+        grant,
+        "session",
+        "",
+        "mesh-branch-test",
+    ))
+    .await
+    .unwrap();
+    match recv_frame(conn).await.body {
+        Some(proto::server_frame::Body::IssueCapability(r)) => {
+            CapabilityId(Uuid::parse_str(&r.capability_id).unwrap())
+        }
+        other => panic!("expected IssueCapability, got {other:?}"),
+    }
+}
+
+/// Mint through the engine, bypassing the writer door's shape rule — how a
+/// legacy row predating it would sit in the store.
+async fn mint_direct(
+    h: &Harness,
+    grant: CapabilityGrant,
+    user: UserId,
+    session: SessionId,
+) -> CapabilityId {
+    h.kernel
+        .capabilities
+        .issue(
+            grant,
+            proxenos_capabilities::CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "mesh-branch-test.legacy".into(),
+        )
+        .await
+        .unwrap()
+        .id
+}
+
+/// Build a rig whose sandbox registers `policy` and, when `dial_seats` is
+/// `Some`, the `SshDial` over them (minted as `recipe_launch` mints it).
+pub(crate) async fn branch_rig(
+    shape: Shape,
+    policy: NetworkPolicy,
+    dial_seats: Option<&[&str]>,
+) -> BranchRig {
+    let h = if shape.plane || shape.enrolled {
+        Harness::start_with_grant_plane().await
+    } else {
+        Harness::start().await
+    };
+    if shape.enrolled {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        enrol_harness_seat(&h, &root, grant_now());
+    }
+    let dialer = FakeSshDialer::new();
+    let pins_dir = tempfile::tempdir().unwrap();
+    let pins = Arc::new(SshPinStore::new(pins_dir.path()));
+    assert!(h.kernel.ssh_pins.set(pins.clone()).is_ok(), "fresh kernel");
+    let slot = MeshDialSlot::default();
+    if shape.mesh {
+        let seam: Arc<dyn SshDialer> = dialer.clone();
+        assert!(
+            h.kernel.ssh_dialer.set(seam.clone()).is_ok(),
+            "fresh kernel"
+        );
+        assert!(
+            slot.set(Arc::new(EgressMeshAdapter::new(
+                &seam,
+                pins.clone(),
+                h.kernel.grants.clone(),
+            )))
+            .is_ok(),
+            "fresh slot"
+        );
+    }
+
+    let mut owner_conn = h.connect().await;
+    let open = open_session(&mut owner_conn).await;
+    let user = UserId(Uuid::parse_str(&open.user_id).unwrap());
+    let session = SessionId(Uuid::parse_str(&open.session_id).unwrap());
+    let np = match policy.check_mesh_shape() {
+        Ok(_) => {
+            mint(
+                &mut owner_conn,
+                2,
+                &CapabilityGrant::NetworkPolicy(policy.clone()),
+            )
+            .await
+        }
+        Err(_) => {
+            mint_direct(
+                &h,
+                CapabilityGrant::NetworkPolicy(policy.clone()),
+                user,
+                session,
+            )
+            .await
+        }
+    };
+    let ssh_dial = match dial_seats {
+        None => None,
+        Some(seats) => Some(
+            mint(
+                &mut owner_conn,
+                3,
+                &CapabilityGrant::SshDial {
+                    target_device_uuids: seats.iter().map(|s| s.to_string()).collect(),
+                },
+            )
+            .await,
+        ),
+    };
+
+    let store = h.store.as_ref().expect("live store");
+    let sandbox = SandboxId(Uuid::new_v4());
+    let now = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, \
+            authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, \
+            created_at, label) \
+         VALUES (?, 'native_linux', 'mesh-branch', ?, ?, ?, ?, ?, 1000, ?, 'mesh-branch')",
+    )
+    .bind(sandbox.0.to_string())
+    .bind(user.0.to_string())
+    .bind(session.0.to_string())
+    .bind(np.0.to_string())
+    .bind(Vec::<u8>::new())
+    .bind(Vec::<u8>::new())
+    .bind(&now)
+    .execute(store.pool())
+    .await
+    .unwrap();
+
+    let attribution = Arc::new(Attribution::new());
+    let proxy = Arc::new(
+        EgressProxy::new(
+            h.kernel.capabilities.clone(),
+            h.kernel.audit.clone(),
+            attribution.clone(),
+            Arc::new(SandboxStore::new(store.pool().clone())),
+        )
+        .with_mesh_dial(slot, tokio_util::sync::CancellationToken::new()),
+    );
+    attribution
+        .register_pid(std::process::id() as i32, sandbox)
+        .await;
+    proxy
+        .register_sandbox_policy(
+            sandbox,
+            policy,
+            EgressCapabilities {
+                network_policy: Some(np),
+                ssh_dial,
+            },
+            user,
+            session,
+            None,
+        )
+        .await;
+    let sock_dir = tempfile::tempdir().unwrap();
+    let socket = sock_dir.path().join("egress.sock");
+    let accept = proxy.bind_uds(&socket).await.unwrap();
+    BranchRig {
+        h,
+        dialer,
+        pins,
+        _pins_dir: pins_dir,
+        _sock_dir: sock_dir,
+        socket,
+        _owner_conn: owner_conn,
+        sandbox,
+        user,
+        session,
+        _accept: accept,
+    }
+}
+
+/// A rig declaring `seats`, with the `SshDial` for exactly those seats.
+pub(crate) async fn declared(shape: Shape, seats: &[&str]) -> BranchRig {
+    branch_rig(shape, seats_policy(seats), Some(seats)).await
+}
+
+impl BranchRig {
+    /// One CONNECT to `host:port`: the client half and the status line.
+    pub(crate) async fn connect(&self, host: &str, port: u16) -> (UnixStream, String) {
+        let mut client = UnixStream::connect(&self.socket).await.unwrap();
+        client
+            .write_all(
+                format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n").as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                if client.read(&mut byte).await.unwrap() == 0 {
+                    break;
+                }
+                head.push(byte[0]);
+                if head.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the proxy answers the CONNECT");
+        let status = String::from_utf8_lossy(&head)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        (client, status)
+    }
+
+    pub(crate) async fn connect_seat(&self, seat: &str) -> (UnixStream, String) {
+        self.connect(&format!("{seat}.mesh"), 22).await
+    }
+
+    /// Every row of `kind` naming this rig's sandbox, in chain order.
+    pub(crate) async fn rows(&self, kind: &str) -> Vec<AuditEntry> {
+        let mut rows: Vec<_> = self
+            .h
+            .kernel
+            .audit
+            .query(AuditQuery {
+                event_kind: Some(kind.into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.actor_sandbox == Some(self.sandbox))
+            .collect();
+        rows.sort_by_key(|e| e.sequence);
+        rows
+    }
+
+    /// Wait until this sandbox has `n` rows of `kind` (the proxy writes on
+    /// its connection's task), then return them.
+    pub(crate) async fn await_rows(&self, kind: &str, n: usize) -> Vec<AuditEntry> {
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                let rows = self.rows(kind).await;
+                if rows.len() >= n {
+                    return rows;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{n} `{kind}` row(s) for the sandbox"))
+    }
+
+    pub(crate) async fn denial_reasons(&self) -> Vec<String> {
+        self.rows("network.connection_denied")
+            .await
+            .iter()
+            .map(|e| {
+                audit_proto::NetworkConnectionDeniedPayload::decode(e.payload.as_slice())
+                    .unwrap()
+                    .denial_reason
+            })
+            .collect()
+    }
+
+    pub(crate) async fn closes(
+        &self,
+        n: usize,
+    ) -> Vec<audit_proto::NetworkConnectionClosedPayload> {
+        self.await_rows("network.connection_closed", n)
+            .await
+            .iter()
+            .map(|e| {
+                audit_proto::NetworkConnectionClosedPayload::decode(e.payload.as_slice()).unwrap()
+            })
+            .collect()
+    }
+
+    /// The pin file's bytes (`None` when absent) — a branch never writes.
+    pub(crate) fn pin_file(&self) -> Option<Vec<u8>> {
+        std::fs::read(self.pins.path()).ok()
+    }
+
+    /// Pin `seat` to `keys` the way the host door's first contact would.
+    pub(crate) fn pin(&self, seat: &str, keys: &[&str]) {
+        let keys: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
+        self.pins.pin_or_verify(seat, &keys).unwrap();
+    }
+
+    pub(crate) async fn shutdown(self) {
+        drop(self._owner_conn);
+        self.h.shutdown().await;
+    }
+}
+
+/// A local refusal: a 403 with EXACTLY `reason`, before step 7 (no
+/// `allowed` row), and the dialer never called.
+pub(crate) async fn assert_refused_locally(
+    rig: &BranchRig,
+    case: &str,
+    status: &str,
+    reason: &str,
+) {
+    assert!(status.contains("403"), "{case}: {status}");
+    rig.await_rows("network.connection_denied", 1).await;
+    assert_eq!(
+        rig.denial_reasons().await.last().map(String::as_str),
+        Some(reason),
+        "{case}"
+    );
+    assert!(
+        rig.rows("network.connection_allowed").await.is_empty(),
+        "{case}: refused before step 7"
+    );
+    assert!(
+        rig.dialer.calls().is_empty(),
+        "{case}: no mesh contact — the fake counted a dial"
+    );
+}
+
+/// A step-8 refusal: `502` after the `allowed` row, an unclean zero-byte
+/// close, no `denied` row.
+async fn assert_refused_after_dial(rig: &BranchRig, case: &str, status: &str) {
+    assert!(status.contains("502"), "{case}: {status}");
+    assert_eq!(
+        rig.rows("network.connection_allowed").await.len(),
+        1,
+        "{case}"
+    );
+    let closed = rig.closes(1).await;
+    assert!(!closed[0].clean_close, "{case}");
+    assert_eq!(
+        (closed[0].bytes_uploaded, closed[0].bytes_downloaded),
+        (0, 0),
+        "{case}"
+    );
+    assert!(
+        rig.denial_reasons().await.is_empty(),
+        "{case}: never a retroactive denial"
+    );
+    assert_eq!(rig.dialer.calls().len(), 1, "{case}: dialed once");
+}
+
+// =============================================================================
+// The adapter's local rungs (6c, 6d): no mesh contact
+// =============================================================================
+
+/// Row 6d: a declared seat the host never pinned is refused
+/// `mesh_seat_unpinned` before any dial, and the branch writes no pin — the
+/// store stays absent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unpinned_seat_is_refused_before_any_dial_and_never_pinned() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert_refused_locally(&rig, "unpinned", &status, "mesh_seat_unpinned").await;
+    assert_eq!(rig.pin_file(), None, "the branch never creates a pin");
+    rig.shutdown().await;
+}
+
+/// Row 6d's fault arm: an unreadable or malformed store answers `internal`,
+/// never `mesh_seat_unpinned`, still before any dial.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pin_store_fault_is_internal_before_any_dial() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    std::fs::create_dir_all(rig.pins.path().parent().unwrap()).unwrap();
+    std::fs::write(rig.pins.path(), b"this is not a known_hosts line\n").unwrap();
+    let (_client, status) = rig.connect_seat(SEAT).await;
+    assert_refused_locally(&rig, "a malformed store", &status, "internal").await;
+    rig.shutdown().await;
+}
+
+/// Row 6c: the seat's own device is refused `mesh_self_target` before the
+/// pin read and any dial (it is pinned here, so only the self rung can
+/// refuse it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_seats_own_device_is_refused_before_any_dial() {
+    let rig = declared(
+        Shape {
+            enrolled: true,
+            ..Shape::default()
+        },
+        &[GRANT_LOCAL_SEAT],
+    )
+    .await;
+    rig.pin(GRANT_LOCAL_SEAT, &[KEY_A]);
+    let (_client, status) = rig.connect_seat(GRANT_LOCAL_SEAT).await;
+    assert_refused_locally(&rig, "self", &status, "mesh_self_target").await;
+    rig.shutdown().await;
+}
+
+/// The Codex review's F6: with no resolved own-seat uuid, the self rung is
+/// SKIPPED, not refused — an otherwise admitted, pinned target reaches the
+/// dialer and splices. Both un-named shapes: no grant plane at all, and a
+/// plane whose snapshot does not bind this endpoint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_own_seat_uuid_skips_the_self_rung() {
+    for (case, plane) in [("no grant plane", false), ("an unenrolled plane", true)] {
+        let rig = declared(
+            Shape {
+                plane,
+                ..Shape::default()
+            },
+            &[SEAT],
+        )
+        .await;
+        assert_eq!(rig.h.kernel.grants.is_some(), plane, "{case}");
+        assert_eq!(
+            rig.h
+                .kernel
+                .grants
+                .as_ref()
+                .and_then(|g| g.seat_device_uuid()),
+            None,
+            "{case}: the seat cannot name itself"
+        );
+        rig.pin(SEAT, &[KEY_A]);
+        let (_client, status) = rig.connect_seat(SEAT).await;
+        assert!(status.contains("200"), "{case}: {status}");
+        assert_eq!(rig.dialer.calls().len(), 1, "{case}: dialed");
+        rig.shutdown().await;
+    }
+}
+
+// =============================================================================
+// Step 8: the dial, then verify-only
+// =============================================================================
+
+/// A declared, pinned seat dials through the shared fake with the branch's
+/// principal — the sandbox's owner, its registered session, and the sandbox
+/// (P5-4) — and splices both ways.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pinned_seat_dials_with_the_sandboxs_principal_and_splices() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    rig.pin(SEAT, &[KEY_A]);
+    let pins_before = rig.pin_file();
+    let (mut client, status) = rig.connect_seat(SEAT).await;
+    assert!(status.contains("200"), "{status}");
+    assert_eq!(
+        rig.dialer.calls(),
+        [(
+            SEAT.to_owned(),
+            "ssh".to_owned(),
+            SshDialActor {
+                user: Some(rig.user),
+                session: Some(rig.session),
+                sandbox: Some(rig.sandbox),
+            }
+        )]
+    );
+    let mut far = rig.dialer.take_far_end();
+    client.write_all(b"guest").await.unwrap();
+    let mut up = [0u8; 5];
+    far.read_exact(&mut up).await.unwrap();
+    assert_eq!(&up, b"guest");
+    far.write_all(b"seat").await.unwrap();
+    let mut down = [0u8; 4];
+    client.read_exact(&mut down).await.unwrap();
+    assert_eq!(&down, b"seat");
+    assert_eq!(rig.pin_file(), pins_before, "verify never writes");
+    rig.shutdown().await;
+}
+
+/// Step 8's refusals, each AFTER the dial (the host keys arrive with the
+/// admission): a mismatch, a pin removed or corrupted between the pre-check
+/// and the verify, and invalid served material. Each is a `502` with an
+/// unclean zero-byte close, the admitted stream is DROPPED before any splice
+/// (the fake's far end reads EOF), and no pin is ever written — the removed
+/// pin stays removed and the corrupted file stays as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn step_8_refuses_after_the_dial_and_never_writes_a_pin() {
+    // A mismatch: the seat serves KEY_A, the host pinned KEY_B.
+    {
+        let rig = declared(Shape::default(), &[SEAT]).await;
+        rig.pin(SEAT, &[KEY_B]);
+        let before = rig.pin_file();
+        let (_client, status) = rig.connect_seat(SEAT).await;
+        assert_refused_after_dial(&rig, "a mismatch", &status).await;
+        assert_dropped(&rig).await;
+        assert_eq!(rig.pin_file(), before, "a mismatch writes nothing");
+        rig.shutdown().await;
+    }
+    // The pin removed after the pre-check: verify reads the store afresh and
+    // finds nothing — never re-pinned.
+    {
+        let rig = declared(Shape::default(), &[SEAT]).await;
+        rig.pin(SEAT, &[KEY_A]);
+        let path = rig.pins.path().to_owned();
+        rig.dialer
+            .during_next_dial(move || std::fs::remove_file(&path).unwrap());
+        let (_client, status) = rig.connect_seat(SEAT).await;
+        assert_refused_after_dial(&rig, "a pin removed mid-dial", &status).await;
+        assert_dropped(&rig).await;
+        assert_eq!(rig.pin_file(), None, "the removed pin stays removed");
+        rig.shutdown().await;
+    }
+    // The store corrupted after the pre-check: a verification fault.
+    {
+        let rig = declared(Shape::default(), &[SEAT]).await;
+        rig.pin(SEAT, &[KEY_A]);
+        let path = rig.pins.path().to_owned();
+        rig.dialer
+            .during_next_dial(move || std::fs::write(&path, b"garbage\n").unwrap());
+        let (_client, status) = rig.connect_seat(SEAT).await;
+        assert_refused_after_dial(&rig, "a store corrupted mid-dial", &status).await;
+        assert_dropped(&rig).await;
+        assert_eq!(rig.pin_file().as_deref(), Some(&b"garbage\n"[..]));
+        rig.shutdown().await;
+    }
+    // Invalid served material (a peer-authored comment on the key line).
+    {
+        let rig = declared(Shape::default(), &[MALFORMED_KEYS]).await;
+        rig.pin(MALFORMED_KEYS, &[KEY_A]);
+        let before = rig.pin_file();
+        let (_client, status) = rig.connect_seat(MALFORMED_KEYS).await;
+        assert_refused_after_dial(&rig, "invalid served keys", &status).await;
+        assert_dropped(&rig).await;
+        assert_eq!(rig.pin_file(), before);
+        rig.shutdown().await;
+    }
+}
+
+/// The admitted stream was dropped pre-splice: the fake's far end reads EOF.
+async fn assert_dropped(rig: &BranchRig) {
+    let mut far = rig.dialer.take_far_end();
+    let n = tokio::time::timeout(PATIENCE, far.read(&mut [0u8; 8]))
+        .await
+        .expect("the dropped stream's far end sees EOF")
+        .unwrap();
+    assert_eq!(n, 0, "no byte crossed");
+}
+
+/// A dial error — here, an unreachable seat — is step 8's `502` too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dial_error_is_a_502_after_allowed() {
+    let rig = declared(Shape::default(), &[DOWN]).await;
+    rig.pin(DOWN, &[KEY_A]);
+    let (_client, status) = rig.connect_seat(DOWN).await;
+    assert_refused_after_dial(&rig, "unreachable", &status).await;
+    rig.shutdown().await;
+}
+
+// =============================================================================
+// Row 5, re-run through the dialer (the Codex review's Q4)
+// =============================================================================
+
+/// gortyn/5.1's row-5 cases, now with a pinned seat and a live seam: each is
+/// still EXACTLY `destination_not_in_policy`, and the fake dialer counts
+/// zero opens — row 5 refuses before any rung that could reach it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row_five_never_reaches_the_dialer() {
+    let seat = format!("{SEAT}.mesh");
+    let cases: Vec<(&str, Vec<AllowedDestination>, u16)> = vec![
+        (
+            "[Https] on 22",
+            vec![seat_row(&seat, &[22], &[Protocol::Https])],
+            22,
+        ),
+        (
+            "[Ssh] on 2222",
+            vec![seat_row(&seat, &[2222], &[Protocol::Ssh])],
+            2222,
+        ),
+        (
+            "a *.mesh glob",
+            vec![seat_row("*.mesh", &[], &[Protocol::Ssh])],
+            22,
+        ),
+        (
+            "a valid seat beside a malformed row",
+            vec![
+                seat_row(&seat, &[], &[Protocol::Ssh]),
+                seat_row("odin-dev.mesh", &[], &[Protocol::Ssh]),
+            ],
+            22,
+        ),
+    ];
+    for (case, dests, port) in cases {
+        let policy = NetworkPolicy::new(dests, false, false, None).unwrap();
+        let rig = branch_rig(Shape::default(), policy, Some(&[SEAT])).await;
+        rig.pin(SEAT, &[KEY_A]);
+        let (_client, status) = rig.connect(&seat, port).await;
+        assert_refused_locally(&rig, case, &status, "destination_not_in_policy").await;
+        rig.shutdown().await;
+    }
+}

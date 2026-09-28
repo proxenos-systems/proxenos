@@ -309,6 +309,13 @@ message NetworkConnectionAllowedPayload {
 //   internal
 //   mesh_unavailable              (gortyn/5.1: a .mesh CONNECT with no
 //                                  mesh dial seam; refused before allowed)
+//   mesh_self_target              (gortyn/5.3: the .mesh target is this
+//                                  seat's own device; before allowed)
+//   mesh_seat_unpinned            (gortyn/5.3: the host's pin store holds no
+//                                  key for the seat; before allowed, no mesh
+//                                  contact)
+//   mesh_stream_limit             (gortyn/5.3: the sandbox holds its cap of
+//                                  concurrent .mesh streams; before allowed)
 message NetworkConnectionDeniedPayload {
   string event_id = 1;
   string denial_reason = 2;

@@ -16,6 +16,7 @@
 // macOS/Linux.
 #![cfg_attr(not(unix), allow(dead_code))]
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use proxenos_audit::{AuditLogExt, build_event};
@@ -32,10 +33,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirec
 use tokio::net::TcpStream;
 #[cfg(unix)]
 use tokio::net::UnixStream;
+use tokio::sync::OwnedSemaphorePermit;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::EgressProxy;
 use super::connect_parser::parse_connect;
+use super::mesh::{MeshDialActor, MeshDialSeam, MeshPrecheckRefusal};
 use super::policy_registry::RegisteredPolicy;
 
 /// Upper bound on the `CONNECT` header block we will buffer before
@@ -257,27 +261,34 @@ pub(super) async fn serve<S>(
         return;
     }
 
-    // 6b. gortyn/5.1: a `.mesh` request that passed rows 5, 6 and 6a has no
-    //     seam to dial through — the dial seam lands at gortyn/5.3 (P5-2c).
-    //     Refused BEFORE step 7 with its own appended reason, so the audit
-    //     never reads `allowed` for it and nothing reaches a resolver (the
-    //     2026-09-27 design review's F3; never step 8's 502 shape).
-    if mesh {
-        emit_denied(
-            proxy,
-            sandbox_id,
-            &reg,
-            &target.host,
-            target.port,
-            protocol,
-            &event_id,
-            "mesh_unavailable",
-            started_wall,
-        )
-        .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
-        return;
-    }
+    // 6b–6e. gortyn/5.3 P5-2c, P5-7: the `.mesh` branch's LOCAL rungs — the
+    //     seam unset, the seat's own device, an unpinned seat (or a pin-store
+    //     fault), and the per-sandbox stream cap. Each is decidable from this
+    //     seat's own state, so each is refused BEFORE step 7 with no mesh
+    //     contact: the audit never reads `allowed` for a local refusal (the
+    //     2026-09-27 design review's F3).
+    let mesh_leg = match &seat {
+        None => None,
+        Some(seat) => match mesh_local_rungs(proxy, sandbox_id, &reg, seat) {
+            Ok(leg) => Some(leg),
+            Err(reason) => {
+                emit_denied(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &target.host,
+                    target.port,
+                    protocol,
+                    &event_id,
+                    reason,
+                    started_wall,
+                )
+                .await;
+                let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+                return;
+            }
+        },
+    };
 
     // 7. Allowed.
     emit_allowed(
@@ -292,34 +303,154 @@ pub(super) async fn serve<S>(
     )
     .await;
 
-    // 8. Open the outbound connection to the real destination.
+    // 8. Open the upstream. A declared seat is the mesh dial — NEVER the
+    //    resolver, whatever else fails (gortyn/phase-2 decision 8's "mesh or
+    //    nothing") — and anything else is the TCP connect to the real
+    //    destination. `mesh_leg` is `None` only for a host outside the
+    //    `.mesh` suffix: row 5 refused every `.mesh` request it did not admit,
+    //    and every later `.mesh` refusal returned above.
     let started = Instant::now();
-    let mut upstream = match TcpStream::connect((target.host.as_str(), target.port)).await {
-        Ok(stream) => stream,
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                host = %target.host,
-                port = target.port,
-                "egress upstream connect failed"
-            );
-            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
-            emit_closed(
-                proxy,
-                sandbox_id,
-                &reg,
-                &event_id,
-                0,
-                0,
-                started.elapsed(),
-                false,
-            )
-            .await;
-            return;
+    match mesh_leg {
+        Some(leg) => {
+            let actor = MeshDialActor {
+                user: reg.owner,
+                session: reg.session,
+                sandbox: sandbox_id,
+            };
+            // The slot moves into the dial: its work, then the stream, hold it.
+            match leg.seam.dial(&leg.seat, actor, leg.slot).await {
+                Ok(upstream) => {
+                    let stop = Some(&proxy.mesh_shutdown);
+                    splice(
+                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, stop,
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        sandbox_id = %sandbox_id.0,
+                        seat = %leg.seat,
+                        "egress mesh dial failed"
+                    );
+                    upstream_failed(proxy, sandbox_id, &reg, &event_id, client, started).await;
+                }
+            }
         }
-    };
+        None => match TcpStream::connect((target.host.as_str(), target.port)).await {
+            Ok(upstream) => {
+                splice(
+                    proxy, sandbox_id, &reg, &event_id, client, upstream, started, None,
+                )
+                .await;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    host = %target.host,
+                    port = target.port,
+                    "egress upstream connect failed"
+                );
+                upstream_failed(proxy, sandbox_id, &reg, &event_id, client, started).await;
+            }
+        },
+    }
+}
 
-    // 9. Tell the client the tunnel is up, then splice the two sockets.
+/// The `.mesh` branch past step 7's rungs: the seam, the seat and the
+/// stream slot the dial takes.
+struct MeshLeg {
+    seam: Arc<dyn MeshDialSeam>,
+    seat: String,
+    slot: OwnedSemaphorePermit,
+}
+
+/// Rows 6b–6e for a seat row 5 admitted, in their order; `Err` is the
+/// appended denial reason.
+///
+/// - 6b: the seam unset — mesh is off on this seat (`mesh_unavailable`).
+/// - 6c, 6d: the seam's local pre-check — the seat's own device
+///   (`mesh_self_target`), no pin for it (`mesh_seat_unpinned`), or a
+///   pin-store fault (`internal`, never an absent pin).
+/// - 6e: the per-sandbox stream cap (`mesh_stream_limit`), taken LAST, so a
+///   refused request never holds a slot. Never queued: over the cap is a
+///   refusal the sandbox can see.
+fn mesh_local_rungs(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    seat: &str,
+) -> Result<MeshLeg, &'static str> {
+    let seam = proxy.mesh_dial.get().cloned().ok_or("mesh_unavailable")?;
+    seam.precheck(seat).map_err(|refusal| {
+        if let MeshPrecheckRefusal::PinStoreFault(fault) = &refusal {
+            tracing::warn!(
+                sandbox_id = %sandbox_id.0,
+                seat,
+                error = %fault,
+                "egress mesh branch could not read the host's ssh pin store; refused"
+            );
+        }
+        refusal.denial_reason()
+    })?;
+    let slot = Arc::clone(&reg.mesh_streams)
+        .try_acquire_owned()
+        .map_err(|_| "mesh_stream_limit")?;
+    Ok(MeshLeg {
+        seam,
+        seat: seat.to_owned(),
+        slot,
+    })
+}
+
+/// Step 8's failure shape, one for both upstreams: a `502` after the
+/// `allowed` row, then an unclean, zero-byte close. The mirror table has no
+/// clean-close column, so there the row reads allowed, 0 bytes, ended; only
+/// the audit row tells it from an empty tunnel.
+async fn upstream_failed<C>(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    event_id: &str,
+    mut client: C,
+    started: Instant,
+) where
+    C: AsyncWrite + Unpin,
+{
+    let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+    emit_closed(
+        proxy,
+        sandbox_id,
+        reg,
+        event_id,
+        0,
+        0,
+        started.elapsed(),
+        false,
+    )
+    .await;
+}
+
+/// 9. Tell the client the tunnel is up, then splice the two streams until
+///    both directions end. `copy_bidirectional` shuts each half on EOF, so a
+///    half-close crosses in either direction (P5-8 for the mesh branch: the
+///    dialed stream's guard forwards it as a QUIC FIN). `stop`, when given,
+///    ends the tunnel early as an unclean close — the mesh branch passes the
+///    proxy's `mesh_shutdown` so the dialed stream drops at daemon shutdown.
+#[allow(clippy::too_many_arguments)]
+async fn splice<C, U>(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    event_id: &str,
+    mut client: C,
+    mut upstream: U,
+    started: Instant,
+    stop: Option<&CancellationToken>,
+) where
+    C: AsyncRead + AsyncWrite + Unpin,
+    U: AsyncRead + AsyncWrite + Unpin,
+{
     if client
         .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
         .await
@@ -328,8 +459,8 @@ pub(super) async fn serve<S>(
         emit_closed(
             proxy,
             sandbox_id,
-            &reg,
-            &event_id,
+            reg,
+            event_id,
             0,
             0,
             started.elapsed(),
@@ -344,18 +475,32 @@ pub(super) async fn serve<S>(
     // I/O error mid-stream the counts are not recoverable from this
     // primitive; we report a non-clean close with zeroed counters. A
     // counting splice that survives errors is a later refinement.
-    let (uploaded, downloaded, clean) = match copy_bidirectional(&mut client, &mut upstream).await {
-        Ok((up, down)) => (up, down, true),
-        Err(e) => {
+    let copied = match stop {
+        None => Some(copy_bidirectional(&mut client, &mut upstream).await),
+        Some(stop) => tokio::select! {
+            copied = copy_bidirectional(&mut client, &mut upstream) => Some(copied),
+            () = stop.cancelled() => None,
+        },
+    };
+    let (uploaded, downloaded, clean) = match copied {
+        Some(Ok((up, down))) => (up, down, true),
+        Some(Err(e)) => {
             tracing::warn!(error = %e, "egress tunnel copy error");
+            (0, 0, false)
+        }
+        None => {
+            tracing::info!(
+                sandbox_id = %sandbox_id.0,
+                "egress mesh tunnel ended at daemon shutdown"
+            );
             (0, 0, false)
         }
     };
     emit_closed(
         proxy,
         sandbox_id,
-        &reg,
-        &event_id,
+        reg,
+        event_id,
         uploaded,
         downloaded,
         started.elapsed(),

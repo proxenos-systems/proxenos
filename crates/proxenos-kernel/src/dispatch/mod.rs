@@ -99,7 +99,7 @@ mod recipes;
 mod routing;
 mod sandbox;
 mod shared;
-mod ssh;
+pub(crate) mod ssh;
 
 // Re-export the per-subsystem handlers + helpers so `run_dispatch`'s arms
 // (and the cross-submodule helper calls each submodule reaches through its

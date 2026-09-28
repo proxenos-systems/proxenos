@@ -26,6 +26,19 @@ it. The commit that bumps the workspace version moves those entries under a new
   mesh-status field (tag 98, field 11), which `proxenos-test-client fleet
   status` also prints.
 
+- **A sandbox can SSH to a fleet seat its recipe declares.** A sandbox
+  launched from a recipe declaring `<uuid>.mesh` (on a seat armed `on`) can
+  now run `ssh user@<uuid>.mesh`. proxd's egress proxy hands the connection to
+  the same mesh dialer the host's `ssh <uuid>.mesh` uses, never to DNS, and
+  checks the seat's host key against the host's pin store. The sandbox never
+  pins a seat: dial it once from the host first. The target admits the
+  sandbox as the dialing seat, under that seat's `ssh-admission` grant, and
+  the brokered agent signs only under an `ssh-signing` grant for the
+  destination. A sandbox holds at most 4 such connections at once. A refusal
+  is a `403` whose `network.connection_denied` reason says why:
+  `mesh_seat_unpinned`, `mesh_self_target`, `mesh_stream_limit`,
+  `mesh_unavailable` (no mesh on this seat), or a capability reason.
+
 ### Changed
 
 - **A `.mesh` destination must name exactly one fleet seat.** The `.mesh`

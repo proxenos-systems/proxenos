@@ -26,10 +26,17 @@
 //! [`NetworkPolicy`]: proxenos_capabilities::NetworkPolicy
 
 pub mod connect_parser;
+pub mod mesh;
+#[cfg(test)]
+mod mesh_tests;
 pub mod policy_registry;
 mod proxy;
 
 pub use connect_parser::{ConnectParseError, ConnectTarget, parse_connect};
+pub use mesh::{
+    MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam, MeshDialSlot,
+    MeshPrecheckRefusal, MeshTunnel,
+};
 pub use policy_registry::{PolicyRegistry, RegisteredPolicy};
 
 #[cfg(unix)]
@@ -48,6 +55,7 @@ use tokio::net::UnixListener;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 #[cfg(unix)]
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::attribution::Attribution;
 use crate::registry::EgressCapabilities;
@@ -162,6 +170,16 @@ pub struct EgressProxy {
     /// attribution, stream wrapping, or task spawn, and held through the
     /// connection's whole life.
     pub(super) inflight: Arc<Semaphore>,
+    /// The `.mesh` branch's dial seam (gortyn/5.3 P5-2c), late-bound: empty
+    /// until the daemon's mesh dialer exists, and forever on a seat without
+    /// mesh — row 6b's `mesh_unavailable`.
+    pub(super) mesh_dial: MeshDialSlot,
+    /// Ends every live `.mesh` tunnel when cancelled. A branch stream's
+    /// dialed guard is a producer on the daemon's flow-audit pump, which
+    /// shutdown drains only once every producer is gone; these tunnels run on
+    /// detached per-connection tasks nothing else stops, so without this an
+    /// open ssh session from a sandbox would hold proxd's exit forever.
+    pub(super) mesh_shutdown: CancellationToken,
 }
 
 impl std::fmt::Debug for EgressProxy {
@@ -192,7 +210,20 @@ impl EgressProxy {
             store,
             head_read_deadline: HEAD_READ_DEADLINE,
             inflight: Arc::new(Semaphore::new(MAX_INFLIGHT_EGRESS)),
+            mesh_dial: MeshDialSlot::default(),
+            mesh_shutdown: CancellationToken::new(),
         }
+    }
+
+    /// Share `slot` as this proxy's `.mesh` dial seam (gortyn/5.3 P5-2c). The
+    /// daemon builds its proxies before the mesh supervisor starts, hands each
+    /// the same slot here, and fills it once the dialer exists. `shutdown`
+    /// ends every live `.mesh` tunnel (see `mesh_shutdown`). Call immediately
+    /// after [`new`](Self::new), before the proxy is shared.
+    pub fn with_mesh_dial(mut self, slot: MeshDialSlot, shutdown: CancellationToken) -> Self {
+        self.mesh_dial = slot;
+        self.mesh_shutdown = shutdown;
+        self
     }
 
     /// Replace the connection limits with test-sized ones.
@@ -248,6 +279,7 @@ impl EgressProxy {
                     recipe_id,
                     owner,
                     ssh_dial_capability_id: egress.ssh_dial,
+                    mesh_streams: Arc::new(Semaphore::new(MESH_STREAM_LIMIT)),
                 },
             )
             .await;

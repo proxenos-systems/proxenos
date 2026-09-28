@@ -27,29 +27,34 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use uuid::Uuid;
 
 /// Dials succeed (a duplex stream + the served host keys).
-const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+pub(crate) const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
 /// `UnknownPeer`.
-const UNKNOWN: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+pub(crate) const UNKNOWN: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
 /// `Unavailable`.
-const DOWN: &str = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
+pub(crate) const DOWN: &str = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
 /// `Refused` with a REGISTERED reason.
-const REFUSING: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const REFUSING: &str = "11111111-1111-4111-8111-111111111111";
 /// `Refused` with a peer-authored, unregistered reason.
 const HOSTILE: &str = "22222222-2222-4222-8222-222222222222";
 /// `Protocol` (the empty-host_keys skew refusal).
-const SKEWED: &str = "33333333-3333-4333-8333-333333333333";
+pub(crate) const SKEWED: &str = "33333333-3333-4333-8333-333333333333";
 /// A successful dial carrying a peer-authored key outside the documented
 /// `"<type> <base64>"` shape.
-const MALFORMED_KEYS: &str = "55555555-5555-4555-8555-555555555555";
+pub(crate) const MALFORMED_KEYS: &str = "55555555-5555-4555-8555-555555555555";
 /// A successful dial whose one-byte stream buffer makes partial-write
 /// backpressure deterministic.
 const BACKPRESSURED: &str = "44444444-4444-4444-8444-444444444444";
-const KEY_A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyA";
-const KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyB";
+pub(crate) const KEY_A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyA";
+pub(crate) const KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyB";
 const HOSTILE_REASON: &str = "\u{1b}[31mpwned\u{1b}[0m";
 const PATIENCE: Duration = Duration::from_secs(5);
 
 pub(crate) type Call = (String, String, SshDialActor);
+
+/// A hook the fake runs INSIDE a dial, after the doors' local pre-checks and
+/// before the stream is handed back — how a test lands a pin-store change
+/// between the egress branch's pre-check and its verify (gortyn/5.3 P5-2c).
+type DuringDial = Box<dyn FnOnce() + Send>;
 
 /// A scripted dialer: per-uuid outcomes, rotatable host keys, the far end
 /// of every stream it hands out (in dial order), and the recorded calls.
@@ -59,6 +64,7 @@ pub(crate) struct FakeSshDialer {
     host_keys: Mutex<Vec<String>>,
     far_ends: Mutex<Vec<DuplexStream>>,
     calls: Mutex<Vec<Call>>,
+    during_dial: Mutex<Option<DuringDial>>,
 }
 
 impl FakeSshDialer {
@@ -67,12 +73,18 @@ impl FakeSshDialer {
             host_keys: Mutex::new(vec![KEY_A.to_owned()]),
             far_ends: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
+            during_dial: Mutex::new(None),
         })
     }
 
     /// Rotate the host keys the target serves from now on.
     pub(crate) fn serve(&self, keys: &[&str]) {
         *self.host_keys.lock().unwrap() = keys.iter().map(|k| k.to_string()).collect();
+    }
+
+    /// Run `hook` inside the NEXT dial only.
+    pub(crate) fn during_next_dial(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.during_dial.lock().unwrap() = Some(Box::new(hook));
     }
 
     /// The far end of the MOST RECENT dial. A dial the door refused at
@@ -146,6 +158,10 @@ impl SshDialer for FakeSshDialer {
             .lock()
             .unwrap()
             .push((peer_device_uuid.clone(), target_service, actor));
+        let hook = self.during_dial.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
         // A failed dial drops `slot` here, with the dial's work.
         match peer_device_uuid.as_str() {
             UNKNOWN => Err(SshDialError::UnknownPeer(peer_device_uuid)),
@@ -207,13 +223,18 @@ async fn start_rig(with_dialer: bool, with_pins: bool) -> Rig {
     }
 }
 
-fn dial_grant(targets: &[&str]) -> CapabilityGrant {
+pub(crate) fn dial_grant(targets: &[&str]) -> CapabilityGrant {
     CapabilityGrant::SshDial {
         target_device_uuids: targets.iter().map(|t| t.to_string()).collect(),
     }
 }
 
-fn dial_frame(req_id: u64, target: &str, service: &str, cap: &str) -> proto::ClientFrame {
+pub(crate) fn dial_frame(
+    req_id: u64,
+    target: &str,
+    service: &str,
+    cap: &str,
+) -> proto::ClientFrame {
     proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::SshDial(proto::SshDialRequest {
@@ -239,7 +260,7 @@ fn stdin_frame(bytes: &[u8]) -> proto::SshClientFrame {
     }
 }
 
-async fn mint(conn: &mut Connection, req_id: u64, grant: &CapabilityGrant) -> String {
+pub(crate) async fn mint(conn: &mut Connection, req_id: u64, grant: &CapabilityGrant) -> String {
     conn.send(&issue_capability_frame(
         req_id, grant, "session", "", "ssh-test",
     ))
@@ -260,7 +281,7 @@ async fn known_hosts(conn: &mut Connection, req_id: u64, host: &str) -> Vec<Stri
 }
 
 /// Send the dial and expect the empty OK — the mode switch.
-async fn dial_and_switch(conn: &mut Connection, req_id: u64, target: &str, cap: &str) {
+pub(crate) async fn dial_and_switch(conn: &mut Connection, req_id: u64, target: &str, cap: &str) {
     conn.send(&dial_frame(req_id, target, "", cap))
         .await
         .unwrap();
@@ -281,14 +302,14 @@ async fn recv_ssh(conn: &mut Connection) -> proto::SshServerFrame {
         .expect("connection closed before the expected frame")
 }
 
-async fn expect_closed(conn: &mut Connection) -> proto::SshClosed {
+pub(crate) async fn expect_closed(conn: &mut Connection) -> proto::SshClosed {
     match recv_ssh(conn).await.body {
         Some(proto::ssh_server_frame::Body::Closed(c)) => c,
         other => panic!("expected Closed, got {other:?}"),
     }
 }
 
-async fn expect_connection_end(conn: &mut Connection) {
+pub(crate) async fn expect_connection_end(conn: &mut Connection) {
     let end = tokio::time::timeout(PATIENCE, conn.recv::<proto::SshServerFrame>())
         .await
         .expect("connection did not close within 5s")
@@ -296,7 +317,7 @@ async fn expect_connection_end(conn: &mut Connection) {
     assert!(end.is_none(), "closed must be the final frame, got {end:?}");
 }
 
-async fn ping_answers(conn: &mut Connection, req_id: u64) {
+pub(crate) async fn ping_answers(conn: &mut Connection, req_id: u64) {
     conn.send(&proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::Ping(proto::PingRequest {})),
