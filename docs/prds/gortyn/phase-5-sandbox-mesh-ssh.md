@@ -1,7 +1,8 @@
 # PRD: gortyn/phase-5 — sandbox → mesh SSH
 
-> **Status: BUILDING (from 2026-09-27) — decisions LOCKED 2026-09-26; the
-> integration branch `gortyn/phase-5` carries the build (S1: 5.1 + 5.2).**
+> **Status: BUILDING — decisions LOCKED 2026-09-26; 5.1 (the declaration,
+> INERT) and 5.2 (pins) built 2026-09-28 on sub-PR #410 into the integration
+> branch `gortyn/phase-5` (#409), close texts below; 5.3 next.**
 > **How it got here:**
 > - Drafted 2026-09-24 at the Hermes demo's close.
 > - Fable design review the same day (§Review: 17 findings, two blockers, all
@@ -853,6 +854,174 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     unchanged. Proved against a splice that moves the check after the mint (a
     count assertion reds it), and one that drops `audit` from the refused set.
 
+*Close texts (2026-09-28, gortyn/5.1 — the declaration, INERT. Evidence
+[`results/M5.1.jsonl`](results/M5.1.jsonl), collected on CI run 36363358622 at
+`d3557861` — every lane green, Windows included; verdict MET. The record
+REFERENCES the items below by pinned line; these close texts are the
+authority. Built on sub-PR [#410](https://github.com/proxenos-systems/proxenos/pull/410)
+into the integration branch (#409). Splice run ids are panoptest
+`discriminate` / `discriminate-package` run ids (`.panoptest/runs/<id>/`),
+each run on the code head `d3557861` with ONE hand edit applied and the file
+restored from memory afterwards; every one is `kind: met` — under `expect =
+"fail"`, met means the selected test FAILED under the splice.*
+
+*The kickoff's open questions, answered by the build:*
+
+1. **Q1 (decode-lenient)** — as ruled (F1): the rule is ONE named check,
+   `NetworkPolicy::check_mesh_shape`, at the writer and use doors, never in
+   `AllowedDestination::new` or `HarnessRecipe::validate`.
+2. **Q2 (the registry signature)** — one small struct,
+   `EgressCapabilities { network_policy, ssh_dial }`, replaces the positional
+   `network_policy_cap`: a second positional parameter would cross clippy's
+   argument ceiling on the trait and all four backends, and the named fields
+   read better at the call sites.
+3. **Q3 (raw vs recipe at the create core)** — an explicit
+   `CreateOrigin::{Raw, Recipe { ssh_dial }}` argument to
+   `create_sandbox_in_process`.
+4. **Q4 (no grant plane)** — counts as `off` (F6); a row of the posture table.
+5. **Q5 (P5-2a's construction)** — nothing special: the rule is not in the
+   constructors, so the proxy tests register malformed `.mesh` rows directly.
+
+- **P5-1a — the `.mesh` shape rule, at its writer and use doors.** Shipped
+  (`4fb3c6cf`, `6035bcdb`): ONE named check in `proxenos-capabilities`,
+  `NetworkPolicy::check_mesh_shape()` (over
+  `AllowedDestination::check_mesh_shape`), returning the declared seats —
+  canonical, deduplicated, sorted. A `.mesh` row is well-formed iff it is an
+  EXACT host of one canonical hyphenated uuid label before `.mesh`
+  (`Uuid::hyphenated()` round trip, so the 32-hex, braced and URN forms
+  refuse), protocols exactly `[Ssh]`, ports `[]` or `[22]`; a glob in the
+  suffix never is. Differs from the spec: nothing; the doors are the ruled
+  list (F1, Codex F1/F2/Q5). One line per sub-obligation:
+  - *The rule.* Pinned by `mesh_shape_table` (the PRD's refused and admitted
+    rows, each refused row also beside a well-formed seat) and its twin
+    `mesh_shape_proptest` (an admitted row admits ONLY its seat, on 22, over
+    ssh, through `admits`; its generator is biased toward rows one clause
+    from well-formed, because a uniform one admits ~1 case in 200).
+    DISCRIMINATED: the protocols clause spliced out (run `20260928-010021Z-98458-000000`);
+    the ports clause (run `20260928-010034Z-98818-000000`); the glob clause (run
+    `20260928-010047Z-99084-000000`); the canonical-spelling round trip (run
+    `20260928-010101Z-99350-000000`).
+  - *Decode unchanged.* A pre-rule `*.mesh` `NetworkPolicy` row lists by
+    session and by user and its session's close revokes every capability
+    (`a_pre_rule_mesh_policy_row_lists_and_its_session_close_revokes_everything`);
+    a pre-rule recipe blob gets and lists beside an ordinary recipe
+    (`a_pre_rule_mesh_row_still_gets_and_lists`). DISCRIMINATED: the rule
+    moved into `AllowedDestination::new` reds both (run `20260928-010115Z-99689-000000`) —
+    the engine test at the session listing itself ("one pre-rule row never
+    fails the session listing"), the recipe twin already at its fixture's
+    construction, so the listing proof is the engine test's.
+  - *The recipe writer doors.* `RecipeStore::insert_recipe` (CLI and app
+    registration, default seeding) and `reseed_if_unmodified` refuse before
+    writing (`registration_refuses_a_malformed_seat_before_writing`,
+    `seeding_refuses_a_malformed_seat`,
+    `register_refuses_a_malformed_seat_over_the_wire`,
+    `reseed_refuses_a_malformed_new_shape_and_leaves_the_row`).
+    DISCRIMINATED: the insert check removed (run `20260928-010130Z-180-000000`); the reseed
+    check removed (run `20260928-010146Z-826-000000`).
+  - *The launch use door.* `resolve_launch` refuses before `recipe_launch`
+    mints anything (`a_malformed_seat_is_refused_at_resolution_and_a_well_formed_one_resolves`,
+    `a_pre_rule_mesh_recipe_is_refused_at_launch_before_any_mint`: no
+    `capability.issued`, no create). DISCRIMINATED: the check made lenient
+    (run `20260928-010154Z-1122-000000`).
+  - *The grant writer doors.* `IssueCapability` and `AttenuateCapability`'s
+    child refuse before persistence; under a legacy `*.mesh` parent the
+    lattice alone would admit `bad.mesh`
+    (`issue_refuses_a_malformed_seat_policy_before_persisting`,
+    `attenuate_under_a_legacy_parent_refuses_a_malformed_child`).
+    DISCRIMINATED: the issue door's check removed (run `20260928-010201Z-1380-000000`); the
+    attenuate door's (run `20260928-010210Z-1563-000000`).
+  - *The app's replace path.* Both descriptors checked before any removal.
+    The DISCRIMINATING fixture is the round-2 Q8 edit — a malformed original
+    to a valid replacement renamed onto another ENABLED recipe — and it
+    asserts the stored DESCRIPTOR survives
+    (`an_edit_of_a_malformed_original_to_a_valid_one_deletes_nothing`).
+    DISCRIMINATED: the original's check removed — the replacement-only
+    splice — reds it (run `20260928-010216Z-1740-000000`), and the toggle test stays
+    green under that splice, as the PRD predicted; the replacement's check
+    removed reds `an_edit_to_a_malformed_replacement_deletes_nothing` (run
+    `20260928-010221Z-1816-000000`). Deviation, recorded: the app test's daemon is
+    an in-memory stub applying the writer's own named check and the
+    enabled-name rule, because the real registry's audit log cannot be an app
+    dev-dependency (the ts-rs lane builds tests without protoc); both refusals
+    are pinned against the real store in `proxenos-recipes`.
+- **P5-1b — `recipe_launch` pre-issues exactly `SshDial{declared uuids}`.**
+  Shipped (`f0f0fdda`): a recipe with ≥ 1 seat gets ONE session-bound
+  `SshDial` over `ResolvedLaunch::fleet_seats` (the shape rule's canonical,
+  deduplicated set), labelled `recipe_launch.<name>.ssh_dial`, beside the
+  `NetworkPolicy`; the create core value-checks it against exactly the
+  declared seats, never the empty set; the id and the owner reach the
+  sandbox's `RegisteredPolicy` in-process through
+  `SandboxRegistry::create(…, EgressCapabilities)`. `recipe.launched` is
+  unchanged. The `SshDial` doc (`grant.rs`) and tag 27's proto comment name
+  the recipe pre-issue. Differs from the spec: the registry signature takes
+  a struct, not a second positional id (Q2). Pinned by
+  `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats`
+  (+1 `capability.issued` over a MEASURED non-seat baseline; the exact value,
+  label, owner and binding; the id and owner at the registry; re-checks both
+  ways, `GrantExceeded` for an undeclared seat) and
+  `registration_carries_the_owner_and_the_ssh_dial_id`. DISCRIMINATED: an
+  extra seat minted (run `20260928-010225Z-1891-000000`); a missing one (run
+  `20260928-010232Z-2079-000000`); the empty set (run `20260928-010239Z-2251-000000`); the registration
+  dropping the dial id (run `20260928-010245Z-2428-000000`). Not pinned per backend:
+  the four backends' pass-through is one shared registration call now,
+  compiled on every lane.
+- **P5-2a — the proxy claims the `.mesh` suffix.** Shipped (`23347f37`): a
+  CONNECT whose host, normalized as `matches` normalizes it, is `mesh` or
+  ends in `.mesh` never reaches `TcpStream::connect`. Row 5 judges the whole
+  request and the whole policy (canonical `<uuid>.mesh`, port 22, `Ssh`
+  admitting, every `.mesh` row well-formed) → else 403
+  `destination_not_in_policy`; a request that passes answers 403
+  `denied{mesh_unavailable}` before step 7 (row 6b; the reason appended to
+  `NETWORK_DENIAL_REASONS` and the proto comment). Differs from the spec:
+  nothing. Pinned by `a_mesh_connect_never_reaches_the_resolver` (a
+  non-uuid label, `:2222`, an `Https` label, `<uuid>.mesh.`, `<UUID>.MESH.`
+  and the canonical seat — each ADMITTED by its registered policy, each a
+  403 with its exact reason and zero `allowed`/`closed` rows) and
+  `row_five_refuses_a_mesh_request_short_of_the_whole_check` (`[Https]` on
+  22, `[Ssh]` on 2222, a `*.mesh` glob, a valid seat beside a malformed row —
+  each EXACTLY `destination_not_in_policy`). DISCRIMINATED: the claim removed
+  — the resolver is reached, 502 (run `20260928-010336Z-3424-000000`); row 5 checking the
+  host alone (run `20260928-010348Z-3637-000000`); row 5 without the whole-policy check
+  (run `20260928-010401Z-3846-000000`); row 6b removed (run `20260928-010414Z-4058-000000`).
+- **P5-9 — HCS refuses a `.mesh` destination at create.** Shipped
+  (`a7bc30d7`): `mesh_destination_refused_by_platform`, the sibling of
+  `agent_socket_refused_by_platform`, runs right after it in
+  `SandboxRegistryImpl::create`; any `.mesh` row on Windows →
+  `FeatureUnsupported` → `bad_request "feature not supported: fleet-seat
+  (.mesh) destinations are not available on the Windows backend"`. Differs
+  from the spec: nothing. Pinned by
+  `mesh_destination_platform_door_refuses_on_windows_only` — its refusing
+  arm ran on CI's Windows lane (CI run 36363358622), its admitting arm on every
+  other lane. DISCRIMINATED on this host: the platform condition dropped
+  reds the admitting arm (run `20260928-010324Z-3211-000000`); the refusing arm's
+  discriminator is the Windows lane itself, where it is the arm under test.
+  Not pinned: the call site inside `create` on Windows (no HCS rig runs
+  there); it is one line beside the agent door's.
+- **P5-12 — raw create refuses a `.mesh` destination.** Shipped
+  (`f0f0fdda`): the create core's `DnsAllowList` arm refuses ANY `.mesh` row
+  on `CreateOrigin::Raw` `bad_request` ("fleet-seat (.mesh) destinations are
+  recipe-only: declare the seat in a recipe and launch it with
+  recipe_launch") before any capability check or backend work. Differs from
+  the spec: nothing (the distinction is the explicit `CreateOrigin`, Q3).
+  Pinned by `raw_create_refuses_a_fleet_seat_destination` (a well-formed
+  seat under an `IssueCapability`-minted policy refused, nothing created;
+  the same policy without the seat creates; the recipe path at `on` is
+  P5-1b's test). DISCRIMINATED: the refusal deleted — the raw create
+  succeeds (run `20260928-010638Z-6197-000000`).
+- **P5-13 — posture: refused unless `on`, before any mint.** Shipped
+  (`f0f0fdda`): `recipe_launch` refuses a seat-declaring recipe unless
+  `Kernel.grants`' posture is `on`, after resolution and before ANY mint;
+  `audit` refuses too; no grant plane counts as `off` (F6);
+  `RecipeLaunchError::FleetSeatNeedsArmedSeat` → `bad_request` naming the
+  posture and `docs/prds/gortyn/phase-1-grant-arming-runbook.md`;
+  registration stays allowed. Differs from the spec: nothing. Pinned by
+  `a_seat_declaring_recipe_launches_only_at_posture_on` — the (no plane,
+  off, audit, on) × (seat, none) table on a per-posture rig (`harness_at`);
+  a refused row leaves `capability.issued` and the create count unchanged.
+  DISCRIMINATED: `audit` dropped from the refused set (run `20260928-010302Z-2704-000000`);
+  no plane read as `on` (run `20260928-010311Z-2871-000000`); a mint moved ahead of the
+  check (run `20260928-010317Z-3046-000000`).
+
 **5.2 — pins**
 
 - **P5-3a — a verify-only pin method.**
@@ -1026,6 +1195,65 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       - no guard: `* B` then vouches for `K.mesh`;
       - withholding instead of guarding: the verdict pin then accepts B;
       - a guard naming only `<uuid>.mesh`: `K.mesh.` then matches.
+
+*Close texts (2026-09-28, gortyn/5.2 — pins. Evidence
+[`results/M5.2.jsonl`](results/M5.2.jsonl), collected on CI run 36363358622 at
+`d3557861` with 5.1's, on the same sub-PR (#410); verdict MET. Splice run
+ids as in 5.1's block: panoptest `discriminate` runs on the code head
+`d3557861`, each `kind: met`.*
+
+- **P5-3a — a verify-only pin method.** Shipped (`f9462e9c`):
+  `SshPinStore::verify_only(device_uuid, served) -> Result<PinCheck,
+  PinError>`, `PinCheck::{Verified, Mismatch { pinned_at }, Unpinned}` — a new
+  enum rather than a `PinVerdict` arm the host door's exhaustive matches
+  would have to grow. It shares `pin_or_verify`'s served-key validation and
+  canonicalizer, reads under the store's mutex, and never writes. No entry or
+  no file is `Unpinned`; an unreadable or malformed store stays an error
+  (Codex F3). Differs from the spec: nothing. Pinned by
+  `verify_only_answers_every_row_and_never_writes` (verified, mismatch,
+  another seat pinned, absent file, malformed store, unreadable store, and
+  four invalid served sets; the store's bytes, its existence and the `ssh/`
+  directory's existence unchanged on EVERY row). DISCRIMINATED: routed
+  through `pin_or_verify` — the file gains a pin (run `20260928-010427Z-4261-000000`);
+  a read fault treated as an empty store (run `20260928-010440Z-4470-000000`).
+- **P5-3b — the guest's ssh trusts exactly the pins.** Shipped (`d3557861`):
+  the pin store is a derivation source of its OWN — `SeatPinLookup`, the
+  daemon's closure over `SshPinStore::pinned_keys`, queried once per declared
+  seat at create on the youki, AVF and Firecracker tiers — and the seat's
+  guest line is the pin line as written (`<uuid>.mesh`, canonical only). In a
+  seat-declaring policy a kept operator positive (`@cert-authority`
+  included) that would match `<uuid>.mesh` or `<uuid>.mesh.` crosses with
+  `!<uuid>.mesh,!<uuid>.mesh.` appended for EVERY declared seat — a guard,
+  never a removal (the round-3 Q10 ruling); a seat-matching hashed positive
+  is withheld; revocations cross; budget exhaustion empties the whole file,
+  pins included. `Skipped::MeshSeatUnpinned { uuid }` comes from the store's
+  STATE and WARNs "dial it once from the host (`ssh <uuid>.mesh`), then
+  relaunch"; a store fault is its own `Skipped::MeshSeatPinsUnreadable`.
+  Differs from the spec in one decided detail: the "own source" is the
+  store's read, not the pin FILE's path beside
+  `operator_known_hosts_sources`, so the lines and the WARN come from one
+  answer — the one the 5.3 pin rung will use. Pinned under the derivation's
+  own OpenSSH-equivalent matcher (per-token trust/revoked/CA sets; a verdict
+  falling back to the bare name only on a non-22 NEW) by
+  `a_declared_seat_is_trusted_by_its_pins_alone`,
+  `an_operator_revocation_refuses_a_pinned_seat_key` (a verdict, not a text
+  search), `mixed_destinations_keep_every_ordinary_lookup_and_trust_seats_only_by_pins`
+  (exact and glob, 22 and 2222, both orders; every ordinary token equals the
+  same policy's derivation without the seat),
+  `a_guarded_line_keeps_blocking_the_bare_fallback` (the Q10 verdict pin),
+  `two_seats_and_a_question_mark_pattern_stay_pins_only`,
+  `hazard_modes_do_not_loosen_beside_a_seat`,
+  `a_policy_without_a_seat_is_unchanged_and_never_reads_the_pins`,
+  `budget_exhaustion_withholds_the_pins_too` and
+  `the_seat_warnings_name_the_remedy`. DISCRIMINATED, the PRD's four: pins
+  merged into the operator text (run `20260928-010527Z-5282-000000`); no guard — `* B`
+  vouches for `K.mesh` (run `20260928-010447Z-4648-000000`); withholding instead of
+  guarding — the verdict pin accepts B (run `20260928-010501Z-4861-000000`); a guard
+  naming only `<uuid>.mesh` — `K.mesh.` matches (run
+  `20260928-010513Z-5068-000000`). And three more: exhaustion keeping the pins
+  (run `20260928-010541Z-5491-000000`); a store fault read as unpinned (run
+  `20260928-010555Z-5704-000000`); a seat's hashed positive kept (run
+  `20260928-010608Z-5916-000000`).
 
 **5.3 — the branch**
 
