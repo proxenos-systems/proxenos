@@ -697,3 +697,106 @@ async fn row_five_never_reaches_the_dialer() {
         rig.shutdown().await;
     }
 }
+
+// =============================================================================
+// P5-8: close semantics, end to end through the fake dialer
+// =============================================================================
+
+/// A REMOTE close ends the guest's tunnel: the seat's side closing (its
+/// stream's EOF) reaches the guest as EOF after every byte it sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_remote_close_ends_the_guest_tunnel() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    rig.pin(SEAT, &[KEY_A]);
+    let (mut client, status) = rig.connect_seat(SEAT).await;
+    assert!(status.contains("200"), "{status}");
+    let mut far = rig.dialer.take_far_end();
+    far.write_all(b"bye").await.unwrap();
+    drop(far);
+    let mut got = Vec::new();
+    tokio::time::timeout(PATIENCE, client.read_to_end(&mut got))
+        .await
+        .expect("the guest's tunnel ends")
+        .unwrap();
+    assert_eq!(got, b"bye", "every byte, then EOF");
+    drop(client);
+    let closed = rig.closes(1).await;
+    assert!(closed[0].clean_close);
+    assert_eq!(
+        (closed[0].bytes_uploaded, closed[0].bytes_downloaded),
+        (0, 3)
+    );
+    rig.shutdown().await;
+}
+
+/// A GUEST close ends the mesh stream, and a half-close crosses without
+/// ending the other direction: the guest shuts its write half, the seat's
+/// side reads EOF, then still delivers its reply, then closes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guest_close_ends_the_mesh_stream_and_half_closes_cross() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    rig.pin(SEAT, &[KEY_A]);
+    let (mut client, status) = rig.connect_seat(SEAT).await;
+    assert!(status.contains("200"), "{status}");
+    let mut far = rig.dialer.take_far_end();
+    client.write_all(b"last").await.unwrap();
+    client.shutdown().await.unwrap();
+    let mut up = Vec::new();
+    tokio::time::timeout(PATIENCE, far.read_to_end(&mut up))
+        .await
+        .expect("the mesh stream sees the guest's EOF")
+        .unwrap();
+    assert_eq!(up, b"last");
+    far.write_all(b"reply").await.unwrap();
+    drop(far);
+    let mut down = Vec::new();
+    tokio::time::timeout(PATIENCE, client.read_to_end(&mut down))
+        .await
+        .expect("the other direction outlives the half-close")
+        .unwrap();
+    assert_eq!(down, b"reply");
+    let closed = rig.closes(1).await;
+    assert!(closed[0].clean_close);
+    assert_eq!(
+        (closed[0].bytes_uploaded, closed[0].bytes_downloaded),
+        (4, 5)
+    );
+    rig.shutdown().await;
+}
+
+/// The byte-count caveat, asserted rather than hidden (PRD §Audit): when the
+/// splice ends in an I/O error, the proxy's `network.connection_closed`
+/// reports ZERO bytes and an unclean close even though bytes crossed — the
+/// copy primitive cannot recover its counts — while the dialer's own
+/// `ssh.stream_closed` row (the daemon's guard, which counts as bytes pass;
+/// `a_dialed_stream_close_report_lands_the_flow_audit_row_with_local_actors`)
+/// keeps the real ones. The two correlate by sandbox and time, not by counts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_errored_splice_zeroes_the_proxys_counts() {
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    rig.pin(SEAT, &[KEY_A]);
+    let (mut client, status) = rig.connect_seat(SEAT).await;
+    assert!(status.contains("200"), "{status}");
+    let mut far = rig.dialer.take_far_end();
+    client.write_all(b"hello").await.unwrap();
+    let mut up = [0u8; 5];
+    far.read_exact(&mut up).await.unwrap();
+    far.write_all(b"hi").await.unwrap();
+    let mut down = [0u8; 2];
+    client.read_exact(&mut down).await.unwrap();
+    // The seat's side vanishes; the guest reads EOF, then writes into the
+    // dead stream: the splice's upload write fails.
+    drop(far);
+    let mut rest = Vec::new();
+    client.read_to_end(&mut rest).await.unwrap();
+    let _ = client.write_all(b"more").await;
+    drop(client);
+    let closed = rig.closes(1).await;
+    assert!(!closed[0].clean_close, "the splice ended in an error");
+    assert_eq!(
+        (closed[0].bytes_uploaded, closed[0].bytes_downloaded),
+        (0, 0),
+        "the proxy's counts are zeroed on an errored close (7 bytes crossed)"
+    );
+    rig.shutdown().await;
+}
