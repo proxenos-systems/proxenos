@@ -112,3 +112,16 @@ authority to end it. An owner-scoped destroy (the `UserBound` owner reaching
 its own sandboxes, audited) would fix the orphan without widening what a
 running sandbox may do. This is an input to ADR 0031, whose durable agent
 principal is the other answer to "whose authority outlives the session".
+
+## Option 3 shipped (gortyn/phase-5, 2026-09-28)
+
+Option 3 is built. At rows 6 and 6a of the egress proxy, a
+`capability_revoked` refusal WARNs once per capability per sandbox: once for
+the `NetworkPolicy`, once for the `SshDial`. It fires for any egress, not only
+`.mesh`, and names the sandbox, the grant, the refusal's scope and the stored
+`revoke_reason`, with a conditional remedy (gortyn/5.3 P5-14, re-closed by
+its security review's U1). So a silently offline sandbox is now a logged one.
+The fork between options 1 and 2 remains, as does the lifecycle half above,
+so this entry stays open. gortyn/5.4's live legs kept the grants alive
+the way the runbook says: every leg ran `recipe launch --exec`, with ONE IPC
+session open across every step (`results/M5.4-real-fleet.md`).

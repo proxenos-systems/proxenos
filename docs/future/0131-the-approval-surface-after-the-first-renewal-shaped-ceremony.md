@@ -62,3 +62,15 @@ finding 7) are unchanged. The run compensated as before: the composer-side
 manifest, and the fingerprints read against the Mac's
 `M4.6-ceremony-{a,b}-fingerprints.txt`.
 
+
+## Seen again (the gortyn/5 fleet-ops window, 2026-09-28)
+
+The seq-9 ceremony (5 revoked, 6 added; `M5-ops-phone-approval-0{1..6}.jpg`)
+showed two of the three again (`results/M5-fleet-ops.md` finding 6):
+- a non-whole-day window renders as raw seconds, `(7159986 s)`, where a
+  whole-day one reads `(90 days)`;
+- the soft-wrap dash still lands INSIDE wrapped fingerprints
+  (`…Fw-GKcgcfYg`, `…AFm-AuY9M/KFk`).
+
+The compensation was the same: the printed old → new table and the live
+host-key fingerprints read from each target beside the diff.

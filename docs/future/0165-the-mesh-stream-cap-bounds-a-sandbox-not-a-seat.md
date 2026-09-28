@@ -1,0 +1,39 @@
+# future/0165 — The `.mesh` stream cap bounds a sandbox, not a seat
+
+> **Status:** Open
+> **Kind:** limitation
+> **Blocking:** Not blocking; the cap does what gortyn/phase-5 decision 5
+> asked. `MESH_STREAM_LIMIT = 4` bounds each sandbox's concurrent `.mesh`
+> streams, and gortyn/5.4 measured `remote-gate`'s live peak at 1, so the
+> number stands. Four things sit outside it. (a) The cap is per SANDBOX:
+> 25 or more declaring sandboxes on one dialing seat can together exhaust
+> one target's ~100 concurrent QUIC streams per connection. (b) A dead seat
+> holds a slot for up to ~60 s, until QUIC's idle timeout ends the
+> connection. (c) The dial's `open_stream` and the dial loop's enqueue have
+> no timeout, so a stalled target holds the caller and its slot. (d) There
+> is no per-target cap below the QUIC stream limit.
+> **Trigger:** a dialing seat running 25 or more declaring sandboxes, a slot
+> observed held against a stalled target, or a change to the iroh/noq
+> transport defaults (~100 streams and ~60 s were re-checked at `7d72e465`,
+> after iroh 1.2).
+> **Related:** `docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md` (P5-7, §Deferred),
+> `docs/prds/gortyn/results/M5.4-real-fleet.md` (the cap, measured),
+> [future/0122](0122-agent-forwarding-stream-cap-is-per-door-not-per-seat.md).
+
+## What was measured
+
+`remote-gate fast` from an AVF sandbox opened four `.mesh` streams, strictly
+one after another: mkdir 0.20 s, rsync 1.68 s (26.8 MB up), the gate
+175.4 s, cleanup 0.20 s. The peak is 1, from the audit's
+allowed → closed pairs; `results/M5.4.jsonl`. The live cap test held 4,
+refused the 5th `mesh_stream_limit`, and admitted a login once the four were
+released.
+
+## The fix it wants
+
+- **(a) and (d):** a per-TARGET bound on the dialing seat, below the
+  transport's stream limit. This is the same shape `future/0122` asks of
+  the agent-forwarding door.
+- **(b) and (c):** a timeout on `open_stream` and on the loop enqueue, each
+  releasing the slot. Each needs a pin that a stalled target frees the slot
+  within the bound.
