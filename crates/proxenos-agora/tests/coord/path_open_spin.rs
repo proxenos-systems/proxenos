@@ -7,18 +7,26 @@
 //! multiplies every 333 ms retry tick until the actor owns a core, every
 //! connection floods PATHS_BLOCKED-sized packets, and the queue eats RAM
 //! (upstream n0-computer/iroh #4390 / #4509; 135 GB on the mac-dev selfhost,
-//! 2026-09-18).
+//! 2026-09-18, 22 GB on 2026-09-28).
 //!
 //! RAW iroh endpoints on purpose — no Proxenos code is on the path, which is
 //! the point: the production shape (several held connections to one peer, a
 //! short-lived dial on a cadence, a relay outage) is enough.
 //!
-//! `#[ignore]`d because it FAILS on every published iroh through 1.2.0
-//! (measured: 1.0.1 spins ~65 s into the outage, 1.2.0 ~145 s; 1.0.1 with the
-//! queue deduplicated holds ≤ 6 % for the whole run). Un-ignore it in the
-//! change that lands a fixed iroh — it is that change's discriminating test.
-//! Run: `cargo nextest run -p proxenos-agora --features mesh --test coord \
-//!       relay_outage_does_not_spin --run-ignored ignored-only --no-capture`
+//! It fails on every published iroh through 1.2.0 and is the discriminating
+//! test for the workspace's vendored fix (`third_party/iroh` +
+//! `third_party/iroh-pending-open-paths-dedup.patch`). Measured on the
+//! vendored 1.2.0: ≤ 4 % of one core through the outage and recovery with
+//! the patch; 178 % 145–150 s into the outage with its one-line guard
+//! reverted (pristine 1.2.0: 191 %; 1.0.1 spun ~65 s in).
+//!
+//! `#[ignore]`d by decision (2026-09-28): it takes 3.5–5 minutes, and between
+//! re-vendors the drift check holds the patched source byte-for-byte, so a
+//! per-PR run would re-prove an unchanged tree. Run it BY HAND at every
+//! re-vendor — both ways, patch in and patch reverted — and against any
+//! upstream release that claims the fix before the vendor is dropped:
+//! `cargo nextest run -p proxenos-agora --run-ignored only \
+//!       -E 'test(relay_outage_does_not_spin)' --no-capture`
 
 use std::time::{Duration, Instant};
 
@@ -93,7 +101,7 @@ async fn assert_idle(phase: &str, windows: u32) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "fails on every published iroh through 1.2.0 — future/0121 part A"]
+#[ignore = "3.5-5 min; run by hand at every iroh re-vendor — future/0121 part A"]
 async fn relay_outage_does_not_spin() {
     let server = relay("127.0.0.1:0".parse().expect("loopback")).await;
     let relay_addr = server.http_addr().expect("plain-HTTP listener bound");
