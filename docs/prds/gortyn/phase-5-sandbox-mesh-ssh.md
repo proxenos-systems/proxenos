@@ -1,8 +1,10 @@
 # PRD: gortyn/phase-5 — sandbox → mesh SSH
 
 > **Status: BUILDING — decisions LOCKED 2026-09-26; 5.1 (the declaration,
-> INERT) and 5.2 (pins) built 2026-09-28 on sub-PR #410 into the integration
-> branch `gortyn/phase-5` (#409), close texts below; 5.3 next.**
+> INERT) and 5.2 (pins) built 2026-09-28 on sub-PR #410, and 5.3 (the branch)
+> the same day on sub-PR #411, into the integration branch `gortyn/phase-5`
+> (#409), close texts below; 5.3's ship gate — the code-complete security
+> review — next.**
 > **How it got here:**
 > - Drafted 2026-09-24 at the Hermes demo's close.
 > - Fable design review the same day (§Review: 17 findings, two blockers, all
@@ -1434,6 +1436,212 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
   - *Pin:* `ssh_dial_refusals_come_before_any_mode_switch` gains the row (the
     code AND the message, then a `Ping` still answers). It is proved against a
     splice that removes the rung.
+
+*Close texts (2026-09-28, gortyn/5.3 — the branch. Evidence
+[`results/M5.3.jsonl`](results/M5.3.jsonl), collected on CI run 36379423790 at
+`afbda3b7` — every lane green, Windows included; verdict MET. The record
+REFERENCES the items below by pinned line; these close texts are the
+authority. Built on sub-PR [#411](https://github.com/proxenos-systems/proxenos/pull/411)
+into the integration branch (#409); `scripts/gate.sh fast` passed at each of
+its 8 commits, the full gate and `gate.sh win` at the head. Splice run ids are
+panoptest `discriminate` run ids (`.panoptest/runs/<id>/`), each run on tree
+`0d04ef90` — byte-identical to the code head `afbda3b7`, whose commits differ
+from the splices' only in their messages — with ONE hand edit applied and the
+file restored with `git checkout` afterwards; every one is `kind: met`, and
+each run failed exactly the tests it selected. The splices are scripted in
+`.claude/gortyn-5.3-s2/splices.py` (gitignored), one exact-text edit each.*
+
+*The kickoff's open questions, answered by the build:*
+
+6. **Q6 (the self-dial, measured before either rung)** — the dial arm treats
+   this seat's own uuid as a member: it resolves an audience (itself) and
+   spawns the leg, and iroh refuses at once with `Unreachable("mesh dial:
+   Connecting to ourself is not supported")`, which the daemon maps to
+   `Unavailable` — the host door answered a misleading `unavailable`. Pinned
+   as a measurement by
+   `an_ssh_dial_for_this_seats_own_uuid_spawns_a_leg_the_transport_refuses`
+   (`proxenos-mesh`, `--features mesh`). The two-door table's self row: host
+   `bad_request` (P5-15), branch `mesh_self_target`; neither dials.
+7. **Q7 (the served keys)** — `SshDialed.host_keys` carries them from the
+   admission's `SshAccepted`; the adapter runs `verify_only` on them right
+   after the dial, exactly where the host door runs `pin_or_verify`.
+8. **Q8 (where the cap and the once-flag live)** — `RegisteredPolicy`, as
+   `mesh_streams: Arc<Semaphore>` and `revoked_warned: Arc<AtomicBool>`,
+   created at the ONE registration and shared by every clone `get` hands
+   out. `unregister` drops the entry; a live or orphaned stream's slot is an
+   OWNED permit holding its own `Arc`, so it returns to the dropped entry's
+   semaphore harmlessly.
+9. **Q9 (the seam's signature and the permit)** — the permit rides
+   `SshDialer::open_ssh` as `slot: Option<OwnedSemaphorePermit>` (the host
+   door passes `None`); `MeshSshDialer` keeps the enqueue in the caller's
+   future and moves the slot into the detached post-enqueue task and then the
+   stream guard. The ADAPTER owns the pin rungs: `MeshDialSeam::precheck`
+   (self, `pinned_keys`) and `dial` (open, then `verify_only`), returning only
+   a verified stream; the sandbox crate names no kernel type.
+10. **Q10 (one fake, both doors)** — the adapter lives in `proxenos-kernel`
+    (`ssh_egress::EgressMeshAdapter`), so the kernel's integration binary
+    holds ONE rig: the IPC harness (the host door) and a real `EgressProxy`
+    whose seam is the adapter over the SAME `FakeSshDialer`, `SshPinStore`
+    and `GrantPlane` (`mesh_branch.rs`).
+
+- **P5-2b — the per-CONNECT `SshDial` rung.** Shipped (`c7ef2325`): row 6a
+  re-checks the registry-held `SshDial` on every `.mesh` CONNECT for EXACTLY
+  `SshDial{[seat]}`, the canonical seat row 5 admitted; `calling_session` is
+  the registered session and `calling_sandbox` is set; no ownership
+  pre-check (the id is the registry's); no id registered answers
+  `policy_disagrees_with_capability`; a refusal maps through `denial_reason()`
+  to a 403 before step 7. Differs from the spec: nothing. Pinned by
+  `row_6a_refuses_a_seat_with_no_registered_ssh_dial`,
+  `row_6a_requires_exactly_the_requested_seat` (K and K2 declared, the
+  authority for K only: K2 refused, K admitted) and
+  `row_6a_refuses_the_next_connect_once_the_ssh_dial_is_revoked` (the NEXT
+  CONNECT is `capability_revoked` while the `NetworkPolicy` stays live, and
+  the rung's `capability.checked` row names the sandbox) — each refusal a
+  `denied` row with zero `allowed`. DISCRIMINATED: the empty required set, the
+  P4-34b red — K2 passes (run `20260928-024748Z-4973-000000`); the rung skipped
+  (run `20260928-024757Z-5185-000000`).
+- **P5-2c — the dial seam, the adapter, and the local rungs.** Shipped
+  (`d83e1ac3`; the table in `afbda3b7`): the one-implementer
+  `MeshDialSeam` (`precheck` + `dial`) in `proxenos-sandbox`, late-bound
+  through `MeshDialSlot` and filled in `main` beside `kernel.ssh_dialer`; the
+  adapter `EgressMeshAdapter` over the host door's dialer, pin store and
+  grant plane; rows 6b–6d each a 403 before step 7 with no mesh contact;
+  step 8 the dial, then `verify_only`. Differs from the spec in one decided
+  detail: the adapter lives in `proxenos-kernel`, not `proxenos-daemon` —
+  every input is a kernel type, and one rig drives both doors (Q10). One
+  line per sub-obligation:
+  - *Row 6b, the seam unset.* `mesh_unavailable`, pinned by
+    `row_6b_refuses_with_no_seam_installed` and `two_door_seam_unset`.
+    DISCRIMINATED: the rung's refusal mislabelled (run
+    `20260928-024807Z-5389-000000`); that an unset seam never reaches the
+    resolver was 5.1's splice (run `20260928-010414Z-4058-000000`).
+  - *Rows 6c and 6d, before step 7 and before any dial.* The proxy's share:
+    `the_local_rungs_refuse_before_allowed_and_never_dial` (each pre-check
+    refusal its reason — `mesh_self_target`, `mesh_seat_unpinned`, a store
+    fault `internal` — zero `allowed`, zero dials, no slot taken). The
+    adapter's, over the fake and a real pin store:
+    `an_unpinned_seat_is_refused_before_any_dial_and_never_pinned`,
+    `a_pin_store_fault_is_internal_before_any_dial`,
+    `the_seats_own_device_is_refused_before_any_dial`, and
+    `no_own_seat_uuid_skips_the_self_rung` (Codex F6: no grant plane, and an
+    unenrolled one, each reach the dialer). DISCRIMINATED: the pre-check
+    skipped (run `20260928-024818Z-5602-000000`); `allowed` written before the
+    local rungs (run `20260928-024832Z-5813-000000`); the self rung removed (run
+    `20260928-024841Z-6026-000000`); an absent own uuid taken as self (run
+    `20260928-024851Z-6230-000000`); the unpinned rung removed (run
+    `20260928-024856Z-6406-000000`); a pin-read fault taken as an absent pin (run
+    `20260928-024901Z-6574-000000`).
+  - *Step 8.* `step_8_refuses_after_the_dial_and_never_writes_a_pin` (a
+    mismatch, the pin removed and the store corrupted between pre-check and
+    verify, invalid served material: each a 502 after `allowed` with an
+    unclean zero-byte close, the admitted stream DROPPED — the fake's far end
+    reads EOF — and the pin file unchanged), `a_dial_error_is_a_502_after_allowed`,
+    `a_failed_mesh_dial_is_a_502_after_allowed_with_an_unclean_zero_byte_close`,
+    and a declared seat splicing both ways
+    (`a_declared_seat_splices_through_the_seam`,
+    `a_pinned_seat_dials_with_the_sandboxs_principal_and_splices`).
+    DISCRIMINATED: verification through `pin_or_verify` — the removed pin is
+    re-pinned (run `20260928-024906Z-6746-000000`); verification skipped (run
+    `20260928-024912Z-6923-000000`).
+  - *Row 5 through the dialer (the Codex review's Q4).*
+    `row_five_never_reaches_the_dialer`: 5.1's four cases, now with a pinned
+    seat and a live seam, each EXACTLY `destination_not_in_policy` with zero
+    opens. DISCRIMINATED: row 5 judging the host alone (run
+    `20260928-024917Z-7091-000000`).
+  - *The two-door table, against both doors.* Nine `two_door_*` tests, one
+    rig, one fake, one pin store: the one trust-policy divergence (unpinned:
+    the branch refuses and never pins, the host door dials and pins, after
+    which the branch admits), self, seam unset, dial errors, mismatch,
+    pin-store fault, the branch-only cap, the capability each door checks,
+    and each door's precedence where two faults coincide (self or no seam
+    plus a non-covering capability: host `bad_request` / `unavailable`,
+    branch `policy_disagrees_with_capability` both times). DISCRIMINATED: the
+    branch's ladder reordered, 6a after the local rungs (run
+    `20260928-024928Z-7302-000000`); the rung splices above also red their
+    rows (the cap, the seam, self, unpinned, the fault, the mismatch, and
+    P5-15's).
+  - *Shutdown — found in-build, beyond the spec.* The adapter holds the
+    dialer WEAKLY (the kernel stays its one owner, so the flow-audit drain
+    still ends) and a live `.mesh` tunnel ends at daemon shutdown (the
+    proxy's `mesh_shutdown`, the mesh leg only). Pinned by
+    `host_door_e2e::a_configured_host_door_binds_beside_the_ipc_socket_refuses_unarmed_and_unlinks`
+    (proxd exits with mesh configured) and
+    `a_live_mesh_tunnel_ends_at_daemon_shutdown`. DISCRIMINATED: a strong
+    reference outliving the kernel — "proxd did not exit within 45s" (run
+    `20260928-025104Z-8800-000000`); the tunnel not ended (run
+    `20260928-025047Z-8583-000000`).
+- **P5-4 — attribution.** Shipped (`557d2704`): `SshDialer::open_ssh` takes
+  one `SshDialActor { user, session, sandbox }`; the branch passes (owner,
+  registered session, sandbox) and the host door no sandbox, so the dialer's
+  `ssh.stream_closed` row carries `actor_sandbox` for a branch stream and
+  NULL for the host door; the target still attributes by device uuid only.
+  `future/0150`'s signing half: `SigningRequest.sandbox` → the verdict's
+  attribution → both `grant.*` `build_event` calls, the local door passing
+  its LISTENER's sandbox. Differs from the spec: a parameter struct rather
+  than a third positional argument. The egress-grant half stays open;
+  `future/0150` records the split. Pinned by
+  `a_branch_dial_row_carries_its_sandbox` (through the production
+  composition), every dialed-row test's host-door NULL (`sole_with_actors`
+  checks the whole tuple), the fake's recorded actor on both doors, and
+  `a_sandboxs_signing_verdict_rows_carry_its_sandbox` (a served sign's
+  `grant.allowed` and a verdict-refused sign's `grant.denied`).
+  DISCRIMINATED: the pump passing `None` for `actor_sandbox` (run
+  `20260928-024706Z-3982-000000`); the local door sending no sandbox (run
+  `20260928-024712Z-4253-000000`).
+- **P5-7 — the per-sandbox `.mesh` stream cap.** Shipped (`184e43e2`,
+  `d83e1ac3`): `MESH_STREAM_LIMIT = 4`, the last local rung (6e), a 403
+  `mesh_stream_limit` before step 7, never queued; `RegisteredPolicy`'s
+  shared `Arc<Semaphore>`; the owned permit rides `open_ssh` into
+  `MeshSshDialer`'s detached post-enqueue task and then the stream guard
+  (Q1). Released on close, on any step-8 refusal, and at once for a caller
+  cancelled before the enqueue. Differs from the spec: nothing; 4 stays a
+  hypothesis until 5.4 measures `remote-gate`'s peak live, and the PRD's
+  residuals stand (≥ 25 declaring sandboxes can still exhaust one target's
+  ~100 QUIC streams; a dead seat holds a slot up to ~60 s). Pinned by
+  `the_fifth_concurrent_mesh_stream_is_refused_and_a_close_frees_a_slot`
+  (the 5th never dialed; ordinary egress unaffected; 6d wins where both
+  refuse; a close frees a slot), `a_second_sandbox_is_unaffected_by_the_firsts_cap`,
+  `a_destroyed_sandbox_with_a_live_stream_leaks_no_slot`,
+  `two_door_the_cap_is_the_branchs_alone`, and the daemon's
+  `a_slot_cancelled_after_enqueue_stays_held_until_the_orphaned_stream_drops`,
+  `a_slot_cancelled_before_enqueue_frees_at_once` and
+  `a_failed_dial_releases_its_slot_and_an_admitted_stream_holds_it`.
+  DISCRIMINATED: the slot dropped with the caller (run
+  `20260928-024718Z-4431-000000`); a pre-enqueue slot held by a detached owner
+  of the whole open (run `20260928-024724Z-4599-000000`); the cap removed (run
+  `20260928-024731Z-4756-000000`).
+- **P5-8 — close semantics.** Shipped (`dbbe2418`; no code change — the
+  wire already propagates half-closes): a remote close ends the guest tunnel
+  after every byte; a guest half-close reaches the seat as EOF while the
+  other direction still delivers; an errored splice reports 0/0 unclean in
+  `network.connection_closed` although bytes crossed, while the dialer's own
+  flow row keeps real counts — the caveat asserted, not hidden. Differs from
+  the spec: nothing. Pinned by `a_remote_close_ends_the_guest_tunnel`,
+  `a_guest_close_ends_the_mesh_stream_and_half_closes_cross` and
+  `an_errored_splice_zeroes_the_proxys_counts`, each through the fake
+  dialer. DISCRIMINATED: a first-EOF-wins splice (run
+  `20260928-024939Z-7505-000000`); EOF never propagated (run
+  `20260928-024953Z-7717-000000`).
+- **P5-14 — the revoked-authority WARN.** Shipped (`63843317`): at rows 6
+  and 6a, a `capability_revoked` refusal WARNs once per sandbox — any
+  egress, not only `.mesh` — naming the sandbox, the capability and the
+  remedy (`future/0073`); the once-flag is `RegisteredPolicy`'s shared
+  `revoked_warned`, dropped with the entry at `unregister`. No audit or wire
+  change. Differs from the spec: nothing. Pinned by
+  `a_revoked_sandbox_warns_once_and_other_refusals_never` (two row-6 and two
+  row-6a revocations, one WARN each; a 6a `policy_disagrees_with_capability`
+  and a row-5 refusal, none). DISCRIMINATED: a WARN per CONNECT (run
+  `20260928-025011Z-7943-000000`); a WARN for any refusal at those rungs (run
+  `20260928-025025Z-8153-000000`).
+- **P5-15 — the host door refuses its own seat.** Shipped (`3c365a50`):
+  tag 102 refuses this seat's own device `bad_request` after the UUID and
+  service rungs and before the seam; a seat that cannot name itself skips
+  the rung; the same `is_own_seat` as the branch's row 6c. Measured first
+  (Q6): the door answered `unavailable`. Differs from the spec: nothing; the
+  normative ladder text is P5-10's. Pinned by
+  `ssh_dial_refusals_come_before_any_mode_switch` (the code AND the message,
+  with a non-covering capability, then a `Ping`) and `two_door_self_target`.
+  DISCRIMINATED: the rung removed (run `20260928-025035Z-8370-000000`).
 
 **Fleet-ops window**
 

@@ -11,7 +11,7 @@
 //! transport bytes and counts them; it cannot read them.
 
 use super::*;
-use crate::ssh::{PinError, PinVerdict, SshDialError, SshStream};
+use crate::ssh::{PinError, PinVerdict, SshDialActor, SshDialError, SshStream};
 use std::path::Path;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -42,7 +42,8 @@ pub(crate) const UNREGISTERED_REFUSAL_REASON: &str = "unregistered_refusal_reaso
 /// the dispatch loop). Every refusal answers an Error frame BEFORE any
 /// switch and returns `Ok(false)` with the connection still in RPC mode —
 /// the ladder order is normative (`invariants.md` §Mesh): uuid → service →
-/// dial seam → pin store → capability → dial → pin.
+/// self (gortyn/5.3 P5-15) → dial seam → pin store → capability → dial →
+/// pin.
 pub(crate) async fn handle_ssh_dial(
     ctx: &mut DispatchCtx<'_>,
     req: proto::SshDialRequest,
@@ -78,6 +79,22 @@ pub(crate) async fn handle_ssh_dial(
             request_id,
             error_codes::BAD_REQUEST,
             "target_service is not a known fleet-SSH service",
+        )
+        .await?;
+        return Ok(false);
+    }
+    // gortyn/5.3 P5-15: this seat's own device, refused before the seam —
+    // a seat dialing itself is refused at both ends (gortyn/phase-4's
+    // doctrine; the agent door's `refuse_forward_seat_if_local`). Without it
+    // the mesh answered a misleading `unavailable` (the transport refuses to
+    // connect to its own endpoint). A seat that cannot name itself skips the
+    // rung; the dial decides.
+    if crate::ssh_egress::is_own_seat(kernel.grants.as_deref(), &target) {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "target_device_uuid is this seat's own device; a seat never dials itself",
         )
         .await?;
         return Ok(false);
@@ -131,8 +148,16 @@ pub(crate) async fn handle_ssh_dial(
         .open_ssh(
             target.clone(),
             service.to_owned(),
-            Some(user_id),
-            Some(session_id),
+            SshDialActor {
+                user: Some(user_id),
+                session: Some(session_id),
+                // The host door dials for the operator's session, never for
+                // a sandbox: its flow row keeps `actor_sandbox` NULL.
+                sandbox: None,
+            },
+            // No per-door stream cap: the cap is the egress branch's alone,
+            // whose untrusted caller is a sandbox (gortyn/phase-5 decision 5).
+            None,
         )
         .await
     {
@@ -312,7 +337,7 @@ pub(crate) fn pin_mismatch_message(target: &str, pinned_at: &str, path: &Path) -
     )
 }
 
-fn pin_fault_message(err: &PinError) -> String {
+pub(crate) fn pin_fault_message(err: &PinError) -> String {
     format!("ssh host-key pin store fault: {err}")
 }
 

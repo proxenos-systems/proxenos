@@ -26,6 +26,27 @@ it. The commit that bumps the workspace version moves those entries under a new
   mesh-status field (tag 98, field 11), which `proxenos-test-client fleet
   status` also prints.
 
+- **A sandbox can SSH to a fleet seat its recipe declares.** A sandbox
+  launched from a recipe declaring `<uuid>.mesh` (on a seat armed `on`) can
+  now run `ssh user@<uuid>.mesh`. proxd's egress proxy hands the connection to
+  the same mesh dialer the host's `ssh <uuid>.mesh` uses, never to DNS, and
+  checks the seat's host key against the host's pin store. The sandbox never
+  pins a seat: dial it once from the host first. The target admits the
+  sandbox as the dialing seat, under that seat's `ssh-admission` grant, and
+  the brokered agent signs only under an `ssh-signing` grant for the
+  destination. A sandbox holds at most 4 such connections at once. A refusal
+  is a `403` whose `network.connection_denied` reason says why:
+  `mesh_seat_unpinned`, `mesh_self_target`, `mesh_stream_limit`,
+  `mesh_unavailable` (no mesh on this seat), or a capability reason.
+
+- **proxd says once why a sandbox lost its egress.** A sandbox's network
+  capabilities are bound to the session that launched it, so when that
+  session closes, every connection the sandbox then makes is refused
+  `capability_revoked` — silently, apart from the audit rows. proxd now logs
+  one WARN per sandbox naming the cause and the remedy: relaunch it from a
+  session that stays open
+  ([future/0073](docs/future/0073-session-bound-network-policy-outlives-nothing.md)).
+
 ### Changed
 
 - **A `.mesh` destination must name exactly one fleet seat.** The `.mesh`
@@ -52,6 +73,19 @@ it. The commit that bumps the workspace version moves those entries under a new
   destinations keep working exactly as before. A seat the host has not pinned
   gets a proxd WARN at launch: dial it once from the host (`ssh <uuid>.mesh`),
   then relaunch.
+- **A sandbox's signing verdicts name the sandbox in the audit log.** When a
+  sandbox signs through its brokered SSH agent, the `grant.allowed` and
+  `grant.denied` rows now carry that sandbox in `actor_sandbox`; before, they
+  joined to it only by sitting next to its `agent.request` row. The same
+  column is set on the dialer's `ssh.stream_closed` row for a stream a sandbox
+  opens to a fleet seat. The inference endpoint's egress-grant rows still name
+  no sandbox ([future/0150](docs/future/0150-grant-denied-rows-carry-no-actor-sandbox.md)).
+  Nothing to do.
+- **Dialing your own seat over fleet SSH is refused as a mistake.**
+  `ssh <this seat's uuid>.mesh` on the host used to answer `unavailable`,
+  because the mesh cannot connect a seat to itself; it now answers
+  `bad_request` ("a seat never dials itself") before anything is dialed. A
+  sandbox's CONNECT to its own seat is refused `mesh_self_target`.
 - **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
   When every pool for the requested model sits on a peer that is asleep or
   offline, the inference endpoint answers `503` naming the peer (for example

@@ -48,3 +48,21 @@ ssh-signing-mac-dev-github-2}` row (257436, 257719, 257739) has an empty
 `actor_sandbox`; the adjacent `agent.request{served, userauth}` names the sandbox. So
 the gap covers allowed verdicts at the signing site as well as denials, and the fix
 above should stamp both.
+
+## The signing half is fixed; the egress half stays open (gortyn/5.3, 2026-09-27)
+
+gortyn/phase-5 P5-4 threads the requesting sandbox through the signing site:
+`SigningRequest.sandbox` → the verdict's attribution → both `build_event`
+calls, so a sandbox's `grant.allowed` and `grant.denied{ssh-signing}` rows now
+carry `actor_sandbox` (the local door passes its listener's sandbox; the mesh
+tenant passes none, its requester being a peer seat). Pinned by
+`a_sandboxs_signing_verdict_rows_carry_its_sandbox` (daemon `agent::tests`).
+
+The egress-grant half is NOT threadable the same way, so this entry stays
+open for it. `EgressOp` (`crates/proxenos-endpoint/src/egress_grant.rs`)
+carries no sandbox; it is built on the unauthenticated serve path, and the
+all-`None` actor shape is pinned by a test in `daemon/src/grants/egress.rs`.
+A fix there first has to carry the sandbox into the op, which is a change to
+the endpoint crate this phase does not make. The ssh-admission and mesh-agent
+sites attribute a REMOTE requester in-payload by design and are not part of
+this gap.

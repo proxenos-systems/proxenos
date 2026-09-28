@@ -707,6 +707,12 @@ async fn main() -> anyhow::Result<()> {
         });
 
     let ssh_pins = Arc::new(proxenos_kernel::ssh::SshPinStore::new(&state_dir));
+    // gortyn/5.3 P5-2c: the egress proxy's `.mesh` dial seam, late-bound like
+    // `kernel.ssh_dialer` — every proxy is built below with this slot, and the
+    // mesh block fills it beside the dialer. Until then (and forever on a
+    // seat whose mesh never comes up) a `.mesh` CONNECT answers
+    // `mesh_unavailable`.
+    let mesh_dial_slot = proxenos_sandbox::egress::MeshDialSlot::default();
 
     // gortyn/3.2 + 3.3: the sandbox SSH-agent door, ONE broker handed to
     // every Unix sandbox backend (the container backend, Firecracker, AVF)
@@ -788,12 +794,15 @@ async fn main() -> anyhow::Result<()> {
         // accept-loop JoinHandle is detached on drop — tokio keeps the
         // task running for the daemon's lifetime.
         let egress_socket_path = state_dir.join("egress.sock");
-        let egress = Arc::new(EgressProxy::new(
-            capabilities.clone(),
-            audit.clone(),
-            attribution.clone(),
-            sandbox_store.clone(),
-        ));
+        let egress = Arc::new(
+            EgressProxy::new(
+                capabilities.clone(),
+                audit.clone(),
+                attribution.clone(),
+                sandbox_store.clone(),
+            )
+            .with_mesh_dial(mesh_dial_slot.clone(), shutdown.clone()),
+        );
         egress
             .bind_uds(&egress_socket_path)
             .await
@@ -976,12 +985,15 @@ async fn main() -> anyhow::Result<()> {
             // `bind_uds`'d: macOS egress is vsock-only (ADR-0007), so
             // `create()` installs a per-VM listener on EGRESS_VSOCK_PORT
             // for each `DnsAllowList` sandbox and routes connections here.
-            let egress = Arc::new(EgressProxy::new(
-                capabilities.clone(),
-                audit.clone(),
-                attribution.clone(),
-                sandbox_store.clone(),
-            ));
+            let egress = Arc::new(
+                EgressProxy::new(
+                    capabilities.clone(),
+                    audit.clone(),
+                    attribution.clone(),
+                    sandbox_store.clone(),
+                )
+                .with_mesh_dial(mesh_dial_slot.clone(), shutdown.clone()),
+            );
             let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
                 state_dir: state_dir.clone(),
                 store: sandbox_store,
@@ -1058,13 +1070,19 @@ async fn main() -> anyhow::Result<()> {
             let attribution = Arc::new(Attribution::new());
             let paths = guest_image_paths(&state_dir);
             // NOT bind_uds'd — Windows egress is HvSocket-only (the per-UVM
-            // 52001 listener installed in create()), the macOS pattern.
-            let egress = Arc::new(EgressProxy::new(
-                capabilities.clone(),
-                audit.clone(),
-                attribution.clone(),
-                sandbox_store.clone(),
-            ));
+            // 52001 listener installed in create()), the macOS pattern. The
+            // `.mesh` slot is shared for uniformity only: HCS refuses a `.mesh`
+            // destination at create (gortyn/5.1 P5-9), so no Windows sandbox
+            // registers a policy that reaches the branch.
+            let egress = Arc::new(
+                EgressProxy::new(
+                    capabilities.clone(),
+                    audit.clone(),
+                    attribution.clone(),
+                    sandbox_store.clone(),
+                )
+                .with_mesh_dial(mesh_dial_slot.clone(), shutdown.clone()),
+            );
             // M12.5b: the control-service bind SDDL is finalized. The backend
             // appends the daemon's OWN user SID at create() time (the slice-A E1
             // finding: the user SID is enabled in the token elevated OR per-user,
@@ -1851,12 +1869,22 @@ async fn main() -> anyhow::Result<()> {
         // is on (the mesh_status discipline, NOT gated on serve_ssh: a
         // dialer-only seat is legal; the ALPN offer gates only the SERVING
         // side).
-        let _ = kernel
-            .ssh_dialer
-            .set(std::sync::Arc::new(ssh::MeshSshDialer::new(
-                supervisor.ssh_client(),
-                ssh_flow_audit.clone(),
-            )));
+        let ssh_dialer: std::sync::Arc<dyn proxenos_kernel::ssh::SshDialer> = std::sync::Arc::new(
+            ssh::MeshSshDialer::new(supervisor.ssh_client(), ssh_flow_audit.clone()),
+        );
+        // gortyn/5.3 P5-2c: the egress branch dials through the SAME dialer
+        // and pin store as the host door — two doors, one dialer — so it goes
+        // live exactly where the host door does. The adapter holds the dialer
+        // weakly: the kernel stays its one owner, so dropping the kernel at
+        // shutdown still releases the flow-audit producer the drain waits on.
+        let _ = mesh_dial_slot.set(std::sync::Arc::new(
+            proxenos_kernel::ssh_egress::EgressMeshAdapter::new(
+                &ssh_dialer,
+                ssh_pins.clone(),
+                Some(grant_plane.clone()),
+            ),
+        ));
+        let _ = kernel.ssh_dialer.set(ssh_dialer);
         // gortyn/4.3: the forwarding door's dial seam — wired whenever mesh
         // is on, like the ssh one and for its reason: a dialer-only seat is
         // legal, and `serve_agent` gates only the SERVING side.

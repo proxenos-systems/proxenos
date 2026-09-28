@@ -36,6 +36,15 @@ impl SandboxEvents {
         }
     }
 
+    /// Record events whose target is exactly `target` — for a test module
+    /// that is not the emitting module's own `tests` child.
+    pub(crate) fn for_target(target: &'static str) -> Self {
+        Self {
+            target,
+            events: Mutex::new(Vec::new()),
+        }
+    }
+
     /// Every recorded `(level, sandbox_id)` pair, in emission order.
     pub(crate) fn snapshot(&self) -> Vec<(tracing::Level, String)> {
         self.events.lock().unwrap().clone()

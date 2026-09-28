@@ -39,6 +39,7 @@ use proxenos_grants::{ClassOperation, DenyReason, GrantClass, Requester, SignKin
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh_cert::AuthorizedSet;
 use proxenos_proto::audit as audit_proto;
+use proxenos_types::SandboxId;
 use std::sync::Arc;
 
 use super::refusal_budget::{PeerRefusalGate, RowVerdict};
@@ -158,6 +159,11 @@ pub(crate) struct SigningRequest<'a> {
     /// This travels into the detached verdict task so cancellation cannot
     /// split a denial event. Absent for the local door.
     pub denial_request: Option<DenialRequest>,
+    /// The sandbox whose agent listener carried the request — the verdict
+    /// rows' `actor_sandbox` (gortyn/5.3 P5-4, `future/0150`'s signing half).
+    /// The listener attributes it at create, never a byte of the request.
+    /// `None` on the mesh tenant, whose requester is a peer seat.
+    pub sandbox: Option<SandboxId>,
 }
 
 /// The operation's strings, owned — what crosses into the spawned task.
@@ -323,6 +329,7 @@ pub(crate) async fn signing_verdict_holding(
         advisory,
         budget: request.budget,
         denial_request: request.denial_request,
+        sandbox: request.sandbox,
     };
     let now = request.now;
     let set = request.set;
@@ -393,6 +400,8 @@ struct Attribution {
     /// The mesh tenant's per-(peer, reason) refusal-row budget, or `None`.
     budget: Option<PeerRefusalGate>,
     denial_request: Option<DenialRequest>,
+    /// [`SigningRequest::sandbox`]: both `grant.*` rows' `actor_sandbox`.
+    sandbox: Option<SandboxId>,
 }
 
 /// Audit the signing verdict and translate it for the caller.
@@ -414,6 +423,7 @@ async fn record_signing(
         advisory,
         budget,
         denial_request,
+        sandbox,
     } = attribution;
     match verdict {
         Verdict::Allow { grant_id } => {
@@ -430,7 +440,7 @@ async fn record_signing(
                     None,
                     None,
                     None,
-                    None,
+                    sandbox,
                 ))
                 .await;
             SigningDecision {
@@ -500,7 +510,7 @@ async fn record_signing(
                         None,
                         None,
                         None,
-                        None,
+                        sandbox,
                     ))
                     .await;
                 if let Some(DenialRequest {

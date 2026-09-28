@@ -87,7 +87,7 @@ impl Harness {
     /// seeded with NO subject — the state of a seat whose `users` table was
     /// empty at boot, which is the only state in which the handshake's latch
     /// is observable.
-    async fn start_with_grant_plane() -> Self {
+    pub(crate) async fn start_with_grant_plane() -> Self {
         Self::start_inner(true, None, HarnessSeams::default()).await
     }
 
@@ -2030,7 +2030,7 @@ const GRANT_SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
 /// record's `seat_device_uuid` (the phone's signed statement) are different
 /// facts, and a projection that conflated them would be indistinguishable from
 /// a correct one if the fixture used a single uuid for both.
-const GRANT_LOCAL_SEAT: &str = "00000000-0000-4000-8000-0000000010ca";
+pub(crate) const GRANT_LOCAL_SEAT: &str = "00000000-0000-4000-8000-0000000010ca";
 const GRANT_PEER: &str = "00000000-0000-4000-8000-00000000bee2";
 const GRANT_USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 
@@ -2038,7 +2038,7 @@ const GRANT_USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 /// fixed constant, because the handler samples the real clock too — a frozen
 /// fixture `NOW` would put every record's window on the wrong side of the
 /// verdict the moment the constant drifted past the calendar.
-fn grant_now() -> u64 {
+pub(crate) fn grant_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -2048,7 +2048,7 @@ fn grant_now() -> u64 {
 /// Enrol the harness's endpoint as [`GRANT_LOCAL_SEAT`] — what the mesh
 /// supervisor's install gate does, so `sole_device_uuid_of` has something to
 /// resolve and `local_device_uuid` can be non-empty.
-fn enrol_harness_seat(h: &Harness, root: &proxenos_mesh_cert::MeshRoot, now: u64) {
+pub(crate) fn enrol_harness_seat(h: &Harness, root: &proxenos_mesh_cert::MeshRoot, now: u64) {
     let cert = root
         .mint(proxenos_mesh_cert::CertPayload {
             format_version: 0,

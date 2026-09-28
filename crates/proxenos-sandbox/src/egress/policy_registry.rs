@@ -12,10 +12,12 @@
 //! daemon restart rebuilds it from the create path / reconciliation.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use proxenos_capabilities::NetworkPolicy;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, Semaphore};
 
 /// A sandbox's registered egress policy plus everything the proxy needs
 /// to re-check authority on every connection.
@@ -45,6 +47,18 @@ pub struct RegisteredPolicy {
     /// the policy declares no seat. The `.mesh` branch re-checks it per
     /// CONNECT (gortyn/5.3 P5-2b); none registered refuses.
     pub ssh_dial_capability_id: Option<CapabilityId>,
+    /// This sandbox's concurrent `.mesh` stream slots
+    /// ([`super::mesh::MESH_STREAM_LIMIT`]; gortyn/5.3 P5-7, row 6e). Shared,
+    /// not per-value: [`PolicyRegistry::get`] hands out a CLONE per CONNECT
+    /// (the design review's F8), and every clone must count against the one
+    /// sandbox. A slot is an owned permit, held by the dial's work and then
+    /// its stream, so dropping this entry at `unregister` strands none.
+    pub(crate) mesh_streams: Arc<Semaphore>,
+    /// Set once this sandbox's revoked-authority WARN has been logged
+    /// (gortyn/5.3 P5-14): at most one per sandbox, shared by every clone.
+    /// Dropped with the entry at `unregister`, so a re-registration warns
+    /// afresh.
+    pub(crate) revoked_warned: Arc<AtomicBool>,
 }
 
 /// Concurrent sandbox → [`RegisteredPolicy`] map. A tokio `RwLock` lets

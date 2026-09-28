@@ -13,12 +13,13 @@
 #![cfg(unix)]
 
 use crate::handshake::{
-    Harness, expect_error, issue_capability_frame, open_session, recv_frame, revoke_seeded_grant,
+    GRANT_LOCAL_SEAT, Harness, enrol_harness_seat, expect_error, grant_now, issue_capability_frame,
+    open_session, recv_frame, revoke_seeded_grant,
 };
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_ipc::Connection;
 use proxenos_kernel::error_codes;
-use proxenos_kernel::ssh::{SshDialError, SshDialed, SshDialer, SshPinStore};
+use proxenos_kernel::ssh::{SshDialActor, SshDialError, SshDialed, SshDialer, SshPinStore};
 use proxenos_proto::ipc as proto;
 use proxenos_types::{SessionId, UserId};
 use std::sync::{Arc, Mutex};
@@ -27,56 +28,70 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use uuid::Uuid;
 
 /// Dials succeed (a duplex stream + the served host keys).
-const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+pub(crate) const SEAT: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
 /// `UnknownPeer`.
-const UNKNOWN: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+pub(crate) const UNKNOWN: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
 /// `Unavailable`.
-const DOWN: &str = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
+pub(crate) const DOWN: &str = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
 /// `Refused` with a REGISTERED reason.
-const REFUSING: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const REFUSING: &str = "11111111-1111-4111-8111-111111111111";
 /// `Refused` with a peer-authored, unregistered reason.
 const HOSTILE: &str = "22222222-2222-4222-8222-222222222222";
 /// `Protocol` (the empty-host_keys skew refusal).
-const SKEWED: &str = "33333333-3333-4333-8333-333333333333";
+pub(crate) const SKEWED: &str = "33333333-3333-4333-8333-333333333333";
 /// A successful dial carrying a peer-authored key outside the documented
 /// `"<type> <base64>"` shape.
-const MALFORMED_KEYS: &str = "55555555-5555-4555-8555-555555555555";
+pub(crate) const MALFORMED_KEYS: &str = "55555555-5555-4555-8555-555555555555";
 /// A successful dial whose one-byte stream buffer makes partial-write
 /// backpressure deterministic.
 const BACKPRESSURED: &str = "44444444-4444-4444-8444-444444444444";
-const KEY_A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyA";
-const KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyB";
+pub(crate) const KEY_A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyA";
+pub(crate) const KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyB";
 const HOSTILE_REASON: &str = "\u{1b}[31mpwned\u{1b}[0m";
 const PATIENCE: Duration = Duration::from_secs(5);
 
-type Call = (String, String, Option<UserId>, Option<SessionId>);
+pub(crate) type Call = (String, String, SshDialActor);
+
+/// A hook the fake runs INSIDE a dial, after the doors' local pre-checks and
+/// before the stream is handed back — how a test lands a pin-store change
+/// between the egress branch's pre-check and its verify (gortyn/5.3 P5-2c).
+type DuringDial = Box<dyn FnOnce() + Send>;
 
 /// A scripted dialer: per-uuid outcomes, rotatable host keys, the far end
 /// of every stream it hands out (in dial order), and the recorded calls.
-struct FakeSshDialer {
+/// Shared with the egress-branch rig (`mesh_branch.rs`): ONE fake behind
+/// both doors (gortyn/5.3, the kickoff's Q10).
+pub(crate) struct FakeSshDialer {
     host_keys: Mutex<Vec<String>>,
     far_ends: Mutex<Vec<DuplexStream>>,
     calls: Mutex<Vec<Call>>,
+    during_dial: Mutex<Option<DuringDial>>,
 }
 
 impl FakeSshDialer {
-    fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             host_keys: Mutex::new(vec![KEY_A.to_owned()]),
             far_ends: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
+            during_dial: Mutex::new(None),
         })
     }
 
     /// Rotate the host keys the target serves from now on.
-    fn serve(&self, keys: &[&str]) {
+    pub(crate) fn serve(&self, keys: &[&str]) {
         *self.host_keys.lock().unwrap() = keys.iter().map(|k| k.to_string()).collect();
+    }
+
+    /// Run `hook` inside the NEXT dial only.
+    pub(crate) fn during_next_dial(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.during_dial.lock().unwrap() = Some(Box::new(hook));
     }
 
     /// The far end of the MOST RECENT dial. A dial the door refused at
     /// the pin rung still handed out a stream (dropped daemon-side), so its
     /// orphaned far end must never be mistaken for a live session's.
-    fn take_far_end(&self) -> DuplexStream {
+    pub(crate) fn take_far_end(&self) -> DuplexStream {
         self.far_ends
             .lock()
             .unwrap()
@@ -84,8 +99,50 @@ impl FakeSshDialer {
             .expect("a dial handed out a stream")
     }
 
-    fn calls(&self) -> Vec<Call> {
+    pub(crate) fn calls(&self) -> Vec<Call> {
         self.calls.lock().unwrap().clone()
+    }
+}
+
+/// The fake's admitted stream: a duplex half that holds the caller's stream
+/// slot for its whole life, as `MeshSshDialer`'s guard does (gortyn/5.3 P5-7)
+/// — so a rig over this fake sees a slot freed exactly when the stream drops.
+struct SlottedStream {
+    inner: DuplexStream,
+    _slot: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl tokio::io::AsyncRead for SlottedStream {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for SlottedStream {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        data: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, data)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
 
@@ -95,15 +152,18 @@ impl SshDialer for FakeSshDialer {
         &self,
         peer_device_uuid: String,
         target_service: String,
-        actor_user: Option<UserId>,
-        actor_session: Option<SessionId>,
+        actor: SshDialActor,
+        slot: Option<tokio::sync::OwnedSemaphorePermit>,
     ) -> Result<SshDialed, SshDialError> {
-        self.calls.lock().unwrap().push((
-            peer_device_uuid.clone(),
-            target_service,
-            actor_user,
-            actor_session,
-        ));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((peer_device_uuid.clone(), target_service, actor));
+        let hook = self.during_dial.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        // A failed dial drops `slot` here, with the dial's work.
         match peer_device_uuid.as_str() {
             UNKNOWN => Err(SshDialError::UnknownPeer(peer_device_uuid)),
             DOWN => Err(SshDialError::Unavailable("supervisor stopped".into())),
@@ -126,7 +186,10 @@ impl SshDialer for FakeSshDialer {
                     self.host_keys.lock().unwrap().clone()
                 };
                 Ok(SshDialed {
-                    stream: Box::new(near),
+                    stream: Box::new(SlottedStream {
+                        inner: near,
+                        _slot: slot,
+                    }),
                     host_keys,
                 })
             }
@@ -142,7 +205,18 @@ struct Rig {
 }
 
 async fn start_rig(with_dialer: bool, with_pins: bool) -> Rig {
-    let h = Harness::start().await;
+    start_rig_on(Harness::start().await, with_dialer, with_pins)
+}
+
+/// [`start_rig`] on a harness whose grant plane's snapshot names this seat
+/// [`GRANT_LOCAL_SEAT`], so the door's self rung (gortyn/5.3 P5-15) can fire.
+async fn start_enrolled_rig() -> Rig {
+    let h = Harness::start_with_grant_plane().await;
+    enrol_harness_seat(&h, &proxenos_mesh_cert::MeshRoot::generate(), grant_now());
+    start_rig_on(h, true, true)
+}
+
+fn start_rig_on(h: Harness, with_dialer: bool, with_pins: bool) -> Rig {
     let dialer = FakeSshDialer::new();
     if with_dialer {
         let seam: Arc<dyn SshDialer> = dialer.clone();
@@ -161,13 +235,18 @@ async fn start_rig(with_dialer: bool, with_pins: bool) -> Rig {
     }
 }
 
-fn dial_grant(targets: &[&str]) -> CapabilityGrant {
+pub(crate) fn dial_grant(targets: &[&str]) -> CapabilityGrant {
     CapabilityGrant::SshDial {
         target_device_uuids: targets.iter().map(|t| t.to_string()).collect(),
     }
 }
 
-fn dial_frame(req_id: u64, target: &str, service: &str, cap: &str) -> proto::ClientFrame {
+pub(crate) fn dial_frame(
+    req_id: u64,
+    target: &str,
+    service: &str,
+    cap: &str,
+) -> proto::ClientFrame {
     proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::SshDial(proto::SshDialRequest {
@@ -193,7 +272,7 @@ fn stdin_frame(bytes: &[u8]) -> proto::SshClientFrame {
     }
 }
 
-async fn mint(conn: &mut Connection, req_id: u64, grant: &CapabilityGrant) -> String {
+pub(crate) async fn mint(conn: &mut Connection, req_id: u64, grant: &CapabilityGrant) -> String {
     conn.send(&issue_capability_frame(
         req_id, grant, "session", "", "ssh-test",
     ))
@@ -214,7 +293,7 @@ async fn known_hosts(conn: &mut Connection, req_id: u64, host: &str) -> Vec<Stri
 }
 
 /// Send the dial and expect the empty OK — the mode switch.
-async fn dial_and_switch(conn: &mut Connection, req_id: u64, target: &str, cap: &str) {
+pub(crate) async fn dial_and_switch(conn: &mut Connection, req_id: u64, target: &str, cap: &str) {
     conn.send(&dial_frame(req_id, target, "", cap))
         .await
         .unwrap();
@@ -235,14 +314,14 @@ async fn recv_ssh(conn: &mut Connection) -> proto::SshServerFrame {
         .expect("connection closed before the expected frame")
 }
 
-async fn expect_closed(conn: &mut Connection) -> proto::SshClosed {
+pub(crate) async fn expect_closed(conn: &mut Connection) -> proto::SshClosed {
     match recv_ssh(conn).await.body {
         Some(proto::ssh_server_frame::Body::Closed(c)) => c,
         other => panic!("expected Closed, got {other:?}"),
     }
 }
 
-async fn expect_connection_end(conn: &mut Connection) {
+pub(crate) async fn expect_connection_end(conn: &mut Connection) {
     let end = tokio::time::timeout(PATIENCE, conn.recv::<proto::SshServerFrame>())
         .await
         .expect("connection did not close within 5s")
@@ -250,7 +329,7 @@ async fn expect_connection_end(conn: &mut Connection) {
     assert!(end.is_none(), "closed must be the final frame, got {end:?}");
 }
 
-async fn ping_answers(conn: &mut Connection, req_id: u64) {
+pub(crate) async fn ping_answers(conn: &mut Connection, req_id: u64) {
     conn.send(&proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::Ping(proto::PingRequest {})),
@@ -283,7 +362,7 @@ async fn dial_session(rig: &Rig, target: &str) -> proto::SshClosed {
 /// mode afterwards (the follow-up Ping still answers).
 #[tokio::test]
 async fn ssh_dial_refusals_come_before_any_mode_switch() {
-    let rig = start_rig(true, true).await;
+    let rig = start_enrolled_rig().await;
     let mut conn = rig.h.connect().await;
     open_session(&mut conn).await;
     let seat_cap = mint(&mut conn, 2, &dial_grant(&[SEAT])).await;
@@ -301,6 +380,18 @@ async fn ssh_dial_refusals_come_before_any_mode_switch() {
         .unwrap();
     let msg = expect_error(&mut conn, 11, error_codes::BAD_REQUEST).await;
     assert_eq!(msg, "target_service is not a known fleet-SSH service");
+
+    // Rung (gortyn/5.3 P5-15): this seat's own device, after UUID and
+    // service validation and before the seam — and so before the capability
+    // too: `seat_cap` does not cover it, and self still wins.
+    conn.send(&dial_frame(40, GRANT_LOCAL_SEAT, "", &seat_cap))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 40, error_codes::BAD_REQUEST).await;
+    assert_eq!(
+        msg,
+        "target_device_uuid is this seat's own device; a seat never dials itself"
+    );
 
     // Rungs: the supplied capability — not a uuid / not found (opacity) /
     // a cap for ANOTHER target / a cap of another kind.
@@ -410,11 +501,10 @@ async fn ssh_dial_refusals_come_before_any_mode_switch() {
     // pin-refused one too (its stream was dropped pre-splice).
     let calls = rig.dialer.calls();
     assert_eq!(calls.len(), 7, "{calls:?}");
-    assert!(
-        calls
-            .iter()
-            .all(|c| c.1 == "ssh" && c.2.is_some() && c.3.is_some())
-    );
+    assert!(calls.iter().all(|c| c.1 == "ssh"
+        && c.2.user.is_some()
+        && c.2.session.is_some()
+        && c.2.sandbox.is_none()));
 
     drop(conn);
     rig.h.shutdown().await;
@@ -522,12 +612,14 @@ async fn ssh_dial_switches_relays_both_ways_and_closes_with_counts() {
     assert_eq!(calls[0].1, "ssh");
     assert_eq!(
         calls[0].2,
-        Some(UserId(Uuid::parse_str(&open.user_id).unwrap())),
-        "the door hands the seam the REAL caller"
-    );
-    assert_eq!(
-        calls[0].3,
-        Some(SessionId(Uuid::parse_str(&open.session_id).unwrap()))
+        SshDialActor {
+            user: Some(UserId(Uuid::parse_str(&open.user_id).unwrap())),
+            session: Some(SessionId(Uuid::parse_str(&open.session_id).unwrap())),
+            // gortyn/5.3 P5-4: the host door dials for no sandbox, so its
+            // flow row keeps `actor_sandbox` NULL.
+            sandbox: None,
+        },
+        "the door hands the seam the REAL caller, and no sandbox"
     );
     assert_eq!(rig.pins.pinned_keys(SEAT).unwrap(), vec![KEY_A.to_owned()]);
     rig.h.shutdown().await;

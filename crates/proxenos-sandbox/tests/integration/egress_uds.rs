@@ -333,6 +333,28 @@ async fn arm_sandbox_with_policy(
     h: &Harness,
     policy: NetworkPolicy,
 ) -> (SandboxId, UserId, tokio::task::JoinHandle<()>) {
+    let armed = arm_sandbox_with_dial(h, policy, None).await;
+    (armed.sandbox, armed.user, armed.accept)
+}
+
+/// One armed sandbox: its ids and capabilities, and the accept loop.
+struct Armed {
+    sandbox: SandboxId,
+    user: UserId,
+    session: SessionId,
+    network_policy: CapabilityId,
+    ssh_dial: Option<CapabilityId>,
+    accept: tokio::task::JoinHandle<()>,
+}
+
+/// [`arm_sandbox_with_policy`], plus the `.mesh` branch's pre-issued `SshDial`
+/// over `dial_seats` (gortyn/5.3 P5-2b; `None` registers none), minted as
+/// `recipe_launch` mints it: session-bound, for the sandbox's owner.
+async fn arm_sandbox_with_dial(
+    h: &Harness,
+    policy: NetworkPolicy,
+    dial_seats: Option<&[&str]>,
+) -> Armed {
     let sandbox_id = SandboxId(Uuid::new_v4());
     let (user, session) = seed_user_session(&h.store).await;
     let cap = h
@@ -347,6 +369,25 @@ async fn arm_sandbox_with_policy(
         )
         .await
         .unwrap();
+    let ssh_dial = match dial_seats {
+        None => None,
+        Some(seats) => Some(
+            h.engine
+                .issue(
+                    CapabilityGrant::SshDial {
+                        target_device_uuids: seats.iter().map(|s| s.to_string()).collect(),
+                    },
+                    CapabilityBinding::Session(session),
+                    user,
+                    session,
+                    None,
+                    "egress-test.ssh_dial".into(),
+                )
+                .await
+                .unwrap()
+                .id,
+        ),
+    };
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution
         .register_pid(std::process::id() as i32, sandbox_id)
@@ -357,7 +398,7 @@ async fn arm_sandbox_with_policy(
             policy,
             proxenos_sandbox::EgressCapabilities {
                 network_policy: Some(cap.id),
-                ssh_dial: None,
+                ssh_dial,
             },
             user,
             session,
@@ -365,7 +406,14 @@ async fn arm_sandbox_with_policy(
         )
         .await;
     let accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
-    (sandbox_id, user, accept)
+    Armed {
+        sandbox: sandbox_id,
+        user,
+        session,
+        network_policy: cap.id,
+        ssh_dial,
+        accept,
+    }
 }
 
 /// Wait (generously, on the TEST's own clock — never the proxy's) for the
@@ -1195,7 +1243,9 @@ struct MeshOutcome {
 async fn mesh_connect(dests: Vec<AllowedDestination>, host: &str, port: u16) -> MeshOutcome {
     let h = build_harness().await;
     let policy = NetworkPolicy::new(dests, false, false, None).unwrap();
-    let (_sandbox, _user, _accept) = arm_sandbox_with_policy(&h, policy).await;
+    // The seat's `SshDial`, as a launch pre-issues it, so a request that
+    // passes row 5 also passes 6a and reaches the rung under test.
+    let _armed = arm_sandbox_with_dial(&h, policy, Some(&[MESH_SEAT])).await;
     let (_client, status) = connect_and_request(&h.socket_path, host, port).await;
     let denied = if status.contains("403") {
         let rows = wait_for_kind(&h.audit, "network.connection_denied").await;
@@ -1333,4 +1383,162 @@ async fn row_five_refuses_a_mesh_request_short_of_the_whole_check() {
         let outcome = mesh_connect(dests, &seat, port).await;
         assert_refused(case, &outcome, "destination_not_in_policy");
     }
+}
+
+// -----------------------------------------------------------------------------
+// gortyn/5.3 P5-2b: row 6a, the per-CONNECT `SshDial` re-check. Each refusal is
+// a 403 before step 7 (a `denied` row, never `allowed`). A request that passes
+// 6a reaches 6b, which answers `mesh_unavailable` in this rig (no seam is
+// installed), so that reason is the rung's "admitted" marker here.
+// -----------------------------------------------------------------------------
+
+/// A second seat, for the exact-seat pins.
+const MESH_SEAT_2: &str = "7e2b9c1d-3f4a-4b5c-8d6e-9f0a1b2c3d4e";
+
+/// A policy declaring each seat as its own well-formed `[Ssh]` row.
+fn seats_policy(seats: &[&str]) -> NetworkPolicy {
+    NetworkPolicy::new(
+        seats
+            .iter()
+            .map(|seat| mesh_dest(&format!("{seat}.mesh"), &[], &[Protocol::Ssh]))
+            .collect(),
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+/// One `.mesh` CONNECT on an ARMED harness: the status line, the NEWEST
+/// denial's reason, and the running `allowed` count — so a test can drive
+/// several CONNECTs through one sandbox.
+async fn mesh_connect_on(h: &Harness, seat: &str) -> MeshOutcome {
+    let denied_before = entries_of_kind(&h.audit, "network.connection_denied")
+        .await
+        .len();
+    let (_client, status) = connect_and_request(&h.socket_path, &format!("{seat}.mesh"), 22).await;
+    let denied = if status.contains("403") {
+        let rows = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let rows = entries_of_kind(&h.audit, "network.connection_denied").await;
+                if rows.len() > denied_before {
+                    return rows;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the denial row lands");
+        let newest = rows.iter().max_by_key(|e| e.sequence).unwrap();
+        Some(
+            audit_proto::NetworkConnectionDeniedPayload::decode(newest.payload.as_slice())
+                .unwrap()
+                .denial_reason,
+        )
+    } else {
+        None
+    };
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    MeshOutcome {
+        status,
+        denied,
+        allowed_rows: entries_of_kind(&h.audit, "network.connection_allowed")
+            .await
+            .len(),
+        closed_rows: entries_of_kind(&h.audit, "network.connection_closed")
+            .await
+            .len(),
+    }
+}
+
+/// No `SshDial` registered: the policy declares a seat that nothing
+/// authorizes dialing — `policy_disagrees_with_capability`, before step 7.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row_6a_refuses_a_seat_with_no_registered_ssh_dial() {
+    let h = build_harness().await;
+    let _armed = arm_sandbox_with_dial(&h, seats_policy(&[MESH_SEAT]), None).await;
+    let outcome = mesh_connect_on(&h, MESH_SEAT).await;
+    assert_refused(
+        "no SshDial registered",
+        &outcome,
+        "policy_disagrees_with_capability",
+    );
+}
+
+/// The required value is EXACTLY `SshDial{[that seat]}`: a policy declaring
+/// K and K2, with the dial authority for K only, refuses K2 at 6a (the
+/// engine's `grant_exceeded` → `policy_disagrees_with_capability`) and admits
+/// K. An empty required set would pass K2 — every `SshDial` covers the
+/// lattice bottom (the P4-34b red).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row_6a_requires_exactly_the_requested_seat() {
+    let h = build_harness().await;
+    let _armed = arm_sandbox_with_dial(
+        &h,
+        seats_policy(&[MESH_SEAT, MESH_SEAT_2]),
+        Some(&[MESH_SEAT]),
+    )
+    .await;
+    let other = mesh_connect_on(&h, MESH_SEAT_2).await;
+    assert_refused(
+        "a dial authority for another seat",
+        &other,
+        "policy_disagrees_with_capability",
+    );
+    let own = mesh_connect_on(&h, MESH_SEAT).await;
+    assert_refused("the declared seat passes 6a", &own, "mesh_unavailable");
+}
+
+/// A revoked `SshDial` refuses the NEXT CONNECT, with the `NetworkPolicy`
+/// beside it still live: 6a is its own per-CONNECT re-check, never cached
+/// from create or from the previous CONNECT. The engine's check carries the
+/// sandbox (`calling_sandbox`), so the dial authority's `capability.checked`
+/// row names it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row_6a_refuses_the_next_connect_once_the_ssh_dial_is_revoked() {
+    let h = build_harness().await;
+    let policy = seats_policy(&[MESH_SEAT]);
+    let armed = arm_sandbox_with_dial(&h, policy.clone(), Some(&[MESH_SEAT])).await;
+    let dial = armed.ssh_dial.expect("minted");
+
+    let before = mesh_connect_on(&h, MESH_SEAT).await;
+    assert_refused("before the revocation", &before, "mesh_unavailable");
+    let checked = entries_of_kind(&h.audit, "capability.checked").await;
+    let dial_check = checked
+        .iter()
+        .find(|e| {
+            audit_proto::CapabilityCheckedPayload::decode(e.payload.as_slice())
+                .unwrap()
+                .capability_id
+                == dial.0.to_string()
+        })
+        .expect("6a checked the dial authority");
+    assert_eq!(
+        dial_check.actor_sandbox,
+        Some(armed.sandbox),
+        "calling_sandbox is set"
+    );
+    assert_eq!(dial_check.actor_session, Some(armed.session));
+
+    h.engine
+        .revoke(dial, "test revocation".into(), armed.session)
+        .await
+        .unwrap();
+    let after = mesh_connect_on(&h, MESH_SEAT).await;
+    assert_refused("after the revocation", &after, "capability_revoked");
+
+    // The NetworkPolicy was never touched: row 6 still passes it.
+    h.engine
+        .check(
+            armed.network_policy,
+            &CapabilityGrant::NetworkPolicy(policy),
+            proxenos_capabilities::CheckContext {
+                calling_task: None,
+                calling_session: Some(armed.session),
+                calling_sandbox: Some(armed.sandbox),
+                operation_summary: "the policy is still live".into(),
+            },
+        )
+        .await
+        .expect("the NetworkPolicy stays live");
 }
