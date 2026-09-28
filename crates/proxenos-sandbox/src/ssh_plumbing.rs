@@ -35,9 +35,10 @@
 //! A declared fleet seat (`<uuid>.mesh`, gortyn/5.2 P5-3b) is the one
 //! exception to "derived from the operator's store": proxd's host-key pin
 //! store is its ONLY positive source, the operator's lines contribute only
-//! their `@revoked` refusals for it, and a kept operator line that would
-//! match a seat crosses with the `!<uuid>.mesh,!<uuid>.mesh.` guard. A seat's
-//! remedy is on the host too: `ssh <uuid>.mesh` there pins it, then relaunch.
+//! their `@revoked` refusals for it, and a kept operator positive that would
+//! match a seat crosses with the `!<uuid>.mesh,!<uuid>.mesh.` guard (a hashed
+//! one is withheld). A seat's remedy is on the host too: `ssh <uuid>.mesh`
+//! there pins it, then relaunch.
 //!
 //! Matching is OpenSSH's own (`hostfile.c`, `match.c`, `misc.c`
 //! `put_host_port`): the lookup token is the bare host on port 22 and
@@ -1019,11 +1020,18 @@ pub(crate) fn write_plumbing(
 /// channel): a WARN per gap the derivation reported, each naming what the
 /// operator can do about it, then the headline — the vouching counts, or
 /// the empty-store WARN (ssh inside the sandbox fails closed). The
-/// empty-store WARN is about ORDINARY destinations that can carry ssh (an
-/// `Ssh` or `Tcp` declaration) only: its remedy (the operator's own
-/// known_hosts) cannot help a declared seat, whose unpinned and
-/// unreadable-pin WARNs above name the seat's own remedy, and an HTTPS-only
-/// destination never runs ssh (the gortyn/5.3 security review's U8).
+/// empty-store WARN names only ORDINARY destinations declared `Ssh` or
+/// `Tcp`: its remedy (the operator's own known_hosts) cannot help a declared
+/// seat, whose unpinned and unreadable-pin WARNs above name the seat's own
+/// remedy, and a destination declared only `Https` is not declared for ssh
+/// (the label is a declaration; CONNECT passthrough enforces host and port).
+/// It fires only when `ordinary` is zero, and `ordinary` counts every
+/// non-seat destination, so a line for an HTTPS-only host suppresses it
+/// even when a declared ssh host has none, as `matched` did before the
+/// gortyn/5.3 security review's U8. The operator left that as it is (that
+/// review's Codex round, Q2): the WARN is a diagnostic, not a control, and
+/// the stanza's `StrictHostKeyChecking yes` refuses a host with no trust
+/// line either way.
 pub(crate) fn log_derivation(
     sandbox_id: SandboxId,
     networking: &NetworkingMode,
@@ -3023,8 +3031,8 @@ mod tests {
         assert_eq!((got.lines.len(), got.ordinary), (1, 1), "{:?}", got.lines);
     }
 
-    /// The empty-store WARN is about ORDINARY destinations that can carry
-    /// ssh: a seat-only policy gets only its seat WARN (whose remedy works),
+    /// The empty-store WARN names ORDINARY destinations declared Ssh or Tcp:
+    /// a seat-only policy gets only its seat WARN (whose remedy works),
     /// never the operator-known_hosts remedy that cannot; a mixed policy with
     /// nothing vouching for its ordinary host gets the WARN naming that host
     /// alone; an HTTPS-only host beside a pinned seat gets none.
@@ -3102,7 +3110,7 @@ mod tests {
         );
         assert!(
             warns(https_beside_seat).is_empty(),
-            "HTTPS never runs ssh: {:?}",
+            "an HTTPS-only declaration gets no empty-store WARN: {:?}",
             warns(https_beside_seat)
         );
     }

@@ -82,8 +82,10 @@ it. The commit that bumps the workspace version moves those entries under a new
   destinations keep working exactly as before. A seat the host has not pinned
   gets a proxd WARN at launch: dial it once from the host (`ssh <uuid>.mesh`),
   then relaunch. The launch-time WARN that nothing in your known_hosts vouches
-  for a destination now names only ordinary destinations that can carry ssh
-  (declared `ssh` or `tcp`), never a seat or an HTTPS-only host.
+  for a destination now names only ordinary destinations declared `ssh` or
+  `tcp`, never a seat or an HTTPS-only host. It still checks the file as a
+  whole: a line for an HTTPS-only host suppresses it even when a declared ssh
+  host has none (ssh to that host is still refused).
 - **A recipe launch whose sandbox create fails revokes what it pre-issued.**
   `recipe launch` mints a sandbox's capabilities before it asks the backend to
   create the sandbox. When the create fails, those capabilities are now

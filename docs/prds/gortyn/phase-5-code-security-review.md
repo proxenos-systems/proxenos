@@ -6,8 +6,10 @@
 > 13 fixed, U2's backend half filed as `future/0155`, and U4 and U14 recorded
 > as residual clauses in P5-7. Two operator rulings (U1, U2). The fix diff's
 > own light pass (6 agents) raised 31 findings, 23 of which survived its
-> skeptic (5 minor, 18 nit); all were fixed before the commits, and one
-> engine-level shape it surfaced is filed as `future/0156`.
+> skeptic (5 minor, 18 nit). All were fixed before the commits but one
+> amendment clause, which the Codex round caught; the one engine-level shape
+> the light pass surfaced is filed as `future/0156`. The Codex round found no
+> code defect; its documentation corrections are recorded below.
 >
 > 5.3's ship gate ([PRD](phase-5-sandbox-mesh-ssh.md) §Milestones and gates):
 > the heavy, once-per-phase review of the code-complete `.mesh` egress branch,
@@ -114,7 +116,7 @@ restored byte for byte afterwards (the runner is
 | U5 | minor | confirmed | Late binding in production order and `main.rs`'s `with_mesh_dial` sites were unpinned | a late-binding pin; P5-11 names the live legs as the call sites' evidence | `a_seam_filled_after_the_proxy_is_built_is_used`; the slot snapshotted at construction (run `20260928-092638Z-22216-000000`) |
 | U6 | nit | confirmed | The reason enumerations in invariants.md and network-policy.md omit the four `mesh_*` reasons; network-policy.md's step 8 still always resolves | P5-10 and the invariants delta | doc |
 | U7 | nit | confirmed | The egress module and `proxy.rs` docs described every CONNECT as resolved; a test doc claimed an assertion its test does not make | fixed | doc |
-| U8 | nit | confirmed | The create-time headline counted guarded lines that vouch for nothing, the empty-store WARN sent a seat to the operator's `known_hosts`, and the guest header named only the operator source | the derivation counts vouching lines (`ordinary`, `pins`); the empty-store WARN covers only ordinary destinations that can carry ssh (`Ssh` or `Tcp`); header and module doc name the pin store | `the_headline_counts_only_lines_that_can_vouch` (a seat-only line counted, run `20260928-092711Z-23238-000000`; the hashed arm, run `20260928-092816Z-25690-000000`; the glob arm, run `20260928-092824Z-25933-000000`); `the_empty_store_warning_names_only_ordinary_destinations` (the old condition, run `20260928-092652Z-22576-000000`; the seat named, run `20260928-092702Z-22905-000000`; an HTTPS-only host warned, run `20260928-092757Z-24989-000000`); `plan_plumbing_injection_table` (the line count as the headline, run `20260928-092807Z-25400-000000`) |
+| U8 | nit | confirmed | The create-time headline counted guarded lines that vouch for nothing, the empty-store WARN sent a seat to the operator's `known_hosts`, and the guest header named only the operator source | the derivation counts vouching lines (`ordinary`, `pins`); the empty-store WARN names only ordinary destinations declared `Ssh` or `Tcp` (aggregate-count limitation below); header and module doc name the pin store | `the_headline_counts_only_lines_that_can_vouch` (a seat-only line counted, run `20260928-092711Z-23238-000000`; the hashed arm, run `20260928-092816Z-25690-000000`; the glob arm, run `20260928-092824Z-25933-000000`); `the_empty_store_warning_names_only_ordinary_destinations` (the old condition, run `20260928-092652Z-22576-000000`; the seat named, run `20260928-092702Z-22905-000000`; an HTTPS-only host warned, run `20260928-092757Z-24989-000000`); `plan_plumbing_injection_table` (the line count as the headline, run `20260928-092807Z-25400-000000`) |
 | U9 | nit | confirmed | sandboxing.md and the daemon README gave an `ssh-keyscan` remedy that cannot work for a seat | README fixed; sandboxing.md into P5-10 | doc |
 | U10 | nit | confirmed | The CHANGELOG said nothing reaches a seat yet, and called every refusal a 403 | fixed; the 502 case and its remedy added | doc |
 | U11 | nit | confirmed | future/0150's H1 and Blocking described the signing half P5-4 fixed | retitled to the open egress-grant half; index regenerated | doc |
@@ -180,7 +182,9 @@ The review conduct's mandatory light pass over the remediation diff ran
 before either commit: five read-only Opus 5.5 lenses (U1's WARN, U2's
 revocation, U8's derivation, the new tests, the docs) and one adversarial
 Opus skeptic over everything they raised. 31 findings; the skeptic refuted
-8 and upheld 23 (5 minor, 18 nit). All 23 were fixed in the same commits:
+8 and upheld 23 (5 minor, 18 nit). All 23 were fixed in the same commits,
+except that U1's correction missed P5-14's amendment (the Codex round's Q1,
+below):
 
 - **U1:** the 6a text claimed "its NetworkPolicy still admits its other
   egress", which a non-atomic session close (roots revoke one transaction at
@@ -196,7 +200,7 @@ Opus skeptic over everything they raised. 31 findings; the skeptic refuted
   one), and the normative text U2 reverses (above) were corrected.
 - **U8:** the empty-store WARN, restricted to non-seat destinations, newly
   fired for an HTTPS-only host beside a pinned seat. It is now restricted to
-  destinations that can carry ssh, which also drops the pre-existing false
+  destinations declared `Ssh` or `Tcp`, which also drops the pre-existing false
   WARN for an HTTPS-only policy (a CHANGELOG line says so). The guest header
   is worded per host. `plan_plumbing`'s carriage of the counts and the hashed
   and glob arms of the counting each gained a pin.
@@ -213,6 +217,46 @@ writes `capability.revoked` rows with no actor, and commits the revocation
 before appending them. Both shapes predate the phase and touch every
 revocation; U2 routes a failed create's pre-issues through that path, where
 session close would have attributed them.
+
+## The Codex round — 2026-09-28
+
+An independent Codex review read the fix diff (`2d00455a..467e6344`), then
+the branch (`8a17e685..afbda3b7`) through four trust boundaries: the one
+off-box path, pins never written, a slot never freeing early, and row 6a's
+required value. It found no code defect, and all four boundaries held. Its
+first verdict was BLOCK, on documentation:
+
+- **Q1, the P5-14 amendment.** The light pass corrected the row-6a WARN to
+  say only that the NetworkPolicy passed this CONNECT, but P5-14's dated
+  amendment still said "its other egress still admitted". A session close
+  can revoke the NetworkPolicy after row 6 passes, and a seat-only recipe
+  has no other egress. The amendment now states what the WARN states.
+- **Q2, U8's warning coverage.** The empty-store WARN names only ordinary
+  destinations declared `Ssh` or `Tcp`, but it fires only when `ordinary` is
+  zero, and `ordinary` counts vouching lines for every non-seat destination.
+  So declaring `a.example` (`Ssh`) and `b.example` (`Https`), with a line
+  only for `b.example`, gives `ordinary = 1` and no WARN for `a.example`.
+  Codex reproduced this with a temporary test. The pre-fix `matched` count
+  suppressed the WARN in the same case, so it predates U8, but `467e6344`'s
+  description ("fires when an ordinary Ssh/Tcp destination has nothing
+  vouching for it") overstated the fix. The operator ruled: document it,
+  and change no behaviour. It stays unfixed because the WARN is a diagnostic,
+  not a control: without a trust line, ssh inside the sandbox fails closed
+  whether or not proxd warns. The function doc and the CHANGELOG say so.
+  Also, "HTTPS never runs ssh" was the wrong reason: a protocol label is a
+  declaration, and CONNECT passthrough enforces host and port (ADR 0037).
+  The comment and a test's failure message were reworded.
+- **The guard wording (U9's README fix).** The daemon README and the
+  derivation's module header said an operator line matching a seat is
+  guarded, and a hashed one dropped. That holds for positive lines only
+  (`@cert-authority` included); an operator's `@revoked` line for a seat,
+  plain or hashed, crosses as it is. Both now say so.
+
+Codex also checked the brief's claims against the tree: the emitted lines
+are unchanged, `preissued` is complete, the flag swap precedes the await,
+the orphan premise holds on all four backends, and each of the 15 splice
+runs selected one test and failed one. That evidence is in each run's
+`stderr.log` and JUnit file; its `stdout.log` is empty.
 
 ## What this changes for 5.4
 

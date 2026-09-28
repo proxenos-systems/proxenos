@@ -6,7 +6,8 @@
 > (#409), close texts below; 5.3's ship gate, the code-complete security
 > review, ran 2026-09-28: no critical or major finding, every finding
 > dispositioned ([`phase-5-code-security-review.md`](phase-5-code-security-review.md));
-> the fleet-ops window and 5.4 next.**
+> a Codex round followed (no code defect; documentation corrected); the
+> fleet-ops window and 5.4 next.**
 > **How it got here:**
 > - Drafted 2026-09-24 at the Hermes demo's close.
 > - Fable design review the same day (§Review: 17 findings, two blockers, all
@@ -1476,7 +1477,7 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
     ruling; decision 6's amendment).* Once per CAPABILITY: two flags on
     `RegisteredPolicy`, one per grant. The text names the grant, the
     refusal's scope ("all of this sandbox's egress" at row 6; its `.mesh`
-    dials at 6a, its other egress still admitted) and the stored
+    dials at 6a, whose NetworkPolicy passed this CONNECT) and the stored
     `revoke_reason`, with the relaunch remedy conditional. *Pin:* one
     sandbox, the `SshDial` revoked alone and then its session closed, WARNs
     twice, each naming its grant and reason; a flag shared across the rungs
@@ -2500,8 +2501,12 @@ amendments:
 P5-10's list, the invariants delta and P5-11 each gained lines (U2, U3, U5,
 U6, U9); P5-7 gained two residual clauses (U4, U14). The fix diff's own light
 pass (five lenses and a skeptic) upheld 23 findings, all fixed in the same
-commits; the one engine-level shape it surfaced, an unattributed revoke that
-can land without its row, is `future/0156`.
+commits but one: U1's correction missed P5-14's amendment, which the Codex
+round that followed caught (its Q1; corrected). That round found no code
+defect. It also recorded U8's WARN as an aggregate check (Q2; documented by
+the operator's ruling, no behaviour change) and qualified the guard wording
+to positive lines. The one engine-level shape the light pass surfaced, an
+unattributed revoke that can land without its row, is `future/0156`.
 
 ## References
 
