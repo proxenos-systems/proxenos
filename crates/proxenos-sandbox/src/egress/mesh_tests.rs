@@ -303,6 +303,11 @@ struct Armed {
 }
 
 async fn arm(rig: &Rig, echo_port: Option<u16>) -> Armed {
+    arm_dialing(rig, echo_port, &[SEAT]).await
+}
+
+/// [`arm`], with the `SshDial` over `dial_seats` instead of [`SEAT`].
+async fn arm_dialing(rig: &Rig, echo_port: Option<u16>, dial_seats: &[&str]) -> Armed {
     let mut dests = vec![
         AllowedDestination::new(
             DnsHostPattern::parse(&format!("{SEAT}.mesh")).unwrap(),
@@ -339,7 +344,7 @@ async fn arm(rig: &Rig, echo_port: Option<u16>) -> Armed {
         .engine
         .issue(
             CapabilityGrant::SshDial {
-                target_device_uuids: vec![SEAT.into()],
+                target_device_uuids: dial_seats.iter().map(|s| s.to_string()).collect(),
             },
             CapabilityBinding::Session(session),
             user,
@@ -778,6 +783,105 @@ async fn a_live_mesh_tunnel_ends_at_daemon_shutdown() {
     let closed = closes(&rig, a.sandbox).await;
     assert_eq!(closed.len(), 1);
     assert!(!closed[0].clean_close, "a shutdown close is not clean");
+}
+
+// =============================================================================
+// P5-14: the revoked-authority WARN
+// =============================================================================
+
+/// The WARNs `proxy.rs` logged for `sandbox`.
+#[cfg(unix)]
+fn warns_for(events: &crate::test_support::SandboxEvents, sandbox: SandboxId) -> usize {
+    events
+        .snapshot()
+        .iter()
+        .filter(|(level, id)| *level == tracing::Level::WARN && *id == sandbox.0.to_string())
+        .count()
+}
+
+/// Decision 6's folded-in fix: a sandbox whose launching session closed is
+/// refused `capability_revoked` on every CONNECT, and proxd WARNs ONCE per
+/// sandbox naming the cause and the remedy — two revoked CONNECTs, one WARN,
+/// for row 6 (the `NetworkPolicy`, any egress) and row 6a (the `SshDial`)
+/// alike. A refusal for any other reason WARNs nothing. Current-thread, so the
+/// serving tasks log under this test's subscriber.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_revoked_sandbox_warns_once_and_other_refusals_never() {
+    let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+        "proxenos_sandbox::egress::proxy",
+    ));
+    let _subscriber = tracing::subscriber::set_default(events.clone());
+
+    // A refusal AT THE SAME RUNGS for another reason WARNs nothing: here 6a's
+    // `policy_disagrees_with_capability` (the dial authority names another
+    // seat).
+    let rig = rig(true).await;
+    let other = arm_dialing(&rig, None, &["7e2b9c1d-3f4a-4b5c-8d6e-9f0a1b2c3d4e"]).await;
+    let (_client, status, task) = connect_seat(&rig, other.sandbox).await;
+    settled(task).await;
+    assert!(status.contains("403"), "{status}");
+    assert_eq!(
+        denial_reasons(&rig, other.sandbox).await,
+        ["policy_disagrees_with_capability"]
+    );
+    assert_eq!(warns_for(&events, other.sandbox), 0, "not a revocation");
+
+    // Row 6: the NetworkPolicy revoked. A refusal for another reason first:
+    // it must not spend the one WARN.
+    let a = arm(&rig, None).await;
+    let (_client, status, task) = connect(&rig, a.sandbox, "elsewhere.example", 443).await;
+    settled(task).await;
+    assert!(status.contains("403"), "{status}");
+    assert_eq!(warns_for(&events, a.sandbox), 0, "not a revocation");
+    let np = rig
+        .proxy
+        .registered_policy(a.sandbox)
+        .await
+        .unwrap()
+        .capability_id;
+    rig.engine
+        .revoke(np, "the launching session closed".into(), a.session)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let (_client, status, task) = connect_seat(&rig, a.sandbox).await;
+        settled(task).await;
+        assert!(status.contains("403"), "{status}");
+    }
+    assert_eq!(
+        denial_reasons(&rig, a.sandbox).await,
+        [
+            "destination_not_in_policy",
+            "capability_revoked",
+            "capability_revoked"
+        ]
+    );
+    assert_eq!(warns_for(&events, a.sandbox), 1, "row 6: once per sandbox");
+
+    // Row 6a: the SshDial revoked, the NetworkPolicy still live.
+    let b = arm(&rig, None).await;
+    let dial = rig
+        .proxy
+        .registered_policy(b.sandbox)
+        .await
+        .unwrap()
+        .ssh_dial_capability_id
+        .expect("minted");
+    rig.engine
+        .revoke(dial, "the launching session closed".into(), b.session)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let (_client, status, task) = connect_seat(&rig, b.sandbox).await;
+        settled(task).await;
+        assert!(status.contains("403"), "{status}");
+    }
+    assert_eq!(
+        denial_reasons(&rig, b.sandbox).await,
+        ["capability_revoked", "capability_revoked"]
+    );
+    assert_eq!(warns_for(&events, b.sandbox), 1, "row 6a: once per sandbox");
 }
 
 /// Every reason the branch's local rungs can write is a registered, append-only

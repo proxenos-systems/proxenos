@@ -17,6 +17,7 @@
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use proxenos_audit::{AuditLogExt, build_event};
@@ -27,7 +28,7 @@ use proxenos_capabilities::{
 #[cfg(unix)]
 use proxenos_ipc::read_peer_info;
 use proxenos_proto::audit as audit_proto;
-use proxenos_types::SandboxId;
+use proxenos_types::{CapabilityId, SandboxId};
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional};
 use tokio::net::TcpStream;
@@ -224,6 +225,8 @@ pub(super) async fn serve<S>(
         )
         .await
     {
+        let reason = denial_reason(&e);
+        warn_if_revoked(&reg, sandbox_id, reg.capability_id, reason);
         emit_denied(
             proxy,
             sandbox_id,
@@ -232,7 +235,7 @@ pub(super) async fn serve<S>(
             target.port,
             protocol,
             &event_id,
-            denial_reason(&e),
+            reason,
             started_wall,
         )
         .await;
@@ -245,6 +248,9 @@ pub(super) async fn serve<S>(
     if let Some(seat) = &seat
         && let Some(reason) = ssh_dial_refusal(proxy, sandbox_id, &reg, seat).await
     {
+        if let Some(dial) = reg.ssh_dial_capability_id {
+            warn_if_revoked(&reg, sandbox_id, dial, reason);
+        }
         emit_denied(
             proxy,
             sandbox_id,
@@ -530,6 +536,30 @@ fn mesh_request_admitted(
     let seat = mesh_seat_of_host(host)?;
     (port == 22 && admitting == Some(Protocol::Ssh) && policy.check_mesh_shape().is_ok())
         .then_some(seat)
+}
+
+/// gortyn/5.3 P5-14 (PRD decision 6, `future/0073`'s option 3): the ONE
+/// place a sandbox learns why all its egress stopped. A launch's capabilities
+/// are bound to the launching session, so when that session closes, every
+/// later CONNECT is refused `capability_revoked` — rows 6 and 6a alike, for
+/// any egress, not only `.mesh`. The rows exist; this WARN names the cause and
+/// the remedy, at most ONCE per sandbox however many CONNECTs follow.
+fn warn_if_revoked(
+    reg: &RegisteredPolicy,
+    sandbox_id: SandboxId,
+    capability: CapabilityId,
+    reason: &str,
+) {
+    if reason != "capability_revoked" || reg.revoked_warned.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    tracing::warn!(
+        sandbox_id = %sandbox_id.0,
+        capability_id = %capability.0,
+        "egress refused: this sandbox's capability was revoked because its launching session \
+         closed; relaunch it from a session that stays open (future/0073). Later refusals for \
+         this sandbox are not logged again"
+    );
 }
 
 /// Row 6a (gortyn/5.3 P5-2b): the registry-held `SshDial`, re-checked per

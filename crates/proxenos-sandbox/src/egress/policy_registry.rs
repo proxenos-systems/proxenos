@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use proxenos_capabilities::NetworkPolicy;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
@@ -53,6 +54,11 @@ pub struct RegisteredPolicy {
     /// sandbox. A slot is an owned permit, held by the dial's work and then
     /// its stream, so dropping this entry at `unregister` strands none.
     pub(crate) mesh_streams: Arc<Semaphore>,
+    /// Set once this sandbox's revoked-authority WARN has been logged
+    /// (gortyn/5.3 P5-14): at most one per sandbox, shared by every clone.
+    /// Dropped with the entry at `unregister`, so a re-registration warns
+    /// afresh.
+    pub(crate) revoked_warned: Arc<AtomicBool>,
 }
 
 /// Concurrent sandbox → [`RegisteredPolicy`] map. A tokio `RwLock` lets

@@ -39,6 +39,14 @@ it. The commit that bumps the workspace version moves those entries under a new
   `mesh_seat_unpinned`, `mesh_self_target`, `mesh_stream_limit`,
   `mesh_unavailable` (no mesh on this seat), or a capability reason.
 
+- **proxd says once why a sandbox lost its egress.** A sandbox's network
+  capabilities are bound to the session that launched it, so when that
+  session closes, every connection the sandbox then makes is refused
+  `capability_revoked` — silently, apart from the audit rows. proxd now logs
+  one WARN per sandbox naming the cause and the remedy: relaunch it from a
+  session that stays open
+  ([future/0073](docs/future/0073-session-bound-network-policy-outlives-nothing.md)).
+
 ### Changed
 
 - **A `.mesh` destination must name exactly one fleet seat.** The `.mesh`

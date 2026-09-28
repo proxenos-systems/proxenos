@@ -280,6 +280,7 @@ impl EgressProxy {
                     owner,
                     ssh_dial_capability_id: egress.ssh_dial,
                     mesh_streams: Arc::new(Semaphore::new(MESH_STREAM_LIMIT)),
+                    revoked_warned: Arc::default(),
                 },
             )
             .await;
