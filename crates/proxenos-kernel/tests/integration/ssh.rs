@@ -13,7 +13,8 @@
 #![cfg(unix)]
 
 use crate::handshake::{
-    Harness, expect_error, issue_capability_frame, open_session, recv_frame, revoke_seeded_grant,
+    GRANT_LOCAL_SEAT, Harness, enrol_harness_seat, expect_error, grant_now, issue_capability_frame,
+    open_session, recv_frame, revoke_seeded_grant,
 };
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_ipc::Connection;
@@ -204,7 +205,18 @@ struct Rig {
 }
 
 async fn start_rig(with_dialer: bool, with_pins: bool) -> Rig {
-    let h = Harness::start().await;
+    start_rig_on(Harness::start().await, with_dialer, with_pins)
+}
+
+/// [`start_rig`] on a harness whose grant plane's snapshot names this seat
+/// [`GRANT_LOCAL_SEAT`], so the door's self rung (gortyn/5.3 P5-15) can fire.
+async fn start_enrolled_rig() -> Rig {
+    let h = Harness::start_with_grant_plane().await;
+    enrol_harness_seat(&h, &proxenos_mesh_cert::MeshRoot::generate(), grant_now());
+    start_rig_on(h, true, true)
+}
+
+fn start_rig_on(h: Harness, with_dialer: bool, with_pins: bool) -> Rig {
     let dialer = FakeSshDialer::new();
     if with_dialer {
         let seam: Arc<dyn SshDialer> = dialer.clone();
@@ -350,7 +362,7 @@ async fn dial_session(rig: &Rig, target: &str) -> proto::SshClosed {
 /// mode afterwards (the follow-up Ping still answers).
 #[tokio::test]
 async fn ssh_dial_refusals_come_before_any_mode_switch() {
-    let rig = start_rig(true, true).await;
+    let rig = start_enrolled_rig().await;
     let mut conn = rig.h.connect().await;
     open_session(&mut conn).await;
     let seat_cap = mint(&mut conn, 2, &dial_grant(&[SEAT])).await;
@@ -368,6 +380,18 @@ async fn ssh_dial_refusals_come_before_any_mode_switch() {
         .unwrap();
     let msg = expect_error(&mut conn, 11, error_codes::BAD_REQUEST).await;
     assert_eq!(msg, "target_service is not a known fleet-SSH service");
+
+    // Rung (gortyn/5.3 P5-15): this seat's own device, after UUID and
+    // service validation and before the seam — and so before the capability
+    // too: `seat_cap` does not cover it, and self still wins.
+    conn.send(&dial_frame(40, GRANT_LOCAL_SEAT, "", &seat_cap))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 40, error_codes::BAD_REQUEST).await;
+    assert_eq!(
+        msg,
+        "target_device_uuid is this seat's own device; a seat never dials itself"
+    );
 
     // Rungs: the supplied capability — not a uuid / not found (opacity) /
     // a cap for ANOTHER target / a cap of another kind.

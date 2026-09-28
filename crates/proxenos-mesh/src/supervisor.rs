@@ -12811,6 +12811,59 @@ mod tests {
         }
     }
 
+    /// gortyn/5.3, the kickoff's Q6 — a MEASUREMENT, recorded before either
+    /// door gained its self rung: what the dial arm does with THIS seat's own
+    /// device uuid. It is a member, so the loop resolves an audience (itself)
+    /// and spawns the dial leg; the transport then refuses to connect to its
+    /// own endpoint (measured 2026-09-27: `Unreachable("mesh dial: Connecting
+    /// to ourself is not supported")`, at once) — which the daemon maps to
+    /// `SshDialError::Unavailable`, the tag-102 door's `unavailable`. So
+    /// without the rung a self-dial costs a spawned leg and answers a
+    /// misleading "unreachable" rather than naming the mistake; both doors
+    /// now refuse it before the seam (P5-15, and the branch's row 6c).
+    #[tokio::test]
+    async fn an_ssh_dial_for_this_seats_own_uuid_spawns_a_leg_the_transport_refuses() {
+        const UUID_SELF: &str = "00000000-0000-4000-8000-00000000d5e1";
+        let sk = random_secret();
+        let id_self = *sk.public().as_bytes();
+        let root = MeshRoot::generate();
+        let members = [(id_self, UUID_SELF)];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized.clone(),
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        assert!(core.try_install(&snap1, SnapshotSource::File).installed());
+
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        core.on_event(Event::SshDial {
+            peer_device_uuid: UUID_SELF.into(),
+            target_service: "ssh".into(),
+            reply,
+        });
+        match tokio::time::timeout(Duration::from_secs(40), rx)
+            .await
+            .expect("the dial leg answers within its first-frame bound")
+            .unwrap()
+        {
+            Err(A2aCallError::Unreachable(_)) => {}
+            other => panic!("expected Unreachable, got {:?}", other.map(|_| ())),
+        }
+    }
+
     /// The THIRD composition site (gortyn/2.1 P2-2 — a2a/inference mint
     /// resolution and now ssh dials share `address_for_peer`): an
     /// out-of-ceiling static-peer hint strips at the chokepoint on the ssh

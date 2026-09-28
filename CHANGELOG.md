@@ -73,6 +73,11 @@ it. The commit that bumps the workspace version moves those entries under a new
   opens to a fleet seat. The inference endpoint's egress-grant rows still name
   no sandbox ([future/0150](docs/future/0150-grant-denied-rows-carry-no-actor-sandbox.md)).
   Nothing to do.
+- **Dialing your own seat over fleet SSH is refused as a mistake.**
+  `ssh <this seat's uuid>.mesh` on the host used to answer `unavailable`,
+  because the mesh cannot connect a seat to itself; it now answers
+  `bad_request` ("a seat never dials itself") before anything is dialed. A
+  sandbox's CONNECT to its own seat is refused `mesh_self_target`.
 - **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
   When every pool for the requested model sits on a peer that is asleep or
   offline, the inference endpoint answers `503` naming the peer (for example
