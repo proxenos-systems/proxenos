@@ -7,7 +7,8 @@
 > CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on
 > 2026-09-15, `0.27.0` on 2026-09-23); **gortyn/phase-5 (sandbox → mesh SSH)
 > is
-> PLANNED**: chosen 2026-09-24, decisions locked 2026-09-26, nothing built.
+> BUILDING**: chosen 2026-09-24, decisions locked 2026-09-26, the build on
+> the integration branch `gortyn/phase-5` from 2026-09-27.
 > `gortyn/phase-1` is
 > the producer every SSH phase consumes, and each consumed it on the real
 > fleet — phase 2's admission class, phase 3's signing class under the seq-4
@@ -153,7 +154,7 @@ forward risk (a `/1` wire that a prompt later invalidates) is closed by five
 normative conditions in the PRD's locked decision 1; the reverse risk has no
 such fix. No track reshape, so no ADR.
 
-### gortyn/phase-5 — sandbox → mesh SSH — **PLANNED** ([PRD](phase-5-sandbox-mesh-ssh.md))
+### gortyn/phase-5 — sandbox → mesh SSH — **BUILDING** ([PRD](phase-5-sandbox-mesh-ssh.md))
 
 A sandboxed agent reaches a fleet seat over SSH:
 - a recipe declares `<uuid>.mesh`;

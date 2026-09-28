@@ -1,7 +1,7 @@
 # PRD: gortyn/phase-5 — sandbox → mesh SSH
 
-> **Status: PLANNED (2026-09-26) — decisions LOCKED 2026-09-26, nothing
-> built.**
+> **Status: BUILDING (from 2026-09-27) — decisions LOCKED 2026-09-26; the
+> integration branch `gortyn/phase-5` carries the build (S1: 5.1 + 5.2).**
 > **How it got here:**
 > - Drafted 2026-09-24 at the Hermes demo's close.
 > - Fable design review the same day (§Review: 17 findings, two blockers, all
