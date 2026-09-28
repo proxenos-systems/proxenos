@@ -768,6 +768,15 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       `GrantExceeded`;
     - an extra, a missing and an empty declared set each fail;
     - the registered entry carries the id and the owner.
+  - *Amended 2026-09-28 (the 5.3 security review's U2; the operator's
+    ruling).* A failed create REVOKES every pre-issue before the error
+    returns (`revoke_after_failed_create`). A backend can fail after
+    registering the sandbox's egress entry and leave the sandbox running
+    (`future/0155`, which records the backend half); revoked, its
+    `NetworkPolicy` and `SshDial` refuse every later CONNECT. A failure
+    before the create leaves the pre-issues to cascade at session close, as
+    before: no sandbox exists to hold them. *Pin:*
+    `a_failed_create_revokes_the_launchs_pre_issues`.
 
 - **P5-2a — the proxy claims the `.mesh` suffix.**
   - A CONNECT whose host, normalized exactly as `DnsHostPattern::matches`
@@ -967,6 +976,17 @@ restored from memory afterwards; every one is `kind: met` — under `expect =
   dropping the dial id (run `20260928-010245Z-2428-000000`). Not pinned per backend:
   the four backends' pass-through is one shared registration call now,
   compiled on every lane.
+  *Re-closed 2026-09-28 (the 5.3 security review's U2; the operator's
+  ruling):* a failed create revokes every pre-issue before the error
+  returns. Pinned by `a_failed_create_revokes_the_launchs_pre_issues` (a
+  backend failing after it saw the ids: the lifecycle, `NetworkPolicy` and
+  `SshDial` each revoked with the reason, three `capability.revoked` rows, the
+  dial's re-check `Revoked`) and
+  `a_failed_create_revokes_every_kind_of_pre_issue` (all six kinds: every
+  `recipe_launch.<name>.*` capability revoked, one row each). DISCRIMINATED:
+  the revocation removed (run `20260928-092732Z-23851-000000`); the presence, forward and
+  credential-use pre-issues each left out (runs `20260928-092739Z-24149-000000`, `20260928-092745Z-24378-000000`, `20260928-092751Z-24665-000000`). The
+  backend half is `future/0155`.
 - **P5-2a — the proxy claims the `.mesh` suffix.** Shipped (`23347f37`): a
   CONNECT whose host, normalized as `matches` normalizes it, is `mesh` or
   ends in `.mesh` never reaches `TcpStream::connect`. Row 5 judges the whole
@@ -1704,6 +1724,10 @@ each run failed exactly the tests it selected. The splices are scripted in
   - `harness-recipes.md` §"Declaring a fleet seat";
   - the CHANGELOG, in the commits that make each change;
   - the notes in `future/0073` and `0150`, and `0147`'s trigger.
+  - *Added 2026-09-28 by the gortyn/5.3 security review (U2, the operator's
+    ruling):* **invariants' `recipe_launch` bullet and `harness-recipes.md`
+    §Failure semantics**: a failed create revokes the pre-issues; the drafted
+    text is in the invariants delta below.
 - **P5-11 — the live evidence** (decision 10; clause 1, on a CI-green head).
   - **Leg A (AVF, mac-dev `on` → odin-dev):**
     - one allowed login as `dustin`;
@@ -1916,6 +1940,13 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
 - **The HCS and Firecracker "frozen `SandboxRegistry`" sentences, and
   `.claude/rules/vm-backends.md`'s two:** a dated note that `create` gained
   the `SshDial` id at gortyn/phase-5, by the operator's ruling of 2026-09-26.
+- **The `recipe_launch` bullet** (the §Sandboxing recipe bullets; added
+  2026-09-28, the review's U2 and its light pass): replace "a failed create
+  leaves the (harmless, session-bound) pre-issues uncompensated" with "a
+  failed create REVOKES every pre-issue before the error returns (best
+  effort; session close the backstop); a failure before the create leaves
+  them to cascade at session close"; `harness-recipes.md` §Failure semantics
+  the same, its partial-trail line gaining `capability.revoked` × N.
 
 ## Considered alternatives (recorded to avoid re-litigation)
 

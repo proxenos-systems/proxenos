@@ -40,10 +40,18 @@
 //! non-owner launchers (`attenuate`-from-held-parent) is recorded in the
 //! PRD, not built.
 //!
-//! A failed create after the pre-issues leaves the freshly-minted,
-//! caller-owned capabilities behind — harmless (session-bound, they
-//! cascade-revoke at session close) and deliberately not compensated. A
-//! failed setup command leaves the CREATED SANDBOX behind too: the error
+//! A failed create after the pre-issues REVOKES them before the error
+//! returns (the gortyn/5.3 security review's U2, the operator's ruling of
+//! 2026-09-28; `docs/prds/gortyn/phase-5-code-security-review.md`). They were once left to cascade at session close as
+//! harmless, but a backend can fail AFTER registering the sandbox's egress
+//! entry (its `sandbox.created` append, say) and return the error with the
+//! sandbox still running — holding a live `NetworkPolicy`, and a recipe's
+//! `SshDial`, for a sandbox the caller was told does not exist. Revoking at
+//! the one site every backend returns through cuts that authority on every
+//! backend; the orphaned sandbox itself is `future/0155`'s. A failure
+//! before create (a credential mint, say) leaves the pre-issues to cascade
+//! at session close: no sandbox exists to hold them. A failed setup
+//! command leaves the CREATED SANDBOX behind too: the error
 //! carries its id, the caller holds the lifecycle capability to destroy
 //! it, and the evidence is worth more than the tidiness. `recipe.launched`
 //! is emitted only on a fully-provisioned launch.
@@ -215,7 +223,9 @@ pub enum RecipeLaunchError {
     Recipe(#[from] RecipeError),
 
     /// A capability engine operation failed (pre-issue, the exec check,
-    /// or a storage-level failure inside the create core's checks).
+    /// or a storage-level failure inside the create core's checks). The
+    /// last of these is a failed create, so it too attempts to revoke the
+    /// pre-issues first (the gortyn/5.3 security review's U2).
     #[error("capability operation failed: {0}")]
     Capability(#[from] CapabilityError),
 
@@ -228,8 +238,10 @@ pub enum RecipeLaunchError {
     )]
     Credential(#[from] CredentialError),
 
-    /// The shared create core refused or failed the create. The
-    /// pre-issued capabilities remain (harmless, session-bound).
+    /// The shared create core refused or failed the create. Revoking the
+    /// pre-issued capabilities was attempted before this returned (the
+    /// gortyn/5.3 security review's U2; best effort, session close the
+    /// backstop).
     #[error("sandbox create refused: {0}")]
     Create(CreateRefusal),
 
@@ -400,6 +412,9 @@ pub async fn recipe_launch(
     // declared grants, never a factory. The id reaches the sandbox's egress
     // entry in-process (`CreateOrigin::Recipe`), never a spec or wire field;
     // `capability.issued` records the mint and `recipe.launched` is unchanged.
+    // Every pre-issue, for the revocation a failed create owes (the
+    // gortyn/5.3 security review's U2).
+    let mut preissued = vec![lifecycle.id, network_policy.id];
     let ssh_dial = if resolved.fleet_seats.is_empty() {
         None
     } else {
@@ -420,6 +435,7 @@ pub async fn recipe_launch(
                 .id,
         )
     };
+    preissued.extend(ssh_dial);
 
     if recipe.agent_brokering {
         let agent = kernel
@@ -433,6 +449,7 @@ pub async fn recipe_launch(
                 format!("recipe_launch.{}.agent_brokering", recipe.name),
             )
             .await?;
+        preissued.push(agent.id);
         // gortyn/4.3 (P4-34): a recipe that names a forwarding target gets a
         // SECOND pre-issue, scoped to exactly that one seat. EXACTLY tag 28
         // and tag 29{[target]} — the module doc's v1 bound, and the reason
@@ -457,6 +474,7 @@ pub async fn recipe_launch(
                     .await?,
             ),
         };
+        preissued.extend(forward.as_ref().map(|f| f.id));
         for mount in &mut resolved.spec.mounts {
             if let Mount::AgentSocket {
                 capability_id,
@@ -496,6 +514,9 @@ pub async fn recipe_launch(
                 format!("recipe_launch.{}.credential_use", recipe.name),
             )
             .await?;
+        // Its handle re-validates this capability on every use, so revoking
+        // it disarms the handle too.
+        preissued.push(use_cap.id);
         let use_pass = kernel
             .capabilities
             .check(
@@ -544,10 +565,17 @@ pub async fn recipe_launch(
         &network_policy_id_str,
         CreateOrigin::Recipe { ssh_dial },
     )
-    .await?
+    .await
     {
-        Ok(s) => s,
-        Err(refusal) => return Err(RecipeLaunchError::Create(refusal)),
+        Ok(Ok(s)) => s,
+        Ok(Err(refusal)) => {
+            revoke_after_failed_create(kernel, &preissued, session_id).await;
+            return Err(RecipeLaunchError::Create(refusal));
+        }
+        Err(e) => {
+            revoke_after_failed_create(kernel, &preissued, session_id).await;
+            return Err(e.into());
+        }
     };
 
     // ---- the per-sandbox exec capability ---------------------------------
@@ -660,6 +688,38 @@ pub async fn recipe_launch(
         entrypoint: recipe.entrypoint.clone(),
         setup_report,
     })
+}
+
+/// Revoke a failed create's pre-issues (the gortyn/5.3 security review's U2;
+/// the module docs). Best effort: a revocation that fails is logged and the
+/// rest still run, and the create's own error is what the caller gets. The
+/// engine commits a revocation before it appends `capability.revoked`, so a
+/// failed call may have revoked the capability without its row; one it did
+/// not revoke is still session-bound, and session close revokes it.
+async fn revoke_after_failed_create(
+    kernel: &Kernel,
+    preissued: &[CapabilityId],
+    session_id: SessionId,
+) {
+    for &id in preissued {
+        if let Err(e) = kernel
+            .capabilities
+            .revoke(
+                id,
+                "recipe_launch: the sandbox create failed".into(),
+                session_id,
+            )
+            .await
+        {
+            tracing::warn!(
+                capability_id = %id.0,
+                error = %e,
+                "recipe_launch: revoking a failed create's pre-issued capability returned an \
+                 error; it may be revoked without its capability.revoked row, or still live \
+                 until its session closes"
+            );
+        }
+    }
 }
 
 /// Up to the last [`SETUP_STDERR_TAIL_BYTES`] of captured stderr, lossily

@@ -82,6 +82,10 @@ pub(crate) struct FakeSandboxRegistry {
     pub(crate) signals: Mutex<Vec<(SandboxId, Signal)>>,
     /// Canned rows `list_recent_network_events` answers with.
     pub(crate) network_events: Mutex<Vec<NetworkConnectionRow>>,
+    /// When set, `create` records its call and then fails with this backend
+    /// error — a backend failing AFTER it saw (and, in production, may have
+    /// registered) the pre-issued ids (`future/0155`'s shape).
+    fail_create: Mutex<Option<String>>,
 }
 
 impl FakeSandboxRegistry {
@@ -95,7 +99,13 @@ impl FakeSandboxRegistry {
             destroys: Mutex::new(Vec::new()),
             signals: Mutex::new(Vec::new()),
             network_events: Mutex::new(Vec::new()),
+            fail_create: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn failing_create(self, error: &str) -> Self {
+        *self.fail_create.lock().unwrap() = Some(error.to_owned());
+        self
     }
 
     pub(crate) fn not_ready_for_first(self, n: u32) -> Self {
@@ -178,6 +188,9 @@ impl SandboxRegistry for FakeSandboxRegistry {
             ssh_dial_cap: egress.ssh_dial,
             lifecycle_cap: pass.capability_id(),
         });
+        if let Some(error) = self.fail_create.lock().unwrap().clone() {
+            return Err(SandboxError::Backend(error));
+        }
         self.sandboxes.lock().unwrap().push(sandbox.clone());
         Ok(sandbox)
     }
@@ -1569,6 +1582,147 @@ async fn a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats() 
             "{undeclared:?}: {err:?}"
         );
     }
+}
+
+/// The gortyn/5.3 security review's U2 (the operator's ruling, 2026-09-28): a
+/// create that fails after the pre-issues REVOKES them. A backend can fail
+/// after registering the sandbox's egress entry and leave it running
+/// (`future/0155`); revoked, the `NetworkPolicy` and the `SshDial` it
+/// registered refuse every later CONNECT. The create's own error is still
+/// what the caller gets.
+#[tokio::test]
+async fn a_failed_create_revokes_the_launchs_pre_issues() {
+    let fake =
+        Arc::new(FakeSandboxRegistry::new(0).failing_create("audit append: database is locked"));
+    let h = harness_at(Some(fake.clone()), Some(EnforcePosture::On)).await;
+    let id = h
+        .recipes
+        .register_recipe(two_seat_recipe("fails-after-registration"), h.session)
+        .await
+        .unwrap();
+    let revoked_before = count_kind(&h.audit, "capability.revoked").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::Create(proxenos_kernel::CreateRefusal::Sandbox(
+                SandboxError::Backend(m)
+            )) if m.contains("database is locked")
+        ),
+        "the create's own error: {err}"
+    );
+
+    let (lifecycle, network_policy, ssh_dial) = {
+        let creates = fake.creates.lock().unwrap();
+        assert_eq!(creates.len(), 1, "the create was reached");
+        (
+            creates[0].lifecycle_cap,
+            creates[0].network_policy_cap.expect("a policy id"),
+            creates[0].ssh_dial_cap.expect("a dial id"),
+        )
+    };
+    for (what, cap) in [
+        ("lifecycle", lifecycle),
+        ("network policy", network_policy),
+        ("ssh dial", ssh_dial),
+    ] {
+        let cap = h.kernel.capabilities.get(cap).await.unwrap().unwrap();
+        assert!(cap.revoked_at.is_some(), "{what}: revoked");
+        assert_eq!(
+            cap.revoke_reason.as_deref(),
+            Some("recipe_launch: the sandbox create failed"),
+            "{what}"
+        );
+    }
+    assert_eq!(
+        count_kind(&h.audit, "capability.revoked").await - revoked_before,
+        3,
+        "one capability.revoked row per pre-issue"
+    );
+    let refused = check_dial(&h, ssh_dial, &[SEAT_A]).await;
+    assert!(
+        matches!(
+            refused,
+            Err(proxenos_capabilities::CapabilityError::Revoked)
+        ),
+        "{refused:?}"
+    );
+}
+
+/// U2 over EVERY kind of pre-issue: a seat, agent-brokering, forwarding and
+/// credential-handle recipe whose create fails leaves not one of its
+/// `recipe_launch.<name>.*` capabilities live — the lifecycle, the
+/// `NetworkPolicy`, the `SshDial`, the presence and forward capabilities and
+/// the credential use (whose handle re-validates it on every use) — and
+/// writes one `capability.revoked` row for each.
+#[tokio::test]
+async fn a_failed_create_revokes_every_kind_of_pre_issue() {
+    const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    let fake =
+        Arc::new(FakeSandboxRegistry::new(0).failing_create("audit append: database is locked"));
+    let h = harness_at(Some(fake.clone()), Some(EnforcePosture::On)).await;
+    let cred = enroll_anthropic_key(&h).await;
+    let mut r = two_seat_recipe("fails-with-every-pre-issue");
+    r.agent_brokering = true;
+    r.agent_forward_target = Some(TARGET.into());
+    r.endpoint_config.base_url = "https://api.anthropic.com".into();
+    r.credential_handles.push(CredentialHandleRef {
+        credential_id: cred,
+        operation: CredentialOperation::EnvInject("ANTHROPIC_API_KEY".into()),
+        env_name: "ANTHROPIC_API_KEY".into(),
+    });
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+    let revoked_before = count_kind(&h.audit, "capability.revoked").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeLaunchError::Create(_)), "{err}");
+
+    let minted: Vec<_> = h
+        .kernel
+        .capabilities
+        .list_for_session(h.session)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|c| {
+            c.label
+                .starts_with("recipe_launch.fails-with-every-pre-issue.")
+        })
+        .collect();
+    let mut kinds: Vec<_> = minted
+        .iter()
+        .map(|c| c.label.rsplit('.').next().unwrap().to_owned())
+        .collect();
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        [
+            "agent_brokering",
+            "agent_forward",
+            "credential_use",
+            "network_policy",
+            "sandbox_lifecycle",
+            "ssh_dial"
+        ],
+        "every kind of pre-issue was minted"
+    );
+    for cap in &minted {
+        assert!(cap.revoked_at.is_some(), "{}: revoked", cap.label);
+        assert_eq!(
+            cap.revoke_reason.as_deref(),
+            Some("recipe_launch: the sandbox create failed"),
+            "{}",
+            cap.label
+        );
+    }
+    assert_eq!(
+        count_kind(&h.audit, "capability.revoked").await - revoked_before,
+        minted.len(),
+        "one capability.revoked row per pre-issue"
+    );
 }
 
 /// Re-check `dial` against `SshDial{seats}` as the launching session.

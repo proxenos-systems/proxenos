@@ -73,6 +73,15 @@ it. The commit that bumps the workspace version moves those entries under a new
   destinations keep working exactly as before. A seat the host has not pinned
   gets a proxd WARN at launch: dial it once from the host (`ssh <uuid>.mesh`),
   then relaunch.
+- **A recipe launch whose sandbox create fails revokes what it pre-issued.**
+  `recipe launch` mints a sandbox's capabilities before it asks the backend to
+  create the sandbox. When the create fails, those capabilities are now
+  revoked before the error returns (they used to wait for the session to
+  close). A backend can fail after the sandbox has started (after a transient
+  audit-store fault, say), and the sandbox would otherwise keep a working
+  network policy and fleet-seat dial capability
+  ([future/0155](docs/future/0155-a-create-that-fails-after-registration-leaves-a-running-sandbox.md)
+  records the rest).
 - **A sandbox's signing verdicts name the sandbox in the audit log.** When a
   sandbox signs through its brokered SSH agent, the `grant.allowed` and
   `grant.denied` rows now carry that sandbox in `actor_sandbox`; before, they
