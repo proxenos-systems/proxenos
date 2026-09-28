@@ -124,8 +124,7 @@ known_hosts can still revoke a key for a seat, but no line of yours vouches
 for one: a trusting line of yours (`@cert-authority` included) that would
 match a seat is copied with a `!<uuid>.mesh,!<uuid>.mesh.` guard for every
 declared seat appended, so it keeps working for everything else, and a
-hashed trusting line naming a seat is dropped; your `@revoked` lines for a
-seat are copied unchanged. To trust a seat, `ssh <uuid>.mesh` once from the
+hashed trusting line naming a seat is dropped. To trust a seat, `ssh <uuid>.mesh` once from the
 host (that first contact pins it), then relaunch the sandbox; `ssh-keyscan` cannot help. An
 unpinned seat is also refused at the proxy (`mesh_seat_unpinned`). The stanza is
 convenience, not a control: even if a sandbox overrode it (a container

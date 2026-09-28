@@ -241,8 +241,10 @@ first verdict was BLOCK, on documentation:
   description ("fires when an ordinary Ssh/Tcp destination has nothing
   vouching for it") overstated the fix. The operator ruled: document it,
   and change no behaviour. It stays unfixed because the WARN is a diagnostic,
-  not a control: without a trust line, ssh inside the sandbox fails closed
-  whether or not proxd warns. The function doc and the CHANGELOG say so.
+  not a control: it changes no trust decision. A client that keeps the
+  injected `StrictHostKeyChecking yes` refuses a host with no trust line;
+  one that overrides it (`future/0147`) is not stopped by the WARN either.
+  The function doc and the CHANGELOG say so.
   Also, "HTTPS never runs ssh" was the wrong reason: a protocol label is a
   declaration, and CONNECT passthrough enforces host and port (ADR 0037).
   The comment and a test's failure message were reworded.
@@ -250,7 +252,15 @@ first verdict was BLOCK, on documentation:
   derivation's module header said an operator line matching a seat is
   guarded, and a hashed one dropped. That holds for positive lines only
   (`@cert-authority` included); an operator's `@revoked` line for a seat,
-  plain or hashed, crosses as it is. Both now say so.
+  plain or hashed, still applies to it. Both now say so.
+
+A read-only second round confirmed Q1 and found two overstatements in the
+first round's corrections, both since fixed. "`@revoked` lines for a seat are
+copied unchanged" was false: a plain `@revoked` line is cut down to the
+declared names like any other line, so its revocation of the seat survives
+but the line changes. And Q2's reason first said the stanza refuses a host
+with no trust line "either way", which a client's own
+`-o StrictHostKeyChecking=accept-new` defeats (`future/0147`).
 
 Codex also checked the brief's claims against the tree: the emitted lines
 are unchanged, `preissued` is complete, the flag swap precedes the await,

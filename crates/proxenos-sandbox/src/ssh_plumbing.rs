@@ -1019,7 +1019,7 @@ pub(crate) fn write_plumbing(
 /// the control directory; the VM backends queue them for the control
 /// channel): a WARN per gap the derivation reported, each naming what the
 /// operator can do about it, then the headline — the vouching counts, or
-/// the empty-store WARN (ssh inside the sandbox fails closed). The
+/// the empty-store WARN (ssh on the injected defaults fails closed). The
 /// empty-store WARN names only ORDINARY destinations declared `Ssh` or
 /// `Tcp`: its remedy (the operator's own known_hosts) cannot help a declared
 /// seat, whose unpinned and unreadable-pin WARNs above name the seat's own
@@ -1030,8 +1030,9 @@ pub(crate) fn write_plumbing(
 /// even when a declared ssh host has none, as `matched` did before the
 /// gortyn/5.3 security review's U8. The operator left that as it is (that
 /// review's Codex round, Q2): the WARN is a diagnostic, not a control, and
-/// the stanza's `StrictHostKeyChecking yes` refuses a host with no trust
-/// line either way.
+/// changes no trust decision. A client that keeps the stanza's
+/// `StrictHostKeyChecking yes` refuses a host with no trust line; one that
+/// overrides it (`future/0147`) is not stopped by the WARN either.
 pub(crate) fn log_derivation(
     sandbox_id: SandboxId,
     networking: &NetworkingMode,
