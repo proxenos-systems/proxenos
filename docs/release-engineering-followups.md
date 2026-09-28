@@ -738,3 +738,34 @@ links here rather than carrying the detail inline.
   precondition — buy with the box stopped, refund, start the box, relaunch.
   (Whether Apple's sandbox can be made to issue the refund at all is the one
   step nobody here has executed; find that out before scheduling the arm.)
+
+- **Pre-public hygiene: action pinning, the bundle SBOM, the operator CLI's
+  name, and one Landlock comment (recorded 2026-09-28).** Four small items
+  from the security review that filed `future/0158`–`0161`. None needs design
+  work.
+  1. **SHA-pin the remaining GitHub Actions.** 60 of the 114 third-party
+     `uses:` references in `.github/workflows/` are pinned to a tag, not a
+     commit. The largest groups are `actions/checkout@v5` (×24) and
+     `Swatinem/rust-cache@v2` (×10). A tag can move. The self-hosted-runner
+     item above already makes workflow integrity part of the go-public flip.
+     Fix: one pinning pass, then a CI check that refuses any `uses:` not
+     pinned to a SHA.
+  2. **Install `cargo-sbom` in the bundle jobs.**
+     `scripts/package-proxd-bundle.sh:168-183` writes an SPDX SBOM only when
+     `cargo-sbom` is on `PATH`, and falls back to shipping `Cargo.lock`
+     otherwise. No workflow installs it, so every CI bundle's "SBOM" today is
+     the lockfile.
+  3. **Give the operator CLI a product name.** The binary operators use is
+     `proxenos-test-client`. Before a public build, ship it under a
+     product name, and keep the old name as an alias for one minor.
+  4. **Correct the `PartiallyEnforced` comment in `fc_shares.rs`.**
+     `crates/proxenos-sandbox/src/backend/fc_shares.rs:404-407` says the
+     rights best-effort drops on an older kernel "make the domain MORE
+     restrictive, never less".
+     - That is true for `REFER`, because a v1 domain always denies
+       reparenting.
+     - It is not true for `TRUNCATE` (ABI v3) or `IOCTL_DEV` (ABI v5). On a
+       kernel that does not know those rights, the operations they govern go
+       unrestricted.
+     - The v1 floor is a deliberate decision, and the behaviour stays. The
+       comment should state the trade-off accurately.
