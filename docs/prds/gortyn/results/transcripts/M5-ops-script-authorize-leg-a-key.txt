@@ -1,0 +1,34 @@
+#!/bin/bash
+# gortyn/5 ops window — authorize the leg-A DEDICATED key for dustin@odin-dev ONLY
+# (PRD decision 9). OPERATOR-RUN (remote authorized_keys writes are never agent-run).
+# Idempotent: a second run finds the key and writes nothing. Backs the file up first.
+# Transcript: authorize-leg-a-key.txt beside this script.
+set -euo pipefail
+D="$(cd "$(dirname "$0")" && pwd)"; OUT="$D/authorize-leg-a-key.txt"
+{
+echo "# authorize leg-A key on dustin@odin-dev — $(date -u +%FT%TZ)"
+echo "## local pub"; ssh-keygen -lf "$D/proxenos-sandbox-mac-dev-2026-09.pub"
+ssh odin-dev bash -s <<'REMOTE'
+set -euo pipefail
+LINE='restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICxWALfC90X/b2eDCwioiTz80NvVhuRrE0MkPjnWhWp3 proxenos-sandbox-mac-dev-2026-09'
+KEY='AAAAC3NzaC1lZDI1NTE5AAAAICxWALfC90X/b2eDCwioiTz80NvVhuRrE0MkPjnWhWp3'
+FP='SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw'
+AK="$HOME/.ssh/authorized_keys"
+umask 077
+echo "## on $(hostname) as $(id -un); $(ls -lZ "$AK" 2>/dev/null || ls -l "$AK")"
+echo "## before"; ssh-keygen -lf "$AK"
+if grep -qF "$KEY" "$AK"; then
+  echo "ALREADY PRESENT — no write"
+else
+  BK="$AK.pre-5-ops-$(date -u +%Y%m%dT%H%M%SZ)"; cp -p "$AK" "$BK"; echo "backup: $BK"
+  [ -z "$(tail -c1 "$AK")" ] || echo >> "$AK"
+  printf '%s\n' "$LINE" >> "$AK"
+  echo "appended"
+fi
+echo "## after"; ssh-keygen -lf "$AK"
+n=$(ssh-keygen -lf "$AK" | grep -cF "$FP" || true)
+[ "$n" = 1 ] && echo "OK: $FP present exactly once" || { echo "FAIL: $FP count=$n"; exit 1; }
+echo "## the line's options"; grep -F "$KEY" "$AK" | awk '{print $1}'
+echo "## $(ls -lZ "$AK" 2>/dev/null || ls -l "$AK")"
+REMOTE
+} 2>&1 | tee -a "$OUT"

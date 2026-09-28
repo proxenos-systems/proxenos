@@ -1,0 +1,4 @@
+#!/bin/sh
+# gortyn/5.4 leg A: Debian-trixie arm64 rsync for the AVF guest, staged host-side (the guest image has none).
+d=$(dirname "$0")
+LD_LIBRARY_PATH="$d/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "$d/bin/rsync" "$@"

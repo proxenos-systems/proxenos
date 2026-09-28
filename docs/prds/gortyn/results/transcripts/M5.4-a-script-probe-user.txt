@@ -1,0 +1,6 @@
+#!/bin/bash
+# OPERATOR-RUN (sudo on odin). probe-user.sh create|remove — transcript probe-user-<op>.txt beside this script.
+set -euo pipefail
+op="$1"; D="$(cd "$(dirname "$0")" && pwd)"; OUT="$D/probe-user-$op.txt"
+scp -q "$D/p54-remote-$op.sh" odin-dev:/tmp/p54-remote-$op.sh
+ssh -t odin-dev "sudo bash /tmp/p54-remote-$op.sh; rc=\$?; rm -f /tmp/p54-remote-$op.sh; exit \$rc" 2>&1 | tee -a "$OUT"

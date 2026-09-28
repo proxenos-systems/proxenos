@@ -1,0 +1,6 @@
+# host control: sshd PK_OKs the leg-A key for p54probe (Bitwarden directly, NOT the door) — 2026-09-28T22:05:18Z
+ssh exit=1
+debug1: Offering public key: ../proxenos-sandbox-mac-dev-2026-09.pub ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw explicit agent
+debug1: Server accepts key: ../proxenos-sandbox-mac-dev-2026-09.pub ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw explicit agent
+Authenticated to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (via proxy) using "publickey".
+This account is currently not available.

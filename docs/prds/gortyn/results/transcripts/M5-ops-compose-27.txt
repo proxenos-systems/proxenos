@@ -1,0 +1,23 @@
+2026-09-28T21:21:31Z
+# compose — epoch 26→27, grant seq 8→9 (gortyn/5: 4 admission renewals naming the widening, 2 carried, hermes-demo-1 omitted, 2 signing records; certs re-mint +30 d)
+/Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin: epoch 26, 8 installed member(s) (structural decode — the phone's baseline diff is the gate)
+existing: cf1ebff8-bbb2-4092-9e15-757a3ee240bf (keys verbatim from the installed cert)
+existing: 23ce9d5d-e370-4b66-94c0-76ee83475710 (keys verbatim from the installed cert)
+existing: e1f22cd0-d1a9-400d-96c3-15a3c756f2bf (keys verbatim from the installed cert)
+existing: 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 (keys verbatim from the installed cert)
+existing: 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 (keys verbatim from the installed cert)
+existing: c41d6486-5f89-4b3e-9e51-357baef8e1da (keys verbatim from the installed cert)
+existing: 6060a0f4-f377-446e-bf5f-0258acbb48f4 (keys verbatim from the installed cert)
+existing: 9b412944-0cff-47cc-a1d8-9da529b81d41 (keys verbatim from the installed cert)
+/Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin: installed grant seq 8, 7 record(s) (structural decode — the phone's floor and the narrow-only parents)
+grants: replace — 8 record(s), installed_seq floor 8, 2 carried id(s) checked narrow-only through mint_compare (an unchanged record passes); revocation is by omission (5 installed id(s) not carried forward)
+wrote /Users/dustin/grant-evidence/5-ops/request-27.json (version 5, installed_epoch 26, 8 existing, 0 new, 1 relays, grants replace(8 records), fresh ceremony_id)
+exit=0
+## hashes
+b406f1373303331c4de9c123cc88b59294b5648c1f014ce844d609a15d93c805  /Users/dustin/grant-evidence/5-ops/grants-seq9.json
+c6faf944d4e7be2b839c4623b8a03b30abd3fbd7d69b93441cdc9d8f86a8b4c8  /Users/dustin/grant-evidence/5-ops/request-27.json
+c8f9747c73c2978e14ea7d76014e2a1aca586782f23f1b2c04c1a976f9857007  /Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin
+d1614e54df46124f9b085e834e06f86133e0207a9cbbcebb7fb6b841500b413d  /Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+## request summary
+{"version":5,"installed_epoch":26,"existing":8,"new":0,"relays":1,"op":["installed_seq","op","records"],"installed_seq":8,"records":8}
+[{"name":"fsn1","region":"eu-fsn1","url":"https://fsn1.relay.proxenos.systems"}]

@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "e8418e7d-858b-4e6c-b8ea-f382f02b4e68",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "932621c6-414b-423b-baaa-0d80225fb701",
+    "network_policy_capability_id": "c4b22d7e-dda5-4ef3-a9f4-9d769735e265",
+    "sandbox_id": "9ad835ba-5dfe-41fc-94ff-4e6117f80055",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "CmNoYW5nZWQgMiBwYWNrYWdlcyBpbiAycwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 6474
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo '== -F with the alias FIRST, then Include the system config'; printf 'Host odin-dev-alias\\n  HostName c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh\\n  User dustin\\n\\nInclude /etc/ssh/ssh_config\\n' > /harness/.ssh/alias-config; cat /harness/.ssh/alias-config; ssh -F /harness/.ssh/alias-config -G odin-dev-alias | grep -i -E '^(hostname|user|proxycommand|globalknownhostsfile|userknownhostsfile|stricthostkeychecking|identityagent) '; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -F /harness/.ssh/alias-config -o BatchMode=yes -E /harness/legA-logs/a1c-alias-F.txt odin-dev-alias 'echo ALIAS_OK $(hostname) $(id -un)'; echo \"ssh exit=$? guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Host .* is known|Server accepts key|Authenticated' /harness/legA-logs/a1c-alias-F.txt | sed 's/^debug1: //'"
+      ],
+      "ended_ns": 1790633219215728000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633218968456000,
+      "stderr_base64": "UHNldWRvLXRlcm1pbmFsIHdpbGwgbm90IGJlIGFsbG9jYXRlZCBiZWNhdXNlIHN0ZGluIGlzIG5vdCBhIHRlcm1pbmFsLg0K",
+      "stdout_base64": "PT0gLUYgd2l0aCB0aGUgYWxpYXMgRklSU1QsIHRoZW4gSW5jbHVkZSB0aGUgc3lzdGVtIGNvbmZpZwpIb3N0IG9kaW4tZGV2LWFsaWFzCiAgSG9zdE5hbWUgYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2gKICBVc2VyIGR1c3RpbgoKSW5jbHVkZSAvZXRjL3NzaC9zc2hfY29uZmlnCnVzZXIgZHVzdGluCmhvc3RuYW1lIGM0MWQ2NDg2LTVmODktNGIzZS05ZTUxLTM1N2JhZWY4ZTFkYS5tZXNoCnN0cmljdGhvc3RrZXljaGVja2luZyB0cnVlCmlkZW50aXR5YWdlbnQgL3J1bi9wcm94ZW5vcy9hZ2VudC5zb2NrCmdsb2JhbGtub3duaG9zdHNmaWxlIC9ydW4vcHJveGVub3Mva25vd25faG9zdHMKdXNlcmtub3duaG9zdHNmaWxlIC9kZXYvbnVsbApwcm94eWNvbW1hbmQgL3Vzci9sb2NhbC9iaW4vcHJveGVub3MtYWdlbnQtZW50cnlwb2ludCAtLWVncmVzcy1jb25uZWN0ICVoICVwCmd1ZXN0IHRfc3RhcnQgMjI6MDY6NTkuMTY1NDIwMjUzCkFMSUFTX09LIG9kaW4gZHVzdGluCnNzaCBleGl0PTAgZ3Vlc3QgdF9lbmQgMjI6MDY6NTkuNDAxODUxMDg2CkV4ZWN1dGluZyBwcm94eSBjb21tYW5kOiBleGVjIC91c3IvbG9jYWwvYmluL3Byb3hlbm9zLWFnZW50LWVudHJ5cG9pbnQgLS1lZ3Jlc3MtY29ubmVjdCBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAyMg0KSG9zdCAnYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2gnIGlzIGtub3duIGFuZCBtYXRjaGVzIHRoZSBFRDI1NTE5IGhvc3Qga2V5Lg0KU2VydmVyIGFjY2VwdHMga2V5OiBTSEEyNTY6MTdia2dnNEdrcGxiWFRsNWw2bU5DYUlwNWF3RTcveGpCMkRYTlBrM3ZWdyBFRDI1NTE5IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IGFnZW50DQpBdXRoZW50aWNhdGVkIHRvIGM0MWQ2NDg2LTVmODktNGIzZS05ZTUxLTM1N2JhZWY4ZTFkYS5tZXNoICh2aWEgcHJveHkpIHVzaW5nICJwdWJsaWNrZXkiLg0K",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 245
+    }
+  ]
+}

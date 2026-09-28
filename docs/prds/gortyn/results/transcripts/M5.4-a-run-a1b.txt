@@ -1,0 +1,29 @@
+## launch a1b — recipe a2e49e7e-1f7b-4a00-b6d4-e25c6dc657a7 — host t_start 2026-09-28T22:06:27.970903Z
+launch exit=0 host t_end 2026-09-28T22:06:36.114774Z
+sandbox 7114efdb-0a89-4a16-a054-8918e116a19e kind native_macos_vm netpol-cap ba651bd3-e4ec-4d49-b5f2-0233a7d40ba6 destroyed true
+
+### step exit=0 wall=14ms
+== where OpenSSH looks for the user config
+root:x:0:0:root:/root:/bin/bash
+HOME=/harness
+drwx------ 3 root root 4096 Jan  1  1970 /root
+drwx------ 2 root root 4096 Jan  1  1970 /root/.ssh
+/root NOT writable
+user root
+hostname odin-dev-alias
+proxycommand /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p
+== a1b-alias-root: ssh odin-dev-alias (22:06:27 host clock at compose)
+guest t_start 22:06:36.143143503
+ssh exit=255 guest t_end 22:06:36.147998586
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect odin-dev-alias 22
+kex_exchange_identification: Connection closed by remote host
+Connection closed by UNKNOWN port 65535
+== the -F variant (drops the system config: expect no ProxyCommand)
+user dustin
+hostname c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+globalknownhostsfile /etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2
+/bin/sh: 1: cannot create /root/.ssh/config: Read-only file system
+Pseudo-terminal will not be allocated because stdin is not a terminal.
+proxenos-agent-entrypoint: --egress-connect: CONNECT odin-dev-alias:22 refused: HTTP/1.1 403 Forbidden
+Pseudo-terminal will not be allocated because stdin is not a terminal.
+

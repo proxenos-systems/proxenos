@@ -1,0 +1,27 @@
+## launch a1c — recipe a2e49e7e-1f7b-4a00-b6d4-e25c6dc657a7 — host t_start 2026-09-28T22:06:51.946724Z
+launch exit=0 host t_end 2026-09-28T22:06:59.346287Z
+sandbox 9ad835ba-5dfe-41fc-94ff-4e6117f80055 kind native_macos_vm netpol-cap c4b22d7e-dda5-4ef3-a9f4-9d769735e265 destroyed true
+
+### step exit=0 wall=245ms
+== -F with the alias FIRST, then Include the system config
+Host odin-dev-alias
+  HostName c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+  User dustin
+
+Include /etc/ssh/ssh_config
+user dustin
+hostname c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+stricthostkeychecking true
+identityagent /run/proxenos/agent.sock
+globalknownhostsfile /run/proxenos/known_hosts
+userknownhostsfile /dev/null
+proxycommand /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p
+guest t_start 22:06:59.165420253
+ALIAS_OK odin dustin
+ssh exit=0 guest t_end 22:06:59.401851086
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 22
+Host 'c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh' is known and matches the ED25519 host key.
+Server accepts key: SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw agent
+Authenticated to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (via proxy) using "publickey".
+Pseudo-terminal will not be allocated because stdin is not a terminal.
+

@@ -1,0 +1,17 @@
+## fleet-lock on odin — 2026-09-28T22:12:33.979311Z
+released
+lock released
+## fleet-lock on odin, held by a transient user unit (survives the restarts that drop mesh ssh) — 2026-09-28T22:13:40.636339Z
+Failed to find executable tools/fleet/fleet-lock.sh: No such file or directory
+inactive
+head: cannot open '/tmp/proxenos-fleet.lock.d/info' for reading: No such file or directory
+## fleet-lock on odin, held by a transient user unit (survives the restarts that drop mesh ssh) — 2026-09-28T22:13:49.683007Z
+Running as unit: gortyn54-legB-lock.service; invocation ID: 72e6cdf77d8a42f3a7ca2a3276427fba
+active
+holder:   gortyn-5.4 leg B: odin-dev armed on (operator present)
+host:     odin
+user:     dustin
+pid:      3030386
+started:  2026-09-28T22:13:49Z
+inactive
+lock released

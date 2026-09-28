@@ -1,0 +1,20 @@
+## launch a1g — recipe a2e49e7e-1f7b-4a00-b6d4-e25c6dc657a7 — host t_start 2026-09-28T22:07:49.062560Z
+launch exit=0 host t_end 2026-09-28T22:10:54.814120Z
+sandbox a52850d5-3676-4eb5-89de-fc3cfe755d5d kind native_macos_vm netpol-cap 08ff0969-2c50-4010-ba18-ebec71977bc7 destroyed true
+
+### step exit=0 wall=177495ms
+== remote-gate fast from the sandbox
+7d72e46533d1b2dea3c31a2eb9d1d6b3d82740c3
+/harness/opt/rsync/rsync
+guest t_start 22:07:57.206795628
+remote-gate exit=0 guest t_end 22:10:54.696663129
+>> stage /workspace  ->  dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh:fleet/proxenos.upload.1790633277-243-9523/
+>> gate  scripts/gate.sh fast  @  dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh  (serialized promotion)
+]10;?\[6n]11;?\[6n]10;?\[6n]11;?\[6n]10;?\[6n]11;?\[6nPASS  fmt
+PASS  clippy
+PASS  spike (ceremony tools)
+PASS  test (nextest)
+INFO  CLAUDE.md 22392 bytes (~10334 tokens; tools/context-footprint/measure.py --claude-md for the monthly cost)
+GATE: PASSED (fast)
+Connection to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh closed.
+

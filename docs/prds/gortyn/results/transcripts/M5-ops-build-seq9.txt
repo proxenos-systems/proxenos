@@ -1,0 +1,81 @@
+not_before=1790630479 2026-09-28T21:21:19Z
+ok: grants-seq9.json — 4 renamed (binding+window identical), 2 carried identical, 1 cut, 2 new (1790630479 → 1797790465, 82.9 d)
+ssh-odin-dev-from-mac-dev-incl-sandboxes-3           ssh-admission    seat c41d6486  2026-09-21T18:14:25Z → 2026-12-20T18:14:25Z  ['47a22b92-ecae-4dfc-8e0b-028ea98c47c9']
+ssh-frigg-from-mac-dev-incl-sandboxes-3              ssh-admission    seat 6060a0f4  2026-09-21T18:14:25Z → 2026-12-20T18:14:25Z  ['47a22b92-ecae-4dfc-8e0b-028ea98c47c9']
+offload-hosted-fallback-mac-dev-3                    inference-egress seat 47a22b92  2026-09-21T18:14:25Z → 2026-12-20T18:14:25Z  
+ssh-fulla-from-mac-dev-odin-dev-incl-sandboxes-3     ssh-admission    seat 9b412944  2026-09-21T18:14:25Z → 2026-12-20T18:14:25Z  ['47a22b92-ecae-4dfc-8e0b-028ea98c47c9', 'c41d6486-5f89-4b3e-9e51-357baef8e1da']
+ssh-frigg-from-odin-dev-incl-sandboxes-3             ssh-admission    seat 6060a0f4  2026-09-21T18:14:25Z → 2026-12-20T18:14:25Z  ['c41d6486-5f89-4b3e-9e51-357baef8e1da']
+ssh-signing-mac-dev-github-2                         ssh-signing      seat 47a22b92  2026-09-21T18:14:25Z → 2026-12-20T18:14:25Z  ['git']
+ssh-signing-mac-dev-odin-dev-1                       ssh-signing      seat 47a22b92  2026-09-28T21:21:19Z → 2026-12-20T18:14:25Z  ['dustin']
+ssh-signing-odin-dev-frigg-1                         ssh-signing      seat c41d6486  2026-09-28T21:21:19Z → 2026-12-20T18:14:25Z  ['core']
+4c4
+<             "grant_id": "ssh-odin-dev-from-mac-dev-2",
+---
+>             "grant_id": "ssh-odin-dev-from-mac-dev-incl-sandboxes-3",
+21c21
+<             "grant_id": "ssh-frigg-from-mac-dev-2",
+---
+>             "grant_id": "ssh-frigg-from-mac-dev-incl-sandboxes-3",
+63c63
+<             "grant_id": "ssh-fulla-from-mac-dev-odin-dev-2",
+---
+>             "grant_id": "ssh-fulla-from-mac-dev-odin-dev-incl-sandboxes-3",
+81c81
+<             "grant_id": "ssh-frigg-from-odin-dev-2",
+---
+>             "grant_id": "ssh-frigg-from-odin-dev-incl-sandboxes-3",
+129c129
+<             "grant_id": "ssh-signing-mac-dev-hermes-demo-1",
+---
+>             "grant_id": "ssh-signing-mac-dev-odin-dev-1",
+137c137
+<                     "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+---
+>                     "SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw"
+144c144
+<                     "demo"
+---
+>                     "dustin"
+148c148,150
+<                     "SHA256:SLePlX/KGZYmUPMOM1jFqfsWdp6aCgXkcbQ3ahsivyo"
+---
+>                     "SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA",
+>                     "SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE",
+>                     "SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y"
+153,154c155,187
+<             "not_before_unix": 1790283612,
+<             "expires_at_unix": 1792875612,
+---
+>             "not_before_unix": 1790630479,
+>             "expires_at_unix": 1797790465,
+>             "human_in_loop": false
+>         },
+>         {
+>             "grant_id": "ssh-signing-odin-dev-frigg-1",
+>             "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+>             "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+>             "class": "ssh-signing",
+>             "binding": {
+>                 "allow_self_requester": true,
+>                 "requester_device_uuids": [],
+>                 "key_fingerprints": [
+>                     "SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg"
+>                 ],
+>                 "kinds": [
+>                     "userauth"
+>                 ],
+>                 "any_user": false,
+>                 "users": [
+>                     "core"
+>                 ],
+>                 "any_destination": false,
+>                 "dest_hostkey_fingerprints": [
+>                     "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+>                     "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+>                     "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+>                 ],
+>                 "allow_unbound_destination": false,
+>                 "sshsig_namespaces": []
+>             },
+>             "not_before_unix": 1790630479,
+>             "expires_at_unix": 1797790465,

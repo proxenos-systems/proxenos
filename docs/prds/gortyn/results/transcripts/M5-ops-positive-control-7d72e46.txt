@@ -1,0 +1,22 @@
+# positive control (e27-7d72e46) on armed mac-dev — 2026-09-28T22:03:44Z — proxd proxd-7d72e46 — audit since 388964
+recipe ops-seq9-control-e27-7d72e46 = 5a2ed437-1b30-4050-ad71-479789b60399
+launch exit=0
+## step: ssh-add -l; echo "ssh-add exit=$?"
+256 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw (ED25519)
+256 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY (ED25519)
+ssh-add exit=0
+
+## step: ssh -T -o BatchMode=yes git@github.com; echo "ssh -T exit=$? (1 is GitHub normal no-shell exit)"
+ssh -T exit=1 (1 is GitHub normal no-shell exit)
+Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
+
+## sandbox b2b20814-0e6f-472d-beee-af50b7754ed1 kind native_macos_vm destroyed true
+## verdict rows since 388964
+{"sequence":389547,"timestamp":"2026-09-28T22:03:52.490798Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","message_type":11,"key_fingerprint":"","user":"","bound_by":"","advisory":null,"sandbox_id":"b2b20814-0e6f-472d-beee-af50b7754ed1"}
+{"sequence":389556,"timestamp":"2026-09-28T22:03:52.94124Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","message_type":27,"key_fingerprint":"","user":"","bound_by":"session_bind","advisory":null,"sandbox_id":"b2b20814-0e6f-472d-beee-af50b7754ed1"}
+{"sequence":389558,"timestamp":"2026-09-28T22:03:52.947273Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","message_type":11,"key_fingerprint":"","user":"","bound_by":"","advisory":null,"sandbox_id":"b2b20814-0e6f-472d-beee-af50b7754ed1"}
+{"sequence":389560,"timestamp":"2026-09-28T22:03:53.116628Z","event_kind":"grant.allowed","grant_id":"ssh-signing-mac-dev-github-2","outcome":null,"reason":null,"message_type":null,"key_fingerprint":null,"user":null,"bound_by":null,"advisory":false,"sandbox_id":null}
+{"sequence":389561,"timestamp":"2026-09-28T22:03:53.127743Z","event_kind":"agent.request","grant_id":"ssh-signing-mac-dev-github-2","outcome":"served","reason":"","message_type":13,"key_fingerprint":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","user":"git","bound_by":"both","advisory":null,"sandbox_id":"b2b20814-0e6f-472d-beee-af50b7754ed1"}
+## grant.denied + refused agent.request since 388964 (expect 0)
+0
+recipe 5a2ed437-1b30-4050-ad71-479789b60399 removed

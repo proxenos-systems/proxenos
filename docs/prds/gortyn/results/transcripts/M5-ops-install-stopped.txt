@@ -1,0 +1,8 @@
+# install e27 — stopped seats: files only, read-back deferred (no running proxd) — 2026-09-28T21:33:54.732346Z
+## mac (thor, ~/m24-fleet/mac/state/mesh)
+236047e3e18010428f67c8863bdb2b68ff0d8019204adea88006356b77c901b9  /Users/dustin/m24-fleet/mac/state/mesh/snapshot.bin
+49df5d945a98dda568c6fd764852455dfca67fda7564e88751ec473e1fa80e29  /Users/dustin/m24-fleet/mac/state/mesh/grant-set.bin
+## mjolnir (C:/Users/dustin/m74/state/mesh)
+236047e3e18010428f67c8863bdb2b68ff0d8019204adea88006356b77c901b9
+49df5d945a98dda568c6fd764852455dfca67fda7564e88751ec473e1fa80e29
+done 2026-09-28T21:33:56.238501Z

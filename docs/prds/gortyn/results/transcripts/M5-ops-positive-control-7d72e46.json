@@ -1,0 +1,58 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "a26994c3-bd43-482f-8a5b-caee9e91f205",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "e66aa2d0-a7f4-4dea-9d6b-b57a6df8c68e",
+    "network_policy_capability_id": "83428682-9d18-4046-a3ef-fd9bb43cf3a8",
+    "sandbox_id": "b2b20814-0e6f-472d-beee-af50b7754ed1",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "CmNoYW5nZWQgMiBwYWNrYWdlcyBpbiAzcwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 7767
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh-add -l; echo \"ssh-add exit=$?\""
+      ],
+      "ended_ns": 1790633032492174000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633032477716000,
+      "stderr_base64": "",
+      "stdout_base64": "MjU2IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IChFRDI1NTE5KQoyNTYgU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgKEVEMjU1MTkpCnNzaC1hZGQgZXhpdD0wCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 8
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh -T -o BatchMode=yes git@github.com; echo \"ssh -T exit=$? (1 is GitHub normal no-shell exit)\""
+      ],
+      "ended_ns": 1790633033360119000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633032492215000,
+      "stderr_base64": "SGkgcHJveGVub3Mtc3lzdGVtcy9hZ2VudC1kb29yLXNjcmF0Y2ghIFlvdSd2ZSBzdWNjZXNzZnVsbHkgYXV0aGVudGljYXRlZCwgYnV0IEdpdEh1YiBkb2VzIG5vdCBwcm92aWRlIHNoZWxsIGFjY2Vzcy4K",
+      "stdout_base64": "c3NoIC1UIGV4aXQ9MSAoMSBpcyBHaXRIdWIgbm9ybWFsIG5vLXNoZWxsIGV4aXQpCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 865
+    }
+  ]
+}

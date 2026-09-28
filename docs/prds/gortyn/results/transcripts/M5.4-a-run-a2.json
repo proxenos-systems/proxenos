@@ -1,0 +1,58 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "31ff78e6-73ac-4dca-b49c-aab5965ad9c8",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "1613c309-2533-436b-bcf2-b7931d5f6777",
+    "network_policy_capability_id": "087d8b25-1bd2-456c-bcc8-df5ed6d7d39a",
+    "sandbox_id": "77ce1388-4008-463c-a731-64533ccb9c42",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "CmNoYW5nZWQgMiBwYWNrYWdlcyBpbiAycwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 7500
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo '== known_hosts files: fulla lines (expect none)'; for f in $(ssh -G proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh | awk '/^(userknownhostsfile|globalknownhostsfile) /{for(i=2;i<=NF;i++)print $i}'); do [ -f \"$f\" ] && { echo \"-- $f\"; ssh-keygen -lf \"$f\" | grep -c 9b412944 || true; }; done; true"
+      ],
+      "ended_ns": 1790633236112993000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633236103686000,
+      "stderr_base64": "UHNldWRvLXRlcm1pbmFsIHdpbGwgbm90IGJlIGFsbG9jYXRlZCBiZWNhdXNlIHN0ZGluIGlzIG5vdCBhIHRlcm1pbmFsLg0K",
+      "stdout_base64": "PT0ga25vd25faG9zdHMgZmlsZXM6IGZ1bGxhIGxpbmVzIChleHBlY3Qgbm9uZSkKLS0gL3J1bi9wcm94ZW5vcy9rbm93bl9ob3N0cwowCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 7
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"== a2-unpinned: ssh proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh (22:07:08 host clock at compose)\"; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -o BatchMode=yes -E /harness/legA-logs/a2-unpinned.txt proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh 'true'; rc=$?; echo \"ssh exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused' /harness/legA-logs/a2-unpinned.txt | sed 's/^debug1: //' | head -20"
+      ],
+      "ended_ns": 1790633236123160000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633236113009000,
+      "stderr_base64": "cHJveGVub3MtYWdlbnQtZW50cnlwb2ludDogLS1lZ3Jlc3MtY29ubmVjdDogQ09OTkVDVCA5YjQxMjk0NC0wY2ZmLTQ3Y2MtYTFkOC05ZGE1MjliODFkNDEubWVzaDoyMiByZWZ1c2VkOiBIVFRQLzEuMSA0MDMgRm9yYmlkZGVuCg==",
+      "stdout_base64": "PT0gYTItdW5waW5uZWQ6IHNzaCBwcm94ZW5vc0A5YjQxMjk0NC0wY2ZmLTQ3Y2MtYTFkOC05ZGE1MjliODFkNDEubWVzaCAoMjI6MDc6MDggaG9zdCBjbG9jayBhdCBjb21wb3NlKQpndWVzdCB0X3N0YXJ0IDIyOjA3OjE2LjE4NjEyNTM3OApzc2ggZXhpdD0yNTUgZ3Vlc3QgdF9lbmQgMjI6MDc6MTYuMTkyNjQwNDIwCkV4ZWN1dGluZyBwcm94eSBjb21tYW5kOiBleGVjIC91c3IvbG9jYWwvYmluL3Byb3hlbm9zLWFnZW50LWVudHJ5cG9pbnQgLS1lZ3Jlc3MtY29ubmVjdCA5YjQxMjk0NC0wY2ZmLTQ3Y2MtYTFkOC05ZGE1MjliODFkNDEubWVzaCAyMg0Ka2V4X2V4Y2hhbmdlX2lkZW50aWZpY2F0aW9uOiBDb25uZWN0aW9uIGNsb3NlZCBieSByZW1vdGUgaG9zdA0KQ29ubmVjdGlvbiBjbG9zZWQgYnkgVU5LTk9XTiBwb3J0IDY1NTM1DQo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 8
+    }
+  ]
+}

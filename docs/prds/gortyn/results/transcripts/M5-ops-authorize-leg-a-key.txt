@@ -1,0 +1,19 @@
+# authorize leg-A key on dustin@odin-dev — 2026-09-28T21:12:49Z
+## local pub
+256 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw proxenos-sandbox-mac-dev-2026-09 (ED25519)
+## on odin as dustin; -rw-------. 1 dustin dustin unconfined_u:object_r:ssh_home_t:s0 342 Jul 16 20:05 /home/dustin/.ssh/authorized_keys
+## before
+256 SHA256:j0xQ22aflPs4PZgUvbQL6EL0L3ibsPocO0EFZmqjAEc no comment (ED25519)
+256 SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk proxenos-mesh-infra (ED25519)
+256 SHA256:MwVWrrrkThrZV65OVaWEpIJhj3bjCLyE7P6e8KK0FHk vllm-mgr@thor (ED25519)
+backup: /home/dustin/.ssh/authorized_keys.pre-5-ops-20260928T211249Z
+appended
+## after
+256 SHA256:j0xQ22aflPs4PZgUvbQL6EL0L3ibsPocO0EFZmqjAEc no comment (ED25519)
+256 SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk proxenos-mesh-infra (ED25519)
+256 SHA256:MwVWrrrkThrZV65OVaWEpIJhj3bjCLyE7P6e8KK0FHk vllm-mgr@thor (ED25519)
+256 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw proxenos-sandbox-mac-dev-2026-09 (ED25519)
+OK: SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw present exactly once
+## the line's options
+restrict,pty
+## -rw-------. 1 dustin dustin unconfined_u:object_r:ssh_home_t:s0 469 Sep 28 14:12 /home/dustin/.ssh/authorized_keys
