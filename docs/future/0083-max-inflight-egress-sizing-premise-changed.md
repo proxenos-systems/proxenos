@@ -62,3 +62,23 @@ does NOT track `RLIMIT_NOFILE`, and records the conditionality from (3). That
 closes the drift and answers (2) by rejecting the coupling rather than adopting
 it. What stays open is (1) — whether 256 is the number you want — and that
 needs a measurement, not an edit.
+
+**Addendum (2026-09-28): the fair-share purpose has no per-sandbox mechanism.**
+The constant's comment (`crates/proxenos-sandbox/src/egress/mod.rs:106`) calls
+256 a FAIR-SHARE bound. But the semaphore is daemon-wide (`:117`), and ordinary
+egress has no per-sandbox cap. One sandbox can therefore hold all 256 permits
+for as long as its connections stay open, and starve every other sandbox's
+egress. The only per-sandbox cap planned in the egress path is the stream cap
+on gortyn/phase-5's `.mesh` branch.
+
+The cheap shape is a per-sandbox sub-semaphore, taken before the global permit
+and sized to a fraction of the total (for example 64). A refusal at the
+per-sandbox bound appends a reason string, not a kind. It needs:
+
+- a test for each ordering: a saturated sandbox against a quiet one;
+- a discrimination proof that removing the sub-semaphore lets the saturated
+  sandbox starve the quiet one.
+
+This is the same measurement question as (1), scoped per sandbox. It was
+surfaced by the same 2026-09-28 security review as `future/0158` and
+`future/0159`.
