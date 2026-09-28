@@ -9,7 +9,7 @@ the commit that makes it: what changed, and what an operator has to do about
 it. The commit that bumps the workspace version moves those entries under a new
 `## <version> — <date>` heading.
 
-## Unreleased
+## 0.27.2 — 2026-09-28
 
 ### Added
 
