@@ -173,15 +173,19 @@ pub(super) async fn serve<S>(
     // resolver (gortyn/phase-2 decision 8's "mesh or nothing"). Defence in
     // depth behind the shape rule at the writer and use doors.
     let mesh = is_mesh_host(&target.host);
+    // The canonical seat a `.mesh` request names, once row 5 has admitted it.
+    let seat = if mesh {
+        mesh_request_admitted(&reg.policy, &target.host, target.port, admitting)
+    } else {
+        None
+    };
 
     // 5. Policy match: some declared destination must admit (host, port)
     //    under one of ITS declared protocols. `None` is the same refusal
     //    as before; `allow_http` and the explicit-ports rule for `Tcp`
     //    are inside `permits`. A `.mesh` host must ALSO pass the whole-
     //    request, whole-policy check (P5-2a; the Codex review's Q4).
-    if admitting.is_none()
-        || (mesh && !mesh_request_admitted(&reg.policy, &target.host, target.port, admitting))
-    {
+    if admitting.is_none() || (mesh && seat.is_none()) {
         emit_denied(
             proxy,
             sandbox_id,
@@ -232,11 +236,31 @@ pub(super) async fn serve<S>(
         return;
     }
 
-    // 6b. gortyn/5.1: a `.mesh` request that passed row 5 and the policy
-    //     re-check has no seam to dial through — the dial seam lands at
-    //     gortyn/5.3 (P5-2c; the `SshDial` rung, 6a, beside it). Refused
-    //     BEFORE step 7 with its own appended reason, so the audit never
-    //     reads `allowed` for it and nothing reaches a resolver (the
+    // 6a. gortyn/5.3 P5-2b: a `.mesh` request re-checks the pre-issued
+    //     `SshDial` too, for EXACTLY this seat — refused before step 7.
+    if let Some(seat) = &seat
+        && let Some(reason) = ssh_dial_refusal(proxy, sandbox_id, &reg, seat).await
+    {
+        emit_denied(
+            proxy,
+            sandbox_id,
+            &reg,
+            &target.host,
+            target.port,
+            protocol,
+            &event_id,
+            reason,
+            started_wall,
+        )
+        .await;
+        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+        return;
+    }
+
+    // 6b. gortyn/5.1: a `.mesh` request that passed rows 5, 6 and 6a has no
+    //     seam to dial through — the dial seam lands at gortyn/5.3 (P5-2c).
+    //     Refused BEFORE step 7 with its own appended reason, so the audit
+    //     never reads `allowed` for it and nothing reaches a resolver (the
     //     2026-09-27 design review's F3; never step 8's 502 shape).
     if mesh {
         emit_denied(
@@ -351,17 +375,54 @@ pub(super) async fn serve<S>(
 /// bypass: every `.mesh` CONNECT then fails closed rather than judging the
 /// well-formed rows alone. (Any pattern that can match a `.mesh` host is
 /// itself in the suffix, so with the whole policy well-formed the admitting
-/// row is exactly this seat's.)
+/// row is exactly this seat's.) Returns the canonical seat uuid on admit.
 fn mesh_request_admitted(
     policy: &NetworkPolicy,
     host: &str,
     port: u16,
     admitting: Option<Protocol>,
-) -> bool {
-    mesh_seat_of_host(host).is_some()
-        && port == 22
-        && admitting == Some(Protocol::Ssh)
-        && policy.check_mesh_shape().is_ok()
+) -> Option<String> {
+    let seat = mesh_seat_of_host(host)?;
+    (port == 22 && admitting == Some(Protocol::Ssh) && policy.check_mesh_shape().is_ok())
+        .then_some(seat)
+}
+
+/// Row 6a (gortyn/5.3 P5-2b): the registry-held `SshDial`, re-checked per
+/// CONNECT like the `NetworkPolicy` beside it, so a revocation refuses the
+/// next CONNECT. `None` admits; `Some(reason)` refuses.
+///
+/// The required value is EXACTLY `SshDial{[seat]}`, never empty: the empty
+/// set is the lattice bottom, which every `SshDial` covers, so an empty
+/// requirement would let a capability for one seat pass a CONNECT to another
+/// (the P4-34b shape). `calling_sandbox` is set; the binding is the
+/// registered session. No ownership pre-check: the id comes from the
+/// registry, minted by `recipe_launch` for this sandbox's owner — never from
+/// the client. No id registered is the policy disagreeing with the
+/// capabilities: the policy declares a seat that nothing authorizes dialing.
+async fn ssh_dial_refusal(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    seat: &str,
+) -> Option<&'static str> {
+    let Some(dial) = reg.ssh_dial_capability_id else {
+        return Some("policy_disagrees_with_capability");
+    };
+    let ctx = CheckContext {
+        calling_task: None,
+        calling_session: Some(reg.session),
+        calling_sandbox: Some(sandbox_id),
+        operation_summary: format!("egress CONNECT {seat}.mesh:22 (ssh dial)"),
+    };
+    let required = CapabilityGrant::SshDial {
+        target_device_uuids: vec![seat.to_owned()],
+    };
+    proxy
+        .capabilities
+        .check(dial, &required, ctx)
+        .await
+        .err()
+        .map(|e| denial_reason(&e))
 }
 
 /// Read the request head up to and including the terminating

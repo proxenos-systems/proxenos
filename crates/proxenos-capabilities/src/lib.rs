@@ -171,8 +171,13 @@ pub struct CheckContext {
     /// and a session-bound capability checked with `None` is a
     /// `binding_mismatch`: absence never satisfies a binding.
     pub calling_session: Option<SessionId>,
-    /// The sandbox the caller is running in. Forward-declared; populated
-    /// from Phase 4 onward, always `None` until then.
+    /// The sandbox the operation is for, recorded in the check's audit row
+    /// (`calling_sandbox`, and the envelope's `actor_sandbox`). Audit-only:
+    /// the binding check reads the session or task, never this. Set by the
+    /// egress proxy's per-CONNECT re-checks (the `NetworkPolicy` and, on the
+    /// `.mesh` branch, the `SshDial` — gortyn/5.3) and by the agent door's
+    /// `AgentBrokering` check; `None` everywhere a request does not come
+    /// from a sandbox.
     pub calling_sandbox: Option<SandboxId>,
     /// Free-form description of the operation, for the audit entry.
     pub operation_summary: String,
