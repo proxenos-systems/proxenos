@@ -6,8 +6,8 @@
 > (#409), close texts below; 5.3's ship gate, the code-complete security
 > review, ran 2026-09-28: no critical or major finding, every finding
 > dispositioned ([`phase-5-code-security-review.md`](phase-5-code-security-review.md));
-> a Codex round followed (no code defect; documentation corrected); the
-> fleet-ops window and 5.4 next.**
+> a Codex round followed (four rounds to CLEAR; no code defect;
+> documentation corrected); the fleet-ops window and 5.4 next.**
 > **How it got here:**
 > - Drafted 2026-09-24 at the Hermes demo's close.
 > - Fable design review the same day (§Review: 17 findings, two blockers, all
@@ -2502,8 +2502,8 @@ P5-10's list, the invariants delta and P5-11 each gained lines (U2, U3, U5,
 U6, U9); P5-7 gained two residual clauses (U4, U14). The fix diff's own light
 pass (five lenses and a skeptic) upheld 23 findings, all fixed in the same
 commits but one: U1's correction missed P5-14's amendment, which the Codex
-round that followed caught (its Q1; corrected). That round found no code
-defect. It also recorded U8's WARN as an aggregate check (Q2; documented by
+round that followed caught (its Q1; corrected). That round, four rounds to
+CLEAR, found no code defect. It also recorded U8's WARN as an aggregate check (Q2; documented by
 the operator's ruling, no behaviour change) and qualified the guard wording
 to positive lines. The one engine-level shape the light pass surfaced, an
 unattributed revoke that can land without its row, is `future/0156`.

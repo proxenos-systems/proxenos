@@ -8,8 +8,9 @@
 > own light pass (6 agents) raised 31 findings, 23 of which survived its
 > skeptic (5 minor, 18 nit). All were fixed before the commits but one
 > amendment clause, which the Codex round caught; the one engine-level shape
-> the light pass surfaced is filed as `future/0156`. The Codex round found no
-> code defect; its documentation corrections are recorded below.
+> the light pass surfaced is filed as `future/0156`. The Codex round (GPT-6
+> Astra, four rounds to CLEAR) found no code defect; its documentation
+> corrections are recorded below.
 >
 > 5.3's ship gate ([PRD](phase-5-sandbox-mesh-ssh.md) §Milestones and gates):
 > the heavy, once-per-phase review of the code-complete `.mesh` egress branch,
@@ -261,6 +262,11 @@ declared names like any other line, so its revocation of the seat survives
 but the line changes. And Q2's reason first said the stanza refuses a host
 with no trust line "either way", which a client's own
 `-o StrictHostKeyChecking=accept-new` defeats (`future/0147`).
+
+The third round found one false claim in a commit body: a WARN it said
+predates the phase (the unpinned-seat WARN) came from gortyn/5.2. That
+commit was unpushed and was reworded in place, with its tree unchanged.
+The fourth round was CLEAR.
 
 Codex also checked the brief's claims against the tree: the emitted lines
 are unchanged, `preissued` is complete, the flag swap precedes the await,
