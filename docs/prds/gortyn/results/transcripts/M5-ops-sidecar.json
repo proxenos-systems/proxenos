@@ -1,0 +1,417 @@
+{
+  "leg": "M5-ops",
+  "what": "gortyn/5 fleet-ops window \u2014 epoch 26\u219227, grant seq 8\u21929 (PRD decisions 7\u20139, P5-6; clause 4). NOT a milestone record; gortyn/5.4 lifts `leg_block` into M5.4.jsonl",
+  "started": "2026-09-28T21:12:49Z",
+  "ended": "2026-09-28T22:03:53Z",
+  "tools": {
+    "head": "7d72e46533d1b2dea3c31a2eb9d1d6b3d82740c3",
+    "branch": "gortyn/phase-5",
+    "tree_clean": true,
+    "spike_binaries": "M5-ops-tools.txt",
+    "note": "built from the branch the window stood on (#356); debug profile"
+  },
+  "seats": {
+    "mac-dev": {
+      "host": "thor",
+      "proxd_at_install": "cdd25b1",
+      "proxd_after_redeploy": "7d72e46",
+      "posture": "on"
+    },
+    "odin-dev": {
+      "host": "odin",
+      "proxd_at_install": "cdd25b1",
+      "proxd_after_redeploy": "7d72e46",
+      "posture": "off"
+    },
+    "frigg": {
+      "host": "frigg",
+      "proxd_at_install": "cdd25b1",
+      "posture": "off"
+    },
+    "fulla": {
+      "host": "fulla",
+      "proxd_at_install": "cdd25b1",
+      "posture": "off"
+    },
+    "stopped": [
+      "mac (thor, ~/m24-fleet/mac/state)",
+      "mjolnir (C:/Users/dustin/m74/state)"
+    ],
+    "fsn1": {
+      "role": "relay + coordinator (agora 0.27.2, cdd25b1a)",
+      "grant_set": null
+    }
+  },
+  "notes": [
+    "hand-written sidecar, in M4-ops-sidecar.json's shape; claims = sha256 of every M5-ops-* payload committed beside it",
+    "executed at home on the LAN, operator present; the leg-A key minted in Bitwarden at the window's start",
+    "the redeploy of the two dialing seats to the fielded head (branch-bundles run 36487631890) followed the ceremony; the phase-5 positive control is M5-ops-positive-control-7d72e46.*",
+    "phone screenshots committed as 50% JPEG q60; the originals' hashes are in M5-ops-artifact-hashes.txt"
+  ],
+  "leg_block": {
+    "evidence_prefix": "M5-ops",
+    "epoch_before": 26,
+    "epoch_after": 27,
+    "seq_before": 8,
+    "seq_after": 9,
+    "members": 8,
+    "members_carried_identical": 8,
+    "members_new": 0,
+    "members_dropped": 0,
+    "cert_not_after_before": [
+      "2026-10-24T21:03:51Z"
+    ],
+    "cert_not_after": [
+      "2026-10-28T21:31:19Z"
+    ],
+    "issued_at_unix": 1790631079,
+    "records_verified": 8,
+    "revoked": [
+      "ssh-frigg-from-mac-dev-2",
+      "ssh-frigg-from-odin-dev-2",
+      "ssh-fulla-from-mac-dev-odin-dev-2",
+      "ssh-odin-dev-from-mac-dev-2",
+      "ssh-signing-mac-dev-hermes-demo-1"
+    ],
+    "renewals": {
+      "ssh-odin-dev-from-mac-dev-2": "ssh-odin-dev-from-mac-dev-incl-sandboxes-3",
+      "ssh-frigg-from-mac-dev-2": "ssh-frigg-from-mac-dev-incl-sandboxes-3",
+      "ssh-fulla-from-mac-dev-odin-dev-2": "ssh-fulla-from-mac-dev-odin-dev-incl-sandboxes-3",
+      "ssh-frigg-from-odin-dev-2": "ssh-frigg-from-odin-dev-incl-sandboxes-3"
+    },
+    "leg_a_record": "ssh-signing-mac-dev-odin-dev-1",
+    "leg_b_record": "ssh-signing-odin-dev-frigg-1",
+    "leg_a_key": {
+      "name": "proxenos-sandbox-mac-dev-2026-09",
+      "fingerprint": "SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw",
+      "custody": "mac-dev Bitwarden vault",
+      "authorized_at": "dustin@odin-dev ~/.ssh/authorized_keys, options restrict,pty (operator-run, 2026-09-28T21:12:49Z)"
+    },
+    "leg_b_key": {
+      "fingerprint": "SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg",
+      "custody": "odin-dev ~/.ssh/id_ed25519"
+    },
+    "windows_end": "2026-12-20T18:14:25Z",
+    "t0": "2026-09-28T21:21:31Z",
+    "t_end": "2026-09-28T21:33:04.614132Z",
+    "set_installed_seq": {
+      "mac-dev": 386181,
+      "odin-dev": 31319,
+      "frigg": 4747,
+      "fulla": 2126
+    },
+    "snapshot_installed": {
+      "mac-dev": {
+        "seq": 386180,
+        "source": "file"
+      },
+      "odin-dev": {
+        "seq": 31310,
+        "source": "coordinator"
+      },
+      "frigg": {
+        "seq": 4738,
+        "source": "coordinator"
+      },
+      "fulla": {
+        "seq": 2117,
+        "source": "coordinator"
+      }
+    },
+    "set_rejected": {
+      "mac-dev": 0,
+      "odin-dev": 0,
+      "frigg": 0,
+      "fulla": 0
+    },
+    "daemon_restarts_during_install": 0,
+    "mesh_probe": {
+      "recipes_mesh_rows": {
+        "mac-dev": 0,
+        "odin-dev": 0,
+        "frigg": 0,
+        "fulla": 0
+      },
+      "network_policy_mesh_rows": {
+        "mac-dev": 0,
+        "odin-dev": 0,
+        "frigg": 0,
+        "fulla": 0
+      },
+      "control_github_recipes": {
+        "mac-dev": 6,
+        "odin-dev": 3,
+        "frigg": 3,
+        "fulla": 3
+      }
+    },
+    "positive_control": {
+      "cdd25b1": {
+        "seat": "mac-dev",
+        "sandbox": "b5213bd9-a343-467e-8f2f-995b95b959b9",
+        "grant_allowed_seq": 387851,
+        "served_sign_seq": 387852,
+        "grant_id": "ssh-signing-mac-dev-github-2"
+      },
+      "7d72e46": {
+        "seat": "mac-dev",
+        "sandbox": "b2b20814-0e6f-472d-beee-af50b7754ed1",
+        "grant_allowed_seq": 389560,
+        "served_sign_seq": 389561,
+        "grant_id": "ssh-signing-mac-dev-github-2"
+      }
+    },
+    "fielded": {
+      "run": 36487631890,
+      "head": "7d72e46533d1b2dea3c31a2eb9d1d6b3d82740c3",
+      "mac-dev": {
+        "installed_at": "2026-09-28T22:02:51Z",
+        "sha256": "9ea2a24521c1f6d75e73e2bb5aa7fcb04fc662c1f659b6139d2f09bfd771308e"
+      },
+      "odin-dev": {
+        "installed_at": "2026-09-28T21:59:54Z",
+        "sha256": "65c217ac6951ede7db6f7057f21bf0104235006b3e56aa80eb118b9000acf05e"
+      }
+    },
+    "records": [
+      {
+        "grant_id": "offload-hosted-fallback-mac-dev-3",
+        "class": "inference-egress",
+        "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+        "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "use_count": 500,
+        "not_before_unix": 1790014465,
+        "expires_at_unix": 1797790465,
+        "binding": {
+          "any_request_class": true,
+          "provider_scopes": [
+            {
+              "any_endpoint_host": false,
+              "any_model": false,
+              "endpoint_host": "api.anthropic.com",
+              "models": [
+                "claude-haiku-4-5"
+              ],
+              "provider": "anthropic"
+            }
+          ],
+          "request_classes": []
+        }
+      },
+      {
+        "grant_id": "ssh-frigg-from-mac-dev-incl-sandboxes-3",
+        "class": "ssh-admission",
+        "seat_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+        "subject_user": "423fc371-d92a-4403-907d-e4a02d2050b1",
+        "use_count": null,
+        "not_before_unix": 1790014465,
+        "expires_at_unix": 1797790465,
+        "binding": {
+          "dialer_device_uuids": [
+            "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+          ],
+          "target_services": [
+            "ssh"
+          ]
+        }
+      },
+      {
+        "grant_id": "ssh-frigg-from-odin-dev-incl-sandboxes-3",
+        "class": "ssh-admission",
+        "seat_device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4",
+        "subject_user": "423fc371-d92a-4403-907d-e4a02d2050b1",
+        "use_count": null,
+        "not_before_unix": 1790014465,
+        "expires_at_unix": 1797790465,
+        "binding": {
+          "dialer_device_uuids": [
+            "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+          ],
+          "target_services": [
+            "ssh"
+          ]
+        }
+      },
+      {
+        "grant_id": "ssh-fulla-from-mac-dev-odin-dev-incl-sandboxes-3",
+        "class": "ssh-admission",
+        "seat_device_uuid": "9b412944-0cff-47cc-a1d8-9da529b81d41",
+        "subject_user": "4c637342-4c06-443f-a73c-6dae1b89ad93",
+        "use_count": null,
+        "not_before_unix": 1790014465,
+        "expires_at_unix": 1797790465,
+        "binding": {
+          "dialer_device_uuids": [
+            "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+            "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+          ],
+          "target_services": [
+            "ssh"
+          ]
+        }
+      },
+      {
+        "grant_id": "ssh-odin-dev-from-mac-dev-incl-sandboxes-3",
+        "class": "ssh-admission",
+        "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+        "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+        "use_count": null,
+        "not_before_unix": 1790014465,
+        "expires_at_unix": 1797790465,
+        "binding": {
+          "dialer_device_uuids": [
+            "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+          ],
+          "target_services": [
+            "ssh"
+          ]
+        }
+      },
+      {
+        "grant_id": "ssh-signing-mac-dev-github-2",
+        "class": "ssh-signing",
+        "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+        "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "use_count": null,
+        "not_before_unix": 1790014465,
+        "expires_at_unix": 1797790465,
+        "binding": {
+          "allow_self_requester": true,
+          "allow_unbound_destination": false,
+          "any_destination": false,
+          "any_user": false,
+          "dest_hostkey_fingerprints": [
+            "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+            "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+            "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+          ],
+          "key_fingerprints": [
+            "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+          ],
+          "kinds": [
+            "userauth"
+          ],
+          "requester_device_uuids": [],
+          "sshsig_namespaces": [],
+          "users": [
+            "git"
+          ]
+        }
+      },
+      {
+        "grant_id": "ssh-signing-mac-dev-odin-dev-1",
+        "class": "ssh-signing",
+        "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+        "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+        "use_count": null,
+        "not_before_unix": 1790630479,
+        "expires_at_unix": 1797790465,
+        "binding": {
+          "allow_self_requester": true,
+          "allow_unbound_destination": false,
+          "any_destination": false,
+          "any_user": false,
+          "dest_hostkey_fingerprints": [
+            "SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE",
+            "SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y",
+            "SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA"
+          ],
+          "key_fingerprints": [
+            "SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw"
+          ],
+          "kinds": [
+            "userauth"
+          ],
+          "requester_device_uuids": [],
+          "sshsig_namespaces": [],
+          "users": [
+            "dustin"
+          ]
+        }
+      },
+      {
+        "grant_id": "ssh-signing-odin-dev-frigg-1",
+        "class": "ssh-signing",
+        "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+        "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+        "use_count": null,
+        "not_before_unix": 1790630479,
+        "expires_at_unix": 1797790465,
+        "binding": {
+          "allow_self_requester": true,
+          "allow_unbound_destination": false,
+          "any_destination": false,
+          "any_user": false,
+          "dest_hostkey_fingerprints": [
+            "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk",
+            "SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA",
+            "SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY"
+          ],
+          "key_fingerprints": [
+            "SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg"
+          ],
+          "kinds": [
+            "userauth"
+          ],
+          "requester_device_uuids": [],
+          "sshsig_namespaces": [],
+          "users": [
+            "core"
+          ]
+        }
+      }
+    ]
+  },
+  "claims": {
+    "M5-ops-artifact-hashes.txt": "c32122a9db1d18605cee65e1126ea84a25b94fd6abe4a5fc9cc266244afd7e49",
+    "M5-ops-authorize-leg-a-key.txt": "1ffd1b26cd70c8907afd39f1266c3e16e282698a8b23414b9bbbb36f708f47da",
+    "M5-ops-bookmarks.txt": "cceeb22811c41be078b1ef772775714f23d407699ec4ce7bdc0b4d1fa49b9d9e",
+    "M5-ops-build-seq9.txt": "6114225f1ad122b92ee1abdf92fdf0d20c0d0cd5d8f05dee9b9aebeab2509fb8",
+    "M5-ops-compose-27.txt": "9f0c6cb25525881b15737e677d63546a4a1d48e5b03f86ada30778cead419052",
+    "M5-ops-grants-seq9.json": "b406f1373303331c4de9c123cc88b59294b5648c1f014ce844d609a15d93c805",
+    "M5-ops-hostkeys-live.txt": "4e0cca209280aa4c243d6c253dd89ac202b0825856ce15c1c9c6ed00543a2c88",
+    "M5-ops-install-frigg.txt": "f387768e735013a2275b754cab7b15711dfcc94c107d830085da413ef78954b1",
+    "M5-ops-install-fsn1.txt": "9f07ab979426b06cea7beccde971b985b9b05f3a46e72fc06602097faf38b732",
+    "M5-ops-install-fulla.txt": "e87551baa35903ff739c6dbf9b9cade43e5970b73143886ab0d765a95682d8e6",
+    "M5-ops-install-mac-dev.txt": "f5dc337cc850764e131bacd0956adf04130f1eee0df8a67c93eb1b54ad896438",
+    "M5-ops-install-odin-dev.txt": "eaaa7b379d8567cd63b1f4543089a20fda8cce8c482f94b1e1308b4a2928666b",
+    "M5-ops-install-stopped.txt": "20257de6e37ea4d2238690a0e0105482440aadbff890df76efda43c73b104c23",
+    "M5-ops-leg-a-key.pub": "1aad1cfb1e522e7d22dd38c8468d2a70ccee3659c0fb0b9215f805c6a58da38d",
+    "M5-ops-mesh-probe-frigg.txt": "1f8fc43a8acdacb68b32bfcd8a8e93bad03fa09890eda1f396e7213b2a9b57a3",
+    "M5-ops-mesh-probe-fulla.txt": "a01a843bcfd1cf8fcce18c6e0054f4bcf711356e633a9f54a88feaeb9cd34d9d",
+    "M5-ops-mesh-probe-mac-dev.txt": "207bc73dc5da660512314b8a46b47dccd987a7ff8b80a9f712720266e251069c",
+    "M5-ops-mesh-probe-odin-dev.txt": "9521594ce5228758b2c43e281c88a21bdc7d395d87af49046178b1e7b4c08972",
+    "M5-ops-offline-verify.txt": "86b0406e2a36a1639f39e2eb5334e43dff16ebb06f18091e16d86595f30e4874",
+    "M5-ops-phone-approval-01.jpg": "d6b1bfcb621f2f0c0ade7e2ecc255ac826dd00674517e276b76851eef347ea2b",
+    "M5-ops-phone-approval-02.jpg": "fc43c88fd2d6c995b58f9ceeaa89ad9d53e0117634d63a6156fe655e9f3e3459",
+    "M5-ops-phone-approval-03.jpg": "94360ab607d178032f5a64be55050236b9f4d19947deb4ad10bdfc47cb7fb355",
+    "M5-ops-phone-approval-04.jpg": "44720f58b26954211a39087a8504f8d5227360bf25051701a11e7ddaeb181c00",
+    "M5-ops-phone-approval-05.jpg": "2022781a9f7177ac9195034709bc24d9adf98595cafaf003e8984a08a0d4983c",
+    "M5-ops-phone-approval-06.jpg": "c5441dd8db464b2834802747c330e938c6df3498b92eccd70bf387bc955a064e",
+    "M5-ops-phone-preflight.txt": "0ea9d6f4217250fbb78798525d05a4602345709913df083a54ace97121f94cbb",
+    "M5-ops-positive-control-7d72e46.json": "e4e31759f7228b8e57f0362c1c451df5ad24ebdf66a5ba5e0887d2b50b1f2159",
+    "M5-ops-positive-control-7d72e46.txt": "9aa28aa979ed5e3ad16ba9879dfc618ab51baf08d4f3841ca229d0a408e5cca5",
+    "M5-ops-positive-control-cdd25b1.json": "795d9430a331c8d2410a4a370740d75b7c3eb7829d9a5ad3f6fea758777fc9e6",
+    "M5-ops-positive-control-cdd25b1.txt": "39485f69a267992f9f3a33d57e5aca855eb06be6ad5314fcefc606cb8f0daa07",
+    "M5-ops-pre-compose-state.txt": "9ae9cb9fda8f55fa12d29599e745bfccd4b7dd458a0b14d5d295cb0833b47cda",
+    "M5-ops-readback-frigg.txt": "6590dc934b335da8a8613855e6b98ff67e590e6ad421e6d39d09a5ba7f39bb97",
+    "M5-ops-readback-fulla.txt": "38d1e1fbeb62c0c32e12158f8dd693cc3a4981f1ea14c753a44029932306289b",
+    "M5-ops-readback-mac-dev.txt": "3f6fa74ff3c5e8fc38b8cb6e48c3e83e3b355f4e7839cc3380e519df9545532b",
+    "M5-ops-readback-odin-dev.txt": "829cab1d0ad8e03b0722a910e2cadc8fc45c613b0010cd6d0061116604f030df",
+    "M5-ops-redeploy-mac-dev.txt": "d8ab86ca2b6302957900667ec59de6965827e5a747038afb9a28f08d0616982f",
+    "M5-ops-redeploy-odin-dev.txt": "b98ac7d2e648b19e9dc2e0a6ea575fae2c88fb3b4c4b43eaf3b2d106652e367a",
+    "M5-ops-review-table.txt": "3e78c66d5e547d5f8277c241cd03f5bef7c8dfc5c4a9ae66ac92d8a1ab158576",
+    "M5-ops-script-authorize-leg-a-key.txt": "4f40bfe938b40725a55599d31c49746537f110965e391ba73606d0f83313a8a6",
+    "M5-ops-script-build-seq9.txt": "0f7bd5f93898654c50bacbf1c6bbbab6edd77f6dca050361b04fb30fb3248924",
+    "M5-ops-script-compose-27.txt": "06728ab448be408b8301c7636c60d278985f1b9c2d841667e217eb6dbc55bd9e",
+    "M5-ops-script-install.txt": "13965e6d171be1bbf316904714c4a3ed3e893178a48de9d47f8e42a4602302fe",
+    "M5-ops-script-mesh-probe-py.txt": "8247d5831164e1775010559e5865321f510b733bf96c1997f915041a076975f5",
+    "M5-ops-script-mesh-probe-sql.txt": "a6b04184444a105684cb480134ed5374a4a28d333cb643707b3ff8cb5c98b737",
+    "M5-ops-script-positive-control.txt": "d20ea547cb497ae38cc17b8ad504478e466919bdcbd22947ace412bb4be81c78",
+    "M5-ops-script-readback.txt": "5b2efbc890ca5854865f21999c48b170dc97be446372ef2299cbad4ce039492b",
+    "M5-ops-script-seat.txt": "7d671f9ffb40349548294d10fd3c7e9707068bdb52a0540d76b2d488ef8bf425",
+    "M5-ops-tools.txt": "ce24919f14b762f7d916c3815ca5477bd9b7971cb02297a17c105de9a2aa4561",
+    "M5-ops-verify-leg-a-key.txt": "451d4270715a7883bcb2f221ab6581a74c920e1176b36d7595869bb1ba6f07df",
+    "M5-ops-verify-set-9.json": "dc770d48d9745e5520ce0a4ef45f24f66e688e6e70d6d8a435af28c80a50d9f7"
+  }
+}

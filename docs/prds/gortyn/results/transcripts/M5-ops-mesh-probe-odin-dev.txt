@@ -1,0 +1,11 @@
+# .mesh probe — odin-dev (python3 sqlite3, mode=ro) — 2026-09-28T21:18:09Z
+sqlite | 3.51.2
+recipes_total | 3
+recipes_mesh_bytes | 0
+recipes_mesh_text | 0
+recipes_ctrl_github_bytes | 3
+recipes_ctrl_github_text | 3
+np_total(all|active) | 6 | 0
+np_mesh_bytes(all|active) | 0 | 0
+np_ctrl_github_bytes | 6
+ssh_dial(all|active) | 444 | 0

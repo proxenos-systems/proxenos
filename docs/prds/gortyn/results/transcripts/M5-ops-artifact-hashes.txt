@@ -1,0 +1,19 @@
+# gortyn/5 ops window — artifact hashes (sha256)
+236047e3e18010428f67c8863bdb2b68ff0d8019204adea88006356b77c901b9  snapshot-27.bin
+49df5d945a98dda568c6fd764852455dfca67fda7564e88751ec473e1fa80e29  grant-set-9.bin
+c6faf944d4e7be2b839c4623b8a03b30abd3fbd7d69b93441cdc9d8f86a8b4c8  request-27.json
+b406f1373303331c4de9c123cc88b59294b5648c1f014ce844d609a15d93c805  grants-seq9.json
+1aad1cfb1e522e7d22dd38c8468d2a70ccee3659c0fb0b9215f805c6a58da38d  proxenos-sandbox-mac-dev-2026-09.pub
+# phone screenshots: originals (not committed; 1206x2622 PNG, ~/grant-evidence/5-ops/phone/) → committed 50% JPEG q60
+47793d8d98486e831b0c4249ab204d81b93b77cbaddf0e8288eeb267ca8c0931  request-27-1.png
+7026f897a3e8fe8ecd33604071bc396ed00a6dabdc59db736c9740d51617a65d  request-27-2.png
+34a25ce307da513ecbd355fe2e1d9dfd25e4b714ac9928f841fb7ff95b1e96f6  request-27-3.png
+97948a70b9f4162fd01cb95bd1b5d213f413854ac2d591219666d8244d8b87d3  request-27-4.png
+ed41b9de4f085df8dea8017d44bdce4f1362eb766602d517552d42b5fa63006e  request-27-5.png
+680e488791a6f9a5675d416eae6c911107d618415235103e7ceeb4ff7ed24dbf  request-27-6.png
+d6b1bfcb621f2f0c0ade7e2ecc255ac826dd00674517e276b76851eef347ea2b  M5-ops-phone-approval-01.jpg
+fc43c88fd2d6c995b58f9ceeaa89ad9d53e0117634d63a6156fe655e9f3e3459  M5-ops-phone-approval-02.jpg
+94360ab607d178032f5a64be55050236b9f4d19947deb4ad10bdfc47cb7fb355  M5-ops-phone-approval-03.jpg
+44720f58b26954211a39087a8504f8d5227360bf25051701a11e7ddaeb181c00  M5-ops-phone-approval-04.jpg
+2022781a9f7177ac9195034709bc24d9adf98595cafaf003e8984a08a0d4983c  M5-ops-phone-approval-05.jpg
+c5441dd8db464b2834802747c330e938c6df3498b92eccd70bf387bc955a064e  M5-ops-phone-approval-06.jpg

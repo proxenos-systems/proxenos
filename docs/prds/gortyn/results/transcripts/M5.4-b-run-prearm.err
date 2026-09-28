@@ -1,0 +1,1 @@
+Error: daemon error: code=bad_request message=a recipe declaring a fleet seat (.mesh) launches only on a seat whose grant enforcement is `on`; this seat is `off` — arm it first (docs/prds/gortyn/phase-1-grant-arming-runbook.md)

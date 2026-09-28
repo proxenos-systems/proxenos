@@ -1,0 +1,22 @@
+#!/bin/bash
+# gortyn/5 ops window — compose epoch 26→27, grant seq 8→9 (bash: the --existing list must split)
+set -euo pipefail
+E=~/grant-evidence/5-ops; M=~/.proxenos/selfhost/state/mesh
+MR=/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-phase-5/spikes/iroh-mesh/target/debug/mesh-root
+EX=()
+for u in cf1ebff8-bbb2-4092-9e15-757a3ee240bf 23ce9d5d-e370-4b66-94c0-76ee83475710 e1f22cd0-d1a9-400d-96c3-15a3c756f2bf \
+         605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 c41d6486-5f89-4b3e-9e51-357baef8e1da \
+         6060a0f4-f377-446e-bf5f-0258acbb48f4 9b412944-0cff-47cc-a1d8-9da529b81d41; do EX+=(--existing "$u"); done
+test ! -e "$E/request-27.json"
+date -u +%FT%TZ | tee "$E/t0.txt"
+echo "# compose — epoch 26→27, grant seq 8→9 (gortyn/5: 4 admission renewals naming the widening, 2 carried, hermes-demo-1 omitted, 2 signing records; certs re-mint +30 d)"
+set +e
+"$MR" compose-request --installed "$M/snapshot.bin" "${EX[@]}" \
+  --relay 'fsn1=https://fsn1.relay.proxenos.systems|eu-fsn1' \
+  --grants "$E/grants-seq9.json" --installed-grants "$M/grant-set.bin" \
+  --out "$E/request-27.json"
+rc=$?; set -e; echo "exit=$rc"; [ $rc = 0 ]
+echo "## hashes"; shasum -a 256 "$E/grants-seq9.json" "$E/request-27.json" "$M/snapshot.bin" "$M/grant-set.bin"
+echo "## request summary"
+jq -c '{version, installed_epoch, existing: (.existing|length), new: (.new|length), relays: (.relays|length), op: (.grants|keys), installed_seq: (.grants.replace.installed_seq // .grants.installed_seq // null), records: ((.grants.replace.records // .grants.records // [])|length)}' "$E/request-27.json"
+jq -c '.relays' "$E/request-27.json"

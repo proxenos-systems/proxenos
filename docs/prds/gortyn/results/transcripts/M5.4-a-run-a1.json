@@ -1,0 +1,138 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "5ae414fa-e993-466d-a1cb-c2edb7aa454e",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "18924cc2-d0fd-4e40-b9d1-daa0c3b42bda",
+    "network_policy_capability_id": "0662e098-c7b1-4a8d-940c-aec004f86b7e",
+    "sandbox_id": "18f01680-43ec-4276-8518-3fd39d8d4d30",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIG5vdGljZQpucG0gbm90aWNlIE5ldyBtYWpvciB2ZXJzaW9uIG9mIG5wbSBhdmFpbGFibGUhIDExLjEzLjAgLT4gMTIuMS4wCm5wbSBub3RpY2UgQ2hhbmdlbG9nOiBodHRwczovL2dpdGh1Yi5jb20vbnBtL2NsaS9yZWxlYXNlcy90YWcvdjEyLjEuMApucG0gbm90aWNlIFRvIHVwZGF0ZSBydW46IG5wbSBpbnN0YWxsIC1nIG5wbUAxMi4xLjAKbnBtIG5vdGljZQo=",
+      "stdout_base64": "CmFkZGVkIDIgcGFja2FnZXMgaW4gNXMK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 9565
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"== preflight\"; id; echo HOME=$HOME; uname -srm; ssh -V 2>&1; echo '== agent'; ssh-add -l; echo \"ssh-add exit=$?\"; echo '== rsync'; /harness/opt/rsync/rsync --version | head -1; echo '== ssh -G c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh'; ssh -G dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh | grep -i -E '^(hostname|user|proxycommand|userknownhostsfile|globalknownhostsfile|stricthostkeychecking|identityagent) '; echo '== known_hosts files: mesh lines'; for f in $(ssh -G dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh | awk '/^(userknownhostsfile|globalknownhostsfile) /{for(i=2;i<=NF;i++)print $i}'); do [ -f \"$f\" ] && { echo \"-- $f\"; ssh-keygen -lf \"$f\" | grep -i mesh; }; done; true"
+      ],
+      "ended_ns": 1790633136783223000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633136761520000,
+      "stderr_base64": "UHNldWRvLXRlcm1pbmFsIHdpbGwgbm90IGJlIGFsbG9jYXRlZCBiZWNhdXNlIHN0ZGluIGlzIG5vdCBhIHRlcm1pbmFsLg0KUHNldWRvLXRlcm1pbmFsIHdpbGwgbm90IGJlIGFsbG9jYXRlZCBiZWNhdXNlIHN0ZGluIGlzIG5vdCBhIHRlcm1pbmFsLg0K",
+      "stdout_base64": "PT0gcHJlZmxpZ2h0CnVpZD0wKHJvb3QpIGdpZD0wKHJvb3QpIGdyb3Vwcz0wKHJvb3QpCkhPTUU9L2hhcm5lc3MKTGludXggNi4xMi4xMDcrZGViMTMtY2xvdWQtYXJtNjQgYWFyY2g2NApPcGVuU1NIXzEwLjBwMiBEZWJpYW4tNytkZWIxM3U0LCBPcGVuU1NMIDMuNS43IDkgSnVuIDIwMjYKPT0gYWdlbnQKMjU2IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IChFRDI1NTE5KQoyNTYgU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgKEVEMjU1MTkpCnNzaC1hZGQgZXhpdD0wCj09IHJzeW5jCnJzeW5jICB2ZXJzaW9uIDMuNS4wICBwcm90b2NvbCB2ZXJzaW9uIDMyCj09IHNzaCAtRyBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaAp1c2VyIGR1c3Rpbgpob3N0bmFtZSBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaApzdHJpY3Rob3N0a2V5Y2hlY2tpbmcgdHJ1ZQppZGVudGl0eWFnZW50IC9ydW4vcHJveGVub3MvYWdlbnQuc29jawpnbG9iYWxrbm93bmhvc3RzZmlsZSAvcnVuL3Byb3hlbm9zL2tub3duX2hvc3RzCnVzZXJrbm93bmhvc3RzZmlsZSAvZGV2L251bGwKcHJveHljb21tYW5kIC91c3IvbG9jYWwvYmluL3Byb3hlbm9zLWFnZW50LWVudHJ5cG9pbnQgLS1lZ3Jlc3MtY29ubmVjdCAlaCAlcAo9PSBrbm93bl9ob3N0cyBmaWxlczogbWVzaCBsaW5lcwotLSAvcnVuL3Byb3hlbm9zL2tub3duX2hvc3RzCjI1NiBTSEEyNTY6YUc1ZWVGT3JWTGc0WDlYdTI2ZzlRZVdWL0pEdDc1bmYyM1FGcmNPeENhQSBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAoRUNEU0EpCjI1NiBTSEEyNTY6SDFaRnllNUNxaGhFeE8xM1lQa2pLajVnajdHeXNPWitxMElOajk3L1VvRSBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAoRUQyNTUxOSkKMzA3MiBTSEEyNTY6TS8zNDhRKzIrUkFQQlZyZk5YZ1I0RFR2NFdsbzlGUm9GUExPdnJSekc3WSBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAoUlNBKQo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 19
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"== a1-allowed: ssh dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)\"; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -o BatchMode=yes -E /harness/legA-logs/a1-allowed.txt dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 'echo REMOTE_OK $(hostname) $(id -un)'; rc=$?; echo \"ssh exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused' /harness/legA-logs/a1-allowed.txt | sed 's/^debug1: //' | head -20"
+      ],
+      "ended_ns": 1790633137031813000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633136783234000,
+      "stderr_base64": "",
+      "stdout_base64": "PT0gYTEtYWxsb3dlZDogc3NoIGR1c3RpbkBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAoMjI6MDU6MjYgaG9zdCBjbG9jayBhdCBjb21wb3NlKQpndWVzdCB0X3N0YXJ0IDIyOjA1OjM3LjI3MjQwNTgzNwpSRU1PVEVfT0sgb2RpbiBkdXN0aW4Kc3NoIGV4aXQ9MCBndWVzdCB0X2VuZCAyMjowNTozNy41MTYyMTgxMjkKRXhlY3V0aW5nIHByb3h5IGNvbW1hbmQ6IGV4ZWMgL3Vzci9sb2NhbC9iaW4vcHJveGVub3MtYWdlbnQtZW50cnlwb2ludCAtLWVncmVzcy1jb25uZWN0IGM0MWQ2NDg2LTVmODktNGIzZS05ZTUxLTM1N2JhZWY4ZTFkYS5tZXNoIDIyDQpTZXJ2ZXIgaG9zdCBrZXk6IHNzaC1lZDI1NTE5IFNIQTI1NjpIMVpGeWU1Q3FoaEV4TzEzWVBraktqNWdqN0d5c09aK3EwSU5qOTcvVW9FDQpIb3N0ICdjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCcgaXMga25vd24gYW5kIG1hdGNoZXMgdGhlIEVEMjU1MTkgaG9zdCBrZXkuDQpPZmZlcmluZyBwdWJsaWMga2V5OiBTSEEyNTY6MTdia2dnNEdrcGxiWFRsNWw2bU5DYUlwNWF3RTcveGpCMkRYTlBrM3ZWdyBFRDI1NTE5IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IGFnZW50DQpTZXJ2ZXIgYWNjZXB0cyBrZXk6IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IEVEMjU1MTkgU0hBMjU2OjE3YmtnZzRHa3BsYlhUbDVsNm1OQ2FJcDVhd0U3L3hqQjJEWE5QazN2VncgYWdlbnQNCkF1dGhlbnRpY2F0ZWQgdG8gYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2ggKHZpYSBwcm94eSkgdXNpbmcgInB1YmxpY2tleSIuDQo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 246
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"== a1-undeclared: ssh core@6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (22:05:26 host clock at compose)\"; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -o BatchMode=yes -E /harness/legA-logs/a1-undeclared.txt core@6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh 'true'; rc=$?; echo \"ssh exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused' /harness/legA-logs/a1-undeclared.txt | sed 's/^debug1: //' | head -20"
+      ],
+      "ended_ns": 1790633137050773000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633137031872000,
+      "stderr_base64": "cHJveGVub3MtYWdlbnQtZW50cnlwb2ludDogLS1lZ3Jlc3MtY29ubmVjdDogQ09OTkVDVCA2MDYwYTBmNC1mMzc3LTQ0NmUtYmY1Zi0wMjU4YWNiYjQ4ZjQubWVzaDoyMiByZWZ1c2VkOiBIVFRQLzEuMSA0MDMgRm9yYmlkZGVuCg==",
+      "stdout_base64": "PT0gYTEtdW5kZWNsYXJlZDogc3NoIGNvcmVANjA2MGEwZjQtZjM3Ny00NDZlLWJmNWYtMDI1OGFjYmI0OGY0Lm1lc2ggKDIyOjA1OjI2IGhvc3QgY2xvY2sgYXQgY29tcG9zZSkKZ3Vlc3QgdF9zdGFydCAyMjowNTozNy41MjMyNDMxMjkKc3NoIGV4aXQ9MjU1IGd1ZXN0IHRfZW5kIDIyOjA1OjM3LjUzNjEzNjU4OApFeGVjdXRpbmcgcHJveHkgY29tbWFuZDogZXhlYyAvdXNyL2xvY2FsL2Jpbi9wcm94ZW5vcy1hZ2VudC1lbnRyeXBvaW50IC0tZWdyZXNzLWNvbm5lY3QgNjA2MGEwZjQtZjM3Ny00NDZlLWJmNWYtMDI1OGFjYmI0OGY0Lm1lc2ggMjINCmtleF9leGNoYW5nZV9pZGVudGlmaWNhdGlvbjogQ29ubmVjdGlvbiBjbG9zZWQgYnkgcmVtb3RlIGhvc3QNCkNvbm5lY3Rpb24gY2xvc2VkIGJ5IFVOS05PV04gcG9ydCA2NTUzNQ0K",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 16
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"== a1-root: ssh root@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)\"; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -o BatchMode=yes -E /harness/legA-logs/a1-root.txt root@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 'true'; rc=$?; echo \"ssh exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused' /harness/legA-logs/a1-root.txt | sed 's/^debug1: //' | head -20"
+      ],
+      "ended_ns": 1790633137279988000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633137050807000,
+      "stderr_base64": "",
+      "stdout_base64": "PT0gYTEtcm9vdDogc3NoIHJvb3RAYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2ggKDIyOjA1OjI2IGhvc3QgY2xvY2sgYXQgY29tcG9zZSkKZ3Vlc3QgdF9zdGFydCAyMjowNTozNy41NDA4NDU3NTQKc3NoIGV4aXQ9MjU1IGd1ZXN0IHRfZW5kIDIyOjA1OjM3LjczNDM5MTE3MQpFeGVjdXRpbmcgcHJveHkgY29tbWFuZDogZXhlYyAvdXNyL2xvY2FsL2Jpbi9wcm94ZW5vcy1hZ2VudC1lbnRyeXBvaW50IC0tZWdyZXNzLWNvbm5lY3QgYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2ggMjINClNlcnZlciBob3N0IGtleTogc3NoLWVkMjU1MTkgU0hBMjU2OkgxWkZ5ZTVDcWhoRXhPMTNZUGtqS2o1Z2o3R3lzT1orcTBJTmo5Ny9Vb0UNCkhvc3QgJ2M0MWQ2NDg2LTVmODktNGIzZS05ZTUxLTM1N2JhZWY4ZTFkYS5tZXNoJyBpcyBrbm93biBhbmQgbWF0Y2hlcyB0aGUgRUQyNTUxOSBob3N0IGtleS4NCk9mZmVyaW5nIHB1YmxpYyBrZXk6IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IEVEMjU1MTkgU0hBMjU2OjE3YmtnZzRHa3BsYlhUbDVsNm1OQ2FJcDVhd0U3L3hqQjJEWE5QazN2VncgYWdlbnQNCk9mZmVyaW5nIHB1YmxpYyBrZXk6IFNIQTI1NjpkMEFGT1R3MWU5TjkzcDk5T0FUT1M0RXE0clMyNjIrU2oxQXB2TmpBQ0JZIEVEMjU1MTkgU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgYWdlbnQNCnJvb3RAYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2g6IFBlcm1pc3Npb24gZGVuaWVkIChwdWJsaWNrZXksZ3NzYXBpLWtleWV4LGdzc2FwaS13aXRoLW1pYyxwYXNzd29yZCkuDQo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 198
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo \"== a1-ungranted-user: ssh p54probe@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)\"; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -o BatchMode=yes -E /harness/legA-logs/a1-ungranted-user.txt p54probe@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 'true'; rc=$?; echo \"ssh exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused' /harness/legA-logs/a1-ungranted-user.txt | sed 's/^debug1: //' | head -20"
+      ],
+      "ended_ns": 1790633137473610000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633137280000000,
+      "stderr_base64": "",
+      "stdout_base64": "PT0gYTEtdW5ncmFudGVkLXVzZXI6IHNzaCBwNTRwcm9iZUBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAoMjI6MDU6MjYgaG9zdCBjbG9jayBhdCBjb21wb3NlKQpndWVzdCB0X3N0YXJ0IDIyOjA1OjM3Ljc3MDU0NzM3OQpzc2ggZXhpdD0yNTUgZ3Vlc3QgdF9lbmQgMjI6MDU6MzcuOTMxODkzOTIxCkV4ZWN1dGluZyBwcm94eSBjb21tYW5kOiBleGVjIC91c3IvbG9jYWwvYmluL3Byb3hlbm9zLWFnZW50LWVudHJ5cG9pbnQgLS1lZ3Jlc3MtY29ubmVjdCBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAyMg0KU2VydmVyIGhvc3Qga2V5OiBzc2gtZWQyNTUxOSBTSEEyNTY6SDFaRnllNUNxaGhFeE8xM1lQa2pLajVnajdHeXNPWitxMElOajk3L1VvRQ0KSG9zdCAnYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2gnIGlzIGtub3duIGFuZCBtYXRjaGVzIHRoZSBFRDI1NTE5IGhvc3Qga2V5Lg0KT2ZmZXJpbmcgcHVibGljIGtleTogU0hBMjU2OjE3YmtnZzRHa3BsYlhUbDVsNm1OQ2FJcDVhd0U3L3hqQjJEWE5QazN2VncgRUQyNTUxOSBTSEEyNTY6MTdia2dnNEdrcGxiWFRsNWw2bU5DYUlwNWF3RTcveGpCMkRYTlBrM3ZWdyBhZ2VudA0KU2VydmVyIGFjY2VwdHMga2V5OiBTSEEyNTY6MTdia2dnNEdrcGxiWFRsNWw2bU5DYUlwNWF3RTcveGpCMkRYTlBrM3ZWdyBFRDI1NTE5IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IGFnZW50DQpzaWduX2FuZF9zZW5kX3B1YmtleTogc2lnbmluZyBmYWlsZWQgZm9yIEVEMjU1MTkgIlNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IiBmcm9tIGFnZW50OiBhZ2VudCByZWZ1c2VkIG9wZXJhdGlvbg0KT2ZmZXJpbmcgcHVibGljIGtleTogU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgRUQyNTUxOSBTSEEyNTY6ZDBBRk9UdzFlOU45M3A5OU9BVE9TNEVxNHJTMjYyK1NqMUFwdk5qQUNCWSBhZ2VudA0KcDU0cHJvYmVAYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2g6IFBlcm1pc3Npb24gZGVuaWVkIChwdWJsaWNrZXksZ3NzYXBpLWtleWV4LGdzc2FwaS13aXRoLW1pYyxwYXNzd29yZCkuDQo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 166
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo '== the cap: hold 4, try a 5th'; for i in 1 2 3 4; do ssh -f -N -o BatchMode=yes -E /harness/legA-logs/a1-cap-hold-$i.txt dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh </dev/null >/dev/null 2>&1; echo \"hold $i exit=$? at $(date -u +%H:%M:%S.%N)\"; done; holds() { for p in /proc/[0-9]*; do c=$(tr '\\0' ' ' < $p/cmdline 2>/dev/null); case \"$c\" in 'ssh -f -N'*) echo ${p#/proc/};; esac; done; }; echo \"holding before the 5th: $(holds | wc -l)\"; sleep 2; echo \"== a1-cap-fifth: ssh dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)\"; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -o BatchMode=yes -E /harness/legA-logs/a1-cap-fifth.txt dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 'echo FIFTH_SHOULD_NOT_RUN'; rc=$?; echo \"ssh exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused' /harness/legA-logs/a1-cap-fifth.txt | sed 's/^debug1: //' | head -20; echo \"holding after the 5th: $(holds | wc -l)\"; kill $(holds) 2>/dev/null; sleep 3; echo \"holding after release: $(holds | wc -l)\"; echo \"== a1-cap-after-release: ssh dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)\"; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -o BatchMode=yes -E /harness/legA-logs/a1-cap-after-release.txt dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 'echo AFTER_RELEASE_OK'; rc=$?; echo \"ssh exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused' /harness/legA-logs/a1-cap-after-release.txt | sed 's/^debug1: //' | head -20"
+      ],
+      "ended_ns": 1790633143435318000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633137473629000,
+      "stderr_base64": "cHJveGVub3MtYWdlbnQtZW50cnlwb2ludDogLS1lZ3Jlc3MtY29ubmVjdDogQ09OTkVDVCBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaDoyMiByZWZ1c2VkOiBIVFRQLzEuMSA0MDMgRm9yYmlkZGVuCg==",
+      "stdout_base64": "PT0gdGhlIGNhcDogaG9sZCA0LCB0cnkgYSA1dGgKaG9sZCAxIGV4aXQ9MCBhdCAyMjowNTozOC4wODg2NDMyOTYKaG9sZCAyIGV4aXQ9MCBhdCAyMjowNTozOC4yNTc2MjU1MDUKaG9sZCAzIGV4aXQ9MCBhdCAyMjowNTozOC40MjU3MTk0MjEKaG9sZCA0IGV4aXQ9MCBhdCAyMjowNTozOC41NDQxMjE5NjMKaG9sZGluZyBiZWZvcmUgdGhlIDV0aDogNAo9PSBhMS1jYXAtZmlmdGg6IHNzaCBkdXN0aW5AYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2ggKDIyOjA1OjI2IGhvc3QgY2xvY2sgYXQgY29tcG9zZSkKZ3Vlc3QgdF9zdGFydCAyMjowNTo0MC41ODc4MDQ4ODEKc3NoIGV4aXQ9MjU1IGd1ZXN0IHRfZW5kIDIyOjA1OjQwLjYwMjQ3OTc1NgpFeGVjdXRpbmcgcHJveHkgY29tbWFuZDogZXhlYyAvdXNyL2xvY2FsL2Jpbi9wcm94ZW5vcy1hZ2VudC1lbnRyeXBvaW50IC0tZWdyZXNzLWNvbm5lY3QgYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2ggMjINCmtleF9leGNoYW5nZV9pZGVudGlmaWNhdGlvbjogQ29ubmVjdGlvbiBjbG9zZWQgYnkgcmVtb3RlIGhvc3QNCkNvbm5lY3Rpb24gY2xvc2VkIGJ5IFVOS05PV04gcG9ydCA2NTUzNQ0KaG9sZGluZyBhZnRlciB0aGUgNXRoOiA0CmhvbGRpbmcgYWZ0ZXIgcmVsZWFzZTogMAo9PSBhMS1jYXAtYWZ0ZXItcmVsZWFzZTogc3NoIGR1c3RpbkBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAoMjI6MDU6MjYgaG9zdCBjbG9jayBhdCBjb21wb3NlKQpndWVzdCB0X3N0YXJ0IDIyOjA1OjQzLjcwMDY5NjAwNwpBRlRFUl9SRUxFQVNFX09LCnNzaCBleGl0PTAgZ3Vlc3QgdF9lbmQgMjI6MDU6NDMuOTE5MjI2MjU3CkV4ZWN1dGluZyBwcm94eSBjb21tYW5kOiBleGVjIC91c3IvbG9jYWwvYmluL3Byb3hlbm9zLWFnZW50LWVudHJ5cG9pbnQgLS1lZ3Jlc3MtY29ubmVjdCBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAyMg0KU2VydmVyIGhvc3Qga2V5OiBzc2gtZWQyNTUxOSBTSEEyNTY6SDFaRnllNUNxaGhFeE8xM1lQa2pLajVnajdHeXNPWitxMElOajk3L1VvRQ0KSG9zdCAnYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2gnIGlzIGtub3duIGFuZCBtYXRjaGVzIHRoZSBFRDI1NTE5IGhvc3Qga2V5Lg0KT2ZmZXJpbmcgcHVibGljIGtleTogU0hBMjU2OjE3YmtnZzRHa3BsYlhUbDVsNm1OQ2FJcDVhd0U3L3hqQjJEWE5QazN2VncgRUQyNTUxOSBTSEEyNTY6MTdia2dnNEdrcGxiWFRsNWw2bU5DYUlwNWF3RTcveGpCMkRYTlBrM3ZWdyBhZ2VudA0KU2VydmVyIGFjY2VwdHMga2V5OiBTSEEyNTY6MTdia2dnNEdrcGxiWFRsNWw2bU5DYUlwNWF3RTcveGpCMkRYTlBrM3ZWdyBFRDI1NTE5IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IGFnZW50DQpBdXRoZW50aWNhdGVkIHRvIGM0MWQ2NDg2LTVmODktNGIzZS05ZTUxLTM1N2JhZWY4ZTFkYS5tZXNoICh2aWEgcHJveHkpIHVzaW5nICJwdWJsaWNrZXkiLg0K",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 5959
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo '== alias hypothesis (decision 12)'; mkdir -p \"$HOME/.ssh\" 2>&1 && printf 'Host odin-dev-alias\\n  HostName c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh\\n  User dustin\\n' >> \"$HOME/.ssh/config\" && echo \"wrote $HOME/.ssh/config\" || echo 'HOME not writable'; ssh -G odin-dev-alias | grep -i -E '^(hostname|user|proxycommand|hostkeyalias) '; echo \"== a1-alias: ssh odin-dev-alias (22:05:26 host clock at compose)\"; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -o BatchMode=yes -E /harness/legA-logs/a1-alias.txt odin-dev-alias 'echo ALIAS_OK $(id -un)'; rc=$?; echo \"ssh exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused' /harness/legA-logs/a1-alias.txt | sed 's/^debug1: //' | head -20"
+      ],
+      "ended_ns": 1790633143458982000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633143435382000,
+      "stderr_base64": "UHNldWRvLXRlcm1pbmFsIHdpbGwgbm90IGJlIGFsbG9jYXRlZCBiZWNhdXNlIHN0ZGluIGlzIG5vdCBhIHRlcm1pbmFsLg0KcHJveGVub3MtYWdlbnQtZW50cnlwb2ludDogLS1lZ3Jlc3MtY29ubmVjdDogQ09OTkVDVCBvZGluLWRldi1hbGlhczoyMiByZWZ1c2VkOiBIVFRQLzEuMSA0MDMgRm9yYmlkZGVuCg==",
+      "stdout_base64": "PT0gYWxpYXMgaHlwb3RoZXNpcyAoZGVjaXNpb24gMTIpCndyb3RlIC9oYXJuZXNzLy5zc2gvY29uZmlnCnVzZXIgcm9vdApob3N0bmFtZSBvZGluLWRldi1hbGlhcwpwcm94eWNvbW1hbmQgL3Vzci9sb2NhbC9iaW4vcHJveGVub3MtYWdlbnQtZW50cnlwb2ludCAtLWVncmVzcy1jb25uZWN0ICVoICVwCj09IGExLWFsaWFzOiBzc2ggb2Rpbi1kZXYtYWxpYXMgKDIyOjA1OjI2IGhvc3QgY2xvY2sgYXQgY29tcG9zZSkKZ3Vlc3QgdF9zdGFydCAyMjowNTo0My45MzUyOTY4NDEKc3NoIGV4aXQ9MjU1IGd1ZXN0IHRfZW5kIDIyOjA1OjQzLjk0NDA1ODIxNgpFeGVjdXRpbmcgcHJveHkgY29tbWFuZDogZXhlYyAvdXNyL2xvY2FsL2Jpbi9wcm94ZW5vcy1hZ2VudC1lbnRyeXBvaW50IC0tZWdyZXNzLWNvbm5lY3Qgb2Rpbi1kZXYtYWxpYXMgMjINCmtleF9leGNoYW5nZV9pZGVudGlmaWNhdGlvbjogQ29ubmVjdGlvbiBjbG9zZWQgYnkgcmVtb3RlIGhvc3QNCkNvbm5lY3Rpb24gY2xvc2VkIGJ5IFVOS05PV04gcG9ydCA2NTUzNQ0K",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 20
+    }
+  ]
+}

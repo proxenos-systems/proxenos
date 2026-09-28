@@ -1,0 +1,5 @@
+# ceremony tools — tree 7d72e46533d1b2dea3c31a2eb9d1d6b3d82740c3 — 2026-09-28T21:19:31Z
+dirty files: 0
+a529f154fb8740b32cbbd3348d0c91badc0593301209ed3a0635424ef2a24841  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-phase-5/spikes/iroh-mesh/target/debug/mesh-root
+685261615168e1be4893519eec099718755bcb042acbed014056465e19cf307a  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-phase-5/spikes/iroh-mesh/target/debug/examples/verify_snapshot
+095b4730228925aaabcb4e66fe4aa1329bf60d635b504291766e0878cc3f7c47  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-phase-5/spikes/iroh-mesh/target/debug/examples/verify_grant_set

@@ -1,0 +1,20 @@
+## launch a2 — recipe d69ea3a5-2baf-4c72-9b38-0551d6e2e9c1 — host t_start 2026-09-28T22:07:08.064263Z
+launch exit=0 host t_end 2026-09-28T22:07:16.261778Z
+sandbox 77ce1388-4008-463c-a731-64533ccb9c42 kind native_macos_vm netpol-cap 087d8b25-1bd2-456c-bcc8-df5ed6d7d39a destroyed true
+
+### step exit=0 wall=7ms
+== known_hosts files: fulla lines (expect none)
+-- /run/proxenos/known_hosts
+0
+Pseudo-terminal will not be allocated because stdin is not a terminal.
+
+
+### step exit=0 wall=8ms
+== a2-unpinned: ssh proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh (22:07:08 host clock at compose)
+guest t_start 22:07:16.186125378
+ssh exit=255 guest t_end 22:07:16.192640420
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh 22
+kex_exchange_identification: Connection closed by remote host
+Connection closed by UNKNOWN port 65535
+proxenos-agent-entrypoint: --egress-connect: CONNECT 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh:22 refused: HTTP/1.1 403 Forbidden
+

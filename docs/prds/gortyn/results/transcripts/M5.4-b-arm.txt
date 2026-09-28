@@ -1,0 +1,20 @@
+## arm odin-dev — 2026-09-28T22:13:57.041317Z
+a2490d959e95d272f54b6e8627629cec5aa9ab26adc4b3a247f0cda84d53f89d  /home/dustin/.proxenos/selfhost/state/config.toml
+
+# gortyn/5.4 leg B (2026-09-28): armed for the window; the disarm restores /home/dustin/.proxenos/selfhost/state/config.toml.pre-5.4-legB byte-identical
+[grants]
+enforce = "on"
+ca17161929f0be27f54e132b063079ebac2c11ef0a8c3cf28ed8f9f3e50907ff  /home/dustin/.proxenos/selfhost/state/config.toml
+/home/dustin/.proxenos/selfhost/bin/proxd-7d72e46
+Running timer as unit: gortyn54-restart-1790633637.timer
+Will run service as unit: gortyn54-restart-1790633637.service
+restart scheduled 2026-09-28T22:13:57.516560Z; reconnecting
+active
+ActiveEnterTimestamp=Mon 2026-09-28 15:14:00 PDT
+NRestarts=0
+reconnected 2026-09-28T22:14:05.818004Z (attempt 1)
+## posture after the restart
+{"sequence":31878,"timestamp":"2026-09-28T22:14:00.590179362Z","payload":{"max_set_staleness_secs":7776000,"posture":"on","subject_user":"6cf85aeb-3efc-4d99-abde-856d3fdbe4de"}}
+## THEN the key (the stock agent was empty)
+Identity added: /home/dustin/.ssh/id_ed25519 (odin-dev fleet dialer (gortyn/2.4))
+256 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg odin-dev fleet dialer (gortyn/2.4) (ED25519)

@@ -1,0 +1,4 @@
+# install e27 — frigg snapshot then set — t_drop 2026-09-28T21:33:18.105130Z
+236047e3e18010428f67c8863bdb2b68ff0d8019204adea88006356b77c901b9  .proxenos/selfhost/state/mesh/snapshot.bin
+49df5d945a98dda568c6fd764852455dfca67fda7564e88751ec473e1fa80e29  .proxenos/selfhost/state/mesh/grant-set.bin
+dropped; 2026-09-28T21:33:19.774548Z

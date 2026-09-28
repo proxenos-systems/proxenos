@@ -1,0 +1,6 @@
+libacl1:arm64	2.3.2-2+b1
+liblz4-1:arm64	1.10.0-4
+libpopt0:arm64	1.19+dfsg-2
+libxxhash0:arm64	0.8.3-2
+libzstd1:arm64	1.5.7+dfsg-1
+rsync	3.5.0+ds1-0+deb13u1

@@ -1,0 +1,16 @@
+# gortyn/5.4 leg A (Q15): TEMPORARY nologin account on odin authorizing ONLY the leg-A dedicated key,
+# so a sandbox login as it reaches the door's sign and is refused on the USER conjunct. Removed after leg A.
+set -euo pipefail
+U=p54probe
+LINE='restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICxWALfC90X/b2eDCwioiTz80NvVhuRrE0MkPjnWhWp3 proxenos-sandbox-mac-dev-2026-09'
+echo "## create $U on $(hostname) — $(date -u +%FT%TZ)"
+if getent passwd "$U" >/dev/null; then echo "exists already"; else useradd -m -s /usr/sbin/nologin -c "gortyn/5.4 temp probe - remove after leg A" "$U"; fi
+H=$(getent passwd "$U" | cut -d: -f6)
+install -d -m 700 -o "$U" -g "$U" "$H/.ssh"
+printf '%s\n' "$LINE" > "$H/.ssh/authorized_keys"
+chown "$U:$U" "$H/.ssh/authorized_keys"; chmod 600 "$H/.ssh/authorized_keys"
+restorecon -R "$H/.ssh" 2>/dev/null || true
+getent passwd "$U"; passwd -S "$U" 2>/dev/null || true
+ls -laZ "$H/.ssh"; ssh-keygen -lf "$H/.ssh/authorized_keys"
+echo "## effective sshd config for $U (anything that could refuse before the key test)"
+sshd -T -C "user=$U,host=localhost,addr=127.0.0.1" 2>/dev/null | grep -i -E "^(allowusers|allowgroups|denyusers|denygroups|pubkeyauthentication|authorizedkeysfile|usepam|maxauthtries) " || true

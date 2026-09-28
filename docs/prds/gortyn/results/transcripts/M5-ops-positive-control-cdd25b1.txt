@@ -1,0 +1,34 @@
+# positive control (e27-cdd25b1) on armed mac-dev — 2026-09-28T21:34:41Z — proxd proxd-cdd25b1 — audit since 9999
+recipe ops-seq9-control-e27-cdd25b1 = e5042942-8c42-4707-a70c-59f810dcaa92
+launch exit=0
+## step: ssh-add -l; echo "ssh-add exit=$?"
+256 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw (ED25519)
+256 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY (ED25519)
+ssh-add exit=0
+
+## step: ssh -T -o BatchMode=yes git@github.com; echo "ssh -T exit=$? (1 is GitHub normal no-shell exit)"
+ssh -T exit=1 (1 is GitHub normal no-shell exit)
+Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
+
+## sandbox b5213bd9-a343-467e-8f2f-995b95b959b9 kind native_macos_vm destroyed true
+## verdict rows since 9999
+## grant.denied + refused agent.request since 9999 (expect 0)
+0
+recipe e5042942-8c42-4707-a70c-59f810dcaa92 removed
+## CORRECTION 2026-09-28T21:35:13Z: 'since 9999' above was wrong (an unfiltered query-audit returns the OLDEST 10000 rows); re-read from the seq-9 grant.set_installed row 386181
+(eval):3: no such file or directory: /Users/dustin/.proxenos/selfhost/bin/test-client --state-dir /Users/dustin/.proxenos/selfhost/state
+(eval):3: no such file or directory: /Users/dustin/.proxenos/selfhost/bin/test-client --state-dir /Users/dustin/.proxenos/selfhost/state
+(eval):3: no such file or directory: /Users/dustin/.proxenos/selfhost/bin/test-client --state-dir /Users/dustin/.proxenos/selfhost/state
+jq: error (at <stdin>:0): Cannot iterate over null (null)
+## grant.denied + refused agent.request since 386181 (expect 0)
+(eval):5: no such file or directory: /Users/dustin/.proxenos/selfhost/bin/test-client --state-dir /Users/dustin/.proxenos/selfhost/state
+(eval):5: no such file or directory: /Users/dustin/.proxenos/selfhost/bin/test-client --state-dir /Users/dustin/.proxenos/selfhost/state
+jq: error (at <stdin>:0): Cannot iterate over null (null)
+## (the block above failed: zsh does not split $T; re-run under bash) 2026-09-28T21:35:21Z
+{"sequence":387838,"timestamp":"2026-09-28T21:34:49.407739Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","message_type":11,"key_fingerprint":"","user":"","bound_by":"","advisory":null,"sandbox_id":"b5213bd9-a343-467e-8f2f-995b95b959b9","destination_fingerprint":""}
+{"sequence":387847,"timestamp":"2026-09-28T21:34:49.907782Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","message_type":27,"key_fingerprint":"","user":"","bound_by":"session_bind","advisory":null,"sandbox_id":"b5213bd9-a343-467e-8f2f-995b95b959b9","destination_fingerprint":"SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"}
+{"sequence":387849,"timestamp":"2026-09-28T21:34:49.913571Z","event_kind":"agent.request","grant_id":"","outcome":"served","reason":"","message_type":11,"key_fingerprint":"","user":"","bound_by":"","advisory":null,"sandbox_id":"b5213bd9-a343-467e-8f2f-995b95b959b9","destination_fingerprint":""}
+{"sequence":387851,"timestamp":"2026-09-28T21:34:50.089259Z","event_kind":"grant.allowed","grant_id":"ssh-signing-mac-dev-github-2","outcome":null,"reason":null,"message_type":null,"key_fingerprint":null,"user":null,"bound_by":null,"advisory":false,"sandbox_id":null,"destination_fingerprint":null}
+{"sequence":387852,"timestamp":"2026-09-28T21:34:53.743179Z","event_kind":"agent.request","grant_id":"ssh-signing-mac-dev-github-2","outcome":"served","reason":"","message_type":13,"key_fingerprint":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","user":"git","bound_by":"both","advisory":null,"sandbox_id":"b5213bd9-a343-467e-8f2f-995b95b959b9","destination_fingerprint":"SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"}
+## grant.denied + refused agent.request since 386181 (expect 0)
+0

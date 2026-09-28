@@ -1,0 +1,65 @@
+# mac-dev selfhost update → branch-bundles run 36487631890 (7d72e465) — 2026-09-28T22:00:56Z
+before: /Users/dustin/.proxenos/selfhost/bin/proxd-cdd25b1
+
+Proxenos self-hosted daemon (/Users/dustin/.proxenos/selfhost)
+  current build : 7d72e46
+  provenance    : UNATTESTED branch bundle — branch 'gortyn/phase-5', run 36487631890, commit 7d72e46533d1b2dea3c31a2eb9d1d6b3d82740c3
+  lkg build     : 5de83ef7
+  lkg provenance: built on this seat
+  LaunchAgent   : loaded (systems.proxenos.dogfood)
+  endpoint      : http://127.0.0.1:8645  ->  up (200)
+  backend       : mlx http://127.0.0.1:8000/v1  ->  reachable
+  backend       : lm_studio http://127.0.0.1:1234/v1  ->  unreachable
+  control app   : running (pid 38065, build cdd25b1)
+  routable models / aliases:
+    - fleet/code
+    - fleet/deep
+    - fleet/long
+    - local/critic-vllm
+    - local/digest
+    - local/digest-long
+    - local/draft
+    - proxenos/default
+    - proxenos/frontier
+    - proxenos/large
+    - proxenos/mid
+    - proxenos/small
+    - Llama-3.3-70B-Instruct-4bit
+    - Qwen3-30B-A3B-Instruct-2507-8bit
+    - Qwen3-Coder-Next-8bit
+    - Qwen3.5-9B-MLX-4bit
+    - Qwen3.5-9B-OptiQ-4bit
+    - Qwen3.6-35B-A3B-OptiQ-4bit
+    - Qwen3.6-40B-Claude-4.6-Opus-Deckard-Heretic-Uncensored-Thinking-8bit
+    - gemma-4-E2B-it-assistant-bf16
+    - gemma-4-e2b-it-4bit
+    - gemma-4-e4b-it-4bit
+    - gpt-oss-120b-MXFP4-Q8
+    - gpt-oss-20b-MXFP4-Q8
+    - phi-4-4bit
+    - Laguna-S-2.1-NVFP4-mlx
+    - Qwen3.8-27B-8bit
+    - DeepSeek-V4-Flash-0731-2.4bit-mixed
+    - Qwen3.8-27B-bf16
+    - Qwen3.8-Flash-Next-oQ4e-mtp
+[0;33m[selfhost] WARNING:[0m current build is an UNATTESTED branch bundle — 'selfhost update --from latest' restores an attested main build.
+[0;33m[selfhost] WARNING:[0m current (7d72e46) != lkg (5de83ef7) — running an unpromoted build.
+[0;33m[selfhost] WARNING:[0m lm_studio backend at http://127.0.0.1:1234/v1 reports 'unreachable' — start it for inference to route there.
+update exit= at 2026-09-28T22:03:03Z
+after: /Users/dustin/.proxenos/selfhost/bin/proxd-7d72e46
+## mac-dev after the update — 2026-09-28T22:03:13Z
+origin=branch-bundle
+attested=no
+run_id=36487631890
+branch=gortyn/phase-5
+head_sha=7d72e46533d1b2dea3c31a2eb9d1d6b3d82740c3
+installed_at=2026-09-28T22:02:51Z
+9ea2a24521c1f6d75e73e2bb5aa7fcb04fc662c1f659b6139d2f09bfd771308e  /Users/dustin/.proxenos/selfhost/bin/proxd-7d72e46
+e09b0dfc84c293e28062d9c0d00ad4b41ddad18e867bbc336f230953a0b6813f  /Users/dustin/.proxenos/selfhost/bin/proxenos-test-client-7d72e46
+46854e19e1e36ba0c5b5921e94618eb6f4cd0bf213fd10cc3bca987224a88413  /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh
+Identifier=proxd
+TeamIdentifier=9ZFZ9363G2
+{"sequence":388962,"timestamp":"2026-09-28T22:03:02.876025Z","posture":"on"}
+{"installed_epoch":27,"members":8,"peers":[]}
+log: 
+ugrep: warning: : No such file or directory

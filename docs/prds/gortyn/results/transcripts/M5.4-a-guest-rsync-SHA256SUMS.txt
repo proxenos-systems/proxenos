@@ -1,0 +1,2 @@
+bfcf6f7f4037c9400fd15ec9aca2377ae507c8f575606bbfb4a063c079376f64  /Users/dustin/grant-evidence/5-ops/legA/harness/opt/rsync/bin/rsync
+9b49b490209db2b4b3903f041a7cfb237a92c189198b22efcff5af7849272eab  /Users/dustin/grant-evidence/5-ops/legA/harness/opt/rsync/lib/libpopt.so.0

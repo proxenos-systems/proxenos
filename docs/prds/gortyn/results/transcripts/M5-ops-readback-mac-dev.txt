@@ -1,0 +1,14 @@
+## read-back e27 mac-dev — 2026-09-28T21:33:10Z
+-- mesh.snapshot_installed (newest two)
+{"sequence":378140,"timestamp":"2026-09-28T18:26:24.005884Z","payload":{"epoch":26,"members":8,"source":"file"}}
+{"sequence":386180,"timestamp":"2026-09-28T21:33:04.612952Z","payload":{"epoch":27,"members":8,"source":"file"}}
+-- grant.set_installed (newest two)
+{"sequence":378141,"timestamp":"2026-09-28T18:26:24.047334Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790283831,"records_verified":7,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","seq":8,"source":"file"}}
+{"sequence":386181,"timestamp":"2026-09-28T21:33:04.614132Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790631079,"records_verified":8,"refresh_interval_secs":0,"revoked_grant_ids":["ssh-frigg-from-mac-dev-2","ssh-frigg-from-odin-dev-2","ssh-fulla-from-mac-dev-odin-dev-2","ssh-odin-dev-from-mac-dev-2","ssh-signing-mac-dev-hermes-demo-1"],"scope_device_uuid":"","seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","seq":9,"source":"file"}}
+-- grant.set_aging (newest two)
+{"sequence":378142,"timestamp":"2026-09-28T18:26:24.048168Z","payload":{"age_secs":336153,"ceiling_source":"local","cert_not_after_unix":1792875831,"effective_ceiling_secs":7776000,"issued_at_unix":1790283831,"seq":8}}
+{"sequence":386182,"timestamp":"2026-09-28T21:33:04.614659Z","payload":{"age_secs":105,"ceiling_source":"local","cert_not_after_unix":1793223079,"effective_ceiling_secs":7776000,"issued_at_unix":1790631079,"seq":9}}
+-- grant.set_rejected (total; expect 0)
+0
+-- tag 98
+{"device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","installed_epoch":27,"members":8}

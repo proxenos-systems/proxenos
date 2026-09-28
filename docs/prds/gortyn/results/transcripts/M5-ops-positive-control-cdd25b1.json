@@ -1,0 +1,58 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "102303ba-c0e1-4b84-ab77-a1caa55e10df",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "89c51175-b49c-46a0-84f0-aa74e5d1dac6",
+    "network_policy_capability_id": "dccf8e8e-7458-4c2b-bb5e-2eac0b4604b3",
+    "sandbox_id": "b5213bd9-a343-467e-8f2f-995b95b959b9",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "bnBtIG5vdGljZQpucG0gbm90aWNlIE5ldyBtYWpvciB2ZXJzaW9uIG9mIG5wbSBhdmFpbGFibGUhIDExLjEzLjAgLT4gMTIuMS4wCm5wbSBub3RpY2UgQ2hhbmdlbG9nOiBodHRwczovL2dpdGh1Yi5jb20vbnBtL2NsaS9yZWxlYXNlcy90YWcvdjEyLjEuMApucG0gbm90aWNlIFRvIHVwZGF0ZSBydW46IG5wbSBpbnN0YWxsIC1nIG5wbUAxMi4xLjAKbnBtIG5vdGljZQo=",
+      "stdout_base64": "CmFkZGVkIDIgcGFja2FnZXMgaW4gNHMK",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 7485
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh-add -l; echo \"ssh-add exit=$?\""
+      ],
+      "ended_ns": 1790631289410141000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790631289380811000,
+      "stderr_base64": "",
+      "stdout_base64": "MjU2IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IFNIQTI1NjoxN2JrZ2c0R2twbGJYVGw1bDZtTkNhSXA1YXdFNy94akIyRFhOUGszdlZ3IChFRDI1NTE5KQoyNTYgU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgU0hBMjU2OmQwQUZPVHcxZTlOOTNwOTlPQVRPUzRFcTRyUzI2MitTajFBcHZOakFDQlkgKEVEMjU1MTkpCnNzaC1hZGQgZXhpdD0wCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 25
+    },
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "ssh -T -o BatchMode=yes git@github.com; echo \"ssh -T exit=$? (1 is GitHub normal no-shell exit)\""
+      ],
+      "ended_ns": 1790631294017481000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790631289410186000,
+      "stderr_base64": "SGkgcHJveGVub3Mtc3lzdGVtcy9hZ2VudC1kb29yLXNjcmF0Y2ghIFlvdSd2ZSBzdWNjZXNzZnVsbHkgYXV0aGVudGljYXRlZCwgYnV0IEdpdEh1YiBkb2VzIG5vdCBwcm92aWRlIHNoZWxsIGFjY2Vzcy4K",
+      "stdout_base64": "c3NoIC1UIGV4aXQ9MSAoMSBpcyBHaXRIdWIgbm9ybWFsIG5vLXNoZWxsIGV4aXQpCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 4605
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+# leg-A audit bookmarks (newest session.opened = this reader's own) — 2026-09-28T22:03:58.804207Z
+mac-dev   {"last":221613,"ts":"2026-09-23T19:15:31.125383Z"}
+odin-dev  {"last":31660,"ts":"2026-09-28T22:03:59.252303818Z"}
+frigg     {"last":4845,"ts":"2026-09-28T22:03:59.725059607Z"}
+fulla     {"last":2224,"ts":"2026-09-28T22:04:00.291252Z"}
+# (the mac-dev line above hit the 10 000-row page cap: superseded by the line below)
+# leg-A audit bookmarks (newest session.opened = this reader's own) — 2026-09-28T22:04:10.822432Z
+mac-dev   {"floor":388962,"last":389919,"ts":"2026-09-28T22:04:10.847957Z","n_since_floor":52}
+odin-dev  {"floor":31538,"last":31698,"ts":"2026-09-28T22:04:11.395774092Z","n_since_floor":8}
+frigg     {"floor":4427,"last":4883,"ts":"2026-09-28T22:04:12.157168947Z","n_since_floor":23}
+fulla     {"floor":1785,"last":2262,"ts":"2026-09-28T22:04:13.043506Z","n_since_floor":24}

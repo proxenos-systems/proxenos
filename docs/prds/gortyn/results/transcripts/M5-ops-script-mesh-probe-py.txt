@@ -1,0 +1,9 @@
+import sqlite3, os, sys
+db = os.path.expanduser('~/.proxenos/selfhost/state/state.db')
+c = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
+print('sqlite |', sqlite3.sqlite_version)
+for line in open(sys.argv[1]) if len(sys.argv) > 1 else sys.stdin:
+    line = line.strip()
+    if not line or line.startswith('.'): continue
+    for row in c.execute(line):
+        print(' | '.join('' if v is None else str(v) for v in row))

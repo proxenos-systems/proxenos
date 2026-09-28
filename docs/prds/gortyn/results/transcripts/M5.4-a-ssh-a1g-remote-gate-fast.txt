@@ -1,0 +1,9 @@
+>> stage /workspace  ->  dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh:fleet/proxenos.upload.1790633277-243-9523/
+>> gate  scripts/gate.sh fast  @  dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh  (serialized promotion)
+]10;?\[6n]11;?\[6n]10;?\[6n]11;?\[6n]10;?\[6n]11;?\[6nPASS  fmt
+PASS  clippy
+PASS  spike (ceremony tools)
+PASS  test (nextest)
+INFO  CLAUDE.md 22392 bytes (~10334 tokens; tools/context-footprint/measure.py --claude-md for the monthly cost)
+GATE: PASSED (fast)
+Connection to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh closed.

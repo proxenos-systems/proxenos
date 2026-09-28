@@ -1,0 +1,125 @@
+## launch a1 — recipe a2e49e7e-1f7b-4a00-b6d4-e25c6dc657a7 — host t_start 2026-09-28T22:05:26.652109Z
+launch exit=0 host t_end 2026-09-28T22:05:43.585091Z
+sandbox 18f01680-43ec-4276-8518-3fd39d8d4d30 kind native_macos_vm netpol-cap 0662e098-c7b1-4a8d-940c-aec004f86b7e destroyed true
+
+### step exit=0 wall=19ms
+== preflight
+uid=0(root) gid=0(root) groups=0(root)
+HOME=/harness
+Linux 6.12.107+deb13-cloud-arm64 aarch64
+OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.7 9 Jun 2026
+== agent
+256 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw (ED25519)
+256 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY (ED25519)
+ssh-add exit=0
+== rsync
+rsync  version 3.5.0  protocol version 32
+== ssh -G c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+user dustin
+hostname c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+stricthostkeychecking true
+identityagent /run/proxenos/agent.sock
+globalknownhostsfile /run/proxenos/known_hosts
+userknownhostsfile /dev/null
+proxycommand /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p
+== known_hosts files: mesh lines
+-- /run/proxenos/known_hosts
+256 SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (ECDSA)
+256 SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (ED25519)
+3072 SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (RSA)
+Pseudo-terminal will not be allocated because stdin is not a terminal.
+Pseudo-terminal will not be allocated because stdin is not a terminal.
+
+
+### step exit=0 wall=246ms
+== a1-allowed: ssh dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)
+guest t_start 22:05:37.272405837
+REMOTE_OK odin dustin
+ssh exit=0 guest t_end 22:05:37.516218129
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 22
+Server host key: ssh-ed25519 SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE
+Host 'c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh' is known and matches the ED25519 host key.
+Offering public key: SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw agent
+Server accepts key: SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw agent
+Authenticated to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (via proxy) using "publickey".
+
+
+### step exit=0 wall=16ms
+== a1-undeclared: ssh core@6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (22:05:26 host clock at compose)
+guest t_start 22:05:37.523243129
+ssh exit=255 guest t_end 22:05:37.536136588
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh 22
+kex_exchange_identification: Connection closed by remote host
+Connection closed by UNKNOWN port 65535
+proxenos-agent-entrypoint: --egress-connect: CONNECT 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh:22 refused: HTTP/1.1 403 Forbidden
+
+
+### step exit=0 wall=198ms
+== a1-root: ssh root@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)
+guest t_start 22:05:37.540845754
+ssh exit=255 guest t_end 22:05:37.734391171
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 22
+Server host key: ssh-ed25519 SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE
+Host 'c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh' is known and matches the ED25519 host key.
+Offering public key: SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw agent
+Offering public key: SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY ED25519 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY agent
+root@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).
+
+
+### step exit=0 wall=166ms
+== a1-ungranted-user: ssh p54probe@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)
+guest t_start 22:05:37.770547379
+ssh exit=255 guest t_end 22:05:37.931893921
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 22
+Server host key: ssh-ed25519 SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE
+Host 'c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh' is known and matches the ED25519 host key.
+Offering public key: SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw agent
+Server accepts key: SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw agent
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw" from agent: agent refused operation
+Offering public key: SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY ED25519 SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY agent
+p54probe@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).
+
+
+### step exit=0 wall=5959ms
+== the cap: hold 4, try a 5th
+hold 1 exit=0 at 22:05:38.088643296
+hold 2 exit=0 at 22:05:38.257625505
+hold 3 exit=0 at 22:05:38.425719421
+hold 4 exit=0 at 22:05:38.544121963
+holding before the 5th: 4
+== a1-cap-fifth: ssh dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)
+guest t_start 22:05:40.587804881
+ssh exit=255 guest t_end 22:05:40.602479756
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 22
+kex_exchange_identification: Connection closed by remote host
+Connection closed by UNKNOWN port 65535
+holding after the 5th: 4
+holding after release: 0
+== a1-cap-after-release: ssh dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (22:05:26 host clock at compose)
+guest t_start 22:05:43.700696007
+AFTER_RELEASE_OK
+ssh exit=0 guest t_end 22:05:43.919226257
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 22
+Server host key: ssh-ed25519 SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE
+Host 'c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh' is known and matches the ED25519 host key.
+Offering public key: SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw agent
+Server accepts key: SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw agent
+Authenticated to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (via proxy) using "publickey".
+proxenos-agent-entrypoint: --egress-connect: CONNECT c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh:22 refused: HTTP/1.1 403 Forbidden
+
+
+### step exit=0 wall=20ms
+== alias hypothesis (decision 12)
+wrote /harness/.ssh/config
+user root
+hostname odin-dev-alias
+proxycommand /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p
+== a1-alias: ssh odin-dev-alias (22:05:26 host clock at compose)
+guest t_start 22:05:43.935296841
+ssh exit=255 guest t_end 22:05:43.944058216
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect odin-dev-alias 22
+kex_exchange_identification: Connection closed by remote host
+Connection closed by UNKNOWN port 65535
+Pseudo-terminal will not be allocated because stdin is not a terminal.
+proxenos-agent-entrypoint: --egress-connect: CONNECT odin-dev-alias:22 refused: HTTP/1.1 403 Forbidden
+

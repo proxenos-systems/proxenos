@@ -1,0 +1,4 @@
+## launch prearm — recipe b65fa70e-7eed-46ca-8f1c-ee947eb9de7e on odin-dev — host t_start 2026-09-28T22:08:12.927950Z
+launch exit=1 host t_end 2026-09-28T22:08:13.191326Z
+## stderr
+Error: daemon error: code=bad_request message=a recipe declaring a fleet seat (.mesh) launches only on a seat whose grant enforcement is `on`; this seat is `off` — arm it first (docs/prds/gortyn/phase-1-grant-arming-runbook.md)

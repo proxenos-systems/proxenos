@@ -1,0 +1,49 @@
+## launch b1 — recipe b65fa70e-7eed-46ca-8f1c-ee947eb9de7e on odin-dev — host t_start 2026-09-28T22:14:12.107745Z
+launch exit=0 host t_end 2026-09-28T22:14:15.206639Z
+## stderr
+sandbox 3bc3a63a-3226-4261-b12e-91e4bc6f442e kind native_linux netpol-cap 2e1ab541-ba86-4415-be6e-5788ccc87a5f destroyed true
+
+### step exit=0 wall=17ms
+== preflight
+uid=0(root) gid=0(root) groups=0(root),65534(nogroup)
+Linux 7.2.5-200.fc44.x86_64 x86_64
+OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.7 9 Jun 2026
+== agent (expect ONLY the covered 0hhsMx64)
+256 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg (ED25519)
+ssh-add exit=0
+== known_hosts: mesh lines
+-- /run/proxenos/known_hosts
+256 SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (ECDSA)
+256 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (ED25519)
+3072 SHA256:mSuKTEAnMf2UFeABk69Hygk7yat5b9oJjsrcPW0OVbY 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (RSA)
+256 SHA256:RVocTLf9B5HnL8Sc+vWnxrnnQZhhsZPJQ0iEHsiHDhs 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh (ECDSA)
+256 SHA256:VKfs5aCSOEgqhKd1pWERNWJTQ47JhXOWXS9Ra00+1T0 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh (ED25519)
+3072 SHA256:avSpkg+4YtdjV4ZsbVBKz+7U3NE1nrWFWrgxe+DgcRA 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh (RSA)
+Pseudo-terminal will not be allocated because stdin is not a terminal.
+
+
+### step exit=0 wall=372ms
+== b1-allowed: ssh core@6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh
+guest t_start 22:14:14.522334964
+REMOTE_OK frigg core
+ssh exit=0 guest t_end 22:14:14.882911002
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh 22
+Server host key: ssh-ed25519 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA
+Host '6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh' is known and matches the ED25519 host key.
+Offering public key: SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg ED25519 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg agent
+Server accepts key: SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg ED25519 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg agent
+Authenticated to 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (via proxy) using "publickey".
+
+
+### step exit=0 wall=223ms
+== b1-refused: ssh proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh
+guest t_start 22:14:14.895587488
+ssh exit=255 guest t_end 22:14:15.116820242
+Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh 22
+Server host key: ssh-ed25519 SHA256:VKfs5aCSOEgqhKd1pWERNWJTQ47JhXOWXS9Ra00+1T0
+Host '9b412944-0cff-47cc-a1d8-9da529b81d41.mesh' is known and matches the ED25519 host key.
+Offering public key: SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg ED25519 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg agent
+Server accepts key: SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg ED25519 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg agent
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg" from agent: agent refused operation
+proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,keyboard-interactive).
+

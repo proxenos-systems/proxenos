@@ -1,0 +1,9 @@
+set -uo pipefail
+U=p54probe
+echo "## remove $U on $(hostname) — $(date -u +%FT%TZ)"
+H=$(getent passwd "$U" | cut -d: -f6)
+pkill -u "$U" 2>/dev/null; sleep 1
+getent passwd "$U" && userdel -r "$U"
+getent passwd "$U" && echo "STILL PRESENT" || echo "account removed"
+[ -n "$H" ] && { ls -d "$H" 2>/dev/null && echo "HOME STILL PRESENT" || echo "home $H removed"; }
+getent group "$U" && echo "GROUP STILL PRESENT" || echo "group removed"
