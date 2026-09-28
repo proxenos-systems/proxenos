@@ -307,6 +307,8 @@ message NetworkConnectionAllowedPayload {
 //   dns_resolution_failed
 //   destination_unreachable
 //   internal
+//   mesh_unavailable              (gortyn/5.1: a .mesh CONNECT with no
+//                                  mesh dial seam; refused before allowed)
 message NetworkConnectionDeniedPayload {
   string event_id = 1;
   string denial_reason = 2;

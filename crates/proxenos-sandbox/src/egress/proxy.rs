@@ -19,7 +19,10 @@
 use std::time::Instant;
 
 use proxenos_audit::{AuditLogExt, build_event};
-use proxenos_capabilities::{CapabilityError, CapabilityGrant, CheckContext, Protocol};
+use proxenos_capabilities::{
+    CapabilityError, CapabilityGrant, CheckContext, NetworkPolicy, Protocol, is_mesh_host,
+    mesh_seat_of_host,
+};
 #[cfg(unix)]
 use proxenos_ipc::read_peer_info;
 use proxenos_proto::audit as audit_proto;
@@ -163,11 +166,22 @@ pub(super) async fn serve<S>(
     )
     .await;
 
+    // gortyn/5.1 P5-2a: the proxy claims the WHOLE `.mesh` suffix,
+    // normalized exactly as `DnsHostPattern::matches` normalizes a target,
+    // whatever the port or the admitting label. A claimed host is mesh or
+    // refuse — it never reaches step 8's `TcpStream::connect`, the system
+    // resolver (gortyn/phase-2 decision 8's "mesh or nothing"). Defence in
+    // depth behind the shape rule at the writer and use doors.
+    let mesh = is_mesh_host(&target.host);
+
     // 5. Policy match: some declared destination must admit (host, port)
     //    under one of ITS declared protocols. `None` is the same refusal
     //    as before; `allow_http` and the explicit-ports rule for `Tcp`
-    //    are inside `permits`.
-    if admitting.is_none() {
+    //    are inside `permits`. A `.mesh` host must ALSO pass the whole-
+    //    request, whole-policy check (P5-2a; the Codex review's Q4).
+    if admitting.is_none()
+        || (mesh && !mesh_request_admitted(&reg.policy, &target.host, target.port, admitting))
+    {
         emit_denied(
             proxy,
             sandbox_id,
@@ -211,6 +225,29 @@ pub(super) async fn serve<S>(
             protocol,
             &event_id,
             denial_reason(&e),
+            started_wall,
+        )
+        .await;
+        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+        return;
+    }
+
+    // 6b. gortyn/5.1: a `.mesh` request that passed row 5 and the policy
+    //     re-check has no seam to dial through — the dial seam lands at
+    //     gortyn/5.3 (P5-2c; the `SshDial` rung, 6a, beside it). Refused
+    //     BEFORE step 7 with its own appended reason, so the audit never
+    //     reads `allowed` for it and nothing reaches a resolver (the
+    //     2026-09-27 design review's F3; never step 8's 502 shape).
+    if mesh {
+        emit_denied(
+            proxy,
+            sandbox_id,
+            &reg,
+            &target.host,
+            target.port,
+            protocol,
+            &event_id,
+            "mesh_unavailable",
             started_wall,
         )
         .await;
@@ -301,6 +338,30 @@ pub(super) async fn serve<S>(
         clean,
     )
     .await;
+}
+
+/// Row 5 for a `.mesh` host (gortyn/5.1 P5-2a; the Codex review's Q4): the
+/// check judges the WHOLE request, because `admitting_protocol` returns a
+/// protocol, not the row that admitted it, and the mesh dial carries no
+/// port — `K.mesh:2222` would reach the same sshd as `:22`. Admitted only
+/// if ALL hold: the normalized host is a canonical `<uuid>.mesh`, the port
+/// is 22, the admitting protocol is `Ssh`, and EVERY `.mesh` row of the
+/// registered policy passes the shape rule. Launch and raw create cannot
+/// register a policy with a malformed `.mesh` row, so meeting one means a
+/// bypass: every `.mesh` CONNECT then fails closed rather than judging the
+/// well-formed rows alone. (Any pattern that can match a `.mesh` host is
+/// itself in the suffix, so with the whole policy well-formed the admitting
+/// row is exactly this seat's.)
+fn mesh_request_admitted(
+    policy: &NetworkPolicy,
+    host: &str,
+    port: u16,
+    admitting: Option<Protocol>,
+) -> bool {
+    mesh_seat_of_host(host).is_some()
+        && port == 22
+        && admitting == Some(Protocol::Ssh)
+        && policy.check_mesh_shape().is_ok()
 }
 
 /// Read the request head up to and including the terminating
