@@ -635,6 +635,69 @@ async fn step_8_refuses_after_the_dial_and_never_writes_a_pin() {
     }
 }
 
+/// Step 8's host-key refusals name the remedy that works from a sandbox: the
+/// branch never pins and the guest's `known_hosts` was fixed at create, so
+/// the operator re-pins FROM THE HOST and then relaunches — never the host
+/// door's "dial again to re-pin" (the gortyn/5.3 security review's U12). The text is
+/// the proxy's WARN; the adapter is called directly, over the rig's fake and
+/// pin store, to read it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_branchs_host_key_refusals_name_the_host_redial_and_the_relaunch() {
+    use proxenos_sandbox::egress::{MeshDialActor, MeshDialFailure, MeshDialSeam as _};
+
+    async fn host_key_refusal(rig: &BranchRig) -> String {
+        let dialer: Arc<dyn SshDialer> = rig.dialer.clone();
+        let adapter = EgressMeshAdapter::new(&dialer, rig.pins.clone(), None);
+        let slot = Arc::new(tokio::sync::Semaphore::new(1))
+            .try_acquire_owned()
+            .unwrap();
+        let actor = MeshDialActor {
+            user: rig.user,
+            session: rig.session,
+            sandbox: rig.sandbox,
+        };
+        match adapter.dial(SEAT, actor, slot).await {
+            Err(MeshDialFailure::HostKey(message)) => message,
+            Err(other) => panic!("expected a host-key refusal, got {other:?}"),
+            Ok(_) => panic!("expected a host-key refusal, got a stream"),
+        }
+    }
+
+    // A mismatch: the seat serves KEY_A, the host pinned KEY_B.
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    rig.pin(SEAT, &[KEY_B]);
+    let message = host_key_refusal(&rig).await;
+    assert!(
+        message.starts_with(&format!("host key pin mismatch for {SEAT}.mesh:")),
+        "the stable prefix: {message}"
+    );
+    assert!(
+        message.contains(&format!("ssh-keygen -R {SEAT}.mesh")),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("from the host (ssh {SEAT}.mesh)")),
+        "{message}"
+    );
+    assert!(message.contains("then relaunch the sandbox"), "{message}");
+    assert!(
+        !message.contains("dial again"),
+        "the host door's remedy: {message}"
+    );
+    rig.shutdown().await;
+
+    // The pin removed after the pre-check.
+    let rig = declared(Shape::default(), &[SEAT]).await;
+    rig.pin(SEAT, &[KEY_A]);
+    let path = rig.pins.path().to_owned();
+    rig.dialer
+        .during_next_dial(move || std::fs::remove_file(&path).unwrap());
+    let message = host_key_refusal(&rig).await;
+    assert!(message.contains("no host-key pin any more"), "{message}");
+    assert!(message.contains("then relaunch the sandbox"), "{message}");
+    rig.shutdown().await;
+}
+
 /// The admitted stream was dropped pre-splice: the fake's far end reads EOF.
 async fn assert_dropped(rig: &BranchRig) {
     let mut far = rig.dialer.take_far_end();

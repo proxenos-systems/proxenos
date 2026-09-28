@@ -9,8 +9,10 @@
 //! behaviour: the host door dials an unpinned seat and pins it on first
 //! contact, while this branch refuses it before any mesh contact and never
 //! writes a pin (PRD decision 4). Everything else — the dialer, its error
-//! vocabulary, the pin store, the mismatch text and the self-target rung — is
-//! shared.
+//! vocabulary, the pin store and the self-target rung — is shared. The
+//! mismatch text shares only its stable prefix: the host door's remedy
+//! ("dial again to re-pin") cannot work from a sandbox, whose own dial never
+//! pins and whose guest `known_hosts` was fixed at create.
 //!
 //! Every input is a kernel type, so the adapter lives here rather than in the
 //! daemon: the daemon only installs it into the proxies' late-bound slot once
@@ -24,7 +26,7 @@ use proxenos_sandbox::egress::{
 };
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::dispatch::ssh::{pin_fault_message, pin_mismatch_message, ssh_dial_error_wire_code};
+use crate::dispatch::ssh::{pin_fault_message, ssh_dial_error_wire_code};
 use crate::grant_plane::GrantPlane;
 use crate::ssh::{PinCheck, SshDialActor, SshDialer, SshPinStore};
 
@@ -123,12 +125,21 @@ impl MeshDialSeam for EgressMeshAdapter {
         // and with it the stream and its slot — before any splice.
         match self.pins.verify_only(seat, &dialed.host_keys) {
             Ok(PinCheck::Verified) => Ok(Box::new(dialed.stream)),
-            Ok(PinCheck::Mismatch { pinned_at }) => Err(MeshDialFailure::HostKey(
-                pin_mismatch_message(seat, &pinned_at, self.pins.path()),
-            )),
+            // The remedy is two steps from the host — re-pin, then relaunch,
+            // because the guest's known_hosts was read at create — and never
+            // "dial again" from the sandbox (the gortyn/5.3 security review's
+            // U12).
+            Ok(PinCheck::Mismatch { pinned_at }) => Err(MeshDialFailure::HostKey(format!(
+                "host key pin mismatch for {seat}.mesh: the served sshd host keys differ from the \
+                 set pinned at {pinned_at}; the egress branch never pins — if this seat's host \
+                 keys were legitimately rotated, remove its entry (ssh-keygen -R {seat}.mesh -f \
+                 {path}), dial it once from the host (ssh {seat}.mesh), then relaunch the sandbox",
+                path = self.pins.path().display()
+            ))),
             Ok(PinCheck::Unpinned) => Err(MeshDialFailure::HostKey(format!(
                 "{seat}.mesh has no host-key pin any more (it was removed after the pre-check); \
-                 the egress branch never pins — dial it once from the host (ssh {seat}.mesh)"
+                 the egress branch never pins — dial it once from the host (ssh {seat}.mesh), \
+                 then relaunch the sandbox"
             ))),
             Err(e) => Err(MeshDialFailure::HostKey(pin_fault_message(&e))),
         }

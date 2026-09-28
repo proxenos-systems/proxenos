@@ -3,8 +3,11 @@
 > **Status: BUILDING — decisions LOCKED 2026-09-26; 5.1 (the declaration,
 > INERT) and 5.2 (pins) built 2026-09-28 on sub-PR #410, and 5.3 (the branch)
 > the same day on sub-PR #411, into the integration branch `gortyn/phase-5`
-> (#409), close texts below; 5.3's ship gate — the code-complete security
-> review — next.**
+> (#409), close texts below; 5.3's ship gate, the code-complete security
+> review, ran 2026-09-28: no critical or major finding, every finding
+> dispositioned ([`phase-5-code-security-review.md`](phase-5-code-security-review.md));
+> a Codex round followed (four rounds to CLEAR; no code defect;
+> documentation corrected); the fleet-ops window and 5.4 next.**
 > **How it got here:**
 > - Drafted 2026-09-24 at the Hermes demo's close.
 > - Fable design review the same day (§Review: 17 findings, two blockers, all
@@ -59,7 +62,10 @@
 >   [`0147`](../../future/0147-a-harnesss-own-ssh-options-override-the-injected-client-config.md),
 >   [`0150`](../../future/0150-grant-denied-rows-carry-no-actor-sandbox.md),
 >   [`0151`](../../future/0151-the-avf-guest-has-no-writable-tmpfs-for-sockets.md),
->   [`0153`](../../future/0153-a-harness-spends-the-brokered-ssh-agent-unprompted.md).
+>   [`0153`](../../future/0153-a-harness-spends-the-brokered-ssh-agent-unprompted.md),
+>   [`0155`](../../future/0155-a-create-that-fails-after-registration-leaves-a-running-sandbox.md).
+> - [`phase-5-code-security-review.md`](phase-5-code-security-review.md): 5.3's
+>   ship gate, the code-complete security review.
 > - `docs/architecture/invariants.md` §Sandboxing (egress) and §Mesh (the dial
 >   ladder).
 
@@ -315,6 +321,21 @@ draft's open-call number is in brackets.
      - Cost ~30–50 lines; no wire or audit change, since the
        `denied{capability_revoked}` rows already exist.
      - It serves every sandbox's egress, not only `.mesh`.
+   - *Amended 2026-09-28 (the 5.3 security review's U1; the operator's
+     ruling).* The WARN is **once per capability**, not once per sandbox: the
+     `NetworkPolicy` (row 6) and the `SshDial` (row 6a) each warn once, so a
+     sandbox logs at most two.
+     - **Why.** An owner's `RevokeCapability` of the `SshDial` alone (cutting
+       a sandbox's fleet reach, its session still open) spent the sandbox's
+       one WARN, so a later session close — every CONNECT refused, the case
+       this fix exists for — logged nothing.
+     - **The text states facts.** It names the grant, what its loss refuses,
+       and the recorded revoke reason; the relaunch remedy is conditional ("if
+       its launching session closed"). The refusal itself carries no cause,
+       so the fixed "because its launching session closed" was an assumed
+       one; the proxy does not infer the cause, it prints the reason the
+       revocation recorded (a session close records its close reason, such
+       as `client_disconnect`).
    - **Why not the whole fix.** 0073's real fork is ADR-level: does a
      sandbox's authority belong to its creator's session or to itself? ADR
      0031's durable principal is the other answer. Taking it inside this phase
@@ -768,6 +789,15 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       `GrantExceeded`;
     - an extra, a missing and an empty declared set each fail;
     - the registered entry carries the id and the owner.
+  - *Amended 2026-09-28 (the 5.3 security review's U2; the operator's
+    ruling).* A failed create REVOKES every pre-issue before the error
+    returns (`revoke_after_failed_create`). A backend can fail after
+    registering the sandbox's egress entry and leave the sandbox running
+    (`future/0155`, which records the backend half); revoked, its
+    `NetworkPolicy` and `SshDial` refuse every later CONNECT. A failure
+    before the create leaves the pre-issues to cascade at session close, as
+    before: no sandbox exists to hold them. *Pin:*
+    `a_failed_create_revokes_the_launchs_pre_issues`.
 
 - **P5-2a — the proxy claims the `.mesh` suffix.**
   - A CONNECT whose host, normalized exactly as `DnsHostPattern::matches`
@@ -967,6 +997,17 @@ restored from memory afterwards; every one is `kind: met` — under `expect =
   dropping the dial id (run `20260928-010245Z-2428-000000`). Not pinned per backend:
   the four backends' pass-through is one shared registration call now,
   compiled on every lane.
+  *Re-closed 2026-09-28 (the 5.3 security review's U2; the operator's
+  ruling):* a failed create revokes every pre-issue before the error
+  returns. Pinned by `a_failed_create_revokes_the_launchs_pre_issues` (a
+  backend failing after it saw the ids: the lifecycle, `NetworkPolicy` and
+  `SshDial` each revoked with the reason, three `capability.revoked` rows, the
+  dial's re-check `Revoked`) and
+  `a_failed_create_revokes_every_kind_of_pre_issue` (all six kinds: every
+  `recipe_launch.<name>.*` capability revoked, one row each). DISCRIMINATED:
+  the revocation removed (run `20260928-092732Z-23851-000000`); the presence, forward and
+  credential-use pre-issues each left out (runs `20260928-092739Z-24149-000000`, `20260928-092745Z-24378-000000`, `20260928-092751Z-24665-000000`). The
+  backend half is `future/0155`.
 - **P5-2a — the proxy claims the `.mesh` suffix.** Shipped (`23347f37`): a
   CONNECT whose host, normalized as `matches` normalizes it, is `mesh` or
   ends in `.mesh` never reaches `TcpStream::connect`. Row 5 judges the whole
@@ -1351,9 +1392,11 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
     releases at once. One cancelled AFTER enqueue releases only when the
     orphaned dial fails or its stream drops.
     - `MeshSshDialer` deliberately moves the post-enqueue reply and the
-      stream guard into a detached task (`daemon/src/ssh.rs:622-691`), so the
-      slot travels with that work instead of staying beside `serve`'s
-      `_permit`.
+      stream guard into a detached task (`daemon/src/ssh.rs`:
+      `enqueue_then_guard_dial` keeps the enqueue in the caller's future, and
+      `guard_enqueued_dial_result`'s `tokio::spawn` takes the slot into
+      `DialedStreamGuard._slot`), so the slot travels with that work instead
+      of staying beside `serve`'s `_permit`.
     - Nothing cancels `serve` mid-dial today: each connection is a detached
       spawn, and the dial is not raced against the client. The rule keeps
       the bound true once a dial timeout or a teardown abort is added.
@@ -1385,6 +1428,18 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
     - a dial to a dead seat holds its egress permit for up to ~60 s (30 s per
       phase; `open_stream` and the loop enqueue have no timeout). This is not
       a regression: TCP egress's `connect` has no timeout either.
+    - *Added 2026-09-28 (the 5.3 security review's U14):* the slot frees at
+      the LOCAL stream drop, while the target returns the QUIC stream credit
+      about one RTT later, so the ~25-sandbox figure is approximate under
+      churn — a brief stall of a waiting open, never a new indefinite wait.
+    - *Added 2026-09-28 (U4):* the branch's pin reads (`pinned_keys` at 6d,
+      `verify_only` at step 8) take the pin store's one process-wide mutex
+      on a runtime worker, as the host door's reads do, and that mutex is
+      also held across the host door's first-contact pin write and its
+      fsync. A branch read waiting on that write parks its worker for one
+      fsync; the write happens once per seat, on an operator's first dial.
+      Row 6e comes after 6d by design, so an over-cap CONNECT still reads
+      the store.
   - *Pin:*
     - the 4th concurrent stream is served and the 5th refused with the reason;
     - a closed stream frees a slot;
@@ -1418,6 +1473,15 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
     - two revoked CONNECTs produce one WARN;
     - a per-CONNECT splice reds the count;
     - a non-revoked refusal WARNs nothing.
+  - *Amended 2026-09-28 (the 5.3 security review's U1; the operator's
+    ruling; decision 6's amendment).* Once per CAPABILITY: two flags on
+    `RegisteredPolicy`, one per grant. The text names the grant, the
+    refusal's scope ("all of this sandbox's egress" at row 6; its `.mesh`
+    dials at 6a, whose NetworkPolicy passed this CONNECT) and the stored
+    `revoke_reason`, with the relaunch remedy conditional. *Pin:* one
+    sandbox, the `SshDial` revoked alone and then its session closed, WARNs
+    twice, each naming its grant and reason; a flag shared across the rungs
+    reds the count, and the old fixed text reds the message.
 
 - **P5-15 — the host door refuses its own seat** (the 2026-09-27 design
   review's F4; the operator's ruling).
@@ -1470,7 +1534,9 @@ each run failed exactly the tests it selected. The splices are scripted in
    created at the ONE registration and shared by every clone `get` hands
    out. `unregister` drops the entry; a live or orphaned stream's slot is an
    OWNED permit holding its own `Arc`, so it returns to the dropped entry's
-   semaphore harmlessly.
+   semaphore harmlessly. *Amended 2026-09-28 (the gortyn/5.3 security
+   review's U1):* the once-flag is now two, `policy_revoked_warned` and
+   `ssh_dial_revoked_warned`, one per capability.
 9. **Q9 (the seam's signature and the permit)** — the permit rides
    `SshDialer::open_ssh` as `slot: Option<OwnedSemaphorePermit>` (the host
    door passes `None`); `MeshSshDialer` keeps the enqueue in the caller's
@@ -1633,6 +1699,15 @@ each run failed exactly the tests it selected. The splices are scripted in
   and a row-5 refusal, none). DISCRIMINATED: a WARN per CONNECT (run
   `20260928-025011Z-7943-000000`); a WARN for any refusal at those rungs (run
   `20260928-025025Z-8153-000000`).
+  *Re-closed 2026-09-28 (the security review's U1; the operator's ruling):*
+  once per CAPABILITY (`RegisteredPolicy.policy_revoked_warned` and
+  `ssh_dial_revoked_warned`), the text naming the grant, the refusal's scope
+  and the stored `revoke_reason`, the remedy conditional. Pinned by
+  `a_revoked_warn_is_once_per_capability_and_states_facts` (one sandbox: the
+  `SshDial` revoked alone, then its session closed — two WARNs, each its
+  grant and reason). DISCRIMINATED: one flag shared by the rungs (run
+  `20260928-092613Z-21174-000000`); the assumed session-close cause (run
+  `20260928-092625Z-21832-000000`).
 - **P5-15 — the host door refuses its own seat.** Shipped (`3c365a50`):
   tag 102 refuses this seat's own device `bad_request` after the UUID and
   service rungs and before the seam; a seat that cannot name itself skips
@@ -1704,6 +1779,30 @@ each run failed exactly the tests it selected. The splices are scripted in
   - `harness-recipes.md` §"Declaring a fleet seat";
   - the CHANGELOG, in the commits that make each change;
   - the notes in `future/0073` and `0150`, and `0147`'s trigger.
+  - *Added 2026-09-28 by the gortyn/5.3 security review (U3, U6, U9;
+    §Review):*
+    - **invariants §Capabilities:** the tag-27 clause names both mint paths —
+      the host door's per-dial single-target mint and `recipe_launch`'s one
+      session-bound pre-issue over exactly the declared seats (P5-1b) — and
+      pins the issuance by
+      `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats`;
+    - **invariants §Sandboxing's `network.*` bullet** and
+      **`network-policy.md` §Audit** each enumerate the canonical
+      `NETWORK_DENIAL_REASONS` set; both append the four `mesh_*` reasons;
+    - **`network-policy.md`'s connection flow** (the step list and the
+      diagram) gains rows 6a–6e and scopes step 8's "daemon resolves DNS" to
+      non-`.mesh` destinations: a `.mesh` target goes to the mesh dialer
+      (membership, never DNS), with the step-8 502 (link the ladder table
+      above rather than copy it);
+    - **`sandboxing.md`'s derived-`known_hosts` account** gains the seat rule
+      (the pin store the only positive source, operator lines `@revoked`
+      only, the guard) and scopes its "connect once / `ssh-keyscan`" remedy
+      to ordinary destinations: a seat's is `ssh <uuid>.mesh` on the host,
+      then relaunch.
+  - *Added 2026-09-28 by the gortyn/5.3 security review (U2, the operator's
+    ruling):* **invariants' `recipe_launch` bullet and `harness-recipes.md`
+    §Failure semantics**: a failed create revokes the pre-issues; the drafted
+    text is in the invariants delta below.
 - **P5-11 — the live evidence** (decision 10; clause 1, on a CI-green head).
   - **Leg A (AVF, mac-dev `on` → odin-dev):**
     - one allowed login as `dustin`;
@@ -1731,6 +1830,11 @@ each run failed exactly the tests it selected. The splices are scripted in
         require these downstream signing or flow rows;
     - and `remote-gate fast` from the sandbox, with its concurrent-stream peak
       measured live (clause 2 for P5-7's number).
+    - *Added 2026-09-28 (the 5.3 security review's U5):* the allowed login
+      is also the evidence for `main.rs`'s AVF `with_mesh_dial` wiring, and
+      leg B's for the Linux arm. The late binding itself is pinned by
+      `a_seam_filled_after_the_proxy_is_built_is_used`; no test reaches the
+      daemon's call sites.
   - **Leg B (container tier on odin-dev → frigg or fulla):**
     - the posture refusal live at `off`;
     - arm `on`, then one allowed login and one refusal, with their rows;
@@ -1916,6 +2020,27 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
 - **The HCS and Firecracker "frozen `SandboxRegistry`" sentences, and
   `.claude/rules/vm-backends.md`'s two:** a dated note that `create` gained
   the `SshDial` id at gortyn/phase-5, by the operator's ruling of 2026-09-26.
+- **§Capabilities, the tag-27 clause** (added 2026-09-28 by the 5.3
+  security review's U3): "minted two ways, each leaving a `capability.issued`
+  row (its label names the door; the target set is the grant's): the host
+  door (`proxenos-ssh` mints a single-target
+  instance per dial through the session's `CapabilityIssue`, the app-attach
+  pattern), or `recipe_launch` pre-issues ONE session-bound instance over
+  exactly the recipe's declared `<uuid>.mesh` seats (gortyn/5.1 P5-1b),
+  re-checked per CONNECT by the egress `.mesh` branch with `calling_sandbox`
+  set"; its issuance pins gain
+  `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats`.
+- **The `recipe_launch` bullet** (the §Sandboxing recipe bullets; added
+  2026-09-28, the review's U2 and its light pass): replace "a failed create
+  leaves the (harmless, session-bound) pre-issues uncompensated" with "a
+  failed create REVOKES every pre-issue before the error returns (best
+  effort; session close the backstop); a failure before the create leaves
+  them to cascade at session close"; `harness-recipes.md` §Failure semantics
+  the same, its partial-trail line gaining `capability.revoked` × N.
+- **§Sandboxing, the `network.*` bullet's canonical `NETWORK_DENIAL_REASONS`
+  enumeration** (U6): append `mesh_unavailable`, `mesh_self_target`,
+  `mesh_seat_unpinned`, `mesh_stream_limit` (gortyn/5.1 and 5.3), matching the
+  code set and the proto comment.
 
 ## Considered alternatives (recorded to avoid re-litigation)
 
@@ -2357,6 +2482,31 @@ Its non-blocking notes are folded into P5-3b:
 - fixtures that catch cheaper wrong builds: two seats, a `?` pattern,
   separate exact-only and glob-only cases, the hazard modes, hashed-field
   structure, and exhaustion with a collected and a pending pin.
+
+### Code-complete security review (5.3's ship gate), 2026-09-28 (against `2d00455a`)
+
+The heavy, once-per-phase review, recorded in full in
+[`phase-5-code-security-review.md`](phase-5-code-security-review.md): 28 read-only
+agents (12 lens finders, three of them Fable 5.1; one triage; 15 adversarial
+verifiers). **15 unique findings: no critical, no major; 4 minor, 11 nit.**
+The three boundary lenses (the off-box path, pin writes, an early slot free)
+came back clean. The fixes are on `gortyn/5.3-review-fixes`, each pin proved
+red under a splice of its fix. Two operator rulings, recorded above as dated
+amendments:
+- **U1:** the revoked-authority WARN is once per CAPABILITY and states facts
+  (decision 6, P5-14);
+- **U2:** a failed create revokes `recipe_launch`'s pre-issues (P5-1b); the
+  backend teardown is `future/0155`.
+
+P5-10's list, the invariants delta and P5-11 each gained lines (U2, U3, U5,
+U6, U9); P5-7 gained two residual clauses (U4, U14). The fix diff's own light
+pass (five lenses and a skeptic) upheld 23 findings, all fixed in the same
+commits but one: U1's correction missed P5-14's amendment, which the Codex
+round that followed caught (its Q1; corrected). That round, four rounds to
+CLEAR, found no code defect. It also recorded U8's WARN as an aggregate check (Q2; documented by
+the operator's ruling, no behaviour change) and qualified the guard wording
+to positive lines. The one engine-level shape the light pass surfaced, an
+unattributed revoke that can land without its row, is `future/0156`.
 
 ## References
 

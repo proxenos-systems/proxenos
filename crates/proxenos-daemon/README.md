@@ -117,7 +117,16 @@ derived store empty; simplify the patterns or declare exact destinations.
 If nothing matches, `ssh` inside
 the sandbox fails with "Host key verification failed": fix it on the host —
 connect once yourself, or `ssh-keyscan` the destination into your own
-known_hosts — never by loosening `StrictHostKeyChecking`. The stanza is
+known_hosts — never by loosening `StrictHostKeyChecking`. **A declared fleet
+seat (`<uuid>.mesh`, gortyn/phase-5) is the exception:** its keys come only
+from proxd's own host-key pin store (`<state_dir>/ssh/host-pins`). Your
+known_hosts can still revoke a key for a seat, but no line of yours vouches
+for one: a trusting line of yours (`@cert-authority` included) that would
+match a seat is copied with a `!<uuid>.mesh,!<uuid>.mesh.` guard for every
+declared seat appended, so it keeps working for everything else, and a
+hashed trusting line naming a seat is dropped. To trust a seat, `ssh <uuid>.mesh` once from the
+host (that first contact pins it), then relaunch the sandbox; `ssh-keyscan` cannot help. An
+unpinned seat is also refused at the proxy (`mesh_seat_unpinned`). The stanza is
 convenience, not a control: even if a sandbox overrode it (a container
 sandbox cannot — OpenSSH reads `~/.ssh/config` from uid 0's `/root`, on the
 read-only rootfs), that would change nothing about what the proxy admits or

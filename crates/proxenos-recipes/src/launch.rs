@@ -18,9 +18,12 @@
 //! create path owns. A recipe whose policy sets `mitm_enabled = true`
 //! resolves fine here and is refused by the create-time guardrail
 //! (v1.0/3.9) — one enforcement point, never two. The fleet-seat shape
-//! rule (gortyn/5.1 P5-1a) is not a create-path gate: the create core
-//! refuses EVERY `.mesh` row on a raw create and judges no shape, so the
-//! recipe path's use door for it is here.
+//! rule (gortyn/5.1 P5-1a) is enforced HERE, the recipe path's use door,
+//! before `recipe_launch` mints anything. The create core refuses every
+//! `.mesh` row on a raw create without judging shape; on the recipe path it
+//! re-runs the shape check only to derive the seats its `SshDial` value
+//! check needs, keeping it as a fail-closed refusal — a backstop that
+//! cannot fire after this resolver.
 
 use crate::error::RecipeError;
 use crate::types::{BROKER_BASE_URL, HarnessRecipe, Lifetime, MountRole, endpoint_vars};

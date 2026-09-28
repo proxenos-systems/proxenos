@@ -35,17 +35,27 @@ it. The commit that bumps the workspace version moves those entries under a new
   sandbox as the dialing seat, under that seat's `ssh-admission` grant, and
   the brokered agent signs only under an `ssh-signing` grant for the
   destination. A sandbox holds at most 4 such connections at once. A refusal
-  is a `403` whose `network.connection_denied` reason says why:
+  before proxd contacts the seat is a `403` whose `network.connection_denied`
+  reason says why: `destination_not_in_policy` (not declared),
   `mesh_seat_unpinned`, `mesh_self_target`, `mesh_stream_limit`,
-  `mesh_unavailable` (no mesh on this seat), or a capability reason.
+  `mesh_unavailable` (no mesh on this seat), `internal` (the pin store could
+  not be read), or a capability reason. Once proxd has dialed, a failed dial, a pin removed in
+  the meantime, or a host key that no longer matches the pin (a rotated seat
+  key, say) answers `502` and closes with no data; proxd writes no pin. For a
+  rotated key: remove the pin on the host (`ssh-keygen -R <uuid>.mesh -f
+  <state_dir>/ssh/host-pins`), dial the seat once from the host, then
+  relaunch the sandbox.
 
-- **proxd says once why a sandbox lost its egress.** A sandbox's network
-  capabilities are bound to the session that launched it, so when that
-  session closes, every connection the sandbox then makes is refused
-  `capability_revoked` — silently, apart from the audit rows. proxd now logs
-  one WARN per sandbox naming the cause and the remedy: relaunch it from a
-  session that stays open
+- **proxd says why a sandbox lost its egress, once per capability.** A
+  sandbox's network capabilities are bound to the session that launched it,
+  so when that session closes, every connection the sandbox then makes is
+  refused `capability_revoked` — silently, apart from the audit rows. proxd
+  now logs one WARN per revoked capability (the `NetworkPolicy`, and the
+  `SshDial` for its declared fleet seats), naming the capability, what its
+  loss refuses and the recorded revoke reason, with the remedy if the
+  launching session closed: relaunch it from a session that stays open
   ([future/0073](docs/future/0073-session-bound-network-policy-outlives-nothing.md)).
+
 
 ### Changed
 
@@ -64,7 +74,6 @@ it. The commit that bumps the workspace version moves those entries under a new
   runbook) unless this seat's `[grants] enforce` is `on`. At `on` the launch
   pre-issues an `SshDial` capability for exactly the declared seats. Such a
   destination is recipe-only: a raw `SandboxCreate` carrying one is refused.
-  Nothing reaches a seat from a sandbox yet (gortyn/phase-5 wires the dial).
 - **A sandbox trusts a declared fleet seat's host key only from the host's pin
   store.** For a `<uuid>.mesh` destination, the sandbox's derived
   `known_hosts` carries exactly the keys the host pinned for that seat. Your
@@ -72,7 +81,21 @@ it. The commit that bumps the workspace version moves those entries under a new
   wildcard or `@cert-authority` included, vouches for it. Your lines for other
   destinations keep working exactly as before. A seat the host has not pinned
   gets a proxd WARN at launch: dial it once from the host (`ssh <uuid>.mesh`),
-  then relaunch.
+  then relaunch. The launch-time WARN that nothing in your known_hosts vouches
+  for a destination now names only ordinary destinations declared `ssh` or
+  `tcp`, never a seat or an HTTPS-only host. It still checks the file as a
+  whole: a line for an HTTPS-only host suppresses it even when a declared ssh
+  host has none (an ssh client that keeps the injected
+  `StrictHostKeyChecking yes` still refuses that host).
+- **A recipe launch whose sandbox create fails revokes what it pre-issued.**
+  `recipe launch` mints a sandbox's capabilities before it asks the backend to
+  create the sandbox. When the create fails, those capabilities are now
+  revoked before the error returns (they used to wait for the session to
+  close). A backend can fail after the sandbox has started (after a transient
+  audit-store fault, say), and the sandbox would otherwise keep a working
+  network policy and fleet-seat dial capability
+  ([future/0155](docs/future/0155-a-create-that-fails-after-registration-leaves-a-running-sandbox.md)
+  records the rest).
 - **A sandbox's signing verdicts name the sandbox in the audit log.** When a
   sandbox signs through its brokered SSH agent, the `grant.allowed` and
   `grant.denied` rows now carry that sandbox in `actor_sandbox`; before, they

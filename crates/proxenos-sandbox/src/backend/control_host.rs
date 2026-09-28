@@ -1528,7 +1528,8 @@ mod tests {
             PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
                 ssh_config: "Host *\n".into(),
                 known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
-                matched: 1,
+                ordinary: 1,
+                pins: 0,
                 skipped: vec![],
             })
             .unwrap(),
@@ -1945,7 +1946,8 @@ mod tests {
         crate::ssh_plumbing::Plumbing {
             ssh_config: ssh_config.into(),
             known_hosts: known_hosts.into(),
-            matched: 0,
+            ordinary: 0,
+            pins: 0,
             skipped: vec![],
         }
     }

@@ -54,11 +54,15 @@ pub struct RegisteredPolicy {
     /// sandbox. A slot is an owned permit, held by the dial's work and then
     /// its stream, so dropping this entry at `unregister` strands none.
     pub(crate) mesh_streams: Arc<Semaphore>,
-    /// Set once this sandbox's revoked-authority WARN has been logged
-    /// (gortyn/5.3 P5-14): at most one per sandbox, shared by every clone.
-    /// Dropped with the entry at `unregister`, so a re-registration warns
-    /// afresh.
-    pub(crate) revoked_warned: Arc<AtomicBool>,
+    /// Set once the revoked-authority WARN for `capability_id` (the
+    /// `NetworkPolicy`, row 6) has been logged (gortyn/5.3 P5-14), shared by
+    /// every clone. One flag per capability, not per sandbox (the gortyn/5.3
+    /// security review's U1): an `SshDial`-only revoke must not spend the WARN
+    /// a later session close owes. Dropped with the entry at `unregister`, so
+    /// a re-registration warns afresh.
+    pub(crate) policy_revoked_warned: Arc<AtomicBool>,
+    /// The same for `ssh_dial_capability_id` (row 6a).
+    pub(crate) ssh_dial_revoked_warned: Arc<AtomicBool>,
 }
 
 /// Concurrent sandbox → [`RegisteredPolicy`] map. A tokio `RwLock` lets
