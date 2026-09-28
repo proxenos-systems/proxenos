@@ -215,9 +215,113 @@ check each iroh release's advisories BY HAND (the RustSec entries for `iroh`,
 `iroh-relay`, `iroh-base` and `noq*` — only `iroh` is vendored, so the rest
 stay visible to the lane). `arcbox-vz` and `p9` share the blind spot.
 
-The live rollout (S2 of the plan: canary mac-dev, a real network drop on it,
-the mixed-version interop matrix, the rest of the seats, fsn1's agora last)
-records its result here.
+### As built: the 0.27.2 rollout (2026-09-28)
+
+Every leg ran on head `cdd25b1a` (PR #413). The seats run the
+`branch-bundles.yml` artifacts from run `36401267728` (green on that head, all
+five jobs). These are unattested by design: the seats move to the attested
+release build after the close. Raw output is operator-local on mac-dev under
+`~/.proxenos/selfhost/logs/drop-test-2026-09-28/`.
+
+| seat / box | build | installed | how |
+|---|---|---|---|
+| mac-dev (canary) | `proxd-cdd25b1` | 09:35:17Z | `selfhost update --from run:36401267728 --accept-unattested`; lkg `5de83ef7` kept as the rollback |
+| odin-dev | `proxd-cdd25b1` | 18:48:34Z | the same, detached on the seat; lkg `595e12f` |
+| frigg | `proxd-cdd25b1` | 18:50:48Z | the same; lkg `595e12f` |
+| fulla | `proxd-cdd25b1` | 18:52:33Z | the run's macOS bundle, hash-checked on mac-dev (`ca889862…`), then `SELFHOST_ALLOW_UNATTESTED=1 PROXD_SIGN_ID=-` (no `gh`, no signing identity by posture, as at 0.27.1); lkg `595e12f` |
+| fsn1 agora | sha256 `899dcc9337a62d75fc4cdfe2542a12a98562d7ae77cccf5016ec5e8e5e1e07b1` | 18:57:44Z | built on odin from a clean detached worktree at `cdd25b1a` (`cargo build --release -p proxenos-agora`, iroh from `third_party/iroh`); max GLIBC symbol 2.34 against fsn1's 2.41 |
+
+The canary's first build was a local `selfhost update` (`cdd25b1a`,
+09:25:39Z). It was replaced by the bundle because a local build embeds no
+guest image, and mac-dev had been sandbox-capable. The matrix ran on both.
+
+**Interop matrix: mac-dev on iroh 1.2.0 / noq 1.3.0 against the 0.27.1
+seats on iroh 1.0.1 / noq 1.0.1.** Every row passed on both canary builds.
+
+- mac-dev's fleet-view pulls of odin-dev and frigg: both present and ~23 s
+  fresh, 0 `fleet-view pull failed`. The served side logged mac-dev's 30 s
+  dials closing `a2a-done`. Not applicable to fulla: it does not advertise
+  inference.
+- The old seats saw mac-dev `presence_changed … to=up` within 1 s of its
+  start. Their own pulls of mac-dev are not applicable: none of them sets
+  `use_fleet_inference`, and mac-dev advertises no inference.
+- Mesh ssh from mac-dev to odin-dev, frigg and fulla: all fine. No grant
+  names mac-dev as a destination, so there is no reverse row.
+- Inference to odin's `qwen3.8-flash-next-vllm` answered; `route.decided`
+  seqs 366010 and 366826 name device `c41d6486`, node `odin`.
+- mac-dev reached `coordinator_connected` 0.8 s after `mesh_started`, with no
+  repeating relay loss.
+
+As each further seat moved, the same checks ran between every updated pair.
+odin-dev, now on 1.2.0, dialed ssh to frigg and fulla while they were still
+on 1.0.1; frigg and fulla saw each updated seat `up` within 1–2 s. After
+step 4 all four seats showed the coordinator connected and all 12 peer
+paths `direct`.
+
+**The drop test: a real Wi-Fi drop on mac-dev.** The script sampled every
+5 s: 2 min baseline, 3 min off, then recovery. The UDP figure is the whole
+machine's datagrams out per second; the idle reference above is ~28/s.
+
+| run | build | CPU mean / max % (baseline → off → after) | UDP/s mean (baseline → off → after) | ENOBUFS |
+|---|---|---|---|---|
+| `run-20260928T174039Z` | 0.27.2 | 0.1/0.4 → 0.5/11.7 → 0.3–0.6/≤12.3 | 8.7 → 0.4 → 7.9–17.3 | 0 |
+| `run-20260928T181238Z` | 0.27.1 (control) | 0.9/5.1 → 2.6/6.7 → 0.6–0.7/≤4.9 | 14.1 → 0.4 → 14.4–28.6 | 0 |
+| `run-20260928T183109Z` | 0.27.2 | 0.5/2.0 → 0.6/9.4 → 0.1–0.3/≤6.7 | 10.7 → 0.3 → 10.4–33.6 | 0 |
+
+- **No run spun, including the unpatched control.** As expected, a drop
+  does not reliably arm the spin; the repro above is the proof, not this
+  test.
+- **The first 0.27.2 run never got its mesh back.** The relay came back 17 s
+  after the network, but the coordinator and peer dials did not, until a
+  restart. The control and the repeat recovered in 16–18 s. Filed as
+  future/0157; not blocking, by operator ruling.
+
+**fsn1.**
+- **Swap:** the running binary (sha256 `33f556f9…3b71`, the 2026-08-10 b4
+  build) was kept as `/root/proxenos-agora-pre-0272`, and the new one
+  installed `proxenos:proxenos 0755`. `systemctl restart` ran at
+  18:57:44.061Z.
+- **Config untouched:** `agora.toml`, `transport.key`, `snapshot.bin`,
+  `issuer.pub` and `root-pub.sec1` were fingerprinted before the install and
+  checked `OK` after the restart.
+- **Boot:** `boot-seeded slot loaded (hosted) members=8 epoch=26
+  policy=Production`.
+- **Relay:** all four house seats re-admitted 0.48–0.54 s after the restart,
+  with zero denies for any endpoint. The scratch tenant `13043389…` was not
+  online.
+- **Coordinator:** the seats saw their old coordinator connections die at the
+  30 s QUIC idle timeout (18:58:14–17Z) and reconnected 1.2–1.4 s after that.
+  Seat-to-seat presence never dropped.
+- **Rollback:** reinstall `/root/proxenos-agora-pre-0272`, then
+  `systemctl restart proxenos-agora`.
+
+**Soak, 18:58:41–19:28:10Z.** Quiet on every seat. CPU is proxd's CPU time
+over the window; UDP is the whole machine's datagrams out per second, from
+counters read at both ends.
+
+| seat | CPU | UDP/s |
+|---|---|---|
+| mac-dev | 0.5 % | 11.7 |
+| odin-dev | 0.5 % | 10.4 |
+| frigg | 0.5 % | 8.0 |
+| fulla | 0.4 % | 8.6 |
+
+- Zero `dial timed out` and zero ENOBUFS on any seat.
+- fsn1's agora sat at 0.9 % CPU and 40 MB RSS.
+- **fulla's own link dropped** at 19:02:03Z for ~2 min, unplanned
+  (`Local IP no longer valid`, then `Network is unreachable`). It is the
+  soak's only event: fulla's peers went `gone` and came back `up` at
+  19:04:10Z; its coordinator reconnected at 19:04:16Z. That makes a second
+  patched seat that rode a real local link drop, with no spin and no stall.
+- At the end, all four seats had the coordinator connected and all 12 peer
+  paths `direct`.
+
+**macOS Local Network permission.** Every new proxd build on a macOS seat
+raised the Local Network prompt again. That held on mac-dev (Developer ID)
+and on fulla (ad-hoc), even with an unchanged `identifier proxd`. Until the
+prompt was answered, the seat reached its LAN peers only through the relay
+(~310–390 ms instead of ~5 ms). Nothing in proxd's own log shows this; the
+system log's `LocalNetwork` lines do.
 
 ### On a seat older than 0.27.2
 
