@@ -8,7 +8,11 @@
 > `docs/prds/gortyn/results/M1.1-d.jsonl` + transcripts; per-gate close
 > texts in the phase-1 PRD §Spike gates; runbook
 > `docs/prds/gortyn/phase-1-grant-arming-runbook.md`.
-> **Amended:** 2026-08-17 — seat self-identification on decision 3, and the
+> **Amended:** 2026-09-29 — a prompt-marked record is also spendable at
+> runtime by a user-verified factor whose approval scope covers the enforcing
+> seat (decision 6), and the rejected interim desktop-approval channel answered (both at the
+> gortyn/phase-6 planning, under ADR 0034); 2026-08-17 — seat
+> self-identification on decision 3, and the
 > ratified staleness posture on decision 4 with its narrowing clause recast to
 > as-built (both at gortyn/1.1 Chunk C, the first enforcement points);
 > 2026-08-13 — the canonical wire language on decision 1 (unknown
@@ -428,6 +432,16 @@ file-based ceremony I/O as a load-bearing isolation property.
    not revise. Until then, prompt-marked policy answers
    deny-with-named-reason plus an audit line, and standing grants are
    pre-minted via the file ceremony.
+   - *Amended 2026-09-29 (gortyn/phase-6 planning, operator-ruled).* A prompt-marked (`human_in_loop`) record is
+     ALSO spendable at runtime by a user-verified factor whose approval
+     scope covers the enforcing seat — ADR 0034's screenless tier, built by
+     gortyn/phase-6 as Touch ID at the Mac's own seat (the phone's approvals,
+     at any scope, stay the live channel's). That is consumption, not the prompt state
+     above: the record was minted in advance through the file ceremony, the
+     factor spends one use of its budget per ask, and nothing is minted at
+     runtime. Mint-on-demand stays the live factor channel's. Everywhere the
+     enforcing seat has no such factor, or the requester is a peer, the record
+     still answers deny-with-named-reason (`prompt_unavailable`).
 7. **Attenuation is narrow-only and happens at mint, at launch.** Each
    class binding defines its own partial order; the mint comparison
    enforces child ≤ parent scope. A single factor signature expresses no
@@ -574,6 +588,13 @@ file-based ceremony I/O as a load-bearing isolation property.
   PRD keeps separate.
 - **An interim desktop-approval prompt channel** — rejected: one verdict
   semantics; deny-until-the-channel beats a second, weaker approval plane.
+  - *Amended 2026-09-29 (gortyn/phase-6 planning, operator-ruled).* gortyn/phase-6's Touch ID approval is not that
+    channel. It keeps ONE verdict semantics — the same verifier and the same
+    phone-signed record decide, and a standing grant still wins first — and
+    adds no second authority object: it spends the record's own budget. The
+    weaker factor is bounded to CONSUMPTION by ADR 0034 decision 3: it can
+    spend an allowance the phone approved on its own screen, never create or
+    widen one.
 
 ## Acceptance criterion
 
