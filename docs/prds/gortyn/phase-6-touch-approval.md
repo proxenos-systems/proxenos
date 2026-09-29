@@ -674,7 +674,7 @@ ruled one at a time. The kickoff's question number is in brackets.
      against the merge base):
      - the human-in-loop row's copy: the claims are fixed here, the words are
        the operator's;
-     - decision 11's REPLENISHED row and fingerprint chunks;
+     - decision 11's REISSUED row and fingerprint chunks;
      - the factor marker.
      
      The script's FAIL output goes in the commit body, and the rebuilt app
@@ -741,35 +741,53 @@ ruled one at a time. The kickoff's question number is in brackets.
         one sheet at a time, the timeout, H2's per-sandbox backoff on
         unanswered asks (*amended 2026-09-29, the Codex round's Q02: H2
         covers unlimited asks too*), the axis, omission at the next
-        ceremony, and the `ssh-signing` class's 90-day ceiling. The phone says so: "Unbounded — asks are not capped" (the
-        claim; the words the operator's) (review F4);
-      - **replenish:** `mesh-root allowance replenish <id>` omits `<id>` and
-        adds `<base>-<k+1>` with a fresh budget and a byte-identical binding.
-        The composer refuses a replenish that changes anything but the id,
-        the window and the budget;
+        ceremony, and the `ssh-signing` class's 90-day ceiling. The phone
+        says so: "Unbounded — asks are not capped" (the claim; the words the
+        operator's) (review F4);
+      - **reissue** (*amended 2026-09-29, the Codex round's step-back; the
+        operator's ruling — was `replenish`, which generated
+        `<base>-<k+1>`*): `mesh-root allowance reissue <old-id> --id
+        <new-id>` omits `<old-id>` and adds `<new-id>`, the record otherwise
+        byte-identical but for the window and the budget. The OPERATOR names
+        the new id; the composer never invents one (Q08). It refuses an id
+        already in the installed set, and any change but the id, the window
+        and the budget;
       - **convert to standing:** omit the allowance and add a standing record.
         That is an ordinary phone ceremony (a widening: no human per use),
         never a touch.
+    - *Amended 2026-09-29 (the Codex round's step-back; the operator's
+      ruling).* **Unlimited is the documented default.** The expected setup
+      is an unlimited allowance for the seat, with lower limits for some
+      sandboxes later, as local quotas the owner raises at the Mac without
+      the phone (`future/0168`). `--uses N` is a seat-wide cap for special
+      cases. The composer keeps both flags explicit (no silent default);
+      the docs lead with `--unlimited`. This phase has no local top-up:
+      raising or renewing a cap is a phone ceremony (a reissue).
     - **The phone** pairs a revoked record with an added one only when the
       record payloads differ in nothing but id, window and budget, as ONE
-      **REPLENISHED** row (old → new id, window, budget). Class, format,
+      **REISSUED** row (old → new id, window, budget). Class, format,
       seat, subject, binding bytes and `human_in_loop` must match. That mark
       is on the RECORD, not in the binding (`mesh-cert/src/grant.rs:449-454`),
       so conversion to standing remains REVOKED + ADDED. It renders
       fingerprints in fixed-width chunks. These are two of `future/0131`'s
       remedies, fired by this phase's `GrantDiff.swift` edit (its trigger);
-      its membership items stay open. 0131 called the pair RENEWED; a
-      replenish is a new record, not a renewal, so this phase names it
-      REPLENISHED and P6-27's note in 0131 records the rename (review F18).
+      its membership items stay open. 0131 called the pair RENEWED; the
+      planning named it REPLENISHED (a new record, not a renewal — review
+      F18). *Amended 2026-09-29 (the step-back ruling):* renamed
+      **REISSUED** — shorter, and true whether the window, the budget or
+      both changed. The rule is general: it pairs STANDING records too, so
+      the fleet's periodic renewals render as one card each (0131's
+      remedy). P6-27's note in 0131 records the rename.
     - **The names,** workshopped with the operator:
       - `allowance`: ADR 0034's word;
       - `--unlimited`;
-      - `replenish` / REPLENISHED;
+      - `reissue` / REISSUED (renamed 2026-09-29 from `replenish` /
+        REPLENISHED);
       - `proxenos-approval`.
       
       The rule: Greek or Latin flavour only on a tool or brand surface, and
       plain words for any security meaning or anything that widens authority
-      (`--unlimited`, REPLENISHED).
+      (`--unlimited`, REISSUED).
     - *Amended 2026-09-29 (the review session; the operator's ruling).* The
       helper was `proxenos-assent`. Renamed `proxenos-approval`, for two
       reasons:
@@ -827,8 +845,8 @@ ruled one at a time. The kickoff's question number is in brackets.
 | `proxenos-agent-entrypoint` | The tag-18 handler; ONE hardened writer (`O_EXCL \| O_NOFOLLOW`, random temp names) shared with tag 17's (today `.{name}.{pid}` + `fs::write`, `linux.rs:1063-1094`) | 6.2 |
 | `proxenos-approval` (Swift; new, location picked at 6.1) | `enroll`, `sign`, the line protocol | 6.0 → 6.1 |
 | Build + ship | swiftc in the macOS PR lane (`ci.yml`'s bundle job runs on main only, `:1056`); the macOS job of `.github/workflows/branch-bundles.yml` (the dispatched lane that builds a branch's bundle: its `--binary` list at :253-254 and a swiftc step — review G1); the licence job's Swift scope (`:1410`, `ios/` only today); `scripts/codesign-proxd-macos.sh` signs both binaries; selfhost's bundle install extracts, stamps and signs the helper beside proxd (today it takes `proxd` + `proxenos-test-client` only and signs one stamped binary, `tools/selfhost/selfhost:750-754`, :900); the DMG; `README.md` "Building from source" gains swiftc on macOS | 6.1 |
-| iOS (`GrantDiff.swift`) | The human-in-loop copy, REPLENISHED, fingerprint chunks, the factor marker (a RULED edit) | 6.3 |
-| Composer (`spikes/iroh-mesh/src/bin/mesh_root.rs`) | `allowance new \| replenish` | 6.3 |
+| iOS (`GrantDiff.swift`) | The human-in-loop copy, REISSUED, fingerprint chunks, the factor marker (a RULED edit) | 6.3 |
+| Composer (`spikes/iroh-mesh/src/bin/mesh_root.rs`) | `allowance new \| reissue` | 6.3 |
 | App (`app/src/lib/panes/GrantsPane.svelte:218`, :426) | The `audit`-posture cue and copy | 6.3 |
 
 **The approval flow** (the local door, posture `on`, axis `prompt`, a factor
@@ -972,11 +990,13 @@ is the existing file ceremony (`phase-1-grant-ceremony-runbook.md` §3: the
 |---|---|---|---|
 | New N-use allowance | `mesh-root allowance new --class ssh-signing --id <id> --key <fp> --dest … --user … --uses N` (flags a hypothesis; 6.3 fixes them against the composer) | ADDED, "human in loop" row (decision 8), "N uses — spent per ATTEMPT" | `human_in_loop` set by the subcommand; the binding is the ordinary `ssh-signing` v1 binding |
 | New unlimited allowance | the same with `--unlimited` | ADDED, "Unbounded — asks are not capped" | Every use still asks, and no budget caps the asks; H2's backoff still slows unanswered ones (review F4; Q02) |
-| Replenish | `mesh-root allowance replenish <id>` | ONE **REPLENISHED** row: old → new id, window, budget | Omit `<id>` + add `<base>-<k+1>`; refused if anything but id, window or budget differs |
+| Reissue | `mesh-root allowance reissue <old-id> --id <new-id>` | ONE **REISSUED** row: old → new id, window, budget | Omit `<old-id>` + add `<new-id>` (the operator names it); refused if the id is already installed or anything but id, window or budget differs |
 | Convert to standing | an ordinary compose: omit the allowance, add a standing record | REVOKED + ADDED, unpaired (the record's `human_in_loop` differs) | A widening; never a touch |
 
-A replenish takes effect at install; a use spent against the old id stays on
-the chain under the old id. The RECORDED spent count is chain-derived
+A reissue takes effect at install; a use spent against the old id stays on
+the chain under the old id. Pick a fresh id: the ledger counter is keyed by
+id and outlives an omission (until 30 days past the record's expiry), so a
+reused id carries its old spends on any seat that still holds them (Q08). The RECORDED spent count is chain-derived
 (decision 3), so "how many are left" is a query, not a ledger read — an
 upper bound on what remains, since the chain can only undercount (Q01).
 
@@ -1042,7 +1062,7 @@ is additive under the same table.
 | **6.0 the spike** | `spikes/touch-approval/`: gates G1–G8 below, on mac-dev; the go/no-go on the Swift helper | `M6.0.jsonl` (clauses 1 + 2); dated amendments to this PRD, hypothesis → measured |
 | **6.1 the factor, INERT** | `proxenos-approval` promoted from the spike; the request encoding + verify; the enrollment file; the factor-kind set; the `[approval]` keys; shipping in three channels. No verdict change | P6-1…P6-6; `M6.1.jsonl` |
 | **6.2 legibility** | The comment pointer (inert until 6.4b); the notice content and glosses; delivery on the container tier and the VM tiers (tag 18, image rebuilds) | P6-7…P6-10; `M6.2.jsonl` |
-| **6.3 surfaces** | The ruled `GrantDiff.swift` edit + the tripwire; `allowance new \| replenish`; the app cue; the operator docs. Disjoint from the Rust core | P6-11…P6-14; `M6.3.jsonl` |
+| **6.3 surfaces** | The ruled `GrantDiff.swift` edit + the tripwire; `allowance new \| reissue`; the app cue; the operator docs. Disjoint from the Rust core | P6-11…P6-14; `M6.3.jsonl` |
 | **6.4a the verdict vocabulary, INERT** | The SelfSeat entry with no enrolled factor passed in (so it answers as today); the reasons + local-only exclusion; the audit appends; the tag-28 axis + recipe field; tenant pins. Needs no helper (O4) | P6-15…P6-19; `M6.4.jsonl` (its half) |
 | **6.4b the door goes live** | The count-asks orchestration; cancellation, EOF, shutdown; the axis read; coverage + the pointer wired; posture; the sheet text. **Ship gate: a code-complete security review of the integrated diff (Fable), findings dispositioned, before any fleet work** | P6-20…P6-24; `M6.4.jsonl` |
 | **6.5 ceremony + evaluate + close** | The fleet-ops window (phone app first, enroll, the first allowances); the flagship at `on` on mac-dev; the normative text; `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0 | P6-25…P6-27; `M6-fleet-ops.md`, `M6.5.jsonl` + `M6.5-real-fleet.md` |
@@ -1142,8 +1162,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     mid-answer. Each maps to exactly one outcome and decision 3's `counted`
     value; exercise both finite and unlimited allowances.
 - **P6-2 — the request and its verify.**
-  - The request = a domain label (`proxenos-approval-v1\0`, a hypothesis) ‖ a
-    fresh 32-byte nonce ‖ a digest over the complete validated sign request
+  - The request = a domain label (`proxenos-approval-v1\0`, a hypothesis) ‖ an
+    operation kind (`ssh-sign`; *added 2026-09-29, the step-back ruling*: a
+    later door — speech, egress, a host action — signs its OWN kind under
+    the same protocol, never a `-v2`) ‖ a fresh 32-byte nonce ‖ a digest
+    over the complete validated sign request
     (key blob, data and flags), the grant id and the sandbox id. The digest
     binds the exact request forwarded upstream: RSA flags 2 and 4 are both
     admitted and are forwarded verbatim (`ssh-agent-broker/src/tbs.rs:81-89`,
@@ -1151,7 +1174,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     a wire. The key fingerprint remains the display identity.
   - Verify: `p256` ECDSA over the request with the enrolled public key.
   - *Pin:* a table + proptest: a signature verifies only for its own request;
-    a changed nonce, domain, data, key, flags, grant or sandbox fails; include
+    a changed nonce, domain, operation kind, data, key, flags, grant or
+    sandbox fails; include
     an RSA SSHSIG pair differing ONLY in the flags (2 versus 4). A signature
     over request R never authorizes a sign of R′ (the forwarded frame is the
     approved frame).
@@ -1276,24 +1300,28 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - The ruled edit's commit body carries `assert-bounded-egress.sh`'s FAIL
     output (check 3, `:44-57`, `:205-210`, fails by design).
   - *Pin:* the tripwire, with a splice (a second kind in the set → red).
-- **P6-12 — REPLENISHED and fingerprint chunks.**
+- **P6-12 — REISSUED and fingerprint chunks.**
   - The phone pairs a revoked and an added record only when their payloads
     differ in nothing but id, window and budget: class, format, seat,
     subject, binding bytes and `human_in_loop` must match. The pair is ONE
-    REPLENISHED row (old → new id, window, budget); fingerprints render in
+    REISSUED row (old → new id, window, budget), for standing records and
+    allowances alike; fingerprints render in
     fixed-width chunks of four or eight with no layout-inserted character.
   - iOS has no CI lane: the tests run by hand (the xctestrun path), and
-    screenshots of a replenish and a chunked fingerprint go in `M6.3.jsonl`'s
+    screenshots of a reissue and a chunked fingerprint go in `M6.3.jsonl`'s
     transcripts.
   - *Pin:* unit tests on the pairing rule (only permitted differences →
     paired; a difference in any other payload field → unpaired), including
     identical binding bytes with `human_in_loop` changed from true to false:
-    REVOKED + ADDED, never REPLENISHED. Pin the chunking separately (no
+    REVOKED + ADDED, never REISSUED; a standing record reissued with a new
+    window pairs. Pin the chunking separately (no
     character outside the value).
 - **P6-13 — the composer's `allowance` subcommands.**
-  - `allowance new` (`--uses N` | `--unlimited`) and `allowance replenish
-    <id>`, over the existing `compose-request` path; replenish refuses any
-    change but id, window and budget.
+  - `allowance new` (`--uses N` | `--unlimited`, both explicit) and
+    `allowance reissue <old-id> --id <new-id>`, over the existing
+    `compose-request` path. Reissue never generates an id (Q08); it refuses
+    an id already in the installed set and any change but id, window and
+    budget.
   - CI only `cargo check`s the composer (`ci.yml:197-209`), so its tests run
     by hand and are recorded.
   - *Pin:* composer tests for each action and each refusal.
@@ -1301,7 +1329,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - At `audit`, the Grants pane says human-in-loop allowances are
     auto-approved and logged (`GrantsPane.svelte:218`, :426).
   - Docs: enrollment and re-enrollment, allowance authoring (the four
-    actions), the recipe axis — including that every `prompt` recipe on a
+    actions, leading with `--unlimited` — the step-back ruling), the recipe
+    axis — including that every `prompt` recipe on a
     seat spends the same allowances, so a recipe for a hostile payload or a
     model under evaluation declares no agent brokering, or `deny` (H2) — the
     notice file for harness authors, and the two runbook lines, in
@@ -1493,7 +1522,7 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P6-27 — the normative text and the close.**
   - The invariants delta (below); the `.claude/rules/mesh.md` headline; ADR
     0034 → Accepted; notes in `future/0096`, `0119`, `0131` (recording the
-    RENEWED → REPLENISHED rename, review F18) and `0153`; the close texts;
+    RENEWED → REISSUED rename: review F18, then the step-back ruling) and `0153`; the close texts;
     `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0.
 
 ## Evidence plan
@@ -1510,7 +1539,7 @@ rule "not optional", and the wait is minutes).
 |---|---|---|
 | `results/M6.0.jsonl` + transcripts | The spike: G1–G8 on mac-dev — what macOS does from a LaunchAgent, the failure taxonomy, and the numbers (latency, hold tolerance) later decisions derive from | 1 + 2 |
 | `results/M6.1.jsonl`–`M6.4.jsonl` | The per-item splices the close texts cite, pinned to the head they ran on; `M6.1` also the real enroll + touch from a `branch-bundles.yml` run (clause 1), `M6.2` the notice on AVF and Firecracker (clause 1), `M6.3` the hand-run iOS and composer tests (clause 3) | 3 (+ 1) |
-| `results/M6-fleet-ops.md` + `transcripts/M6-ops-*` | The ceremony: the manifest, the phone's diff (the new copy, REPLENISHED if any), the install read-backs, the enrollment | 4 |
+| `results/M6-fleet-ops.md` + `transcripts/M6-ops-*` | The ceremony: the manifest, the phone's diff (the new copy, REISSUED if any), the install read-backs, the enrollment | 4 |
 | `results/M6.5.jsonl` + `M6.5-real-fleet.md` + transcripts | The flagship's eight arms at `on` on mac-dev | 1 |
 
 **Not recorded — the gate expresses them:** the posture table, the axis's
@@ -1535,7 +1564,7 @@ compiling splice with its predicted red.
 
 | Stream | What's in it | Where it flows | Where it's stored | Retention |
 |---|---|---|---|---|
-| Approval request | Domain label, fresh nonce, a digest of the complete sign request (key blob, data, flags), grant id, sandbox id | proxd → `proxenos-approval` (stdin) → the Secure Enclave | RAM only; never persisted, never on a wire | The life of the ask |
+| Approval request | Domain label, operation kind, fresh nonce, a digest of the complete sign request (key blob, data, flags), grant id, sandbox id | proxd → `proxenos-approval` (stdin) → the Secure Enclave | RAM only; never persisted, never on a wire | The life of the ask |
 | Sheet text | Sandbox label, recipe name, destination, user or namespace (O3), short key fingerprint, allowance id | proxd → the helper → LocalAuthentication → the screen | Not stored; the row keeps its FIELDS, not the text | On screen for the ask's life |
 | Factor signature | P-256 ECDSA over the request | The Secure Enclave → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
@@ -1568,9 +1597,9 @@ Two surfaces, and the plan-template's four questions for each.
 
 | Question | The phone (the allowance, at ceremony time) | The Mac (the ask, at use time) |
 |---|---|---|
-| What does the approver see? | The existing ADDED/REVOKED cards, now with the human-in-loop row's new copy (decision 8), the budget row, and REPLENISHED for a replenish (decision 11), fingerprints chunked | The Touch ID sheet: macOS's "`<name>` is trying to" + proxd's reason string (sandbox, recipe, destination, user or namespace, short key fingerprint, allowance id, "this ask uses one use") |
-| Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields ARE the binding's fields (gortyn/1.1's fix), and the REPLENISHED pairing is computed on the phone from records equal in everything but id, window and budget, so the composer cannot make an altered binding, or a dropped human-in-loop mark, render as a replenish | Yes — the sheet's text is proxd's, and a compromised proxd can lie. That is ADR 0034's assumed residual, and it is bounded by decision 3: a touch can only spend an allowance the phone already approved on its own screen. A compromised proxd needs no touch at all (it holds the agent socket) |
-| Diff or inventory? | A diff: added, revoked, replenished, the rest counted | Neither: context, deliberately not diff-shaped (a sheet that looked reviewed would be the error) |
+| What does the approver see? | The existing ADDED/REVOKED cards, now with the human-in-loop row's new copy (decision 8), the budget row, and REISSUED for a reissue (decision 11), fingerprints chunked | The Touch ID sheet: macOS's "`<name>` is trying to" + proxd's reason string (sandbox, recipe, destination, user or namespace, short key fingerprint, allowance id, "this ask uses one use") |
+| Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields ARE the binding's fields (gortyn/1.1's fix), and the REISSUED pairing is computed on the phone from records equal in everything but id, window and budget, so the composer cannot make an altered binding, or a dropped human-in-loop mark, render as a reissue | Yes — the sheet's text is proxd's, and a compromised proxd can lie. That is ADR 0034's assumed residual, and it is bounded by decision 3: a touch can only spend an allowance the phone already approved on its own screen. A compromised proxd needs no touch at all (it holds the agent socket) |
+| Diff or inventory? | A diff: added, revoked, reissued, the rest counted | Neither: context, deliberately not diff-shaped (a sheet that looked reviewed would be the error) |
 | Where does naming come from? | Approver-side: the phone's petnames and its own rendering | proxd's own records: the sandbox label, the recipe store, the operator's trust store for the destination; never a raw guest byte, and every string through one rendering rule (O3) |
 
 **The ruled `GrantDiff.swift` edit** is what keeps the phone honest: its copy
@@ -1589,7 +1618,7 @@ change, and the `0.29.0` release notes:
   no sheet;
 - every brokered sandbox gains `/run/proxenos/agent-refusal` and, for a
   human-in-loop key, a pointer in the key's comment;
-- the phone's new human-in-loop copy and the REPLENISHED row;
+- the phone's new human-in-loop copy and the REISSUED row;
 - `proxenos-approval` ships beside proxd on macOS, and macOS builds need
   `swiftc`.
 
@@ -1767,7 +1796,7 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
   advisory `budget_exhausted` and the sign proceeds. A runbook line (P6-14
   writes it): an `audit` soak drains allowances at the harness's unprompted
   rate, so a flagship allowance is minted after the flip to `on` (mac-dev
-  already is) or replenished before it.
+  already is) or reissued before it.
 - **O6 — how "blocked" reaches the agent at all. RULED 2026-09-29: (a),
   with a comment that is true for the sandbox** (review F2).
   At `on`, the local door lists only standing-covered keys today
@@ -1833,7 +1862,7 @@ For the operator's Codex rounds after the Fable review, in priority order:
    content rule for an LLM reader, per-sandbox isolation.
 8. **The helper boundary:** the protocol, its version line, the nonce; the
    forwarded frame is the approved frame (P6-2).
-9. **The replenish pairing rule** (equal record payloads except id, window
+9. **The reissue pairing rule** (equal record payloads except id, window
    and budget, including equal `human_in_loop`; the composer's refusals).
 10. **The phone's copy ↔ the verifier** (every claim in the copy is enforced).
 11. **The reason appends:** every scrape set; kinds stay 60; local-only at the
@@ -2205,7 +2234,8 @@ so `at=` is never more than a second stale.
 **Verdict: BLOCK**, on thirteen questions. Codex's sandbox refused the git
 index write, so its corrections landed as two commits made by the driving
 session after checking every claim against the tree:
-- approval correctness — the digest binds the flags, REPLENISHED compares
+- approval correctness — the digest binds the flags, the phone's pairing
+  (then REPLENISHED, now REISSUED) compares
   the whole record (`human_in_loop` is on the record), `counted` keeps its
   finite-spend meaning, and withdrawal is watched at every wait;
 - plan alignment — the tree's actual counts, fields, postures and platforms,
@@ -2234,6 +2264,36 @@ gitignored kickoffs).
    setup would nag unthrottled). Where it landed: decisions 5 and 11
    (dated), the authoring table, Risks, P6-20, the drafted invariant text,
    Codex focus 1, ADR 0034 decision 4's note.
+3. **The step-back — RULED: five changes** (raised by the operator: are the
+   budgets over-built if unlimited is the common case, and can a sandbox get
+   more asks without a phone ceremony?). The expected setup is unlimited
+   for the seat, with lower limits for some sandboxes later.
+   - Unlimited is the documented default; `--uses N` is a seat-wide cap.
+     Both composer flags stay explicit.
+   - The phone's pair card is **REISSUED** (was REPLENISHED): shorter, true
+     for a window or a budget change, and general — standing records pair
+     too, so periodic renewals render as one card each.
+   - `allowance reissue <old-id> --id <new-id>` replaces `replenish`: the
+     operator names the id, and the composer never invents one. That
+     answers Q08 (no suffix grammar, 128-byte overflow or generated
+     collision to specify); reusing an id is documented, since its ledger
+     count outlives an omission.
+   - `future/0168` records the target: per-sandbox quotas as a NEW
+     capability tag that works across doors, attenuating the phone's
+     ceiling, raised by the owner at the Mac with a touch and no phone.
+   - P6-2's challenge carries an operation kind (`ssh-sign`), so a later
+     door (speech, egress, a host action) signs its own kind under the same
+     protocol.
+
+   Raising or renewing a cap stays a phone ceremony in this phase (fine for
+   the demo). Rejected: deferring the pair card entirely (standing renewals
+   would keep their split cards); dropping finite budgets on human-in-loop
+   records (the format already carries `use_count`, so the verifier needs
+   the per-ask rule regardless). Where it landed: decisions 8 and 11
+   (dated), the area and milestone tables, the allowance-authoring table,
+   P6-2, P6-12, P6-13, P6-14, the P6-27 note, the data inventory, the
+   approval surface, the disclosure list, O5, Codex focus 9;
+   `future/0168`; the gortyn README.
 
 ## References
 

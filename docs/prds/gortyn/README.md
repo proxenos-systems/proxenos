@@ -235,8 +235,8 @@ Scoped 2026-09-28 at the phase-5 close (a design-partner demo, and
   recipe-declared `deny | prompt` axis (absent = `deny`); a new
   `SandboxControlFrame` tag 18 for the refusal notice.
 - **The surfaces.** A ruled edit of the phone's human-in-loop copy, with a
-  factor-kind tripwire; `mesh-root allowance new | replenish` and a
-  REPLENISHED row on the phone.
+  factor-kind tripwire; `mesh-root allowance new | reissue` and a
+  REISSUED row on the phone (standing renewals pair too).
 - **Milestones**, in execution order: 6.0 a spike on mac-dev; 6.1 the factor
   (inert); 6.2 legibility; 6.3 the surfaces; 6.4a the verdict vocabulary
   (inert) and 6.4b the live door, whose ship gate is a code-complete security

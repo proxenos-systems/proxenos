@@ -32,11 +32,27 @@ feature, and the phase's review kept it out of scope.
 
 ## The shapes it could take
 
+- **Per-sandbox quotas, raised at the Mac — the preferred target** (the
+  operator's direction at the gortyn/phase-6 Codex round, 2026-09-29). The
+  expected setup is an unlimited allowance for the seat, with lower limits
+  for some sandboxes: a few commit signatures, a few runs of a forced
+  command on a test machine. The phone signs the CEILING once per renewal;
+  the owner gives a sandbox a quota at launch or later, and when it runs out
+  the app asks, one touch raises it, and the phone is not involved.
+  - It is attenuation, so it needs no ceremony: a quota only narrows what
+    the phone signed, and a touch still never approves a key, destination
+    or user no record anticipated (ADR 0034 decision 3).
+  - A NEW capability tag, for the reason below, designed across doors from
+    the start (keyed by the approval's operation kind, which gortyn/phase-6
+    puts in the helper's challenge), not one tag per door.
+  - Per sandbox and in memory, like the phase's line and backoff: it ends
+    with the sandbox, so a relaunch starts from the recipe's quota.
+  - Until it exists, raising or renewing a cap is a phone ceremony (a
+    reissue).
 - **A recipe-declared scope on tag 28.** The recipe names which keys (or
   which allowances) its sandboxes may ask with; the identities answer and
   the approval entry both honour it. Open: whether it scopes standing keys
-  too, and how it names an allowance whose id changes at each replenish
-  (`<base>-<k+1>`).
+  too, and how it names an allowance whose id changes at each reissue.
   - **It needs a NEW capability tag, not a field.** gortyn/phase-6 creates
     tag 28's own message, and a restricting field appended to it later
     would be ignored by a rolled-back `0.29.0` daemon, which would then let
