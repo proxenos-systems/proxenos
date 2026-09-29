@@ -1,0 +1,1760 @@
+# PRD: gortyn/phase-6 — Touch ID runtime approval on a local Mac
+
+> **Status: PLANNED (2026-09-29).** Decisions LOCKED 2026-09-29; nothing
+> built. A Fable design review ran overnight the same day, three rounds to
+> CLEAR (§Review); wave 1 is
+> the operator's rulings on what it left open (§Open for the review: O1 and O6
+> need one), then the operator's Codex rounds until CLEAR (§Codex review
+> focus), beside the 6.0 spike.
+>
+> **How it got here:**
+> - **Scope decided 2026-09-28**, at the gortyn/phase-5 close (§Why this
+>   phase now): runtime approval by Touch ID on a local Mac only — ADR 0034's
+>   screenless tier — BIOMETRY-ONLY by default, with the full live channel
+>   (phone approvals, YubiKey-held factor keys) kept ADDITIVE.
+> - **Planning session 2026-09-28/29** (S0, Opus 5.5) locked eleven calls:
+>   the kickoff's ten, plus one the operator raised (allowance authoring,
+>   decision 11). **Each was discussed in prose with the operator before any
+>   choice was put** — pros, cons, one-way doors, regret — and ruled one at a
+>   time (§Locked decisions records the reasoning and the operator's own).
+> - **Read-only recon** against `main` @ `7f86d69b` (`0.28.0`): three recon
+>   passes and a calibration pass that measured phase-5's as-merged diff
+>   (`.claude/recon-gortyn-6.md`). The calibration's findings are folded in
+>   below and marked **(calibration)**; five genuinely new questions it raised
+>   are §Open for the review, each with a default.
+> - **A Fable design review, overnight 2026-09-29** (read-only, against this
+>   uncommitted text at `7f86d69b`), run to CLEAR with the operator's leave:
+>   round 1 FINDINGS (5 major, 9 minor, 6 nit), round 2 FINDINGS (2 major, 8
+>   minor, 3 nit), round 3 CLEAR (11 nits). Its corrections are folded in and
+>   marked **(review Fn / Gn / Nn)**; what touches a ruling is §Open for the
+>   review (§Review has every finding).
+>
+> **What it builds and when:**
+> - The integration branch `gortyn/phase-6` carries milestones 6.0–6.5
+>   (§Milestones and gates), numbered in EXECUTION order; 6.0 is a spike.
+> - One fleet-ops window inside 6.5: the first human-in-loop allowance
+>   ceremony, which also carries the certs-only re-mint if it lands before
+>   2026-10-21 (the phase-5 precedent).
+> - Closes at **`0.29.0`**.
+>
+> **Entry gate: MET.** The operator scoped the phase on 2026-09-28 for a
+> design-partner demo, and `future/0153` recorded the demand on 2026-09-25 (a
+> harness spent the brokered agent unprompted). The gortyn README's gate for
+> the live factor channel ("the standing-grant workflow demonstrably failing
+> the operator") is the FULL channel's; this phase needs no live channel
+> (§Why this phase now).
+>
+> Owner: DD.
+>
+> **Related:**
+> - [ADR 0034](../../decisions/0034-runtime-human-approval.md) (Draft):
+>   runtime human approval — the doctrine this phase builds the screenless
+>   tier of. Amended at this planning (decision 9); Accepted at the close.
+> - [ADR 0029](../../decisions/0029-factor-signed-grant-records.md)
+>   (Accepted): the grant plane. Two dated amendment notes at this planning
+>   (decision 9).
+> - [gortyn/phase-3](phase-3-ssh-agent-brokering.md): the brokered agent and
+>   the local door this phase prompts at.
+> - [gortyn/phase-4](phase-4-mesh-agent-forwarding.md): the requester model,
+>   the `proxenos/agent/1` tenant (UNCHANGED here, decision 2), decision 1's
+>   five conditions for a pending prompt on the `/1` wire.
+> - [gortyn/phase-5](phase-5-sandbox-mesh-ssh.md): the sandbox requester
+>   shape; its attribution limit (the requester is the SEAT).
+> - [`future/0153`](../../future/0153-a-harness-spends-the-brokered-ssh-agent-unprompted.md)
+>   (the demand, and its three open questions, answered in decisions 5 and 8
+>   and §Considered alternatives),
+>   [`0063`](../../future/0063-yubikey-recovery-signer-track.md) (the
+>   trusted-display doctrine),
+>   [`0096`](../../future/0096-grant-legibility.md)
+>   (denial legibility; decision 6 answers its agent half),
+>   [`0119`](../../future/0119-amount-budgets-integer-money-and-the-spent-count-read.md)
+>   (the ledger seam stays frozen, decision 3),
+>   [`0131`](../../future/0131-the-approval-surface-after-the-first-renewal-shaped-ceremony.md)
+>   (fired by this phase's `GrantDiff.swift` edit, decision 11),
+>   [`0167`](../../future/0167-security-config-changes-are-not-direction-gated.md)
+>   (filed at this planning, decision 6).
+> - `.claude/kickoff-gortyn-live-factor-channel.md` stays valid for the full
+>   live channel, which follows this phase.
+
+## Thesis
+
+Every brokered signature today is either covered by a standing grant or
+refused. A record the phone signed with `human_in_loop = true` has been in the
+format since gortyn/phase-1 ("so the channel's eventual arrival [is] pure
+behavior", `proxenos-mesh-cert/src/grant.rs:454`), and it has never been
+minted, because nothing can answer it: `standing_eligibility` skips it with
+`PromptUnavailable` (`proxenos-grants/src/verify.rs:443-457`), and the phone's
+own copy says the grant "DENIES until one does" (`GrantDiff.swift:379-385`).
+
+So an operator who wants an agent to push only when they say so has two bad
+choices: a standing grant, which a harness spends on its own schedule
+(`future/0153`: two unprompted signatures right after `/login`), or no grant.
+
+This phase makes the human-in-loop record spendable, at one place: the local
+agent door of a sandbox on the Mac the operator sits at.
+- **The allowance.** The phone signs a budgeted, human-in-loop `ssh-signing`
+  record through the EXISTING file ceremony — no live channel.
+- **The ask.** When a sandbox's request is covered only by that record, proxd
+  shows a Touch ID sheet naming the sandbox, the destination and the
+  allowance.
+- **The factor.** A finger on this Mac's sensor unlocks a Secure Enclave key
+  that signs proxd's fresh challenge; proxd verifies it. Biometry-only — no
+  password fallback, so "human in the loop" is literally a finger.
+- **The spend.** Each ask spends one use of the allowance, answered or not.
+- **The refusals.** Unanswered, declined or failed asks deny with a typed
+  reason, and the agent is TOLD why, in its own ssh error line and in a notice
+  file inside the sandbox.
+
+**What it cannot do is the point** (ADR 0034 decision 3): a touch can only
+spend an allowance the phone signed, on its own screen, in advance. It never
+approves a destination, key or user no record anticipated.
+
+## Why this phase now (decided 2026-09-28)
+
+- **Demand exists.**
+  - The operator is approaching design partners and wants a demo-able
+    "human in the loop", even though it is not the whole channel.
+  - `future/0153` recorded a harness spending the brokered agent unprompted,
+    and names ADR 0034's screenless tier as the human-at-use-time layer.
+- **No live channel is needed.** The phone signs the allowance through the
+  file ceremony; the touch happens at the seat. Proxenos Root's bounded
+  egress (`ios/tools/assert-bounded-egress.sh`) is not revised, and no APNs,
+  relay delivery or browser transport is built.
+- **The format is ready.** `use_count` (field 9) and `human_in_loop` (field
+  10) exist, and the iOS ceremony already REQUIRES `human_in_loop` on every
+  grant (`CeremonyRequest.swift:1095-1102`). No grant-format change.
+- **Additive by construction.** The full live channel (phone approvals,
+  YubiKey-held factor keys) must remain additive; decision 3 and §Additivity
+  are the proof on paper, and the Fable review re-checks it.
+
+**Out of scope** (the full live-channel phase): phone notifications and
+approvals, APNs or relay delivery, the revision of Proxenos Root's bounded
+egress, the browser P2P transport, and any factor for a Linux or Windows seat
+(they answer a legible `prompt_unavailable`, decision 2).
+
+## Locked decisions (LOCKED 2026-09-29)
+
+Each was discussed with the operator in prose before any choice was put —
+pros and cons, reversibility (is it a one-way door?), and regret risk — and
+ruled one at a time. The kickoff's question number is in brackets.
+
+1. **The factor: a Secure Enclave key behind `.biometryCurrentSet` [Q1].**
+   - **The ruling.** `proxenos-assent enroll` generates a P-256 key in this
+     Mac's Secure Enclave with the access control `.privateKeyUsage` +
+     `.biometryCurrentSet`, and no `.or`: no device-passcode fallback and no
+     Apple Watch.
+   - **What CurrentSet means here.** Adding or removing a fingerprint
+     invalidates the key. The next ask fails `approval_failed`, the notice
+     says so, and the operator re-enrolls locally. The rows carry the new
+     key's fingerprint from then on.
+   - **Why CurrentSet, not `.biometryAny`.** A newly added finger is a new
+     person who can approve; it must not silently inherit the power. The cost
+     is a re-enroll, which is cheap because this factor is seat-local and
+     re-enrollable. The contrast with the phone is deliberate: the phone's
+     ROOT key is `[.privateKeyUsage, .userPresence]`, NOT CurrentSet
+     (`SecureEnclaveSigner.swift`), because a re-enroll there would brick the
+     root.
+   - **The YubiKey reading, confirmed with the operator (2026-09-28).** "A
+     YubiKey storing the private keys", in the scope's hard constraint, means
+     a later YubiKey holding the approval FACTOR's key (ADR 0034's custody
+     row), not the SSH signing keys, which stay in the upstream agent
+     (Bitwarden) unchanged.
+   - **The audit names the mode:** factor kind `macos_secure_enclave`, policy
+     `biometry_current_set` (decision 3's fields).
+   - **The operator's setup** (corrected in the session; the kickoff's "lid
+     open and the screen off" was a misreading): the MacBook's own display
+     is off, two external monitors are in use, Touch ID is within reach, and
+     the session is UNLOCKED while they work. Where the sheet lands and
+     whether it takes focus are spike questions (6.0, G1).
+   - **Reversibility.** Two-way. The policy is a property of the enrolled key
+     and a field on every row. A weaker mode later (`.biometryAny`, a
+     password opt-in, the Watch) is an explicit, recorded opt-in that needs
+     decision 3's loosening field.
+   - **Rejected:**
+     - `.biometryAny` (an added finger inherits approval);
+     - `.userPresence` or any passcode fallback (typed knowledge is not a
+       finger — the scope's biometry-only default);
+     - the Watch companion: excluded, not spiked. Whether a Secure Enclave
+       SIGNING key accepts the companion flag is unverified
+       (`kSecAccessControlCompanion`, macOS 15+, replaced `.watch`), and a
+       wrist tap is not a finger at this Mac.
+
+2. **Scope: the Mac's own sandboxes only (option C) [Q2].**
+   - **The ruling.** Approval serves only the per-sandbox local agent door on
+     the seat holding the enrolled factor: `Requester::SelfSeat`. The host
+     door, a forwarding door, is out.
+   - **The tenant is UNCHANGED.** On `proxenos/agent/1`:
+     - prompt-only keys stay withheld from peers
+       (`daemon/src/mesh_agent.rs:40-52`, :1074-1086);
+     - a peer's request for one still answers `prompt_unavailable` (the
+       named pre-check, :1023-1034);
+     - `retains_key` stays standing-only (:628-638);
+     - gortyn/phase-4 decision 1(a) and decision 12 stand.
+     
+     Each is pinned by a test (P6-19).
+   - **Why** (the operator chose C over the recommended A). No phase-4
+     amendment lands in this phase. Linux and Windows seats get a legible
+     `prompt_unavailable` (O6: the refusal must exist to be legible), not a
+     half-feature, and A stays a recorded cheap
+     option (§Deferred).
+   - **Reversibility.** Two-way and additive. A needs three phase-4
+     amendments (d1(a), d12, and `retains_key`, whose standing-only answer
+     would close the approved connection); none is foreclosed here.
+   - **Rejected:**
+     - **A**, a forwarded sign to a mac-dev-held key, judged at mac-dev. The
+       requester is the dialing SEAT, so a touch at mac-dev would approve
+       another seat's act — fleet scope, which ADR 0034 decision 6 puts at
+       PIN + touch.
+     - **B**, a seat holding its own key asking the Mac for a presence
+       signature over the mesh: new wire, and the same fleet-scope objection.
+
+3. **Additivity: registration, reasons, fields and semantics [Q3].**
+   - **Registration is seat-local.** The factor's public key is registered by
+     the enrollment file (decision 4), and every approval row says so:
+     `factor_registration = "seat_enrolled"`. A phone-signed registration is
+     a later SECOND source (another value), not a replacement.
+     - **Why that is honest here.** At touch-alone, local scope, a compromised
+       proxd already holds the upstream agent socket and can sign without any
+       touch. A phone-signed public key would add nothing on this seat; it
+       matters at fleet scope, where the approving seat is not the enforcing
+       one.
+   - **Three new reasons, appended and LOCAL-ONLY:**
+     - `approval_timeout`: no answer within the bound (including an ask that
+       expired before the sheet — queued, at the permit or after readiness —
+       which spent nothing; only an expiry during the spend spends);
+     - `approval_declined`: the human cancelled the sheet;
+     - `approval_failed`: the factor could not be used — the key was
+       invalidated, biometry is locked out, the session is locked, or the
+       helper is missing, crashed, mismatched or returned a signature that
+       does not verify. A fault the helper reports BEFORE the spend spends
+       nothing (decision 5's readiness step, review F1).
+     
+     **Existing reasons, sharpened:**
+     - `prompt_unavailable` means "this seat, door, class or sandbox cannot
+       prompt": the tenant, axis `deny`, a non-signing class, or no enrolled
+       factor.
+     - "Allowance exhausted" is the EXISTING `budget_exhausted`, not a new
+       reason (ADR 0034's Consequences amended).
+     
+     **Local-only (calibration).** The forwarding door's relay gate
+     (`relayed_reason`, `daemon/src/agent/forward.rs:193-233`) accepts any
+     `AGENT_REQUEST_REASONS` member that the door itself does not author. No
+     peer can honestly author an approval reason under decision 2, and a
+     forged `approval_declined` would read on this seat's chain as a human's
+     decision. So a second, scrape-proved exclusion set, beside
+     `DOOR_AUTHORED_REASONS` (:185-191), keeps the relay-accepted set at 36
+     while the registered set grows from 41 to 44.
+   - **No new audit kinds** (60 stays). Both `grant.allowed` and
+     `grant.denied` gain:
+     - `optional bool human_in_loop`: the deciding candidate was a
+       human-in-loop record, so an `audit`-posture "would have asked" row says
+       so itself instead of by absence (review F7);
+     - `factor_kind`, `factor_policy`, `factor_key_fp` and
+       `factor_registration`;
+     - `approval_wait_ms`;
+     - the EFFECTIVE `approval_timeout_secs`, and `optional bool
+       approval_steal_focus`, absent for a factor with no sheet (review F20;
+       decision 6).
+     
+     `grant.denied` also gains:
+     - `grant_id`, the allowance an approval refusal spent. `Deny` names no
+       grant today, and ADR 0034 decision 9's "which pre-authorization was
+       spent" needs it.
+     - `optional bool counted` (calibration): `GrantDeniedPayload` has no
+       `counted` (`proto/audit_events.proto:823-835`). A declined ask spent a
+       use, and a queued timeout did not; the chain must show which.
+     
+     **The budget position is derived from the chain** — the `counted` rows
+     for that grant id since its install — with NO ledger read. The frozen
+     `GrantLedger::try_spend` seam (`proxenos-grants/src/ledger.rs:29-57`) is
+     widened once, by `future/0119`, not here.
+   - **Semantics, not a field.** `human_in_loop = true` is satisfied ONLY by
+     a USER-VERIFIED factor whose approval scope covers the enforcing seat:
+     Touch ID at the seat (endpoint scope) now; PIN + touch (fleet scope) and
+     the trusted-display phone (any scope, ADR 0034 decision 7) later. *(Review
+     F3: the first wording, "at the enforcing seat", read as excluding the
+     phone.)*
+     - **A weaker factor** (bare touch, a password, the Watch) would need an
+       appended LOOSENING field on the record. An older verifier ignores it
+       under the fail-open rule for appended tags
+       (`proxenos-mesh-cert/src/grant.rs:347-371`), so it stays strict:
+       fail-closed.
+     - **A tightening** (for example "the phone only") needs a new profile
+       (ADR 0029 decision 10), which an older verifier refuses.
+     
+     So the kickoff's "biometry required" allowance field is not added: the
+     fail-closed property holds by construction.
+   - **The request and response shape** is seat-internal: domain-labelled, a
+     fresh nonce per ask, never persisted, never on a wire (decision 4).
+   - **Proven on paper** in §Additivity (a YubiKey PIV factor and the phone
+     walked against the seam, reasons, fields and registration); the Fable
+     review re-checks it.
+   - **Reversibility.** Reasons and fields are append-only once shipped —
+     one-way — which is why they are ruled here, before any code.
+
+4. **The mechanics: a spawned Swift helper, `proxenos-assent` [Q4].**
+   - **The ruling.** A small Swift CLI that proxd spawns, named by
+     `docs/naming.md`'s rule (a component the daemon launches is
+     `proxenos-*`).
+     - It uses CryptoKit's `SecureEnclave.P256.Signing.PrivateKey` and
+       LocalAuthentication, and has two subcommands:
+       - `enroll` creates the key with decision 1's access control and
+         writes its `dataRepresentation` blob and public key to the
+         enrollment file;
+       - `sign` loads the blob, sets the sheet text as the
+         `LAContext.localizedReason`, and signs proxd's request bytes. The
+         Secure Enclave's evaluation is what shows the sheet. (In two
+         phases, P6-1: `ready` before the request.)
+     - A strict stdin/stdout line protocol: a version line first, typed
+       results from a closed set, one operation per process, no network.
+     - proxd verifies with `p256 = "0.13"`, already a workspace dependency,
+       in `proxenos-grants` (pure).
+   - **The costs.** No new crate and no new `unsafe`. It does add `swiftc` to
+     the macOS build (the Command Line Tools suffice, a hypothesis for 6.0)
+     and a second signed binary shipped in three channels (selfhost, the
+     proxd bundle — from `ci.yml` on main or `branch-bundles.yml` on a
+     branch — and the app DMG).
+     
+     Shipping details (calibration):
+     - The helper ships under proxd's build stamp (selfhost's
+       `proxd-<sha>` with `current`/`lkg` links, `tools/selfhost/selfhost:18-20`,
+       :819-822), so a rollback never pairs a new proxd with an old helper.
+     - proxd finds it by absolute path.
+     - A version mismatch in the protocol's first line is `approval_failed`.
+   - **Why a helper and not in-process.** `unsafe` is confined to four
+     crates, and objc2 bindings to LocalAuthentication would put Objective-C
+     calls in the daemon. The helper keeps proxd's process free of both. Prior
+     art is `age-plugin-se`: a CryptoKit blob in a file, an un-notarized CLI.
+   - **Why a blob and not the keychain.** Apple DTS (forum thread 786171):
+     Secure Enclave access through the keychain is data-protection-keychain
+     access, which needs an App ID and a provisioning profile, and daemons
+     cannot use the Secure Enclave while agents can. A CryptoKit blob needs
+     no entitlement. 6.0 confirms this, including that the blob survives a
+     rebuild and a re-sign (G2).
+   - **The fallback.** An in-process objc2 bridge only if 6.0 is a no-go (the
+     helper cannot present the sheet from the LaunchAgent). It returns to the
+     operator as an amendment to the `unsafe` rule, not as a build choice.
+   - **Reversibility.** Two-way: the protocol is seat-internal and versioned.
+   - **Rejected:** objc2 in-process by default; the keychain; a third-party
+     Rust LocalAuthentication crate (none is mature, and each would be a new
+     dependency to flag).
+
+5. **Budget semantics: per signature; each ASK spends [Q5].**
+   - **The ruling.**
+     - One ask covers one signature, and a unit of `use_count` counts ASKS:
+       every sheet shown spends one use, answered or not.
+     - There is one sheet daemon-wide; asks queue FIFO, and the timeout runs
+       from ENQUEUE.
+     - The permit is taken BEFORE the spend, then `verify`'s atomic spend,
+       then the sheet. An exhausted allowance denies `budget_exhausted` with
+       NO sheet, so the budget bounds sheets.
+     - **Readiness before the spend** (review F1, within this ruling's
+       intent: every sheet spends, and nothing else should). Between the
+       permit and the spend, the helper reports that it CAN ask — its key
+       loads and LocalAuthentication can evaluate — or a typed fault. A fault
+       there is `approval_failed` with nothing spent, so a locked session or
+       a missing helper never drains an allowance without a sheet. A fault
+       only the Secure Enclave's own evaluation reveals comes after the spend,
+       with the sheet shown or attempted; 6.0 (G3) measures which faults are
+       detectable before.
+     - **The deadline** is checked when the permit is taken and again after
+       readiness: expired → `approval_timeout`, nothing spent. A deadline
+       that passes DURING the spend is the one case a use is spent with no
+       sheet (`approval_timeout`, `counted = true`; fail-closed) (review
+       F6).
+   - **Only asks queue (calibration).** If every sign took the sheet permit
+     first, one open sheet would stall every local signature, standing ones
+     included.
+     - A SelfSeat-only verify entry, sharing `candidates()`, spends standing
+       candidates exactly as today. It returns "needs approval" UNSPENT only
+       when the remaining coverage is a human-in-loop record.
+     - Only then does the request take the permit, and under it the entry
+       spends and returns "spent, pending approval".
+     - `Verdict` stays unchanged for inference egress, admission and
+       the tenant: about 17 `match` statements (35 arms) across five files
+       (review F16).
+   - **Candidate order.** Standing (uncounted, then counted) before any
+     human-in-loop record. A standing grant always wins over a sheet.
+   - **What this amends.**
+     - `verify`'s "ledger last" rule (`verify.rs:596-611`): the spend still
+       ends the verdict, but the sheet now follows it, and `verify` is never
+       wrapped in a timeout past its ledger await. The approval timeout wraps
+       only the wait.
+     - ADR 0034 decision 4: "each approval spends" → "each ASK spends".
+   - **Why asks and not approvals** (the operator: "I want asks, either
+     way"). If only approvals spent, an agent could raise unlimited sheets at
+     no cost — a nag attack on the one human. Spending asks makes the
+     allowance bound the interruptions as well as the signatures.
+   - **Why per signature** (`future/0153`'s granularity question, answered).
+     One touch = one signature is legible. "Touch once for N signatures over
+     M minutes" would be a counted budget with a time scope, and it meets the
+     broker's no-idle-deadline decision (`agent.rs:38-43`). Git over SSH signs
+     once per connection, so a push is one touch.
+   - **Reversibility.** ONE-WAY for minted records: a record says "N uses",
+     and redefining a use later changes what every installed allowance means.
+     That is why it was ruled before the first allowance is minted.
+   - **Rejected:** approvals spend; a time window.
+
+6. **The timeout, and telling the agent why [Q6].**
+   - **The timeout.** `config.toml` `[approval]` keys:
+     - `timeout_secs` ∈ {15, 30, 60, 120}, default **30**;
+     - `steal_focus`, default **true**.
+     
+     Both are FILE-ONLY: no flag, no env. An invalid value refuses startup,
+     naming the key and the allowed set, and the effective values are on
+     every approval row.
+     - **The operator's reasoning.** A time-to-touch measurement would not be
+       representative. The main case is an UNATTENDED agent that must get a
+       clear "no operator" answer so it can wait or try an alternative.
+       Phone notifications and a YubiKey are the fast-follow and the intended
+       posture. The enumerated set bounds a fat-fingered value.
+     - **Who may change it.** Discussed: admin rights, or a touch to change
+       it. Resolved to the existing file boundary plus audit. Direction-gated
+       security config (loosening needs the phone, tightening does not) is
+       filed as `future/0167`.
+     - **Rollback (calibration).** `FileConfig` is `deny_unknown_fields`
+       (`daemon/src/config.rs:43`). The keys stay optional, and a WRITTEN key
+       makes a pre-`0.29.0` proxd refuse to start. That is a runbook line,
+       which P6-14 writes (review G10).
+   - **Legibility** (Q6b; the operator asked for "something better than a
+     file", then "precision matters"). The ssh-agent protocol's
+     `SSH_AGENT_FAILURE` carries no text, so the agent is told two ways:
+     - **The key-comment pointer.** A human-in-loop key's comment in the
+       identities answer carries a fixed pointer, and OpenSSH echoes the
+       comment in its sign-failure line, so the one line an agent reads names
+       the reason's location (text: §The normative surface; exact behaviour
+       per guest measured at 6.0, G7). Keys only standing records cover keep today's
+       fingerprint comment (`ssh-agent-broker/src/identities.rs:193-228`).
+     - **The notice file** `/run/proxenos/agent-refusal`:
+       - it holds the door's LATEST refusal of ANY reason as one line;
+       - every field is a registered string or a fixed per-reason gloss;
+       - it is per sandbox, coalesced, and written tmp + rename, never
+         following a link.
+   - **The attack-surface check** (the operator asked).
+     - **No new inbound surface.** The daemon or entrypoint writes the file
+       and the guest reads it.
+     - **The container tier** makes it guest-unwritable.
+     - **In a VM** every guest process is root and the VM is the boundary
+       (`agent-entrypoint/src/linux.rs:2382-2386`), so a forged notice
+       misleads only its forger.
+     - **The presence disclosure** ("the human did not answer") is already
+       inferable from timing.
+   - **Delivery.**
+     - **Container:** the read-only control-dir bind (`<state_dir>/sandbox-sockets/<id>`
+       at `/run/proxenos`, `sandbox/src/backend/native_linux.rs:425-435`).
+     - **VM tiers: a new `SandboxControlFrame` tag 18 (calibration, settled).**
+       Tag 17 (`SshClientFiles`) cannot carry it:
+       - tag 17 is one-shot — planned at create, sent once, then removed
+         (`sandbox/src/backend/control_host.rs:113-118`, :274-299);
+       - a field appended to it would be unsafe, because an entrypoint older
+         than this phase writes a missing field as an EMPTY file
+         (`proto/sandbox_control.proto:226-227`), wiping `ssh_config`'s
+         ProxyCommand.
+       
+       An old entrypoint logs an unknown tag 18 and carries on
+       (`linux.rs:1057-1059`). AVF and Firecracker guest images are rebuilt.
+     - **HCS:** no agent door, so nothing to deliver.
+   - **Reversibility.** The notice is versioned by its first token
+     (`proxenos-agent-refusal/1`). The comment text is a UI string (two-way).
+     The config keys are append-only once shipped, since removing a key
+     breaks existing files.
+   - **Rejected:**
+     - a spike-measured constant (the operator: not representative);
+     - an unbounded wait (ADR 0034 decision 8);
+     - app-writable keys (the app's config write surface stays the two
+       enumerated keys);
+     - a notice file alone (agents do not look);
+     - stderr (there is no channel);
+     - an agent-protocol extension (no stock client reads one).
+
+7. **Classes and posture [Q7].**
+   - **Classes.** `ssh-signing` only, both kinds: `userauth` and `sshsig`
+     (commit signing). Admission and inference egress keep
+     `prompt_unavailable`. A touch never approves a new domain: that is
+     decision 3's pitch point, and the design-partner ask it refuses.
+   - **Posture.**
+     - `off`: unchanged (unevaluated).
+     - `audit`: NO sheet. The sign proceeds with an advisory "would have
+       asked" row (O5), and the app shows a cue.
+     - `on`: the recipe's axis decides.
+   - **The axis.** Tag 28 (`agent_brokering`) gains `approval: deny | prompt`:
+     - recipe-declared (recipe field 27, `proto/recipes.proto:123-129` —
+       calibration);
+     - ABSENT = `deny`, and `deny < prompt`;
+     - `recipe_launch` pre-issues exactly the recipe's value, and the door
+       reads it per request (O2).
+   - **Why in place at tag 28** (the tag-6 precedent, contrasted). Tag 6 →
+     26 took a new tag because the legacy unit grant meant MAXIMAL
+     (invariants.md §Capabilities). Here the legacy unit means the BOTTOM,
+     presence-only with no prompting — exactly `deny`. So in place:
+     - an old blob decodes to `deny`;
+     - an old decoder reads a `prompt` blob as presence-only and never
+       prompts;
+     - every re-encode by an old daemon narrows.
+     
+     `UnitGrant` is shared by eleven other live variants and tag 6
+     (decode-only), so tag 28 gets its own message rather than a field on
+     `UnitGrant` (count corrected by review F15).
+   - **The operator's three-mode model**, per capability:
+     - "blocked, and it says so" = axis `deny` → `prompt_unavailable` + the
+       notice (how the refusal reaches the agent at all: O6);
+     - "prompt me; I may not be around" = axis `prompt` → the sheet, and
+       `approval_timeout` if nobody comes;
+     - "auto-approve and log, with a UI nag" = posture `audit`.
+     
+     A per-recipe `auto` value is deferred to egress elevation (the
+     operator's example was domains).
+   - **Why per recipe and not per grant.** The requester is the SEAT
+     (phase-5's attribution limit, `future/0166`), so a grant cannot name a
+     sandbox. The recipe is the per-sandbox unit.
+   - **Phase-4's peer rule, re-read** (Q7's last bullet). A PEER requester
+     is enforced at every posture (phase-4 decision 4). That is unchanged: the
+     tenant never prompts (decision 2).
+   - **Reversibility.** The axis is append-only: `auto` appends and extends
+     the order.
+   - **Rejected:**
+     - the egress class (decision 3);
+     - admission (the target's decision, not the asker's);
+     - `audit` showing the sheet (the three-mode model);
+     - a per-grant axis (the seat, again).
+
+8. **The approval surface: context on the Mac, reviewed copy on the phone
+   [Q8].**
+   - **The sheet is CONTEXT, never diff-shaped.** It shows:
+     - the sandbox label and recipe;
+     - the destination and user (userauth), or the namespace (sshsig);
+     - a short key fingerprint and the allowance id;
+     - "this ask uses one use".
+     
+     Only operator-side names appear (guest-chosen strings: O3). The text is
+     drafted in §The normative surface, and the operator re-voices the words.
+     A sheet that looked like a reviewed diff would be ADR 0034's named error.
+   - **The phone is a RULED edit of `GrantDiff.swift`**, a SIGNING_FILES
+     member (`ios/tools/assert-bounded-egress.sh` holds nine byte-unchanged
+     against the merge base):
+     - the human-in-loop row's copy: the claims are fixed here, the words are
+       the operator's;
+     - decision 11's REPLENISHED row and fingerprint chunks;
+     - the factor marker.
+     
+     The script's FAIL output goes in the commit body, and the rebuilt app
+     must be on the phone BEFORE the first human-in-loop ceremony. Otherwise
+     the operator would sign a record whose rendered meaning ("DENIES until
+     one does") is false.
+   - **The factor-kind tripwire** (Q8a; the operator: "is there anything we
+     can do to make sure that the '(e.g. Touch ID)' is tagged to be expanded
+     once we add other approval options?"). An append-only Rust set of factor
+     kinds, plus a `// FACTOR-COPY-REVIEWED: <kind>` marker per kind in
+     `GrantDiff.swift`, scraped by a Rust gate test. A new kind fails the
+     gate until the phone's copy names it.
+   - **Reversibility.** The copy is two-way per app build, but a ceremony
+     signed under it is permanent history, so it must be right before the
+     first human-in-loop record.
+
+9. **ADR 0034 is amended now and Accepted at the close [Q9].**
+   - **ADR 0034 (Draft)** is amended at this planning:
+     - it names the Mac's Secure Enclave + Touch ID as a SCREENLESS factor;
+     - biometry-only is user-verified at endpoint scope (decision 6);
+     - "each ASK spends" (decision 4);
+     - the budget position is chain-derived (decision 9);
+     - `audit` = no sheet (decision 10);
+     - "allowance exhausted" = `budget_exhausted`, plus the three local-only
+       reasons;
+     - "57" → 60, plus the field appends;
+     - rows for the enrollment blob and the notice file;
+     - acceptance "a YubiKey touch" → "a user-verified touch".
+     
+     It flips to **Accepted at the phase close, on the recorded flagship**
+     (the house pattern), not at planning. Item 7's "no new IPC oneof tags"
+     holds: the axis is a capabilities.proto field, and the notice is a
+     sandbox_control frame.
+   - **ADR 0029 (Accepted)** gets two dated amendment notes now:
+     - **decision 6:** a prompt-marked record is ALSO spendable at runtime by
+       a user-verified factor whose approval scope covers the enforcing seat
+       (review G4); mint-on-demand
+       stays the live channel's;
+     - **the rejected "interim desktop-approval prompt channel"**, answered:
+       one verdict (the same `verify`, the same record), no second authority
+       object, and the weaker factor bounded to consumption (ADR 0034
+       decision 3).
+   - **Reversibility.** The ADR text is two-way until Accepted.
+
+10. **Evidence: a text flagship, and a separate demo video [Q10].**
+    - **The flagship** runs at `on` on mac-dev (AVF). It covers ADR 0034's
+      items 1–6, plus `approval_declined` and an axis-`deny` refusal, each
+      with the notice read inside the guest. Item 6 (the tampered prompt) is
+      splices plus the live negative. The records are `M6.5.jsonl` and
+      `M6.5-real-fleet.md`.
+    - **The demo video** is a separate, NON-evidence recording on the same
+      build. Its hash is noted in the record; the video is not a record.
+    - **Why.** Evidence is text the next session can diff and re-check. A
+      video is for design partners.
+
+11. **Allowance authoring: an easy N uses or unlimited [Q11, raised by the
+    operator].**
+    - **The ask** (the operator): "an easy way to grant a particular number
+      of uses or set something to unlimited for an approved capability."
+    - **Four actions**, documented, with composer sugar and a phone rendering:
+      - **new N-use:** `mesh-root allowance new … --uses N`;
+      - **new unlimited:** `mesh-root allowance new … --unlimited`. Every use
+        still needs a touch, but decision 5's nag bound is GONE: nothing caps
+        the asks. What remains is one sheet at a time, the timeout, the axis,
+        omission at the next ceremony, and the `ssh-signing` class's 90-day
+        ceiling. The phone says so: "Unbounded — asks are not capped" (the
+        claim; the words the operator's) (review F4);
+      - **replenish:** `mesh-root allowance replenish <id>` omits `<id>` and
+        adds `<base>-<k+1>` with a fresh budget and a byte-identical binding.
+        The composer refuses a replenish that changes anything but the id,
+        the window and the budget;
+      - **convert to standing:** omit the allowance and add a standing record.
+        That is an ordinary phone ceremony (a widening: no human per use),
+        never a touch.
+    - **The phone** pairs a revoked record with an added one whose class,
+      seat, subject and binding are byte-equal, as ONE **REPLENISHED** row
+      (old → new id, window, budget). It renders fingerprints in fixed-width
+      chunks. These are two of `future/0131`'s remedies, fired by this
+      phase's `GrantDiff.swift` edit (its trigger); its membership items stay
+      open. 0131 called the pair RENEWED; a replenish is a new record, not a
+      renewal, so this phase names it REPLENISHED and P6-27's note in 0131
+      records the rename (review F18).
+    - **The names,** workshopped with the operator:
+      - `allowance`: ADR 0034's word;
+      - `--unlimited`;
+      - `replenish` / REPLENISHED;
+      - `proxenos-assent`.
+      
+      The rule: Greek or Latin flavour only on a tool or brand surface
+      (`assent`), and plain words for any security meaning or anything that
+      widens authority (`--unlimited`, REPLENISHED).
+    - **Rejected:**
+      - "renew": the record is new, not extended — the runbook's "a renewal
+        is a widening";
+      - hand-edited `grants.json` alone (the operator's ask was "easy");
+      - a touch converting an allowance to standing (a widening needs the
+        phone).
+
+## The normative surface
+
+**Reused unchanged:**
+- **The grant format.** `GrantRecordPayload` fields 1–10, with `use_count`
+  (9, `optional u32`, absent = unbounded) and `human_in_loop` (10); the
+  `ssh-signing` v1 binding (`proxenos-grants/src/binding.rs:127-182`). No
+  format change, no new profile.
+- **The ledger seam.** `GrantLedger::try_spend(grant_id, limit, now,
+  expires) -> Result<bool>`, one method, no read (`ledger.rs:29-57`); the
+  SQLite counter and its 10 s `SPEND_TIMEOUT`
+  (`kernel/src/grant_ledger.rs:29-34`).
+- **`Verdict` and every non-local caller.** Admission (`daemon/src/ssh.rs:243`),
+  inference egress (`daemon/src/grants/egress.rs:109`) and the tenant keep
+  `verify` as it is; `standing_eligibility` keeps skipping a prompt-marked
+  record with `PromptUnavailable` for them.
+- **The tenant** (decision 2), the host door, the upstream agent and the SSH
+  keys it holds.
+- **Surfaces:** no IPC tag, no audit kind (60), no capability variant, no
+  grant class, no ceremony schema change.
+
+**Changes, by area** (anchors at `7f86d69b`; re-verify at build):
+
+| Area | What changes | Milestone |
+|---|---|---|
+| `proxenos-grants` | The SelfSeat approval entry beside `verify` (shares `candidates()`; standing-first; "needs approval" unspent; "spent, pending" under the permit); the three `DenyReason`s + `as_str` + specificity; the approval request encoding + `p256` verify (pure) | 6.4a; 6.1 (encoding, verify) |
+| `proxenos-daemon` | The count-asks orchestration in `grants/signing.rs`; the door's per-request axis read, coverage and refusal hook (`agent.rs`); the helper runner; the enrollment read; the `[approval]` config keys; the notice sink, threaded through `AgentConnectionSink::open` (`AgentBroker` holds no path, store or registry, `agent.rs:86-101`) | 6.1, 6.2, 6.4b |
+| `proxenos-audit` + `proto/audit_events.proto` | The three reasons in `GRANT_DENIAL_REASONS` and `AGENT_REQUEST_REASONS`; the local-only relay exclusion; the appended fields on `GrantAllowedPayload` / `GrantDeniedPayload` | 6.4a |
+| `proxenos-capabilities` + `proto/capabilities.proto` | Tag 28's own message with the `approval` axis; its `Attenuable` order (`deny < prompt`) | 6.4a |
+| `proxenos-recipes` + `proto/recipes.proto` | Field 27 (the recipe's axis); the refusals; the old-descriptor hash pin (`recipes/src/codec.rs:434-462`); `recipe_launch`'s pre-issue | 6.4a |
+| `proxenos-ssh-agent-broker` | `Coverage` carries prompt keys and their pointer comment; the REASONS lists | 6.2 (pointer), 6.4b (wired) |
+| `proxenos-sandbox` + `proto/sandbox_control.proto` | Tag 18 (`try_send`, latest wins; the 64-frame queue is shared with exec/PTY, `sandbox/src/backend/control_channel.rs:108`); the container tier's control-dir write | 6.2 |
+| `proxenos-agent-entrypoint` | The tag-18 handler; ONE hardened writer (`O_EXCL \| O_NOFOLLOW`, random temp names) shared with tag 17's (today `.{name}.{pid}` + `fs::write`, `linux.rs:1063-1094`) | 6.2 |
+| `proxenos-assent` (Swift; new, location picked at 6.1) | `enroll`, `sign`, the line protocol | 6.0 → 6.1 |
+| Build + ship | swiftc in the macOS PR lane (`ci.yml`'s bundle job runs on main only, `:1056`); the macOS job of `.github/workflows/branch-bundles.yml` (the dispatched lane that builds a branch's bundle: its `--binary` list at :253-254 and a swiftc step — review G1); the licence job's Swift scope (`:1410`, `ios/` only today); `scripts/codesign-proxd-macos.sh` signs both binaries; selfhost's bundle install extracts, stamps and signs the helper beside proxd (today it takes `proxd` + `proxenos-test-client` only and signs one stamped binary, `tools/selfhost/selfhost:750-754`, :900); the DMG; `README.md` "Building from source" gains swiftc on macOS | 6.1 |
+| iOS (`GrantDiff.swift`) | The human-in-loop copy, REPLENISHED, fingerprint chunks, the factor marker (a RULED edit) | 6.3 |
+| Composer (`spikes/iroh-mesh/src/bin/mesh_root.rs`) | `allowance new \| replenish` | 6.3 |
+| App (`app/src/lib/panes/GrantsPane.svelte:218`, :426) | The `audit`-posture cue and copy | 6.3 |
+
+**The approval flow** (the local door, posture `on`, axis `prompt`, a factor
+enrolled):
+
+1. A sign request arrives on a sandbox's local agent door; the tag-28 check
+   runs per request as today (`agent.rs:328-342`), and the door reads the
+   held axis (O2). The identities answer listed standing-covered keys FIRST
+   and human-in-loop-covered keys after them (P6-22), so a stock client tries
+   standing coverage before any key that could raise a sheet.
+2. The SelfSeat entry walks the candidates: standing uncounted, then standing
+   counted (spending as today). If one covers, the sign proceeds exactly as
+   today — **no queue, no sheet**.
+3. If only a human-in-loop record covers it: the ask ENQUEUES for the one
+   daemon-wide sheet permit (FIFO). Its timeout starts now. A timeout while
+   queued denies `approval_timeout`, `counted = false`.
+4. **Readiness** (review F1). Holding the permit, proxd checks the deadline — at
+   the permit, and again after `ready` (review G5) — (expired →
+   `approval_timeout`, nothing spent) and spawns `proxenos-assent
+   sign`, which answers `ready` once its key loads and LocalAuthentication can
+   evaluate, or a typed fault → `approval_failed`, nothing spent.
+5. The entry spends the allowance atomically. Exhausted → `budget_exhausted`,
+   no sheet. A deadline that passed during the spend → `approval_timeout`,
+   `counted = true`, no sheet (review F6).
+6. proxd writes the request (a domain label, a fresh 32-byte nonce, a digest
+   of the sign request, the grant id and the sandbox id — the exact encoding
+   is 6.1's) and the sheet text (from daemon-side records) to the helper.
+7. The sheet shows. A touch → the Secure Enclave signs → proxd verifies
+   against the enrolled key → the sign proceeds. Cancel →
+   `approval_declined`. The deadline → the helper is killed, the sheet
+   dismissed → `approval_timeout`. A fault the evaluation reveals →
+   `approval_failed`. Each outcome after step 5 spent a use (`counted =
+   true`).
+8. **The caller vanishes or the daemon shuts down** (calibration): a
+   drop-guard token reaches the detached verdict task (`signing.rs:338-371`);
+   client EOF is watched during the sheet (`SignPending` borrows `&mut
+   Connection`, `connection.rs:517-535`; pipelined bytes go to a side
+   buffer); shutdown `select!`s on `AgentBroker.shutdown`. Each dismisses the
+   sheet, NEVER records an approval, and still writes the spent ask's row
+   (O1 names its reason) — well inside launchd's default ExitTimeOut, because
+   `agent_work.wait()` is unbounded (`main.rs:2140-2144`) and the plist sets
+   none (`launchd.rs:70-90`). `select!` wraps ONLY the sheet, never
+   `try_spend`, which is not cancellation-safe (`verify.rs:607-611`).
+9. The row (`grant.allowed` or `grant.denied`) carries decision 3's fields;
+   the notice file is rewritten on any refusal.
+
+**Drafted texts.** The claims are fixed here; the words are the operator's to
+re-voice before 6.3 and 6.4b land.
+
+- **The sheet.** macOS prefixes "`<name>` is trying to …" (the name — a bare
+  binary's or an `.app` wrapper's — is 6.0's G1). The reason string:
+
+  > sign in to github.com as "git" for sandbox "demo-agent" (recipe
+  > claude-code) with key SHA256:9fT2…Qk — one signature; this ask uses one
+  > use of allowance "github-push-mac-dev".
+
+  Button line: "Touch ID to allow this." with [Cancel]. Variants:
+  - `sign a git commit (namespace "git") for sandbox … with key … — …`;
+  - `sign in to a host with key SHA256:… …` (no known name for the host key);
+  - `sign in to seat 8c1f…e2 as "dustin" …` (a `.mesh` seat).
+
+  The destination name comes from the operator's trust store by host key,
+  never from the guest; the user and namespace follow O3.
+- **The agent's failure line** (OpenSSH echoes the key comment; G7 confirms
+  per guest):
+
+  ```
+  sign_and_send_pubkey: signing failed for ED25519 "SHA256:9fT2…Qk proxenos: human approval required; why: /run/proxenos/agent-refusal" from agent: agent refused operation
+  ```
+
+- **The notice** (one line, every field registered or fixed):
+
+  ```
+  proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA256:9fT2…Qk timeout_secs=30 meaning="no operator approved within the timeout; retry later or ask your user"
+  ```
+
+  Glosses (every registered agent reason gets one; a completeness test holds
+  it to the set):
+  - `approval_timeout` → "no operator approved within the timeout; retry
+    later or ask your user";
+  - `approval_declined` → "the operator declined this request; do not retry
+    without asking";
+  - `approval_failed` → "the approval factor is unavailable on this seat;
+    tell your user";
+  - `prompt_unavailable` → "this sandbox may not ask for approval; the
+    request is outside what was pre-approved";
+  - `budget_exhausted` → the allowance is used up (the operator words it).
+
+  The content rule, for an LLM reader: no guest byte (except the
+  fixed-grammar fingerprint of the key the request named — review F19), no
+  free text, no secret; a reason the gloss table does not know is a build
+  failure, not a blank. On the VM tiers a dropped tag-18 frame leaves the
+  PRIOR notice in place: `at=` is the tell, and the next refusal rewrites it
+  (review F10).
+- **The phone's human-in-loop row** (`GrantDiff.swift:379-392`, the true
+  branch). Today: "Requires a live human decision per use — no channel exists
+  yet, so this grant DENIES until one does". Draft:
+
+  > Each use needs a user-verified human approval (today: Touch ID at this
+  > seat), asked only for sandboxes whose recipe allows asking; each ask spends
+  > a use, answered or not. Unanswered or declined → refused. Other seats'
+  > requests → refused. At audit posture: proceeds without asking, logged.
+
+  For a human-in-loop record with no `use_count`, the budget row's claim
+  becomes "Unbounded — asks are not capped" (review F4). The first wording,
+  "a user-verified touch (e.g. Touch ID) at this seat", would have read as
+  excluding the phone's later approvals (review F3).
+
+  Unchanged: the false branch ("No per-use human decision required") and the
+  budget row ("N uses — spent per ATTEMPT, not per request" / "Unbounded").
+  Added: `// FACTOR-COPY-REVIEWED: macos_secure_enclave`.
+
+## Allowance authoring
+
+The four actions of decision 11, as the operator will run them. The ceremony
+is the existing file ceremony (`phase-1-grant-ceremony-runbook.md` §3: the
+`grants.json` template, `mesh-root compose-request --grants …
+--installed-grants …`, the narrow-only edit rule, "a renewal is a widening").
+
+| Action | Composer | What the phone shows | Notes |
+|---|---|---|---|
+| New N-use allowance | `mesh-root allowance new --class ssh-signing --id <id> --key <fp> --dest … --user … --uses N` (flags a hypothesis; 6.3 fixes them against the composer) | ADDED, "human in loop" row (decision 8), "N uses — spent per ATTEMPT" | `human_in_loop` set by the subcommand; the binding is the ordinary `ssh-signing` v1 binding |
+| New unlimited allowance | the same with `--unlimited` | ADDED, "Unbounded — asks are not capped" | Every use still asks, and nothing caps the asks: decision 5's nag bound is gone (review F4) |
+| Replenish | `mesh-root allowance replenish <id>` | ONE **REPLENISHED** row: old → new id, window, budget | Omit `<id>` + add `<base>-<k+1>`; refused if anything but id, window or budget differs |
+| Convert to standing | an ordinary compose: omit the allowance, add a standing record | REVOKED + ADDED, unpaired (the binding's `human_in_loop` differs) | A widening; never a touch |
+
+A replenish takes effect at install; a use spent against the old id stays on
+the chain under the old id. The spent count is chain-derived (decision 3), so
+"how many are left" is a query, not a ledger read.
+
+## Additivity: the paper walk
+
+The hard constraint: the full live channel — phone approvals, YubiKey-held
+factor keys — lands later WITHOUT changing anything this phase ships. Each
+seam, walked:
+
+| Seam | Touch ID (this phase) | YubiKey PIV (later) | The phone (the live channel) |
+|---|---|---|---|
+| Factor kind | `macos_secure_enclave` | `yubikey_piv` — appended to the set; the tripwire forces the phone copy | `phone_secure_enclave` — appended |
+| Policy | `biometry_current_set` | `pin_touch` | the phone's own (Face ID / passcode on the ROOT device) |
+| Registration | `seat_enrolled` (the enrollment file) | `phone_signed` — a second value: the phone signs the PIV key into a registration record | the root itself |
+| Request | domain-labelled bytes, fresh nonce, P-256 ECDSA | the same bytes to PIV slot 9c (P-256 ECDSA) — the same verify | carried over the channel's new wire (its own ADR); the same request semantics |
+| Reasons | `approval_timeout` / `_declined` / `_failed` | the same three | the same three, plus whatever the channel's transport needs (appended) |
+| Scope (ADR 0034 d6) | touch alone → endpoint scope (the Mac's own sandboxes) | PIN + touch → fleet scope (a peer's request) — the tenant's `prompt_unavailable` becomes askable there, an ADDITIVE phase-4 amendment | a trusted display → any scope, and it may CREATE authority (ADR 0029 d6's mint-on-demand) — a new verdict outcome beside consumption, not a change to it |
+| `human_in_loop` semantics | a user-verified factor whose approval scope covers the enforcing seat | unchanged (PIN + touch is user-verified, at fleet scope) | unchanged (the phone's scope is any, ADR 0034 decision 7) |
+| Audit | the appended fields | the same fields, new values | the same fields, new values |
+
+Nothing in the walk needs a changed reason, a changed field, a changed record
+or a changed verdict path. The one place a later factor needs a NEW decision
+is scope (fleet), which this phase leaves exactly where phase-4 left it.
+
+Two consequences, stated so the later phase inherits them:
+- **More than one factor per seat.** A Mac with Touch ID AND a YubiKey needs
+  a set, so the enrollment location is a directory from day one (one file per
+  factor; one factor this phase), and the verdict entry takes the enrolled
+  set, not one factor (review F11).
+- **An installed record can change meaning at that upgrade.** A human-in-loop
+  record whose binding names a PEER requester answers `prompt_unavailable`
+  today, and the phone's copy says "Other seats' requests → refused". The
+  phase that makes such a record askable at fleet scope widens what it
+  authorizes, so that phase re-presents those records — gortyn/phase-5
+  decision 7's precedent — rather than letting them widen silently.
+
+A Linux or Windows seat, walked: it answers `prompt_unavailable` for a
+human-in-loop record (no factor enrolled). A factor for it — a YubiKey on
+that seat, or the forwarded sign of decision 2's option A — is additive
+under the same table.
+
+## Milestones and gates
+
+**Branch model** (the phase-5 model, run as parallel waves;
+`docs/parallel-batch-protocol.md`):
+- One integration branch, **`gortyn/phase-6`**, cut from `main` by 6.0. Its
+  PR to `main` opens as a DRAFT at the FIRST push, so every push runs every
+  lane, Windows included; that run is the accepted-tree verdict and the only
+  place evidence is collected.
+- Concurrent sessions each work in their own worktree and branch
+  (`.claude/worktrees/<name>`) and land by sub-PR into the integration branch
+  as MERGE commits — never squash or rebase, because records pin heads that
+  must stay ancestors (`tools/evidence/README.md`); no stacked PRs. The bar on
+  a sub-PR is `scripts/gate.sh fast`, plus `gate.sh win` when a shared file
+  moves.
+- `main` moves ONCE, at the close (`0.29.0`).
+- Labels `gortyn/6.x`; evidence in `results/M6.x.jsonl`.
+
+| Milestone | Scope | Gates |
+|---|---|---|
+| **6.0 the spike** | `spikes/touch-assent/`: gates G1–G8 below, on mac-dev; the go/no-go on the Swift helper | `M6.0.jsonl` (clauses 1 + 2); dated amendments to this PRD, hypothesis → measured |
+| **6.1 the factor, INERT** | `proxenos-assent` promoted from the spike; the request encoding + verify; the enrollment file; the factor-kind set; the `[approval]` keys; shipping in three channels. No verdict change | P6-1…P6-6; `M6.1.jsonl` |
+| **6.2 legibility** | The comment pointer (inert until 6.4b); the notice content and glosses; delivery on the container tier and the VM tiers (tag 18, image rebuilds) | P6-7…P6-10; `M6.2.jsonl` |
+| **6.3 surfaces** | The ruled `GrantDiff.swift` edit + the tripwire; `allowance new \| replenish`; the app cue; the operator docs. Disjoint from the Rust core | P6-11…P6-14; `M6.3.jsonl` |
+| **6.4a the verdict vocabulary, INERT** | The SelfSeat entry with no enrolled factor passed in (so it answers as today); the reasons + local-only exclusion; the audit appends; the tag-28 axis + recipe field; tenant pins. Needs no helper (O4) | P6-15…P6-19; `M6.4.jsonl` (its half) |
+| **6.4b the door goes live** | The count-asks orchestration; cancellation, EOF, shutdown; the axis read; coverage + the pointer wired; posture; the sheet text. **Ship gate: a code-complete security review of the integrated diff (Fable), findings dispositioned, before any fleet work** | P6-20…P6-24; `M6.4.jsonl` |
+| **6.5 ceremony + evaluate + close** | The fleet-ops window (phone app first, enroll, the first allowances); the flagship at `on` on mac-dev; the normative text; `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0 | P6-25…P6-27; `M6-fleet-ops.md`, `M6.5.jsonl` + `M6.5-real-fleet.md` |
+
+Integration touch points: 6.2 and 6.4a meet at the reason sets (whichever
+merges second adds the three glosses, drafted above); 6.2 and 6.4b meet at the
+door's refusal site (`agent.rs`) and the `AgentConnectionSink::open`
+parameter; 6.3 is disjoint.
+
+### 6.0 — the spike gates
+
+The spike answers what no document can: what macOS does. Harness in
+`spikes/touch-assent/` (Swift, throwaway; the helper is promoted from it on a
+go). Every gate is measured on mac-dev (Mac17,7, macOS 27.0, CLT swiftc 6.4,
+Xcode installed) with the operator present for the touches.
+
+- **G1 — the sheet from a LaunchAgent.** A helper spawned by a
+  LaunchAgent-launched process (`ProcessType=Background`, the dogfood plist's
+  shape) presents the LocalAuthentication sheet, signed three ways: Developer
+  ID, ad-hoc, and hardened runtime. Record: the requesting name and icon (bare
+  binary vs an `.app` wrapper), the reason string's length limit and
+  truncation, WHICH display it lands on with the built-in display off and two
+  externals, and whether it takes focus (`steal_focus` true and false).
+- **G2 — the key.** `SecureEnclave.P256.Signing.PrivateKey` with
+  `.privateKeyUsage` + `.biometryCurrentSet` is created with no entitlement
+  and no keychain; its `dataRepresentation` blob in a 0600 file signs after a
+  helper REBUILD and a RE-SIGN (ad-hoc and stable identity — selfhost re-signs
+  every update); the blob is refused on another Mac.
+- **G3 — the failure taxonomy.** Each maps to exactly one of the three
+  reasons, and each is classified as detectable BEFORE `ready` (spends
+  nothing) or only at the Secure Enclave's evaluation (spends) — decision 5's
+  readiness step depends on it (review G6): cancel; a fingerprint added (CurrentSet invalidation); biometry
+  lockout; a locked session (the operator's `screenLock` is 5 s idle); the lid
+  closed with externals attached; no enrolled finger at `enroll`.
+- **G4 — dismissal.** Killing the helper (SIGTERM and SIGKILL) dismisses the
+  sheet: no orphaned sheet, and a later ask shows a fresh one.
+- **G5 — latency.** Spawn → sheet → touch → signature → verify, p50 and p95
+  over N asks; the 15 s option's headroom.
+- **G6 — hold tolerance.** GitHub and a fleet sshd each hold an in-flight
+  `userauth` sign for 15, 30, 60 and 120 s, or drop it (and when); `git push`
+  and `ssh-keygen -Y sign` behave the same while waiting. This decides whether
+  O1's EOF case is the common case at the default 30 s.
+- **G7 — the failure line.** The exact OpenSSH line with a rewritten key
+  comment, in the AVF guest and the container guest (their OpenSSH versions),
+  for `userauth` and for `ssh-keygen -Y sign`; whether a comment carrying the
+  pointer survives each client's rendering.
+- **G8 — the build.** `swiftc` from the repo with no Xcode project; the
+  codesign flags each channel needs.
+
+**Go** → the Swift helper (decision 4), promoted in 6.1. **No-go** (G1 or G2
+fails) → STOP: the objc2 fallback goes to the operator as an `unsafe`-rule
+amendment before any 6.1 code. Every measured number replaces its hypothesis
+here as a dated amendment.
+
+### Numbered normative items
+
+**The close-text rule** (the phase-5 rule):
+- One obligation per number; where a number bundles several, the close
+  carries one line per sub-obligation.
+- Each obligation is observable from a test.
+- None closes without a per-item close-text line: what shipped, the
+  deviation, and the pinning test *proved to discriminate* (a splice that
+  turns it red, run id recorded). Mutant-shaped proofs run through
+  `panoptest check integrity-file`; semantic splices stay hand-made.
+- Numbers are stable; splits take letters, new obligations append.
+
+Every "Pin" below is an intent; its exact shape is the build session's.
+
+**6.1 — the factor, inert**
+
+- **P6-1 — `proxenos-assent`, the protocol.**
+  - Two subcommands, `enroll` and `sign`, one operation per process, no
+    network, no retry.
+  - Line protocol on stdin/stdout, in two phases (review F1): a version line
+    first (`proxenos-assent/1`); then `sign` answers `ready` once its key
+    loads and LocalAuthentication can evaluate, or `failed <kind>`; only
+    after `ready` does it read the request bytes and the sheet text, and
+    answer exactly one of `ok <signature>`, `declined`, `failed <kind>` (a
+    closed set of kinds, G3's taxonomy).
+  - The mapping (review F5): a `failed` BEFORE `ready` is
+    `approval_failed` with nothing spent; silence past the APPROVAL deadline
+    is `approval_timeout`; a malformed, oversize or wrong-version line, a
+    kill mid-answer, or an exit with no answer before the deadline is
+    `approval_failed`.
+  - The helper writes the protocol to stdout and NOTHING to stderr; proxd
+    discards stderr (review F9).
+  - proxd spawns it by absolute path with a deadline and `kill_on_drop`, and
+    parses strictly (length caps, no partial lines).
+  - *Pin:* a fake helper (a script on the Unix lanes) driven through a table:
+    ok, declined, each failed kind before and after `ready`, a wrong version
+    line, garbage, an oversize line, silence past the deadline, a kill
+    mid-answer. Each maps to exactly one outcome and one `counted` value.
+- **P6-2 — the request and its verify.**
+  - The request = a domain label (`proxenos-approval-v1\0`, a hypothesis) ‖ a
+    fresh 32-byte nonce ‖ a digest over the sign request's data, the key
+    fingerprint, the grant id and the sandbox id. Built in `proxenos-grants`,
+    pure; never persisted, never on a wire.
+  - Verify: `p256` ECDSA over the request with the enrolled public key.
+  - *Pin:* a table + proptest: a signature verifies only for its own request;
+    a changed nonce, domain, data digest, key, grant or sandbox fails; a
+    signature over request R never authorizes a sign of R′ (the forwarded
+    frame is the approved frame).
+- **P6-3 — the enrollment file.**
+  - A directory, `<state_dir>/approval/factors/` (names a hypothesis), one
+    file per factor — one factor this phase, a set later (review F11): format
+    1, the factor kind, the policy, the SEC1 public key, the Secure Enclave
+    blob, the creation time. Written by `proxenos-assent enroll`, mode 0600.
+  - proxd reads it with `lstat` (no symlink), checks mode and owner, and
+    treats absent or malformed as NO factor (not askable: under O6's
+    default the door still lists a human-in-loop key with the pointer and
+    refuses a request for it `prompt_unavailable`; under (b) it withholds the
+    key and writes the notice — review G3);
+    a present file whose key is invalidated is `approval_failed` at the ask.
+  - *Pin:* a table over absent, symlinked, wrong mode, wrong owner,
+    malformed, valid.
+- **P6-4 — the factor-kind set.** An append-only Rust set with one member,
+  `macos_secure_enclave`, and its policy strings; the one mapping into audit
+  fields (the `path_kind_str` rule: never `{:?}` into a row).
+  - *Pin:* a table test; the set's append-only guard.
+- **P6-5 — the `[approval]` config keys.**
+  - `timeout_secs` ∈ {15, 30, 60, 120} (default 30), `steal_focus` (default
+    true). File-only: no flag, no env. An out-of-set value refuses startup,
+    naming the key and the set. Parsed and validated on EVERY platform, never
+    refused for platform, inert where no factor exists (a config shared
+    across seats must not brick a Linux seat — review F12; the `[mesh]`
+    table's refusal on a mesh-less build is the contrast). The app's
+    key-scoped config write surface is NOT extended.
+  - *Pin:* a config table (absent → defaults; each legal value; 0, 45, 121,
+    a string → refusal); a test that no `Args` field or env var sets them.
+- **P6-6 — shipping the helper.**
+    - swiftc in the macOS PR lane; the licence job covers the helper's Swift;
+    `codesign-proxd-macos.sh` signs both binaries (hardened runtime, identifier
+    `proxenos-assent`); the proxd bundle — `ci.yml`'s on main AND
+    `branch-bundles.yml`'s macOS job, the lane a branch head is fielded from
+    (review G1) — the app DMG and selfhost carry it, selfhost's bundle install
+    extracting, stamping and signing it beside proxd under proxd's stamp; `README.md` "Building from source" names
+    swiftc on macOS. On a non-Mac build the runner is a stub that reports no
+    factor.
+    - One real `enroll` and one verified touch on mac-dev from a
+    `branch-bundles.yml` run dispatched on the CI-green head and installed
+    with `selfhost update --from run:<id> --accept-unattested` (the phase-5
+    precedent, `results/M5-fleet-ops.md` §The fielding that followed); the
+    run id and head go in the record.
+  - *Pin:* a bundle-manifest check that fails if the helper is missing or
+    unsigned; the real enroll + touch recorded in `M6.1.jsonl` (clause 1).
+
+**6.2 — legibility**
+
+- **P6-7 — the comment pointer.**
+  - For a key the door lists because a human-in-loop record covers it —
+    standing coverage notwithstanding (review F13: a key standing-covered for
+    `sshsig` may be human-in-loop-covered for `userauth`) — the identities
+    comment is `<fingerprint> proxenos: human approval required; why:
+    /run/proxenos/agent-refusal` (the exact text follows G7). A key only
+    standing records cover keeps today's fingerprint comment.
+  - Inert in 6.2 (nothing presents such a key until 6.4b).
+  - *Pin:* an identities table: a pointer only on a flagged key; the comment
+    carries no guest byte.
+- **P6-8 — the notice's content.**
+  - One line: `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered>
+    key=<fingerprint or -> timeout_secs=<n or -> meaning="<gloss>"`.
+  - Every value comes from a registered set or a fixed table; no guest byte
+    except the fixed-grammar fingerprint of the key the request named (review
+    F19); no free text, no secret. The LATEST refusal of any reason, overwritten,
+    per sandbox; identical consecutive refusals are coalesced (not rewritten).
+  - A gloss for EVERY `AGENT_REQUEST_REASONS` member.
+  - *Pin:* a completeness test (a registered reason with no gloss fails the
+    build); a proptest that no request byte reaches the file; a coalescing
+    test.
+- **P6-9 — delivery, the container tier.**
+  - The daemon writes `agent-refusal` into the sandbox's control dir
+    (`<state_dir>/sandbox-sockets/<id>`, bound read-only at `/run/proxenos`):
+    tmp + rename, `O_NOFOLLOW`, mode 0644.
+  - *Pin:* two sandboxes, two notices, no crossing; a guest write attempt
+    fails (the RO bind); on the REAL Linux gate (`tools/fleet/remote-gate`),
+    since the privileged tier false-passes on macOS.
+- **P6-10 — delivery, the VM tiers.**
+  - A new `SandboxControlFrame` tag 18 carrying the line, sent by `try_send`
+    (latest wins; never blocks exec or PTY traffic). A frame dropped on a full
+    queue leaves the PRIOR notice in the guest: `at=` is the tell, and the
+    next refusal rewrites it (review F10). The entrypoint writes
+    `/run/proxenos/agent-refusal` with `O_EXCL | O_NOFOLLOW`, a random temp
+    name and rename, mode 0644; tag 17's writer takes the same helper.
+  - An entrypoint that predates tag 18 logs and ignores it.
+  - AVF and Firecracker guest images rebuilt. Hosted macOS CI builds an EMPTY
+    AVF image (`ci.yml:362-378`), so AVF delivery is proven on mac-dev or
+    fulla; Firecracker CI reads a prebuilt rootdisk on frigg (`:258-272`), so
+    it is rebuilt and the runner updated (an operator step) before any
+    Firecracker notice test lands; baselines in `docs/build/base-image.md`.
+  - HCS: no agent door, nothing sent.
+  - *Pin:* frame → file on each VM tier; the unknown-tag compatibility test;
+    a symlink planted at the temp and final names is never followed.
+    `M6.2.jsonl` records the notice on container, AVF and Firecracker.
+
+**6.3 — surfaces**
+
+- **P6-11 — the phone's copy and the tripwire.**
+  - `GrantDiff.swift`'s human-in-loop true branch carries decision 8's claims
+    in the operator's words; the `FACTOR-COPY-REVIEWED: macos_secure_enclave`
+    marker.
+  - A Rust gate test scrapes `GrantDiff.swift` and fails if any factor kind
+    in the P6-4 set lacks its marker.
+  - The ruled edit's commit body carries `assert-bounded-egress.sh`'s FAIL
+    output (check 3, `:44-57`, `:205-210`, fails by design).
+  - *Pin:* the tripwire, with a splice (a second kind in the set → red).
+- **P6-12 — REPLENISHED and fingerprint chunks.**
+  - The phone pairs a revoked and an added record whose class, seat, subject
+    and binding are byte-equal as ONE REPLENISHED row (old → new id, window,
+    budget); fingerprints render in fixed-width chunks of four or eight with
+    no layout-inserted character.
+  - iOS has no CI lane: the tests run by hand (the xctestrun path), and
+    screenshots of a replenish and a chunked fingerprint go in `M6.3.jsonl`'s
+    transcripts.
+  - *Pin:* unit tests on the pairing rule (equal → paired; any binding byte
+    different → unpaired) and on the chunking (no character outside the
+    value).
+- **P6-13 — the composer's `allowance` subcommands.**
+  - `allowance new` (`--uses N` | `--unlimited`) and `allowance replenish
+    <id>`, over the existing `compose-request` path; replenish refuses any
+    change but id, window and budget.
+  - CI only `cargo check`s the composer (`ci.yml:197-209`), so its tests run
+    by hand and are recorded.
+  - *Pin:* composer tests for each action and each refusal.
+- **P6-14 — the app cue and the operator docs.**
+  - At `audit`, the Grants pane says human-in-loop allowances are
+    auto-approved and logged (`GrantsPane.svelte:218`, :426).
+    - Docs: enrollment and re-enrollment, allowance authoring (the four
+    actions), the recipe axis, the notice file for harness authors — and the
+    two runbook lines, in `phase-1-grant-arming-runbook.md`: the rollback
+    line in §5 (the rollback tiers) — a written `[approval]` key blocks a
+    rollback below `0.29.0`; the soak line beside §3 (audit mode) — an
+    `audit` soak drains allowances at the harness's unprompted rate (O5)
+    (reviews G10, N8).
+  - *Pin:* the app's pane test for the cue.
+
+**6.4a — the verdict vocabulary, inert**
+
+- **P6-15 — the SelfSeat approval entry.**
+  - Beside `verify`, used only by the local door, sharing `candidates()`:
+    standing uncounted, then standing counted, then human-in-loop; "needs
+    approval" UNSPENT when only human-in-loop remains; under the permit, the
+    spend and "spent, pending approval". `Verdict` and every other caller are
+    unchanged.
+  - "Off" is structural, not a feature flag (review F14): the entry takes the
+    set of enrolled factors, and 6.4a wires no enrollment reader, so the set
+    is empty and a human-in-loop-only request answers `prompt_unavailable`
+    exactly as today; no flag lingers after 6.4b.
+  - *Pin:* every existing `verify_table` row unchanged; new rows for the
+    order; the splice: an empty factor set ⇒ `prompt_unavailable`.
+- **P6-16 — the three reasons, local-only.**
+  - `approval_timeout`, `approval_declined`, `approval_failed` in
+    `DenyReason` + `as_str` + specificity, `GRANT_DENIAL_REASONS`,
+    `AGENT_REQUEST_REASONS`, the proto comment ("exactly the twelve" →
+    fifteen), the broker's REASONS lists; every count re-derived.
+  - The relay gate refuses them from a peer (a second scrape-proved set);
+    the relay-accepted set stays 36.
+  - *Pin:* the scrape tests; a remote `approval_declined` relays as
+    `unregistered_refusal_reason`.
+- **P6-17 — the audit appends.**
+  - Decision 3's fields on both payloads (the explicit `human_in_loop` marker
+    and the optional `approval_steal_focus` included); `grant_id` and
+    `optional bool counted` on `grant.denied`. Presence is explicit where zero is a meaningful
+    value. Kinds stay 60.
+  - *Pin:* the proto tests; `proto_audited_markers_match_registered_kinds`
+    stays green at 60.
+- **P6-18 — the tag-28 axis and the recipe field.**
+  - Tag 28 gets its own message: `approval` (`deny | prompt`), absent =
+    `deny`; the `Attenuable` order `deny < prompt`.
+  - Recipe field 27: absent = `deny`; `prompt` refused without
+    `agent_brokering` and beside `agent_forward_target`; the old-descriptor
+    hash pin. `recipe_launch` pre-issues tag 28 with exactly the recipe's
+    value.
+  - *Pin:* proptest + table twins of the order; an old blob decodes to
+    `deny`; the recipe codec tests; the pre-issue test.
+- **P6-19 — the tenant, unchanged.**
+  - A peer's request never reaches the approval entry; prompt-only keys stay
+    withheld from peers; `retains_key` stays standing-only.
+  - *Pin:* the tenant tests, and the splice: route a peer to the approval
+    entry → red.
+
+**6.4b — the door goes live**
+
+- **P6-20 — the count-asks orchestration.**
+  - Classify → FIFO permit (one sheet daemon-wide; the timeout from enqueue)
+    → deadline check → readiness (the helper's `ready`) → spend → request +
+    sheet → verify → row. A queued timeout, an expired deadline at the permit
+    or after readiness, and a fault before `ready` each spend nothing; a
+    deadline that passes during the spend is `approval_timeout` with
+    `counted = true`; the permit is released on every exit.
+  - *Pin:* an ordering table with the fake helper; a standing sign during an
+    open sheet does not wait; two asks are served FIFO; both orderings of each
+    race (the async-evidence rule).
+- **P6-21 — cancellation, EOF, shutdown.**
+  - The drop-guard token; `select!` only around the sheet; client EOF during
+    the sheet; shutdown. Each dismisses the sheet, never records an approval,
+    and writes the spent ask's row (O1's reason).
+  - *Pin:* EOF mid-sheet, shutdown mid-sheet, cancel before the permit,
+    cancel after the spend; the splice: `select!` around `try_spend` → a lost
+    row.
+- **P6-22 — coverage and the axis at the door.**
+  - **Listing (O6's default, pending the operator's ruling; review F2).**
+    The identities answer lists every key a human-in-loop record covers —
+    askable or not — AFTER the standing-covered keys, with P6-7's pointer. A
+    stock client then tries standing coverage first, and a key that cannot be
+    asked (axis `deny`, no factor) is REFUSED `prompt_unavailable` with the
+    notice written, instead of silently withheld: decision 7's "blocked, and
+    it says so" and decision 2's legible refusal both need a refusal to exist.
+  - **Two coverage reads**, the tenant's split (`mesh_agent.rs:40-52`): the
+    identities answer is one read and the sign pre-check's named keys the
+    other, so an explicit request for a covered-but-unaskable key reaches the
+    verdict's `prompt_unavailable`, never the pure core's `key_not_covered`
+    (`connection.rs:389-402`).
+  - The broker's `Coverage` carries the human-in-loop keys and the P6-7
+    comment. The axis is read per request (O2), never by probing with
+    `prompt`.
+  - *Pin:* a coverage table over factor × axis × posture (listing, order,
+    comment, and the verdict for an explicit request); a revoked tag 28
+    refuses before any sheet.
+- **P6-23 — posture.**
+  - `off` unchanged. `audit`: no sheet; the sign proceeds; the advisory
+    "would have asked" row (O5). `on`: the axis decides.
+  - *Pin:* a posture table; a splice showing a sheet at `audit` → red.
+- **P6-24 — the sheet's text.**
+  - Built only from daemon-side records: the sandbox label, the recipe name (a
+    recipe-store lookup by content hash — `AgentScope` carries none, and stays
+    Copy and byte-unchanged, `sandbox/src/agent.rs:89-92`), the destination by
+    host key from the trust store, the user and namespace per O3, a short key
+    fingerprint, the allowance id. Length-capped.
+  - *Pin:* a sheet table including hostile user names and namespaces.
+
+**6.5 — ceremony, evaluate, close**
+
+- **P6-25 — the fleet-ops window.**
+  - The rebuilt phone app installed FIRST; `proxenos-assent enroll` on
+    mac-dev; a demo recipe with axis `prompt`; the first allowances via
+    `allowance new` (one N-use for the flagship; the certs-only re-mint rides
+    along if before 2026-10-21).
+  - *Record:* `M6-fleet-ops.md` + transcripts (clause 4).
+- **P6-26 — the flagship** (decision 10), at `on` on mac-dev (AVF), each arm
+  with the notice read in the guest:
+  1. a recipe whose sandbox holds an allowance with a finite budget;
+  2. an ask, a touch, the push proceeding, the budget decremented on the chain;
+  3. the budget exhausted → `budget_exhausted`, no sheet;
+  4. an ask not answered → `approval_timeout` inside its bound;
+  5. an act outside every allowance → no sheet, denied as today;
+  6. the tampered prompt: P6-2's splices + the live negative;
+  7. `approval_declined`;
+    8. an axis-`deny` recipe: the key listed with its pointer, a sign refused
+     `prompt_unavailable`, no sheet (O6's default).
+  
+  Each notice is read after the refusal returns; on AVF a stale `at=` is a
+  finding (review F10).
+  - The demo video: separate, non-evidence, its hash in the record.
+  - *Record:* `M6.5.jsonl` + `M6.5-real-fleet.md` (clause 1).
+- **P6-27 — the normative text and the close.**
+  - The invariants delta (below); the `.claude/rules/mesh.md` headline; ADR
+    0034 → Accepted; notes in `future/0096`, `0119`, `0131` (recording the
+    RENEWED → REPLENISHED rename, review F18) and `0153`; the close texts;
+    `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0.
+
+## Evidence plan
+
+**The order.** Every record is collected on a tree the integration branch's
+draft PR has already accepted: push → every lane green → collect → commit the
+record → push. `M6.0` included: 6.0's first push opens the draft PR, and its
+record waits for that push's lanes (review F8 — the plan-template makes the
+rule "not optional", and the wait is minutes).
+
+**The records:**
+
+| Record | What | Clause |
+|---|---|---|
+| `results/M6.0.jsonl` + transcripts | The spike: G1–G8 on mac-dev — what macOS does from a LaunchAgent, the failure taxonomy, and the numbers (latency, hold tolerance) later decisions derive from | 1 + 2 |
+| `results/M6.1.jsonl`–`M6.4.jsonl` | The per-item splices the close texts cite, pinned to the head they ran on; `M6.1` also the real enroll + touch from a `branch-bundles.yml` run (clause 1), `M6.2` the notice on AVF and Firecracker (clause 1), `M6.3` the hand-run iOS and composer tests (clause 3) | 3 (+ 1) |
+| `results/M6-fleet-ops.md` + `transcripts/M6-ops-*` | The ceremony: the manifest, the phone's diff (the new copy, REPLENISHED if any), the install read-backs, the enrollment | 4 |
+| `results/M6.5.jsonl` + `M6.5-real-fleet.md` + transcripts | The flagship's eight arms at `on` on mac-dev | 1 |
+
+**Not recorded — the gate expresses them:** the posture table, the axis's
+order and default, the reason sets and their scrape tests, the container
+tier's notice (the real Linux gate), the tenant pins.
+
+**Tier statement.**
+- **Live:** AVF on mac-dev — the one seat with the factor.
+- **The notice on the container tier and Firecracker:** gate-proven (the real
+  Linux gate on odin; the Firecracker CI lane once its rootdisk carries the
+  new entrypoint), with the Firecracker notice also recorded in `M6.2`.
+- **Linux and Windows seats:** no factor; `prompt_unavailable` is pinned by
+  tests, with no live leg.
+
+**One narrow adversarial lens on each rig at its design time** (the gortyn/3.2
+S8 precedent): an escape table — the ways the rig stays green with the
+mechanism broken, and the assertion that closes each — and the smallest
+compiling splice with its predicted red.
+
+## Data inventory
+
+| Stream | What's in it | Where it flows | Where it's stored | Retention |
+|---|---|---|---|---|
+| Approval request | Domain label, fresh nonce, a digest of the sign request, key fingerprint, grant id, sandbox id | proxd → `proxenos-assent` (stdin) → the Secure Enclave | RAM only; never persisted, never on a wire | The life of the ask |
+| Sheet text | Sandbox label, recipe name, destination, user or namespace (O3), short key fingerprint, allowance id | proxd → the helper → LocalAuthentication → the screen | Not stored; the row keeps its FIELDS, not the text | On screen for the ask's life |
+| Factor signature | P-256 ECDSA over the request | The Secure Enclave → the helper → proxd | RAM | Discarded after verification |
+| Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-assent enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
+| Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
+| The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
+| Key-comment pointer | A fixed string + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
+| `[approval]` config | `timeout_secs`, `steal_focus` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
+| Ceremony artifacts | The allowance manifest, grant-set bytes, the phone's diff screenshots | The operator's Mac → the repo's transcripts | `results/transcripts/M6-ops-*` | Permanent in git |
+| The demo video (decision 10; review F9) | A screen recording of the flagship build: the sheet's text (sandbox label, destination, user, allowance id, key fingerprint) and the terminal | The operator's Mac → design partners, at the operator's discretion | Outside the repo; its hash in `M6.5-real-fleet.md` | Operator-managed; not evidence |
+| Helper stderr (review F9) | Nothing: the helper writes only the protocol, to stdout | — | proxd discards stderr | None |
+
+## Custody table
+
+One new key: the approval factor. The SSH keys are unchanged (the upstream
+agent holds them).
+
+| Step | Where it lives | Form | Who can reach it |
+|---|---|---|---|
+| Factor key: generation | This Mac's Secure Enclave, by `proxenos-assent enroll` | Non-extractable P-256; access control `.privateKeyUsage` + `.biometryCurrentSet` | No one; the Enclave signs, the key never leaves |
+| Factor key: at rest | The enrollment file's blob — an Enclave-WRAPPED handle, not the key | Opaque blob, 0600 | Readable by the same uid by design; every use still needs an enrolled finger at this Mac, and the blob is useless on another Mac |
+| Factor key: use | The Enclave, per ask, after LocalAuthentication | One signature over proxd's request | The finger on this Mac's sensor (CurrentSet: the enrolled set only) |
+| Factor key: backup and recovery | None — re-enrollment IS the recovery | — | The operator, locally |
+| Factor key: invalidation | A fingerprint added or removed; the Mac replaced or wiped | The key is dead; asks fail `approval_failed` | — |
+| Factor public key | The enrollment file; every approval row carries its fingerprint | Public | Anyone |
+| Nonce and signature | proxd RAM | Ephemeral | The daemon process |
+
+## Approval surface
+
+Two surfaces, and the plan-template's four questions for each.
+
+| Question | The phone (the allowance, at ceremony time) | The Mac (the ask, at use time) |
+|---|---|---|
+| What does the approver see? | The existing ADDED/REVOKED cards, now with the human-in-loop row's new copy (decision 8), the budget row, and REPLENISHED for a replenish (decision 11), fingerprints chunked | The Touch ID sheet: macOS's "`<name>` is trying to" + proxd's reason string (sandbox, recipe, destination, user or namespace, short key fingerprint, allowance id, "this ask uses one use") |
+| Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields ARE the binding's fields (gortyn/1.1's fix), and the REPLENISHED pairing is computed on the phone from byte-equal bindings, so the composer cannot make an altered binding render as a replenish | Yes — the sheet's text is proxd's, and a compromised proxd can lie. That is ADR 0034's assumed residual, and it is bounded by decision 3: a touch can only spend an allowance the phone already approved on its own screen. A compromised proxd needs no touch at all (it holds the agent socket) |
+| Diff or inventory? | A diff: added, revoked, replenished, the rest counted | Neither: context, deliberately not diff-shaped (a sheet that looked reviewed would be the error) |
+| Where does naming come from? | Approver-side: the phone's petnames and its own rendering | proxd's own records: the sandbox label, the recipe store, the operator's trust store for the destination; never a guest byte (O3) |
+
+**The ruled `GrantDiff.swift` edit** is what keeps the phone honest: its copy
+states the claims the verifier enforces (a user-verified human approval, today Touch ID at this seat; only for a
+recipe that allows asking; each ask spends; unanswered or declined
+→ refused; other seats → refused; `audit` → no ask), and the factor tripwire
+forces the copy to be revisited when a new factor kind appears.
+
+**Disclosure.** The CHANGELOG, under Unreleased, in the commits that make each
+change, and the `0.29.0` release notes:
+- Touch ID runtime approval on a Mac for sandboxes whose recipe opts in, each
+  ask spending one use of a phone-signed allowance;
+- an unanswered ask DENIES after the configured timeout (default 30 s);
+- the recipe axis defaults to `deny` — nothing prompts unless a recipe says so;
+- at posture `audit`, human-in-loop asks are auto-approved and logged, with
+  no sheet;
+- every brokered sandbox gains `/run/proxenos/agent-refusal` and, for a
+  human-in-loop key, a pointer in the key's comment;
+- the phone's new human-in-loop copy and the REPLENISHED row;
+- `proxenos-assent` ships beside proxd on macOS, and macOS builds need
+  `swiftc`.
+
+Also: operator docs (enrollment and re-enrollment, allowance authoring, the
+recipe axis, the notice for harness authors), the ADR 0034 and ADR 0029
+amendments, and the invariants delta.
+
+**Evidence.**
+- 6.0 → clauses 1 + 2 (`M6.0`).
+- The 6.1–6.4b splices → clause 3; the real enroll + touch and the VM-tier
+  notices → clause 1 (`M6.1`–`M6.4`).
+- The ceremony → clause 4 (`M6-fleet-ops`).
+- The flagship → clause 1 (`M6.5`).
+
+## The invariants delta (drafted 2026-09-29; lands at 6.5, final at close)
+
+- **§Mesh / the grant plane**, a new paragraph:
+
+  > **Runtime approval consumes; it never creates (gortyn/phase-6, ADR
+  > 0034).** A `human_in_loop` record is spendable at runtime only at the
+  > local agent door of the seat holding an enrolled, user-verified factor,
+  > and only after every standing candidate: one sheet daemon-wide, asks
+  > FIFO, the timeout from enqueue, and the use spent after the factor reports
+  > it can ask and BEFORE the sheet. Every ask that reaches the sheet spends,
+  > answered or not; a queued timeout, an expired deadline and a fault before
+  > readiness spend nothing (review G5). An unanswered, declined or failed ask
+  > denies with its own reason; those three reasons are local-only (the relay
+  > gate refuses them from a peer). The `proxenos/agent/1` tenant never
+  > prompts. The sheet is context, never a diff; its text is the daemon's.
+
+- **§Capabilities**, the tag-28 bullet: `agent_brokering` carries its own
+  message with the `approval` axis (`deny | prompt`, absent = `deny`, `deny <
+  prompt`), in place — the legacy unit is the bottom, unlike tag 6's.
+- **§Sandboxing**:
+  - `SandboxControlFrame` tag 18, the refusal notice (VM tiers); the
+    container tier's notice rides the read-only control dir;
+  - the notice's content rule (registered strings and fixed glosses only;
+    latest refusal; per sandbox);
+  - the entrypoint's writer never follows a link (`O_EXCL | O_NOFOLLOW`).
+- **§Audit & identity**: the appended `grant.*` fields; kinds stay 60; the
+  `[approval]` keys are file-only launch settings, outside the app's
+  key-scoped write surface.
+- **CLAUDE.md / `.claude/rules/mesh.md`**: one headline for the consume-only
+  rule (the rules file, since the grant plane is its subtree).
+
+## Considered alternatives (recorded to avoid re-litigation)
+
+Each is stated under its decision. In summary:
+- **The factor:** `.biometryAny`, a passcode fallback, the Watch (1).
+- **Scope:** a forwarded sign (A); a presence signature over the mesh (B)
+  (2).
+- **Additivity:** a phone-signed registration now; a "biometry required"
+  format field (3).
+- **Mechanics:** objc2 in-process; the keychain; a Rust LocalAuthentication
+  crate (4).
+- **Budget:** approvals spend; a time window (5).
+- **Timeout and legibility:** a measured constant; an unbounded wait;
+  app-writable keys; a notice file alone; stderr; an agent-protocol extension
+  (6).
+- **Classes and posture:** egress; admission; `audit` showing the sheet; a
+  per-grant axis (7).
+- **Surface:** a diff-shaped sheet (8).
+- **Status:** accepting ADR 0034 at planning (9).
+- **Evidence:** the demo video as the record (10).
+- **Authoring:** "renew"; hand-edited `grants.json` alone; a touch converting
+  to standing (11).
+- **`future/0153`'s zero-code interim** — a FIDO2 `ed25519-sk` GitHub key with
+  touch required. Rejected as the design (kept as an operator option): it is
+  not grant-aware, the touch carries no context about which sandbox asked, it
+  is not recorded as a factor, and the broker has never run `sk-` key types.
+
+## Open for the review (new since the rulings; the defaults stand unless ruled)
+
+Raised by the calibration pass and the overnight Fable round after the
+rulings. **O1 and O6 need the operator's ruling before 6.4a lands**; the rest
+carry defaults the review concurred with.
+
+- **O1 — the reason for a withdrawn or dismissed ask. FOR A RULING.** Client
+  EOF mid-sheet (for example, GitHub drops a held sign — G6 says how often)
+  and daemon shutdown.
+  - **Recommendation (the review, and S0 concurs): a fourth local-only
+    reason, `approval_withdrawn`** (gloss: "the request was withdrawn before
+    an answer; the client gave up or the seat is stopping"), for both cases.
+    Reasons are one-way and this is the moment before the first row; the
+    `approval_wait_ms` < timeout tell would be an inference, not a record; the
+    actor of the escape (the caller or the seat, not the human) is named; and
+    G6's finding becomes countable on the chain. It amends decision 3 (four
+    reasons, 41 → 45 registered, the relay-accepted set still 36).
+  - **The text as locked** (three reasons): EOF → `approval_timeout` with the
+    wait as the tell; shutdown → `approval_failed`. The body of this PRD
+    carries the locked three until the operator rules.
+- **O2 — reading the held axis rung.** `check()` returns a bare pass
+  (`capabilities/src/engine.rs:84-89`; its fields are `pub(crate)`,
+  `pass.rs:47-51`); probing with `prompt` would write a `capability.denied`
+  row per request from every `deny` sandbox. Default (the review concurs):
+  `CapabilityCheckPass` reports the held grant (or just the axis) — the
+  constructor stays private, so the invariant holds; one engine call, no probe
+  rows, and the rung is the one the engine judged. Alternative: the existing
+  `get()` after the check (`engine.rs:92`), a second read with a gap between.
+- **O3 — guest-chosen strings on the sheet.** Under `any_user` the user name
+  is the guest's, and so is an unpinned `sshsig` namespace. Default (tightened
+  by the review): a binding-pinned value renders as-is; a guest-chosen one
+  renders only if it matches `^[a-z_][a-z0-9_-]{0,31}$` (a user) or
+  `^[a-z0-9][a-z0-9._-]{0,63}$` (a namespace), and then distinguishably —
+  `as "git" (any user permitted)` — else a fixed placeholder. Alternative:
+  never show it (it loses the one context a `.mesh` seat sign needs).
+- **O4 — 6.4a in wave 2.** It needs no helper; the review recommends running
+  it beside 6.1–6.3 (the only shared site is the reason sets with 6.2). The
+  operator's call when wave 2 opens.
+- **O5 — the "would have asked" row at `audit`.** The existing advisory path
+  spends counted budgets at `audit` (`signing.rs:283-297` evaluates, then
+  `verify_with_spend`). Default (the review concurs): a would-be ask spends
+  one use exactly as an ask would — the budget means the same at every
+  posture — and records `grant.allowed { advisory: true, counted: true,
+  human_in_loop: true }` with the factor fields and `approval_wait_ms`
+  absent (no wait occurred — review N10) (the explicit marker is
+  review F7); an exhausted allowance records the advisory `budget_exhausted`
+  and the sign proceeds. A runbook line (P6-14 writes it): an `audit` soak drains allowances at
+  the harness's unprompted rate, so a flagship allowance is minted after the
+  flip to `on` (mac-dev already is) or replenished before it.
+- **O6 — how "blocked" reaches the agent at all. FOR A RULING** (review F2).
+  The local door lists only standing-covered keys today (`agent.rs:282-291`),
+  and the broker refuses an unlisted key as `key_not_covered` before any
+  verdict. So a withheld human-in-loop key produces NO refusal, no row and no
+  notice: the agent sees only `Permission denied (publickey)`, and flagship
+  arm 8 could not show what it claims.
+  - **Default (a), carried in P6-7, P6-22 and arm 8:** list every key a
+    human-in-loop record covers, askable or not, AFTER the standing-covered
+    keys and with the pointer comment; split the two coverage reads (the
+    tenant's shape) so a sign for an unaskable key is REFUSED
+    `prompt_unavailable` with the notice written. Cost: a stock client tries
+    one dead key per connection and moves on, and the local door departs from
+    the phase-3/4 withhold rule.
+  - **(b):** keep withholding, and write the notice at IDENTITIES time when a
+    human-in-loop key is withheld — the notice's rule grows from "the latest
+    refusal" to "the latest refusal or withholding", the ssh line carries no
+    pointer, and arm 8 reads `identities_withheld` plus the notice.
+  - Either way, P6-22 states the two-read split.
+
+## Codex review focus
+
+For the operator's Codex rounds after the Fable review, in priority order:
+
+1. **Count-asks ordering and cancellation.** Classify → permit → readiness →
+   spend → sheet → row; standing signs never queue; a queued timeout, an
+   expired deadline and a fault before readiness spend nothing;
+   a cancelled or EOF'd caller, or a shutdown, dismisses the sheet, never
+   records an approval, and still writes the spent ask's row (O1).
+2. **The tenant, unchanged** (decision 2; P6-19).
+3. **The candidate order** (standing first; a standing grant always wins).
+4. **Fail-closed semantics** across a password, a bare touch, the Watch and
+   the phone: only a user-verified factor satisfies `human_in_loop`; a weaker
+   factor needs a loosening field; a tightening needs a new profile.
+5. **The axis default everywhere** — absent = `deny`, old decoders included —
+   and the in-place tag-28 message against the tag-6 precedent.
+6. **Posture:** `audit` never shows a sheet (O5).
+7. **The notice file:** write safety (the container's RO bind; the VM tiers'
+   PID-1 writer with `O_EXCL | O_NOFOLLOW`), tag 18 not a tag-17 field, the
+   content rule for an LLM reader, per-sandbox isolation.
+8. **The helper boundary:** the protocol, its version line, the nonce; the
+   forwarded frame is the approved frame (P6-2).
+9. **The replenish pairing rule** (byte-equal class, seat, subject and
+   binding; the composer's refusals).
+10. **The phone's copy ↔ the verifier** (every claim in the copy is enforced).
+11. **The reason appends:** every scrape set; kinds stay 60; local-only at the
+    relay gate (the accepted set stays 36); `counted` on `grant.denied`.
+12. **The config:** its enumeration, the startup refusal, the rollback line.
+13. **No raw guest bytes on the sheet** (O3).
+14. **The held-rung read:** one check, no probe (O2).
+
+## Risks
+
+- **The sheet cannot be shown from a background LaunchAgent, or the blob binds
+  to code identity.** Then the helper design fails. 6.0 finds out before any
+  build (G1, G2), and the no-go path (objc2 in-process) goes to the operator
+  as an `unsafe`-rule amendment.
+- **OpenSSH does not echo the comment in some guest.** The pointer then falls
+  back to the notice file alone (G7 measures).
+- **An unlimited allowance has no nag bound** (review F4). A looping harness
+  raises one sheet per timeout period until the axis goes to `deny`, the
+  record is omitted, or the 90-day class ceiling ends it; the phone's copy
+  and the operator docs say so.
+- **Hosts drop a held sign before the timeout.** If GitHub drops at 20 s, a
+  30 s default turns most unanswered pushes into EOFs (O1; G6 measures).
+- **A sheet held up to 120 s meets shutdown and vanished callers.** EOF and
+  shutdown dismiss it and still write the spent ask's row (P6-21; Codex focus
+  1).
+- **Guest-image friction.** The AVF prebuilt gate; hosted macOS CI's EMPTY AVF
+  image; Firecracker's rootdisk on frigg (an operator step). 6.2 runs in wave
+  2, with the most slack before the verdict lands.
+- **Scope, measured.** About twice phase-5 and ~10 sessions, against the
+  kickoff's 4–6: the operator added the notice file with VM delivery, the
+  axis, the composer sugar, the phone pairing, the config and the cue. The
+  demo path is 6.0 → 6.1 → 6.4a → 6.4b + 6.3's phone copy → 6.5; 6.3's
+  composer and pairing trail first if a partner date forces it.
+- **Concurrency.** Three or four worktree sessions in wave 2; the shared sites
+  (the reason sets, `agent.rs`'s refusal hook, `AgentConnectionSink::open`)
+  merge in the parallel-batch protocol's order.
+- **A regression leaks prompt-marked coverage into the tenant.** P6-19's pins
+  and Codex focus 2.
+- **Rollback refuses to start.** A written `[approval]` key and
+  `deny_unknown_fields` (a runbook line).
+- **The certs.** The certs lapse 2026-10-28 (owed 2026-10-21) whatever this
+  phase does; 6.5's ceremony carries the re-mint only if it lands in time.
+
+## Deferred (named)
+
+- **The forwarded sign to a mac-dev-held key** (decision 2's option A): three
+  phase-4 amendments — d1(a), d12, and `retains_key`, whose standing-only
+  answer would close the approved connection.
+- **The per-recipe `auto` axis value**, with egress elevation.
+- **Direction-gated security config** — loosening needs the phone,
+  tightening does not ([`future/0167`](../../future/0167-security-config-changes-are-not-direction-gated.md)).
+- **The full live channel**: phone approvals and notifications, YubiKey-held
+  factor keys, fleet scope (PIN + touch), mint-on-demand (ADR 0029 decision
+  6), and the bounded-egress revision
+  (`.claude/kickoff-gortyn-live-factor-channel.md`).
+- **Weaker factors** (a password opt-in, the Watch): only with decision 3's
+  appended loosening field.
+- **The spent-count read** (`future/0119`, widened once with amounts).
+- **`future/0131`'s membership items** (`not_after`, the relay line, petname
+  truncation, raw seconds).
+
+The honest close line to carry: Touch ID live-proven on AVF (mac-dev); the
+container and Firecracker notice gate-proven; Linux and Windows seats have no
+factor and answer a legible `prompt_unavailable`.
+
+## Size and sessions
+
+**Size** — re-derived from the locked items and calibrated against
+phase-5's MEASURED diff (a hypothesis until built).
+
+Phase-5 as merged (`7f86d69b`, first parent `55f09b65`), against its own PRD's
+estimate:
+
+| Measure | Actual | Estimate | Ratio |
+|---|---|---|---|
+| `crates/` production | +1,836 / −243 | ~620–1,080 | 2.2× the midpoint |
+| `crates/` test | +5,852 / −187 | ~1,400–2,240 | 3.2× |
+| Docs prose | ~1,896 (806 the PRD's own amendments) | ~250–450 | ~4–7× |
+| `tools/` | +1,068 | ~150–300 | 3.6–7.1× |
+
+Also: 44 non-merge commits (22 code, 22 docs); review fixes ≈ 13 % of
+production; ~26 h on the branch, ~5 days from decision to close.
+
+Phase-6, bottom-up from precedent commits (Rust, before the over-run):
+
+| Milestone | Production | Test | Precedent |
+|---|---|---|---|
+| 6.0 | — (Swift ~150–300, `spikes/`) | — | — |
+| 6.1 | ~300–520 | ~450–800 | `d91f20b2` (+252 / +348) |
+| 6.2 | ~200–350 | ~400–700 | `e087bf15`, `50e91841` |
+| 6.3 | ~50–100 | ~100–200 | — |
+| 6.4a + 6.4b | ~580–1,000 | ~1,300–2,200 | `f864cf8e`, `90b6833d`, `c1293232`, P4-34, `557d2704` |
+| Review fixes | ~200–350 | ~400–700 | #414 (≈ 13 %) |
+| **Total** | **~1,330–2,300** | **~2,550–4,400** | |
+
+**The figure this PRD carries:** Rust **~2,300–3,500 production and
+~7,000–10,000 test** (phase-5's over-run applied; tests at the measured ~3:1
+ratio), plus Swift ~430–810 (spike, helper, phone), scripts and CI ~150–300,
+Svelte ~20–50, and tools ~600–1,000 (the M6.5 validator; `tools/gortyn-m54` is
+995). **About twice phase-5**, and ~10 build sessions against the kickoff's
+4–6.
+
+**Sessions** (the operator's fast-track ruling, 2026-09-29; ‖ = concurrent;
+every kickoff drafted at planning with HANDOFF SLOTS; the models are
+suggestions):
+
+| Wave | Session | Scope | Model | Why the cut |
+|---|---|---|---|---|
+| 1 | Review `.claude/kickoff-gortyn-6-review.md` | The Fable design review of this PRD → the operator's rulings → the operator's Codex rounds until CLEAR | Fable; Codex (operator) | Before any build code, beside the spike |
+| 1 | 6.0 `.claude/kickoff-gortyn-6.0.md` | The spike; **cuts `gortyn/phase-6` and opens the integration PR as a DRAFT at its first push**; rolls into 6.1's helper on a go | Opus, operator present for touches | The platform decides the architecture |
+| 2 | 6.1 `.claude/kickoff-gortyn-6.1.md` | The factor, inert (split point: helper + CI / runner + enrollment) | Opus | Needs 6.0's go |
+| 2 | 6.2 `.claude/kickoff-gortyn-6.2.md` | Legibility (split point: container + tag 18 / the VM image rebuilds) | Opus | Needs G7; the most calendar slack |
+| 2 | 6.3 `.claude/kickoff-gortyn-6.3.md` | Surfaces; the operator re-voices the copy | Opus, operator | Disjoint from the Rust core |
+| 2 or 3 | 6.4a `.claude/kickoff-gortyn-6.4a.md` | The verdict vocabulary, inert (O4) | Opus | Needs no helper |
+| 3 | 6.4b `.claude/kickoff-gortyn-6.4b.md` | The door goes live | Opus, high effort | Needs 6.1 + 6.4a |
+| 4 | Security review `.claude/kickoff-gortyn-6-security-review.md` | The code-complete review (6.4b's ship gate), then fix commits | Fable (review), Opus (fixes) | Before any fleet work |
+| 5 | 6.5 `.claude/kickoff-gortyn-6.5.md` | The ceremony → the flagship → the close, in one sitting | Opus, operator + phone | Push → green → collect → record |
+
+~10 sessions in 5 waves ≈ 3–4 days if the waves hold.
+
+## Terminal artifacts
+
+- **6.0:** `M6.0.jsonl` + transcripts; this PRD's measured amendments; the
+  go/no-go.
+- **6.1:** `proxenos-assent`; the request encoding and verify; the enrollment
+  read; the factor-kind set; the `[approval]` keys; the three-channel shipping;
+  `M6.1.jsonl`.
+- **6.2:** the pointer; the notice and its glosses; tag 18; the hardened
+  writer; the rebuilt guest images and their baselines; `M6.2.jsonl`.
+- **6.3:** the ruled `GrantDiff.swift` edit and the tripwire; the composer's
+  `allowance` subcommands; the app cue; the operator docs; `M6.3.jsonl`.
+- **6.4a / 6.4b:** the SelfSeat entry; the reasons and the local-only set; the
+  audit appends; the axis and the recipe field; the orchestration; the sheet;
+  `M6.4.jsonl`; the security review record.
+- **6.5:**
+  - `M6-fleet-ops.md` + `transcripts/M6-ops-*`;
+  - `M6.5.jsonl` + `M6.5-real-fleet.md`;
+  - the invariants delta, the rules headline, ADR 0034 → Accepted;
+  - the notes in `future/0096`, `0119`, `0131`, `0153`;
+  - the close texts; `0.29.0`.
+
+## Review
+
+### Fable design review, round 1 — 2026-09-29 (read-only, against the uncommitted planning text at `7f86d69b`)
+
+**Verdict: FINDINGS** — no blocker; 5 major, 9 minor, 6 nit. The load-bearing
+code claims were checked and found TRUE (among them: the 41 registered agent
+reasons and the relay gate's 36; `GrantDeniedPayload` without `counted`; tag
+17's one-shot plan and its empty-file rule; recipe field 27 free; the tag-6
+precedent; the detached verdict task; the unbounded shutdown wait; the phone's
+`.userPresence` root; `SIGNING_FILES` = 9). The tracker lint passed on the
+amended ADRs. Findings and dispositions:
+
+1. **F1, major** — a use was spent before anyone knew a sheet could be shown
+   (a locked session or a missing helper would drain an allowance with no
+   sheet). → Decision 5's readiness step; P6-1's two-phase protocol; the flow;
+   P6-20. A correction within decision 5's intent — the operator should know.
+2. **F2, major** — "listed iff askable" left axis `deny` with no refusal at
+   all, so "blocked, and it says so" and arm 8 could not happen. → **O6, for
+   the operator's ruling**; default (a) carried in P6-7, P6-22 and arm 8, with
+   the two-read split either way.
+3. **F3, major** — "a user-verified factor at the enforcing seat" read as
+   excluding the phone. → "whose approval scope covers the enforcing seat" in
+   decision 3, the phone copy, §Additivity, and both ADRs; ADR 0034's "at
+   least PIN + touch" softened.
+4. **F4, major** — `--unlimited` removes the nag bound unstated. → Decision
+   11, the authoring table, the phone's claim ("asks are not capped"), Risks.
+5. **F5, major** — P6-1 and the flow mapped the deadline to different
+   reasons. → P6-1: silence past the approval deadline is `approval_timeout`.
+6. **F6, minor** — the deadline elapsing during the spend. → Decision 5 and
+   the flow: the one spent-without-sheet case, `counted = true`.
+7. **F7, minor** — the `audit` row said "would have asked" only by absence. →
+   An explicit `optional bool human_in_loop` on both payloads (decision 3,
+   P6-17, O5).
+8. **F8, minor** — the `M6.0` evidence exception broke the template's
+   "not optional" rule. → Dropped.
+9. **F9, minor** — the demo video and the helper's stderr were missing from
+   the inventory. → Two rows; P6-1 (nothing on stderr).
+10. **F10, minor** — a dropped tag-18 frame leaves a stale notice. → P6-10,
+    the content rule, arm 8's read.
+11. **F11, minor** — the enrollment was singular. → A directory from day one;
+    the entry takes the set (P6-3, §Additivity).
+12. **F12, minor** — `[approval]` on a non-Mac seat. → P6-5: validated on
+    every platform, inert without a factor.
+13. **F13, minor** — the pointer missed a key with both kinds of coverage. →
+    P6-7.
+14. **F14, minor** — "the approval flag" was undefined. → Structural: the
+    empty factor set (P6-15, the milestone table).
+15. **F15, nit** — `UnitGrant` is shared by eleven live variants and tag 6. →
+    Decision 7.
+16. **F16, nit** — "18 production match sites" → about 17 `match`
+    statements, 35 arms. → Decision 5.
+17. **F17, nit** — anchors (`relayed_reason` at `forward.rs:193-233`; full
+    paths for `control_channel.rs` and `GrantsPane.svelte`). → Fixed.
+18. **F18, nit** — `future/0131` calls the pair RENEWED. → Decision 11 and
+    P6-27 record the rename.
+19. **F19, nit** — the notice's key fingerprint hashes a guest-named blob. →
+    The content rule's wording.
+20. **F20, nit** — `approval_steal_focus` is a Mac-sheet setting. → Optional,
+    absent without a sheet.
+
+S0's own addition while applying F2: the identities answer orders
+standing-covered keys BEFORE human-in-loop ones, so a stock client never
+raises a sheet where a standing key would have served (the flow's step 1,
+P6-22). And §Additivity now states that a later fleet-scope phase must
+re-present peer-requester human-in-loop records (they widen at that upgrade).
+
+The review's recommendations on O1–O5 are recorded under each item.
+
+### Fable design review, round 2 — 2026-09-29 (read-only; the round-1 fixes, the kickoffs, the commit drafts)
+
+**Verdict: FINDINGS** — no blocker; 2 major, 8 minor, 3 nit. Every round-1
+fix was verified where it was applied; the leftovers were places the sweep
+missed. All corrections, no ruling:
+
+1. **G1, major** — "a CI-built bundle" on the integration branch had no
+   lane: `ci.yml`'s bundle job runs on `main` only, and the lane phase-5
+   fielded mac-dev from is `.github/workflows/branch-bundles.yml` (dispatched,
+   installed with `selfhost update --from run:<id> --accept-unattested`),
+   which neither ships the helper nor is named. → P6-6 and the Build + ship
+   row name it, and selfhost's bundle install (extract, stamp, sign the
+   helper); kickoffs 6.1 and 6.5.
+2. **G2, major** — the security-review kickoff's coverage lens asserted the
+   opposite of P6-22's default, and its ordering lens predated readiness. →
+   Both lenses rewritten.
+3. **G3, minor** — P6-3 still said a factor-less door "never lists" a
+   human-in-loop key. → Per O6.
+4. **G4, minor** — F3's wording was missing in decision 9's ADR 0029 summary
+   and §Approval surface. → Fixed.
+5. **G5, minor** — the invariants delta and step 4 predated F1/F6. → The
+   delta is exact (spent after readiness, before the sheet; three unspent
+   cases); step 4 checks the deadline twice.
+6. **G6, minor** — kickoff 6.0 lacked the evidence-order rule F8 restored,
+   and G3 did not classify faults as detectable before readiness. → Both, in
+   the PRD and the kickoff.
+7. **G7, minor** — the review kickoff lagged (O1–O6; its owed slots; the
+   Counts trap's O1 sweep). → Fixed.
+8. **G8, minor** — pre-fix vocabulary in two kickoffs ("eight steps"; "the
+   approval flag"). → Fixed.
+9. **G9, minor** — three handoff slots had a consumer but no producer. → 6.1
+   owes 6.5 (the bundle lane, enrollment) and 6.3 (P6-4's path); 6.2 owes
+   6.5 (the AVF image).
+10. **G10, minor** — the two runbook lines had no home. → P6-14 writes them
+    into `phase-1-grant-arming-runbook.md` beside the posture steps.
+11. **G11, nit** — counts and a path that O1 and F11 moved. → Fixed.
+12. **G12, nit** — the first commit subject said a bare "phase 6"; the second
+    omitted the ADRs' header lines. → Both drafts corrected.
+13. **G13, nit** — "mac-dev (= thor)" conflates the dev seat with the stopped
+    "mac on thor" seat. → "the dev seat on the thor host".
+
+### Fable design review, round 3 — 2026-09-29 (read-only; the round-2 fixes and a final end-to-end read)
+
+**Verdict: CLEAR.** Every round-2 fix verified, none introducing a
+contradiction; read end to end as the 6.4b session would, every obligation is
+stated once and every one maps to a numbered item or a kickoff slot
+(decision 5 ↔ the flow ↔ P6-15/P6-20/P6-21 ↔ Codex focus 1 ↔ the invariants
+delta ↔ ADR 0034 decision 4 agree on readiness, the two deadline checks and
+the one spent-without-sheet case). Eleven nits (N1–N11), all folded: the 6.4b
+kickoff's slots for the re-voiced sheet string and O6; the enrollment
+directory in the data inventory; decision 4's two-phase `sign` and its
+bundle lanes; "keys only standing records cover" in decision 6;
+`approval_timeout`'s unspent cases in decision 3; the two runbook lines'
+sections (§3 and §5); the branch-bundles lane in the evidence table, the 6.5
+slot and the recon; `approval_wait_ms` absent on the would-have-asked row.
+
+**What stays open for the operator** (wave 1): O1 (a fourth reason,
+`approval_withdrawn` — recommended) and O6 (list or withhold an unaskable
+human-in-loop key — default (a), list and refuse); F1's readiness step, a
+refinement within decision 5's intent, to note; and the Codex rounds.
+
+## References
+
+- The track's phases: [gortyn/phase-1](phase-1-capability-grant-model.md)
+  (with its [ceremony runbook](phase-1-grant-ceremony-runbook.md)),
+  [gortyn/phase-3](phase-3-ssh-agent-brokering.md),
+  [gortyn/phase-4](phase-4-mesh-agent-forwarding.md),
+  [gortyn/phase-5](phase-5-sandbox-mesh-ssh.md).
+- ADRs 0029, 0034, 0037.
+- `future/0063`, `0096`, `0119`, `0131`, `0153`, `0166`, `0167`.
+- Apple: the DTS forum thread 786171 (Secure Enclave access and the keychain);
+  `age-plugin-se` (prior art: a CryptoKit blob in a file).
+- The planning session of 2026-09-28/29: `.claude/recon-gortyn-6.md`; the
+  kickoffs above.

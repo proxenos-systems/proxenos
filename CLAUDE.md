@@ -29,8 +29,8 @@ Maintainer notes (stripped from agent context; visible on Read):
 ## Status (snapshot — `git log --oneline` is authoritative)
 
 **Open: none** — gortyn phases 1–5 CLOSED (`0.24.0`–`0.28.0`;
-`docs/prds/gortyn/`); the live factor channel (ADR 0034) the next candidate,
-unplanned.
+`docs/prds/gortyn/`); gortyn/phase-6 (Touch ID runtime approval on a local
+Mac, ADR 0034's screenless tier) PLANNED 2026-09-29, its design review next.
 Fleet at epoch 27 / grant seq 9 / 8 members, proxd seats loopback-only behind
 the mesh (the Windows seats still answer on :22); enforcement `on` at mac-dev
 — STANDING — off elsewhere, so the certs-only re-mint before the certs lapse
