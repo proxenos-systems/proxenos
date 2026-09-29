@@ -824,7 +824,13 @@ ruled one at a time. The kickoff's question number is in brackets.
       **REISSUED** row (old → new id, window, budget). Class, format,
       seat, subject, binding bytes and `human_in_loop` must match. That mark
       is on the RECORD, not in the binding (`mesh-cert/src/grant.rs:449-454`),
-      so conversion to standing remains REVOKED + ADDED. It renders
+      so conversion to standing remains REVOKED + ADDED. *Amended 2026-09-29
+      (the Codex round's Q09; the operator's ruling):* only UNIQUE one-to-one
+      matches pair. If a revoked record matches more than one added record,
+      or an added record more than one revoked, every record in that group
+      renders unpaired, so a pairing never makes a change read as no change.
+      The phone computes pairs from the signed records alone, never from the
+      composer's `reissue` mapping. It renders
       fingerprints in fixed-width chunks. These are two of `future/0131`'s
       remedies, fired by this phase's `GrantDiff.swift` edit (its trigger);
       its membership items stay open. 0131 called the pair RENEWED; the
@@ -1411,8 +1417,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     paired; a difference in any other payload field → unpaired), including
     identical binding bytes with `human_in_loop` changed from true to false:
     REVOKED + ADDED, never REISSUED; a standing record reissued with a new
-    window pairs. Pin the chunking separately (no
-    character outside the value).
+    window pairs. Ambiguity (Q09): one clean pair → one REISSUED card; two
+    revoked and two added that all match → four unpaired cards; one revoked
+    matching two added → three unpaired cards. Pin the chunking separately
+    (no character outside the value).
 - **P6-13 — the composer's `allowance` subcommands.**
   - `allowance new` (`--uses N` | `--unlimited`, both explicit) and
     `allowance reissue <old-id> --id <new-id>`, over the existing
@@ -2493,8 +2501,16 @@ gitignored kickoffs).
    would tolerate false stale readings). Where it landed: the area table,
    the normative notice text (dated), the flow's step 9, P6-8's note,
    P6-10, the flagship's read rule.
+9. **Q09 — RULED: (a), unique pairs only.** Records that differ only in
+   id, window and budget can match more than one partner (two allowances
+   for the same key and host, reissued together), and a cross pairing
+   could render a changed budget as "unchanged". The phone pairs only
+   unique one-to-one matches; every record in an ambiguous group renders
+   unpaired, in full. It computes pairs from the signed records alone,
+   never from the composer's mapping. Rejected: (b), deterministic pairing
+   by id or window (compact, but it can show a comparison nobody intended).
+   Where it landed: decision 11 (dated), P6-12.
 
-## References
 
 - The track's phases: [gortyn/phase-1](phase-1-capability-grant-model.md)
   (with its [ceremony runbook](phase-1-grant-ceremony-runbook.md)),
