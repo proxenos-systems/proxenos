@@ -512,6 +512,25 @@ ruled one at a time. The kickoff's question number is in brackets.
        when the remaining coverage is a human-in-loop record.
      - Only then does the request take the permit, and under it the entry
        spends and returns "spent, pending approval".
+     - *Amended 2026-09-29 (the Codex round's Q04; the operator's ruling).*
+       **Nothing from classification survives the wait.** Under the permit
+       the entry runs AFRESH against the live set (`GrantPlane` reads it per
+       call, `grant_plane.rs:575-590`), in `verify`'s full order with the
+       spend last. A standing record that now covers wins with no sheet;
+       nothing covering denies with the verifier's own reason (nothing
+       spent, no streak step); a different allowance that now covers is the
+       one spent, and its grant id goes into the challenge and the row.
+       After the answer and before forwarding, one lock read — no await, so
+       Q03's rule holds — re-checks that the spent grant id is still
+       installed and unexpired and that the set is not stale. If not, the
+       request is denied with the verifier's reason, `counted = true` for a
+       finite spend, the factor fields present, and the streak reset (a
+       human did approve). This refines Q03: the answer decides what the
+       human did; the re-check decides whether the authority still stands.
+       The row is unambiguous by construction: only an approval reaches
+       that check, so a VERIFIER reason on a `grant.denied` carrying factor
+       fields means "approved, then the authority lapsed", while declines,
+       timeouts, faults and withdrawals carry their own `approval_*` reason.
      - `Verdict` stays unchanged for inference egress, admission and the
        tenant. At `7f86d69b`, four production matches consume it (eight arms):
        `kernel/src/grant_plane.rs:633`, `daemon/src/grants/signing.rs:428`,
@@ -889,10 +908,14 @@ enrolled):
    `approval_timeout`, nothing spent) and spawns `proxenos-approval
    sign`, which answers `ready` once its key loads and LocalAuthentication can
    evaluate, or a typed fault → `approval_failed`, nothing spent.
-5. The entry admits the use, spending a finite allowance atomically; an
-   unlimited allowance needs no ledger call. Exhausted → `budget_exhausted`,
-   no sheet. A ledger error → `ledger_unavailable` with `grant_id` and no
-   `counted`, no sheet, and the sandbox's H2 streak advances (Q01). A deadline that passed during a successful finite spend →
+5. The entry runs afresh against the live set (Q04) and admits the use,
+   spending a finite allowance atomically; an unlimited allowance needs no
+   ledger call. Coverage that changed while the ask waited is honoured: a
+   standing record allows with no sheet, no coverage denies with the
+   verifier's reason. Exhausted → `budget_exhausted`, no sheet. A ledger
+   error → `ledger_unavailable` with `grant_id` and no `counted`, no sheet,
+   and the sandbox's H2 streak advances (Q01). A deadline that passed
+   during a successful finite spend →
    `approval_timeout`, `counted = true`, no sheet (review F6). Withdrawal
    during that spend leaves the use spent too, with no sheet (O1).
 6. proxd writes the request (a domain label, a fresh 32-byte nonce, a digest
@@ -903,7 +926,10 @@ enrolled):
    against the enrolled key → the sign proceeds. Cancel →
    `approval_declined`. The helper's answer line is the point of no return
    (decision 3, Q03): before it a withdrawal or the deadline wins; after it
-   the answer decides, and a later EOF affects only delivery. The deadline → the helper is killed, the sheet
+   the answer decides, and a later EOF affects only delivery. An approval is
+   forwarded only if the spent grant id is still installed, unexpired and
+   not stale (one lock read, Q04); otherwise the verifier's reason, with
+   the factor fields. The deadline → the helper is killed, the sheet
    dismissed → `approval_timeout`. A fault the evaluation reveals →
    `approval_failed`. After a successful finite spend, each outcome has
    `counted = true`; an unlimited allowance has `counted = false` throughout.
@@ -1366,7 +1392,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     standing uncounted, then standing counted, then human-in-loop; "needs
     approval" UNSPENT when only human-in-loop remains; under the permit, the
     spend and "spent, pending approval". `Verdict` and every other caller are
-    unchanged.
+    unchanged. The call under the permit is FRESH against the live set;
+    nothing from classification is carried but the enqueue deadline (Q04).
+    A second, non-spending read checks that a spent grant id is still
+    installed, unexpired and not stale; the daemon runs it after the answer.
   - The daemon reaches this entry through `GrantPlane`; it never assembles
     its own `VerifyCtx` or configured-versus-effective staleness policy.
     Preserve the context anti-fork in `invariants.md` §Factor-signed grant
@@ -1460,6 +1489,13 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     after a successful spend, each with its reason and `counted`;
     the `agent.request` row joins its connection's close row (`eof` vs
     `sandbox_closed`); the splice: `select!` around `try_spend` → a lost row.
+  - The authority after the wait (Q04). *Pin:* an allowance revoked or
+    expired while its ask is queued → the verifier's reason, nothing spent,
+    no streak step; a standing record installed while queued → allowed with
+    no sheet; a revocation or expiry during the sheet, then an approval →
+    the verifier's reason, `counted = true`, factor fields present, the
+    streak reset; a second allowance covering after the first is revoked →
+    the second is spent and named in the challenge and the row.
   - The point of no return (Q03): the helper's answer line. *Pin:* both
     orders at each boundary — EOF just before the answer → withdrawn; EOF
     just after a valid `ok` → `grant.allowed` plus a close row reading
@@ -2327,6 +2363,20 @@ gitignored kickoffs).
    decision, not a delivery, today. Rejected: (b), final only on delivery
    (it would record a real approval as withdrawn). Where it landed:
    decision 3 (dated), the flow's step 7, P6-21.
+5. **Q04 — RULED: (a), re-check twice, fail-closed.** Nothing from
+   classification survives the wait: under the permit the entry runs
+   afresh against the live set, spend last (a standing record that now
+   covers wins with no sheet; lost coverage denies with the verifier's
+   reason, unspent; a different allowance is the one spent). After the
+   answer, one lock read (no await) re-checks the spent grant id; a lapse
+   denies with the verifier's reason, `counted = true`, factor fields
+   present, streak reset. The operator weighed the new row shape — a
+   verifier reason carrying factor fields — and accepted it: it is
+   unambiguous by construction (only an approval reaches that check), and
+   naming it with a fifth local reason would cost a reason append and a
+   relay-exclusion change for a rare path. Rejected: (b), re-check at the
+   spend only (a sign up to one timeout after expiry). Where it landed:
+   decision 5 (dated), the flow's steps 5 and 7, P6-15, P6-21.
 
 ## References
 
