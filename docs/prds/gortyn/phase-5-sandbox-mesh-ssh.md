@@ -1,7 +1,7 @@
 # PRD: gortyn/phase-5 — sandbox → mesh SSH
 
-> **Status: BUILDING — decisions LOCKED 2026-09-26; 5.1 (the declaration,
-> INERT) and 5.2 (pins) built 2026-09-28 on sub-PR #410, and 5.3 (the branch)
+> **Status: CLOSED (2026-09-28 — gortyn/5.4, the real-fleet close; workspace
+> `0.28.0`).** Decisions LOCKED 2026-09-26; 5.1 (the declaration, INERT) and 5.2 (pins) built 2026-09-28 on sub-PR #410, and 5.3 (the branch)
 > the same day on sub-PR #411, into the integration branch `gortyn/phase-5`
 > (#409), close texts below; 5.3's ship gate, the code-complete security
 > review, ran 2026-09-28: no critical or major finding, every finding
@@ -12,7 +12,7 @@
 > — both live legs, the live cap measurement and the normative text — the
 > same day: verdict FINDINGS
 > ([`results/M5.4-real-fleet.md`](results/M5.4-real-fleet.md)), close texts
-> below; the phase closes at `0.28.0`.**
+> below; the phase closed at `0.28.0`.
 > **How it got here:**
 > - Drafted 2026-09-24 at the Hermes demo's close.
 > - Fable design review the same day (§Review: 17 findings, two blockers, all

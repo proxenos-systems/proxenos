@@ -1,26 +1,25 @@
 # gortyn — generation Γ phase plan (the factor-grant plane + fleet SSH)
 
-> **Status:** OPEN — track opened 2026-08-08. Phases 1–4 authored, vetted
-> against the tree, and landed (recast from the 2026-07-29 / 2026-08-06
-> drafts; phase 4 re-partitioned out of phase 3 on 2026-09-04: phase 3 is the
-> sandbox door, phase 4 is mesh agent forwarding + the joint demo); phases 1–4
-> CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on
-> 2026-09-15, `0.27.0` on 2026-09-23); **gortyn/phase-5 (sandbox → mesh SSH)
-> is
-> BUILDING**: chosen 2026-09-24, decisions locked 2026-09-26, the build on
-> the integration branch `gortyn/phase-5` from 2026-09-27.
-> `gortyn/phase-1` is
-> the producer every SSH phase consumes, and each consumed it on the real
-> fleet — phase 2's admission class, phase 3's signing class under the seq-4
-> ceremony that first carried `ssh-signing` grants, and phase 4's forwarded
-> signing and first live counted budget under the seq-5 ceremony, then G6's
-> in-flight revocation under the epoch-24 and epoch-25 ceremonies. The live
-> factor channel is the next candidate after gortyn/phase-5, unplanned; its ADR takes
-> gortyn/phase-4's as-built requester model and counted-budget evidence as inputs,
-> and gortyn/phase-5's sandbox requester shape.
+> **Status:** OPEN — track opened 2026-08-08. Phases 1–5 authored, vetted
+> against the tree, and landed (phases 1–4 recast from the 2026-07-29 /
+> 2026-08-06 drafts; phase 4 re-partitioned out of phase 3 on 2026-09-04:
+> phase 3 is the sandbox door, phase 4 is mesh agent forwarding + the joint
+> demo; phase 5 drafted from the Hermes demo's roadmap on 2026-09-24); phases
+> 1–5 CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on
+> 2026-09-15, `0.27.0` on 2026-09-23, `0.28.0` on 2026-09-28); no phase is
+> open. `gortyn/phase-1` is the producer every SSH phase consumes, and each
+> consumed it on the real fleet — phase 2's admission class, phase 3's
+> signing class under the seq-4 ceremony that first carried `ssh-signing`
+> grants, and phase 4's forwarded signing and first live counted budget under
+> the seq-5 ceremony, then G6's in-flight revocation under the epoch-24 and
+> epoch-25 ceremonies, then phase 5's sandbox-widened admission records and
+> the first signing records to serve a sandbox under the epoch-27 / seq-9
+> ceremony. The live factor channel is the next candidate, unplanned; its ADR
+> takes gortyn/phase-4's as-built requester model and counted-budget evidence
+> as inputs, and gortyn/phase-5's sandbox requester shape.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
-> to ten) — phase-4 is NOT the generation close. Stated intent: gortyn stays
+> to ten) — phase-5 is NOT the generation close. Stated intent: gortyn stays
 > materially smaller than byzantion.
 >
 > **Related:**
@@ -154,7 +153,7 @@ forward risk (a `/1` wire that a prompt later invalidates) is closed by five
 normative conditions in the PRD's locked decision 1; the reverse risk has no
 such fix. No track reshape, so no ADR.
 
-### gortyn/phase-5 — sandbox → mesh SSH — **BUILDING** ([PRD](phase-5-sandbox-mesh-ssh.md); 5.3's [code security review](phase-5-code-security-review.md))
+### gortyn/phase-5 — sandbox → mesh SSH — **CLOSED (`0.28.0`)** ([PRD](phase-5-sandbox-mesh-ssh.md); 5.3's [code security review](phase-5-code-security-review.md))
 
 A sandboxed agent reaches a fleet seat over SSH:
 - a recipe declares `<uuid>.mesh`;
@@ -165,6 +164,11 @@ A sandboxed agent reaches a fleet seat over SSH:
 - admission stays the dialing seat's `ssh-admission` grant.
 
 Drafted from the Hermes demo's roadmap (2026-09-24, `results/hermes-demo.md`).
+Built as gortyn/5.1–5.4 on the integration branch `gortyn/phase-5` (#409),
+closed at `0.28.0` on 2026-09-28 with verdict FINDINGS: every hard case
+matched on both live legs, and the live peak of 1 keeps the cap at 4;
+decision 12's `$HOME`-alias hypothesis failed, and its `-F` form is the
+documented answer (`results/M5.4.jsonl` + `M5.4-real-fleet.md`).
 
 *Decisions locked 2026-09-26* (the PRD's §Locked decisions):
 - **Surface.** No new wire field, IPC tag, capability tag, audit kind or proto
@@ -195,7 +199,7 @@ that the live channel's prompt should be designed with in hand, the
 
 ## Candidate later phases (unnumbered — candidates, not commitments)
 
-- **Live factor channel** (next after gortyn/phase-5) — the prompt-class / mint-on-demand round trip to
+- **Live factor channel** (the next candidate) — the prompt-class / mint-on-demand round trip to
   the phone. Deliberately NOT in phases 1–3: Proxenos Root's bounded egress
   and file-based ceremony I/O are load-bearing invariants, so a live channel
   is its own designed phase with its own ADR. Entry gate: the standing-grant
