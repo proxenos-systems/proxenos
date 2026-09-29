@@ -2029,7 +2029,30 @@ records'; this block re-derives none of them.*
   staged rsync (`future/0163`), and a proxd restart over the mesh drops
   the ssh that asked for it (`future/0164`).
 
-*The Codex round on this block and the record:* (to be filled by the round.)
+*The Codex round on this block and the record (2026-09-28, GPT-6 Astra in
+the Codex TUI; the brief, report and questions are the gitignored
+`.claude/codex-{brief,report,questions}-422.md` in the close worktree):*
+- **The first pass answered BLOCK, with 13 findings.** None was a code
+  defect.
+  - Three were validator escapes, each green while broken: the cap's
+    ordering; a flow join that was unbounded, or borrowed from a later
+    login; and equal-byte host-door traffic.
+  - Ten were text overstatements: the target's admission count read as
+    stream identity; the revocation trail's exact N; a key being listed
+    versus being offered; the destination at identities time; the local
+    unpinned refusal cited for a served-key mismatch; a systemd option;
+    recipe cleanup the transcripts do not show; a headline's dropped
+    qualifiers; the instrument's re-derivation claim; and the ceremony
+    window's scope.
+- **Every finding was fixed on the branch:** `4831a0cf`, the validator,
+  with 13 new self-test mutations and the derivation unchanged; and
+  `4bb0098f`, the text.
+- **The round answered CLEAR at `4bb0098f`.** Its other checks held,
+  including that posture `on` binds for a sandbox's whole life: a disarm is
+  a restart, and no sandbox keeps a registered branch across one.
+- **How the commits landed.** The Codex sandbox keeps `.git` read-only even
+  as a writable root, so the operator authorized an escalation for
+  `git add` and `git commit` only.
 
 ## Evidence plan
 
