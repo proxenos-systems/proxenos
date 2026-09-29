@@ -183,6 +183,13 @@
    NetworkPolicy type lattice stays type-modeled and unwired — the CONNECT
    egress proxy is not on this path and is never modified; the bridge is mesh
    plumbing.)
+   *Pointer (2026-09-28, gortyn/phase-5), superseding this note rather than
+   editing it:* gortyn/3.2 has since wired `Protocol::Ssh` (ADR 0037), and
+   gortyn/phase-5 put the egress proxy on this path. A sandbox's CONNECT to a
+   declared `<uuid>.mesh` seat now reaches this bridge through the proxy's
+   `.mesh` branch. "Mesh or nothing" holds there too: the proxy claims the
+   whole `.mesh` suffix and never resolves it. See
+   `phase-5-sandbox-mesh-ssh.md` and ADR 0037's amendment.
 
 ## Increments and gates
 

@@ -170,7 +170,12 @@ does not mint them. So `recipe_launch`
    template-seeded; re-checked at every agent request, including requests on
    an existing connection, before any upstream contact or signing verdict.
    Revocation refuses that next request and closes its client connection.
-5. After create: `SandboxExec` scoped to the created sandbox's NAME, used for
+5. **`SshDial`** (gortyn/5.1 P5-1b) iff the recipe declares `<uuid>.mesh`
+   fleet seats: ONE session-bound instance (tag 27) over exactly those seats,
+   canonical and deduplicated. Its id reaches the sandbox's egress
+   registration in-process, never through a spec or wire field, and the
+   proxy's `.mesh` branch re-checks it per CONNECT (§"Declaring a fleet seat").
+6. After create: `SandboxExec` scoped to the created sandbox's NAME, used for
    the setup command and returned for the interactive entrypoint exec.
 
 This is the ADR-0007 scoped-minting pattern (the credential broker and the
@@ -195,15 +200,101 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
 
 **Failure semantics** (deliberate, documented in the module):
 
-- A failed create after the two pre-issues leaves two session-bound,
-  caller-owned capabilities behind — harmless (they cascade-revoke at session
-  close), not compensated.
+- A failed create REVOKES every pre-issue before the error returns (the
+  gortyn/5.3 security review's U2, the operator's ruling). This is best
+  effort: a revocation that fails is logged and the rest still run, and
+  session close is the backstop. A failure BEFORE the create (a credential
+  handle, say) leaves what was already pre-issued to cascade at session
+  close. Pinned by `a_failed_create_revokes_the_launchs_pre_issues` and
+  `a_failed_create_revokes_every_kind_of_pre_issue`.
 - A failed setup command leaves the CREATED sandbox behind: the error carries
   its id, the caller holds the lifecycle capability to destroy it, and the
   evidence is worth more than the tidiness.
-- `recipe.launched` is emitted ONLY on a fully-provisioned launch; the partial
-  trail (`capability.issued` × N + `sandbox.created`) plus the returned error
-  is the failure record.
+- `recipe.launched` is emitted ONLY on a fully-provisioned launch. The failure
+  record is the returned error plus the partial trail:
+  - `capability.issued` × N;
+  - then `capability.revoked` × N for a failed create (unattributed,
+    `future/0156`), or `sandbox.created` for a failed setup.
+
+### Declaring a fleet seat (gortyn/phase-5)
+
+A recipe can reach another fleet seat's sshd from inside its sandbox. The
+bytes ride the ONE egress path (in-guest relay → the per-sandbox egress
+proxy), and the proxy dials the seat over the mesh by MEMBERSHIP, never DNS.
+The full argument is invariants.md §Sandboxing's byte-stream bullet; this
+section is how to use it.
+
+**Declare the seat, then log in with its typed name.** The destination is the
+seat's device uuid under `.mesh`, declared for `ssh`. The shape rule allows
+exactly one canonical uuid, protocol `ssh`, port 22 and no glob; a bad row
+refuses at register. The login is `ssh user@<uuid>.mesh`: the injected
+`ProxyCommand` carries it to the proxy, and the injected `known_hosts` holds
+the seat's pinned host keys.
+
+```bash
+proxenos-test-client recipe register --name leg-a --agent-brokering \
+  --ssh c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh      # odin-dev
+# inside the sandbox:
+ssh dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 'hostname'
+```
+
+**What must already hold** (each has its own refusal, so a missing one is
+named, not silent):
+- **The dialing seat is armed `on`.** A recipe declaring a seat launches only
+  there; at `off` or `audit` the launch refuses `bad_request` naming the
+  posture (`docs/prds/gortyn/phase-1-grant-arming-runbook.md`).
+- **The seat is pinned on the host.** Dial it once from the host
+  (`ssh <uuid>.mesh`, which pins its host keys), then relaunch. An unpinned
+  seat WARNs at create and its CONNECT refuses `403 mesh_seat_unpinned`; the
+  branch never pins.
+- **The grants exist.** On the dialing seat, an `ssh-signing` record binds
+  the key, the user and the seat's host keys; the target holds an
+  `ssh-admission` record for the dialing seat; and the key is in the user's
+  `authorized_keys` there. Without the signing record the sign refuses
+  `no_matching_grant` although sshd accepts the key.
+
+**Launch from a session that stays open.** The pre-issued `NetworkPolicy` and
+`SshDial` are bound to the launching session (`future/0073`). Use the app,
+`recipe launch --exec` (one IPC session across every step), or launch and
+attach from one process. A one-shot CLI launch leaves the sandbox up with
+its egress refused `capability_revoked` and one WARN per capability.
+
+**At most four `.mesh` streams at a time per sandbox.** A fifth is
+`403 mesh_stream_limit` until one closes (`MESH_STREAM_LIMIT`; `remote-gate`
+peaks at 1).
+
+**`remote-gate` from a sandbox** needs three things:
+- `FLEET_LINUX_HOST=dustin@<uuid>.mesh`;
+- a `tools/fleet/fleet.env` in the sandbox's clone, because the script
+  sources the file before reading the variable (`future/0163`);
+- `rsync` in the guest. gortyn/5.4 staged Debian trixie's arm64 `rsync` and
+  the one missing library (`libpopt.so.0`) into the harness folder and put
+  it on `PATH`; a pixi route is unverified.
+
+**A host alias.** `~/.ssh/config` under `HOME=/harness` is NOT read. OpenSSH
+reads the passwd home, `/root`, which is read-only (sandboxing.md; gortyn/5.4
+observed it on AVF). Use `ssh -F` with a file that holds the alias FIRST and
+then includes the system config, so the injected `ProxyCommand`,
+`known_hosts` and `IdentityAgent` still apply:
+
+```
+Host odin-dev
+  HostName c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+  User dustin
+
+Include /etc/ssh/ssh_config
+```
+
+Then `ssh -F /harness/ssh-alias.conf odin-dev`. An alias the guest names
+directly (`CONNECT odin-dev:22`) is refused `destination_not_in_policy`: only
+the typed `<uuid>.mesh` name is declared.
+
+**What the target sees.** Its admission row names the DIALING SEAT, never the
+sandbox (`future/0166`), so one `ssh-admission` record admits the operator's
+host dial and every declaring sandbox alike. The dialing seat's own flow row
+names the sandbox. At `on`, the brokered agent lists every covered key, so
+the guest offers each one to the seat. Only the key a record binds to that
+seat and user is signed for (`future/0162`).
 
 ## The IPC surface and the CLI
 
@@ -606,9 +697,10 @@ in. The guest login is a separate grant; the host's stays as it is.
   well work — guest root owns its virtio-fs files (`0:0 700` as created) and
   a socket binds there — but ssh ControlMaster needs a real tmpfs
   (`future/0151`).
-- `remote-gate` cannot run from a sandbox until fleet seats are reachable from
-  one (the sandbox → mesh SSH candidate, `docs/prds/gortyn/README.md`) and the
-  guest has rsync.
+- `remote-gate` runs from a sandbox since gortyn/phase-5
+  (§"Declaring a fleet seat"). It needs a hand-written `fleet.env` and a
+  staged `rsync` (`future/0163`), and it PASSED `fast` from AVF to odin-dev
+  at gortyn/5.4.
 
 **Recorded run (2026-09-25, mac-dev, AVF, proxd `928e69b` / 0.27.1, app
 `1755b2da`, enforcement `on`, Claude Code 2.1.282).** The recipe was registered

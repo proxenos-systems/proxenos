@@ -1514,7 +1514,9 @@ message JobProto {
 //
 // The refusal ladder answers Error BEFORE any switch, in this order:
 // bad_request (target_device_uuid not a uuid; target_service not in the
-// closed vocabulary) → unavailable (the dial seam is unset: mesh off, or the
+// closed vocabulary) → bad_request (the target is this seat's own device,
+// gortyn/5.3 P5-15; a seat that cannot name itself skips the rung) →
+// unavailable (the dial seam is unset: mesh off, or the
 // pin store is unset) → the SshDial capability check (its own codes) →
 // not_found (the seat is not in the installed authorized set) →
 // unavailable (dial failure) → permission_denied (the target's admission
@@ -1523,7 +1525,10 @@ message JobProto {
 // project-authored `unregistered_refusal_reason`) → internal (protocol
 // fault) → permission_denied (host-key pin mismatch: the message names the
 // seat, the pinned-at time, the pin file and the `ssh-keygen -R` remedy;
-// the dialed stream is dropped pre-splice) → the OK.
+// the dialed stream is dropped pre-splice) → the OK. The egress `.mesh`
+// branch (gortyn/phase-5) runs the same dialer, capability class and pin
+// store from the proxy, with ONE trust divergence — it refuses an unpinned
+// seat and never pins — and its own precedence (invariants.md §Mesh).
 //
 // Post-switch contract: chunks are ≤ 64 KiB in BOTH directions (an oversize
 // stdin_chunk ends the relay with closed{reason: "error"}; the client half
