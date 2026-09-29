@@ -251,11 +251,13 @@ ruled one at a time. The kickoff's question number is in brackets.
        helper is missing, crashed, mismatched or returned a signature that
        does not verify. A fault the helper reports BEFORE the spend spends
        nothing (decision 5's readiness step, review F1);
-     - `approval_withdrawn`: the ask ended with no human answer and before
-       its timeout because the CALLER went away (client EOF, a cancelled
-       connection) or the SEAT is stopping (daemon shutdown). It covers every
-       stage after the ask is classified "needs approval" — queued, at
-       readiness, or during the sheet — and `counted` says whether a use was
+     - `approval_withdrawn`: the ask ends before proxd reads the helper's
+       answer because the CALLER went away (client
+       EOF, a cancelled connection) or the SEAT is stopping (daemon shutdown).
+       Q03 below orders a simultaneously ready withdrawal and deadline.
+       It covers every stage after the ask is classified "needs approval" —
+       queued, at readiness, or during the sheet — and `counted` says
+       whether a use was
        spent (`false` before a spend, `true` after a successful finite-budget
        spend; an unlimited allowance remains `false`).
      - *Amended 2026-09-29 (the design review's O1; the operator's ruling).*
@@ -281,10 +283,12 @@ ruled one at a time. The kickoff's question number is in brackets.
        pure `p256` verify with no await, so nothing races it. A later EOF
        or stop affects delivery only, and the connection's close row says so
        (`eof` or `sandbox_closed`), as for a standing allow today. So
-       `grant.allowed` with `human_in_loop` means a human approved, never
-       that a signature was delivered. The ask's row is written by the
-       detached verdict task on the door's work tracker, and the close row by
-       `serve`'s epilogue, which runs on a stop or an EOF (`agent.rs:748-752`);
+       a NON-ADVISORY `grant.allowed` with `human_in_loop` means a human
+       approved, never that a signature was delivered. An advisory allow at
+       `audit` is O5's would-have-asked outcome, with no human answer. The
+       ask's row is written by the detached verdict task on the door's work
+       tracker, and the close row by `serve`'s epilogue, which runs on a
+       stop or an EOF (`agent.rs:748-752`);
        a panic that skips the epilogue is the residual every door already
        has.
      
@@ -337,10 +341,11 @@ ruled one at a time. The kickoff's question number is in brackets.
      finite spend records `true`; a known unspent exit records `false`.
      A ledger error must not be treated as proof that no use was consumed.
 
-     **The budget position is derived from the chain** — the `counted` rows
-     for that grant id since its install — with NO ledger read. The frozen
-     `GrantLedger::try_spend` seam (`proxenos-grants/src/ledger.rs:29-57`) is
-     widened once, by `future/0119`, not here.
+     **Recorded spends are derived from the chain** — the `counted` rows
+     for that grant id, with Q01's lower-bound qualification below — and NO
+     ledger read. The frozen `GrantLedger::try_spend` seam
+     (`proxenos-grants/src/ledger.rs:29-57`) is widened once, by
+     `future/0119`, not here.
      - *Amended 2026-09-29 (the Codex round's Q01; the operator's ruling).*
        The chain gives RECORDED spends, a lower bound on the uses consumed,
        not an exact balance; the ledger stays the authority. It can only
@@ -473,11 +478,16 @@ ruled one at a time. The kickoff's question number is in brackets.
        in force (decision 3) — no sheet, no spend, no new reason. Any
        approval from that sandbox resets it. Per sandbox and in memory: one
        sandbox's backoff never delays another's (H1), and it ends with the
-       sandbox. An unattended first hour spends ~10 uses, then ~7 an hour.
-       The multiplier, base and cap are internal constants, changeable in any
-       release; the field keeps rows written under older constants
-       unambiguous. The cost: a legitimate sandbox that asked while the
-       operator was away can wait up to one cap for its next sheet.
+       sandbox. With every sheet lasting the full 30 s timeout, the first
+       unattended hour admits 10 sheets, then about 7 an hour. Q10 also
+       counts faster exits: immediate non-approvals permit 11 acquisitions
+       in the first hour and 7.5 an hour at the cap; pre-readiness faults
+       show no sheet and spend nothing. These are per-sandbox schedules,
+       not a bound on audit rows. The multiplier, base and cap are internal
+       constants, changeable in any release; the field keeps rows written
+       under older constants unambiguous. The cost: a legitimate sandbox
+       that asked while the operator was away can wait up to one cap for its
+       next sheet.
        Rejected: refusing during backoff (a new reason, and a loop re-asks at
        wire speed — H3); a seat-wide backoff (a hostile sandbox would back off
        its neighbours); a decline demoting the sandbox for life (no help when
@@ -691,7 +701,7 @@ ruled one at a time. The kickoff's question number is in brackets.
      - `off`: unchanged (unevaluated).
      - `audit`: NO sheet. The sign proceeds with an advisory "would have
        asked" row (O5), and the app shows a cue.
-     - `on`: the recipe's axis decides.
+     - `on`: the held capability's axis decides (Q05 below).
    - **The axis.** Tag 28 (`agent_brokering`) gains `approval: deny | prompt`:
      - recipe-declared (recipe field 27, `proto/recipes.proto:123-129` —
        calibration);
@@ -729,9 +739,10 @@ ruled one at a time. The kickoff's question number is in brackets.
      
      A per-recipe `auto` value is deferred to egress elevation (the
      operator's example was domains).
-   - **Why per recipe and not per grant.** The requester is the SEAT
-     (phase-5's attribution limit, `future/0166`), so a grant cannot name a
-     sandbox. The recipe is the per-sandbox unit.
+   - **Why a per-sandbox capability and not a grant field.** The requester
+     is the SEAT (phase-5's attribution limit, `future/0166`), so a grant
+     cannot name a sandbox. The recipe declares the capability at launch;
+     raw creation may supply it too (Q05).
    - **Phase-4's peer rule, re-read** (Q7's last bullet). A PEER requester
      is enforced at every posture (phase-4 decision 4). That is unchanged: the
      tenant never prompts (decision 2).
@@ -983,10 +994,10 @@ enrolled):
    during a successful finite spend →
    `approval_timeout`, `counted = true`, no sheet (review F6). Withdrawal
    during that spend leaves the use spent too, with no sheet (O1).
-6. proxd writes the request (a domain label, a fresh 32-byte nonce, a digest
-   of the complete sign request including its flags, the grant id and the
-   sandbox id — the exact encoding is 6.1's) and the sheet text (from
-   daemon-side records) to the helper.
+6. proxd writes the request (a domain label, the `ssh-sign` operation kind,
+   a fresh 32-byte nonce, a digest of the complete sign request including
+   its flags, the grant id and the sandbox id — P6-2; the exact encoding is
+   6.1's) and the sheet text (from daemon-side records) to the helper.
 7. The sheet shows. A touch → the Secure Enclave signs → proxd verifies
    against the enrolled key → the sign proceeds. Cancel →
    `approval_declined`. The helper's answer line is the point of no return
@@ -1003,9 +1014,11 @@ enrolled):
    client EOF is watched from classification through both queues, backoff,
    readiness and the sheet (`SignPending` borrows `&mut Connection`,
    `connection.rs:517-535`; pipelined bytes go to a side buffer); shutdown
-   watches `AgentBroker.shutdown` over those waits. Each dismisses the
-   sheet, NEVER records an approval, and still writes the ask's row —
-   `approval_withdrawn`, with decision 3's `counted` (O1). *Amended
+   watches `AgentBroker.shutdown` over those waits. Before proxd reads the
+   helper's answer, withdrawal dismisses the sheet and writes the ask's row
+   as `approval_withdrawn`, with decision 3's spend accounting (O1). After
+   the answer, Q03/Q04 decide the row; a later EOF or stop affects delivery
+   only and never rewrites an approval as withdrawn. *Amended
    2026-09-29 (the Codex round's Q11; the operator's ruling — was "well
    inside launchd's default ExitTimeOut", unmeasured):* on SIGTERM the
    sheet is dismissed and every ask's row is written by the drain before
@@ -1017,8 +1030,9 @@ enrolled):
    in-flight ask on mac-dev (P6-21). An explicit `ExitTimeOut` goes into the
    app and selfhost plists only if that measurement comes near the default.
    A SIGKILL before the drain ends loses the row, never the ledger's
-   fail-closed spend; Q01's recorded-spends lower bound covers it. Cancellation bounds the cancellable waits,
-   never `try_spend`, which is not cancellation-safe (`verify.rs:607-611`).
+   fail-closed spend; Q01's recorded-spends lower bound covers it.
+   Cancellation bounds the cancellable waits, never `try_spend`, which is
+   not cancellation-safe (`verify.rs:607-611`).
    Withdrawal observed during a spend is retained while that spend finishes;
    a successful spend is still counted, and no sheet is then raised.
 9. The row (`grant.allowed` or `grant.denied`) carries decision 3's fields;
@@ -1319,11 +1333,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     1, the factor kind, the policy, the SEC1 public key, the Secure Enclave
     blob, the creation time. Written by `proxenos-approval enroll`, mode 0600.
   - proxd reads it with `lstat` (no symlink), checks mode and owner, and
-    treats absent or malformed as NO factor (not askable: the door still
-    lists a human-in-loop key, with the "some uses are not available to
-    this sandbox" comment, and refuses a request for it `prompt_unavailable` — O6, RULED;
-    review G3); a present file whose key is invalidated is `approval_failed`
-    at the ask.
+    treats absent or malformed as NO factor (not askable: at `on` the door
+    still lists a human-in-loop key, with the "some uses are not available
+    to this sandbox" comment, and refuses an approval-only request for it
+    `prompt_unavailable` — O6, Q06, RULED; review G3). At `off` and `audit`
+    the plain comments remain (P6-7). A present file whose key is invalidated
+    is `approval_failed` at the ask.
   - *Pin:* a table over absent, symlinked, wrong mode, wrong owner,
     malformed, valid.
 - **P6-4 — the factor-kind set.** An append-only Rust set with one member,
@@ -1405,10 +1420,14 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P6-9 — delivery, the container tier.**
   - The daemon writes `agent-refusal` into the sandbox's control dir
     (`<state_dir>/sandbox-sockets/<id>`, bound read-only at `/run/proxenos`):
-    tmp + rename, `O_NOFOLLOW`, mode 0644.
+    tmp + rename, `O_NOFOLLOW`, mode 0644. Complete the write, or establish
+    that the current line is byte-identical (P6-8), before answering the
+    refusal (Q07); setting the VM slot alone is not a container write.
   - *Pin:* two sandboxes, two notices, no crossing; a guest write attempt
-    fails (the RO bind); on the REAL Linux gate (`tools/fleet/remote-gate`),
-    since the privileged tier false-passes on macOS.
+    fails (the RO bind); hold the host writer before rename and prove the
+    refusal has not yet been answered; on the REAL Linux gate
+    (`tools/fleet/remote-gate`), since the privileged tier false-passes on
+    macOS.
 - **P6-10 — delivery, the VM tiers.**
   - A new `SandboxControlFrame` tag 18 carrying the line. *Amended
     2026-09-29 (the Codex round's Q07; the operator's ruling — was
@@ -1431,9 +1450,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - HCS: no agent door, nothing sent.
   - *Pin:* frame → file on each VM tier; the unknown-tag compatibility test;
     a symlink planted at the temp and final names is never followed; a
-    notice flood interleaved with exec traffic (no exec frame waits on a
-    notice, and the guest ends on the NEWEST notice); the control channel
-    still compiles and stays dead-code-clean on Windows (HCS sends nothing).
+    notice flood interleaved with exec traffic (notices consume no FIFO
+    capacity, pending notices collapse to the newest value, and the guest
+    ends on that value). The shared connection still serializes writes
+    (`control_channel.rs:335-340`): the slot does not promise zero delay
+    behind a notice already being sent. The control channel still compiles
+    and stays dead-code-clean on Windows (HCS sends nothing).
     `M6.2.jsonl` records the notice on AVF and Firecracker; the container
     notice is expressed by P6-9's real Linux gate (§Evidence plan).
 
@@ -1453,8 +1475,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     differ in nothing but id, window and budget: class, format, seat,
     subject, binding bytes and `human_in_loop` must match. The pair is ONE
     REISSUED row (old → new id, window, budget), for standing records and
-    allowances alike; fingerprints render in
-    fixed-width chunks of four or eight with no layout-inserted character.
+    allowances alike. Pair only the existing REVOKED and ADDED partitions:
+    a carried id stays CHANGED or unchanged (`GrantDiff.swift:95-124`),
+    with CHANGED's field-level rows intact. Preserve an added id's existing
+    previously-revoked history on a paired card too (`:31-38`, `:108-112`).
+    Fingerprints render in fixed-width chunks of four or eight with no
+    layout-inserted character.
   - iOS has no CI lane: the tests run by hand (the xctestrun path), and
     screenshots of a reissue and a chunked fingerprint go in `M6.3.jsonl`'s
     transcripts.
@@ -1464,17 +1490,23 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     REVOKED + ADDED, never REISSUED; a standing record reissued with a new
     window pairs. Ambiguity (Q09): one clean pair → one REISSUED card; two
     revoked and two added that all match → four unpaired cards; one revoked
-    matching two added → three unpaired cards. Pin the chunking separately
-    (no character outside the value).
+    matching two added → three unpaired cards. A same-id edit remains
+    CHANGED; a unique pair whose new id was previously revoked retains that
+    history. Pin the chunking separately (no character outside the value).
 - **P6-13 — the composer's `allowance` subcommands.**
   - `allowance new` (`--uses N` | `--unlimited`, both explicit) and
     `allowance reissue <old-id> --id <new-id>`, over the existing
     `compose-request` path. Reissue never generates an id (Q08); it refuses
     an id already in the installed set and any change but id, window and
-    budget.
+    budget. Resolve the old record and check the new id against the
+    `--installed-grants` input used by `compose-request`
+    (`mesh_root.rs:381-405`); reissue requires that input and an existing old
+    id. Omit/add does not relax narrow-only checks on ids carried forward.
   - CI only `cargo check`s the composer (`ci.yml:197-209`), so its tests run
     by hand and are recorded.
-  - *Pin:* composer tests for each action and each refusal.
+  - *Pin:* composer tests for each action and each refusal, including a
+    missing installed set, an absent old id, an already-installed new id,
+    and a same-id widening still refused by `enforce_narrow_only`.
 - **P6-14 — the app cue and the operator docs.**
   - At `audit`, the Grants pane says human-in-loop allowances are
     auto-approved and logged (`GrantsPane.svelte:218`, :426).
@@ -1546,9 +1578,18 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - O2's read is part of this item: the existing capability check's pass
     reports the held grant (or its axis) from the same judgment. Its
     constructor stays private; no second engine check or later `get()` read.
+  - Raw create preserves the supplied capability's axis. Its mount carries
+    a capability ID, not a second approval value (`sandbox.proto:103-110`);
+    `check_supplied_capability_value` checks ownership and the grant's
+    value (`sandbox_create.rs:140-169`, `:641-659`). Presence admits either
+    rung, but a `deny` grant cannot satisfy a `prompt` requirement or
+    attenuate to `prompt`. The door reads the held rung via O2; create must
+    not substitute the recipe default or upgrade a supplied `deny`.
   - *Pin:* proptest + table twins of the order; an old blob decodes to
     `deny`; the recipe codec tests; the pre-issue test; one capability check
-    yields the rung it judged, without a probe denial or a later-read race.
+    yields the rung it judged, without a probe denial or a later-read race;
+    raw-created sandboxes with `deny` and `prompt` preserve those values,
+    and `deny` cannot satisfy or attenuate to `prompt`.
 - **P6-19 — the tenant, unchanged.**
   - A peer's request never reaches the approval entry; prompt-only keys stay
     withheld from peers; `retains_key` stays standing-only.
@@ -1594,10 +1635,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     queues, backoff, readiness and the sheet. Cancellation bounds those
     waits, NEVER the spend. A withdrawal during a spend is retained until
     the spend finishes; a successful finite spend remains counted and no
-    sheet follows. Each withdrawal dismisses any sheet, never records an
-    approval, and writes `approval_withdrawn` (O1), with decision 3's
-    `counted`: true after a successful finite spend, false before spending
-    or for an unlimited allowance.
+    sheet follows. A withdrawal before the helper's answer dismisses any
+    sheet and writes `approval_withdrawn` (O1, Q03). With a known spend
+    result, `counted` is true after a successful finite spend, false before
+    spending or for an unlimited allowance (decision 3). After the answer,
+    a later EOF or stop affects delivery only; it does not replace the
+    outcome decided by Q03/Q04.
   - *Pin:* EOF mid-sheet, shutdown mid-sheet, EOF in either queue, during
     backoff and at readiness, cancel before the permit, cancel during and
     after a successful spend, each with its reason and `counted`;
@@ -1610,9 +1653,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     expired while its ask is queued → the verifier's reason, nothing spent,
     no streak step; a standing record installed while queued → allowed with
     no sheet; a revocation or expiry during the sheet, then an approval →
-    the verifier's reason, `counted = true`, factor fields present, the
-    streak reset; a second allowance covering after the first is revoked →
-    the second is spent and named in the challenge and the row.
+    the verifier's reason, `counted = true` for a finite spend (`false` for
+    an unlimited allowance), factor fields present, the streak reset; a
+    second allowance covering after the first is revoked → the second is
+    spent and named in the challenge and the row.
   - The point of no return (Q03): the helper's answer line. *Pin:* both
     orders at each boundary — EOF just before the answer → withdrawn; EOF
     just after a valid `ok` → `grant.allowed` plus a close row reading
@@ -1625,22 +1669,34 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     human-in-loop coverage lookup. An empty `keys()` result at this posture
     is not an empty identities answer (`agent.rs:282-291`, `:314-320`;
     `identities.rs:193-228`).
-  - **Listing (O6, RULED 2026-09-29: (a), with the per-sandbox comment;
-    review F2).** The identities answer lists every key a human-in-loop
-    record covers — askable or not — AFTER the standing-covered keys, with
-    P6-7's comment for this sandbox (askable or "not available"). *Amended
+  - At `audit`, preserve the advisory listing: all plain upstream keys in
+    upstream order, with fingerprint comments, including uncovered keys.
+    The evaluated verdict is advisory (P6-23); no approval pointer or
+    three-tier filtering is applied (Q06).
+  - **Listing at `on` (O6, RULED 2026-09-29: (a), with the per-sandbox
+    comment; review F2).** The identities answer lists every key a
+    human-in-loop record covers — askable or not — AFTER the
+    standing-covered keys, with P6-7's comment for this sandbox (askable or
+    "not available"). *Amended
     2026-09-29 (Q13, ruled):* in three tiers — keys only standing records
     cover, then keys both cover, then keys only allowances cover — upstream
     order within a tier; the tiers come from the two coverage reads
-    (standing only, both, allowance only). The order is a preference, not a
-    guarantee: the verifier's standing-first rule is per request. A
-    stock client then tends to try standing coverage first, and a key that cannot be
-    asked (axis `deny`, no factor) is REFUSED `prompt_unavailable` with the
-    notice written, instead of silently withheld: decision 7's "blocked, and
+    (standing only, both, allowance only). Coverage does not read a budget:
+    an exhausted standing record still puts its key in a standing tier
+    (`verify.rs:753-759`, `:822-875`). The order is a preference, not a
+    guarantee of remaining uses or of coverage for the requested operation.
+    The verifier's standing-first rule is per request. A stock client then
+    tends to try standing coverage first, and an approval-only request for
+    a key that cannot be asked (axis `deny`, no factor) is refused
+    `prompt_unavailable` with the notice written, instead of silently
+    withheld: decision 7's "blocked, and
     it says so" and decision 2's legible refusal both need a refusal to exist.
   - **Two coverage reads**, the tenant's split (`mesh_agent.rs:40-52`): the
     identities answer is one read and the sign pre-check's named keys the
-    other, so an explicit request for a covered-but-unaskable key reaches the
+    other. The identities read must retain separate standing and
+    human-in-loop membership to distinguish all three tiers; the existing
+    union of named keys alone cannot identify mixed coverage. An explicit
+    request for approval-only coverage that is unaskable reaches the
     verdict's `prompt_unavailable`, never the pure core's `key_not_covered`
     (`connection.rs:389-402`).
   - The broker's `Coverage` carries the human-in-loop keys and the P6-7
@@ -1650,7 +1706,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     comment, and the verdict for an explicit request); a revoked tag 28
     refuses before any sheet; Q13's case — key A standing for `sshsig` and
     an allowance for `userauth`, key B standing for `userauth` — lists B
-    before A.
+    before A; exhausting B's counted standing record does not move its
+    tier, and its sign verdict still reports exhaustion. At `audit`, an
+    uncovered plain key remains listed in upstream order without a pointer.
 - **P6-23 — posture.**
   - `off` unchanged. `audit`: no sheet; the sign proceeds; the advisory
     "would have asked" row, spending one use as an ask would (O5, RULED).
@@ -1746,7 +1804,7 @@ rule "not optional", and the wait is minutes).
 | `results/M6.0.jsonl` + transcripts | The spike: G1–G8 on mac-dev — what macOS does from a LaunchAgent, the failure taxonomy, and the numbers (latency, hold tolerance) later decisions derive from | 1 + 2 |
 | `results/M6.1.jsonl`–`M6.4.jsonl` | The per-item splices the close texts cite, pinned to the head they ran on; `M6.1` also the real enroll + touch from a `branch-bundles.yml` run (clause 1), `M6.2` the notice on AVF and Firecracker (clause 1), `M6.3` the hand-run iOS and composer tests (clause 3) | 3 (+ 1) |
 | `results/M6-fleet-ops.md` + `transcripts/M6-ops-*` | The ceremony: the manifest, the phone's diff (the new copy, REISSUED if any), the install read-backs, the enrollment | 4 |
-| `results/M6.5.jsonl` + `M6.5-real-fleet.md` + transcripts | The flagship's eight arms at `on` on mac-dev | 1 |
+| `results/M6.5.jsonl` + `M6.5-real-fleet.md` + transcripts | The flagship's nine arms at `on` on mac-dev | 1 |
 
 **Not recorded — the gate expresses them:** the posture table, the axis's
 order and default, the reason sets and their scrape tests, the container
@@ -1809,8 +1867,9 @@ Two surfaces, and the plan-template's four questions for each.
 | Where does naming come from? | Approver-side: the phone's petnames and its own rendering | proxd's own records: the sandbox label, the recipe store, the operator's trust store for the destination; never a raw guest byte, and every string through one rendering rule (O3) |
 
 **The ruled `GrantDiff.swift` edit** is what keeps the phone honest: its copy
-states the claims the verifier enforces (a user-verified human approval, today Touch ID at this seat; only for a
-recipe that allows asking; each ask spends; unanswered or declined
+states the claims the verifier enforces (a user-verified human approval,
+today Touch ID at this seat; only for sandboxes the owner allowed to ask,
+however the capability was issued; each ask spends; unanswered or declined
 → refused; other seats → refused; `audit` → no ask), and the factor tripwire
 forces the copy to be revisited when a new factor kind appears.
 
@@ -1820,11 +1879,13 @@ change, and the `0.29.0` release notes:
   recipe's `prompt` axis, or the same capability issued at the Mac), each
   ask spending one use of a phone-signed allowance;
 - an unanswered ask DENIES after the configured timeout (default 30 s);
-- the recipe axis defaults to `deny` — nothing prompts unless a recipe says so;
+- the approval axis defaults to `deny` — nothing prompts without a held
+  `prompt` capability, whether recipe-issued or supplied at raw create;
 - at posture `audit`, human-in-loop asks are auto-approved and logged, with
   no sheet;
-- every brokered sandbox gains `/run/proxenos/agent-refusal` and, for a
-  human-in-loop key, a pointer in the key's comment;
+- every brokered sandbox gains `/run/proxenos/agent-refusal` and, at `on`,
+  a pointer in a human-in-loop key's comment; `off` and `audit` keep plain
+  fingerprint comments;
 - the phone's new human-in-loop copy and the REISSUED row;
 - `proxenos-approval` ships beside proxd on macOS, and macOS builds need
   `swiftc`.
@@ -1849,9 +1910,10 @@ amendments, and the invariants delta.
   > local agent door of the seat holding an enrolled, user-verified factor,
   > and only after every standing candidate: one sheet daemon-wide, asks
   > FIFO within a sandbox and round-robin across sandboxes (one place per
-  > sandbox in the daemon-wide line, and a per-sandbox backoff after
-  > admitted asks that end without an approval), the timeout from enqueue, and the use
-  > spent after the factor reports it can ask and BEFORE the sheet. Every
+  > sandbox in the daemon-wide line, and a per-sandbox backoff after asks
+  > that held the permit and ended without an approval, including failures
+  > before readiness — Q10), the timeout from enqueue, and the use spent
+  > after the factor reports it can ask and BEFORE the sheet. Every
   > ask that reaches the sheet spends from a finite allowance, answered or
   > not; an unlimited allowance consumes no counted budget. A queued timeout,
   > a withdrawal before the spend, a deadline expired before the spend and a
@@ -1883,7 +1945,8 @@ amendments, and the invariants delta.
     latest refusal; per sandbox);
   - the entrypoint's writer never follows a link (`O_EXCL | O_NOFOLLOW`).
 - **§Audit & identity**: the appended `grant.*` fields; kinds stay 60;
-  `counted` continues to report a finite-budget spend.
+  `counted` continues to report a finite-budget spend, and is absent on an
+  approval-path `ledger_unavailable` denial: no claim about a spend (Q01).
 - **§Control-plane app + distribution**, launch defaults
   (`invariants.md:2521-2536`): the inventory gains the third file-only table,
   `[approval]`, with `timeout_secs` and `steal_focus`, parsed on every
@@ -2027,9 +2090,11 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
   - Either way, P6-22 states the two-read split.
   - **The ruling.** (a), refined (its wording and order refined again by
     the Codex round's Q06 and Q13 — decision 6, P6-7, P6-22): the comment
-    on a listed human-in-loop key is TRUE for the sandbox it is shown to — "human approval required"
-    where it can ask, "not available to this sandbox" where it cannot — so
-    an agent reading `ssh-add -l` knows before it tries (P6-7). Why (a):
+    on a listed human-in-loop key at `on` is a KEY-level claim — "some
+    uses need human approval" where it can ask, "some uses are not available
+    to this sandbox" where it cannot. At `off` and `audit`, comments stay
+    plain. An agent reading `ssh-add -l` sees that hint (P6-7); the specific
+    refusal is in the notice. Why (a):
     the pointer rides the key's comment, which OpenSSH prints only for a
     listed key, and a notice file alone was rejected at decision 6 (agents
     do not look); a refusal fires only when the server accepted the key and
@@ -2038,8 +2103,9 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
     served. The costs, stated: a sandbox that cannot ask sees the PUBLIC
     keys of human-in-loop keys (a small inventory disclosure; a recipe for
     a hostile payload declares no agent brokering and sees nothing), and a
-    request for one writes a `prompt_unavailable` pair where
-    `key_not_covered` wrote one row (the general rate is `future/0169`).
+    request needing approval where this sandbox cannot ask writes a
+    `prompt_unavailable` pair where `key_not_covered` wrote one row (the
+    general rate is `future/0169`).
     The mesh tenant keeps withholding (P6-19).
 
 ## Codex review focus
@@ -2049,14 +2115,18 @@ For the operator's Codex rounds after the Fable review, in priority order:
 1. **Count-asks ordering and cancellation.** Classify → the sandbox's line
    → permit → readiness → spend → sheet → row; standing signs never queue;
    one sandbox holds at most one place in the daemon-wide line (H1), and a
-   sandbox's unanswered-ask streak backs off only that sandbox (H2, Q02); a
-   queued timeout, a withdrawal before the spend, a deadline expired before
-   the spend and a fault before readiness spend nothing; deadline expiry or
+   sandbox's streak counts asks that held the permit and ended without an
+   approval, including pre-readiness failures (H2, Q10), and backs off only
+   that sandbox; a queued timeout, a withdrawal before the spend, a
+   deadline expired before the spend and a fault before readiness spend
+   nothing; deadline expiry or
    withdrawal during a successful finite spend keeps that use counted even
-   without a sheet. Unlimited asks consume no counted budget. A cancelled
-   or EOF'd caller, or a shutdown, dismisses the sheet, never records an
-   approval, and still writes the ask's row as `approval_withdrawn` with its
-   `counted` (O1).
+   without a sheet. Unlimited asks consume no counted budget. Before the
+   helper's answer, cancellation, EOF or shutdown dismisses the sheet and
+   writes `approval_withdrawn` with decision 3's spend accounting (O1).
+   After the answer, Q03/Q04 decide the row; a later EOF affects delivery
+   only. An approval-path `ledger_unavailable` leaves `counted` absent
+   (Q01).
 2. **The tenant, unchanged** (decision 2; P6-19).
 3. **The candidate order** (standing first; a standing grant always wins).
 4. **Fail-closed semantics** across a password, a bare touch, the Watch and
@@ -2098,18 +2168,21 @@ For the operator's Codex rounds after the Fable review, in priority order:
 - **OpenSSH does not echo the comment in some guest.** The pointer then falls
   back to the notice file alone (G7 measures).
 - **An unlimited allowance has no COUNT bound** (review F4). Since Q02 its
-  unanswered asks back off like a finite allowance's (H2: ~10 sheets in the
-  first unattended hour at 30 s, then ~7 an hour), until the axis goes to
-  `deny`, the record is omitted, or the 90-day class ceiling ends it; the
+  unanswered asks back off like a finite allowance's (H2: 10 sheets in the
+  first hour when each lasts the full 30 s timeout, then about 7 an hour;
+  faster exits follow decision 5's separate calculation), until the axis
+  goes to `deny`, the record is omitted, or the 90-day class ceiling ends it; the
   phone's copy and the operator docs say so.
 - **Hosts drop a held sign before the timeout.** If GitHub drops at 20 s, a
   30 s default turns most unanswered pushes into `approval_withdrawn` rows
   (O1, ruled; G6 measures).
 - **A compromised `prompt` sandbox drains a shared allowance** (review H2).
   Every `prompt` sandbox on a seat spends the same allowances, and each ask
-  spends. The per-sandbox backoff slows the drain from ~120 uses an hour
-  (nobody there, 30 s) to ~10 in the first hour and ~7 after; it does not
-  isolate one sandbox's allowance from another's (`future/0168`). The
+  spends. For repeated full-timeout sheets at 30 s, the per-sandbox backoff
+  slows the drain from ~120 uses an hour to 10 in the first hour and about
+  7 an hour after; faster failures may raise no sheet or spend no use.
+  It does not isolate one sandbox's allowance from another's
+  (`future/0168`). The
   operator's remedies: destroy the sandbox, or revoke its agent-brokering
   capability (tag 28).
 - **A sheet held up to 120 s meets shutdown and vanished callers.** EOF and
@@ -2168,7 +2241,8 @@ For the operator's Codex rounds after the Fable review, in priority order:
 
 The honest close line to carry: Touch ID live-proven on AVF (mac-dev); the
 container and Firecracker notice gate-proven; Linux and Windows seats have no
-factor and answer a legible `prompt_unavailable`.
+factor: Linux's local door answers a legible `prompt_unavailable` at `on`;
+Windows has no agent door, so only its no-factor verifier behavior is pinned.
 
 ## Size and sessions
 

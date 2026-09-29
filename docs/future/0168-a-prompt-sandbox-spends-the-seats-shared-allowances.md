@@ -3,15 +3,18 @@
 > **Status:** Open
 > **Kind:** deferred-feature
 > **Blocking:** Not blocking. From gortyn/phase-6, a human-in-loop allowance
-> is spendable by EVERY sandbox on the seat whose recipe declares the
-> `prompt` axis, for any key an allowance covers: the grant plane's
+> is spendable by EVERY sandbox on the seat holding a `prompt`-valued
+> agent-brokering capability, whether recipe-issued or supplied at raw
+> create (Q05), for any key an allowance covers: the grant plane's
 > requester for a local sandbox is the seat (`Requester::SelfSeat`), so a
 > record cannot name a sandbox or a recipe. Each ask spends, answered or
 > not, so a compromised `prompt` sandbox can drain an allowance its
 > neighbours rely on. The phase's per-sandbox backoff slows that drain from
-> ~120 uses an hour (nobody there, a 30 s timeout) to ~10 in the first hour
-> and ~7 an hour after, but it does not isolate one sandbox's allowance from
-> another's. Raised at the gortyn/phase-6 design review (2026-09-29, H2) under
+> ~120 uses an hour to 10 in the first hour and about 7 an hour after,
+> when each unanswered sheet lasts the full 30 s timeout. Faster exits
+> follow the same backoff schedule (see below); it does not isolate one
+> sandbox's allowance from another's. Raised at the gortyn/phase-6 design
+> review (2026-09-29, H2) under
 > a lens the operator raised: Proxenos may be used to run hostile payloads or
 > to test more capable models, and such a sandbox should be able to ask with
 > its own key and allowance without touching the operator's daily ones.
@@ -29,6 +32,15 @@ The drain is a denial of service against the allowance, plus prompts: it
 is not an authority breach. Every signature still needs the operator's
 touch, and only inside what the phone signed. The isolation it lacks is a
 feature, and the phase's review kept it out of scope.
+
+The current streak counts asks that held the sheet permit and ended without
+an approval (Q10), including pre-readiness faults, exhaustion and ledger
+errors, for finite and unlimited allowances. Queued exits do not count;
+`audit` bypasses the line and backoff. At the 30 s default, immediate
+non-approvals permit 11 acquisitions in the first hour and 7.5 an hour at
+the cap; pre-readiness failures show no sheet and spend nothing. The
+full-timeout figures above describe that workload, not all outcomes or the
+rate of audit rows (`future/0169`).
 
 ## The shapes it could take
 

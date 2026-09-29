@@ -215,8 +215,9 @@ A sandbox's brokered signature can wait for the operator's finger:
   behind biometry-only LocalAuthentication signs proxd's challenge;
 - each admitted ASK spends one finite-budget use, answered or not;
   unanswered, declined, failed and withdrawn asks deny with their own
-  reasons, and the agent is told why (its ssh error line points at
-  `/run/proxenos/agent-refusal`). An unlimited allowance still asks, but
+  reasons, and at `on` the key-comment pointer tells the agent where to
+  read why (`/run/proxenos/agent-refusal`). At `off` and `audit`, comments
+  stay plain. An unlimited allowance still asks at `on`, but
   consumes no counted budget; exits before spending consume none either.
 
 Scoped 2026-09-28 at the phase-5 close (a design-partner demo, and

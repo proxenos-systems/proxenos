@@ -127,9 +127,11 @@ prompts a human can be shown as well as the acts they can approve. An
 unlimited allowance still asks, but consumes no counted budget. One prompt
 is shown at a time, asks queue in order within a sandbox and take turns
 across sandboxes (the gortyn/phase-6 design review's H1, the operator's
-ruling), and a sandbox whose asks keep ending without an approval backs
-off exponentially (H2; its Codex round's Q02 extends that to unlimited
-allowances, whose asks spend nothing).
+ruling), and a sandbox whose asks held the sheet permit and ended without
+an approval backs off exponentially (H2; the Codex round's Q10). This
+includes failures before readiness, exhausted allowances and ledger faults;
+asks ending while queued do not advance it. Q02 includes unlimited
+allowances, whose asks spend no counted budget; `audit` has no such streak.
 
 A queued timeout, a withdrawal before spending, a deadline expired at the
 permit or after readiness but before spending, and a fault before readiness

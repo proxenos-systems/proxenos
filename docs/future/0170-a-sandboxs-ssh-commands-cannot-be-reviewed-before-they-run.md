@@ -58,28 +58,37 @@ Tailscale SSH terminates ssh in its daemon.
 
 ## Until then: one key, one forced command
 
-For "one known-safe `sudo` command on one preapproved host", a dedicated key
-works today, with an allowance on it. Two layers enforce it, and Proxenos
-controls only the first.
+For "one known-safe `sudo` command on one preapproved host", the dedicated
+key and forced command can be configured today. Touch-gating that key with
+an allowance becomes available when gortyn/phase-6 ships; today's standing
+verifier refuses human-in-loop records. Two layers then enforce it, and
+Proxenos controls only the first.
 
 - **proxd guarantees:** only a sandbox the owner allowed to ask can ask;
   only that key, to that host's key, as that user; one touch per use (and a
-  count, if set); every ask on the chain.
+  count, if set), at enforcement `on`. Audit appends are best-effort: the
+  chain records observed spends, with the Q01 lower-bound qualification,
+  rather than guaranteeing a row for every ask. At `audit`, signing proceeds
+  without a touch (P6-23).
 - **The target must guarantee** (Proxenos can neither set nor check it):
   - the `authorized_keys` line is `restrict,command="sudo -n <exact
     command>" <key>`. sshd then runs exactly that whatever the client asks;
     anything appended lands in `SSH_ORIGINAL_COMMAND`, which the forced
     command ignores. `restrict` is what turns off port forwarding, agent
     forwarding, the PTY and `~/.ssh/rc` — `command=` alone does not;
+  - sshd's effective configuration does not replace that command with a
+    different `ForceCommand` (an override documented in
+    [sshd(8)](https://man.openbsd.org/sshd.8));
   - sudoers pins the exact arguments (`agent ALL=(root) NOPASSWD:
     /usr/bin/systemctl restart app`); a rule that lists no arguments allows
     any;
   - the command cannot itself open a shell (pagers, editors, `find -exec`
     and the rest of the GTFOBins list);
   - the key appears on that one line only.
-- **How it breaks:** a "wrapper" forced command that reads
-  `$SSH_ORIGINAL_COMMAND` brings appending back; a missing `restrict` leaves
-  tunnels open; a sudoers rule without arguments; a command with a shell
+- **How it breaks:** a "wrapper" forced command that executes unchecked
+  `$SSH_ORIGINAL_COMMAND` brings client-chosen commands back; merely reading
+  it to compare against an exact allowlist does not. A missing `restrict`
+  leaves tunnels open; a sudoers rule without arguments; a command with a shell
   escape.
 - **Elevation, in general,** is a property of the target account, not of a
   command string (`sh -c`, aliases and scripts hide a `sudo`): give an agent
