@@ -6,8 +6,10 @@
 > loosen the seat's security settings as easily as tighten them: the grant
 > posture (`[grants] enforce`, `on` → `audit` or `off`) and, from
 > gortyn/phase-6, the runtime-approval keys (`[approval] timeout_secs`,
-> `steal_focus`). A loosening needs no approval and shows up only in the
-> effective values the approval rows record. Raised by the operator at the
+> `steal_focus`). A loosening needs no approval. The effective grant posture
+> is recorded at every boot by `grant.posture_resolved`, including `off`;
+> approval settings appear on subsequent applicable approval rows, not on a
+> config-change event. Raised by the operator at the
 > gortyn/phase-6 planning (2026-09-29), who asked whether changing the
 > approval timeout should need admin rights or a human in the loop; the
 > ruling was to keep the existing file boundary plus audit for that phase,
@@ -17,17 +19,19 @@
 > directory, or the first posture downgrade nobody meant to make.
 > **Related:** [ADR 0034](../decisions/0034-runtime-human-approval.md)
 > (decision 5's asymmetry), `docs/prds/gortyn/phase-6-touch-approval.md`
-> (decision 6), `docs/architecture/invariants.md` §Audit & identity (the one
-> sanctioned config file).
+> (decision 6), `docs/architecture/invariants.md` §Control-plane app +
+> distribution (the one sanctioned config file).
 
 ## Why the file boundary is enough for now
 
 On a single-user Mac, the account that can edit `config.toml` can also talk to
 its own ssh-agent directly and sign without any grant or touch. Gating the
 file alone would put a lock on one door of a house whose owner holds every
-key. What the phase-6 rows do buy is legibility: every approval row carries
-the effective timeout and focus setting, so a changed value is visible on the
-chain after the fact.
+key. What the gortyn/phase-6 rows buy is legibility when an approval is
+evaluated: applicable rows carry the effective timeout and focus setting.
+An edit followed by no such request produces no approval-settings record;
+posture itself is recorded separately on every boot (`invariants.md`'s
+`grant.posture_resolved` rule). Neither record approves a loosening.
 
 ## The shape, when it is built
 

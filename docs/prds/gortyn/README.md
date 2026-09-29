@@ -213,17 +213,20 @@ A sandbox's brokered signature can wait for the operator's finger:
 - when only that record covers a request, proxd shows a Touch ID sheet naming
   the sandbox, the destination and the allowance, and a Secure Enclave key
   behind biometry-only LocalAuthentication signs proxd's challenge;
-- each ASK spends one use, answered or not; unanswered, declined and failed
-  asks deny with their own reasons, and the agent is told why (its ssh error
-  line points at `/run/proxenos/agent-refusal`).
+- each admitted ASK spends one finite-budget use, answered or not;
+  unanswered, declined, failed and withdrawn asks deny with their own
+  reasons, and the agent is told why (its ssh error line points at
+  `/run/proxenos/agent-refusal`). An unlimited allowance still asks, but
+  consumes no counted budget; exits before spending consume none either.
 
 Scoped 2026-09-28 at the phase-5 close (a design-partner demo, and
 `future/0153`'s recorded demand); planned 2026-09-29.
 
 *Decisions locked 2026-09-29* (the PRD's §Locked decisions):
-- **Scope.** The Mac's own sandboxes only; the `proxenos/agent/1` tenant, the
-  host door and the Linux and Windows seats are unchanged (a legible
-  `prompt_unavailable`).
+- **Scope.** The Mac's own sandboxes only; the `proxenos/agent/1` tenant and
+  host door are unchanged. At `on`, Linux's local door refuses a
+  human-in-loop-only request with a legible `prompt_unavailable`; Windows
+  has no agent door, and HCS continues to refuse the directive.
 - **The factor.** A Secure Enclave key behind `.biometryCurrentSet`, no
   passcode fallback, spawned as the Swift helper `proxenos-approval`; no new
   crate and no new `unsafe`.
