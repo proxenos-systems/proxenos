@@ -72,7 +72,9 @@
 >   [`0131`](../../future/0131-the-approval-surface-after-the-first-renewal-shaped-ceremony.md)
 >   (fired by this phase's `GrantDiff.swift` edit, decision 11),
 >   [`0167`](../../future/0167-security-config-changes-are-not-direction-gated.md)
->   (filed at this planning, decision 6).
+>   (filed at this planning, decision 6),
+  [`0168`](../../future/0168-a-prompt-sandbox-spends-the-seats-shared-allowances.md)
+  (filed at the review, H2).
 > - `.claude/kickoff-gortyn-live-factor-channel.md` stays valid for the full
 >   live channel, which follows this phase.
 
@@ -281,6 +283,11 @@ ruled one at a time. The kickoff's question number is in brackets.
      - `optional bool counted` (calibration): `GrantDeniedPayload` has no
        `counted` (`proto/audit_events.proto:823-835`). A declined ask spent a
        use, and a queued timeout did not; the chain must show which.
+     - `optional uint32 approval_backoff_secs` (*added 2026-09-29, review H2;
+       the operator's ruling*): the per-sandbox
+       backoff in force when a queued ask timed out without reaching the
+       sheet (decision 5), absent otherwise — so a backed-off ask says so on
+       its own row rather than reading as a starved one.
      
      **The budget position is derived from the chain** — the `counted` rows
      for that grant id since its install — with NO ledger read. The frozen
@@ -384,6 +391,32 @@ ruled one at a time. The kickoff's question number is in brackets.
        Rejected: the single line (above); one ask per sandbox with extras
        refused at once — a fifth reason, and an immediate refusal lets a
        loop re-ask at wire speed (H3).
+     - *Amended 2026-09-29 (the review session's H2; the operator's
+       ruling).* **A per-sandbox backoff.** Every `prompt` sandbox on a seat
+       spends the same allowances (the requester is the SEAT), and each ask
+       spends, so a compromised sandbox could drain an allowance its
+       neighbours rely on — one use per timeout with nobody there (~120 an
+       hour at 30 s), one per decline with someone there. So after `k`
+       consecutive uses a sandbox spent WITHOUT an approval (a sheet timed
+       out or was declined, a post-spend `approval_failed` or
+       `approval_withdrawn`; a queued timeout spent nothing and does not
+       count), that sandbox's line is closed for `timeout × 2^(k−1)`, capped
+       at 16 × the timeout (8 min at the default). An ask waiting in a closed
+       line is still queued: past its own timeout it ends `approval_timeout`,
+       `counted = false`, with `approval_backoff_secs` recording the backoff
+       in force (decision 3) — no sheet, no spend, no new reason. Any
+       approval from that sandbox resets it. Per sandbox and in memory: one
+       sandbox's backoff never delays another's (H1), and it ends with the
+       sandbox. An unattended first hour spends ~10 uses, then ~7 an hour.
+       The multiplier, base and cap are internal constants, changeable in any
+       release; the field keeps rows written under older constants
+       unambiguous. The cost: a legitimate sandbox that asked while the
+       operator was away can wait up to one cap for its next sheet.
+       Rejected: refusing during backoff (a new reason, and a loop re-asks at
+       wire speed — H3); a seat-wide backoff (a hostile sandbox would back off
+       its neighbours); a decline demoting the sandbox for life (no help when
+       nobody is there; a mis-tapped Cancel locks it out). The durable fix —
+       allowances scoped finer than the seat — is `future/0168`.
      - The permit is taken BEFORE the spend, then `verify`'s atomic spend,
        then the sheet. An exhausted allowance denies `budget_exhausted` with
        NO sheet, so the budget bounds sheets.
@@ -738,8 +771,9 @@ enrolled):
    today — **no queue, no sheet**.
 3. If only a human-in-loop record covers it: the ask ENQUEUES in its
    sandbox's line, and the head of that line waits for the one daemon-wide
-   sheet permit (FIFO within a sandbox, round-robin across sandboxes — H1).
-   Its timeout starts now. A timeout while queued denies `approval_timeout`,
+   sheet permit (FIFO within a sandbox, round-robin across sandboxes — H1)
+   once the sandbox's backoff, if any, has passed (H2). Its timeout starts
+   now. A timeout while queued denies `approval_timeout`,
    `counted = false`; a caller that goes away while queued, or a shutdown,
    denies `approval_withdrawn`, `counted = false` (O1).
 4. **Readiness** (review F1). Holding the permit, proxd checks the deadline — at
@@ -1152,13 +1186,15 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P6-14 — the app cue and the operator docs.**
   - At `audit`, the Grants pane says human-in-loop allowances are
     auto-approved and logged (`GrantsPane.svelte:218`, :426).
-    - Docs: enrollment and re-enrollment, allowance authoring (the four
-    actions), the recipe axis, the notice file for harness authors — and the
-    two runbook lines, in `phase-1-grant-arming-runbook.md`: the rollback
-    line in §5 (the rollback tiers) — a written `[approval]` key blocks a
-    rollback below `0.29.0`; the soak line beside §3 (audit mode) — an
-    `audit` soak drains allowances at the harness's unprompted rate (O5)
-    (reviews G10, N8).
+  - Docs: enrollment and re-enrollment, allowance authoring (the four
+    actions), the recipe axis — including that every `prompt` recipe on a
+    seat spends the same allowances, so a recipe for a hostile payload or a
+    model under evaluation declares no agent brokering, or `deny` (H2) — the
+    notice file for harness authors, and the two runbook lines, in
+    `phase-1-grant-arming-runbook.md`: the rollback line in §5 (the rollback
+    tiers) — a written `[approval]` key blocks a rollback below `0.29.0`; the
+    soak line beside §3 (audit mode) — an `audit` soak drains allowances at
+    the harness's unprompted rate (O5) (reviews G10, N8).
   - *Pin:* the app's pane test for the cue.
 
 **6.4a — the verdict vocabulary, inert**
@@ -1188,8 +1224,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P6-17 — the audit appends.**
   - Decision 3's fields on both payloads (the explicit `human_in_loop` marker
     and the optional `approval_steal_focus` included); `grant_id` and
-    `optional bool counted` on `grant.denied`. Presence is explicit where zero is a meaningful
-    value. Kinds stay 60.
+    `optional bool counted` and `optional uint32 approval_backoff_secs` (H2)
+    on `grant.denied`. Presence is explicit where zero is a meaningful value.
+    Kinds stay 60.
   - *Pin:* the proto tests; `proto_audited_markers_match_registered_kinds`
     stays green at 60.
 - **P6-18 — the tag-28 axis and the recipe field.**
@@ -1218,10 +1255,16 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     readiness, and a fault before `ready` each spend nothing; a deadline that
     passes during the spend is `approval_timeout` with `counted = true`; the
     permit (and the sandbox's line) is released on every exit.
+  - The per-sandbox backoff (H2): `k` consecutive uses spent without an
+    approval close the sandbox's line for `timeout × 2^(k−1)`, capped at 16 ×
+    the timeout; an approval resets `k`; a queued timeout does not count; an
+    ask that times out in a closed line records `approval_backoff_secs`.
   - *Pin:* an ordering table with the fake helper; a standing sign during an
     open sheet does not wait; two asks from one sandbox are served FIFO; a
     sandbox holding 32 asks does not starve another sandbox's one ask, which
-    reaches the sheet next (H1); both orderings of each race (the
+    reaches the sheet next (H1); the backoff schedule and its cap, the reset
+    on an approval, a queued timeout not counting, and one sandbox's backoff
+    never delaying another's ask (H2); both orderings of each race (the
     async-evidence rule).
 - **P6-21 — cancellation, EOF, shutdown.**
   - The drop-guard token; `select!` only around the sheet; client EOF during
@@ -1335,7 +1378,7 @@ compiling splice with its predicted red.
 | Sheet text | Sandbox label, recipe name, destination, user or namespace (O3), short key fingerprint, allowance id | proxd → the helper → LocalAuthentication → the screen | Not stored; the row keeps its FIELDS, not the text | On screen for the ask's life |
 | Factor signature | P-256 ECDSA over the request | The Secure Enclave → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
-| Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
+| Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted, backoff) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
 | The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
 | Key-comment pointer | A fixed string + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
 | `[approval]` config | `timeout_secs`, `steal_focus` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
@@ -1409,7 +1452,8 @@ amendments, and the invariants delta.
   > local agent door of the seat holding an enrolled, user-verified factor,
   > and only after every standing candidate: one sheet daemon-wide, asks
   > FIFO within a sandbox and round-robin across sandboxes (one place per
-  > sandbox in the daemon-wide line), the timeout from enqueue, and the use
+  > sandbox in the daemon-wide line, and a per-sandbox backoff after uses
+  > spent without an approval), the timeout from enqueue, and the use
   > spent after the factor reports it can ask and BEFORE the sheet. Every
   > ask that reaches the sheet spends, answered or not; a queued timeout, a withdrawal before the spend, an
   > expired deadline and a fault before readiness spend nothing (review G5,
@@ -1455,6 +1499,9 @@ Each is stated under its decision. In summary:
 - **Evidence:** the demo video as the record (10).
 - **Authoring:** "renew"; hand-edited `grants.json` alone; a touch converting
   to standing (11).
+- **The approval line (H1, H2):** one daemon-wide line; extras refused at
+  once; refusing during a backoff; a seat-wide backoff; a decline demoting
+  the sandbox for life.
 - **The withdrawn ask (O1):** the locked three reasons (EOF as a timeout,
   shutdown as a failure); a fifth reason splitting shutdown from EOF.
 - **`future/0153`'s zero-code interim** — a FIDO2 `ed25519-sk` GitHub key with
@@ -1547,7 +1594,8 @@ For the operator's Codex rounds after the Fable review, in priority order:
 
 1. **Count-asks ordering and cancellation.** Classify → the sandbox's line
    → permit → readiness → spend → sheet → row; standing signs never queue;
-   one sandbox holds at most one place in the daemon-wide line (H1); a
+   one sandbox holds at most one place in the daemon-wide line (H1), and a
+   sandbox's spent-without-approval streak backs off only that sandbox (H2); a
    queued timeout, a withdrawal before the spend, an expired deadline and a
    fault before readiness spend nothing; a cancelled or EOF'd caller, or a
    shutdown, dismisses the sheet, never records an approval, and still
@@ -1589,6 +1637,13 @@ For the operator's Codex rounds after the Fable review, in priority order:
 - **Hosts drop a held sign before the timeout.** If GitHub drops at 20 s, a
   30 s default turns most unanswered pushes into `approval_withdrawn` rows
   (O1, ruled; G6 measures).
+- **A compromised `prompt` sandbox drains a shared allowance** (review H2).
+  Every `prompt` sandbox on a seat spends the same allowances, and each ask
+  spends. The per-sandbox backoff slows the drain from ~120 uses an hour
+  (nobody there, 30 s) to ~10 in the first hour and ~7 after; it does not
+  isolate one sandbox's allowance from another's (`future/0168`). The
+  operator's remedies: destroy the sandbox, or revoke its agent-brokering
+  capability (tag 28).
 - **A sheet held up to 120 s meets shutdown and vanished callers.** EOF and
   shutdown dismiss it and still write the spent ask's row (P6-21; Codex focus
   1).
@@ -1624,6 +1679,11 @@ For the operator's Codex rounds after the Fable review, in priority order:
   (`.claude/kickoff-gortyn-live-factor-channel.md`).
 - **Weaker factors** (a password opt-in, the Watch): only with decision 3's
   appended loosening field.
+- **Allowances scoped finer than the seat** (`future/0168`, review H2): a
+  recipe-declared scope on which keys or allowances a sandbox may ask with,
+  or ADR 0031's finer principal. A restricting field appended to tag 28's
+  message later would be ignored by a rolled-back `0.29.0` daemon (fail-open),
+  so it takes a new capability tag, the tag-6 precedent.
 - **The spent-count read** (`future/0119`, widened once with amounts).
 - **`future/0131`'s membership items** (`not_after`, the relay line, petname
   truncation, raw seconds).
@@ -1858,6 +1918,14 @@ decision 5's intent.
    sandbox could hold ~32 places in the one daemon-wide line for free and
    starve every other sandbox. Where it landed: decision 5 (dated), the
    flow's step 3, P6-20, the invariants delta, Codex focus 1.
+4. **H2 — RULED: accept and document the shared-allowance drain, plus a
+   per-sandbox exponential backoff** (the operator asked whether backoff on
+   continual denials was a simple mitigation; the review session shaped it
+   to WAIT, not refuse). The defaults — base the timeout, doubling, cap 16 ×
+   the timeout — are internal constants; the `approval_backoff_secs` field
+   is the one-way part. Where it landed: decision 5 (dated), decision 3's
+   field list, the flow's step 3, P6-14, P6-17, P6-20, the invariants delta,
+   Codex focus 1, the Risks, the data inventory, §Deferred, `future/0168`.
 
 ## References
 
@@ -1867,7 +1935,7 @@ decision 5's intent.
   [gortyn/phase-4](phase-4-mesh-agent-forwarding.md),
   [gortyn/phase-5](phase-5-sandbox-mesh-ssh.md).
 - ADRs 0029, 0034, 0037.
-- `future/0063`, `0096`, `0119`, `0131`, `0153`, `0166`, `0167`.
+- `future/0063`, `0096`, `0119`, `0131`, `0153`, `0166`, `0167`, `0168`.
 - Apple: the DTS forum thread 786171 (Secure Enclave access and the keychain);
   `age-plugin-se` (prior art: a CryptoKit blob in a file).
 - The planning session of 2026-09-28/29: `.claude/recon-gortyn-6.md`; the
