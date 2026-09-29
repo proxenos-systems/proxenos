@@ -124,7 +124,9 @@ today.
 the prompt is raised, answered or not, so the allowance bounds the prompts a
 human can be shown as well as the acts they can approve (an agent that could
 raise prompts for free could nag the one human without limit). One prompt is
-shown at a time, asks queue in order, and an ask that times out while queued
+shown at a time, asks queue in order within a sandbox and take turns across
+sandboxes (so one sandbox cannot hold the line — the gortyn/phase-6 design
+review's H1, the operator's ruling), and an ask that times out while queued
 spends nothing; neither does a fault known before the prompt (a locked
 session, a missing helper). An exhausted allowance raises no prompt.
 

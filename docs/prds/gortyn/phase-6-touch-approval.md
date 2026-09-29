@@ -364,8 +364,26 @@ ruled one at a time. The kickoff's question number is in brackets.
    - **The ruling.**
      - One ask covers one signature, and a unit of `use_count` counts ASKS:
        every sheet shown spends one use, answered or not.
-     - There is one sheet daemon-wide; asks queue FIFO, and the timeout runs
-       from ENQUEUE.
+     - There is one sheet daemon-wide; asks queue FIFO within a sandbox and
+       round-robin across sandboxes (below), and the timeout runs from
+       ENQUEUE.
+     - *Amended 2026-09-29 (the review session's H1; the operator's
+       ruling).* The lock had ONE daemon-wide FIFO. A sandbox's door drives
+       up to 32 connections (`AGENT_DRIVEN_LIMIT`), one ask each, and a
+       queued timeout spends nothing, so one compromised `prompt` sandbox
+       could hold ~32 places for free and starve every other sandbox's ask
+       past its timeout — the allowance bounds sheets, not the line. Now two
+       levels: a per-sandbox FIFO line, and only the head of each sandbox's
+       line waits for the daemon-wide permit, so the daemon-wide line holds
+       at most one ask per sandbox and its FIFO is round-robin across
+       sandboxes. An ask waiting in its sandbox's line is still queued: its
+       timeout runs from its own enqueue, and it ends `approval_timeout`,
+       `counted = false` — true, with no new reason. (The shape, a
+       hypothesis for 6.4b: a one-permit fair semaphore per sandbox taken
+       before the daemon-wide one, the timeout wrapping both waits.)
+       Rejected: the single line (above); one ask per sandbox with extras
+       refused at once — a fifth reason, and an immediate refusal lets a
+       loop re-ask at wire speed (H3).
      - The permit is taken BEFORE the spend, then `verify`'s atomic spend,
        then the sheet. An exhausted allowance denies `budget_exhausted` with
        NO sheet, so the budget bounds sheets.
@@ -718,11 +736,12 @@ enrolled):
 2. The SelfSeat entry walks the candidates: standing uncounted, then standing
    counted (spending as today). If one covers, the sign proceeds exactly as
    today — **no queue, no sheet**.
-3. If only a human-in-loop record covers it: the ask ENQUEUES for the one
-   daemon-wide sheet permit (FIFO). Its timeout starts now. A timeout while
-   queued denies `approval_timeout`, `counted = false`; a caller that goes
-   away while queued, or a shutdown, denies `approval_withdrawn`, `counted =
-   false` (O1).
+3. If only a human-in-loop record covers it: the ask ENQUEUES in its
+   sandbox's line, and the head of that line waits for the one daemon-wide
+   sheet permit (FIFO within a sandbox, round-robin across sandboxes — H1).
+   Its timeout starts now. A timeout while queued denies `approval_timeout`,
+   `counted = false`; a caller that goes away while queued, or a shutdown,
+   denies `approval_withdrawn`, `counted = false` (O1).
 4. **Readiness** (review F1). Holding the permit, proxd checks the deadline — at
    the permit, and again after `ready` (review G5) — (expired →
    `approval_timeout`, nothing spent) and spawns `proxenos-approval
@@ -1191,16 +1210,19 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 **6.4b — the door goes live**
 
 - **P6-20 — the count-asks orchestration.**
-  - Classify → FIFO permit (one sheet daemon-wide; the timeout from enqueue)
-    → deadline check → readiness (the helper's `ready`) → spend → request +
-    sheet → verify → row. A queued timeout, a withdrawal before the spend
-    (O1), an expired deadline at the permit or after readiness, and a fault
-    before `ready` each spend nothing; a deadline that passes during the
-    spend is `approval_timeout` with `counted = true`; the permit is released
-    on every exit.
+  - Classify → the sandbox's line → the daemon-wide permit (one sheet
+    daemon-wide; round-robin across sandboxes, H1; the timeout from enqueue,
+    over both waits) → deadline check → readiness (the helper's `ready`) →
+    spend → request + sheet → verify → row. A queued timeout, a withdrawal
+    before the spend (O1), an expired deadline at the permit or after
+    readiness, and a fault before `ready` each spend nothing; a deadline that
+    passes during the spend is `approval_timeout` with `counted = true`; the
+    permit (and the sandbox's line) is released on every exit.
   - *Pin:* an ordering table with the fake helper; a standing sign during an
-    open sheet does not wait; two asks are served FIFO; both orderings of each
-    race (the async-evidence rule).
+    open sheet does not wait; two asks from one sandbox are served FIFO; a
+    sandbox holding 32 asks does not starve another sandbox's one ask, which
+    reaches the sheet next (H1); both orderings of each race (the
+    async-evidence rule).
 - **P6-21 — cancellation, EOF, shutdown.**
   - The drop-guard token; `select!` only around the sheet; client EOF during
     the sheet; shutdown. Each dismisses the sheet, never records an approval,
@@ -1386,9 +1408,10 @@ amendments, and the invariants delta.
   > 0034).** A `human_in_loop` record is spendable at runtime only at the
   > local agent door of the seat holding an enrolled, user-verified factor,
   > and only after every standing candidate: one sheet daemon-wide, asks
-  > FIFO, the timeout from enqueue, and the use spent after the factor reports
-  > it can ask and BEFORE the sheet. Every ask that reaches the sheet spends,
-  > answered or not; a queued timeout, a withdrawal before the spend, an
+  > FIFO within a sandbox and round-robin across sandboxes (one place per
+  > sandbox in the daemon-wide line), the timeout from enqueue, and the use
+  > spent after the factor reports it can ask and BEFORE the sheet. Every
+  > ask that reaches the sheet spends, answered or not; a queued timeout, a withdrawal before the spend, an
   > expired deadline and a fault before readiness spend nothing (review G5,
   > O1). An unanswered, declined, failed or withdrawn ask denies with its own
   > reason; those four reasons are local-only (the relay gate refuses them
@@ -1522,12 +1545,13 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (O1 RULED
 
 For the operator's Codex rounds after the Fable review, in priority order:
 
-1. **Count-asks ordering and cancellation.** Classify → permit → readiness →
-   spend → sheet → row; standing signs never queue; a queued timeout, a
-   withdrawal before the spend, an expired deadline and a fault before
-   readiness spend nothing; a cancelled or EOF'd caller, or a shutdown,
-   dismisses the sheet, never records an approval, and still writes the
-   ask's row as `approval_withdrawn` with its `counted` (O1).
+1. **Count-asks ordering and cancellation.** Classify → the sandbox's line
+   → permit → readiness → spend → sheet → row; standing signs never queue;
+   one sandbox holds at most one place in the daemon-wide line (H1); a
+   queued timeout, a withdrawal before the spend, an expired deadline and a
+   fault before readiness spend nothing; a cancelled or EOF'd caller, or a
+   shutdown, dismisses the sheet, never records an approval, and still
+   writes the ask's row as `approval_withdrawn` with its `counted` (O1).
 2. **The tenant, unchanged** (decision 2; P6-19).
 3. **The candidate order** (standing first; a standing grant always wins).
 4. **Fail-closed semantics** across a password, a bare touch, the Watch and
@@ -1827,6 +1851,13 @@ decision 5's intent.
    "approve is more clear than assent"; the review session recommended the
    noun over the verb). Where it landed: decisions 4 and 11 (dated), and
    every mention.
+3. **H1 — RULED: a line per sandbox, round-robin across sandboxes** (the
+   recommendation). Found by the review session under a lens the operator
+   raised: a hostile or compromised agent — Proxenos may be used to run
+   hostile payloads or test more capable models. One compromised `prompt`
+   sandbox could hold ~32 places in the one daemon-wide line for free and
+   starve every other sandbox. Where it landed: decision 5 (dated), the
+   flow's step 3, P6-20, the invariants delta, Codex focus 1.
 
 ## References
 
