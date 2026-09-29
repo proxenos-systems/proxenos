@@ -225,7 +225,7 @@ Scoped 2026-09-28 at the phase-5 close (a design-partner demo, and
   host door and the Linux and Windows seats are unchanged (a legible
   `prompt_unavailable`).
 - **The factor.** A Secure Enclave key behind `.biometryCurrentSet`, no
-  passcode fallback, spawned as the Swift helper `proxenos-assent`; no new
+  passcode fallback, spawned as the Swift helper `proxenos-approval`; no new
   crate and no new `unsafe`.
 - **Surface.** No new audit kind (60), IPC tag or grant format; four
   appended local-only reasons; appended `grant.*` fields; tag 28 gains a

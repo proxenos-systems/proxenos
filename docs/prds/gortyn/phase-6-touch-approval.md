@@ -139,7 +139,7 @@ pros and cons, reversibility (is it a one-way door?), and regret risk — and
 ruled one at a time. The kickoff's question number is in brackets.
 
 1. **The factor: a Secure Enclave key behind `.biometryCurrentSet` [Q1].**
-   - **The ruling.** `proxenos-assent enroll` generates a P-256 key in this
+   - **The ruling.** `proxenos-approval enroll` generates a P-256 key in this
      Mac's Secure Enclave with the access control `.privateKeyUsage` +
      `.biometryCurrentSet`, and no `.or`: no device-passcode fallback and no
      Apple Watch.
@@ -310,10 +310,13 @@ ruled one at a time. The kickoff's question number is in brackets.
    - **Reversibility.** Reasons and fields are append-only once shipped —
      one-way — which is why they are ruled here, before any code.
 
-4. **The mechanics: a spawned Swift helper, `proxenos-assent` [Q4].**
+4. **The mechanics: a spawned Swift helper, `proxenos-approval` [Q4].**
    - **The ruling.** A small Swift CLI that proxd spawns, named by
      `docs/naming.md`'s rule (a component the daemon launches is
      `proxenos-*`).
+     *Amended 2026-09-29 (the review session; the operator's ruling): was
+     `proxenos-assent`; renamed `proxenos-approval` (decision 11 records
+     why).*
      - It uses CryptoKit's `SecureEnclave.P256.Signing.PrivateKey` and
        LocalAuthentication, and has two subcommands:
        - `enroll` creates the key with decision 1's access control and
@@ -639,11 +642,26 @@ ruled one at a time. The kickoff's question number is in brackets.
       - `allowance`: ADR 0034's word;
       - `--unlimited`;
       - `replenish` / REPLENISHED;
-      - `proxenos-assent`.
+      - `proxenos-approval`.
       
-      The rule: Greek or Latin flavour only on a tool or brand surface
-      (`assent`), and plain words for any security meaning or anything that
-      widens authority (`--unlimited`, REPLENISHED).
+      The rule: Greek or Latin flavour only on a tool or brand surface, and
+      plain words for any security meaning or anything that widens authority
+      (`--unlimited`, REPLENISHED).
+    - *Amended 2026-09-29 (the review session; the operator's ruling).* The
+      helper was `proxenos-assent`. Renamed `proxenos-approval`, for two
+      reasons:
+      - every other surface of the phase says "approval": the reasons, the
+        `[approval]` table, `<state_dir>/approval/factors/` and the tag-28
+        axis;
+      - macOS prefixes the sheet with "`<name>` is trying to …", so if the
+        name is the binary's (G1), it is read at the moment of decision. That
+        makes it a security surface, and the rule above gives a security
+        surface plain words.
+      
+      A noun, like every launched component (`proxenos-agent-entrypoint`,
+      `proxenos-hcs-helper`). `proxenos-approve` was rejected: a verb naming
+      an outcome the helper never produces — the touch plus proxd's verify
+      approve — which reads as "run this to approve".
     - **Rejected:**
       - "renew": the record is new, not extended — the runbook's "a renewal
         is a widening";
@@ -683,7 +701,7 @@ ruled one at a time. The kickoff's question number is in brackets.
 | `proxenos-ssh-agent-broker` | `Coverage` carries prompt keys and their pointer comment; the REASONS lists | 6.2 (pointer), 6.4b (wired) |
 | `proxenos-sandbox` + `proto/sandbox_control.proto` | Tag 18 (`try_send`, latest wins; the 64-frame queue is shared with exec/PTY, `sandbox/src/backend/control_channel.rs:108`); the container tier's control-dir write | 6.2 |
 | `proxenos-agent-entrypoint` | The tag-18 handler; ONE hardened writer (`O_EXCL \| O_NOFOLLOW`, random temp names) shared with tag 17's (today `.{name}.{pid}` + `fs::write`, `linux.rs:1063-1094`) | 6.2 |
-| `proxenos-assent` (Swift; new, location picked at 6.1) | `enroll`, `sign`, the line protocol | 6.0 → 6.1 |
+| `proxenos-approval` (Swift; new, location picked at 6.1) | `enroll`, `sign`, the line protocol | 6.0 → 6.1 |
 | Build + ship | swiftc in the macOS PR lane (`ci.yml`'s bundle job runs on main only, `:1056`); the macOS job of `.github/workflows/branch-bundles.yml` (the dispatched lane that builds a branch's bundle: its `--binary` list at :253-254 and a swiftc step — review G1); the licence job's Swift scope (`:1410`, `ios/` only today); `scripts/codesign-proxd-macos.sh` signs both binaries; selfhost's bundle install extracts, stamps and signs the helper beside proxd (today it takes `proxd` + `proxenos-test-client` only and signs one stamped binary, `tools/selfhost/selfhost:750-754`, :900); the DMG; `README.md` "Building from source" gains swiftc on macOS | 6.1 |
 | iOS (`GrantDiff.swift`) | The human-in-loop copy, REPLENISHED, fingerprint chunks, the factor marker (a RULED edit) | 6.3 |
 | Composer (`spikes/iroh-mesh/src/bin/mesh_root.rs`) | `allowance new \| replenish` | 6.3 |
@@ -707,7 +725,7 @@ enrolled):
    false` (O1).
 4. **Readiness** (review F1). Holding the permit, proxd checks the deadline — at
    the permit, and again after `ready` (review G5) — (expired →
-   `approval_timeout`, nothing spent) and spawns `proxenos-assent
+   `approval_timeout`, nothing spent) and spawns `proxenos-approval
    sign`, which answers `ready` once its key loads and LocalAuthentication can
    evaluate, or a typed fault → `approval_failed`, nothing spent.
 5. The entry spends the allowance atomically. Exhausted → `budget_exhausted`,
@@ -881,8 +899,8 @@ under the same table.
 
 | Milestone | Scope | Gates |
 |---|---|---|
-| **6.0 the spike** | `spikes/touch-assent/`: gates G1–G8 below, on mac-dev; the go/no-go on the Swift helper | `M6.0.jsonl` (clauses 1 + 2); dated amendments to this PRD, hypothesis → measured |
-| **6.1 the factor, INERT** | `proxenos-assent` promoted from the spike; the request encoding + verify; the enrollment file; the factor-kind set; the `[approval]` keys; shipping in three channels. No verdict change | P6-1…P6-6; `M6.1.jsonl` |
+| **6.0 the spike** | `spikes/touch-approval/`: gates G1–G8 below, on mac-dev; the go/no-go on the Swift helper | `M6.0.jsonl` (clauses 1 + 2); dated amendments to this PRD, hypothesis → measured |
+| **6.1 the factor, INERT** | `proxenos-approval` promoted from the spike; the request encoding + verify; the enrollment file; the factor-kind set; the `[approval]` keys; shipping in three channels. No verdict change | P6-1…P6-6; `M6.1.jsonl` |
 | **6.2 legibility** | The comment pointer (inert until 6.4b); the notice content and glosses; delivery on the container tier and the VM tiers (tag 18, image rebuilds) | P6-7…P6-10; `M6.2.jsonl` |
 | **6.3 surfaces** | The ruled `GrantDiff.swift` edit + the tripwire; `allowance new \| replenish`; the app cue; the operator docs. Disjoint from the Rust core | P6-11…P6-14; `M6.3.jsonl` |
 | **6.4a the verdict vocabulary, INERT** | The SelfSeat entry with no enrolled factor passed in (so it answers as today); the reasons + local-only exclusion; the audit appends; the tag-28 axis + recipe field; tenant pins. Needs no helper (O4) | P6-15…P6-19; `M6.4.jsonl` (its half) |
@@ -897,7 +915,7 @@ parameter; 6.3 is disjoint.
 ### 6.0 — the spike gates
 
 The spike answers what no document can: what macOS does. Harness in
-`spikes/touch-assent/` (Swift, throwaway; the helper is promoted from it on a
+`spikes/touch-approval/` (Swift, throwaway; the helper is promoted from it on a
 go). Every gate is measured on mac-dev (Mac17,7, macOS 27.0, CLT swiftc 6.4,
 Xcode installed) with the operator present for the touches.
 
@@ -958,11 +976,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 
 **6.1 — the factor, inert**
 
-- **P6-1 — `proxenos-assent`, the protocol.**
+- **P6-1 — `proxenos-approval`, the protocol.**
   - Two subcommands, `enroll` and `sign`, one operation per process, no
     network, no retry.
   - Line protocol on stdin/stdout, in two phases (review F1): a version line
-    first (`proxenos-assent/1`); then `sign` answers `ready` once its key
+    first (`proxenos-approval/1`); then `sign` answers `ready` once its key
     loads and LocalAuthentication can evaluate, or `failed <kind>`; only
     after `ready` does it read the request bytes and the sheet text, and
     answer exactly one of `ok <signature>`, `declined`, `failed <kind>` (a
@@ -995,7 +1013,7 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - A directory, `<state_dir>/approval/factors/` (names a hypothesis), one
     file per factor — one factor this phase, a set later (review F11): format
     1, the factor kind, the policy, the SEC1 public key, the Secure Enclave
-    blob, the creation time. Written by `proxenos-assent enroll`, mode 0600.
+    blob, the creation time. Written by `proxenos-approval enroll`, mode 0600.
   - proxd reads it with `lstat` (no symlink), checks mode and owner, and
     treats absent or malformed as NO factor (not askable: under O6's
     default the door still lists a human-in-loop key with the pointer and
@@ -1021,7 +1039,7 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P6-6 — shipping the helper.**
     - swiftc in the macOS PR lane; the licence job covers the helper's Swift;
     `codesign-proxd-macos.sh` signs both binaries (hardened runtime, identifier
-    `proxenos-assent`); the proxd bundle — `ci.yml`'s on main AND
+    `proxenos-approval`); the proxd bundle — `ci.yml`'s on main AND
     `branch-bundles.yml`'s macOS job, the lane a branch head is fielded from
     (review G1) — the app DMG and selfhost carry it, selfhost's bundle install
     extracting, stamping and signing it beside proxd under proxd's stamp; `README.md` "Building from source" names
@@ -1226,7 +1244,7 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 **6.5 — ceremony, evaluate, close**
 
 - **P6-25 — the fleet-ops window.**
-  - The rebuilt phone app installed FIRST; `proxenos-assent enroll` on
+  - The rebuilt phone app installed FIRST; `proxenos-approval enroll` on
     mac-dev; a demo recipe with axis `prompt`; the first allowances via
     `allowance new` (one N-use for the flagship; the certs-only re-mint rides
     along if before 2026-10-21).
@@ -1291,10 +1309,10 @@ compiling splice with its predicted red.
 
 | Stream | What's in it | Where it flows | Where it's stored | Retention |
 |---|---|---|---|---|
-| Approval request | Domain label, fresh nonce, a digest of the sign request, key fingerprint, grant id, sandbox id | proxd → `proxenos-assent` (stdin) → the Secure Enclave | RAM only; never persisted, never on a wire | The life of the ask |
+| Approval request | Domain label, fresh nonce, a digest of the sign request, key fingerprint, grant id, sandbox id | proxd → `proxenos-approval` (stdin) → the Secure Enclave | RAM only; never persisted, never on a wire | The life of the ask |
 | Sheet text | Sandbox label, recipe name, destination, user or namespace (O3), short key fingerprint, allowance id | proxd → the helper → LocalAuthentication → the screen | Not stored; the row keeps its FIELDS, not the text | On screen for the ask's life |
 | Factor signature | P-256 ECDSA over the request | The Secure Enclave → the helper → proxd | RAM | Discarded after verification |
-| Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-assent enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
+| Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
 | Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
 | The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
 | Key-comment pointer | A fixed string + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
@@ -1310,7 +1328,7 @@ agent holds them).
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| Factor key: generation | This Mac's Secure Enclave, by `proxenos-assent enroll` | Non-extractable P-256; access control `.privateKeyUsage` + `.biometryCurrentSet` | No one; the Enclave signs, the key never leaves |
+| Factor key: generation | This Mac's Secure Enclave, by `proxenos-approval enroll` | Non-extractable P-256; access control `.privateKeyUsage` + `.biometryCurrentSet` | No one; the Enclave signs, the key never leaves |
 | Factor key: at rest | The enrollment file's blob — an Enclave-WRAPPED handle, not the key | Opaque blob, 0600 | Readable by the same uid by design; every use still needs an enrolled finger at this Mac, and the blob is useless on another Mac |
 | Factor key: use | The Enclave, per ask, after LocalAuthentication | One signature over proxd's request | The finger on this Mac's sensor (CurrentSet: the enrolled set only) |
 | Factor key: backup and recovery | None — re-enrollment IS the recovery | — | The operator, locally |
@@ -1346,7 +1364,7 @@ change, and the `0.29.0` release notes:
 - every brokered sandbox gains `/run/proxenos/agent-refusal` and, for a
   human-in-loop key, a pointer in the key's comment;
 - the phone's new human-in-loop copy and the REPLENISHED row;
-- `proxenos-assent` ships beside proxd on macOS, and macOS builds need
+- `proxenos-approval` ships beside proxd on macOS, and macOS builds need
   `swiftc`.
 
 Also: operator docs (enrollment and re-enrollment, allowance authoring, the
@@ -1401,7 +1419,8 @@ Each is stated under its decision. In summary:
 - **Additivity:** a phone-signed registration now; a "biometry required"
   format field (3).
 - **Mechanics:** objc2 in-process; the keychain; a Rust LocalAuthentication
-  crate (4).
+  crate (4); the helper names `proxenos-assent` and `proxenos-approve` (4 and
+  11, the review session's ruling).
 - **Budget:** approvals spend; a time window (5).
 - **Timeout and legibility:** a measured constant; an unbounded wait;
   app-writable keys; a notice file alone; stderr; an agent-protocol extension
@@ -1648,7 +1667,7 @@ suggestions):
 
 - **6.0:** `M6.0.jsonl` + transcripts; this PRD's measured amendments; the
   go/no-go.
-- **6.1:** `proxenos-assent`; the request encoding and verify; the enrollment
+- **6.1:** `proxenos-approval`; the request encoding and verify; the enrollment
   read; the factor-kind set; the `[approval]` keys; the three-channel shipping;
   `M6.1.jsonl`.
 - **6.2:** the pointer; the notice and its glosses; tag 18; the hardened
@@ -1804,6 +1823,10 @@ decision 5's intent.
    queued-withdrawal clause** (the recommendation). The review session's walk
    found the clause: P6-21 pinned "cancel before the permit" but nothing
    named that row. Where it landed: §Open O1.
+2. **The helper's name — RULED: `proxenos-approval`** (raised by the operator:
+   "approve is more clear than assent"; the review session recommended the
+   noun over the verb). Where it landed: decisions 4 and 11 (dated), and
+   every mention.
 
 ## References
 
