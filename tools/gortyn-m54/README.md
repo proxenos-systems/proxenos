@@ -31,9 +31,19 @@ throwaway repository with every `GIT_*` variable cleared.
   own chain, contains it.
 - **A CONNECT's rows** join by `event_id`.
 - **The dialer's flow row** (`ssh.stream_closed`, `direction = dialed`)
-  joins its CONNECT by the sandbox and the byte counts. The target's served
-  flow row joins the dialer's by the byte counts, monotonically in the
-  target's sequence order.
+  joins its complete CONNECT by the sandbox and the byte counts, after its
+  close and before the next CONNECT attempted after that close. The flow
+  pump can land after the exec completion; the evidence must still separate
+  it from a later login. Every served case, including the alias and the
+  after-release login, requires this sandbox-attributed flow.
+- **The target's served flow rows** are associated by byte counts,
+  monotonically in the target's sequence order. For each repeated-byte
+  group, the source and target close counts must match; a competing host-door
+  flow with those counts refuses the association. Identical-byte sandbox
+  streams (the four cap holds, for example) are distinct count claims, not
+  uniquely identified cross-seat pairs. These conservative checks can reject
+  a harvest with ambiguous or delayed traffic; they never use another
+  machine's clock to repair it.
 - **Clocks are never compared across machines.** The guest runs about 0.48 s
   ahead of its host. The one wall-clock difference taken is leg B's armed
   window, and both ends of it are on odin-dev's clock.
@@ -53,14 +63,14 @@ throwaway repository with every `GIT_*` variable cleared.
 ## The escape table
 
 Each row names a way the record could stay green while the mechanism was
-broken, the check that closes it, and the ONE mutation `--self-test`
-applies. Rows 1–8 are the S4b kickoff's. Rows 9 and 10 close
+broken, the check that closes it, and the original mutation `--self-test`
+applies. The Codex review added variants below. Rows 1–8 are the S4b kickoff's. Rows 9 and 10 close
 gortyn/5.2–5.3's record mistakes mechanically.
 
 | # | Escape (green while broken) | Check | Mutation |
 |---|---|---|---|
 | 1 | unpinned refused for another reason | `unpinned.refused_as_unpinned`: the reason is `mesh_seat_unpinned`; a2's recipe declares fulla; the create-time WARN names fulla and a2; the plumbing line says `pins=0`; the guest's known_hosts has 0 fulla lines | the reason set to `destination_not_in_policy` |
-| 2 | the 5th refused because 1–4 died | `cap.fifth_refused_while_four_held`: 4 allowed with no close before the 5th's `attempted`; the 5th is `mesh_stream_limit`; the guest held 4 before and after | hold 1's close moved before the 5th |
+| 2 | the 5th refused because 1–4 died | `cap.fifth_refused_while_four_held`: all 4 allowed BEFORE the 5th's `attempted`, with no close before its denial; the 5th is `mesh_stream_limit`; the guest held 4 before and after | hold 1's close moved before the 5th |
 | 3 | the allowed login reached odin another way | `allowed.reached_through_the_branch`: the dialer's flow row carries the sandbox; the target's admission names `ssh-odin-dev-from-mac-dev-incl-sandboxes-3`; flow rows on both seats; the signing `grant.allowed{ssh-signing-mac-dev-odin-dev-1}` with the binding satisfied | the flow row's `actor_sandbox` nulled |
 | 4 | the ungranted user refused by sshd, not the door | `ungranted_user.refused_by_the_door`: the host control's PK_OK, AND `grant.denied{no_matching_grant}` inside the sandbox's stream, AND the guest's "Server accepts key" before "agent refused operation" | the host control's PK_OK line removed |
 | 5 | `root@` "no sign" because the stream never reached admission | `root.reached_admission_without_a_sign`: the target's admission and close exist, AND no dialer `grant.*` and no sign request fall in root's stream | a `grant.denied` injected into root's stream |
@@ -69,6 +79,20 @@ gortyn/5.2–5.3's record mistakes mechanically.
 | 8 | the peak computed from a summary, not the audit | the peak is swept from AUDIT `allowed`→`closed` pairs; `clause2.transcript_peak_agrees` cross-checks `M5.4-a-a1g-concurrency.txt` and `-net-rows.json` against it | two streams made to overlap in the audit: the peak must read 2, and the cross-check must go red |
 | 9 | DEFERRED read from a gate log | `remote_linux.record_cites_the_measurement`: the record's `gates_local.remote_linux` states the counts this tool derives from the committed `--success-output immediate` log | the record's prose replaced with a gate-log "zero DEFERRED" |
 | 10 | a code change after the legs | `pin.no_code_change_after_the_legs`: `git diff` from `7d72e465` to the rev is empty over `crates app Cargo.lock Cargo.toml assets`, and the `proto/` hunk is comment lines only | a proto field added, in a throwaway repo |
+
+Review variants also require red checks for: a fourth allow after the fifth
+attempt or a fifth denial before its attempt (2); a later equal-byte dialer flow, an unattributed after-release
+or alias flow, competing equal-byte host traffic, and a missing member of a
+repeated-byte target group (3); a changed standing-set size on BOTH sides of
+the pre-arm comparison (6); a missing allow in the measured peak (8); and
+`//` inside a proto string literal (10). A separate positive control makes
+both summaries agree with an audit peak of 2: all checks pass, but the peak
+alone still yields FINDINGS, even without the failed alias.
+
+The drivers' success/destroy flags are sanity checks, not case evidence.
+The case verdicts also require the raw outputs and audit rows. The cap's
+five target admissions are an aggregate cross-check; their lack of stream
+identity means the count alone cannot prove which CONNECT each admitted.
 
 ## Deviations from the kickoff's wording, and why
 

@@ -15,9 +15,9 @@
 //       the baseline passes, and each escape-table mutation turns ITS check
 //       red (README.md has the table).
 //
-// Every assertion reads the HARVESTS (one contiguous audit page per seat) and
-// the drivers' raw records, never a driver's verdict about itself. Joins never
-// compare clocks across machines:
+// Case assertions read the HARVESTS (one contiguous audit page per seat) and
+// the drivers' raw records; driver success flags are sanity checks, not proof
+// of the cases. Joins never compare clocks across machines:
 //   - a driver step binds to its exec rows by `argv_hash`, which is
 //     sha256(argv joined by NUL) — so a CONNECT belongs to the step whose
 //     exec window (on the dialer's own chain) contains it;
@@ -86,6 +86,12 @@ const RUNS = { a1: "a", a1b: "a", a1c: "a", a1g: "a", a2: "a", b1: "b" };
 
 // The keys of `derivation` this tool owns; every other key is author prose.
 const DERIVED_KEYS = ["harvests", "leg_a", "cap_peak", "leg_b", "recorded_reads", "remote_linux_measured", "code_diff_since_legs"];
+
+function verdictFrom(checks, peak, failedReads) {
+  if (checks.some((c) => !c.ok && c.kind === "evidence")) return "UNDETERMINED";
+  if (checks.some((c) => !c.ok && c.kind === "case")) return "FAIL";
+  return peak > CAP_PEAK_BOUND || (RECORDED_READ_FAILURE_IS_FINDING && failedReads.length) ? "FINDINGS" : "PASS";
+}
 
 // ------------------------------------------------------------------ inputs
 
@@ -175,9 +181,14 @@ function refusal(c) {
 function dialerStream(rows, sandbox, c, until, targetUuid, usedFlows) {
   const agent = rows.filter((r) => r.event_kind === "agent.request" && r.actor_sandbox === sandbox && r.sequence > c.allowed && r.sequence < until);
   const grants = rows.filter((r) => (r.event_kind === "grant.allowed" || r.event_kind === "grant.denied") && r.actor_sandbox === sandbox && r.sequence > c.allowed && r.sequence < until);
-  const flow = c.closed == null ? undefined : rows.find((r) => r.event_kind === "ssh.stream_closed" && r.actor_sandbox === sandbox && !usedFlows.has(r.sequence)
+  // The flow pump may land after exec_completed (as it does at 390486),
+  // but a later CONNECT after this close ends an unambiguous local join.
+  // Do not borrow an equal-byte flow from a subsequent login.
+  const nextAttempt = rows.find((r) => r.event_kind === "network.connection_attempted" && r.actor_sandbox === sandbox && r.sequence > c.closed)?.sequence ?? Infinity;
+  const complete = c.single && c.allowed !== null && c.closed !== null && c.attempted < c.allowed && c.allowed < c.closed;
+  const flow = !complete ? undefined : rows.find((r) => r.event_kind === "ssh.stream_closed" && r.actor_sandbox === sandbox && !usedFlows.has(r.sequence)
     && r.payload.direction === "dialed" && r.payload.peer_device_uuid === targetUuid
-    && r.payload.bytes_up === c.up && r.payload.bytes_down === c.down && r.sequence > c.closed);
+    && r.payload.bytes_up === c.up && r.payload.bytes_down === c.down && r.sequence > c.closed && r.sequence < nextAttempt);
   if (flow) usedFlows.add(flow.sequence);
   const sign = agent.find((r) => r.payload.message_type === 13);
   return {
@@ -195,7 +206,18 @@ function dialerStream(rows, sandbox, c, until, targetUuid, usedFlows) {
 
 // The target's served flow row for a dialer stream (by bytes, monotone) and
 // the admission it claims (the latest unclaimed one for that dialer before it).
-function targetStream(tstate, targetRows, dialerUuid, s) {
+function targetStream(tstate, targetRows, dialerUuid, s, dialerRows, targetUuid) {
+  // Equal byte counts are not an identity. Refuse a join that could borrow
+  // host-door traffic, and require the whole repeated-byte group to have
+  // enough served closes. The four identical cap holds remain count claims,
+  // not individually identified cross-seat streams.
+  const matching = (r, direction, peer) => r.event_kind === "ssh.stream_closed" && r.payload.direction === direction
+    && r.payload.peer_device_uuid === peer && r.payload.bytes_up === s.bytes_up && r.payload.bytes_down === s.bytes_down;
+  const sources = dialerRows.filter((r) => matching(r, "dialed", targetUuid));
+  const targets = targetRows.filter((r) => matching(r, "served", dialerUuid));
+  if (!s.flow_dialer || sources.some((r) => !r.actor_sandbox) || targets.length !== sources.length) {
+    return { flow_target: null, admission: null, admission_grant: null };
+  }
   const close = targetRows.find((r) => r.event_kind === "ssh.stream_closed" && r.payload.direction === "served"
     && r.payload.peer_device_uuid === dialerUuid && r.payload.bytes_up === s.bytes_up && r.payload.bytes_down === s.bytes_down
     && r.sequence > tstate.cursor);
@@ -363,7 +385,7 @@ export function derive(inputs, { rev, cwd = REPO, env, git = true, record = null
   const tFulla = { cursor: harvests.fulla.first - 1, claimed: new Set() };
   const macStream = (run, c, until, target, tstate) => {
     const s = dialerStream(mac, steps[run].sandbox, c, until, SEATS[target], flowsMac);
-    return { ...s, ...targetStream(tstate, H[target], SEATS["mac-dev"], s) };
+    return { ...s, ...targetStream(tstate, H[target], SEATS["mac-dev"], s, mac, SEATS[target]) };
   };
   const cases = {};
 
@@ -426,17 +448,20 @@ export function derive(inputs, { rev, cwd = REPO, env, git = true, record = null
       holds: holdStreams, fifth: refusal(fifth), hold_closes_before_fifth: closedBeforeFifth,
       hold_closes: holds.map((h) => h.closed), after_release: afterStream,
     } : null;
-    ck("cap.fifth_refused_while_four_held", cs.length === 6 && holds.every((h) => h.allowed && h.host === mesh("odin-dev"))
+    ck("cap.fifth_refused_while_four_held", cs.length === 6 && holds.every((h) => h.single && h.allowed !== null && h.attempted < h.allowed
+      && h.allowed < fifth.attempted && h.host === mesh("odin-dev"))
       && closedBeforeFifth === 0 && fifth.reason === "mesh_stream_limit" && fifth.allowed === null && fifth.single
+      && fifth.attempted < fifth.denied && fifth.closed === null
       && holds.every((h) => h.closed > fifth.denied) && /holding before the 5th: 4/.test(out) && /holding after the 5th: 4/.test(out),
     "E2: four allowed with no close before the 5th's attempt; the 5th mesh_stream_limit");
     ck("cap.after_release_logs_in", afterStream && afterStream.allowed > Math.max(...holds.map((h) => h.closed)) && afterStream.sign?.outcome === "served"
-      && afterStream.flow_target && afterStream.admission_grant === admOdin && /AFTER_RELEASE_OK/.test(out), "a slot frees on close");
+      && afterStream.flow_dialer && afterStream.flow_target && afterStream.admission_grant === admOdin && /AFTER_RELEASE_OK/.test(out), "a slot frees on close");
     if (cases.cap) {
       const lo = cases.ungranted_user?.flow_target ?? Infinity, hi = afterStream?.flow_target ?? -1;
-      const adm = odin.filter((r) => r.sequence > lo && r.sequence < hi && r.event_kind === "grant.allowed" && r.payload.peer_device_uuid === SEATS["mac-dev"]).length;
+      const adm = odin.filter((r) => r.sequence > lo && r.sequence < hi && r.event_kind === "grant.allowed"
+        && r.payload.class === "ssh-admission" && r.payload.peer_device_uuid === SEATS["mac-dev"]).length;
       cases.cap.target_admissions_between = adm;
-      ck("cap.fifth_never_reached_the_target", adm === holds.length + 1, `${adm} admissions for mac-dev = 4 holds + the after-release login`);
+      ck("cap.target_admission_count_agrees", adm === holds.length + 1, `${adm} admissions for mac-dev, consistent with 4 holds + the after-release login`);
       ck("cap.holds_reached_the_target", holdStreams.every((s) => s.flow_dialer && s.flow_target && s.admission_grant === admOdin), "each hold: both flow rows");
     }
   }
@@ -496,8 +521,11 @@ export function derive(inputs, { rev, cwd = REPO, env, git = true, record = null
     const s = cs.length === 1 && cs[0].allowed ? macStream("a1c", cs[0], cs[0].closed, "odin-dev", tOdin) : null;
     const out = steps.a1c.alias_F_include.out;
     recorded.alias_F_include = { hypothesis: "ssh -F <file> with the Host alias FIRST, then Include /etc/ssh/ssh_config", held: Boolean(s && s.sign?.outcome === "served"
-      && s.flow_target && /ALIAS_OK odin dustin/.test(out) && /proxycommand \/usr\/local\/bin\/proxenos-agent-entrypoint/.test(out)
+      && s.flow_dialer && s.flow_target && s.admission_grant === admOdin
+      && /ALIAS_OK odin dustin/.test(out) && /proxycommand \/usr\/local\/bin\/proxenos-agent-entrypoint/.test(out)
       && /globalknownhostsfile \/run\/proxenos\/known_hosts/.test(out)), stream: s };
+    ck("alias_F.reached_through_the_branch", recorded.alias_F_include.held,
+      "the documented -F remedy has a sandbox-attributed dialer flow and the target renewal");
   }
   const legA = { sandbox: A1, kind: steps.a1.kind, a2: steps.a2.sandbox, a1b: steps.a1b.sandbox, a1c: steps.a1c.sandbox, cases };
 
@@ -526,6 +554,9 @@ export function derive(inputs, { rev, cwd = REPO, env, git = true, record = null
     const net = JSON.parse(inputs.text["M5.4-a-a1g-net-rows.json"]);
     const bySeq = new Map(mac.map((r) => [r.sequence, r]));
     const txtPeak = /PEAK concurrent \.mesh streams[^:]*: (\d+)/.exec(inputs.text["M5.4-a-a1g-concurrency.txt"]);
+    ck("clause2.complete_stream_lifecycles", meshCs.length > 0 && meshCs.every((c) => c.single && c.allowed !== null
+      && c.closed !== null && c.attempted < c.allowed && c.allowed < c.closed) && cur === 0,
+    "each measured stream has exactly one allow and one later close", "evidence");
     ck("clause2.gate_passed_on_the_fielded_head", capPeak.gate === "PASSED (fast)" && capPeak.staged_head === side.fielded.head && capPeak.denied === 0
       && streams.every((s) => s.flow_dialer && s.flow_target && s.admission_grant === admOdin), "remote-gate fast from the sandbox");
     ck("clause2.transcript_peak_agrees", txtPeak && Number(txtPeak[1]) === peak
@@ -536,7 +567,7 @@ export function derive(inputs, { rev, cwd = REPO, env, git = true, record = null
   const flowsOdin = new Set();
   const odinStream = (c, target, tstate) => {
     const s = dialerStream(odin, steps.b1.sandbox, c, c.closed, SEATS[target], flowsOdin);
-    return { ...s, ...targetStream(tstate, H[target], SEATS["odin-dev"], s) };
+    return { ...s, ...targetStream(tstate, H[target], SEATS["odin-dev"], s, odin, SEATS[target]) };
   };
   let legB;
   {
@@ -630,11 +661,8 @@ export function derive(inputs, { rev, cwd = REPO, env, git = true, record = null
   }
 
   // ================================================================ verdict
-  const evidenceFailed = checks.some((c) => !c.ok && c.kind === "evidence");
-  const caseFailed = checks.some((c) => !c.ok && c.kind === "case");
   const failedReads = Object.entries(recorded).filter(([, r]) => !r.held).map(([k]) => k);
-  const verdict = evidenceFailed ? "UNDETERMINED" : caseFailed ? "FAIL"
-    : capPeak.peak > CAP_PEAK_BOUND || (RECORDED_READ_FAILURE_IS_FINDING && failedReads.length) ? "FINDINGS" : "PASS";
+  const verdict = verdictFrom(checks, capPeak.peak, failedReads);
 
   const derivation = {
     harvests, leg_a: legA, cap_peak: capPeak, leg_b: legB,
@@ -679,8 +707,45 @@ function selfTest() {
   mutate("E2 a hold closes before the 5th's attempt", "cap.fifth_refused_while_four_held", (m) => {
     seqRow(m, "mac-dev", b1.leg_a.cases.cap.hold_closes[0]).sequence = b1.leg_a.cases.cap.fifth.attempted - 0.5;
   });
+  mutate("E2 a hold is allowed only AFTER the 5th's attempt", "cap.fifth_refused_while_four_held", (m) => {
+    const hold = seqRow(m, "mac-dev", b1.leg_a.cases.cap.holds[3].allowed);
+    const fifth = seqRow(m, "mac-dev", b1.leg_a.cases.cap.fifth.attempted);
+    const a = structuredClone(hold), z = structuredClone(fifth);
+    Object.assign(hold, z, { sequence: a.sequence });
+    Object.assign(fifth, a, { sequence: z.sequence });
+  });
+  mutate("E2 the fifth denial precedes its attempt", "cap.fifth_refused_while_four_held", (m) => {
+    const attempt = seqRow(m, "mac-dev", b1.leg_a.cases.cap.fifth.attempted);
+    const denial = seqRow(m, "mac-dev", b1.leg_a.cases.cap.fifth.denied);
+    const a = structuredClone(attempt), z = structuredClone(denial);
+    Object.assign(attempt, z, { sequence: a.sequence });
+    Object.assign(denial, a, { sequence: z.sequence });
+  });
   mutate("E3 the allowed login's flow row names no sandbox", "allowed.reached_through_the_branch", (m) => {
     seqRow(m, "mac-dev", b1.leg_a.cases.allowed.flow_dialer).actor_sandbox = null;
+  });
+  mutate("E3 a later equal-byte flow cannot replace the allowed login's", "allowed.reached_through_the_branch", (m) => {
+    const s = b1.leg_a.cases.allowed;
+    seqRow(m, "mac-dev", s.flow_dialer).actor_sandbox = null;
+    const later = seqRow(m, "mac-dev", b1.leg_a.cases.cap.after_release.flow_dialer);
+    later.payload.bytes_up = s.bytes_up;
+    later.payload.bytes_down = s.bytes_down;
+  });
+  mutate("E3 the after-release flow belongs to the host door", "cap.after_release_logs_in", (m) => {
+    seqRow(m, "mac-dev", b1.leg_a.cases.cap.after_release.flow_dialer).actor_sandbox = null;
+  });
+  mutate("E3 the alias flow belongs to the host door", "alias_F.reached_through_the_branch", (m) => {
+    seqRow(m, "mac-dev", b1.recorded_reads.alias_F_include.stream.flow_dialer).actor_sandbox = null;
+  });
+  mutate("E3 competing equal-byte host traffic makes the target join ambiguous", "allowed.reached_through_the_branch", (m) => {
+    const s = b1.leg_a.cases.allowed;
+    const host = m.harvest["mac-dev"].find((r) => r.event_kind === "ssh.stream_closed" && r.payload.direction === "dialed"
+      && r.payload.peer_device_uuid === SEATS["odin-dev"] && !r.actor_sandbox);
+    host.payload.bytes_up = s.bytes_up;
+    host.payload.bytes_down = s.bytes_down;
+  });
+  mutate("E3 one equal-byte target close cannot prove two sandbox streams", "allowed.reached_through_the_branch", (m) => {
+    seqRow(m, "odin-dev", b1.leg_a.cases.allowed.flow_target).payload.bytes_up++;
   });
   mutate("E4 no host-control PK_OK for the ungranted user", "ungranted_user.refused_by_the_door", (m) => {
     m.text["M5.4-a-host-control-p54probe.txt"] = m.text["M5.4-a-host-control-p54probe.txt"].replace(/^debug1: Server accepts key[^\n]*\n/m, "");
@@ -695,6 +760,15 @@ function selfTest() {
     m.harvest["odin-dev"].push({ actor_sandbox: null, actor_session: sid, event_kind: "capability.issued", payload: { raw_payload_bytes: 150 }, sequence: opened + 0.5, timestamp: "2026-09-28T22:08:13.2Z" });
     m.harvest["odin-dev"].sort((x, y) => x.sequence - y.sequence);
   });
+  mutate("E6 the reference and pre-arm standing sets both shrink", "prearm.refused_on_posture_before_any_mint", (m) => {
+    const seen = new Set();
+    for (const r of m.harvest["odin-dev"]) {
+      if (r.event_kind === "capability.issued" && !seen.has(r.actor_session)) {
+        seen.add(r.actor_session);
+        r.event_kind = "test.withheld_capability_issue";
+      }
+    }
+  });
   mutate("E7 the restored pin file differs", "unpinned.pins_restored_byte_identical", (m) => {
     m.text["M5.4-a-a2-pins.txt"] = m.text["M5.4-a-a2-pins.txt"].replace(/(pins restored \S+: sha256 )[0-9a-f]/, "$1f");
   });
@@ -703,6 +777,26 @@ function selfTest() {
     seqRow(m, "mac-dev", s1.closed).sequence = s2.allowed + 0.5;
     m.harvest["mac-dev"].sort((x, y) => x.sequence - y.sequence);
   }, (got) => got.derivation.cap_peak.peak === 2);
+  mutate("E8 a measured stream has no allowed row", "clause2.complete_stream_lifecycles", (m) => {
+    seqRow(m, "mac-dev", b1.cap_peak.streams[0].allowed).event_kind = "test.withheld_allow";
+  });
+  {
+    // If BOTH summaries agree with a real overlap, the check should stay
+    // green and the AUDIT peak must still trigger FINDINGS (not PASS).
+    const m = structuredClone(base);
+    const [s1, s2] = b1.cap_peak.streams;
+    seqRow(m, "mac-dev", s1.closed).sequence = s2.allowed + 0.1;
+    seqRow(m, "mac-dev", s1.flow_dialer).sequence = s2.allowed + 0.2;
+    const rows = m.harvest["mac-dev"].sort((a, z) => a.sequence - z.sequence);
+    const first = rows[0].sequence;
+    rows.forEach((r, i) => { r.sequence = first + i; });
+    m.text["M5.4-a-a1g-net-rows.json"] = JSON.stringify(rows.filter((r) => r.actor_sandbox === b1.cap_peak.sandbox && r.event_kind.startsWith("network.connection_")));
+    m.text["M5.4-a-a1g-concurrency.txt"] = m.text["M5.4-a-a1g-concurrency.txt"].replace(/(PEAK concurrent \.mesh streams[^:]*: )1/, "$12");
+    const got = run(m);
+    say(got.checks.every((c) => c.ok) && got.derivation.cap_peak.peak === 2 && got.verdict === "FINDINGS"
+      && verdictFrom(got.checks, got.derivation.cap_peak.peak, []) === "FINDINGS",
+      "E8 agreeing summaries do not hide an audit peak of 2: FINDINGS");
+  }
   mutate("E9 the record's remote_linux read from a gate log", "remote_linux.record_cites_the_measurement", () => ({
     record: { derivation: { gates_local: { remote_linux: "GATE: PASSED (full); zero DEFERRED[ lines in its log" } } },
   }));
@@ -729,6 +823,10 @@ function selfTest() {
     say(okC.proto_non_comment_lines === 0 && okC.code_paths_changed.length === 0 && okC.proto_changed_lines === 3, "E10 baseline: a comment-only proto edit is comment-only");
     const bad = codeDiffSinceLegs(dir, legs, field, env);
     say(bad.proto_non_comment_lines === 1, `E10 a proto field after the legs -> pin.no_code_change_after_the_legs ${bad.proto_non_comment_lines === 1 ? "red" : "stayed GREEN"}`);
+    writeFileSync(join(dir, "proto/ipc.proto"), '// the ladder: uuid -> service -> self -> seam\n//\nmessage SshDial {\n  string target = 1;\n}\noption java_package = "https://example.invalid";\n');
+    g("commit", "-q", "-am", "a string containing slashes is code");
+    const stringEdit = codeDiffSinceLegs(dir, legs, "HEAD", env);
+    say(stringEdit.proto_non_comment_lines === 1, "E10 // inside a string literal is still a code change");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
