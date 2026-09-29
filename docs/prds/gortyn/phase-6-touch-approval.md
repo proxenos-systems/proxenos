@@ -76,7 +76,11 @@
   [`0168`](../../future/0168-a-prompt-sandbox-spends-the-seats-shared-allowances.md)
   (filed at the review, H2),
   [`0169`](../../future/0169-a-sandbox-controls-the-rate-of-its-own-audit-rows.md)
-  (filed at the review, H3).
+  (filed at the review, H3),
+  [`0170`](../../future/0170-a-sandboxs-ssh-commands-cannot-be-reviewed-before-they-run.md)
+  and
+  [`0171`](../../future/0171-a-recipe-cannot-set-up-one-touch-per-push.md)
+  (filed at the Codex round, Q14).
 > - `.claude/kickoff-gortyn-live-factor-channel.md` stays valid for the full
 >   live channel, which follows this phase.
 
@@ -96,6 +100,17 @@ phone's own copy says the grant "DENIES until one does"
 So an operator who wants an agent to push only when they say so has two bad
 choices: a standing grant, which a harness spends on its own schedule
 (`future/0153`: two unprompted signatures right after `/login`), or no grant.
+
+*Amended 2026-09-29 (the Codex round's Q14; the operator's ruling).* An
+allowance approves a SIGNATURE for a key, host and user, made at ssh login
+before git says whether it will fetch or push. So "push only when they say
+so" holds only when fetches go around the allowance: fetch over HTTPS and
+push over ssh (`remote.<name>.pushurl`), or a standing read-only key for
+fetch and the write key under the allowance, chosen per host alias.
+Otherwise every fetch, pull and background clone to that host raises a
+sheet. P6-14 documents both setups, the flagship's arm 9 proves one, 6.5
+measures sheets per session with and without it, and `future/0171` has a
+recipe write it.
 
 This phase makes the human-in-loop record spendable, at one place: the local
 agent door of a sandbox on the Mac the operator sits at.
@@ -669,6 +684,9 @@ ruled one at a time. The kickoff's question number is in brackets.
      (commit signing). Admission and inference egress keep
      `prompt_unavailable`. A touch never approves a new domain: that is
      decision 3's pitch point, and the design-partner ask it refuses.
+     *Amended 2026-09-29 (the Codex round's Q14):* a `userauth` allowance
+     sees a key, a user and a host key, never what runs after login — not
+     fetch versus push (the thesis), and not a command (`future/0170`).
    - **Posture.**
      - `off`: unchanged (unevaluated).
      - `audit`: NO sheet. The sign proceeds with an advisory "would have
@@ -1470,6 +1488,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     tiers) — a written `[approval]` key blocks a rollback below `0.29.0`; the
     soak line beside §3 (audit mode) — an `audit` soak drains allowances at
     the harness's unprompted rate (O5) (reviews G10, N8).
+  - Docs, one touch per push (Q14, RULED): what an allowance can tell apart
+    (key, host, user — never fetch versus push); the two setups (fetch over
+    HTTPS with a `pushurl` over ssh; or a standing read-only deploy key for
+    fetch and the write key under the allowance, chosen per host alias with
+    `IdentityFile` + `IdentitiesOnly`); and the key-order trap (a read-only
+    key listed first makes a push FAIL rather than ask).
   - *Pin:* the app's pane test for the cue.
 
 **6.4a — the verdict vocabulary, inert**
@@ -1688,7 +1712,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   7. `approval_declined`;
   8. an axis-`deny` recipe: the key listed with its "some uses are not
      available to this sandbox" comment, a sign refused
-     `prompt_unavailable`, no sheet (O6).
+     `prompt_unavailable`, no sheet (O6);
+  9. a realistic harness session under the one-touch-per-push setup
+     (Q14): its fetches and background clones raise no sheet, and each push
+     raises exactly one. 6.5's evaluation COUNTS sheets per session with and
+     without the setup and records both in `M6.5-real-fleet.md`.
   
   Each notice is read after the refusal returns, polling for an `at=` at or
   after the refusal for up to a limit 6.2 measures and records; a stale
@@ -1699,7 +1727,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P6-27 — the normative text and the close.**
   - The invariants delta (below); the `.claude/rules/mesh.md` headline; ADR
     0034 → Accepted; notes in `future/0096`, `0119`, `0131` (recording the
-    RENEWED → REISSUED rename: review F18, then the step-back ruling) and `0153`; the close texts;
+    RENEWED → REISSUED rename: review F18, then the step-back ruling) and
+    `0153`; the close texts;
     `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0.
 
 ## Evidence plan
@@ -2129,6 +2158,11 @@ For the operator's Codex rounds after the Fable review, in priority order:
   (H1, H2, Q10), not the rows: an ask that ends while queued writes its row
   at once (Q10 corrected the earlier claim). Closing it touches every door.
 - **The spent-count read** (`future/0119`, widened once with amounts).
+- **A reviewing ssh door** (`future/0170`, the Codex round's Q14): proxd
+  terminates a sandbox's ssh, shows the command before it runs, and can
+  force every command of a sandbox through review; until then, one key with
+  one forced command, whose guarantees 0170 lists.
+- **A recipe that sets up one touch per push** (`future/0171`, Q14).
 - **`future/0131`'s membership items** (`not_after`, the relay line, petname
   truncation, raw seconds).
 
@@ -2564,6 +2598,21 @@ gitignored kickoffs).
     fail-closed spend. Rejected: (b), setting `ExitTimeOut` now (an
     unmeasured number in install artifacts). Where it landed: the flow's
     step 8 (dated), P6-21.
+12. **Q14 — RULED: (a), narrow the claim, document the setup, prove it,
+    file the rest** (raised by the driving session from the operator's
+    question whether the flow is ergonomic end to end). An allowance
+    approves a signature at ssh login, before git says fetch or push, so an
+    allowance for `git@github.com` raises a sheet on every fetch. The thesis
+    and decision 7 now say so; P6-14 documents the two one-touch-per-push
+    setups and the key-order trap; the flagship's arm 9 runs a harness
+    session under one; 6.5 counts sheets per session with and without it.
+    Filed: `future/0170` (a reviewing ssh door that proxd terminates:
+    commands shown before they run, a force-review mode, classifier
+    guidance, and the forced-command stopgap's guarantees) and
+    `future/0171` (a recipe that writes the setup). Rejected: (b), claim
+    and docs only (the demo would show a sheet per fetch); (c), building
+    the recipe option now. Where it landed: the thesis and decision 7
+    (dated), P6-14, P6-26, §Deferred, the related futures.
 
 
 - The track's phases: [gortyn/phase-1](phase-1-capability-grant-model.md)
@@ -2572,7 +2621,8 @@ gitignored kickoffs).
   [gortyn/phase-4](phase-4-mesh-agent-forwarding.md),
   [gortyn/phase-5](phase-5-sandbox-mesh-ssh.md).
 - ADRs 0029, 0034, 0037.
-- `future/0063`, `0096`, `0119`, `0131`, `0153`, `0166`, `0167`, `0168`, `0169`.
+- `future/0063`, `0096`, `0119`, `0131`, `0153`, `0166`, `0167`, `0168`, `0169`,
+  `0170`, `0171`.
 - Apple: the DTS forum thread 786171 (Secure Enclave access and the keychain);
   `age-plugin-se` (prior art: a CryptoKit blob in a file).
 - The planning session of 2026-09-28/29: `.claude/recon-gortyn-6.md`; the
