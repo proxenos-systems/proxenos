@@ -255,6 +255,23 @@ ruled one at a time. The kickoff's question number is in brackets.
        and G6's hold-tolerance finding becomes countable on the chain. The
        queued-withdrawal clause closes a gap the review walk found: P6-21
        pinned "cancel before the permit" but no text named its row.
+     - *Amended 2026-09-29 (the Codex round's Q03; the operator's ruling).*
+       **The helper's answer line is the point of no return.** Before proxd
+       reads it, a withdrawal or the deadline wins: one biased `select!`,
+       in order withdrawal, deadline, answer, so a touch that lands with a
+       disconnect is recorded withdrawn (fail-closed). Once proxd reads the
+       answer, it alone decides: `ok` with a signature that verifies is
+       `grant.allowed` (a human approved); `ok` with one that does not is
+       `approval_failed`; `declined` is `approval_declined`. The check is a
+       pure `p256` verify with no await, so nothing races it. A later EOF
+       or stop affects delivery only, and the connection's close row says so
+       (`eof` or `sandbox_closed`), as for a standing allow today. So
+       `grant.allowed` with `human_in_loop` means a human approved, never
+       that a signature was delivered. The ask's row is written by the
+       detached verdict task on the door's work tracker, and the close row by
+       `serve`'s epilogue, which runs on a stop or an EOF (`agent.rs:748-752`);
+       a panic that skips the epilogue is the residual every door already
+       has.
      
      **Existing reasons, sharpened:**
      - `prompt_unavailable` means "this seat, door, class or sandbox cannot
@@ -884,7 +901,9 @@ enrolled):
    daemon-side records) to the helper.
 7. The sheet shows. A touch → the Secure Enclave signs → proxd verifies
    against the enrolled key → the sign proceeds. Cancel →
-   `approval_declined`. The deadline → the helper is killed, the sheet
+   `approval_declined`. The helper's answer line is the point of no return
+   (decision 3, Q03): before it a withdrawal or the deadline wins; after it
+   the answer decides, and a later EOF affects only delivery. The deadline → the helper is killed, the sheet
    dismissed → `approval_timeout`. A fault the evaluation reveals →
    `approval_failed`. After a successful finite spend, each outcome has
    `counted = true`; an unlimited allowance has `counted = false` throughout.
@@ -1441,6 +1460,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     after a successful spend, each with its reason and `counted`;
     the `agent.request` row joins its connection's close row (`eof` vs
     `sandbox_closed`); the splice: `select!` around `try_spend` → a lost row.
+  - The point of no return (Q03): the helper's answer line. *Pin:* both
+    orders at each boundary — EOF just before the answer → withdrawn; EOF
+    just after a valid `ok` → `grant.allowed` plus a close row reading
+    `eof`; an invalid signature just before a withdrawal →
+    `approval_failed`; the deadline and an answer in the same poll →
+    `approval_timeout` (the biased order).
 - **P6-22 — coverage and the axis at the door.**
   - At `off`, preserve today's unevaluated behavior: all plain upstream keys
     retain fingerprint comments through the advisory filter, with no
@@ -2294,6 +2319,14 @@ gitignored kickoffs).
    P6-2, P6-12, P6-13, P6-14, the P6-27 note, the data inventory, the
    approval surface, the disclosure list, O5, Codex focus 9;
    `future/0168`; the gortyn README.
+4. **Q03 — RULED: (a), the helper's answer line is the point of no
+   return.** Before it: withdrawal, then the deadline, then the answer (one
+   biased `select!`). After it, the answer alone decides, and a later EOF
+   affects only delivery. `grant.allowed` with `human_in_loop` permanently
+   means "a human approved", consistent with how `grant.allowed` records a
+   decision, not a delivery, today. Rejected: (b), final only on delivery
+   (it would record a real approval as withdrawn). Where it landed:
+   decision 3 (dated), the flow's step 7, P6-21.
 
 ## References
 
