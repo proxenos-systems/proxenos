@@ -64,6 +64,8 @@ The sandbox → mesh SSH candidate shipped, and for `.mesh` hosts it does what
   it splices (step 8).
 
 A harness can still loosen ssh's own checks for a seat, but an impostor is
-dropped by the proxy before the guest sees a byte (live at gortyn/5.4:
-`results/M5.4-real-fleet.md`, the unpinned case). Declared NON-mesh hosts are
+dropped by the proxy before the guest sees a byte (pinned by
+`step_8_refuses_after_the_dial_and_never_writes_a_pin`). The live gortyn/5.4
+case in `results/M5.4-real-fleet.md` exercised the LOCAL unpinned refusal,
+not a served-key mismatch. Declared NON-mesh hosts are
 unchanged, so this entry stays open for them.

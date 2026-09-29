@@ -252,10 +252,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
-- Egress is the only off-box BYTE STREAM (sole exception: the tag-29
-  message-typed agent-forward door) — **CONNECT-passthrough only**, the label
-  a declaration, host+port enforced (ADR 0037), MITM refused (`future/0013`);
-  a seat `<uuid>.mesh` rides it by membership, never DNS, `SshDial`-gated.
+- Egress is the only off-box BYTE STREAM (except the spec-declared, tag-29-gated
+  message-typed agent-forward door): **CONNECT-passthrough only**, host+port
+  enforced, labels declared (ADR 0037), MITM refused (`future/0013`); a seat
+  `<uuid>.mesh` rides it by membership, never DNS, `SshDial`-gated.
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
   daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
   (all four backends), held for the connection's whole life; a `.mesh`

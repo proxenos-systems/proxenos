@@ -20,8 +20,10 @@
 ## What gortyn/5.4 showed
 
 The M5.4 validator could not pair a target's admission row with a particular
-stream. It pairs the served flow row with the dialer's by byte counts, then
-CLAIMS an earlier admission for that dialer. In the 175 s gate stream's case
+stream. It associates served flow rows with the dialer's by byte counts,
+checking repeated-byte group counts and rejecting competing host traffic;
+equal-byte sandbox streams are not uniquely paired. It then CLAIMS an
+earlier admission for that dialer. In the 175 s gate stream's case
 the claimed admission may be a host-door stream's, because both ride one
 record. That is the design working, and it is also exactly the limit this
 entry records.

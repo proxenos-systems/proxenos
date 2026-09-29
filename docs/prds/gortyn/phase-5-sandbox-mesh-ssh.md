@@ -1860,7 +1860,8 @@ integration branch (#409). The milestone items' splices are the M5.1–M5.3
 records'; this block re-derives none of them.*
 
 - **P5-6 — the grants, at the one ceremony.** Shipped at the gortyn/5
-  fleet-ops window (2026-09-28, 21:21:31Z → 21:33:04Z). Epoch 26 → 27 and
+  fleet-ops window (2026-09-28; compose → mac-dev install, 21:21:31Z →
+  21:33:04Z; the other seats installed seq 9 by 21:33:23Z). Epoch 26 → 27 and
   grant seq 8 → 9 installed on all four seats, the eight members carried
   identical, with exactly the decided set:
   - the mac-dev → odin-dev signing record `ssh-signing-mac-dev-odin-dev-1`
@@ -1980,8 +1981,11 @@ records'; this block re-derives none of them.*
     grant row (390492 → 390501).
   - *The fifth concurrent stream.* Four held (390526/538/550/562), the
     5th `mesh_stream_limit` 390574 with none of the four closed before it,
-    and a login once they were released (390592). The target counted
-    exactly the five admitted streams.
+    and a login once they were released (390592). The target recorded
+    exactly five admissions in that interval, consistent with the four
+    holds and the after-release login. Admissions carry no stream id;
+    this count is a cross-check, while the positive local denial and the
+    zero-dial tests establish the fifth CONNECT's local refusal.
   - *`remote-gate fast` from the sandbox, and clause 2* (a1g `a52850d5`).
     `GATE: PASSED (fast)` on the fielded head, over four strictly
     sequential `.mesh` streams. The peak is **1**, swept from the audit's
@@ -2017,7 +2021,8 @@ records'; this block re-derives none of them.*
 - **Seat scope:**
   - a target admits a sandbox as its dialing seat and cannot tell the two
     apart (`future/0166`);
-  - at `on`, every covered key is offered to every declared destination
+  - at `on`, every covered key is listed to every brokered sandbox; SSH
+    can offer keys bound to other destinations before authenticating
     (`future/0162`).
 - **The cap,** measured at peak 1: the number stands.
 - **Operations:** `remote-gate` from a sandbox needs a `fleet.env` and a

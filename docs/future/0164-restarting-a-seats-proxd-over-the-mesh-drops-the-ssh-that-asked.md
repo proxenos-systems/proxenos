@@ -33,6 +33,8 @@ the timestamp odin-dev's.
 
 - **`selfhost update` detaches its own restart** and prints the new
   daemon's `ActiveEnterTimestamp` on the next connect.
-- **The arming runbook** says: `systemd-run --user --on-active=2 -p
-  AccuracySec=100ms`, then poll until `ActiveEnterTimestamp` differs from
-  the pre-restart read.
+- **Update the arming runbook** to use `systemd-run --user --on-active=2
+  --timer-property=AccuracySec=100ms`, then poll until `ActiveEnterTimestamp`
+  differs from the pre-restart read. The
+  [timer-property option](https://github.com/systemd/systemd/blob/v259/man/systemd-run.xml)
+  configures the timer; `-p` configures the service instead.

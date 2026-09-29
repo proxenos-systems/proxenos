@@ -212,9 +212,12 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
   evidence is worth more than the tidiness.
 - `recipe.launched` is emitted ONLY on a fully-provisioned launch. The failure
   record is the returned error plus the partial trail:
-  - `capability.issued` × N;
-  - then `capability.revoked` × N for a failed create (unattributed,
-    `future/0156`), or `sandbox.created` for a failed setup.
+  - the `capability.issued` rows for the grants minted so far;
+  - for a failed create, up to N `capability.revoked` rows for N pre-issues
+    (best effort, unattributed, `future/0156`; a revocation or its audit
+    append can fail);
+  - for a failed setup, `sandbox.created` and whichever later capability
+    and exec rows were appended before the failure.
 
 ### Declaring a fleet seat (gortyn/phase-5)
 
@@ -293,7 +296,8 @@ the typed `<uuid>.mesh` name is declared.
 sandbox (`future/0166`), so one `ssh-admission` record admits the operator's
 host dial and every declaring sandbox alike. The dialing seat's own flow row
 names the sandbox. At `on`, the brokered agent lists every covered key, so
-the guest offers each one to the seat. Only the key a record binds to that
+the guest can offer keys bound to other destinations before it authenticates
+or exhausts the server's attempt limit. Only a key a record binds to that
 seat and user is signed for (`future/0162`).
 
 ## The IPC surface and the CLI
