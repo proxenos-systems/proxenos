@@ -897,7 +897,7 @@ ruled one at a time. The kickoff's question number is in brackets.
 | `proxenos-capabilities` + `proto/capabilities.proto` | Tag 28's own message with the `approval` axis; its `Attenuable` order (`deny < prompt`) | 6.4a |
 | `proxenos-recipes` + `proto/recipes.proto` | Field 27 (the recipe's axis); the refusals; the old-descriptor hash pin (`recipes/src/codec.rs:434-462`); `recipe_launch`'s pre-issue | 6.4a |
 | `proxenos-ssh-agent-broker` | `Coverage` carries prompt keys and their pointer comment; the REASONS lists | 6.2 (pointer), 6.4b (wired) |
-| `proxenos-sandbox` + `proto/sandbox_control.proto` | Tag 18 (`try_send`, latest wins; the 64-frame queue is shared with exec/PTY, `sandbox/src/backend/control_channel.rs:108`); the container tier's control-dir write | 6.2 |
+| `proxenos-sandbox` + `proto/sandbox_control.proto` | Tag 18 through a per-sandbox latest-value slot beside the 64-frame FIFO it would otherwise share with exec/PTY (`sandbox/src/backend/control_channel.rs:108`), drained by the owner task (Q07); the container tier's control-dir write | 6.2 |
 | `proxenos-agent-entrypoint` | The tag-18 handler; ONE hardened writer (`O_EXCL \| O_NOFOLLOW`, random temp names) shared with tag 17's (today `.{name}.{pid}` + `fs::write`, `linux.rs:1063-1094`) | 6.2 |
 | `proxenos-approval` (Swift; new, location picked at 6.1) | `enroll`, `sign`, the line protocol | 6.0 → 6.1 |
 | Build + ship | swiftc in the macOS PR lane (`ci.yml`'s bundle job runs on main only, `:1056`); the macOS job of `.github/workflows/branch-bundles.yml` (the dispatched lane that builds a branch's bundle: its `--binary` list at :253-254 and a swiftc step — review G1); the licence job's Swift scope (`:1410`, `ios/` only today); `scripts/codesign-proxd-macos.sh` signs both binaries; selfhost's bundle install extracts, stamps and signs the helper beside proxd (today it takes `proxd` + `proxenos-test-client` only and signs one stamped binary, `tools/selfhost/selfhost:750-754`, :900); the DMG; `README.md` "Building from source" gains swiftc on macOS | 6.1 |
@@ -971,7 +971,9 @@ enrolled):
    Withdrawal observed during a spend is retained while that spend finishes;
    a successful spend is still counted, and no sheet is then raised.
 9. The row (`grant.allowed` or `grant.denied`) carries decision 3's fields;
-   the notice file is rewritten on any refusal.
+   on any refusal the notice is written (the container's control dir) or
+   set in the latest-value slot (the VM tiers) BEFORE the refusal is
+   answered (Q07).
 
 **Drafted texts.** The claims are fixed here; the words are the operator's to
 re-voice before 6.3 and 6.4b land.
@@ -1029,7 +1031,13 @@ re-voice before 6.3 and 6.4b land.
   free text, no secret; a reason the gloss table does not know is a build
   failure, not a blank. On the VM tiers a dropped tag-18 frame leaves the
   PRIOR notice in place: `at=` is the tell, and the next refusal rewrites it
-  (review F10).
+  (review F10). *Amended 2026-09-29 (the Codex round's Q07; the operator's
+  ruling):* no frame is dropped any more — tag 18 rides a per-sandbox
+  latest-value slot, so the newest notice always wins and never takes an
+  exec or PTY slot — and the door writes the notice BEFORE it answers the
+  refusal. Delivery across the agent socket and the control channel is
+  still unordered, so a reader polls briefly for an `at=` at or after its
+  refusal (P6-10).
 - **The phone's human-in-loop row** (`GrantDiff.swift:379-392`, the true
   branch). Today: "Requires a live human decision per use — no channel exists
   yet, so this grant DENIES until one does". Draft:
@@ -1336,8 +1344,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     rewritten), so `at=` is never more than a second stale. *(Corrected at
     the review session: "identical" ignoring `at=` would have kept a run's
     FIRST `at=`, which the flagship's stale-`at=` check would flag. An agent alternating
-    keys defeats coalescing — tag 18's `try_send` drops rather than blocks,
-    and the general rate is `future/0169`.)*
+    keys defeats coalescing — on the VM tiers Q07's latest-value slot then
+    collapses the frames — and the general rate is `future/0169`.)*
   - A gloss for EVERY `AGENT_REQUEST_REASONS` member.
   - *Pin:* a completeness test (a registered reason with no gloss fails the
     build); a proptest that no request byte reaches the file; a coalescing
@@ -1351,10 +1359,16 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     fails (the RO bind); on the REAL Linux gate (`tools/fleet/remote-gate`),
     since the privileged tier false-passes on macOS.
 - **P6-10 — delivery, the VM tiers.**
-  - A new `SandboxControlFrame` tag 18 carrying the line, sent by `try_send`
-    (latest wins; never blocks exec or PTY traffic). A frame dropped on a full
-    queue leaves the PRIOR notice in the guest: `at=` is the tell, and the
-    next refusal rewrites it (review F10). The entrypoint writes
+  - A new `SandboxControlFrame` tag 18 carrying the line. *Amended
+    2026-09-29 (the Codex round's Q07; the operator's ruling — was
+    `try_send` on the shared queue):* the outgoing queue is ONE 64-frame
+    FIFO shared with exec and PTY (`control_channel.rs:108`), where
+    `try_send` drops the NEWEST frame when full and queued notices hold
+    exec slots. So the notice goes through a per-sandbox latest-value slot
+    (`tokio::sync::watch`) beside the FIFO, and the owner task's `select!`
+    (`:320-332`) gains one arm that sends the newest value as tag 18.
+    Latest wins by construction, repeated notices collapse, and no notice
+    takes an exec or PTY slot; F10's dropped-frame residual is gone. The entrypoint writes
     `/run/proxenos/agent-refusal` with `O_EXCL | O_NOFOLLOW`, a random temp
     name and rename, mode 0644; tag 17's writer takes the same helper.
   - An entrypoint that predates tag 18 logs and ignores it.
@@ -1365,7 +1379,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     Firecracker notice test lands; baselines in `docs/build/base-image.md`.
   - HCS: no agent door, nothing sent.
   - *Pin:* frame → file on each VM tier; the unknown-tag compatibility test;
-    a symlink planted at the temp and final names is never followed.
+    a symlink planted at the temp and final names is never followed; a
+    notice flood interleaved with exec traffic (no exec frame waits on a
+    notice, and the guest ends on the NEWEST notice); the control channel
+    still compiles and stays dead-code-clean on Windows (HCS sends nothing).
     `M6.2.jsonl` records the notice on AVF and Firecracker; the container
     notice is expressed by P6-9's real Linux gate (§Evidence plan).
 
@@ -1632,8 +1649,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
      available to this sandbox" comment, a sign refused
      `prompt_unavailable`, no sheet (O6).
   
-  Each notice is read after the refusal returns; on AVF a stale `at=` is a
-  finding (review F10).
+  Each notice is read after the refusal returns, polling for an `at=` at or
+  after the refusal for up to a limit 6.2 measures and records; a stale
+  `at=` past that limit is a finding (review F10; Q07 — the two channels are
+  unordered, so an immediate read is not the test).
   - The demo video: separate, non-evidence, its hash in the record.
   - *Record:* `M6.5.jsonl` + `M6.5-real-fleet.md` (clause 1).
 - **P6-27 — the normative text and the close.**
@@ -2459,6 +2478,21 @@ gitignored kickoffs).
    landed: decision 6 (dated), the drafted failure line, G7, P6-3, P6-7,
    P6-22, P6-23, the flow's step 1, arm 8, the data inventory, §Open O6,
    Codex focus 15.
+8. **Q07 — RULED: (b), a latest-value slot.** The tag-18 `try_send` on the
+   sandbox's shared 64-frame FIFO dropped the NEWEST notice when full and
+   let queued notices hold exec and PTY slots, so "latest wins" and "never
+   blocks exec" were not true. The notice now rides a per-sandbox
+   `tokio::sync::watch` beside the FIFO, drained by one new arm in the
+   owner task's existing `select!`: latest wins by construction, repeats
+   collapse, no exec slot is taken, and F10's dropped-frame residual is
+   gone. The door writes the notice BEFORE answering the refusal, and the
+   flagship polls for an `at=` at or after the refusal, for a limit 6.2
+   measures, since the agent socket and the control channel are unordered.
+   Internal to the daemon; tag 18 unchanged. Rejected: (a), documenting
+   best-effort delivery (the claims would stay untrue, and the flagship
+   would tolerate false stale readings). Where it landed: the area table,
+   the normative notice text (dated), the flow's step 9, P6-8's note,
+   P6-10, the flagship's read rule.
 
 ## References
 
