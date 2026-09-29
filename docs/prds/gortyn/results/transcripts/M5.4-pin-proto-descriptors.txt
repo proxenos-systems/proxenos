@@ -1,0 +1,10 @@
+# gortyn/5.4 pin (the S4b plan's R3): proto/ changed after the legs by comment lines only.
+# Method: each rev's proto/ tree extracted with git archive; protoc -o <set> WITHOUT --include_source_info
+# (comments live only in source info); the two descriptor sets compared byte for byte. 2026-09-29T00:12:01Z on thor.
+# libprotoc 36.2
+7d72e465  proto/ipc.proto blob a46869457651de05b3720787b3776535821a8dba  descriptor-set sha256 bb2423e3ec19fec9fb7642a78b52e5aab1c7ddab2d4592e45a2d90b48e33822f  (27614 bytes)
+8d798c4d  proto/ipc.proto blob 04309fec959f506f6c9281d200edb9570e2b03f2  descriptor-set sha256 bb2423e3ec19fec9fb7642a78b52e5aab1c7ddab2d4592e45a2d90b48e33822f  (27614 bytes)
+RESULT: BYTE-IDENTICAL
+# git diff --numstat 7d72e465 8d798c4d -- proto
+7	2	proto/ipc.proto
+# changed lines that are not a // comment or blank: 0
