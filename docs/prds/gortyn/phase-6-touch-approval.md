@@ -594,6 +594,16 @@ ruled one at a time. The kickoff's question number is in brackets.
        required" where this sandbox can ask, "not available to this sandbox"
        where it cannot (axis `deny`, or no enrolled factor) — and every such
        key is listed, askable or not (P6-7, P6-22).
+       *Amended 2026-09-29 (the Codex round's Q06 and Q13; the operator's
+       ruling):* the comment is a claim about the KEY, not one operation —
+       "some uses need human approval" where this sandbox can ask, "some
+       uses are not available to this sandbox" where it cannot — so it stays
+       true for a key with mixed coverage (standing for `sshsig`, an
+       allowance for `userauth`) and for an operation nothing covers; the
+       notice carries the specific refusal. The comment is decorated only
+       at `on`: at `off` and `audit` nothing is refused for approval, and
+       the advisory filter keeps today's fingerprint comments. The list runs
+       in three tiers (P6-22).
      - **The notice file** `/run/proxenos/agent-refusal`:
        - it holds the door's LATEST refusal of ANY reason as one line;
        - every field is a registered string or a fixed per-reason gloss;
@@ -900,9 +910,12 @@ enrolled):
 
 1. A sign request arrives on a sandbox's local agent door; the tag-28 check
    runs per request as today (`agent.rs:328-342`), and the door reads the
-   held axis (O2). The identities answer listed standing-covered keys FIRST
-   and human-in-loop-covered keys after them (P6-22), so a stock client tries
-   standing coverage before any key that could raise a sheet.
+   held axis (O2). The identities answer listed keys in three tiers (P6-22,
+   Q13): keys only standing records cover, then mixed keys, then keys only
+   allowances cover — a PREFERENCE that makes a stock client likely to try a
+   key needing no sheet first. The guarantee is per request: for the key and
+   operation actually requested, standing candidates are tried before any
+   allowance (step 2).
 2. The SelfSeat entry walks the candidates: standing uncounted, then standing
    counted (spending as today). If one covers, the sign proceeds exactly as
    today — **no queue, no sheet**.
@@ -982,11 +995,12 @@ re-voice before 6.3 and 6.4b land.
   per guest):
 
   ```
-  sign_and_send_pubkey: signing failed for ED25519 "SHA256:9fT2…Qk proxenos: human approval required; why: /run/proxenos/agent-refusal" from agent: agent refused operation
+  sign_and_send_pubkey: signing failed for ED25519 "SHA256:9fT2…Qk proxenos: some uses need human approval; why: /run/proxenos/agent-refusal" from agent: agent refused operation
   ```
 
-  For a sandbox that cannot ask (O6), the comment reads `proxenos: not
-  available to this sandbox; why: /run/proxenos/agent-refusal`.
+  For a sandbox that cannot ask (O6), the comment reads `proxenos: some uses
+  are not available to this sandbox; why: /run/proxenos/agent-refusal` (the
+  key-level wording is Q06's; G7 fixes the final texts).
 
 - **The notice** (one line, every field registered or fixed):
 
@@ -1171,8 +1185,9 @@ Xcode installed) with the operator present for the touches.
 - **G7 — the failure line.** The exact OpenSSH line with a rewritten key
   comment, in the AVF guest and the container guest (their OpenSSH versions),
   for `userauth` and for `ssh-keygen -Y sign`; whether a comment carrying the
-  pointer survives each client's rendering — both comment variants, the
-  askable one and "not available to this sandbox" (O6).
+  pointer survives each client's rendering — both comment variants, "some
+  uses need human approval" and "some uses are not available to this
+  sandbox" (O6, worded by Q06).
 - **G8 — the build.** `swiftc` from the repo with no Xcode project; the
   codesign flags each channel needs.
 
@@ -1246,8 +1261,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     blob, the creation time. Written by `proxenos-approval enroll`, mode 0600.
   - proxd reads it with `lstat` (no symlink), checks mode and owner, and
     treats absent or malformed as NO factor (not askable: the door still
-    lists a human-in-loop key, with the "not available to this sandbox"
-    comment, and refuses a request for it `prompt_unavailable` — O6, RULED;
+    lists a human-in-loop key, with the "some uses are not available to
+    this sandbox" comment, and refuses a request for it `prompt_unavailable` — O6, RULED;
     review G3); a present file whose key is invalidated is `approval_failed`
     at the ask.
   - *Pin:* a table over absent, symlinked, wrong mode, wrong owner,
@@ -1291,18 +1306,23 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `sshsig` may be human-in-loop-covered for `userauth`) — the identities
     comment names the pointer, and it is TRUE for this sandbox (O6, RULED):
     - where the sandbox can ask (axis `prompt`, a factor enrolled):
-      `<fingerprint> proxenos: human approval required; why:
+      `<fingerprint> proxenos: some uses need human approval; why:
       /run/proxenos/agent-refusal`;
     - where it cannot (axis `deny`, or no factor):
-      `<fingerprint> proxenos: not available to this sandbox; why:
-      /run/proxenos/agent-refusal`.
+      `<fingerprint> proxenos: some uses are not available to this sandbox;
+      why: /run/proxenos/agent-refusal`.
     
     The exact texts follow G7. A key only standing records cover keeps
-    today's fingerprint comment.
+    today's fingerprint comment. *Amended 2026-09-29 (Q06, ruled):* the
+    claim is about the KEY ("some uses"), so it stays true for mixed
+    coverage and for an operation nothing covers, and the decoration applies
+    only at `on` — at `off` and `audit` every key keeps today's fingerprint
+    comment.
   - The new comment decoration is inert in 6.2 and wired in 6.4b. Such keys
     can already be listed at `off` or `audit`, where the existing advisory
     filter lists all plain upstream keys (`identities.rs:193-228`).
-  - *Pin:* an identities table over axis × factor: the askable comment only
+  - *Pin:* an identities table over posture × axis × factor (no decoration
+    at `off` or `audit`; a mixed-coverage key carries it): the askable comment only
     where the sandbox can ask, the unavailable one otherwise, none on a
     standing-only key; the comment carries no guest byte.
 - **P6-8 — the notice's content.**
@@ -1526,8 +1546,13 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - **Listing (O6, RULED 2026-09-29: (a), with the per-sandbox comment;
     review F2).** The identities answer lists every key a human-in-loop
     record covers — askable or not — AFTER the standing-covered keys, with
-    P6-7's comment for this sandbox (askable or "not available"). A
-    stock client then tries standing coverage first, and a key that cannot be
+    P6-7's comment for this sandbox (askable or "not available"). *Amended
+    2026-09-29 (Q13, ruled):* in three tiers — keys only standing records
+    cover, then keys both cover, then keys only allowances cover — upstream
+    order within a tier; the tiers come from the two coverage reads
+    (standing only, both, allowance only). The order is a preference, not a
+    guarantee: the verifier's standing-first rule is per request. A
+    stock client then tends to try standing coverage first, and a key that cannot be
     asked (axis `deny`, no factor) is REFUSED `prompt_unavailable` with the
     notice written, instead of silently withheld: decision 7's "blocked, and
     it says so" and decision 2's legible refusal both need a refusal to exist.
@@ -1541,17 +1566,25 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `prompt`.
   - *Pin:* a coverage table over factor × axis × posture (listing, order,
     comment, and the verdict for an explicit request); a revoked tag 28
-    refuses before any sheet.
+    refuses before any sheet; Q13's case — key A standing for `sshsig` and
+    an allowance for `userauth`, key B standing for `userauth` — lists B
+    before A.
 - **P6-23 — posture.**
   - `off` unchanged. `audit`: no sheet; the sign proceeds; the advisory
     "would have asked" row, spending one use as an ask would (O5, RULED).
-    `on`: the axis decides.
+    `on`: the axis decides. *Q06, ruled:* an `audit` would-be ask is judged
+    exactly as at `on`, axis and factor included, and only the sheet is
+    skipped — `prompt` with a factor enrolled spends one use (advisory
+    allow); `deny` or no factor is an advisory `prompt_unavailable`,
+    nothing spent.
   - H1's line and H2's backoff exist only where a sheet can appear: at
     `audit` a would-be ask takes neither, and an advisory allow resets
     nothing (O5).
   - *Pin:* a posture table; a splice showing a sheet at `audit` → red; an
     `audit` would-be ask neither waits in a line nor backs off; its `counted`
-    is true for a successful finite spend and false for an unlimited record.
+    is true for a successful finite spend and false for an unlimited record;
+    an `audit` sandbox with axis `deny` or no factor records an advisory
+    `prompt_unavailable` and spends nothing.
 - **P6-24 — the sheet's text.**
   - Built only from daemon-side records: the sandbox label, the recipe name (a
     recipe-store lookup by content hash — `AgentScope` carries none, and stays
@@ -1595,8 +1628,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   5. an act outside every allowance → no sheet, denied as today;
   6. the tampered prompt: P6-2's splices + the live negative;
   7. `approval_declined`;
-  8. an axis-`deny` recipe: the key listed with its "not available to this
-     sandbox" comment, a sign refused `prompt_unavailable`, no sheet (O6).
+  8. an axis-`deny` recipe: the key listed with its "some uses are not
+     available to this sandbox" comment, a sign refused
+     `prompt_unavailable`, no sheet (O6).
   
   Each notice is read after the refusal returns; on AVF a stale `at=` is a
   finding (review F10).
@@ -1653,7 +1687,7 @@ compiling splice with its predicted red.
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
 | Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted, backoff) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
 | The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
-| Key-comment pointer | One of two fixed strings (askable, or not available to this sandbox — O6) + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
+| Key-comment pointer | One of two fixed strings ("some uses need human approval" / "some uses are not available to this sandbox" — O6, Q06), at `on` only, + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
 | `[approval]` config | `timeout_secs`, `steal_focus` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
 | Ceremony artifacts | The allowance manifest, grant-set bytes, the phone's diff screenshots | The operator's Mac → the repo's transcripts | `results/transcripts/M6-ops-*` | Permanent in git |
 | The demo video (decision 10; review F9) | A screen recording of the flagship build: the sheet's text (sandbox label, destination, user, allowance id, key fingerprint) and the terminal | The operator's Mac → design partners, at the operator's discretion | Outside the repo; its hash in `M6.5-real-fleet.md` | Operator-managed; not evidence |
@@ -1902,8 +1936,9 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
     refusal" to "the latest refusal or withholding", the ssh line carries no
     pointer, and arm 8 reads `identities_withheld` plus the notice.
   - Either way, P6-22 states the two-read split.
-  - **The ruling.** (a), refined: the comment on a listed human-in-loop key
-    is TRUE for the sandbox it is shown to — "human approval required"
+  - **The ruling.** (a), refined (its wording and order refined again by
+    the Codex round's Q06 and Q13 — decision 6, P6-7, P6-22): the comment
+    on a listed human-in-loop key is TRUE for the sandbox it is shown to — "human approval required"
     where it can ask, "not available to this sandbox" where it cannot — so
     an agent reading `ssh-add -l` knows before it tries (P6-7). Why (a):
     the pointer rides the key's comment, which OpenSSH prints only for a
@@ -1955,8 +1990,9 @@ For the operator's Codex rounds after the Fable review, in priority order:
 13. **No string on the sheet skips the one rendering rule** (O3): no raw
     guest byte, and no recipe name or label that could imitate the sheet.
 14. **The held-rung read:** one check, no probe (O2).
-15. **The listing** (O6): every human-in-loop key listed AFTER the standing
-    ones, with a comment true for the sandbox; an unaskable key refused
+15. **The listing** (O6, Q06, Q13): three tiers — standing only, mixed,
+    allowance only — with a key-level comment true for the sandbox, at `on`
+    only; an unaskable key refused
     `prompt_unavailable` through the two coverage reads, never
     `key_not_covered`; the tenant still withholds.
 16. **A hostile sandbox** (H1–H3): one place per sandbox in the daemon-wide
@@ -2411,6 +2447,18 @@ gitignored kickoffs).
    falsify the phone's claim; it can still be added later as daemon
    behaviour, with no wire change). Where it landed: decisions 7 and 8
    (dated), P6-24, the disclosure line.
+7. **Q06 + Q13 — RULED: the recommendation, both.** The key comment is a
+   claim about the KEY ("some uses need human approval" / "some uses are
+   not available to this sandbox"), true for mixed coverage and for an
+   operation nothing covers, and it is decorated only at `on`. An `audit`
+   would-be ask is judged exactly as at `on`, axis and factor included,
+   with only the sheet skipped. The standing-first GUARANTEE is per request
+   (the verifier); the listing order is a preference, strengthened to three
+   tiers (standing only, mixed, allowance only). Rejected: operation-
+   specific comments (a comment cannot know the operation). Where it
+   landed: decision 6 (dated), the drafted failure line, G7, P6-3, P6-7,
+   P6-22, P6-23, the flow's step 1, arm 8, the data inventory, §Open O6,
+   Codex focus 15.
 
 ## References
 
