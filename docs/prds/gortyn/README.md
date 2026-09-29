@@ -227,7 +227,7 @@ Scoped 2026-09-28 at the phase-5 close (a design-partner demo, and
 - **The factor.** A Secure Enclave key behind `.biometryCurrentSet`, no
   passcode fallback, spawned as the Swift helper `proxenos-assent`; no new
   crate and no new `unsafe`.
-- **Surface.** No new audit kind (60), IPC tag or grant format; three
+- **Surface.** No new audit kind (60), IPC tag or grant format; four
   appended local-only reasons; appended `grant.*` fields; tag 28 gains a
   recipe-declared `deny | prompt` axis (absent = `deny`); a new
   `SandboxControlFrame` tag 18 for the refusal notice.

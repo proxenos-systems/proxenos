@@ -2,10 +2,10 @@
 
 > **Status: PLANNED (2026-09-29).** Decisions LOCKED 2026-09-29; nothing
 > built. A Fable design review ran overnight the same day, three rounds to
-> CLEAR (§Review); wave 1 is
-> the operator's rulings on what it left open (§Open for the review: O1 and O6
-> need one), then the operator's Codex rounds until CLEAR (§Codex review
-> focus), beside the 6.0 spike.
+> CLEAR (§Review); wave 1 is the operator's rulings on what it left open
+> (§Open for the review; recorded in §Review, "The operator's rulings"), then
+> the operator's Codex rounds until CLEAR (§Codex review focus), beside the
+> 6.0 spike.
 >
 > **How it got here:**
 > - **Scope decided 2026-09-28**, at the gortyn/phase-5 close (§Why this
@@ -101,9 +101,9 @@ agent door of a sandbox on the Mac the operator sits at.
   that signs proxd's fresh challenge; proxd verifies it. Biometry-only — no
   password fallback, so "human in the loop" is literally a finger.
 - **The spend.** Each ask spends one use of the allowance, answered or not.
-- **The refusals.** Unanswered, declined or failed asks deny with a typed
-  reason, and the agent is TOLD why, in its own ssh error line and in a notice
-  file inside the sandbox.
+- **The refusals.** Unanswered, declined, failed or withdrawn asks deny with a
+  typed reason, and the agent is TOLD why, in its own ssh error line and in a
+  notice file inside the sandbox.
 
 **What it cannot do is the point** (ADR 0034 decision 3): a touch can only
 spend an allowance the phone signed, on its own screen, in advance. It never
@@ -218,7 +218,7 @@ ruled one at a time. The kickoff's question number is in brackets.
        touch. A phone-signed public key would add nothing on this seat; it
        matters at fleet scope, where the approving seat is not the enforcing
        one.
-   - **Three new reasons, appended and LOCAL-ONLY:**
+   - **Four new reasons, appended and LOCAL-ONLY:**
      - `approval_timeout`: no answer within the bound (including an ask that
        expired before the sheet — queued, at the permit or after readiness —
        which spent nothing; only an expiry during the spend spends);
@@ -227,7 +227,25 @@ ruled one at a time. The kickoff's question number is in brackets.
        invalidated, biometry is locked out, the session is locked, or the
        helper is missing, crashed, mismatched or returned a signature that
        does not verify. A fault the helper reports BEFORE the spend spends
-       nothing (decision 5's readiness step, review F1).
+       nothing (decision 5's readiness step, review F1);
+     - `approval_withdrawn`: the ask ended with no human answer and before
+       its timeout because the CALLER went away (client EOF, a cancelled
+       connection) or the SEAT is stopping (daemon shutdown). It covers every
+       stage after the ask is classified "needs approval" — queued, at
+       readiness, or during the sheet — and `counted` says whether a use was
+       spent (`false` before the spend, `true` after).
+     - *Amended 2026-09-29 (the design review's O1; the operator's ruling).*
+       The lock had three reasons, with a client EOF recorded as
+       `approval_timeout` (the wait as the only tell) and a shutdown as
+       `approval_failed`. Both would be false on a permanent chain: the
+       timeout never elapsed, and the factor was healthy. The fourth reason
+       names the actor of the escape as not the human; which actor is the
+       connection's own `agent.connection_closed` row, joined by
+       `connection_id` (`eof` for the caller, `sandbox_closed` for a stop,
+       `daemon/src/agent.rs:248-252`) — a record, not a timing inference —
+       and G6's hold-tolerance finding becomes countable on the chain. The
+       queued-withdrawal clause closes a gap the review walk found: P6-21
+       pinned "cancel before the permit" but no text named its row.
      
      **Existing reasons, sharpened:**
      - `prompt_unavailable` means "this seat, door, class or sandbox cannot
@@ -243,7 +261,7 @@ ruled one at a time. The kickoff's question number is in brackets.
      forged `approval_declined` would read on this seat's chain as a human's
      decision. So a second, scrape-proved exclusion set, beside
      `DOOR_AUTHORED_REASONS` (:185-191), keeps the relay-accepted set at 36
-     while the registered set grows from 41 to 44.
+     while the registered set grows from 41 to 45.
    - **No new audit kinds** (60 stays). Both `grant.allowed` and
      `grant.denied` gain:
      - `optional bool human_in_loop`: the deciding candidate was a
@@ -558,8 +576,8 @@ ruled one at a time. The kickoff's question number is in brackets.
      - "each ASK spends" (decision 4);
      - the budget position is chain-derived (decision 9);
      - `audit` = no sheet (decision 10);
-     - "allowance exhausted" = `budget_exhausted`, plus the three local-only
-       reasons;
+     - "allowance exhausted" = `budget_exhausted`, plus the four local-only
+       reasons (the fourth by review ruling O1);
      - "57" → 60, plus the field appends;
      - rows for the enrollment blob and the notice file;
      - acceptance "a YubiKey touch" → "a user-verified touch".
@@ -659,7 +677,7 @@ ruled one at a time. The kickoff's question number is in brackets.
 |---|---|---|
 | `proxenos-grants` | The SelfSeat approval entry beside `verify` (shares `candidates()`; standing-first; "needs approval" unspent; "spent, pending" under the permit); the three `DenyReason`s + `as_str` + specificity; the approval request encoding + `p256` verify (pure) | 6.4a; 6.1 (encoding, verify) |
 | `proxenos-daemon` | The count-asks orchestration in `grants/signing.rs`; the door's per-request axis read, coverage and refusal hook (`agent.rs`); the helper runner; the enrollment read; the `[approval]` config keys; the notice sink, threaded through `AgentConnectionSink::open` (`AgentBroker` holds no path, store or registry, `agent.rs:86-101`) | 6.1, 6.2, 6.4b |
-| `proxenos-audit` + `proto/audit_events.proto` | The three reasons in `GRANT_DENIAL_REASONS` and `AGENT_REQUEST_REASONS`; the local-only relay exclusion; the appended fields on `GrantAllowedPayload` / `GrantDeniedPayload` | 6.4a |
+| `proxenos-audit` + `proto/audit_events.proto` | The four reasons in `GRANT_DENIAL_REASONS` and `AGENT_REQUEST_REASONS`; the local-only relay exclusion; the appended fields on `GrantAllowedPayload` / `GrantDeniedPayload` | 6.4a |
 | `proxenos-capabilities` + `proto/capabilities.proto` | Tag 28's own message with the `approval` axis; its `Attenuable` order (`deny < prompt`) | 6.4a |
 | `proxenos-recipes` + `proto/recipes.proto` | Field 27 (the recipe's axis); the refusals; the old-descriptor hash pin (`recipes/src/codec.rs:434-462`); `recipe_launch`'s pre-issue | 6.4a |
 | `proxenos-ssh-agent-broker` | `Coverage` carries prompt keys and their pointer comment; the REASONS lists | 6.2 (pointer), 6.4b (wired) |
@@ -684,7 +702,9 @@ enrolled):
    today — **no queue, no sheet**.
 3. If only a human-in-loop record covers it: the ask ENQUEUES for the one
    daemon-wide sheet permit (FIFO). Its timeout starts now. A timeout while
-   queued denies `approval_timeout`, `counted = false`.
+   queued denies `approval_timeout`, `counted = false`; a caller that goes
+   away while queued, or a shutdown, denies `approval_withdrawn`, `counted =
+   false` (O1).
 4. **Readiness** (review F1). Holding the permit, proxd checks the deadline — at
    the permit, and again after `ready` (review G5) — (expired →
    `approval_timeout`, nothing spent) and spawns `proxenos-assent
@@ -707,8 +727,9 @@ enrolled):
    client EOF is watched during the sheet (`SignPending` borrows `&mut
    Connection`, `connection.rs:517-535`; pipelined bytes go to a side
    buffer); shutdown `select!`s on `AgentBroker.shutdown`. Each dismisses the
-   sheet, NEVER records an approval, and still writes the spent ask's row
-   (O1 names its reason) — well inside launchd's default ExitTimeOut, because
+   sheet, NEVER records an approval, and still writes the ask's row —
+   `approval_withdrawn`, `counted = true` after the spend and `false` before
+   it (O1) — well inside launchd's default ExitTimeOut, because
    `agent_work.wait()` is unbounded (`main.rs:2140-2144`) and the plist sets
    none (`launchd.rs:70-90`). `select!` wraps ONLY the sheet, never
    `try_spend`, which is not cancellation-safe (`verify.rs:607-611`).
@@ -753,6 +774,10 @@ re-voice before 6.3 and 6.4b land.
     without asking";
   - `approval_failed` → "the approval factor is unavailable on this seat;
     tell your user";
+  - `approval_withdrawn` → "withdrawn before an answer: the client
+    disconnected or this seat is stopping; a retry asks again and spends
+    another use" (O1; a gloss must not invite a blind retry loop, since each
+    ask spends);
   - `prompt_unavailable` → "this sandbox may not ask for approval; the
     request is outside what was pre-approved";
   - `budget_exhausted` → the allowance is used up (the operator words it).
@@ -811,7 +836,7 @@ seam, walked:
 | Policy | `biometry_current_set` | `pin_touch` | the phone's own (Face ID / passcode on the ROOT device) |
 | Registration | `seat_enrolled` (the enrollment file) | `phone_signed` — a second value: the phone signs the PIV key into a registration record | the root itself |
 | Request | domain-labelled bytes, fresh nonce, P-256 ECDSA | the same bytes to PIV slot 9c (P-256 ECDSA) — the same verify | carried over the channel's new wire (its own ADR); the same request semantics |
-| Reasons | `approval_timeout` / `_declined` / `_failed` | the same three | the same three, plus whatever the channel's transport needs (appended) |
+| Reasons | `approval_timeout` / `_declined` / `_failed` / `_withdrawn` | the same four | the same four, plus whatever the channel's transport needs (appended) |
 | Scope (ADR 0034 d6) | touch alone → endpoint scope (the Mac's own sandboxes) | PIN + touch → fleet scope (a peer's request) — the tenant's `prompt_unavailable` becomes askable there, an ADDITIVE phase-4 amendment | a trusted display → any scope, and it may CREATE authority (ADR 0029 d6's mint-on-demand) — a new verdict outcome beside consumption, not a change to it |
 | `human_in_loop` semantics | a user-verified factor whose approval scope covers the enforcing seat | unchanged (PIN + touch is user-verified, at fleet scope) | unchanged (the phone's scope is any, ADR 0034 decision 7) |
 | Audit | the appended fields | the same fields, new values | the same fields, new values |
@@ -888,12 +913,14 @@ Xcode installed) with the operator present for the touches.
   and no keychain; its `dataRepresentation` blob in a 0600 file signs after a
   helper REBUILD and a RE-SIGN (ad-hoc and stable identity — selfhost re-signs
   every update); the blob is refused on another Mac.
-- **G3 — the failure taxonomy.** Each maps to exactly one of the three
-  reasons, and each is classified as detectable BEFORE `ready` (spends
-  nothing) or only at the Secure Enclave's evaluation (spends) — decision 5's
-  readiness step depends on it (review G6): cancel; a fingerprint added (CurrentSet invalidation); biometry
-  lockout; a locked session (the operator's `screenLock` is 5 s idle); the lid
-  closed with externals attached; no enrolled finger at `enroll`.
+- **G3 — the failure taxonomy.** Each maps to exactly one of
+  `approval_timeout`, `approval_declined` and `approval_failed` (a withdrawal
+  is proxd's, not the factor's — O1), and each is classified as detectable
+  BEFORE `ready` (spends nothing) or only at the Secure Enclave's evaluation
+  (spends) — decision 5's readiness step depends on it (review G6): cancel; a
+  fingerprint added (CurrentSet invalidation); biometry lockout; a locked
+  session (the operator's `screenLock` is 5 s idle); the lid closed with
+  externals attached; no enrolled finger at `enroll`.
 - **G4 — dismissal.** Killing the helper (SIGTERM and SIGKILL) dismisses the
   sheet: no orphaned sheet, and a later ask shows a fresh one.
 - **G5 — latency.** Spawn → sheet → touch → signature → verify, p50 and p95
@@ -901,7 +928,8 @@ Xcode installed) with the operator present for the touches.
 - **G6 — hold tolerance.** GitHub and a fleet sshd each hold an in-flight
   `userauth` sign for 15, 30, 60 and 120 s, or drop it (and when); `git push`
   and `ssh-keygen -Y sign` behave the same while waiting. This decides whether
-  O1's EOF case is the common case at the default 30 s.
+  `approval_withdrawn` (O1) is the common unanswered outcome at the default
+  30 s.
 - **G7 — the failure line.** The exact OpenSSH line with a rewritten key
   comment, in the AVF guest and the container guest (their OpenSSH versions),
   for `userauth` and for `ssh-keygen -Y sign`; whether a comment carrying the
@@ -943,7 +971,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `approval_failed` with nothing spent; silence past the APPROVAL deadline
     is `approval_timeout`; a malformed, oversize or wrong-version line, a
     kill mid-answer, or an exit with no answer before the deadline is
-    `approval_failed`.
+    `approval_failed`. A helper proxd ends ITSELF (the deadline, or a
+    withdrawal — O1) takes proxd's reason, never `approval_failed`.
   - The helper writes the protocol to stdout and NOTHING to stderr; proxd
     discards stderr (review F9).
   - proxd spawns it by absolute path with a deadline and `kill_on_drop`, and
@@ -1109,15 +1138,16 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     exactly as today; no flag lingers after 6.4b.
   - *Pin:* every existing `verify_table` row unchanged; new rows for the
     order; the splice: an empty factor set ⇒ `prompt_unavailable`.
-- **P6-16 — the three reasons, local-only.**
-  - `approval_timeout`, `approval_declined`, `approval_failed` in
-    `DenyReason` + `as_str` + specificity, `GRANT_DENIAL_REASONS`,
-    `AGENT_REQUEST_REASONS`, the proto comment ("exactly the twelve" →
-    fifteen), the broker's REASONS lists; every count re-derived.
+- **P6-16 — the four reasons, local-only.**
+  - `approval_timeout`, `approval_declined`, `approval_failed`,
+    `approval_withdrawn` (O1) in `DenyReason` + `as_str` + specificity,
+    `GRANT_DENIAL_REASONS`, `AGENT_REQUEST_REASONS`, the proto comment
+    ("exactly the twelve" → sixteen), the broker's REASONS lists; every count
+    re-derived (41 → 45 registered).
   - The relay gate refuses them from a peer (a second scrape-proved set);
     the relay-accepted set stays 36.
-  - *Pin:* the scrape tests; a remote `approval_declined` relays as
-    `unregistered_refusal_reason`.
+  - *Pin:* the scrape tests; a remote `approval_declined` or
+    `approval_withdrawn` relays as `unregistered_refusal_reason`.
 - **P6-17 — the audit appends.**
   - Decision 3's fields on both payloads (the explicit `human_in_loop` marker
     and the optional `approval_steal_focus` included); `grant_id` and
@@ -1145,20 +1175,23 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P6-20 — the count-asks orchestration.**
   - Classify → FIFO permit (one sheet daemon-wide; the timeout from enqueue)
     → deadline check → readiness (the helper's `ready`) → spend → request +
-    sheet → verify → row. A queued timeout, an expired deadline at the permit
-    or after readiness, and a fault before `ready` each spend nothing; a
-    deadline that passes during the spend is `approval_timeout` with
-    `counted = true`; the permit is released on every exit.
+    sheet → verify → row. A queued timeout, a withdrawal before the spend
+    (O1), an expired deadline at the permit or after readiness, and a fault
+    before `ready` each spend nothing; a deadline that passes during the
+    spend is `approval_timeout` with `counted = true`; the permit is released
+    on every exit.
   - *Pin:* an ordering table with the fake helper; a standing sign during an
     open sheet does not wait; two asks are served FIFO; both orderings of each
     race (the async-evidence rule).
 - **P6-21 — cancellation, EOF, shutdown.**
   - The drop-guard token; `select!` only around the sheet; client EOF during
     the sheet; shutdown. Each dismisses the sheet, never records an approval,
-    and writes the spent ask's row (O1's reason).
-  - *Pin:* EOF mid-sheet, shutdown mid-sheet, cancel before the permit,
-    cancel after the spend; the splice: `select!` around `try_spend` → a lost
-    row.
+    and writes the ask's row: `approval_withdrawn` (O1), `counted = true`
+    after the spend, `false` before it (queued or at readiness).
+  - *Pin:* EOF mid-sheet, shutdown mid-sheet, EOF while queued, cancel before
+    the permit, cancel after the spend, each with its reason and `counted`;
+    the `agent.request` row joins its connection's close row (`eof` vs
+    `sandbox_closed`); the splice: `select!` around `try_spend` → a lost row.
 - **P6-22 — coverage and the axis at the door.**
   - **Listing (O6's default, pending the operator's ruling; review F2).**
     The identities answer lists every key a human-in-loop record covers —
@@ -1337,10 +1370,11 @@ amendments, and the invariants delta.
   > and only after every standing candidate: one sheet daemon-wide, asks
   > FIFO, the timeout from enqueue, and the use spent after the factor reports
   > it can ask and BEFORE the sheet. Every ask that reaches the sheet spends,
-  > answered or not; a queued timeout, an expired deadline and a fault before
-  > readiness spend nothing (review G5). An unanswered, declined or failed ask
-  > denies with its own reason; those three reasons are local-only (the relay
-  > gate refuses them from a peer). The `proxenos/agent/1` tenant never
+  > answered or not; a queued timeout, a withdrawal before the spend, an
+  > expired deadline and a fault before readiness spend nothing (review G5,
+  > O1). An unanswered, declined, failed or withdrawn ask denies with its own
+  > reason; those four reasons are local-only (the relay gate refuses them
+  > from a peer). The `proxenos/agent/1` tenant never
   > prompts. The sheet is context, never a diff; its text is the daemon's.
 
 - **§Capabilities**, the tag-28 bullet: `agent_brokering` carries its own
@@ -1379,6 +1413,8 @@ Each is stated under its decision. In summary:
 - **Evidence:** the demo video as the record (10).
 - **Authoring:** "renew"; hand-edited `grants.json` alone; a touch converting
   to standing (11).
+- **The withdrawn ask (O1):** the locked three reasons (EOF as a timeout,
+  shutdown as a failure); a fifth reason splitting shutdown from EOF.
 - **`future/0153`'s zero-code interim** — a FIDO2 `ed25519-sk` GitHub key with
   touch required. Rejected as the design (kept as an operator option): it is
   not grant-aware, the touch carries no context about which sandbox asked, it
@@ -1387,23 +1423,34 @@ Each is stated under its decision. In summary:
 ## Open for the review (new since the rulings; the defaults stand unless ruled)
 
 Raised by the calibration pass and the overnight Fable round after the
-rulings. **O1 and O6 need the operator's ruling before 6.4a lands**; the rest
-carry defaults the review concurred with.
+rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (O1 RULED
+2026-09-29); the rest carry defaults the review concurred with.
 
-- **O1 — the reason for a withdrawn or dismissed ask. FOR A RULING.** Client
-  EOF mid-sheet (for example, GitHub drops a held sign — G6 says how often)
-  and daemon shutdown.
-  - **Recommendation (the review, and S0 concurs): a fourth local-only
-    reason, `approval_withdrawn`** (gloss: "the request was withdrawn before
-    an answer; the client gave up or the seat is stopping"), for both cases.
-    Reasons are one-way and this is the moment before the first row; the
-    `approval_wait_ms` < timeout tell would be an inference, not a record; the
-    actor of the escape (the caller or the seat, not the human) is named; and
-    G6's finding becomes countable on the chain. It amends decision 3 (four
-    reasons, 41 → 45 registered, the relay-accepted set still 36).
-  - **The text as locked** (three reasons): EOF → `approval_timeout` with the
-    wait as the tell; shutdown → `approval_failed`. The body of this PRD
-    carries the locked three until the operator rules.
+- **O1 — the reason for a withdrawn or dismissed ask. RULED 2026-09-29: a
+  fourth local-only reason, `approval_withdrawn`, plus the
+  queued-withdrawal clause.** Client EOF mid-sheet (for example, GitHub drops
+  a held sign — G6 says how often) and daemon shutdown.
+  - **The ruling.** One reason for both actors, the caller and the seat;
+    which one is the connection's close row (`eof` or `sandbox_closed`),
+    joined by `connection_id`. It covers withdrawal at every stage after
+    classification, `counted` saying whether a use was spent — so a queued
+    withdrawal writes a row too (`counted = false`), recording the demand
+    as a queued timeout does. Folded into decision 3 (dated), the flow
+    (steps 3 and 8), the glosses, §Additivity, G6, P6-1, P6-16, P6-20,
+    P6-21, the invariants delta, the Codex focus and the Risks; ADR 0034's
+    decision-8 note. Counts: 41 → 45 registered, the relay-accepted set
+    still 36, the proto comment's twelve → sixteen.
+  - **Why** (the review, S0 and the review session concurred). Reasons are
+    one-way and this is the moment before the first row. The locked
+    mapping wrote two false rows: EOF → `approval_timeout` (the timeout never
+    elapsed; the `approval_wait_ms` < timeout tell is an inference, not a
+    record) and shutdown → `approval_failed` (the factor was healthy; its
+    gloss would send the operator to re-enroll). Moving EOF off
+    `approval_timeout` later would change that string's meaning across
+    versions.
+  - **Rejected:** the locked three (above); a fifth reason splitting the
+    seat's shutdown (`approval_interrupted`) from the caller's EOF — a rare,
+    operator-caused event whose actor the close row already records.
 - **O2 — reading the held axis rung.** `check()` returns a bare pass
   (`capabilities/src/engine.rs:84-89`; its fields are `pub(crate)`,
   `pass.rs:47-51`); probing with `prompt` would write a `capability.denied`
@@ -1457,10 +1504,11 @@ carry defaults the review concurred with.
 For the operator's Codex rounds after the Fable review, in priority order:
 
 1. **Count-asks ordering and cancellation.** Classify → permit → readiness →
-   spend → sheet → row; standing signs never queue; a queued timeout, an
-   expired deadline and a fault before readiness spend nothing;
-   a cancelled or EOF'd caller, or a shutdown, dismisses the sheet, never
-   records an approval, and still writes the spent ask's row (O1).
+   spend → sheet → row; standing signs never queue; a queued timeout, a
+   withdrawal before the spend, an expired deadline and a fault before
+   readiness spend nothing; a cancelled or EOF'd caller, or a shutdown,
+   dismisses the sheet, never records an approval, and still writes the
+   ask's row as `approval_withdrawn` with its `counted` (O1).
 2. **The tenant, unchanged** (decision 2; P6-19).
 3. **The candidate order** (standing first; a standing grant always wins).
 4. **Fail-closed semantics** across a password, a bare touch, the Watch and
@@ -1496,7 +1544,8 @@ For the operator's Codex rounds after the Fable review, in priority order:
   record is omitted, or the 90-day class ceiling ends it; the phone's copy
   and the operator docs say so.
 - **Hosts drop a held sign before the timeout.** If GitHub drops at 20 s, a
-  30 s default turns most unanswered pushes into EOFs (O1; G6 measures).
+  30 s default turns most unanswered pushes into `approval_withdrawn` rows
+  (O1, ruled; G6 measures).
 - **A sheet held up to 120 s meets shutdown and vanished callers.** EOF and
   shutdown dismiss it and still write the spent ask's row (P6-21; Codex focus
   1).
@@ -1744,6 +1793,17 @@ slot and the recon; `approval_wait_ms` absent on the would-have-asked row.
 `approval_withdrawn` — recommended) and O6 (list or withhold an unaskable
 human-in-loop key — default (a), list and refuse); F1's readiness step, a
 refinement within decision 5's intent, to note; and the Codex rounds.
+
+### The operator's rulings — 2026-09-29 (wave 1, the review session)
+
+Each put in prose first — pros, cons, one-way doors, regret — then ruled one
+at a time. F1's readiness step was put to the operator as a refinement within
+decision 5's intent.
+
+1. **O1 — RULED: a fourth local-only reason, `approval_withdrawn`, plus the
+   queued-withdrawal clause** (the recommendation). The review session's walk
+   found the clause: P6-21 pinned "cancel before the permit" but nothing
+   named that row. Where it landed: §Open O1.
 
 ## References
 

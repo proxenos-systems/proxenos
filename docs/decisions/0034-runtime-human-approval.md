@@ -10,7 +10,7 @@
 > approval on a local Mac, `docs/prds/gortyn/phase-6-touch-approval.md`):
 > names a Mac's Secure Enclave key behind Touch ID as a screenless factor
 > (decision 2); each ASK spends (decision 4); biometry-only is user-verified
-> (decision 6); the three typed no-approval reasons (decision 8); the budget
+> (decision 6); the four typed no-approval reasons (decision 8); the budget
 > position is chain-derived and the kind total 60 (decision 9); `audit` shows
 > no prompt (decision 10); the inventories, the approval surface, the
 > consequences and the acceptance criterion follow. Status stays Draft; it
@@ -188,8 +188,11 @@ resolve identically to denied, matching nono's `ApprovalBackend` on the one
 design point where it is unambiguously right.
 
 *Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* The typed reasons are `approval_timeout` (no answer in the
-bound), `approval_declined` (the human refused) and `approval_failed` (the
-factor could not be used), appended to the grant plane's denial vocabulary.
+bound), `approval_declined` (the human refused), `approval_failed` (the
+factor could not be used) and `approval_withdrawn` (the caller went away or
+the seat is stopping before an answer — the fourth added by the gortyn/phase-6
+design review's O1, the operator's ruling), appended to the grant plane's
+denial vocabulary.
 They are local-only: no peer can honestly author one, so the forwarding door
 refuses them from a peer. An exhausted allowance keeps the existing
 `budget_exhausted`.
@@ -331,8 +334,8 @@ possible at all.
   exhausted" are distinguishable outcomes and both need typed reasons, which are
   append-only once shipped.
   *Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* "Allowance exhausted" is the existing `budget_exhausted`;
-  "no approver answered" is `approval_timeout`, joined by `approval_declined`
-  and `approval_failed` (decision 8).
+  "no approver answered" is `approval_timeout`, joined by `approval_declined`,
+  `approval_failed` and `approval_withdrawn` (decision 8).
 
 ## Alternatives considered
 
