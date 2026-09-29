@@ -10,8 +10,8 @@
 > approval on a local Mac, `docs/prds/gortyn/phase-6-touch-approval.md`):
 > names a Mac's Secure Enclave key behind Touch ID as a screenless factor
 > (decision 2); each ASK spends (decision 4); biometry-only is user-verified
-> (decision 6); the four typed no-approval reasons (decision 8); the budget
-> position is chain-derived and the kind total 60 (decision 9); `audit` shows
+> (decision 6); the four typed no-approval reasons (decision 8); recorded
+> spends are chain-derived and the kind total 60 (decision 9); `audit` shows
 > no prompt (decision 10); the inventories, the approval surface, the
 > consequences and the acceptance criterion follow. Status stays Draft; it
 > flips at that phase's close, on its recorded flagship.
@@ -226,6 +226,13 @@ are appended to the existing `grant.allowed` and `grant.denied` rows, with the s
 counted on the denial too. The budget position is DERIVED from the chain (the
 counted rows for that allowance), not read from the ledger, whose one-method
 seat stays frozen until `future/0119` widens it once.
+
+*Amended 2026-09-29 (the gortyn/phase-6 Codex round's Q01; the operator's
+ruling).* What the chain gives is RECORDED spends, a lower bound. A spend
+that commits after the ledger's timeout, or a best-effort row that is lost,
+leaves the chain short, never long, so the ledger stays the authority and
+nothing overspends. A ledger fault on an approval records no claim about a
+spend: `counted` is absent.
 
 ### 10. Runtime approval respects the enforcement posture
 

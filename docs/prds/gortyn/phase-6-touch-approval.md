@@ -290,7 +290,7 @@ ruled one at a time. The kickoff's question number is in brackets.
      - `optional bool counted` (calibration): `GrantDeniedPayload` has no
        `counted` (`proto/audit_events.proto:823-835`). A declined ask against
        a finite budget spent a use, and a queued timeout did not; the chain
-       must show which.
+       must show which. A ledger error leaves it absent (Q01, below).
      - `optional uint32 approval_backoff_secs` (*added 2026-09-29, review H2;
        the operator's ruling*): the per-sandbox
        backoff in force when a queued ask timed out without reaching the
@@ -309,6 +309,22 @@ ruled one at a time. The kickoff's question number is in brackets.
      for that grant id since its install — with NO ledger read. The frozen
      `GrantLedger::try_spend` seam (`proxenos-grants/src/ledger.rs:29-57`) is
      widened once, by `future/0119`, not here.
+     - *Amended 2026-09-29 (the Codex round's Q01; the operator's ruling).*
+       The chain gives RECORDED spends, a lower bound on the uses consumed,
+       not an exact balance; the ledger stays the authority. It can only
+       undercount: a spend that commits after `SPEND_TIMEOUT` fires reads as
+       `ledger_unavailable` (`kernel/src/grant_ledger.rs:29-34`), and a
+       best-effort append can lose a row with no marker
+       (`audit/src/lib.rs:175-188`). So a display may show uses the ledger
+       will refuse, never the reverse, and nothing overspends. The rows
+       count per grant ID, not since an install: the ledger counter is keyed
+       by id and survives a reinstall. A `ledger_unavailable` denial on the
+       approval path carries `grant_id` and leaves `counted` ABSENT, meaning
+       "this row makes no claim about a spend" — the only meaning true of
+       every `grant.denied` row written before the field existed, and the
+       `suppressed` field's precedent on the same payload. It also advances
+       the sandbox's H2 streak (decision 5). An exact position needs a
+       ledger read or `RETURNING spent`, which is `future/0119`'s.
    - **Semantics, not a field.** `human_in_loop = true` is satisfied ONLY by
      a USER-VERIFIED factor whose approval scope covers the enforcing seat:
      Touch ID at the seat (endpoint scope) now; PIN + touch (fleet scope) and
@@ -435,6 +451,11 @@ ruled one at a time. The kickoff's question number is in brackets.
        its neighbours); a decline demoting the sandbox for life (no help when
        nobody is there; a mis-tapped Cancel locks it out). The durable fix —
        allowances scoped finer than the seat — is `future/0168`.
+     - *Amended 2026-09-29 (the Codex round's Q01; the operator's ruling).*
+       A `ledger_unavailable` at the spend — a use POSSIBLY spent — counts
+       toward `k` too. Fail-closed: a failing ledger must not let a sandbox
+       loop ask → helper → fault unthrottled. It fires only at the spend;
+       every exit before it is known-unspent.
      - The permit is taken BEFORE the spend, then `verify`'s atomic spend,
        then the sheet. An exhausted allowance denies `budget_exhausted` with
        NO sheet, so the budget bounds sheets.
@@ -663,7 +684,7 @@ ruled one at a time. The kickoff's question number is in brackets.
      - it names the Mac's Secure Enclave + Touch ID as a SCREENLESS factor;
      - biometry-only is user-verified at endpoint scope (decision 6);
      - "each ASK spends" (decision 4);
-     - the budget position is chain-derived (decision 9);
+     - recorded spends are chain-derived, a lower bound (decision 9; Q01);
      - `audit` = no sheet (decision 10);
      - "allowance exhausted" = `budget_exhausted`, plus the four local-only
        reasons (the fourth by review ruling O1);
@@ -822,7 +843,8 @@ enrolled):
    evaluate, or a typed fault → `approval_failed`, nothing spent.
 5. The entry admits the use, spending a finite allowance atomically; an
    unlimited allowance needs no ledger call. Exhausted → `budget_exhausted`,
-   no sheet. A deadline that passed during a successful finite spend →
+   no sheet. A ledger error → `ledger_unavailable` with `grant_id` and no
+   `counted`, no sheet, and the sandbox's H2 streak advances (Q01). A deadline that passed during a successful finite spend →
    `approval_timeout`, `counted = true`, no sheet (review F6). Withdrawal
    during that spend leaves the use spent too, with no sheet (O1).
 6. proxd writes the request (a domain label, a fresh 32-byte nonce, a digest
@@ -941,8 +963,9 @@ is the existing file ceremony (`phase-1-grant-ceremony-runbook.md` §3: the
 | Convert to standing | an ordinary compose: omit the allowance, add a standing record | REVOKED + ADDED, unpaired (the record's `human_in_loop` differs) | A widening; never a touch |
 
 A replenish takes effect at install; a use spent against the old id stays on
-the chain under the old id. The spent count is chain-derived (decision 3), so
-"how many are left" is a query, not a ledger read.
+the chain under the old id. The RECORDED spent count is chain-derived
+(decision 3), so "how many are left" is a query, not a ledger read — an
+upper bound on what remains, since the chain can only undercount (Q01).
 
 ## Additivity: the paper walk
 
@@ -1307,10 +1330,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - Decision 3's fields on both payloads (the explicit `human_in_loop` marker
     and the optional `approval_steal_focus` included); `grant_id` and
     `optional bool counted` and `optional uint32 approval_backoff_secs` (H2)
-    on `grant.denied`. Presence is explicit where zero is a meaningful value.
-    Kinds stay 60.
-  - *Pin:* the proto tests; `proto_audited_markers_match_registered_kinds`
-    stays green at 60.
+    on `grant.denied`. Presence is explicit where zero is a meaningful value;
+    `counted` is absent on a `ledger_unavailable` (Q01). Kinds stay 60.
+  - *Pin:* the proto tests, including a denial whose `counted` round-trips
+    ABSENT (never read back as `false`);
+    `proto_audited_markers_match_registered_kinds` stays green at 60.
 - **P6-18 — the tag-28 axis and the recipe field.**
   - Tag 28 gets its own message: `approval` (`deny | prompt`), absent =
     `deny`; the `Attenuable` order `deny < prompt`.
@@ -1354,7 +1378,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     an ask whose enqueue deadline expires still times out without a sheet.
     Pin the backoff schedule and its cap, the reset
     on an approval, a queued timeout not counting, and one sandbox's backoff
-    never delaying another's ask (H2); both orderings of each race (the
+    never delaying another's ask (H2); an injected ledger error at the spend
+    (`ledger_unavailable`, `grant_id` set, `counted` absent, the streak
+    advanced, no sheet — Q01); both orderings of each race (the
     async-evidence rule).
 - **P6-21 — cancellation, EOF, shutdown.**
   - The drop-guard token; client EOF and shutdown observed throughout both
@@ -2156,6 +2182,31 @@ decision 5's intent.
 **A correction the hostile-agent lens found** (applied at the operator's
 word, not a ruling): P6-8's coalescing now keys on the BYTE-identical line,
 so `at=` is never more than a second stale.
+
+### Codex round 1 — 2026-09-29 (GPT-6 Astra, against `1b442bf7`; the operator drove it)
+
+**Verdict: BLOCK**, on thirteen questions. Codex's sandbox refused the git
+index write, so its corrections landed as two commits made by the driving
+session after checking every claim against the tree:
+- approval correctness — the digest binds the flags, REPLENISHED compares
+  the whole record (`human_in_loop` is on the record), `counted` keeps its
+  finite-spend meaning, and withdrawal is watched at every wait;
+- plan alignment — the tree's actual counts, fields, postures and platforms,
+  the invariants paragraphs the close must amend, and future/0167.
+
+The driving session added Q14 (the ergonomics of an allowance for a coding
+harness) and answered Q12 (it owns copying corrections and rulings into the
+gitignored kickoffs).
+
+**The operator's rulings:**
+1. **Q01 — RULED: the recommendation.** The chain promises RECORDED spends,
+   a lower bound; the ledger is the authority, and "since its install"
+   becomes "for that grant id". A `ledger_unavailable` on the approval path
+   carries `grant_id`, leaves `counted` absent ("no claim about a spend"),
+   and advances H2's streak. Rejected: widening the ledger seam now, and a
+   fail-closed audit append on this path (both new mechanism). Where it
+   landed: decisions 3, 5 and 9 (dated), the flow's step 5, the authoring
+   note, P6-17, P6-20, ADR 0034 decision 9.
 
 ## References
 
