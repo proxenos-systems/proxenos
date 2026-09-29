@@ -456,6 +456,18 @@ ruled one at a time. The kickoff's question number is in brackets.
        toward `k` too. Fail-closed: a failing ledger must not let a sandbox
        loop ask → helper → fault unthrottled. It fires only at the spend;
        every exit before it is known-unspent.
+     - *Amended 2026-09-29 (the Codex round's Q02; the operator's ruling).*
+       The streak counts ADMITTED asks that end without an approval,
+       whatever the budget. An ask is admitted once it passes the spend
+       step: a finite use spent (or possibly spent, Q01), or an unlimited
+       allowance reaching that step. So an unlimited allowance backs off
+       exactly as a finite one does. The events are unchanged (a sheet timed
+       out or was declined, a post-admission `approval_failed` or
+       `approval_withdrawn`), and a queued timeout still does not count.
+       `counted` keeps its finite-spend meaning (decision 3); the streak is
+       internal state, not a field. Why: unlimited is the likely common
+       choice (Q14), and a backoff that skipped it would protect the less
+       common setup only.
      - The permit is taken BEFORE the spend, then `verify`'s atomic spend,
        then the sheet. An exhausted allowance denies `budget_exhausted` with
        NO sheet, so the budget bounds sheets.
@@ -725,10 +737,11 @@ ruled one at a time. The kickoff's question number is in brackets.
     - **Four actions**, documented, with composer sugar and a phone rendering:
       - **new N-use:** `mesh-root allowance new … --uses N`;
       - **new unlimited:** `mesh-root allowance new … --unlimited`. Every use
-        still needs a touch, but decision 5's nag bound is GONE: nothing caps
-        the asks. What remains is one sheet at a time, the timeout, the axis,
-        omission at the next ceremony, and the `ssh-signing` class's 90-day
-        ceiling. The phone says so: "Unbounded — asks are not capped" (the
+        still needs a touch, but no budget caps the asks. What remains is
+        one sheet at a time, the timeout, H2's per-sandbox backoff on
+        unanswered asks (*amended 2026-09-29, the Codex round's Q02: H2
+        covers unlimited asks too*), the axis, omission at the next
+        ceremony, and the `ssh-signing` class's 90-day ceiling. The phone says so: "Unbounded — asks are not capped" (the
         claim; the words the operator's) (review F4);
       - **replenish:** `mesh-root allowance replenish <id>` omits `<id>` and
         adds `<base>-<k+1>` with a fresh budget and a byte-identical binding.
@@ -958,7 +971,7 @@ is the existing file ceremony (`phase-1-grant-ceremony-runbook.md` §3: the
 | Action | Composer | What the phone shows | Notes |
 |---|---|---|---|
 | New N-use allowance | `mesh-root allowance new --class ssh-signing --id <id> --key <fp> --dest … --user … --uses N` (flags a hypothesis; 6.3 fixes them against the composer) | ADDED, "human in loop" row (decision 8), "N uses — spent per ATTEMPT" | `human_in_loop` set by the subcommand; the binding is the ordinary `ssh-signing` v1 binding |
-| New unlimited allowance | the same with `--unlimited` | ADDED, "Unbounded — asks are not capped" | Every use still asks, and nothing caps the asks: decision 5's nag bound is gone (review F4) |
+| New unlimited allowance | the same with `--unlimited` | ADDED, "Unbounded — asks are not capped" | Every use still asks, and no budget caps the asks; H2's backoff still slows unanswered ones (review F4; Q02) |
 | Replenish | `mesh-root allowance replenish <id>` | ONE **REPLENISHED** row: old → new id, window, budget | Omit `<id>` + add `<base>-<k+1>`; refused if anything but id, window or budget differs |
 | Convert to standing | an ordinary compose: omit the allowance, add a standing record | REVOKED + ADDED, unpaired (the record's `human_in_loop` differs) | A widening; never a touch |
 
@@ -1367,8 +1380,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `counted = true`. Unlimited allowances have `counted = false` throughout
     (decision 3). The permit (and the sandbox's line) is released on every
     exit.
-  - The per-sandbox backoff (H2): `k` consecutive uses spent without an
-    approval close the sandbox's line for `timeout × 2^(k−1)`, capped at 16 ×
+  - The per-sandbox backoff (H2): `k` consecutive ADMITTED asks that ended
+    without an approval (a finite use spent or possibly spent, or an
+    unlimited allowance past the spend step — Q01, Q02) close the sandbox's
+    line for `timeout × 2^(k−1)`, capped at 16 ×
     the timeout; an approval resets `k`; a queued timeout does not count; an
     ask that times out in a closed line records `approval_backoff_secs`.
   - *Pin:* an ordering table with the fake helper; a standing sign during an
@@ -1380,7 +1395,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     on an approval, a queued timeout not counting, and one sandbox's backoff
     never delaying another's ask (H2); an injected ledger error at the spend
     (`ledger_unavailable`, `grant_id` set, `counted` absent, the streak
-    advanced, no sheet — Q01); both orderings of each race (the
+    advanced, no sheet — Q01); an unlimited allowance's unanswered asks back
+    off on the same schedule (Q02); both orderings of each race (the
     async-evidence rule).
 - **P6-21 — cancellation, EOF, shutdown.**
   - The drop-guard token; client EOF and shutdown observed throughout both
@@ -1597,8 +1613,8 @@ amendments, and the invariants delta.
   > local agent door of the seat holding an enrolled, user-verified factor,
   > and only after every standing candidate: one sheet daemon-wide, asks
   > FIFO within a sandbox and round-robin across sandboxes (one place per
-  > sandbox in the daemon-wide line, and a per-sandbox backoff after uses
-  > spent without an approval), the timeout from enqueue, and the use
+  > sandbox in the daemon-wide line, and a per-sandbox backoff after
+  > admitted asks that end without an approval), the timeout from enqueue, and the use
   > spent after the factor reports it can ask and BEFORE the sheet. Every
   > ask that reaches the sheet spends from a finite allowance, answered or
   > not; an unlimited allowance consumes no counted budget. A queued timeout,
@@ -1796,7 +1812,7 @@ For the operator's Codex rounds after the Fable review, in priority order:
 1. **Count-asks ordering and cancellation.** Classify → the sandbox's line
    → permit → readiness → spend → sheet → row; standing signs never queue;
    one sandbox holds at most one place in the daemon-wide line (H1), and a
-   sandbox's spent-without-approval streak backs off only that sandbox (H2); a
+   sandbox's unanswered-ask streak backs off only that sandbox (H2, Q02); a
    queued timeout, a withdrawal before the spend, a deadline expired before
    the spend and a fault before readiness spend nothing; deadline expiry or
    withdrawal during a successful finite spend keeps that use counted even
@@ -1843,10 +1859,11 @@ For the operator's Codex rounds after the Fable review, in priority order:
   as an `unsafe`-rule amendment.
 - **OpenSSH does not echo the comment in some guest.** The pointer then falls
   back to the notice file alone (G7 measures).
-- **An unlimited allowance has no nag bound** (review F4). A looping harness
-  raises one sheet per timeout period until the axis goes to `deny`, the
-  record is omitted, or the 90-day class ceiling ends it; the phone's copy
-  and the operator docs say so.
+- **An unlimited allowance has no COUNT bound** (review F4). Since Q02 its
+  unanswered asks back off like a finite allowance's (H2: ~10 sheets in the
+  first unattended hour at 30 s, then ~7 an hour), until the axis goes to
+  `deny`, the record is omitted, or the 90-day class ceiling ends it; the
+  phone's copy and the operator docs say so.
 - **Hosts drop a held sign before the timeout.** If GitHub drops at 20 s, a
   30 s default turns most unanswered pushes into `approval_withdrawn` rows
   (O1, ruled; G6 measures).
@@ -2207,6 +2224,16 @@ gitignored kickoffs).
    fail-closed audit append on this path (both new mechanism). Where it
    landed: decisions 3, 5 and 9 (dated), the flow's step 5, the authoring
    note, P6-17, P6-20, ADR 0034 decision 9.
+2. **Q02 — RULED: (a), H2 counts every admitted ask that ends without an
+   approval, whatever the budget.** An unlimited allowance never spends, so
+   a streak keyed on `counted` would never back one off, and unlimited is
+   the likely common choice (Q14). "Admitted" means past the spend step;
+   the events and the queued-timeout exemption are unchanged, and `counted`
+   keeps its meaning. The phone's "Unbounded — asks are not capped" stays
+   true (it is about the count). Rejected: (b), finite only (the common
+   setup would nag unthrottled). Where it landed: decisions 5 and 11
+   (dated), the authoring table, Risks, P6-20, the drafted invariant text,
+   Codex focus 1, ADR 0034 decision 4's note.
 
 ## References
 
