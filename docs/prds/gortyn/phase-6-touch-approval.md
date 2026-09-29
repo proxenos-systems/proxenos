@@ -652,6 +652,16 @@ ruled one at a time. The kickoff's question number is in brackets.
      - ABSENT = `deny`, and `deny < prompt`;
      - `recipe_launch` pre-issues exactly the recipe's value, and the door
        reads it per request (O2).
+     - *Amended 2026-09-29 (the Codex round's Q05; the operator's ruling).*
+       **The capability is the gate, however it was issued.** The owner's
+       raw create accepts a supplied tag-28 capability once value-checked
+       (`kernel/src/sandbox_create.rs:641-659`) while clearing recipe
+       provenance (`kernel/src/dispatch/sandbox.rs:118-120`), so a sandbox
+       with no recipe can hold `prompt` and ask. That is by design: a recipe
+       is the owner's convenient way to issue the capability, not a stronger
+       authority, and the planned per-sandbox quotas are issued at the Mac
+       too (`future/0168`). The phone's claim says "the owner allowed", and
+       the sheet says "no recipe" for such a sandbox (P6-24).
    - **Why in place at tag 28** (the tag-6 precedent, contrasted). Tag 6 →
      26 took a new tag because the legacy unit grant meant MAXIMAL
      (invariants.md §Capabilities). Here the legacy unit means the BOTTOM,
@@ -1011,9 +1021,14 @@ re-voice before 6.3 and 6.4b land.
   yet, so this grant DENIES until one does". Draft:
 
   > Each use needs a user-verified human approval (today: Touch ID at this
-  > seat), asked only for sandboxes whose recipe allows asking; each ask spends
+  > seat), asked only for sandboxes the owner allowed to ask; each ask spends
   > a use, answered or not. Unanswered or declined → refused. Other seats'
   > requests → refused. At audit posture: proceeds without asking, logged.
+
+  *Amended 2026-09-29 (the Codex round's Q05; the operator's ruling):* the
+  claim was "whose recipe allows asking", which a raw-created sandbox
+  holding a `prompt` capability would falsify (decision 7). The words stay
+  the operator's; the claim is now the owner's permission, however issued.
 
   For a human-in-loop record with no `use_count`, the budget row's claim
   becomes "Unbounded — asks are not capped" (review F4). The first wording,
@@ -1551,10 +1566,17 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     placeholder; any OTHER string that fails renders as its record's short
     unforgeable id — the recipe's content-hash prefix (`recipe #3f9a…`), the
     sandbox id's prefix.
+  - **No recipe, or a recipe gone** (Q05, RULED 2026-09-29): a raw-created
+    sandbox renders "no recipe" beside its label and sandbox id prefix. A
+    recipe-launched sandbox whose descriptor was since removed or replaced
+    renders its STORED content-hash prefix — never the name of a different
+    recipe now in the store (`recipes/src/store.rs` reads the current
+    descriptors only).
   - *Pin:* a sheet table including hostile user names and namespaces, and
     hostile recipe names and labels: a quote, a newline, a non-ASCII hyphen
     imitating a trusted name, text imitating the sheet's own wording, an
-    oversize name.
+    oversize name; a raw-created sandbox ("no recipe"); a recipe replaced
+    after launch (the stored hash prefix, never the new name).
 
 **6.5 — ceremony, evaluate, close**
 
@@ -1671,7 +1693,8 @@ forces the copy to be revisited when a new factor kind appears.
 
 **Disclosure.** The CHANGELOG, under Unreleased, in the commits that make each
 change, and the `0.29.0` release notes:
-- Touch ID runtime approval on a Mac for sandboxes whose recipe opts in, each
+- Touch ID runtime approval on a Mac for sandboxes the owner lets ask (a
+  recipe's `prompt` axis, or the same capability issued at the Mac), each
   ask spending one use of a phone-signed allowance;
 - an unanswered ask DENIES after the configured timeout (default 30 s);
 - the recipe axis defaults to `deny` — nothing prompts unless a recipe says so;
@@ -2377,6 +2400,17 @@ gitignored kickoffs).
    relay-exclusion change for a rare path. Rejected: (b), re-check at the
    spend only (a sign up to one timeout after expiry). Where it landed:
    decision 5 (dated), the flow's steps 5 and 7, P6-15, P6-21.
+6. **Q05 — RULED: (b), the capability is the gate, however issued.** The
+   owner's raw create can supply a `prompt`-valued tag 28, so a sandbox
+   with no recipe can ask. A recipe is the owner's convenient way to issue
+   the capability, not a stronger authority, and the planned per-sandbox
+   quotas are issued at the Mac too. The phone's claim becomes "asked only
+   for sandboxes the owner allowed to ask"; the sheet shows "no recipe" for
+   a raw sandbox and the STORED hash prefix for a recipe since removed or
+   replaced. Rejected: (a), recipe-only prompting (the quota future would
+   falsify the phone's claim; it can still be added later as daemon
+   behaviour, with no wire change). Where it landed: decisions 7 and 8
+   (dated), P6-24, the disclosure line.
 
 ## References
 
