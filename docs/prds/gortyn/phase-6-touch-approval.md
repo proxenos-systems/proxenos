@@ -237,7 +237,8 @@ ruled one at a time. The kickoff's question number is in brackets.
        connection) or the SEAT is stopping (daemon shutdown). It covers every
        stage after the ask is classified "needs approval" — queued, at
        readiness, or during the sheet — and `counted` says whether a use was
-       spent (`false` before the spend, `true` after).
+       spent (`false` before a spend, `true` after a successful finite-budget
+       spend; an unlimited allowance remains `false`).
      - *Amended 2026-09-29 (the design review's O1; the operator's ruling).*
        The lock had three reasons, with a client EOF recorded as
        `approval_timeout` (the wait as the only tell) and a shutdown as
@@ -283,14 +284,23 @@ ruled one at a time. The kickoff's question number is in brackets.
        grant today, and ADR 0034 decision 9's "which pre-authorization was
        spent" needs it.
      - `optional bool counted` (calibration): `GrantDeniedPayload` has no
-       `counted` (`proto/audit_events.proto:823-835`). A declined ask spent a
-       use, and a queued timeout did not; the chain must show which.
+       `counted` (`proto/audit_events.proto:823-835`). A declined ask against
+       a finite budget spent a use, and a queued timeout did not; the chain
+       must show which.
      - `optional uint32 approval_backoff_secs` (*added 2026-09-29, review H2;
        the operator's ruling*): the per-sandbox
        backoff in force when a queued ask timed out without reaching the
        sheet (decision 5), absent otherwise — so a backed-off ask says so on
        its own row rather than reading as a starved one.
      
+     **`counted` retains its existing meaning:** a finite budget was spent
+     (`proto/audit_events.proto:798-802`), not merely that a sheet was
+     admitted. An unlimited record (`use_count` absent) does not call the
+     ledger (`verify.rs:672-696`) and records `counted = false`, even after
+     an approval or an unanswered ask, including at `audit`. A successful
+     finite spend records `true`; a known unspent exit records `false`.
+     A ledger error must not be treated as proof that no use was consumed.
+
      **The budget position is derived from the chain** — the `counted` rows
      for that grant id since its install — with NO ledger read. The frozen
      `GrantLedger::try_spend` seam (`proxenos-grants/src/ledger.rs:29-57`) is
@@ -372,7 +382,9 @@ ruled one at a time. The kickoff's question number is in brackets.
 5. **Budget semantics: per signature; each ASK spends [Q5].**
    - **The ruling.**
      - One ask covers one signature, and a unit of `use_count` counts ASKS:
-       every sheet shown spends one use, answered or not.
+       every sheet shown against a finite allowance spends one use, answered
+       or not. Unlimited allowances still require an ask but consume no
+       counted budget (decision 3).
      - There is one sheet daemon-wide; asks queue FIFO within a sandbox and
        round-robin across sandboxes (below), and the timeout runs from
        ENQUEUE.
@@ -433,9 +445,11 @@ ruled one at a time. The kickoff's question number is in brackets.
        detectable before.
      - **The deadline** is checked when the permit is taken and again after
        readiness: expired → `approval_timeout`, nothing spent. A deadline
-       that passes DURING the spend is the one case a use is spent with no
-       sheet (`approval_timeout`, `counted = true`; fail-closed) (review
-       F6).
+       that passes DURING a successful finite spend leaves the use spent
+       with no sheet (`approval_timeout`, `counted = true`; fail-closed)
+       (review F6). Withdrawal during that spend likewise suppresses the
+       sheet and keeps the spent use (`approval_withdrawn`, O1); a fault
+       after readiness can also prevent a sheet without refunding a spend.
    - **Only asks queue (calibration).** If every sign took the sheet permit
      first, one open sheet would stall every local signature, standing ones
      included.
@@ -696,11 +710,15 @@ ruled one at a time. The kickoff's question number is in brackets.
       - **convert to standing:** omit the allowance and add a standing record.
         That is an ordinary phone ceremony (a widening: no human per use),
         never a touch.
-    - **The phone** pairs a revoked record with an added one whose class,
-      seat, subject and binding are byte-equal, as ONE **REPLENISHED** row
-      (old → new id, window, budget). It renders fingerprints in fixed-width
-      chunks. These are two of `future/0131`'s remedies, fired by this
-      phase's `GrantDiff.swift` edit (its trigger); its membership items stay
+    - **The phone** pairs a revoked record with an added one only when the
+      record payloads differ in nothing but id, window and budget, as ONE
+      **REPLENISHED** row (old → new id, window, budget). Class, format,
+      seat, subject, binding bytes and `human_in_loop` must match. That mark
+      is on the RECORD, not in the binding (`mesh-cert/src/grant.rs:449-454`),
+      so conversion to standing remains REVOKED + ADDED. It renders
+      fingerprints in fixed-width chunks. These are two of `future/0131`'s
+      remedies, fired by this phase's `GrantDiff.swift` edit (its trigger);
+      its membership items stay
       open. 0131 called the pair RENEWED; a replenish is a new record, not a
       renewal, so this phase names it REPLENISHED and P6-27's note in 0131
       records the rename (review F18).
@@ -796,29 +814,35 @@ enrolled):
    `approval_timeout`, nothing spent) and spawns `proxenos-approval
    sign`, which answers `ready` once its key loads and LocalAuthentication can
    evaluate, or a typed fault → `approval_failed`, nothing spent.
-5. The entry spends the allowance atomically. Exhausted → `budget_exhausted`,
-   no sheet. A deadline that passed during the spend → `approval_timeout`,
-   `counted = true`, no sheet (review F6).
+5. The entry admits the use, spending a finite allowance atomically; an
+   unlimited allowance needs no ledger call. Exhausted → `budget_exhausted`,
+   no sheet. A deadline that passed during a successful finite spend →
+   `approval_timeout`, `counted = true`, no sheet (review F6). Withdrawal
+   during that spend leaves the use spent too, with no sheet (O1).
 6. proxd writes the request (a domain label, a fresh 32-byte nonce, a digest
-   of the sign request, the grant id and the sandbox id — the exact encoding
-   is 6.1's) and the sheet text (from daemon-side records) to the helper.
+   of the complete sign request including its flags, the grant id and the
+   sandbox id — the exact encoding is 6.1's) and the sheet text (from
+   daemon-side records) to the helper.
 7. The sheet shows. A touch → the Secure Enclave signs → proxd verifies
    against the enrolled key → the sign proceeds. Cancel →
    `approval_declined`. The deadline → the helper is killed, the sheet
    dismissed → `approval_timeout`. A fault the evaluation reveals →
-   `approval_failed`. Each outcome after step 5 spent a use (`counted =
-   true`).
+   `approval_failed`. After a successful finite spend, each outcome has
+   `counted = true`; an unlimited allowance has `counted = false` throughout.
 8. **The caller vanishes or the daemon shuts down** (calibration): a
    drop-guard token reaches the detached verdict task (`signing.rs:338-371`);
-   client EOF is watched during the sheet (`SignPending` borrows `&mut
-   Connection`, `connection.rs:517-535`; pipelined bytes go to a side
-   buffer); shutdown `select!`s on `AgentBroker.shutdown`. Each dismisses the
+   client EOF is watched from classification through both queues, backoff,
+   readiness and the sheet (`SignPending` borrows `&mut Connection`,
+   `connection.rs:517-535`; pipelined bytes go to a side buffer); shutdown
+   watches `AgentBroker.shutdown` over those waits. Each dismisses the
    sheet, NEVER records an approval, and still writes the ask's row —
-   `approval_withdrawn`, `counted = true` after the spend and `false` before
-   it (O1) — well inside launchd's default ExitTimeOut, because
+   `approval_withdrawn`, with decision 3's `counted` (O1) — well inside
+   launchd's default ExitTimeOut, because
    `agent_work.wait()` is unbounded (`main.rs:2140-2144`) and the plist sets
-   none (`launchd.rs:70-90`). `select!` wraps ONLY the sheet, never
-   `try_spend`, which is not cancellation-safe (`verify.rs:607-611`).
+   none (`launchd.rs:70-90`). Cancellation bounds the cancellable waits,
+   never `try_spend`, which is not cancellation-safe (`verify.rs:607-611`).
+   Withdrawal observed during a spend is retained while that spend finishes;
+   a successful spend is still counted, and no sheet is then raised.
 9. The row (`grant.allowed` or `grant.denied`) carries decision 3's fields;
    the notice file is rewritten on any refusal.
 
@@ -908,7 +932,7 @@ is the existing file ceremony (`phase-1-grant-ceremony-runbook.md` §3: the
 | New N-use allowance | `mesh-root allowance new --class ssh-signing --id <id> --key <fp> --dest … --user … --uses N` (flags a hypothesis; 6.3 fixes them against the composer) | ADDED, "human in loop" row (decision 8), "N uses — spent per ATTEMPT" | `human_in_loop` set by the subcommand; the binding is the ordinary `ssh-signing` v1 binding |
 | New unlimited allowance | the same with `--unlimited` | ADDED, "Unbounded — asks are not capped" | Every use still asks, and nothing caps the asks: decision 5's nag bound is gone (review F4) |
 | Replenish | `mesh-root allowance replenish <id>` | ONE **REPLENISHED** row: old → new id, window, budget | Omit `<id>` + add `<base>-<k+1>`; refused if anything but id, window or budget differs |
-| Convert to standing | an ordinary compose: omit the allowance, add a standing record | REVOKED + ADDED, unpaired (the binding's `human_in_loop` differs) | A widening; never a touch |
+| Convert to standing | an ordinary compose: omit the allowance, add a standing record | REVOKED + ADDED, unpaired (the record's `human_in_loop` differs) | A widening; never a touch |
 
 A replenish takes effect at install; a use spent against the old id stays on
 the chain under the old id. The spent count is chain-derived (decision 3), so
@@ -1071,17 +1095,22 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - *Pin:* a fake helper (a script on the Unix lanes) driven through a table:
     ok, declined, each failed kind before and after `ready`, a wrong version
     line, garbage, an oversize line, silence past the deadline, a kill
-    mid-answer. Each maps to exactly one outcome and one `counted` value.
+    mid-answer. Each maps to exactly one outcome and decision 3's `counted`
+    value; exercise both finite and unlimited allowances.
 - **P6-2 — the request and its verify.**
   - The request = a domain label (`proxenos-approval-v1\0`, a hypothesis) ‖ a
-    fresh 32-byte nonce ‖ a digest over the sign request's data, the key
-    fingerprint, the grant id and the sandbox id. Built in `proxenos-grants`,
-    pure; never persisted, never on a wire.
+    fresh 32-byte nonce ‖ a digest over the complete validated sign request
+    (key blob, data and flags), the grant id and the sandbox id. The digest
+    binds the exact request forwarded upstream: RSA flags 2 and 4 are both
+    admitted and are forwarded verbatim (`ssh-agent-broker/src/tbs.rs:81-89`,
+    `:379-393`). Built in `proxenos-grants`, pure; never persisted, never on
+    a wire. The key fingerprint remains the display identity.
   - Verify: `p256` ECDSA over the request with the enrolled public key.
   - *Pin:* a table + proptest: a signature verifies only for its own request;
-    a changed nonce, domain, data digest, key, grant or sandbox fails; a
-    signature over request R never authorizes a sign of R′ (the forwarded
-    frame is the approved frame).
+    a changed nonce, domain, data, key, flags, grant or sandbox fails; include
+    an RSA SSHSIG pair differing ONLY in the flags (2 versus 4). A signature
+    over request R never authorizes a sign of R′ (the forwarded frame is the
+    approved frame).
 - **P6-3 — the enrollment file.**
   - A directory, `<state_dir>/approval/factors/` (names a hypothesis), one
     file per factor — one factor this phase, a set later (review F11): format
@@ -1201,16 +1230,19 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     output (check 3, `:44-57`, `:205-210`, fails by design).
   - *Pin:* the tripwire, with a splice (a second kind in the set → red).
 - **P6-12 — REPLENISHED and fingerprint chunks.**
-  - The phone pairs a revoked and an added record whose class, seat, subject
-    and binding are byte-equal as ONE REPLENISHED row (old → new id, window,
-    budget); fingerprints render in fixed-width chunks of four or eight with
-    no layout-inserted character.
+  - The phone pairs a revoked and an added record only when their payloads
+    differ in nothing but id, window and budget: class, format, seat,
+    subject, binding bytes and `human_in_loop` must match. The pair is ONE
+    REPLENISHED row (old → new id, window, budget); fingerprints render in
+    fixed-width chunks of four or eight with no layout-inserted character.
   - iOS has no CI lane: the tests run by hand (the xctestrun path), and
     screenshots of a replenish and a chunked fingerprint go in `M6.3.jsonl`'s
     transcripts.
-  - *Pin:* unit tests on the pairing rule (equal → paired; any binding byte
-    different → unpaired) and on the chunking (no character outside the
-    value).
+  - *Pin:* unit tests on the pairing rule (only permitted differences →
+    paired; a difference in any other payload field → unpaired), including
+    identical binding bytes with `human_in_loop` changed from true to false:
+    REVOKED + ADDED, never REPLENISHED. Pin the chunking separately (no
+    character outside the value).
 - **P6-13 — the composer's `allowance` subcommands.**
   - `allowance new` (`--uses N` | `--unlimited`) and `allowance replenish
     <id>`, over the existing `compose-request` path; replenish refuses any
@@ -1288,8 +1320,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     spend → request + sheet → verify → row. A queued timeout, a withdrawal
     before the spend (O1), an expired deadline at the permit or after
     readiness, and a fault before `ready` each spend nothing; a deadline that
-    passes during the spend is `approval_timeout` with `counted = true`; the
-    permit (and the sandbox's line) is released on every exit.
+    passes during a successful finite spend is `approval_timeout` with
+    `counted = true`. Unlimited allowances have `counted = false` throughout
+    (decision 3). The permit (and the sandbox's line) is released on every
+    exit.
   - The per-sandbox backoff (H2): `k` consecutive uses spent without an
     approval close the sandbox's line for `timeout × 2^(k−1)`, capped at 16 ×
     the timeout; an approval resets `k`; a queued timeout does not count; an
@@ -1302,12 +1336,17 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     never delaying another's ask (H2); both orderings of each race (the
     async-evidence rule).
 - **P6-21 — cancellation, EOF, shutdown.**
-  - The drop-guard token; `select!` only around the sheet; client EOF during
-    the sheet; shutdown. Each dismisses the sheet, never records an approval,
-    and writes the ask's row: `approval_withdrawn` (O1), `counted = true`
-    after the spend, `false` before it (queued or at readiness).
-  - *Pin:* EOF mid-sheet, shutdown mid-sheet, EOF while queued, cancel before
-    the permit, cancel after the spend, each with its reason and `counted`;
+  - The drop-guard token; client EOF and shutdown observed throughout both
+    queues, backoff, readiness and the sheet. Cancellation bounds those
+    waits, NEVER the spend. A withdrawal during a spend is retained until
+    the spend finishes; a successful finite spend remains counted and no
+    sheet follows. Each withdrawal dismisses any sheet, never records an
+    approval, and writes `approval_withdrawn` (O1), with decision 3's
+    `counted`: true after a successful finite spend, false before spending
+    or for an unlimited allowance.
+  - *Pin:* EOF mid-sheet, shutdown mid-sheet, EOF in either queue, during
+    backoff and at readiness, cancel before the permit, cancel during and
+    after a successful spend, each with its reason and `counted`;
     the `agent.request` row joins its connection's close row (`eof` vs
     `sandbox_closed`); the splice: `select!` around `try_spend` → a lost row.
 - **P6-22 — coverage and the axis at the door.**
@@ -1338,7 +1377,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `audit` a would-be ask takes neither, and an advisory allow resets
     nothing (O5).
   - *Pin:* a posture table; a splice showing a sheet at `audit` → red; an
-    `audit` would-be ask neither waits in a line nor backs off.
+    `audit` would-be ask neither waits in a line nor backs off; its `counted`
+    is true for a successful finite spend and false for an unlimited record.
 - **P6-24 — the sheet's text.**
   - Built only from daemon-side records: the sandbox label, the recipe name (a
     recipe-store lookup by content hash — `AgentScope` carries none, and stays
@@ -1426,7 +1466,7 @@ compiling splice with its predicted red.
 
 | Stream | What's in it | Where it flows | Where it's stored | Retention |
 |---|---|---|---|---|
-| Approval request | Domain label, fresh nonce, a digest of the sign request, key fingerprint, grant id, sandbox id | proxd → `proxenos-approval` (stdin) → the Secure Enclave | RAM only; never persisted, never on a wire | The life of the ask |
+| Approval request | Domain label, fresh nonce, a digest of the complete sign request (key blob, data, flags), grant id, sandbox id | proxd → `proxenos-approval` (stdin) → the Secure Enclave | RAM only; never persisted, never on a wire | The life of the ask |
 | Sheet text | Sandbox label, recipe name, destination, user or namespace (O3), short key fingerprint, allowance id | proxd → the helper → LocalAuthentication → the screen | Not stored; the row keeps its FIELDS, not the text | On screen for the ask's life |
 | Factor signature | P-256 ECDSA over the request | The Secure Enclave → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
@@ -1460,7 +1500,7 @@ Two surfaces, and the plan-template's four questions for each.
 | Question | The phone (the allowance, at ceremony time) | The Mac (the ask, at use time) |
 |---|---|---|
 | What does the approver see? | The existing ADDED/REVOKED cards, now with the human-in-loop row's new copy (decision 8), the budget row, and REPLENISHED for a replenish (decision 11), fingerprints chunked | The Touch ID sheet: macOS's "`<name>` is trying to" + proxd's reason string (sandbox, recipe, destination, user or namespace, short key fingerprint, allowance id, "this ask uses one use") |
-| Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields ARE the binding's fields (gortyn/1.1's fix), and the REPLENISHED pairing is computed on the phone from byte-equal bindings, so the composer cannot make an altered binding render as a replenish | Yes — the sheet's text is proxd's, and a compromised proxd can lie. That is ADR 0034's assumed residual, and it is bounded by decision 3: a touch can only spend an allowance the phone already approved on its own screen. A compromised proxd needs no touch at all (it holds the agent socket) |
+| Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields ARE the binding's fields (gortyn/1.1's fix), and the REPLENISHED pairing is computed on the phone from records equal in everything but id, window and budget, so the composer cannot make an altered binding, or a dropped human-in-loop mark, render as a replenish | Yes — the sheet's text is proxd's, and a compromised proxd can lie. That is ADR 0034's assumed residual, and it is bounded by decision 3: a touch can only spend an allowance the phone already approved on its own screen. A compromised proxd needs no touch at all (it holds the agent socket) |
 | Diff or inventory? | A diff: added, revoked, replenished, the rest counted | Neither: context, deliberately not diff-shaped (a sheet that looked reviewed would be the error) |
 | Where does naming come from? | Approver-side: the phone's petnames and its own rendering | proxd's own records: the sandbox label, the recipe store, the operator's trust store for the destination; never a raw guest byte, and every string through one rendering rule (O3) |
 
@@ -1507,9 +1547,12 @@ amendments, and the invariants delta.
   > sandbox in the daemon-wide line, and a per-sandbox backoff after uses
   > spent without an approval), the timeout from enqueue, and the use
   > spent after the factor reports it can ask and BEFORE the sheet. Every
-  > ask that reaches the sheet spends, answered or not; a queued timeout, a withdrawal before the spend, an
-  > expired deadline and a fault before readiness spend nothing (review G5,
-  > O1). An unanswered, declined, failed or withdrawn ask denies with its own
+  > ask that reaches the sheet spends from a finite allowance, answered or
+  > not; an unlimited allowance consumes no counted budget. A queued timeout,
+  > a withdrawal before the spend, a deadline expired before the spend and a
+  > fault before readiness spend nothing (review G5, O1). A successful finite
+  > spend remains counted if the deadline or withdrawal prevents the sheet.
+  > An unanswered, declined, failed or withdrawn ask denies with its own
   > reason; those four reasons are local-only (the relay gate refuses them
   > from a peer). The `proxenos/agent/1` tenant never
   > prompts. The sheet is context, never a diff; its text is the daemon's.
@@ -1629,9 +1672,11 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
   spends counted budgets at `audit` (`signing.rs:283-297` evaluates, then
   `verify_with_spend`). Default (the review concurs): a would-be ask spends
   one use exactly as an ask would — the budget means the same at every
-  posture — and records `grant.allowed { advisory: true, counted: true,
-  human_in_loop: true }` with the factor fields and `approval_wait_ms`
-  absent (no wait occurred — review N10) (the explicit marker is
+  posture — and, for a finite allowance, records `grant.allowed {
+  advisory: true, counted: true, human_in_loop: true }` (an unlimited
+  allowance has `counted: false`, as decision 3 specifies), with the factor
+  fields and `approval_wait_ms` absent (no wait occurred — review N10)
+  (the explicit marker is
   review F7); an exhausted allowance records the advisory `budget_exhausted`
   and the sign proceeds. A runbook line (P6-14 writes it): an `audit` soak drains allowances at
   the harness's unprompted rate, so a flagship allowance is minted after the
@@ -1679,9 +1724,12 @@ For the operator's Codex rounds after the Fable review, in priority order:
    → permit → readiness → spend → sheet → row; standing signs never queue;
    one sandbox holds at most one place in the daemon-wide line (H1), and a
    sandbox's spent-without-approval streak backs off only that sandbox (H2); a
-   queued timeout, a withdrawal before the spend, an expired deadline and a
-   fault before readiness spend nothing; a cancelled or EOF'd caller, or a
-   shutdown, dismisses the sheet, never records an approval, and still
+   queued timeout, a withdrawal before the spend, a deadline expired before
+   the spend and a fault before readiness spend nothing; deadline expiry or
+   withdrawal during a successful finite spend keeps that use counted even
+   without a sheet. Unlimited asks consume no counted budget. A cancelled
+   or EOF'd caller, or a shutdown, dismisses the sheet, never records an
+   approval, and still
    writes the ask's row as `approval_withdrawn` with its `counted` (O1).
 2. **The tenant, unchanged** (decision 2; P6-19).
 3. **The candidate order** (standing first; a standing grant always wins).
@@ -1696,8 +1744,8 @@ For the operator's Codex rounds after the Fable review, in priority order:
    content rule for an LLM reader, per-sandbox isolation.
 8. **The helper boundary:** the protocol, its version line, the nonce; the
    forwarded frame is the approved frame (P6-2).
-9. **The replenish pairing rule** (byte-equal class, seat, subject and
-   binding; the composer's refusals).
+9. **The replenish pairing rule** (equal record payloads except id, window
+   and budget, including equal `human_in_loop`; the composer's refusals).
 10. **The phone's copy ↔ the verifier** (every claim in the copy is enforced).
 11. **The reason appends:** every scrape set; kinds stay 60; local-only at the
     relay gate (the accepted set stays 36); `counted` on `grant.denied`.

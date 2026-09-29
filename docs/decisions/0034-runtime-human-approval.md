@@ -120,17 +120,23 @@ ledger and each approval spends against it, reusing the machinery that already
 reports `budget_exhausted`. An exhausted allowance denies exactly as it does
 today.
 
-*Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* Each ASK spends, not each approval: the use is spent when
-the prompt is raised, answered or not, so the allowance bounds the prompts a
-human can be shown as well as the acts they can approve (an agent that could
-raise prompts for free could nag the one human without limit). One prompt is
-shown at a time, asks queue in order within a sandbox and take turns across
-sandboxes (so one sandbox cannot hold the line — the gortyn/phase-6 design
-review's H1, the operator's ruling), a sandbox whose asks keep spending
-without an approval backs off exponentially (its H2), and an ask that times
-out while queued spends nothing; neither does a fault known before the
-prompt (a locked session, a missing helper). An exhausted allowance raises
-no prompt.
+*Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* Each ASK
+spends, not each approval: a finite use is spent AFTER the factor reports it
+can ask and BEFORE the prompt, answered or not. The allowance bounds the
+prompts a human can be shown as well as the acts they can approve. An
+unlimited allowance still asks, but consumes no counted budget. One prompt
+is shown at a time, asks queue in order within a sandbox and take turns
+across sandboxes (the gortyn/phase-6 design review's H1, the operator's
+ruling), and a sandbox whose asks keep spending without an approval backs
+off exponentially (H2).
+
+A queued timeout, a withdrawal before spending, a deadline expired at the
+permit or after readiness but before spending, and a fault before readiness
+spend nothing. A deadline or withdrawal during a successful finite spend
+leaves that use spent with no prompt; a post-readiness fault can likewise
+prevent a prompt without refunding a spend. An exhausted allowance raises
+no prompt. Cancellation never abandons an in-flight ledger spend. These
+are the PRD's readiness, deadline and O1 rules, not a refund policy.
 
 Rationale: minting an ephemeral grant would create a second, short-lived
 authority object whose attenuation, audit, and revocation semantics would all
