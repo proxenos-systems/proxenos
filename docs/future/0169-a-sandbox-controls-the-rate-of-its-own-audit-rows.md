@@ -25,9 +25,16 @@
 
 ## What gortyn/phase-6 adds, and why it stopped there
 
-The phase's own approval path is bounded: one place per sandbox in the
-daemon-wide line (H1) and a backoff that waits rather than refuses (H2)
-hold its rows to about one per connection per timeout period. Its other
+The phase bounds the SHEETS a sandbox can raise and the uses it can spend:
+one place per sandbox in the daemon-wide line (H1), and a backoff that waits
+rather than refuses (H2), counting every ask that held the sheet permit and
+ended without an approval (the Codex round's Q10). It does NOT bound the
+ROWS. *Corrected 2026-09-29 (the Codex round's Q10):* this entry first said
+H1 and H2 held approval rows to about one per connection per timeout. But an
+ask that ends while still queued writes its row at once: a sandbox that
+enqueues and disconnects in a loop writes an `approval_withdrawn` row per
+connection, at the rate it reconnects, spending nothing — the same class as
+today's `key_not_covered` loop, and this entry's gap. Its other
 change is the door's refusal of a listed key the sandbox cannot ask with,
 which turns today's single `key_not_covered` row into a `prompt_unavailable`
 pair — the same rate, twice the rows. Neither makes the general gap worse

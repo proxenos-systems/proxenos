@@ -485,6 +485,24 @@ ruled one at a time. The kickoff's question number is in brackets.
        internal state, not a field. Why: unlimited is the likely common
        choice (Q14), and a backoff that skipped it would protect the less
        common setup only.
+     - *Amended 2026-09-29 (the Codex round's Q10; the operator's ruling).*
+       **The streak counts every ask that HELD THE PERMIT and ended without
+       an approval**: a fault before readiness (the helper missing, the
+       session locked), an exhausted allowance, a ledger error (Q01), and
+       every admitted non-approval (Q02). Queued timeouts and queued
+       withdrawals still do not count: they never held the permit, and
+       counting queued timeouts would make the backoff feed itself. Why:
+       readiness starts the helper BEFORE the spend reveals an exhausted
+       allowance, so a loop on an exhausted allowance or a missing helper
+       started one process per ask with nothing spent and no backoff. The
+       backoff closes the sandbox's line before the permit, so this bounds
+       that loop. What H1 and H2 bound is the SHEETS a sandbox can raise and
+       the uses it can spend, not the ROWS it can write: an ask that ends
+       while queued (a withdrawal) writes its row at once, at the rate the
+       sandbox reconnects — `future/0169`'s general gap, as today's
+       `key_not_covered` loop is. The cost: a sandbox that asks while the
+       Mac is locked backs off, and after an unlock its next sheet can wait
+       out the rest of that backoff.
      - The permit is taken BEFORE the spend, then `verify`'s atomic spend,
        then the sheet. An exhausted allowance denies `budget_exhausted` with
        NO sheet, so the budget bounds sheets.
@@ -969,10 +987,19 @@ enrolled):
    `connection.rs:517-535`; pipelined bytes go to a side buffer); shutdown
    watches `AgentBroker.shutdown` over those waits. Each dismisses the
    sheet, NEVER records an approval, and still writes the ask's row —
-   `approval_withdrawn`, with decision 3's `counted` (O1) — well inside
-   launchd's default ExitTimeOut, because
-   `agent_work.wait()` is unbounded (`main.rs:2140-2144`) and the plist sets
-   none (`launchd.rs:70-90`). Cancellation bounds the cancellable waits,
+   `approval_withdrawn`, with decision 3's `counted` (O1). *Amended
+   2026-09-29 (the Codex round's Q11; the operator's ruling — was "well
+   inside launchd's default ExitTimeOut", unmeasured):* on SIGTERM the
+   sheet is dismissed and every ask's row is written by the drain before
+   the store closes (`agent_work.wait()` is unbounded, `main.rs:2140-2144`);
+   the drain's worst case is one in-flight spend (`SPEND_TIMEOUT`, 10 s)
+   plus one append. The plist sets no `ExitTimeOut`
+   (`app/src-tauri/src/launchd.rs:70-90`), and launchd's default is
+   "system-defined" (`launchd.plist(5)`), so 6.4b MEASURES the drain with an
+   in-flight ask on mac-dev (P6-21). An explicit `ExitTimeOut` goes into the
+   app and selfhost plists only if that measurement comes near the default.
+   A SIGKILL before the drain ends loses the row, never the ledger's
+   fail-closed spend; Q01's recorded-spends lower bound covers it. Cancellation bounds the cancellable waits,
    never `try_spend`, which is not cancellation-safe (`verify.rs:607-611`).
    Withdrawal observed during a spend is retained while that spend finishes;
    a successful spend is still counted, and no sheet is then raised.
@@ -1517,12 +1544,13 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `counted = true`. Unlimited allowances have `counted = false` throughout
     (decision 3). The permit (and the sandbox's line) is released on every
     exit.
-  - The per-sandbox backoff (H2): `k` consecutive ADMITTED asks that ended
-    without an approval (a finite use spent or possibly spent, or an
-    unlimited allowance past the spend step — Q01, Q02) close the sandbox's
-    line for `timeout × 2^(k−1)`, capped at 16 ×
-    the timeout; an approval resets `k`; a queued timeout does not count; an
-    ask that times out in a closed line records `approval_backoff_secs`.
+  - The per-sandbox backoff (H2): `k` consecutive asks that HELD THE
+    PERMIT and ended without an approval (Q10: a fault before readiness, an
+    exhausted allowance, a ledger error, and every admitted non-approval —
+    Q01, Q02) close the sandbox's line for `timeout × 2^(k−1)`, capped at 16
+    × the timeout; an approval resets `k`; queued timeouts and queued
+    withdrawals do not count; an ask that times out in a closed line records
+    `approval_backoff_secs`.
   - *Pin:* an ordering table with the fake helper; a standing sign during an
     open sheet does not wait; two asks from one sandbox are served FIFO; a
     sandbox holding 32 asks yields the next turn to another sandbox's one
@@ -1533,7 +1561,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     never delaying another's ask (H2); an injected ledger error at the spend
     (`ledger_unavailable`, `grant_id` set, `counted` absent, the streak
     advanced, no sheet — Q01); an unlimited allowance's unanswered asks back
-    off on the same schedule (Q02); both orderings of each race (the
+    off on the same schedule (Q02); a loop on an exhausted allowance and a
+    loop with the helper missing each back off, while a loop of queued
+    withdrawals does not (Q10); both orderings of each race (the
     async-evidence rule).
 - **P6-21 — cancellation, EOF, shutdown.**
   - The drop-guard token; client EOF and shutdown observed throughout both
@@ -1549,6 +1579,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     after a successful spend, each with its reason and `counted`;
     the `agent.request` row joins its connection's close row (`eof` vs
     `sandbox_closed`); the splice: `select!` around `try_spend` → a lost row.
+    Q11: a SIGTERM with an in-flight ask on mac-dev, the time from SIGTERM to
+    "shutdown complete" RECORDED in `M6.4.jsonl` (the input to any explicit
+    `ExitTimeOut`).
   - The authority after the wait (Q04). *Pin:* an allowance revoked or
     expired while its ask is queued → the verifier's reason, nothing spent,
     no streak step; a standing record installed while queued → allowed with
@@ -2092,8 +2125,9 @@ For the operator's Codex rounds after the Fable review, in priority order:
   so it takes a new capability tag, the tag-6 precedent.
 - **Per-sandbox backpressure on audit volume** (`future/0169`, review H3):
   every sandbox-facing door (agent, egress, inference) writes rows at the
-  rate the sandbox chooses; this phase's approval path is bounded (H1, H2),
-  the general gap is not, and closing it touches every door.
+  rate the sandbox chooses. This phase bounds the SHEETS and the spends
+  (H1, H2, Q10), not the rows: an ask that ends while queued writes its row
+  at once (Q10 corrected the earlier claim). Closing it touches every door.
 - **The spent-count read** (`future/0119`, widened once with amounts).
 - **`future/0131`'s membership items** (`not_after`, the relay line, petname
   truncation, raw seconds).
@@ -2510,6 +2544,26 @@ gitignored kickoffs).
    never from the composer's mapping. Rejected: (b), deterministic pairing
    by id or window (compact, but it can show a comparison nobody intended).
    Where it landed: decision 11 (dated), P6-12.
+10. **Q10 — RULED: (a), correct the premise, and "held the permit, no
+    approval".** H3's deferral rested on H1/H2 bounding approval ROWS to
+    about one per connection per timeout; they bound sheets and spends.
+    Rows from asks that end while queued stay `future/0169`'s gap (the
+    future and §Deferred corrected). H2's streak now counts every ask that
+    held the permit and ended without an approval — a fault before
+    readiness, an exhausted allowance, a ledger error, every admitted
+    non-approval — which bounds the one loop this phase creates that
+    starts a helper per ask. Queued timeouts and withdrawals still do not
+    count. Rejected: (b), the premise only. Where it landed: decision 5
+    (dated), P6-20, §Deferred, `future/0169`.
+11. **Q11 — RULED: (a), qualify and measure.** "Well inside launchd's
+    default ExitTimeOut" was unmeasured; the default is system-defined. The
+    contract is now the drain (every ask's row before the store closes;
+    worst case one spend plus one append), 6.4b measures it with an
+    in-flight ask, and an explicit `ExitTimeOut` lands only if the number
+    comes near the default. A SIGKILL first loses a row, never the ledger's
+    fail-closed spend. Rejected: (b), setting `ExitTimeOut` now (an
+    unmeasured number in install artifacts). Where it landed: the flow's
+    step 8 (dated), P6-21.
 
 
 - The track's phases: [gortyn/phase-1](phase-1-capability-grant-model.md)
