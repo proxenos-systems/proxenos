@@ -66,3 +66,10 @@ A fix there first has to carry the sandbox into the op, which is a change to
 the endpoint crate this phase does not make. The ssh-admission and mesh-agent
 sites attribute a REMOTE requester in-payload by design and are not part of
 this gap.
+
+**Seen live (gortyn/5.4, 2026-09-28).** On the fielded head `7d72e465`, the
+signing half's rows carry the sandbox. On mac-dev (AVF),
+`grant.allowed{ssh-signing-mac-dev-odin-dev-1}` 390479 and the refused
+user's `grant.denied{no_matching_grant}` 390515 carry sandbox `18f01680`. On
+odin-dev (the container tier), 31995 and 32012 carry `3bc3a63a`
+(`results/M5.4-real-fleet.md`). The egress-grant half is unchanged.

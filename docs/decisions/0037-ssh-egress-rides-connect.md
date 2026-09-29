@@ -9,6 +9,8 @@
 > port-distinguished raw passthrough (`SO_ORIGINAL_DST`, the framed vsock
 > prefix) is not built and is folded into the reserved transparent-proxy
 > follow-on.
+> **Amended:** 2026-09-28 — decision 3 and decision 4, by gortyn/phase-5
+> (the sandbox → mesh SSH branch); see §Amendment below.
 > **Related:** [gortyn/phase-3](../prds/gortyn/phase-3-ssh-agent-brokering.md)
 > decision 9 (G1's reading, the client plumbing, the derived known_hosts);
 > [gortyn/phase-2](../prds/gortyn/phase-2-ssh-stream-bridge.md) decision 3
@@ -87,3 +89,39 @@ transparent-proxy revisit trigger (a client with no proxy affordance) is not met
   not built — the network row carries the declared `host:port`, the agent row
   carries the destination host-key fingerprint and, when the pin store maps it
   to a seat, `derived_device_uuid`; no hostname is derived on either row.
+
+## Amendment (2026-09-28, gortyn/phase-5)
+
+Decision 3's "no invariant clause is amended" held for gortyn/3.2; gortyn/phase-5
+amends it (the phase's PRD, decision 13: a dated amendment rather than a new ADR,
+so the SSH-egress story stays in one place). A declared fleet seat,
+`<uuid>.mesh`, rides this same CONNECT path, so the path count stays one. What
+differs is resolution: the proxy claims the whole `.mesh` suffix and resolves a
+seat by mesh MEMBERSHIP, through the dialer the host's tag-102 door uses. It
+never uses DNS and has no fallback, so decision 3's "daemon-side DNS … apply
+unchanged" now reads "for ordinary destinations".
+
+The invariants changed:
+- the byte-stream clause gains the branch's five-reason argument (declared and
+  gated twice per CONNECT, by the `NetworkPolicy` and the pre-issued `SshDial`;
+  one exact uuid, never a glob; passthrough; posture `on` only; no authority
+  beyond the launcher's pre-issue);
+- the bounds clause gains a per-sandbox `.mesh` stream cap;
+- the `network.*` reason set gains four appended reasons.
+
+Decision 2's examples (`Https` on an explicit 22, a nonstandard SSH port under
+`Ssh`) are for ordinary destinations. A seat declares only `Ssh` on 22 at one
+canonical uuid (the shape rule). Decision 4's derived `known_hosts` gains a
+second source: for a seat, the host's pin store is the only positive source.
+The operator's store contributes only `@revoked` lines, and a guard keeps an
+operator positive for another destination from vouching for a seat. The
+branch verifies a seat's served host keys against those pins and never writes
+one.
+
+Unchanged: the proxy terminates nothing, the guest asserts nothing, every
+CONNECT is re-checked (a seat twice), the client defaults still bound no
+authority, and decision 5's reserved transparent path is untouched.
+
+Full text: `docs/architecture/invariants.md` §Sandboxing and §Mesh;
+`docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md`. Evaluated live at gortyn/5.4:
+`docs/prds/gortyn/results/M5.4-real-fleet.md`.

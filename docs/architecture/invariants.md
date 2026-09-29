@@ -477,11 +477,19 @@ See also `docs/architecture/capabilities.md`,
   never a pattern, so `"*"` is a literal admitting nothing; the decoder
   canonicalizes every target to lowercase-hyphenated and refuses a non-uuid,
   so a client-minted grant compares equal to the door's canonical target;
-  never template-seeded — `proxenos-ssh` mints a single-target instance per
-  dial through the session's `CapabilityIssue`, the app-attach pattern, and
-  the owner set stays 8; pinned by `ssh_dial_encodes_at_oneof_tag_27` for the
+  never template-seeded — minted two ways, each leaving a `capability.issued`
+  row whose label names the door (the target set is the grant's): the host
+  door (`proxenos-ssh` mints a single-target instance per dial through the
+  session's `CapabilityIssue`, the app-attach pattern, label `proxenos-ssh
+  dial`), or `recipe_launch` pre-issues ONE session-bound instance over
+  exactly the recipe's declared `<uuid>.mesh` seats (gortyn/5.1 P5-1b, label
+  `recipe_launch.<recipe>.ssh_dial`), re-checked per CONNECT by the egress
+  `.mesh` branch with `calling_sandbox` set (gortyn/5.3 P5-2b) — and the
+  owner set stays 8; pinned by `ssh_dial_encodes_at_oneof_tag_27` for the
   tag, `ssh_dial_subset_is_at_most` + `ssh_dial_narrows_on_target_set` for the
-  lattice, `ssh_dial_is_never_template_seeded` for the seed), and
+  lattice, `ssh_dial_is_never_template_seeded` for the seed,
+  `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats` for
+  the issuance), and
   `gortyn/3.2` the `agent_brokering = 28` variant — a `UnitGrant`, the sandbox
   SSH-agent door's PRESENCE grant (the signature scope belongs to the
   factor-signed `ssh-signing` grant, never to this variant): pre-issued by
@@ -1327,6 +1335,42 @@ See also `docs/architecture/sandboxing.md`,
   agent, and the signature verdict stays the TARGET seat's alone, enforced at every
   posture. The daemon, not the guest, holds the mesh identity throughout; the sandbox's
   only byte-path to the daemon remains its per-sandbox listener (ADR 0007 D1).
+  **Fleet seats ride the one path (gortyn/phase-5).** A CONNECT to `<uuid>.mesh` is
+  egress, not a second path: the guest's door is unchanged (in-guest relay → its
+  per-sandbox egress listener), the guest asserts nothing, the proxy terminates nothing,
+  and the daemon holds the mesh identity. What differs is resolution. The proxy claims
+  the WHOLE `.mesh` suffix, normalized exactly as the policy matcher normalizes a
+  target, whatever the port or the admitting label, and a claimed host resolves by
+  MEMBERSHIP through the dialer the host's tag-102 door uses — NEVER the system
+  resolver, with no fallback (gortyn/phase-2 decision 8's "mesh or nothing"). It does
+  not widen the rule, for five reasons, each pinned. It is SPEC-DECLARED and gated
+  twice per CONNECT: row 6 re-checks the `NetworkPolicy`, then row 6a the registry-held
+  `SshDial` for EXACTLY the one seat row 5 admitted (`recipe_launch` pre-issues it over
+  exactly the recipe's declared seats; a raw create cannot declare a seat at all,
+  gortyn/5.1 P5-12). The destination is one exact uuid checked as an identity, never a
+  glob: row 5 admits a `.mesh` request only if the host is a canonical `<uuid>.mesh`,
+  the port 22, the admitting protocol `Ssh`, and EVERY `.mesh` row of the registered
+  policy passes the shape rule — meeting a malformed row means a bypass, so every
+  `.mesh` CONNECT of that policy fails closed (P5-1a, P5-2a). It is passthrough: the
+  splice carries the guest's own ssh transport. It exists only at posture `on` — a
+  recipe declaring a seat launches only on a seat armed `on` (P5-13), where the
+  per-destination `ssh-signing` record binds every sign the brokered agent serves. And
+  it confers no authority beyond the launcher's session-bound pre-issue: the target
+  admits the stream under its existing `ssh-admission` record for this seat, which
+  attributes by device only (`future/0166`). The branch's LOCAL rungs, each a `403`
+  before `allowed` with no mesh contact, run in order: 6b the seam unset
+  (`mesh_unavailable`), 6c this seat's own device (`mesh_self_target`), 6d no pin
+  (`mesh_seat_unpinned`) or a pin-store read fault (`internal`, never an absent pin),
+  6e the per-sandbox cap (`mesh_stream_limit`, below). Step 8 dials and then verifies
+  the served host keys with `SshPinStore::verify_only`, which never writes a pin: a
+  mismatch, a pin removed after the pre-check, or a verification fault is a `502` after
+  `allowed` with an unclean zero-byte close, the admitted stream dropped pre-splice.
+  Pinned by `row_five_never_reaches_the_dialer`,
+  `row_6a_requires_exactly_the_requested_seat`,
+  `the_local_rungs_refuse_before_allowed_and_never_dial`,
+  `step_8_refuses_after_the_dial_and_never_writes_a_pin` and the nine `two_door_*`
+  tests (gortyn/5.3); evaluated live on the AVF and Linux container tiers
+  (`results/M5.4-real-fleet.md`).
   **Allow-listing is enforced at the proxy, by hostname** — it parses `CONNECT host:port`,
   matches `host` via `NetworkPolicy::permits` (`proxenos-capabilities/src/policy.rs`), then
   resolves daemon-side. **No daemon-side or in-guest DNS resolver, and no nftables, ship in
@@ -1353,13 +1397,31 @@ See also `docs/architecture/sandboxing.md`,
   and port are what is enforced — a bare `Https` admits nothing on 22, `Https` with
   explicit `ports: [22]` is admitted and audited as `https`/22, never relabeled; a
   nonstandard SSH port is declared as `Ssh` with explicit ports. `allow_http` still
-  gates `Http`; `Tcp` still needs explicit ports. The in-sandbox client is captured by
+  gates `Http`; `Tcp` still needs explicit ports. These examples are for ordinary
+  destinations. A `<uuid>.mesh` destination satisfies the shape rule instead (gortyn/5.1
+  P5-1a): one canonical uuid, `Ssh` only, port 22, never a glob. A legacy row that breaks
+  it stays readable in listings but is refused at use — row 5 fails every `.mesh` CONNECT
+  of that policy closed — and none of the general examples above admits it. The in-sandbox client is captured by
   PLATFORM PLUMBING, never recipe content: the image's `/etc/ssh/ssh_config.d/` drop-in
   `Include`s a per-sandbox `/run/proxenos/ssh_config` (`ProxyCommand` → the in-guest
   relay through `proxenos-agent-entrypoint --egress-connect`, `StrictHostKeyChecking
   yes`, `IdentityAgent` = the brokered socket iff present) and a per-sandbox
   `known_hosts` DERIVED from the operator's own trust store filtered to the declared
-  `(host, port)`s — written for every `DnsAllowList` sandbox. The container's
+  `(host, port)`s — written for every `DnsAllowList` sandbox. For a declared
+  `<uuid>.mesh` seat the daemon's pin store is the ONLY positive source (gortyn/5.2
+  P5-3b): the seat's line is its pin line as written, the operator's store contributes
+  only its `@revoked` lines, and no wildcard or `@cert-authority` line vouches for a
+  seat. The rule holds over the WHOLE emitted file: in a policy declaring a seat, an
+  operator positive kept for another destination that would match `<uuid>.mesh` or
+  `<uuid>.mesh.` crosses with `!<uuid>.mesh,!<uuid>.mesh.` appended for EVERY declared
+  seat — a guard, never a removal, so its ordinary trust and blocking are unchanged —
+  and a seat-matching hashed positive is withheld. For an ordinary destination a
+  verdict the source refuses stays refused; for a seat the pin store governs, and an
+  operator line can refuse a seat's key but never vouch for it. An unpinned seat gets no
+  line and WARNs its remedy (dial it once from the host, `ssh <uuid>.mesh`, then
+  relaunch). Pinned by `a_declared_seat_is_trusted_by_its_pins_alone`,
+  `a_guarded_line_keeps_blocking_the_bare_fallback` and
+  `mixed_destinations_keep_every_ordinary_lookup_and_trust_seats_only_by_pins`. The container's
   control-directory bind is read-only; the VM files are 0644 on the guest's own tmpfs
   and guest root can replace them. These client defaults bound no authority: the proxy
   and the signing broker's destination check are the controls; never
@@ -1385,6 +1447,21 @@ See also `docs/architecture/sandboxing.md`,
   past the cap is dropped without a status line rather than queued, since queueing would
   leave the queued connections holding the descriptors the cap exists to bound. The Linux
   UDS listener is shared by EVERY container sandbox, so this is a cross-sandbox bound.
+  A `.mesh` CONNECT is bounded a third time, per SANDBOX (gortyn/5.3 P5-7): at most
+  `MESH_STREAM_LIMIT = 4` concurrent `.mesh` streams, one `Arc<Semaphore>` on the
+  sandbox's `RegisteredPolicy` shared by every clone. The slot is taken LAST of the
+  local rungs (6e), so a refused request never holds one, and never queued — over the
+  cap is a `403 mesh_stream_limit` before `allowed`. It is an OWNED permit that moves
+  into the dial's detached work and then the stream guard, so it is held until the
+  stream drops, released at once for a caller cancelled before the dial is enqueued,
+  and released on any step-8 refusal. The number is 4× `remote-gate`'s peak, which
+  gortyn/5.4 MEASURED live at 1 (`results/M5.4.jsonl`), and at most 40% of a target
+  sshd's stock `MaxStartups` of 10. It bounds a sandbox, not a seat: 25 or more
+  declaring sandboxes can still exhaust one target's ~100 QUIC streams, and a dead seat
+  holds a slot for up to ~60 s (`future/0165`). Pinned by
+  `the_fifth_concurrent_mesh_stream_is_refused_and_a_close_frees_a_slot`,
+  `a_second_sandbox_is_unaffected_by_the_firsts_cap` and
+  `a_slot_cancelled_before_enqueue_frees_at_once`.
   Independently, each Unix IPC listener reserves one emergency descriptor and drops it
   immediately around UDS/vsock accept, giving the already-queued peer a best-effort
   opportunity to be adopted instead of losing the readiness edge (and on macOS the peer
@@ -1468,7 +1545,9 @@ See also `docs/architecture/sandboxing.md`,
   (`destination_not_in_policy`, `protocol_not_allowed`, `capability_revoked`,
   `capability_expired`, `policy_disagrees_with_capability`, `mitm_with_brokered_credentials`,
   `bandwidth_exceeded` (reserved — v1.0 doesn't enforce it), `dns_resolution_failed`,
-  `destination_unreachable`, `internal`). Renaming or removing either a kind or a reason is
+  `destination_unreachable`, `internal`, and the `.mesh` branch's four: `mesh_unavailable`
+  (gortyn/5.1), `mesh_self_target`, `mesh_seat_unpinned`, `mesh_stream_limit`
+  (gortyn/5.3)). Renaming or removing either a kind or a reason is
   forbidden; new ones may be appended. `network_denial_reason_strings_round_trip` is the
   tripwire, and these four kinds are the network-policy slice of the audit-kind total counted
   above. The full subsystem treatment is `docs/architecture/network-policy.md`.
@@ -1927,7 +2006,10 @@ See also `docs/architecture/sandboxing.md`,
   grant = EXACTLY the recipe's
   declared policy) *before* calling the shared create core, which validates them — the
   `requested ⊆ grant` lattice check holds by construction and the caller cannot widen the
-  policy (or the tier) beyond the recipe. Since v1.0/5.4 it also issues one session-bound credential
+  policy (or the tier) beyond the recipe. A recipe declaring `<uuid>.mesh` fleet seats
+  also gets ONE session-bound `SshDial` over exactly those seats, canonical and
+  deduplicated (gortyn/5.1 P5-1b; the tag-27 clause in §Capabilities); its id reaches the
+  sandbox's egress registration in-process, never through a spec or wire field. Since v1.0/5.4 it also issues one session-bound credential
   HANDLE per declared `CredentialHandleRef`, on the same model: a minimal `CredentialUse`
   capability (that credential + operation, no wider) is minted, checked, and spent on
   `issue_handle` (`handle.issued` audits; 1h TTL — the supervisor resolves once
@@ -1939,11 +2021,17 @@ See also `docs/architecture/sandboxing.md`,
   sandbox's name (the ADR-0007 scoped-minting pattern: a surface gate authorizing issuance
   of declared grants, never an unbounded capability factory). The v2 refinement for
   non-owner launchers (`attenuate`-from-held-parent) is recorded in the phase-4 PRD, not
-  built. `recipe.launched` is emitted ONLY on a fully-provisioned launch; a failed create
-  leaves the (harmless, session-bound) pre-issues uncompensated and a failed setup leaves
-  the created sandbox + an error carrying its id — evidence over tidiness.
-  (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests +
-  the `recipes_live_e2e{,_macos}` daemon suites.)
+  built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A failed create
+  REVOKES every pre-issue before the error returns — best effort: a revocation that
+  fails is logged and the rest still run, and session close is the backstop (the
+  gortyn/5.3 security review's U2, the operator's ruling; the rows are unattributed,
+  `future/0156`) — while a failure before the create leaves the pre-issues to cascade at
+  session close. A failed setup leaves the created sandbox + an error carrying its id —
+  evidence over tidiness.
+  (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
+  `a_failed_create_revokes_the_launchs_pre_issues` and
+  `a_failed_create_revokes_every_kind_of_pre_issue` among them, + the
+  `recipes_live_e2e{,_macos}` daemon suites.)
 - **Role-mount realization is decided PER ROLE; the harness role is scratch-only on the
   Firecracker tier (byzantion/9.5 — ADR 0026 D6 as amended, the phase-9 PRD ledger 6;
   recasting the byzantion/8.3 absolute rule as-built).** `resolve_launch` takes a
@@ -2271,7 +2359,12 @@ See also `docs/architecture/sandboxing.md`,
 Subsystem deep-dive: [`endpoint.md`](endpoint.md). The phase's locked decision
 record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
 
-- **The egress proxy is not on the inference path and is not modified.** The
+- **The egress proxy is not on the inference path and is not modified.**
+  *Scoped (gortyn/phase-5, 2026-09-28):* "not modified" binds INFERENCE work —
+  no inference feature or fix reaches into `egress/`, and the inference path
+  never crosses the proxy. The proxy's own egress features do change it:
+  gortyn/3.2's port-affine admission (`48004a35`, ADR 0037) and gortyn/phase-5's
+  `.mesh` branch. The
   per-sandbox inference channel is dedicated plumbing (Linux: `inference.sock`
   in the per-sandbox control dir; macOS: per-VM vsock 52002; in-guest: the
   agent's loopback pump at `127.0.0.1:52002`); CONNECT-only stands. The
@@ -2650,7 +2743,10 @@ The native-Windows sandbox tier: `proxd` drives one Hyper-V Linux micro-VM per
 sandbox through the Host Compute Service (HCS), reusing the Debian-trixie guest +
 in-guest seccomp/Landlock/cgroups unchanged, behind the frozen `SandboxRegistry` —
 the structural twin of the macOS AVF backend (ADR 0013, Accepted). All of the
-following are normative.
+following are normative. *Amended 2026-09-28 (gortyn/phase-5, by the operator's ruling of 2026-09-26):*
+`SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
+parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
+and all four backends; frozen means changed only by a recorded ruling, as here.
 
 - **One UVM per sandbox, behind the frozen registry.** `NativeWindowsVmBackend`
   composes behind `SandboxRegistry` exactly like AVF/youki; `backend_handle =
@@ -2842,6 +2938,10 @@ unchanged): `proxd` drives one external
 `SandboxRegistry` — the third VM twin (AVF · HCS · Firecracker; ADR 0023,
 Accepted) and the FIRST runtime two-backend registry composition on one target
 (youki + Firecracker, kind-keyed). All of the following are normative.
+*Amended 2026-09-28 (gortyn/phase-5, by the operator's ruling of 2026-09-26):*
+`SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
+parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
+and all four backends; frozen means changed only by a recorded ruling, as here.
 
 - **One micro-VM per sandbox, behind the frozen registry.**
   `FirecrackerBackend` composes behind `SandboxRegistry` exactly like
@@ -3943,13 +4043,22 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   set's only OTHER bound is the mesh decision frame's 4 MiB cap — an
   admitted target could otherwise persist megabytes of well-formed lines
   under its own uuid into the file that EVERY later dial and tag-103 read
-  re-parses, whole, under the store's process-wide mutex. The node.rs table:
-  no entry → the served set is pinned and the dial proceeds; entry EQUALS
+  re-parses, whole, under the store's process-wide mutex. The node.rs table,
+  AT THE HOST DOOR (`pin_or_verify`): no entry → the served set is pinned and
+  the dial proceeds; entry EQUALS
   the served set (exact set equality of canonicalized `"<type> <base64>"`
   lines, order- and duplicate-insensitive) → proceed; entry DIFFERS (any
   rotation, addition or removal — never a per-type merge, never silent
   growth) → the door refuses PRE-SPLICE naming the seat, the pinned-at
-  time, the file and the remedy; entry removed → the next dial re-pins.
+  time, the file and the remedy; entry removed → the next HOST dial re-pins.
+  *Scoped (gortyn/phase-5, 2026-09-28):* the egress `.mesh` branch never
+  writes a pin. It refuses an absent pin at its local pre-check
+  (`mesh_seat_unpinned`, before `allowed`, with no mesh contact) and verifies
+  with `verify_only` after the dial; a pin removed after that pre-check, a
+  mismatch, or a verification fault is a step-8 `502`, and a local read fault
+  is the existing `internal`. Both doors share the store's format, its
+  canonical key-set comparison and its served-key bounds (gortyn/5.2 P5-3a;
+  `verify_only_answers_every_row_and_never_writes`).
   Every call re-reads the file under one process-wide mutex, so a manual
   removal is honoured without a restart; writes are atomic (exclusive
   `.tmp` + rename), the directory 0700 and the file 0600 on Unix (owner-only
@@ -3979,7 +4088,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   empty OK IS the switch to `SshClientFrame`/`SshServerFrame`. The ladder
   ORDER is normative: `target_device_uuid` not a uuid → `bad_request`;
   `target_service` outside `TARGET_SERVICES` (one home for the vocabulary,
-  `""` ⇒ `"ssh"`) → `bad_request`; `Kernel::ssh_dialer` unset (mesh off, or
+  `""` ⇒ `"ssh"`) → `bad_request`; the target is this seat's own device →
+  `bad_request` (gortyn/5.3 P5-15, the same `is_own_seat` as the branch's row
+  6c; a seat that cannot name itself skips the rung and the dial decides —
+  before it, iroh's refusal to connect to its own endpoint surfaced as a
+  misleading `unavailable`); `Kernel::ssh_dialer` unset (mesh off, or
   the opt-out build) → `unavailable`; `Kernel::ssh_pins` unset →
   `unavailable`; the client-supplied `SshDial` capability
   (`check_supplied_capability`, target-covering, `"ssh_dial"`) → its own
@@ -4013,11 +4126,32 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   UNCOUNTED on this door (`GrantLedger` untouched, no per-dial budget): the
   named deferred pair is counted ssh budgets + the tag-99 spent-count read.
   Pinned by `ssh_dial_refusals_come_before_any_mode_switch` (every rung's
-  code AND message, then a `Ping` still answers), the unset-seam tests, the
+  code AND message — the self rung's included, with a non-covering
+  capability — then a `Ping` still answers), `two_door_self_target`, the unset-seam tests, the
   relay/counts/EOF/shutdown/oversize tests, the pin-semantics wire test,
   `ssh_dial_error_wire_codes_are_the_pinned_table`,
   `refused_reason_relay_is_registry_gated`, and the mesh-less daemon e2e
   (tag 103 answers EMPTY, tag 102 answers `unavailable`).
+  **The ladder runs from two doors (gortyn/phase-5).** Tag 102 and the egress
+  `.mesh` branch share one dialer, one capability class (`SshDial`, tag 27)
+  and one pin store, with ONE trust-policy divergence: the branch refuses an
+  unpinned seat before any mesh contact and never pins, where this door dials
+  and pins on first connect (above). Two further differences are by design,
+  each pinned, and are not trust divergences. The branch alone carries the
+  per-sandbox cap (`MESH_STREAM_LIMIT`, §Sandboxing's bounds bullet). And the
+  precedence differs: the branch checks its capabilities first (row 6 the
+  `NetworkPolicy`, row 6a the `SshDial`) and then its local rungs (seam,
+  self, pin, cap), where this door checks self and the seam before the
+  capability. So where two faults coincide, each door answers its own
+  first — self or no seam plus a non-covering capability is `bad_request` /
+  `unavailable` here and `policy_disagrees_with_capability` at the branch.
+  Neither door dials itself. The whole table is pinned against both doors
+  over ONE rig — one fake dialer, one pin store, one grant plane
+  (`mesh_branch.rs`'s nine `two_door_*` tests: the divergence, self, seam
+  unset, dial errors, mismatch, pin-store fault, the branch-only cap, the
+  capability each door checks, and each door's precedence) — and the
+  branch's own order by `row_6a_refuses_a_seat_with_no_registered_ssh_dial`
+  and `the_local_rungs_refuse_before_allowed_and_never_dial`.
 - **The base coordinator is distribution + naming — never enforcement, never
   a signer (byzantion/2.1, `proxenos-agora`).** Agora joins each mesh as an
   ORDINARY member (its own transport key + phone-signed cert; no root key, no

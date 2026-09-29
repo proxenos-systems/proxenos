@@ -1,0 +1,7 @@
+# start 2026-09-28T22:27:20Z on odin in /home/dustin/fleet/proxenos
+MANIFEST OK: 3016 tracked files hash-equal to 7d72e465
+cargo 1.98.0 (797e8a9bc 2026-08-05)
+cargo-nextest 0.9.145
+rustc 1.98.0 (88d9e12ae 2026-08-18)
+nextest exit=0
+# end 2026-09-28T22:29:18Z

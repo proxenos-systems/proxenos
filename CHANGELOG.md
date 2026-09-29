@@ -31,7 +31,10 @@ it. The commit that bumps the workspace version moves those entries under a new
   key, say) answers `502` and closes with no data; proxd writes no pin. For a
   rotated key: remove the pin on the host (`ssh-keygen -R <uuid>.mesh -f
   <state_dir>/ssh/host-pins`), dial the seat once from the host, then
-  relaunch the sandbox.
+  relaunch the sandbox. How to declare a seat, log in, run `remote-gate` from
+  the sandbox and use a host alias (`~/.ssh/config` in the sandbox is not
+  read; use `ssh -F`): `docs/architecture/harness-recipes.md` §"Declaring a
+  fleet seat".
 - **proxd says why a sandbox lost its egress, once per capability.** A
   sandbox's network capabilities are bound to the session that launched it,
   so when that session closes, every connection the sandbox then makes is
@@ -89,6 +92,14 @@ it. The commit that bumps the workspace version moves those entries under a new
   opens to a fleet seat. The inference endpoint's egress-grant rows still name
   no sandbox ([future/0150](docs/future/0150-grant-denied-rows-carry-no-actor-sandbox.md)).
   Nothing to do.
+- **An `ssh-admission` grant now also admits that seat's sandboxes.** A
+  target seat cannot tell a sandbox's connection from the dialing seat's own:
+  both arrive as the dialing seat. So on a dialing seat armed `on`, every
+  installed `ssh-admission` grant for it also admits the sandboxes there whose
+  recipes declare the target. The gortyn/5 ceremony re-presented the four
+  affected grants under new ids that say so (`…-incl-sandboxes-3`). What a
+  sandbox may sign is still decided by the dialing seat's `ssh-signing`
+  grants.
 - **Dialing your own seat over fleet SSH is refused as a mistake.**
   `ssh <this seat's uuid>.mesh` on the host used to answer `unavailable`,
   because the mesh cannot connect a seat to itself; it now answers

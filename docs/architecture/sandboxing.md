@@ -230,18 +230,38 @@ identities and signatures only. Per PRD decisions 2–6
   derivation rather than risking an unchecked revocation. Both gaps WARN at
   create. `@cert-authority` / `@revoked` markers and constraining negations
   stay with retained lines; unmatched positive aliases are trimmed.
+  **A declared fleet seat is not derived from the operator's store**
+  (gortyn/5.2 P5-3b). The daemon's pin store is its ONLY positive source:
+  `SeatPinLookup` queries it once per declared seat at create, on the youki,
+  AVF and Firecracker tiers, and the seat's guest line is the pin line as
+  written. The operator's store contributes only `@revoked` lines for a
+  seat. In a policy declaring a seat, a kept operator positive
+  (`@cert-authority` included) that would match `<uuid>.mesh` or
+  `<uuid>.mesh.` crosses with `!<uuid>.mesh,!<uuid>.mesh.` appended for EVERY
+  declared seat. That is a guard, never a removal, so the line's ordinary
+  trust and blocking are unchanged. A seat-matching hashed positive is
+  withheld. An unpinned seat gets no line and WARNs; a pin-store fault is its
+  own WARN. The egress proxy refuses both again at the CONNECT
+  (`mesh_seat_unpinned`, `internal`) and verifies the served keys against
+  the pins at the dial.
   An empty derivation is a state: the unmodified
   client fails closed ("Host key verification failed") and the operator's
-  remedy is on the host (connect once, or `ssh-keyscan` into their own
-  store) — never `StrictHostKeyChecking no`, never a sandbox-side
+  remedy is on the host. For an ordinary destination, connect once or
+  `ssh-keyscan` into their own store. For a fleet seat, run `ssh <uuid>.mesh`
+  once from the host (the host door pins it), then relaunch the sandbox.
+  Never `StrictHostKeyChecking no`, never a sandbox-side
   trust-on-first-use. The symmetry is the design: the agent socket supplies
   the operator's KEYS ∩ the grants; the known_hosts file supplies the
   operator's HOST TRUST ∩ the network policy. The stanza is convenience
   for the unmodified client and bounds nothing — the egress proxy and the
   signing broker's destination check are the controls. (As built, it is
-  not even overridable from inside a container sandbox: OpenSSH resolves
-  `~/.ssh/config` from the passwd entry of uid 0, `/root`, which sits on
-  the landlock-read-only rootfs, not under the writable `HOME=/harness`.)
+  not even overridable from inside a container sandbox — nor, as gortyn/5.4
+  observed live, an AVF one: OpenSSH resolves `~/.ssh/config` from the
+  passwd entry of uid 0, `/root`, which is read-only on both tiers, not from
+  the writable `HOME=/harness`. A guest-side `Host` alias therefore rides
+  `ssh -F <file>`, where the file holds the alias FIRST and then `Include
+  /etc/ssh/ssh_config`, which keeps the stanza; see `harness-recipes.md`
+  §"Declaring a fleet seat".)
   On the VM tiers the SAME `plan_plumbing` output — the derivation is
   shared code, never forked — crosses as ONE `SshClientFiles` control frame
   (tag 17) at handshake step 5b, after `CredentialEnv` and before the

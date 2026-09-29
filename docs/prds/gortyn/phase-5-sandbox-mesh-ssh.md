@@ -7,7 +7,12 @@
 > review, ran 2026-09-28: no critical or major finding, every finding
 > dispositioned ([`phase-5-code-security-review.md`](phase-5-code-security-review.md));
 > a Codex round followed (four rounds to CLEAR; no code defect;
-> documentation corrected); the fleet-ops window and 5.4 next.**
+> documentation corrected). The fleet-ops window ran 2026-09-28 (epoch 27 /
+> grant seq 9, [`results/M5-fleet-ops.md`](results/M5-fleet-ops.md)), and 5.4
+> — both live legs, the live cap measurement and the normative text — the
+> same day: verdict FINDINGS
+> ([`results/M5.4-real-fleet.md`](results/M5.4-real-fleet.md)), close texts
+> below; the phase closes at `0.28.0`.**
 > **How it got here:**
 > - Drafted 2026-09-24 at the Hermes demo's close.
 > - Fable design review the same day (§Review: 17 findings, two blockers, all
@@ -1841,6 +1846,214 @@ each run failed exactly the tests it selected. The splices are scripted in
     - disarm.
     - Firecracker only per decision 10.
 
+*Close texts (2026-09-28, gortyn/5.4 — the real fleet and the close. Evidence
+[`results/M5.4.jsonl`](results/M5.4.jsonl) and
+[`results/M5.4-real-fleet.md`](results/M5.4-real-fleet.md), collected on the
+fielded head `7d72e465` (#409's CI run 36476035076, every lane green) at the
+gortyn/5 fleet-ops window's epoch 27 / grant seq 9, whose record is
+[`results/M5-fleet-ops.md`](results/M5-fleet-ops.md). Verdict FINDINGS: every
+hard case met on both legs and the live peak 1, but decision 12's `$HOME`
+alias failed — a FINDING by the operator's R1 ruling. The record REFERENCES the
+items below by pinned line; these close texts are the authority. Built on
+sub-PR [#422](https://github.com/proxenos-systems/proxenos/pull/422) into the
+integration branch (#409). The milestone items' splices are the M5.1–M5.3
+records'; this block re-derives none of them.*
+
+- **P5-6 — the grants, at the one ceremony.** Shipped at the gortyn/5
+  fleet-ops window (2026-09-28; compose → mac-dev install, 21:21:31Z →
+  21:33:04Z; the other seats installed seq 9 by 21:33:23Z). Epoch 26 → 27 and
+  grant seq 8 → 9 installed on all four seats, the eight members carried
+  identical, with exactly the decided set:
+  - the mac-dev → odin-dev signing record `ssh-signing-mac-dev-odin-dev-1`
+    (the dedicated key `17bkgg4G…`, user `dustin`);
+  - leg B's `ssh-signing-odin-dev-frigg-1` (`0hhsMx64…`, user `core`);
+  - the four admission renewals, omitted and re-added under
+    `-incl-sandboxes-3` ids with bindings and windows byte-identical to
+    seq 8 (the old → new table printed beside the diff);
+  - `ssh-signing-mac-dev-hermes-demo-1` omitted;
+  - the certs re-minted (they now lapse 2026-10-28T21:31:19Z).
+
+  No new class and no format change. The destination fingerprints were read
+  live from each target and cross-checked against mac-dev's pin store. The
+  phone showed 6 added and 5 revoked, and the offline verify found 8/8
+  records equal to the manifest. Admission stays enforced at the target at
+  every posture. Differs from the spec: nothing (the approval screen's nits
+  recur, `future/0131`). Clause 4: the record is `results/M5-fleet-ops.md`
+  and `transcripts/M5-ops-*`; a ceremony leaves no code, so there is no
+  splice.
+- **P5-5 — names: the minimum.** Shipped in documentation only (`8d798c4d`),
+  in `harness-recipes.md` §"Declaring a fleet seat":
+  - the typed `user@<uuid>.mesh` form;
+  - `FLEET_LINUX_HOST=dustin@<uuid>.mesh` for `remote-gate`;
+  - since decision 12's `$HOME` alias failed live, the alias that works:
+    `ssh -F <file>`, the file holding the `Host` alias FIRST and then
+    `Include /etc/ssh/ssh_config`, which keeps the injected ProxyCommand,
+    known_hosts and agent.
+
+  Differs from the spec in two ways:
+  - The alias is the `-F` form, not a config in a writable home. OpenSSH
+    reads `~/.ssh/config` from the passwd home `/root`, which is read-only in
+    the guest (`sandboxing.md` already said so for the container tier; leg A
+    observed it on AVF).
+  - `remote-gate` from a sandbox also needs a `fleet.env` and a staged rsync
+    (`future/0163`).
+
+  Evidence is M5.4 leg A. The `$HOME` form's `CONNECT odin-dev-alias` was
+  refused `destination_not_in_policy` (390601; 390746 in a1b), and the `-F`
+  form's login was served (390797, 390798). The a1g gate ran under
+  `FLEET_LINUX_HOST`. Documentation, so there is no splice.
+- **P5-10 — normative text.** Shipped (`8d798c4d`), at every site P5-10 and
+  the 5.3 security review's additions list:
+  - **invariants §Sandboxing:**
+    - the byte-stream bullet's `.mesh` argument: the five reasons, the local
+      rungs 6b–6e, and step 8's `verify_only`;
+    - the bounds bullet's per-sandbox cap, with the measured peak;
+    - "EVERY declared protocol" scoped to ordinary destinations, with the
+      `.mesh` shape exception;
+    - the derived-`known_hosts` seat rule: pins only, operator `@revoked`
+      only, the guard over the whole file;
+    - the `network.*` bullet's four appended reasons (U6);
+    - the `recipe_launch` bullet's `SshDial` pre-issue, and U2's revocation
+      of a failed create's pre-issues;
+  - **§Capabilities:** tag 27's two mint paths and the issuance pin (U3);
+  - **§Mesh:**
+    - the tag-102 ladder's self rung (P5-15), mirrored in `proto/ipc.proto`
+      as a comment only (no wire change; the descriptor sets are
+      byte-identical);
+    - the two-door paragraph: ONE trust-policy divergence, the branch-only
+      cap, each door's precedence;
+    - the pin store's TOFU and re-pin wording, scoped to the host door;
+  - **§Inference endpoint:** the dated scoping note, with `endpoint.md`'s
+    headline and CLAUDE.md §Routing ("never modified for inference") in the
+    same commit;
+  - **the frozen `SandboxRegistry` notes:** §Windows HCS, §Firecracker, and
+    `.claude/rules/vm-backends.md` twice;
+  - **CLAUDE.md:** the egress and bounds headlines, in the same commit as
+    the invariants (four lines each); `.claude/rules/mesh.md`'s two-door
+    headline;
+  - **`network-policy.md`:** the diagram, row 5's `.mesh` rule, rows 6a–6e,
+    step 8 scoped, the audit reasons, and `destination_not_in_policy`'s
+    account (the Codex round-2 note);
+  - **`sandboxing.md`:** the seat rule, the remedy scoped to ordinary
+    destinations, and the AVF alias observation;
+  - **`harness-recipes.md`:** §"Declaring a fleet seat", the `SshDial`
+    pre-issue, and U2's failure semantics;
+  - **ADR 0037's dated amendment**, and gortyn/phase-2 decision 8's pointer
+    note;
+  - **the CHANGELOG** (the admission-widening disclosure and the docs
+    pointer), and notes in `future/0073` (option 3 shipped), `0150` (the
+    signing half, seen live), `0147` (its mesh trigger fired) and `0131`.
+
+  Differs from the drafted delta, adjusted to as-built:
+  - the byte-stream paragraph names the rows and the P5 items rather than
+    restating each proof;
+  - the frozen-registry note records the `EgressCapabilities` struct;
+  - `harness-recipes.md`'s stale "remote-gate cannot run from a sandbox" is
+    replaced.
+
+  `tracker.mjs lint` (its cite check resolves every named pin and
+  `MESH_STREAM_LIMIT = 4`) and the full gate pass at the sub-PR's head.
+  Documentation, so there is no splice. The Codex round on this block and
+  the record is recorded below.
+- **P5-11 — the live evidence.** Shipped as `results/M5.4.jsonl` and
+  `results/M5.4-real-fleet.md` (clause 1; clause 2 for P5-7's number),
+  re-derived from the committed transcripts by `tools/gortyn-m54`, whose
+  self-test turns each of its ten escape-table rows red. One line per
+  sub-obligation, the rows by outcome:
+  - *Leg A, the allowed login* (AVF, a1 `18f01680`). Dialer attempt
+    390470, allowed 390473, `grant.allowed{ssh-signing-mac-dev-odin-dev-1}`
+    390479, sign served for `dustin` 390480, closed 390483, and flow row
+    390486 carrying `actor_sandbox`. odin-dev's admission
+    `grant.allowed{ssh-odin-dev-from-mac-dev-incl-sandboxes-3}` 31722 and
+    served close 31723. It is also the evidence for `main.rs`'s AVF
+    `with_mesh_dial` wiring (U5).
+  - *An undeclared seat.* `core@frigg`: 390487 → 390488
+    `destination_not_in_policy`, with no allowed row.
+  - *A declared, unpinned seat* (a2 `77ce1388`, fulla's line set aside for
+    one launch and restored byte-identical). 390846 → 390849
+    `mesh_seat_unpinned`, and the create-time WARN names fulla.
+  - *An ungranted user.* `p54probe@odin-dev`, a temporary nologin account
+    (the operator's Q15). Admitted at the target (31726/31727), then
+    `grant.denied{no_matching_grant}` 390515 and the sign refused 390516,
+    where the host control shows sshd accepts the key. `root@`, the
+    kickoff's first ungranted user, never reaches a sign: sshd refuses the
+    publickey test, so its stream shows an admission and a close and no
+    grant row (390492 → 390501).
+  - *The fifth concurrent stream.* Four held (390526/538/550/562), the
+    5th `mesh_stream_limit` 390574 with none of the four closed before it,
+    and a login once they were released (390592). The target recorded
+    exactly five admissions in that interval, consistent with the four
+    holds and the after-release login. Admissions carry no stream id;
+    this count is a cross-check, while the positive local denial and the
+    zero-dial tests establish the fifth CONNECT's local refusal.
+  - *`remote-gate fast` from the sandbox, and clause 2* (a1g `a52850d5`).
+    `GATE: PASSED (fast)` on the fielded head, over four strictly
+    sequential `.mesh` streams. The peak is **1**, swept from the audit's
+    allowed → closed pairs, so `MESH_STREAM_LIMIT = 4` stands.
+  - *Leg B* (the container tier, b1 `3bc3a63a`):
+    - the pre-arm `bad_request` at `off`, before any mint (31538; every
+      session in the window issued only the standing 7);
+    - armed at 31878, then the key;
+    - `core@frigg` served (31995/31996; frigg 4939/4940);
+    - `proxenos@fulla` admitted at fulla (2318/2319) and refused on
+      odin-dev, destination AND user (32012/32013);
+    - disarmed, key first, at 32069, after an armed window of 30,450 ms;
+    - it is also the Linux arm's `with_mesh_dial` evidence (U5).
+  - *The tiers.* AVF and the Linux container tier live; Firecracker not
+    exercised (decision 10); HCS by CI (P5-9).
+
+  Differs from the spec in two ways:
+  - Leg A launched by `recipe launch --exec`, not from the app. One IPC
+    session was held across every step, which meets decision 6's
+    constraint.
+  - The ungranted-user sign refusal comes from the Q15 account, because
+    `root@` stops at sshd.
+
+  The S4a kickoff's leg-A table had crossed the `root@` and `p54probe`
+  rows; the record carries the validator's.
+
+*The honest-close list:*
+- **Tiers:** AVF and the Linux container tier were exercised live;
+  Firecracker was not; HCS is covered by its CI-pinned create refusal.
+- **Residuals:** 25 or more declaring sandboxes can exhaust a target's
+  ~100 QUIC streams, a dead seat holds a slot ~60 s, and `open_stream` and
+  the loop enqueue have no timeout (`future/0165`).
+- **Seat scope:**
+  - a target admits a sandbox as its dialing seat and cannot tell the two
+    apart (`future/0166`);
+  - at `on`, every covered key is listed to every brokered sandbox; SSH
+    can offer keys bound to other destinations before authenticating
+    (`future/0162`).
+- **The cap,** measured at peak 1: the number stands.
+- **Operations:** `remote-gate` from a sandbox needs a `fleet.env` and a
+  staged rsync (`future/0163`), and a proxd restart over the mesh drops
+  the ssh that asked for it (`future/0164`).
+
+*The Codex round on this block and the record (2026-09-28, GPT-6 Astra in
+the Codex TUI; the brief, report and questions are the gitignored
+`.claude/codex-{brief,report,questions}-422.md` in the close worktree):*
+- **The first pass answered BLOCK, with 13 findings.** None was a code
+  defect.
+  - Three were validator escapes, each green while broken: the cap's
+    ordering; a flow join that was unbounded, or borrowed from a later
+    login; and equal-byte host-door traffic.
+  - Ten were text overstatements: the target's admission count read as
+    stream identity; the revocation trail's exact N; a key being listed
+    versus being offered; the destination at identities time; the local
+    unpinned refusal cited for a served-key mismatch; a systemd option;
+    recipe cleanup the transcripts do not show; a headline's dropped
+    qualifiers; the instrument's re-derivation claim; and the ceremony
+    window's scope.
+- **Every finding was fixed on the branch:** `4831a0cf`, the validator,
+  with 13 new self-test mutations and the derivation unchanged; and
+  `4bb0098f`, the text.
+- **The round answered CLEAR at `4bb0098f`.** Its other checks held,
+  including that posture `on` binds for a sandbox's whole life: a disarm is
+  a restart, and no sandbox keeps a registered branch across one.
+- **How the commits landed.** The Codex sandbox keeps `.git` read-only even
+  as a writable root, so the operator authorized an escalation for
+  `git add` and `git commit` only.
+
 ## Evidence plan
 
 **The order.** Every record is collected on a tree the feature branch's draft
@@ -1900,7 +2113,7 @@ One new key: leg A's dedicated signing key (decision 9). None in leg B.
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| Leg-A signing key (`proxenos-sandbox-mac-dev-<YYYY-MM>`, decision 9): generation and use | Generated in mac-dev's Bitwarden vault; the private half is never on disk | Held by the Bitwarden desktop agent | The operator; declaring sandboxes on mac-dev only through the brokered socket, per signature, only at `on` (decision 2), judged by the per-destination record |
+| Leg-A signing key (`proxenos-sandbox-mac-dev-<YYYY-MM>`, decision 9): generation and use | Generated in mac-dev's Bitwarden vault; the private half is never on disk | Held by the Bitwarden desktop agent | The operator; every brokered sandbox on mac-dev can ASK through the brokered socket (at `on` the identities answer lists every covered key, `future/0162`), but a signature is served only for a destination and user the per-destination record binds, only at `on` (decision 2) — corrected at the close from "declaring sandboxes … only" |
 | Leg-A signing key: backup and recovery | The operator's existing Bitwarden vault backup | Encrypted vault | The operator |
 | Leg-A key authorization at the target | One line in `dustin@odin-dev`'s `authorized_keys` (options `restrict,pty`, a hypothesis), written by the operator before the ceremony | Public key | odin-dev's sshd |
 | Leg-A key revocation | Delete that one line (immediate), and omit the record at the next ceremony | — | The operator |

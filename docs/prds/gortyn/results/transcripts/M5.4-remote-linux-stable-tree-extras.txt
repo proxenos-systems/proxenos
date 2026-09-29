@@ -1,0 +1,34 @@
+tree files: 8770  manifest: 3016
+== in the tree, NOT in the commit:
+app/src-tauri/gen/schemas/acl-manifests.json
+app/src-tauri/gen/schemas/capabilities.json
+app/src-tauri/gen/schemas/desktop-schema.json
+app/src-tauri/gen/schemas/linux-schema.json
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/CACHEDIR.TAG
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/build/libc-c5021ba0520312fe/build-script-build
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/build/libc-c5021ba0520312fe/build_script_build-c5021ba0520312fe
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/build/libc-c5021ba0520312fe/build_script_build-c5021ba0520312fe.d
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/build/libc-c6a33710daa8e5e3/build-script-build
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/build/libc-c6a33710daa8e5e3/build_script_build-c6a33710daa8e5e3
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/build/libc-c6a33710daa8e5e3/build_script_build-c6a33710daa8e5e3.d
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.cargo-artifact-lock
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.cargo-build-lock
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.cargo-lock
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.fingerprint/libc-c5021ba0520312fe/build-script-build-script-build
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.fingerprint/libc-c5021ba0520312fe/build-script-build-script-build.json
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.fingerprint/libc-c5021ba0520312fe/dep-build-script-build-script-build
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.fingerprint/libc-c5021ba0520312fe/invoked.timestamp
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.fingerprint/libc-c6a33710daa8e5e3/build-script-build-script-build
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.fingerprint/libc-c6a33710daa8e5e3/build-script-build-script-build.json
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.fingerprint/libc-c6a33710daa8e5e3/dep-build-script-build-script-build
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/release/.fingerprint/libc-c6a33710daa8e5e3/invoked.timestamp
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/.rustc_info.json
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/x86_64-unknown-linux-musl/CACHEDIR.TAG
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/x86_64-unknown-linux-musl/release/build/libc-2cdda490dff6223a/invoked.timestamp
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/x86_64-unknown-linux-musl/release/build/libc-2cdda490dff6223a/output
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/x86_64-unknown-linux-musl/release/build/libc-2cdda490dff6223a/root-output
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/x86_64-unknown-linux-musl/release/build/libc-2cdda490dff6223a/stderr
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/x86_64-unknown-linux-musl/release/build/libc-a5c76f9023c179c8/invoked.timestamp
+crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/x86_64-unknown-linux-musl/release/build/libc-a5c76f9023c179c8/output
+count non-build extras: 0
+manifest files MISSING from the tree: 0

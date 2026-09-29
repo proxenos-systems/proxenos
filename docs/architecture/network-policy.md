@@ -79,6 +79,8 @@ daemon egress proxy  (EgressProxy, proxenos-sandbox/src/egress)
    │  CONNECT host:port  →  policy match  →  capability re-check  →  audit
    ▼
 real destination  (daemon-side TcpStream::connect; daemon resolves DNS)
+   — or, for a declared fleet seat `<uuid>.mesh` (gortyn/phase-5): the mesh
+     dialer, by MEMBERSHIP, never DNS → the seat's sshd over `proxenos/ssh/1`
 ```
 
 The sandbox has **no NIC and no route off-box** — an empty network namespace on
@@ -116,6 +118,10 @@ one pipeline:
   proxy consults per connection.
 - **`proxy.rs`** — `serve`, the transport-neutral per-connection handler both
   backends converge on.
+- **`mesh.rs`** — the `.mesh` branch's dial seam (gortyn/5.3): `MeshDialSeam`
+  (the local pre-check and the dial), late-bound through `MeshDialSlot`,
+  its refusals, and `MESH_STREAM_LIMIT`. The kernel's `EgressMeshAdapter`
+  implements it over the host door's dialer, pin store and grant plane.
 
 ### The per-connection flow (`proxy::serve`)
 
@@ -138,18 +144,47 @@ Every connection runs the same sequence; the audit log records the whole arc:
    every row of the connection carries — the attempt row is emitted before
    this step — is the admitting protocol's string, or for a refused target
    the scheme-default macro (`:22` → `ssh`, `:443` → `https`, else `tcp`).
+   **A `.mesh` host takes a stricter row 5** (gortyn/5.1 P5-2a; the Codex
+   review's Q4). The proxy claims the whole `.mesh` suffix, and a request is
+   admitted only if the host is a canonical `<uuid>.mesh`, the port is 22,
+   the admitting protocol is `Ssh`, AND every `.mesh` row of the registered
+   policy passes the shape rule. Anything else — a declared seat on port
+   2222, a seat admitted under another label, a policy carrying a malformed
+   `.mesh` row — is `destination_not_in_policy`. So for a seat, row 5 is
+   also where a right-host, wrong-port request refuses.
 6. **Per-connection capability re-check** — `engine.check(capability_id,
    CapabilityGrant::NetworkPolicy(policy), ctx)`. This is **never cached**
    (Principle 16): it catches a revocation, expiry, or session close that
    happened *since* sandbox-create. A failure emits `network.connection_denied`
    with the mapped reason (`capability_revoked` / `capability_expired` /
    `policy_disagrees_with_capability` / `internal`) and returns `403`.
+
+   **Rows 6a–6e, for a `.mesh` seat only** (gortyn/5.3; the full argument
+   and each rung's pin are in [`invariants.md`](invariants.md) §Sandboxing's
+   byte-stream bullet). **6a** re-checks the registry-held `SshDial`
+   capability for EXACTLY this seat, with the same codes as row 6. Then come
+   the local rungs. Each is decidable from this seat's own state, and each
+   is a `403` before step 7 with no mesh contact:
+   - **6b**, the dial seam is unset (`mesh_unavailable`);
+   - **6c**, the seat is this seat's own device (`mesh_self_target`);
+   - **6d**, no pin exists for the seat (`mesh_seat_unpinned`), or the pin
+     store cannot be read (`internal`);
+   - **6e**, the per-sandbox stream cap is reached (`mesh_stream_limit`,
+     `MESH_STREAM_LIMIT = 4`), never queued.
 7. **`network.connection_allowed`** — records the authorizing
    `policy_capability_id`.
-8. **Splice** — open a daemon-side `TcpStream` to the destination (the daemon
-   resolves DNS here), reply `200 Connection established`, and
-   `copy_bidirectional` the two streams. An upstream-connect failure is
-   `502 Bad Gateway`.
+8. **Splice** — open the upstream, reply `200 Connection established`, and
+   `copy_bidirectional` the two streams.
+   - An ordinary destination gets a daemon-side `TcpStream` (the daemon
+     resolves DNS here).
+   - A `.mesh` seat is dialed through the mesh dialer (membership, never
+     DNS). Its served host keys are then verified against the host's pins
+     with `verify_only`, which never writes one.
+   - An upstream failure is `502 Bad Gateway` after the `allowed` row, with
+     an unclean zero-byte close: a connect error, a failed dial, or a seat
+     host key that does not verify (a mismatch, a pin removed since the
+     pre-check, a store fault). The admitted seat stream is dropped before
+     the splice.
 9. **`network.connection_closed`** — bytes uploaded/downloaded, duration, and a
    `clean_close` flag, at teardown (including the 502 path).
 
@@ -316,20 +351,25 @@ across a connection's life and sharing one `event_id`:
 | Kind | When | Carries |
 |---|---|---|
 | `network.connection_attempted` | target parsed | sandbox, recipe, destination host:port, protocol |
-| `network.connection_allowed` | both checks pass | the authorizing `policy_capability_id` |
-| `network.connection_denied` | either check fails | a `denial_reason` |
+| `network.connection_allowed` | every rung passes (rows 5–6, and 6a–6e for a `.mesh` seat) | the authorizing `policy_capability_id` |
+| `network.connection_denied` | a rung refuses | a `denial_reason` |
 | `network.connection_closed` | teardown | bytes up/down, duration, `clean_close` |
 
 The **denial-reason strings** are an append-only set (`NETWORK_DENIAL_REASONS`):
 `destination_not_in_policy`, `protocol_not_allowed`, `capability_revoked`,
 `capability_expired`, `policy_disagrees_with_capability`,
 `mitm_with_brokered_credentials`, `bandwidth_exceeded` (reserved),
-`dns_resolution_failed`, `destination_unreachable`, `internal`. A round-trip
+`dns_resolution_failed`, `destination_unreachable`, `internal`, and the `.mesh`
+branch's four — `mesh_unavailable` (gortyn/5.1), `mesh_self_target`,
+`mesh_seat_unpinned`, `mesh_stream_limit` (gortyn/5.3). A round-trip
 test (`network_denial_reason_strings_round_trip`) is the tripwire against silent
 renames. `protocol_not_allowed` is likewise reserved with no producer: under ADR
 0037 a declared host+port is admitted under its declared protocol
 (`admitting_protocol`), so a miss is `destination_not_in_policy` and there is no
-"right host, wrong protocol" case to name (settled gortyn/3.2 S9).
+"right host, wrong protocol" case to name (settled gortyn/3.2 S9). The `.mesh`
+branch keeps it so: a declared seat CONNECTed on another port, or admitted
+under a label other than `Ssh`, is `destination_not_in_policy` at row 5
+(gortyn/phase-5; the Codex review's round-2 note).
 
 Audit emission **fails closed**: a failed append is logged loudly but the
 connection's decision still completes (mirroring the engine's
